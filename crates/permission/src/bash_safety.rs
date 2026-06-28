@@ -1,0 +1,99 @@
+//! Bash safety: detect shell operator injection in prefix-approved commands.
+
+/// Shell operators that should not appear in a prefix-approved command.
+const SHELL_OPERATORS: &[&str] = &[
+    "&&", "||", ";", "|", "&", "$(", "`", ">", ">>", "<", "<<",
+    "$((", "#", "!", "~",
+];
+
+/// Check if a command introduces shell operators beyond the approved prefix.
+/// 
+/// When a user approves a prefix like `go test:*`, we need to ensure that
+/// subsequent commands matching that prefix don't introduce shell operators
+/// that would allow arbitrary execution (e.g. `go test ./... && rm -rf /`).
+///
+/// Returns `Ok(())` if the command is safe, `Err(reason)` if it contains
+/// shell operators after the prefix.
+pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), String> {
+    // The command must start with the prefix.
+    if !command.starts_with(prefix) {
+        return Err(format!(
+            "command '{}' does not match approved prefix '{}'",
+            command, prefix
+        ));
+    }
+
+    // Check the remainder (after the prefix) for shell operators.
+    let remainder = &command[prefix.len()..];
+    
+    for op in SHELL_OPERATORS {
+        if remainder.contains(op) {
+            return Err(format!(
+                "command '{}' contains shell operator '{}' after approved prefix '{}' — this could allow arbitrary execution",
+                command, op, prefix
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Check if a raw command contains dangerous patterns.
+/// Returns a warning message if dangerous patterns are detected, or None if safe.
+pub fn check_dangerous_command(command: &str) -> Option<String> {
+    let lower = command.trim().to_lowercase();
+    
+    // rm -rf / or rm -rf /*
+    if lower.starts_with("rm") && lower.contains("-rf") {
+        if lower.contains(" /") || lower.contains(" /*") || lower.contains(" ~") {
+            return Some(format!(
+                "⚠ Dangerous: 'rm -rf' targeting root or home directory"
+            ));
+        }
+    }
+    
+    // dd if=... of=/dev/...
+    if lower.starts_with("dd") && lower.contains("/dev/") {
+        return Some("⚠ Dangerous: dd writing to device".to_string());
+    }
+    
+    // mkfs
+    if lower.starts_with("mkfs") {
+        return Some("⚠ Dangerous: filesystem format command".to_string());
+    }
+    
+    // :(){ :|:& };: (fork bomb)
+    if command.contains(":(){ :|:& };:") || command.contains(":(){:|:&};:") {
+        return Some("⚠ Dangerous: fork bomb pattern detected".to_string());
+    }
+    
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_prefix_safety_clean() {
+        assert!(check_bash_prefix_safety("go test", "go test ./...").is_ok());
+        assert!(check_bash_prefix_safety("cargo", "cargo build").is_ok());
+    }
+
+    #[test]
+    fn test_prefix_safety_shell_operator() {
+        assert!(check_bash_prefix_safety("go test", "go test ./... && rm -rf tmp").is_err());
+        assert!(check_bash_prefix_safety("go test", "go test; cat /etc/passwd").is_err());
+        assert!(check_bash_prefix_safety("go test", "go test | tee output").is_err());
+    }
+
+    #[test]
+    fn test_dangerous_command() {
+        assert!(check_dangerous_command("rm -rf /").is_some());
+        assert!(check_dangerous_command("rm -rf /*").is_some());
+        assert!(check_dangerous_command("rm -rf /home").is_some());
+        assert!(check_dangerous_command("dd if=/dev/zero of=/dev/sda").is_some());
+        assert!(check_dangerous_command("cargo build").is_none());
+        assert!(check_dangerous_command("go test ./...").is_none());
+    }
+}
