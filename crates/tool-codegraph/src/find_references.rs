@@ -1,0 +1,107 @@
+//! find_references: find all references to a symbol across the project.
+
+use async_trait::async_trait;
+use reasonix_core::error::Result;
+use reasonix_core::tool::Tool;
+use regex::Regex;
+use serde::Deserialize;
+use std::path::Path;
+
+pub struct FindReferences;
+
+#[derive(Deserialize)]
+struct Args {
+    symbol: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default = "default_context")]
+    context: usize,
+}
+
+fn default_context() -> usize { 2 }
+
+#[async_trait]
+impl Tool for FindReferences {
+    fn name(&self) -> &str { "find_references" }
+    fn description(&self) -> &str {
+        "Find all references to a symbol (function/class/variable) across the project as whole-word matches. Returns file:line: content."
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "symbol": { "type": "string", "description": "Symbol name to find references for" },
+                "path": { "type": "string", "description": "Directory to search (default: current dir)" },
+                "context": { "type": "integer", "description": "Lines of context (default 2)" }
+            },
+            "required": ["symbol"]
+        })
+    }
+    fn read_only(&self) -> bool { true }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<String> {
+        let args: Args = serde_json::from_value(args)
+            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+
+        // Build a whole-word regex for the symbol.
+        let pattern = format!(r"\b{}\b", regex::escape(&args.symbol));
+        let re = Regex::new(&pattern)
+            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid pattern: {}", e)))?;
+
+        let base = args.path.unwrap_or_else(|| ".".to_string());
+        let base_path = Path::new(&base);
+
+        let mut results = Vec::new();
+        search_dir(base_path, &re, args.context, &mut results).await;
+
+        if results.is_empty() {
+            Ok(format!("No references found for '{}'", args.symbol))
+        } else {
+            Ok(results.join("\n"))
+        }
+    }
+}
+
+async fn search_dir(dir: &Path, re: &Regex, context: usize, results: &mut Vec<String>) {
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        let ft = match entry.file_type().await { Ok(ft) => ft, Err(_) => continue };
+
+        if ft.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | "__pycache__" | ".git") {
+                continue;
+            }
+            Box::pin(search_dir(&path, re, context, results)).await;
+        } else if ft.is_file() {
+            // Only search source files.
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "go" | "java" | "c" | "cpp" | "h" | "hpp" | "toml" | "md") {
+                continue;
+            }
+            search_file(&path, re, context, results).await;
+        }
+    }
+}
+
+async fn search_file(path: &Path, re: &Regex, context: usize, results: &mut Vec<String>) {
+    let content = match tokio::fs::read_to_string(path).await { Ok(c) => c, Err(_) => return };
+    let lines: Vec<&str> = content.lines().collect();
+
+    for (i, line) in lines.iter().enumerate() {
+        if re.is_match(line) {
+            results.push(format!("{}:{}", path.display(), i + 1));
+            let start = i.saturating_sub(context);
+            let end = (i + context + 1).min(lines.len());
+            for j in start..end {
+                let prefix = if j == i { ">" } else { " " };
+                results.push(format!("  {}{:>4}\t{}", prefix, j + 1, lines[j]));
+            }
+        }
+    }
+}

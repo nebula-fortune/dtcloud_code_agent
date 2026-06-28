@@ -51,9 +51,12 @@ pub async fn run(
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
     let provider = std::sync::Arc::from(provider);
 
-    // Build tool registry with all built-ins.
+    // Build tool registry with all built-ins + codegraph tools.
     let mut registry = reasonix_core::tool::Registry::new();
     for tool in reasonix_tool_builtin::all_builtins() {
+        registry.register(tool);
+    }
+    for tool in reasonix_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
     let registry = std::sync::Arc::new(registry);

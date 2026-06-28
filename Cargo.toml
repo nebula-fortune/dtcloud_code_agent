@@ -5,6 +5,7 @@ members = [
     "crates/config",
     "crates/provider-openai",
     "crates/tool-builtin",
+    "crates/tool-codegraph",
     "crates/permission",
     "crates/plugin",
     "crates/cli",
@@ -41,6 +42,7 @@ reasonix-core = { path = "crates/core" }
 reasonix-config = { path = "crates/config" }
 reasonix-provider-openai = { path = "crates/provider-openai" }
 reasonix-tool-builtin = { path = "crates/tool-builtin" }
+reasonix-tool-codegraph = { path = "crates/tool-codegraph" }
 reasonix-permission = { path = "crates/permission" }
 reasonix-plugin = { path = "crates/plugin" }
 

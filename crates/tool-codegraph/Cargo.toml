@@ -1,0 +1,17 @@
+[package]
+name = "reasonix-tool-codegraph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+reasonix-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+regex = "1"
+reqwest = { workspace = true }
+html2text = "0.12"

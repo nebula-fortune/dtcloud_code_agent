@@ -47,6 +47,9 @@ pub async fn serve(
     for tool in reasonix_tool_builtin::all_builtins() {
         registry.register(tool);
     }
+    for tool in reasonix_tool_codegraph::all_codegraph_tools() {
+        registry.register(tool);
+    }
     let registry = Arc::new(registry);
 
     // Build agent config.

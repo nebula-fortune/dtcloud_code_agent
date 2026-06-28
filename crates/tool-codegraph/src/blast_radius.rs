@@ -1,0 +1,176 @@
+//! blast_radius: estimate the impact of changing a file (who depends on it, transitively).
+
+use async_trait::async_trait;
+use reasonix_core::error::Result;
+use reasonix_core::tool::Tool;
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+pub struct BlastRadius;
+
+#[derive(Deserialize)]
+struct Args {
+    file: String,
+}
+
+#[async_trait]
+impl Tool for BlastRadius {
+    fn name(&self) -> &str { "blast_radius" }
+    fn description(&self) -> &str {
+        "Estimate the blast radius of changing a file: direct dependents (depth 1), indirect dependents (depth 2-3), and total impacted file count."
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "file": { "type": "string", "description": "File path to analyze" }
+            },
+            "required": ["file"]
+        })
+    }
+    fn read_only(&self) -> bool { true }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<String> {
+        let args: Args = serde_json::from_value(args)
+            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+
+        let target = PathBuf::from(&args.file);
+        let base = target.parent().unwrap_or(Path::new(".")).to_path_buf();
+
+        // Build a dependency graph: file → files it imports.
+        let dep_graph = build_dep_graph(&base).await;
+
+        // Reverse it: file → files that import it.
+        let mut rev_graph: HashMap<String, Vec<String>> = HashMap::new();
+        for (file, deps) in &dep_graph {
+            for dep in deps {
+                rev_graph.entry(dep.clone()).or_default().push(file.clone());
+            }
+        }
+
+        // BFS from target.
+        let target_str = target.display().to_string();
+        let mut depth1 = Vec::new();
+        let mut depth2 = Vec::new();
+        let mut depth3 = Vec::new();
+        let mut visited = HashSet::new();
+        visited.insert(target_str.clone());
+
+        // Depth 1: direct dependents.
+        if let Some(deps) = rev_graph.get(&target_str) {
+            for dep in deps {
+                if !visited.contains(dep) {
+                    visited.insert(dep.clone());
+                    depth1.push(dep.clone());
+                }
+            }
+        }
+
+        // Depth 2.
+        for d1 in depth1.clone() {
+            if let Some(deps) = rev_graph.get(&d1) {
+                for dep in deps {
+                    if !visited.contains(dep) {
+                        visited.insert(dep.clone());
+                        depth2.push(dep.clone());
+                    }
+                }
+            }
+        }
+
+        // Depth 3.
+        for d2 in depth2.clone() {
+            if let Some(deps) = rev_graph.get(&d2) {
+                for dep in deps {
+                    if !visited.contains(dep) {
+                        visited.insert(dep.clone());
+                        depth3.push(dep.clone());
+                    }
+                }
+            }
+        }
+
+        let mut result = String::new();
+        result.push_str(&format!("Blast radius for: {}\n\n", target_str));
+        result.push_str(&format!("Direct dependents (depth 1): {}\n", depth1.len()));
+        for f in &depth1 { result.push_str(&format!("  → {}\n", f)); }
+        result.push_str(&format!("\nIndirect dependents (depth 2): {}\n", depth2.len()));
+        for f in depth2.iter().take(20) { result.push_str(&format!("  → {}\n", f)); }
+        if depth2.len() > 20 { result.push_str(&format!("  ... and {} more\n", depth2.len() - 20)); }
+        result.push_str(&format!("\nDeeper dependents (depth 3): {}\n", depth3.len()));
+        for f in depth3.iter().take(10) { result.push_str(&format!("  → {}\n", f)); }
+        if depth3.len() > 10 { result.push_str(&format!("  ... and {} more\n", depth3.len() - 10)); }
+        result.push_str(&format!("\nTotal impacted files: {}", depth1.len() + depth2.len() + depth3.len()));
+
+        Ok(result)
+    }
+}
+
+async fn build_dep_graph(dir: &Path) -> HashMap<String, Vec<String>> {
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    scan_dir(dir, &mut graph).await;
+    graph
+}
+
+async fn scan_dir(dir: &Path, graph: &mut HashMap<String, Vec<String>>) {
+    let mut entries = match tokio::fs::read_dir(dir).await { Ok(e) => e, Err(_) => return };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        let ft = match entry.file_type().await { Ok(ft) => ft, Err(_) => continue };
+        if ft.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | ".git") { continue; }
+            Box::pin(scan_dir(&path, graph)).await;
+        } else if ft.is_file() {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "go" | "java" | "c" | "cpp" | "h" | "hpp") { continue; }
+            let content = match tokio::fs::read_to_string(&path).await { Ok(c) => c, Err(_) => continue };
+            let file_str = path.display().to_string();
+            // Find imports that reference other local files.
+            for line in content.lines() {
+                for dep in extract_local_imports(line, ext) {
+                    graph.entry(file_str.clone()).or_default().push(dep);
+                }
+            }
+        }
+    }
+}
+
+fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
+    let mut deps = Vec::new();
+    let trimmed = line.trim();
+    match ext {
+        "rs" => {
+            if trimmed.starts_with("use ") || trimmed.starts_with("mod ") {
+                // Heuristic: extract mod name, map to file.
+                if let Some(name) = trimmed.split_whitespace().nth(1) {
+                    let name = name.trim_end_matches(';').split("::").next().unwrap_or("");
+                    if !name.is_empty() && !name.starts_with('{') && !name.starts_with("std") && !name.starts_with("crate") {
+                        deps.push(format!("{}.rs", name));
+                    }
+                }
+            }
+        }
+        "py" => {
+            if trimmed.starts_with("from ") || trimmed.starts_with("import ") {
+                if let Some(name) = trimmed.split_whitespace().nth(1) {
+                    let name = name.trim_end_matches('.').trim_end_matches(',');
+                    if !name.starts_with('.') && !name.contains('/') {
+                        deps.push(format!("{}.py", name.replace('.', "/")));
+                    }
+                }
+            }
+        }
+        "ts" | "tsx" | "js" | "jsx" => {
+            if trimmed.contains("from ") || trimmed.contains("require(") {
+                let re = regex::Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).unwrap();
+                if let Some(caps) = re.captures(trimmed) {
+                    deps.push(caps[1].to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+    deps
+}
