@@ -122,16 +122,16 @@ type    = "stdio"              # or "http" with url = "..."
 
 Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` expanded in command/args/env/url/headers.
 
-## Milestones
+## Roadmap
 
-| Milestone | Status | Description |
-|-----------|--------|-------------|
-| M1 | ✅ | Skeleton, config, Provider trait, CLI |
-| M2 | ✅ | Streaming SSE, Agent loop, Ctrl-C, permission gate, chat mode |
-| M3 | ✅ | Built-in tools (read/write/edit/move/bash/ls/glob/grep) |
-| M4 | ✅ | Sandbox, interactive approver, bash safety checks |
-| M5 | ✅ | MCP plugin client (stdio + streamable-http), tool adapter |
-| M6 | ✅ | Compaction, Coordinator, slash commands, serve web frontend |
+See [ROADMAP.md](./ROADMAP.md) for the full plan based on gap analysis with AtomCode.
+
+| Phase | Priority | Description |
+|-------|----------|-------------|
+| Phase 1 | 🔴 P0 | Code graph tools (8) + Web tools (2) |
+| Phase 2 | 🔴 P0 | Session persistence, search_replace, auto_fix |
+| Phase 3 | 🟡 P1 | Skills, project instructions, memory, multi-provider |
+| Phase 4 | 🟢 P2 | Background sessions, bash background, wizard, plugin install |
 
 ## Development
 
