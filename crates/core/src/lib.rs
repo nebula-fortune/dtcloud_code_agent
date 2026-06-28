@@ -14,3 +14,4 @@ pub mod skills;
 pub mod project_instructions;
 pub mod memory;
 pub mod provider_presets;
+pub mod bg_session;

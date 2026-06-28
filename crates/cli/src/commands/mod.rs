@@ -4,6 +4,7 @@ pub mod setup;
 pub mod run;
 pub mod chat;
 pub mod serve;
+pub mod wizard;
 
 pub async fn setup() -> anyhow::Result<()> {
     reasonix_config::loader::setup_wizard()
