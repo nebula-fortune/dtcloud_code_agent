@@ -1,0 +1,14 @@
+[package]
+name = "reasonix-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+async-trait = { workspace = true }
+once_cell = { workspace = true }
+tracing = { workspace = true }

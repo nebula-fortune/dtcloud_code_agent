@@ -1,0 +1,151 @@
+//! Configuration loader: flag > project file > user file > defaults.
+
+use crate::types::Config;
+use std::path::Path;
+use thiserror::Error;
+
+#[derive(Error, Debug)]
+pub enum LoadError {
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("TOML parse error: {0}")]
+    Parse(#[from] toml::de::Error),
+}
+
+pub type Result<T> = std::result::Result<T, LoadError>;
+
+/// Load configuration with the standard resolution order:
+/// 1. Built-in defaults
+/// 2. User config (~/.reasonix/config.toml)
+/// 3. Project config (./reasonix.toml)
+/// 4. CLI flag overrides (passed as arguments)
+pub fn load(
+    project_config: Option<&Path>,
+    model_override: Option<&str>,
+) -> Result<Config> {
+    // Start with defaults.
+    let mut config = Config::default();
+
+    // Layer 2: user config.
+    if let Some(user_path) = user_config_path() {
+        if user_path.exists() {
+            let text = std::fs::read_to_string(&user_path)?;
+            let user_cfg: Config = toml::from_str(&text)?;
+            merge_into(&mut config, user_cfg);
+        }
+    }
+
+    // Layer 3: project config.
+    if let Some(path) = project_config {
+        if path.exists() {
+            let text = std::fs::read_to_string(path)?;
+            let proj_cfg: Config = toml::from_str(&text)?;
+            merge_into(&mut config, proj_cfg);
+        }
+    } else {
+        // Default project config: ./reasonix.toml
+        let default_path = Path::new("reasonix.toml");
+        if default_path.exists() {
+            let text = std::fs::read_to_string(default_path)?;
+            let proj_cfg: Config = toml::from_str(&text)?;
+            merge_into(&mut config, proj_cfg);
+        }
+    }
+
+    // Layer 4: flag overrides.
+    if let Some(model) = model_override {
+        config.default_model = model.to_string();
+    }
+
+    Ok(config)
+}
+
+/// Get the user config path.
+fn user_config_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(Path::new(&home).join(".reasonix").join("config.toml"))
+}
+
+/// Merge `overlay` into `base` (overlay wins for non-empty fields).
+fn merge_into(base: &mut Config, overlay: Config) {
+    if !overlay.default_model.is_empty() {
+        base.default_model = overlay.default_model;
+    }
+    if overlay.language.is_some() {
+        base.language = overlay.language;
+    }
+    if !overlay.providers.is_empty() {
+        base.providers = overlay.providers;
+    }
+    if !overlay.tools.enabled.is_empty() {
+        base.tools.enabled = overlay.tools.enabled;
+    }
+    if overlay.tools.bash_timeout_seconds != 120 {
+        base.tools.bash_timeout_seconds = overlay.tools.bash_timeout_seconds;
+    }
+    if !overlay.permissions.mode.is_empty() {
+        base.permissions = overlay.permissions;
+    }
+    if overlay.agent.max_steps != 0 {
+        base.agent.max_steps = overlay.agent.max_steps;
+    }
+    if overlay.agent.planner_model.is_some() {
+        base.agent.planner_model = overlay.agent.planner_model;
+    }
+    if !overlay.sandbox.workspace_root.is_empty() {
+        base.sandbox = overlay.sandbox;
+    }
+    if !overlay.plugins.is_empty() {
+        base.plugins = overlay.plugins;
+    }
+}
+
+/// Run the setup wizard: create a minimal reasonix.toml.
+pub fn setup_wizard() -> Result<()> {
+    let path = Path::new("reasonix.toml");
+    if path.exists() {
+        println!("reasonix.toml already exists. Skipping setup.");
+        return Ok(());
+    }
+
+    println!("Reasonix Setup Wizard");
+    println!("=====================");
+    println!();
+
+    // Ask for API key env var name.
+    println!("DeepSeek API key environment variable name [DEEPSEEK_API_KEY]:");
+    let mut api_key_env = String::new();
+    std::io::stdin().read_line(&mut api_key_env).unwrap();
+    let api_key_env = api_key_env.trim();
+    let api_key_env = if api_key_env.is_empty() {
+        "DEEPSEEK_API_KEY"
+    } else {
+        api_key_env
+    };
+
+    let content = format!(
+        r#"default_model = "deepseek-flash"
+
+[[providers]]
+name        = "deepseek-flash"
+kind        = "openai"
+base_url    = "https://api.deepseek.com"
+model       = "deepseek-chat"
+api_key_env = "{api_key_env}"
+
+[tools]
+enabled = []
+bash_timeout_seconds = 120
+
+[permissions]
+mode  = "ask"
+deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
+allow = []
+"#
+    );
+
+    std::fs::write(path, &content)?;
+    println!("\nCreated reasonix.toml");
+    println!("Make sure your API key is set: export {}=sk-...", api_key_env);
+    Ok(())
+}

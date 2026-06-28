@@ -1,0 +1,25 @@
+default_model = "deepseek-flash"
+
+[[providers]]
+name        = "deepseek-flash"
+kind        = "openai"
+base_url    = "https://api.deepseek.com"
+model       = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+# Optional second provider for two-model collaboration (executor + planner).
+# [[providers]]
+# name        = "deepseek-pro"
+# kind        = "openai"
+# base_url    = "https://api.deepseek.com"
+# model       = "deepseek-reasoner"
+# api_key_env = "DEEPSEEK_API_KEY"
+
+[tools]
+enabled = []                  # omit/empty = all built-ins
+bash_timeout_seconds = 120
+
+[permissions]
+mode  = "ask"                 # ask|allow|deny
+deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
+allow = []

@@ -1,0 +1,59 @@
+//! Reasonix CLI: the main entry point.
+
+mod commands;
+
+use clap::Parser;
+
+#[derive(Parser)]
+#[command(name = "reasonix")]
+#[command(about = "A DeepSeek-native AI coding agent for your terminal")]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(clap::Subcommand)]
+enum Commands {
+    /// Interactive setup wizard.
+    Setup,
+    /// Run a one-shot prompt.
+    Run {
+        /// The prompt to send.
+        prompt: String,
+        /// Model override (provider name or provider/model).
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// YOLO mode: skip permission prompts.
+        #[arg(long)]
+        yolo: bool,
+    },
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    // Init tracing.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Setup => commands::setup().await?,
+        Commands::Run {
+            prompt,
+            model,
+            max_steps,
+            yolo,
+        } => commands::run(&prompt, model.as_deref(), max_steps, yolo).await?,
+    }
+
+    Ok(())
+}
