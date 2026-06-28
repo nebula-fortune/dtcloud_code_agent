@@ -1,0 +1,17 @@
+default_model = "deepseek-flash"
+
+[[providers]]
+name        = "deepseek-flash"
+kind        = "openai"
+base_url    = "https://api.deepseek.com"
+model       = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[tools]
+enabled = []
+bash_timeout_seconds = 120
+
+[permissions]
+mode  = "ask"
+deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
+allow = []

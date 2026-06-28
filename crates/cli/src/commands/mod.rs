@@ -63,7 +63,7 @@ pub async fn run(
 
     // Build agent config.
     let agent_config = reasonix_core::agent::AgentConfig {
-        max_steps: max_steps.unwrap_or(config.agent.max_steps).max(1),
+        max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt: default_system_prompt(),
     };
 
