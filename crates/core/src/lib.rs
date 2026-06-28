@@ -9,3 +9,4 @@ pub mod error;
 pub mod compaction;
 pub mod coordinator;
 pub mod slash_command;
+pub mod session_store;

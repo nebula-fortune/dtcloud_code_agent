@@ -1,4 +1,5 @@
-//! Built-in tools: read_file, write_file, edit_file, bash, ls, glob, grep, move_file.
+//! Built-in tools: read_file, write_file, edit_file, bash, ls, glob, grep, move_file,
+//! search_replace, change_dir, auto_fix.
 
 mod read_file;
 mod write_file;
@@ -8,12 +9,14 @@ mod ls;
 mod glob_tool;
 mod grep_tool;
 mod move_file;
+mod search_replace;
+mod change_dir;
+mod auto_fix;
 
 use reasonix_core::tool::Tool;
 use std::sync::Arc;
 
 /// Return all built-in tools as an explicit array.
-/// This is the "explicit registration" approach — transparent, debuggable, testable.
 pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(read_file::ReadFile),
@@ -24,5 +27,8 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(glob_tool::Glob),
         Arc::new(grep_tool::Grep),
         Arc::new(move_file::MoveFile),
+        Arc::new(search_replace::SearchReplace),
+        Arc::new(change_dir::ChangeDir),
+        Arc::new(auto_fix::AutoFix),
     ]
 }
