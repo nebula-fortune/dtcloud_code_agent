@@ -43,6 +43,21 @@ enum Commands {
         #[arg(long)]
         yolo: bool,
     },
+    /// Start a local web frontend.
+    Serve {
+        /// Bind address (default: 127.0.0.1:8787).
+        #[arg(long, short, default_value = "127.0.0.1:8787")]
+        addr: String,
+        /// Model override.
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// YOLO mode: skip permission prompts.
+        #[arg(long)]
+        yolo: bool,
+    },
 }
 
 #[tokio::main]
@@ -70,6 +85,12 @@ async fn main() -> anyhow::Result<()> {
             max_steps,
             yolo,
         }) => commands::chat::chat(model.as_deref(), max_steps, yolo).await?,
+        Some(Commands::Serve {
+            addr,
+            model,
+            max_steps,
+            yolo,
+        }) => commands::serve::serve(&addr, model.as_deref(), max_steps, yolo).await?,
     }
 
     Ok(())

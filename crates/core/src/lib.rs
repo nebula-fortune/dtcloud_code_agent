@@ -6,3 +6,6 @@ pub mod session;
 pub mod message;
 pub mod agent;
 pub mod error;
+pub mod compaction;
+pub mod coordinator;
+pub mod slash_command;

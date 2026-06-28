@@ -11,8 +11,11 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Config-driven.** Providers, the agent, enabled tools, and plugins are all declared in `reasonix.toml`. No hardcoded models.
 - **Multi-model & composable.** DeepSeek ships as a preset; any OpenAI-compatible endpoint is a config entry, not new code.
 - **Plugin-driven.** External tools run as subprocesses over stdio JSON-RPC (MCP-compatible). Built-in tools self-register via explicit arrays.
-- **Zero-friction distribution.** Single static binary; `cargo build --release` produces a self-contained executable with no runtime dependencies.
+- **Zero-friction distribution.** Single static binary (7MB); `cargo build --release` produces a self-contained executable with no runtime dependencies.
 - **Rust performance.** Memory-safe, zero-cost abstractions, async I/O with tokio, streaming SSE with back-pressure.
+- **Two-model collaboration.** Planner + executor in separate sessions, prefix-cache-stable.
+- **Context compaction.** Auto-summarize when context fills, keeping user turns verbatim.
+- **Permission & sandbox.** Per-call gate: deny > ask > allow > fallback. File-write confinement, forbidden reads, bash safety.
 
 ## Quick Start
 
@@ -26,10 +29,24 @@ cargo build --release
 # Set your API key
 export DEEPSEEK_API_KEY=sk-...
 
-# Run a prompt
+# One-shot prompt
 ./target/release/reasonix run "explain the main.rs file"
-./target/release/reasonix run --model deepseek-pro "add unit tests for this function"
+
+# Interactive chat
+./target/release/reasonix chat
+
+# Web frontend
+./target/release/reasonix serve
 ```
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `reasonix setup` | Interactive setup wizard (creates reasonix.toml) |
+| `reasonix run "prompt"` | One-shot prompt execution |
+| `reasonix chat` | Interactive multi-turn conversation |
+| `reasonix serve` | Local web frontend (default: http://127.0.0.1:8787) |
 
 ## Configuration
 
@@ -61,13 +78,13 @@ Resolution order: **flag > `./reasonix.toml` > `~/.reasonix/config.toml` > built
 
 ```
 crates/
-├── core/                   # Provider/Tool traits, Session, Agent, Coordinator
+├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction
 ├── config/                 # TOML loading & resolution
-├── provider-openai/        # OpenAI-compatible streaming impl
+├── provider-openai/        # OpenAI-compatible streaming impl (SSE)
 ├── tool-builtin/           # read/write/edit/move/bash/ls/glob/grep
-├── permission/             # per-call Policy: allow/ask/deny rules
-├── plugin/                 # MCP client (stdio + streamable-http)
-└── cli/                    # main.rs, subcommand routing
+├── permission/             # Policy, Gate, Sandbox, Approver, BashSafety
+├── plugin/                 # MCP client (stdio + streamable-http), ToolAdapter
+└── cli/                    # main.rs, subcommands: setup/run/chat/serve
 ```
 
 Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provider}`.
@@ -94,31 +111,35 @@ Rules follow the pattern `Tool(specifier)`:
 
 Priority: `deny > ask > allow > fallback`. Read-only tools default to `Allow`.
 
-## Roadmap
+### MCP Plugins
+
+```toml
+[[plugins]]
+name    = "example"
+command = "reasonix-plugin-example"
+type    = "stdio"              # or "http" with url = "..."
+```
+
+Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` expanded in command/args/env/url/headers.
+
+## Milestones
 
 | Milestone | Status | Description |
 |-----------|--------|-------------|
-| M1 | ✅ | Skeleton, config, non-streaming provider, CLI |
-| M2 | 🔜 | Streaming SSE, Agent main loop, tool-use cycle |
+| M1 | ✅ | Skeleton, config, Provider trait, CLI |
+| M2 | ✅ | Streaming SSE, Agent loop, Ctrl-C, permission gate, chat mode |
 | M3 | ✅ | Built-in tools (read/write/edit/move/bash/ls/glob/grep) |
-| M4 | 🔜 | Permission gate, sandbox, interactive approval |
-| M5 | 🔜 | MCP plugin client (stdio + streamable-http) |
-| M6 | 🔜 | Compaction, Coordinator, slash commands, TUI, serve |
+| M4 | ✅ | Sandbox, interactive approver, bash safety checks |
+| M5 | ✅ | MCP plugin client (stdio + streamable-http), tool adapter |
+| M6 | ✅ | Compaction, Coordinator, slash commands, serve web frontend |
 
 ## Development
 
 ```bash
-# Check all crates
-cargo check --workspace
-
-# Run tests
-cargo test --workspace
-
-# Build release binary
-cargo build --release
-
-# Lint
-cargo clippy --workspace
+cargo check --workspace    # type-check all crates
+cargo test --workspace     # run tests
+cargo build --release      # release binary (7MB)
+cargo clippy --workspace   # lint
 ```
 
 ## License

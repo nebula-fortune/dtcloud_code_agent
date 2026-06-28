@@ -55,4 +55,9 @@ impl Session {
     pub fn clear(&mut self) {
         self.messages.clear();
     }
+
+    /// Create a session from existing messages (used after compaction).
+    pub fn from_messages(messages: Vec<Message>) -> Self {
+        Self { messages }
+    }
 }

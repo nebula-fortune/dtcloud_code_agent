@@ -1,0 +1,207 @@
+//! Context compaction: summarize old turns when context window fills up.
+//!
+//! When prompt_tokens reach compactRatio × context_window, fold the session:
+//! - User turns and prior digests are kept verbatim
+//! - The remaining assistant/tool work is summarized in-place
+//! - Dropped originals are archived to ~/.reasonix/archive/<timestamp>.jsonl
+
+use crate::message::{Message, Role};
+use crate::provider::{Provider, Request};
+use crate::session::Session;
+use crate::error::Result;
+use std::path::{Path, PathBuf};
+use tracing;
+
+/// Compaction configuration.
+#[derive(Debug, Clone)]
+pub struct CompactionConfig {
+    /// Context window in tokens (0 = disable compaction).
+    pub context_window: u32,
+    /// Ratio of context window to trigger compaction (default 0.8).
+    pub compact_ratio: f64,
+    /// Directory for archived messages.
+    pub archive_dir: PathBuf,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> Self {
+        let archive_dir = dirs::reasonix_home().join("archive");
+        Self {
+            context_window: 0,
+            compact_ratio: 0.8,
+            archive_dir,
+        }
+    }
+}
+
+impl CompactionConfig {
+    /// Whether compaction is enabled.
+    pub fn enabled(&self) -> bool {
+        self.context_window > 0
+    }
+
+    /// Token threshold to trigger compaction.
+    pub fn threshold(&self) -> u32 {
+        ((self.context_window as f64) * self.compact_ratio) as u32
+    }
+
+    /// Check if compaction should trigger based on current prompt tokens.
+    pub fn should_compact(&self, prompt_tokens: u32) -> bool {
+        self.enabled() && prompt_tokens >= self.threshold()
+    }
+}
+
+/// Perform compaction on a session.
+/// Returns the number of messages that were folded.
+pub async fn compact(
+    session: &mut Session,
+    provider: &dyn Provider,
+    config: &CompactionConfig,
+) -> Result<u32> {
+    if !config.enabled() {
+        return Ok(0);
+    }
+
+    let messages = session.messages();
+    if messages.len() <= 4 {
+        return Ok(0); // Too few messages to compact
+    }
+
+    tracing::info!(
+        messages = messages.len(),
+        "starting context compaction"
+    );
+
+    // Partition: keep user turns and digests verbatim, fold the rest.
+    let mut kept = Vec::new();
+    let mut to_fold = Vec::new();
+
+    for msg in messages {
+        match msg.role {
+            Role::System | Role::User => {
+                kept.push(msg.clone());
+            }
+            Role::Assistant => {
+                // Check if this is a digest (summary from prior compaction).
+                if is_digest(msg) {
+                    kept.push(msg.clone());
+                } else {
+                    to_fold.push(msg.clone());
+                }
+            }
+            Role::Tool => {
+                // Tool results fold with their parent assistant turn.
+                to_fold.push(msg.clone());
+            }
+        }
+    }
+
+    if to_fold.is_empty() {
+        return Ok(0);
+    }
+
+    // Archive the folded messages.
+    archive_messages(&to_fold, &config.archive_dir)?;
+
+    // Summarize the folded content.
+    let summary = summarize(&to_fold, provider).await?;
+
+    // Build the compacted session.
+    let digest = Message {
+        role: Role::Assistant,
+        content: format!("[Compacted] {}", summary),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        is_error: None,
+    };
+
+    kept.push(digest);
+
+    // Replace session messages.
+    *session = Session::from_messages(kept);
+
+    let folded_count = to_fold.len() as u32;
+    tracing::info!(folded = folded_count, "compaction complete");
+    Ok(folded_count)
+}
+
+/// Check if an assistant message is a digest from prior compaction.
+fn is_digest(msg: &Message) -> bool {
+    msg.content.starts_with("[Compacted]")
+}
+
+/// Summarize folded messages using the provider.
+async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<String> {
+    let context: Vec<String> = messages
+        .iter()
+        .map(|m| {
+            let role = match m.role {
+                Role::System => "system",
+                Role::User => "user",
+                Role::Assistant => "assistant",
+                Role::Tool => "tool",
+            };
+            format!("{}: {}", role, m.content.chars().take(500).collect::<String>())
+        })
+        .collect();
+
+    let prompt = format!(
+        "Summarize the following conversation turns concisely, preserving key facts, decisions, and outcomes:\n\n{}",
+        context.join("\n")
+    );
+
+    let request = Request {
+        messages: vec![Message::user(&prompt)],
+        tools: Vec::new(), // No tools for summarization
+        model: None,
+    };
+
+    let response = provider.complete(request).await?;
+    Ok(response.text)
+}
+
+/// Archive messages to a JSONL file.
+fn archive_messages(messages: &[Message], archive_dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(archive_dir).map_err(|e| {
+        crate::error::CoreError::ConfigError(format!("failed to create archive dir: {}", e))
+    })?;
+
+    let timestamp = chrono_now();
+    let path = archive_dir.join(format!("{}.jsonl", timestamp));
+
+    let mut lines = Vec::new();
+    for msg in messages {
+        let line = serde_json::to_string(msg).unwrap_or_default();
+        lines.push(line);
+    }
+
+    let content = lines.join("\n");
+    std::fs::write(&path, content).map_err(|e| {
+        crate::error::CoreError::ConfigError(format!("failed to write archive: {}", e))
+    })?;
+
+    tracing::debug!(path = %path.display(), "archived {} messages", messages.len());
+    Ok(())
+}
+
+/// Simple timestamp for archive filenames.
+fn chrono_now() -> String {
+    // Use std::time as a simple fallback.
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!("{}", secs)
+}
+
+/// Get the Reasonix home directory.
+mod dirs {
+    use std::path::PathBuf;
+    pub fn reasonix_home() -> PathBuf {
+        if let Ok(home) = std::env::var("HOME") {
+            PathBuf::from(home).join(".reasonix")
+        } else {
+            PathBuf::from(".reasonix")
+        }
+    }
+}
