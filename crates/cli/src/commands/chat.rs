@@ -1,0 +1,226 @@
+//! Chat command: interactive multi-turn conversation.
+
+use std::io::{self, BufRead, Write};
+
+/// Run an interactive chat loop.
+pub async fn chat(
+    model_override: Option<&str>,
+    max_steps: Option<u32>,
+    yolo: bool,
+) -> anyhow::Result<()> {
+    // Load config.
+    let config = reasonix_config::loader::load(None, model_override)
+        .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
+
+    if config.providers.is_empty() {
+        anyhow::bail!(
+            "No providers configured. Run `reasonix setup` first or create a reasonix.toml."
+        );
+    }
+
+    // Register the "openai" provider factory.
+    reasonix_provider_openai::register();
+
+    // Instantiate the default provider.
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
+
+    let provider_cfg = reasonix_core::provider::ProviderConfig {
+        name: provider_entry.name.clone(),
+        kind: provider_entry.kind.clone(),
+        base_url: provider_entry.base_url.clone(),
+        model: provider_entry.model.clone(),
+        api_key_env: provider_entry.api_key_env.clone(),
+        extra: provider_entry.extra.clone(),
+    };
+
+    let provider = reasonix_core::provider::new_provider(provider_cfg)
+        .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
+    let provider = std::sync::Arc::from(provider);
+
+    // Build tool registry with all built-ins.
+    let mut registry = reasonix_core::tool::Registry::new();
+    for tool in reasonix_tool_builtin::all_builtins() {
+        registry.register(tool);
+    }
+    let registry = std::sync::Arc::new(registry);
+
+    // Build permission gate.
+    let permission_gate = build_permission_gate(&config, yolo);
+
+    // Build agent config.
+    let agent_config = reasonix_core::agent::AgentConfig {
+        max_steps: max_steps.unwrap_or(config.agent.max_steps).max(1),
+        system_prompt: super::default_system_prompt(),
+    };
+
+    // Create agent.
+    let mut agent = reasonix_core::agent::Agent::new(provider, registry, agent_config);
+    if let Some(gate) = permission_gate {
+        agent = agent.with_permission_gate(gate);
+    }
+
+    // Wire up Ctrl-C.
+    let cancel = agent.cancel_token();
+    let cancel_clone = cancel.clone();
+    ctrlc::set_handler(move || {
+        cancel_clone.cancel();
+    })?;
+
+    // Print welcome.
+    eprintln!("\x1b[1mReasonix\x1b[0m — DeepSeek-native AI coding agent");
+    eprintln!("Type your prompt and press Enter. Ctrl-C to cancel, Ctrl-D to quit.\n");
+
+    let stdin = io::stdin();
+    let mut stdin_lock = stdin.lock();
+
+    loop {
+        // Check if cancelled.
+        if cancel.is_cancelled() {
+            eprintln!("\nCancelled.");
+            break;
+        }
+
+        // Print prompt.
+        eprint!("\x1b[1;32m❯\x1b[0m ");
+        io::stderr().flush()?;
+
+        // Read input.
+        let mut input = String::new();
+        match stdin_lock.read_line(&mut input) {
+            Ok(0) => {
+                // EOF (Ctrl-D).
+                eprintln!();
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                anyhow::bail!("read error: {}", e);
+            }
+        }
+
+        let input = input.trim();
+        if input.is_empty() {
+            continue;
+        }
+
+        // Handle slash commands.
+        if input.starts_with('/') {
+            match handle_slash_command(input) {
+                SlashCommandResult::Continue => continue,
+                SlashCommandResult::Quit => break,
+            }
+        }
+
+        // Run agent.
+        match agent.run(input).await {
+            Ok(()) => {}
+            Err(reasonix_core::error::CoreError::Cancelled) => {
+                eprintln!("\n\x1b[33mCancelled.\x1b[0m");
+                // Reset the cancellation token for next turn.
+                // (CancellationToken is one-shot, so we need a new one.)
+                // For now, just break.
+                break;
+            }
+            Err(reasonix_core::error::CoreError::MaxStepsExceeded) => {
+                eprintln!("\n\x1b[33mMax steps exceeded.\x1b[0m");
+            }
+            Err(e) => {
+                eprintln!("\n\x1b[31mError:\x1b[0m {}", e);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Build a permission gate from config.
+fn build_permission_gate(
+    config: &reasonix_config::Config,
+    yolo: bool,
+) -> Option<reasonix_core::agent::PermissionGate> {
+    if yolo {
+        // YOLO mode: allow everything.
+        return None;
+    }
+
+    let policy = reasonix_permission::policy_from_config(
+        &config.permissions.mode,
+        &config.permissions.deny,
+        &config.permissions.allow,
+        &config.permissions.ask,
+    );
+
+    Some(Box::new(move |tool_name, read_only, args| {
+        let subject = extract_subject(tool_name, args);
+        let decision = policy.decide(tool_name, read_only, &subject);
+        match decision {
+            reasonix_permission::Decision::Allow => Ok(()),
+            reasonix_permission::Decision::Deny => {
+                Err(format!("tool '{}' denied by permission policy", tool_name))
+            }
+            reasonix_permission::Decision::Ask => {
+                // Non-interactive: auto-allow (interactive prompting will be added with TUI).
+                Ok(())
+            }
+        }
+    }))
+}
+
+/// Extract subject from tool args for permission matching.
+fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
+    let obj = match args.as_object() {
+        Some(o) => o,
+        None => return String::new(),
+    };
+
+    if tool_name.eq_ignore_ascii_case("bash") {
+        if let Some(v) = obj.get("command").and_then(|v| v.as_str()) {
+            return v.to_string();
+        }
+    }
+    if let Some(v) = obj.get("path").and_then(|v| v.as_str()) {
+        return v.to_string();
+    }
+    if let Some(v) = obj.get("file_path").and_then(|v| v.as_str()) {
+        return v.to_string();
+    }
+    if let Some(v) = obj.get("pattern").and_then(|v| v.as_str()) {
+        return v.to_string();
+    }
+    String::new()
+}
+
+enum SlashCommandResult {
+    Continue,
+    Quit,
+}
+
+fn handle_slash_command(input: &str) -> SlashCommandResult {
+    match input {
+        "/quit" | "/exit" | "/q" => {
+            eprintln!("Goodbye!");
+            SlashCommandResult::Quit
+        }
+        "/help" | "/h" => {
+            eprintln!("\n\x1b[1mSlash Commands:\x1b[0m");
+            eprintln!("  /help, /h    — Show this help");
+            eprintln!("  /quit, /q    — Quit");
+            eprintln!("  /clear       — Clear conversation history");
+            eprintln!();
+            SlashCommandResult::Continue
+        }
+        "/clear" => {
+            eprintln!("(conversation cleared — TODO: implement session reset)");
+            SlashCommandResult::Continue
+        }
+        _ => {
+            eprintln!("\x1b[33mUnknown command: {}\x1b[0m  Type /help for available commands.", input);
+            SlashCommandResult::Continue
+        }
+    }
+}

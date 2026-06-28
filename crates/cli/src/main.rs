@@ -10,7 +10,7 @@ use clap::Parser;
 #[command(version)]
 struct Cli {
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(clap::Subcommand)]
@@ -25,6 +25,18 @@ enum Commands {
         #[arg(long, short)]
         model: Option<String>,
         /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// YOLO mode: skip permission prompts.
+        #[arg(long)]
+        yolo: bool,
+    },
+    /// Interactive multi-turn chat.
+    Chat {
+        /// Model override (provider name or provider/model).
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps per turn (0 = unlimited).
         #[arg(long)]
         max_steps: Option<u32>,
         /// YOLO mode: skip permission prompts.
@@ -46,13 +58,18 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Setup => commands::setup().await?,
-        Commands::Run {
+        None | Some(Commands::Setup) => commands::setup().await?,
+        Some(Commands::Run {
             prompt,
             model,
             max_steps,
             yolo,
-        } => commands::run(&prompt, model.as_deref(), max_steps, yolo).await?,
+        }) => commands::run(&prompt, model.as_deref(), max_steps, yolo).await?,
+        Some(Commands::Chat {
+            model,
+            max_steps,
+            yolo,
+        }) => commands::chat::chat(model.as_deref(), max_steps, yolo).await?,
     }
 
     Ok(())
