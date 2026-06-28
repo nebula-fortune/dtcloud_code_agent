@@ -4,6 +4,7 @@ use crate::error::{CoreError, Result};
 use crate::message::Message;
 use crate::provider::{Chunk, Provider, Request};
 use crate::session::Session;
+use crate::session_store;
 use crate::tool::Registry;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -18,6 +19,8 @@ pub struct AgentConfig {
     pub max_steps: u32,
     /// System prompt prepended to every session.
     pub system_prompt: String,
+    /// Session ID for persistence (empty = no persistence).
+    pub session_id: String,
 }
 
 impl Default for AgentConfig {
@@ -27,6 +30,7 @@ impl Default for AgentConfig {
             system_prompt: String::from(
                 "You are a helpful coding assistant. Use the available tools to accomplish tasks.",
             ),
+            session_id: String::new(),
         }
     }
 }
@@ -39,6 +43,8 @@ pub struct Agent {
     session: Session,
     cancel: CancellationToken,
     permission_gate: Option<Arc<PermissionGate>>,
+    total_prompt_tokens: u32,
+    total_completion_tokens: u32,
 }
 
 impl Agent {
@@ -57,6 +63,28 @@ impl Agent {
             session,
             cancel,
             permission_gate: None,
+            total_prompt_tokens: 0,
+            total_completion_tokens: 0,
+        }
+    }
+
+    /// Create an agent with a restored session.
+    pub fn with_session(
+        provider: Arc<dyn Provider>,
+        tool_registry: Arc<Registry>,
+        config: AgentConfig,
+        session: Session,
+    ) -> Self {
+        let cancel = CancellationToken::new();
+        Self {
+            provider,
+            tool_registry,
+            config,
+            session,
+            cancel,
+            permission_gate: None,
+            total_prompt_tokens: 0,
+            total_completion_tokens: 0,
         }
     }
 
@@ -66,14 +94,19 @@ impl Agent {
         self
     }
 
-    /// Get the cancellation token (to wire up Ctrl-C).
+    /// Get the cancellation token.
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel.clone()
     }
 
-    /// Request cancellation (e.g. from a signal handler).
+    /// Request cancellation.
     pub fn cancel(&self) {
         self.cancel.cancel();
+    }
+
+    /// Get token usage stats.
+    pub fn token_usage(&self) -> (u32, u32) {
+        (self.total_prompt_tokens, self.total_completion_tokens)
     }
 
     /// Check permission for a tool call.
@@ -86,39 +119,40 @@ impl Agent {
         if let Some(gate) = &self.permission_gate {
             gate(tool_name, read_only, args)
         } else {
-            Ok(()) // no gate = allow all
+            Ok(())
+        }
+    }
+
+    /// Persist a message to session store.
+    fn persist_message(&self, msg: &Message) {
+        if !self.config.session_id.is_empty() {
+            let _ = session_store::append_message(&self.config.session_id, msg);
         }
     }
 
     /// Run the agent loop with a user prompt.
     pub async fn run(&mut self, input: &str) -> Result<()> {
-        self.session.push(Message::user(input));
+        let user_msg = Message::user(input);
+        self.persist_message(&user_msg);
+        self.session.push(user_msg);
         let mut step = 0u32;
 
         loop {
-            // Check cancellation.
             if self.cancel.is_cancelled() {
                 return Err(CoreError::Cancelled);
             }
-
             if self.config.max_steps > 0 && step >= self.config.max_steps {
                 return Err(CoreError::MaxStepsExceeded);
             }
             step += 1;
 
-            tracing::info!(step, "agent loop iteration");
-
-            // Build request with tool schemas.
             let request = Request {
                 messages: self.session.messages().to_vec(),
                 tools: self.tool_registry.schemas(),
                 model: None,
             };
 
-            // Stream from provider.
             let mut rx = self.provider.stream(request).await?;
-
-            // Collect text and tool calls from the stream.
             let mut text = String::new();
             let mut tool_calls = Vec::new();
 
@@ -135,7 +169,8 @@ impl Agent {
                                     tool_calls.push(tc);
                                 }
                                 Chunk::Usage { prompt_tokens, completion_tokens } => {
-                                    tracing::debug!(prompt_tokens, completion_tokens, "usage stats");
+                                    self.total_prompt_tokens += prompt_tokens;
+                                    self.total_completion_tokens += completion_tokens;
                                 }
                             },
                             None => break,
@@ -148,52 +183,52 @@ impl Agent {
             }
             eprintln!();
 
-            // If no tool calls, the turn is done.
             if tool_calls.is_empty() {
-                self.session.push(Message::assistant(&text));
+                let msg = Message::assistant(&text);
+                self.persist_message(&msg);
+                self.session.push(msg);
                 return Ok(());
             }
 
-            // Add the assistant message with tool calls.
-            self.session
-                .push(Message::assistant_with_tool_calls(&text, tool_calls.clone()));
+            let msg = Message::assistant_with_tool_calls(&text, tool_calls.clone());
+            self.persist_message(&msg);
+            self.session.push(msg);
 
-            // Execute each tool call.
             for tc in &tool_calls {
                 if self.cancel.is_cancelled() {
                     return Err(CoreError::Cancelled);
                 }
 
-                // Display tool invocation.
                 eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
                 if !tc.arguments.is_empty() {
-                    let display = format_args_pretty(&tc.arguments);
-                    eprintln!("  \x1b[90m{}\x1b[0m", display);
+                    eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
                 }
 
                 let result = self.execute_tool(tc).await;
                 match &result {
                     Ok(content) => {
-                        let display = truncate_result(content, 500);
-                        eprintln!("  \x1b[32m✓\x1b[0m {}", display);
-                        self.session.push(Message {
+                        eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(content, 500));
+                        let msg = Message {
                             role: crate::message::Role::Tool,
                             content: content.clone(),
                             tool_calls: Vec::new(),
                             tool_call_id: Some(tc.id.clone()),
                             is_error: Some(false),
-                        });
+                        };
+                        self.persist_message(&msg);
+                        self.session.push(msg);
                     }
                     Err(e) => {
                         eprintln!("  \x1b[31m✗\x1b[0m {}", e);
-                        tracing::warn!(tool = %tc.name, error = %e, "tool execution failed");
-                        self.session.push(Message {
+                        let msg = Message {
                             role: crate::message::Role::Tool,
                             content: format!("Tool error: {}", e),
                             tool_calls: Vec::new(),
                             tool_call_id: Some(tc.id.clone()),
                             is_error: Some(true),
-                        });
+                        };
+                        self.persist_message(&msg);
+                        self.session.push(msg);
                     }
                 }
             }
@@ -201,7 +236,7 @@ impl Agent {
         }
     }
 
-    /// Execute a single tool call (with permission check and cancellation).
+    /// Execute a single tool call.
     async fn execute_tool(&self, tc: &crate::message::ToolCall) -> Result<String> {
         let tool = self
             .tool_registry
@@ -214,15 +249,10 @@ impl Agent {
             serde_json::from_str(&tc.arguments)?
         };
 
-        // Permission check.
         if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
-            tracing::warn!(tool = %tc.name, reason = %reason, "permission denied");
             return Err(CoreError::ToolError(format!("Permission denied: {}", reason)));
         }
 
-        tracing::info!(tool = %tc.name, "executing tool");
-
-        // Execute with cancellation.
         tokio::select! {
             result = tool.execute(args) => result,
             _ = self.cancel.cancelled() => Err(CoreError::Cancelled),
@@ -233,23 +263,22 @@ impl Agent {
     pub fn session(&self) -> &Session {
         &self.session
     }
+
+    /// Get the session ID.
+    pub fn session_id(&self) -> &str {
+        &self.config.session_id
+    }
 }
 
-/// Pretty-print tool arguments, truncated.
 fn format_args_pretty(args: &str) -> String {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(args) {
         let s = serde_json::to_string_pretty(&val).unwrap_or_else(|_| args.to_string());
-        if s.len() > 200 {
-            format!("{}…", &s[..200])
-        } else {
-            s
-        }
+        if s.len() > 200 { format!("{}…", &s[..200]) } else { s }
     } else {
         args.to_string()
     }
 }
 
-/// Truncate tool result for display.
 fn truncate_result(content: &str, max: usize) -> String {
     if content.len() > max {
         format!("{}…\n  ({} bytes total)", &content[..max], content.len())

@@ -12,6 +12,8 @@ mod move_file;
 mod search_replace;
 mod change_dir;
 mod auto_fix;
+mod use_skill;
+mod memory_tools;
 
 use reasonix_core::tool::Tool;
 use std::sync::Arc;
@@ -30,5 +32,9 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(search_replace::SearchReplace),
         Arc::new(change_dir::ChangeDir),
         Arc::new(auto_fix::AutoFix),
+        Arc::new(use_skill::UseSkill),
+        Arc::new(memory_tools::Remember),
+        Arc::new(memory_tools::Recall),
+        Arc::new(memory_tools::Forget),
     ]
 }

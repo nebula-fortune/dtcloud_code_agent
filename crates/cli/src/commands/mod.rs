@@ -65,10 +65,13 @@ pub async fn run(
     // Build permission gate.
     let permission_gate = build_permission_gate(&config, yolo);
 
-    // Build agent config.
+    // Build agent config with session persistence and project instructions.
+    let session_id = reasonix_core::session_store::new_session_id();
+    let system_prompt = reasonix_core::project_instructions::build_system_prompt(&default_system_prompt());
     let agent_config = reasonix_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
-        system_prompt: default_system_prompt(),
+        system_prompt,
+        session_id,
     };
 
     // Create agent.
