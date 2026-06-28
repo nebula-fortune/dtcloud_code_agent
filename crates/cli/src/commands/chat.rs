@@ -138,6 +138,55 @@ pub async fn chat(
     Ok(())
 }
 
+pub async fn chat_tui(
+    model_override: Option<&str>,
+    max_steps: Option<u32>,
+    yolo: bool,
+) -> anyhow::Result<()> {
+    // Load config.
+    let config = reasonix_config::loader::load(None, model_override)
+        .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
+
+    if config.providers.is_empty() {
+        anyhow::bail!("No providers configured. Run `reasonix setup` first.");
+    }
+
+    reasonix_provider_openai::register();
+
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
+
+    let provider_cfg = reasonix_core::provider::ProviderConfig {
+        name: provider_entry.name.clone(),
+        kind: provider_entry.kind.clone(),
+        base_url: provider_entry.base_url.clone(),
+        model: provider_entry.model.clone(),
+        api_key_env: provider_entry.api_key_env.clone(),
+        extra: provider_entry.extra.clone(),
+    };
+
+    let provider = reasonix_core::provider::new_provider(provider_cfg)
+        .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
+    let provider = std::sync::Arc::from(provider);
+
+    let mut registry = reasonix_core::tool::Registry::new();
+    for tool in reasonix_tool_builtin::all_builtins() {
+        registry.register(tool);
+    }
+    let registry = std::sync::Arc::new(registry);
+
+    let agent_config = reasonix_core::agent::AgentConfig {
+        max_steps: max_steps.unwrap_or(config.agent.max_steps),
+        system_prompt: super::default_system_prompt(),
+    };
+
+    crate::tui::app::run_tui(provider, registry, agent_config).await
+}
+
 /// Build a permission gate from config.
 fn build_permission_gate(
     config: &reasonix_config::Config,

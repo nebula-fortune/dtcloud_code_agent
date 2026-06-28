@@ -33,6 +33,8 @@ async-trait = "0.1"
 once_cell = "1"
 tokio-stream = "0.1"
 tokio-util = "0.7"
+ratatui = "0.29"
+crossterm = "0.28"
 
 # Internal crates share these paths.
 reasonix-core = { path = "crates/core" }

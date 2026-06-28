@@ -1,6 +1,7 @@
 //! Reasonix CLI: the main entry point.
 
 mod commands;
+mod tui;
 
 use clap::Parser;
 
@@ -31,7 +32,7 @@ enum Commands {
         #[arg(long)]
         yolo: bool,
     },
-    /// Interactive multi-turn chat.
+    /// Interactive multi-turn chat (terminal UI).
     Chat {
         /// Model override (provider name or provider/model).
         #[arg(long, short)]
@@ -42,6 +43,9 @@ enum Commands {
         /// YOLO mode: skip permission prompts.
         #[arg(long)]
         yolo: bool,
+        /// Use simple line-based UI instead of TUI.
+        #[arg(long)]
+        simple: bool,
     },
     /// Start a local web frontend.
     Serve {
@@ -84,7 +88,14 @@ async fn main() -> anyhow::Result<()> {
             model,
             max_steps,
             yolo,
-        }) => commands::chat::chat(model.as_deref(), max_steps, yolo).await?,
+            simple,
+        }) => {
+            if simple {
+                commands::chat::chat(model.as_deref(), max_steps, yolo).await?
+            } else {
+                commands::chat::chat_tui(model.as_deref(), max_steps, yolo).await?
+            }
+        }
         Some(Commands::Serve {
             addr,
             model,

@@ -1,0 +1,203 @@
+//! TUI application state and main loop.
+
+use crossterm::{
+    event::{KeyCode, KeyEvent, KeyModifiers},
+    terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::prelude::*;
+use ratatui::backend::CrosstermBackend;
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use crate::tui::event::{self, Event};
+use crate::tui::ui;
+
+/// A chat entry in the transcript.
+#[derive(Debug, Clone)]
+pub enum ChatEntry {
+    User(String),
+    Assistant(String),
+    Tool { name: String, result: String, success: bool },
+    System(String),
+}
+
+/// Application state.
+pub struct App {
+    pub entries: Vec<ChatEntry>,
+    pub input: String,
+    pub cursor_pos: usize,
+    pub input_focused: bool,
+    pub should_quit: bool,
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self {
+            entries: vec![ChatEntry::System("Reasonix — DeepSeek-native AI coding agent".to_string())],
+            input: String::new(),
+            cursor_pos: 0,
+            input_focused: true,
+            should_quit: false,
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) -> Option<String> {
+        match key.code {
+            KeyCode::Enter => {
+                let input = self.input.trim().to_string();
+                if !input.is_empty() {
+                    self.entries.push(ChatEntry::User(input.clone()));
+                    self.input.clear();
+                    self.cursor_pos = 0;
+                    return Some(input);
+                }
+                None
+            }
+            KeyCode::Char(c) => {
+                self.input.insert(self.cursor_pos, c);
+                self.cursor_pos += 1;
+                None
+            }
+            KeyCode::Backspace => {
+                if self.cursor_pos > 0 {
+                    self.cursor_pos -= 1;
+                    self.input.remove(self.cursor_pos);
+                }
+                None
+            }
+            KeyCode::Delete => {
+                if self.cursor_pos < self.input.len() {
+                    self.input.remove(self.cursor_pos);
+                }
+                None
+            }
+            KeyCode::Left => {
+                if self.cursor_pos > 0 {
+                    self.cursor_pos -= 1;
+                }
+                None
+            }
+            KeyCode::Right => {
+                if self.cursor_pos < self.input.len() {
+                    self.cursor_pos += 1;
+                }
+                None
+            }
+            KeyCode::Home => { self.cursor_pos = 0; None }
+            KeyCode::End => { self.cursor_pos = self.input.len(); None }
+            KeyCode::Esc => { self.should_quit = true; None }
+            _ => None,
+        }
+    }
+}
+
+/// Run the TUI chat loop.
+pub async fn run_tui(
+    provider: Arc<dyn reasonix_core::provider::Provider>,
+    registry: Arc<reasonix_core::tool::Registry>,
+    agent_config: reasonix_core::agent::AgentConfig,
+) -> anyhow::Result<()> {
+    // Setup terminal.
+    terminal::enable_raw_mode()?;
+    let mut stdout = std::io::stdout();
+    crossterm::execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    let mut app = App::new();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _handle = event::spawn_event_loop(tx);
+
+    // Create agent.
+    let mut agent = reasonix_core::agent::Agent::new(provider, registry, agent_config);
+
+    // Main loop.
+    loop {
+        // Render.
+        terminal.draw(|f| ui::render(f, &app))?;
+
+        // Handle events.
+        if let Some(ev) = rx.recv().await {
+            match ev {
+                Event::Key(key) => {
+                    // Handle Ctrl-C and Ctrl-D.
+                    if key.modifiers.contains(KeyModifiers::CONTROL) {
+                        match key.code {
+                            KeyCode::Char('c') | KeyCode::Char('d') => {
+                                app.should_quit = true;
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    if app.should_quit {
+                        break;
+                    }
+
+                    // Handle input.
+                    if let Some(user_input) = app.handle_key(key) {
+                        if app.should_quit {
+                            break;
+                        }
+
+                        // Run agent in background, streaming results back.
+                        // For simplicity, we run synchronously and update the UI after.
+                        drop(terminal.draw(|f| ui::render(f, &app))?);
+
+                        // We need to run the agent but capture output instead of eprintln.
+                        // For now, use a simple approach: run agent, then show result.
+                        match run_agent_turn(&mut agent, &user_input).await {
+                            Ok(turn_result) => {
+                                for entry in turn_result {
+                                    app.entries.push(entry);
+                                }
+                            }
+                            Err(e) => {
+                                app.entries.push(ChatEntry::System(format!("Error: {}", e)));
+                            }
+                        }
+                    }
+                }
+                Event::Resize(_, _) => {}
+                _ => {}
+            }
+        }
+
+        if app.should_quit {
+            break;
+        }
+    }
+
+    // Restore terminal.
+    terminal::disable_raw_mode()?;
+    crossterm::execute!(std::io::stdout(), LeaveAlternateScreen)?;
+
+    Ok(())
+}
+
+/// Run a single agent turn and capture the transcript entries.
+async fn run_agent_turn(
+    agent: &mut reasonix_core::agent::Agent,
+    input: &str,
+) -> anyhow::Result<Vec<ChatEntry>> {
+    // For the TUI, we need a version of agent.run that returns entries instead of printing.
+    // For now, we use a simplified approach: run the agent and capture what we can.
+    let result = agent.run(input).await;
+    let mut entries = Vec::new();
+
+    match result {
+        Ok(()) => {
+            // Get the last assistant message from the session.
+            if let Some(msg) = agent.session().messages().iter().rev().find(|m| m.role == reasonix_core::message::Role::Assistant) {
+                entries.push(ChatEntry::Assistant(msg.content.clone()));
+            }
+        }
+        Err(reasonix_core::error::CoreError::Cancelled) => {
+            entries.push(ChatEntry::System("Cancelled.".to_string()));
+        }
+        Err(e) => {
+            entries.push(ChatEntry::System(format!("Error: {}", e)));
+        }
+    }
+
+    Ok(entries)
+}
