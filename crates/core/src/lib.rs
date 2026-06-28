@@ -10,3 +10,7 @@ pub mod compaction;
 pub mod coordinator;
 pub mod slash_command;
 pub mod session_store;
+pub mod skills;
+pub mod project_instructions;
+pub mod memory;
+pub mod provider_presets;

@@ -1,0 +1,100 @@
+//! Provider presets: built-in configurations for common model providers.
+
+use crate::provider::ProviderConfig;
+use std::collections::HashMap;
+
+/// A provider preset template.
+pub struct ProviderPreset {
+    pub kind: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_key_env: String,
+}
+
+/// Get a provider preset by name.
+pub fn get_preset(name: &str) -> Option<ProviderPreset> {
+    match name {
+        "deepseek-chat" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://api.deepseek.com".to_string(),
+            model: "deepseek-chat".to_string(),
+            api_key_env: "DEEPSEEK_API_KEY".to_string(),
+        }),
+        "deepseek-reasoner" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://api.deepseek.com".to_string(),
+            model: "deepseek-reasoner".to_string(),
+            api_key_env: "DEEPSEEK_API_KEY".to_string(),
+        }),
+        "glm-4" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://open.bigmodel.cn/api/paas/v4".to_string(),
+            model: "glm-4".to_string(),
+            api_key_env: "GLM_API_KEY".to_string(),
+        }),
+        "glm-4-flash" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://open.bigmodel.cn/api/paas/v4".to_string(),
+            model: "glm-4-flash".to_string(),
+            api_key_env: "GLM_API_KEY".to_string(),
+        }),
+        "qwen-turbo" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
+            model: "qwen-turbo".to_string(),
+            api_key_env: "DASHSCOPE_API_KEY".to_string(),
+        }),
+        "qwen-plus" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
+            model: "qwen-plus".to_string(),
+            api_key_env: "DASHSCOPE_API_KEY".to_string(),
+        }),
+        "claude" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://api.anthropic.com/v1".to_string(),
+            model: "claude-sonnet-4-20250514".to_string(),
+            api_key_env: "ANTHROPIC_API_KEY".to_string(),
+        }),
+        "ollama" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "http://localhost:11434/v1".to_string(),
+            model: "llama3".to_string(),
+            api_key_env: "OLLAMA_API_KEY".to_string(),
+        }),
+        "siliconflow" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://api.siliconflow.cn/v1".to_string(),
+            model: "Qwen/Qwen2.5-7B-Instruct".to_string(),
+            api_key_env: "SILICONFLOW_API_KEY".to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// Convert a preset to a ProviderConfig.
+pub fn preset_to_config(name: &str, preset: &ProviderPreset) -> ProviderConfig {
+    ProviderConfig {
+        name: name.to_string(),
+        kind: preset.kind.clone(),
+        base_url: preset.base_url.clone(),
+        model: preset.model.clone(),
+        api_key_env: preset.api_key_env.clone(),
+        extra: HashMap::new(),
+    }
+}
+
+/// List all available presets.
+pub fn list_presets() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("deepseek-chat",    "DeepSeek Chat (deepseek-chat)"),
+        ("deepseek-reasoner","DeepSeek Reasoner (deepseek-reasoner)"),
+        ("glm-4",            "智谱 GLM-4"),
+        ("glm-4-flash",      "智谱 GLM-4 Flash"),
+        ("qwen-turbo",       "通义千问 Turbo"),
+        ("qwen-plus",        "通义千问 Plus"),
+        ("claude",           "Claude Sonnet 4"),
+        ("ollama",           "Ollama (local, llama3)"),
+        ("siliconflow",      "SiliconFlow (Qwen2.5-7B)"),
+    ]
+}
