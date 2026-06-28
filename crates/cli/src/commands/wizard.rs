@@ -24,22 +24,24 @@ pub fn first_run_wizard() -> Result<(), String> {
 
     // Step 2: Provider.
     eprintln!("\n\x1b[1mStep 2/3: AI Provider\x1b[0m");
-    eprintln!("  1) DeepSeek (deepseek-chat)");
-    eprintln!("  2) 智谱 GLM-4 Flash");
-    eprintln!("  3) 通义千问 Turbo");
-    eprintln!("  4) Ollama (local)");
-    eprintln!("  5) Custom OpenAI-compatible");
+    let presets = reasonix_core::provider_presets::list_presets();
+    for (i, (_, desc)) in presets.iter().enumerate() {
+        eprintln!("  {}) {}", i + 1, desc);
+    }
+    eprintln!("  {}) Custom OpenAI-compatible", presets.len() + 1);
     eprint!("\n  Select [1]: ");
     io::stderr().flush().map_err(|e| e.to_string())?;
 
     input.clear();
     io::stdin().lock().read_line(&mut input).map_err(|e| e.to_string())?;
 
-    let (name, kind, base_url, model, api_key_env): (String,String,String,String,String) = match input.trim() {
-        "2" => ("glm-4-flash".into(), "openai".into(), "https://open.bigmodel.cn/api/paas/v4".into(), "glm-4-flash".into(), "GLM_API_KEY".into()),
-        "3" => ("qwen-turbo".into(), "openai".into(), "https://dashscope.aliyuncs.com/compatible-mode/v1".into(), "qwen-turbo".into(), "DASHSCOPE_API_KEY".into()),
-        "4" => ("ollama".into(), "openai".into(), "http://localhost:11434/v1".into(), "llama3".into(), "OLLAMA_API_KEY".into()),
-        "5" => {
+    let (name, kind, base_url, model, api_key_env): (String,String,String,String,String) = {
+        let choice: usize = input.trim().parse().unwrap_or(1);
+        if choice >= 1 && choice <= presets.len() {
+            let (preset_name, _) = presets[choice - 1];
+            let preset = reasonix_core::provider_presets::get_preset(preset_name).unwrap();
+            (preset_name.into(), preset.kind, preset.base_url, preset.model, preset.api_key_env)
+        } else {
             eprint!("  Base URL: ");
             io::stderr().flush().map_err(|e| e.to_string())?;
             let mut url = String::new();
@@ -54,7 +56,6 @@ pub fn first_run_wizard() -> Result<(), String> {
             io::stdin().lock().read_line(&mut env_var).map_err(|e| e.to_string())?;
             ("custom".into(), "openai".into(), url.trim().into(), m.trim().into(), env_var.trim().into())
         }
-        _ => ("deepseek-flash".into(), "openai".into(), "https://api.deepseek.com".into(), "deepseek-chat".into(), "DEEPSEEK_API_KEY".into()),
     };
 
     // Step 3: Confirm.
