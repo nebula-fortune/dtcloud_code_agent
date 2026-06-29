@@ -62,6 +62,27 @@ enum Commands {
         #[arg(long)]
         yolo: bool,
     },
+    /// Manage plugins (install/list/remove).
+    Plugin {
+        #[command(subcommand)]
+        action: PluginAction,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum PluginAction {
+    /// Clone a plugin repo into ~/.reasonix/plugins/ and surface its skills/commands.
+    Install {
+        /// Git URL or local path to clone.
+        url: String,
+    },
+    /// List installed plugins.
+    List,
+    /// Remove an installed plugin.
+    Remove {
+        /// Plugin name.
+        name: String,
+    },
 }
 
 #[tokio::main]
@@ -102,6 +123,7 @@ async fn main() -> anyhow::Result<()> {
             max_steps,
             yolo,
         }) => commands::serve::serve(&addr, model.as_deref(), max_steps, yolo).await?,
+        Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
     }
 
     Ok(())

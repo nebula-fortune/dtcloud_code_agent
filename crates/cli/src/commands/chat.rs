@@ -269,9 +269,12 @@ fn handle_slash_command(input: &str) -> SlashCommandResult {
         }
         "/help" | "/h" => {
             eprintln!("\n\x1b[1mSlash Commands:\x1b[0m");
-            eprintln!("  /help, /h    — Show this help");
-            eprintln!("  /quit, /q    — Quit");
-            eprintln!("  /clear       — Clear conversation history");
+            eprintln!("  /help, /h                    — Show this help");
+            eprintln!("  /quit, /q                    — Quit");
+            eprintln!("  /clear                       — Clear conversation history");
+            eprintln!("  /plugin install <git-url>    — Clone a plugin repo into ~/.reasonix/plugins/");
+            eprintln!("  /plugin list                 — List installed plugins");
+            eprintln!("  /plugin remove <name>        — Remove an installed plugin");
             eprintln!();
             SlashCommandResult::Continue
         }
@@ -279,9 +282,111 @@ fn handle_slash_command(input: &str) -> SlashCommandResult {
             eprintln!("(conversation cleared — TODO: implement session reset)");
             SlashCommandResult::Continue
         }
+        s if s.starts_with("/plugin") => {
+            handle_plugin_command(s);
+            SlashCommandResult::Continue
+        }
         _ => {
             eprintln!("\x1b[33mUnknown command: {}\x1b[0m  Type /help for available commands.", input);
             SlashCommandResult::Continue
+        }
+    }
+}
+
+/// Handle `/plugin install|list|remove <arg>`.
+fn handle_plugin_command(input: &str) {
+    // Split off the leading "/plugin", then tokenize the rest.
+    let rest = input.trim().strip_prefix("/plugin").unwrap_or("").trim();
+    let mut parts = rest.split_whitespace();
+    let sub = parts.next().unwrap_or("");
+
+    match sub {
+        "" => {
+            eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url> | /plugin list | /plugin remove <name>");
+        }
+        "install" => {
+            let url = match parts.next() {
+                Some(u) => u,
+                None => {
+                    eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url>");
+                    return;
+                }
+            };
+            match reasonix_core::plugin_install::install(url) {
+                Ok(_) => {
+                    eprintln!("Skills/commands are surfaced to ~/.reasonix/ and load on next session.");
+                    if let Some(_toml) = std::fs::read_to_string(
+                        std::env::var("HOME").unwrap_or_default() + "/.reasonix/plugins"
+                    ).ok().and_then(|_| None::<String>) {
+                        // (MCP merge handled by caller if needed; surface note only.)
+                    }
+                    eprintln!("\x1b[90mNote: restart `reasonix chat` for new MCP servers to register.\x1b[0m");
+                }
+                Err(e) => {
+                    eprintln!("\x1b[31mInstall failed:\x1b[0m {}", e);
+                }
+            }
+        }
+        "list" => {
+            match reasonix_core::plugin_install::list_installed() {
+                Ok(plugins) if plugins.is_empty() => {
+                    eprintln!("No plugins installed. Try: /plugin install <git-url>");
+                }
+                Ok(plugins) => {
+                    eprintln!("\n\x1b[1mInstalled plugins ({}):\x1b[0m", plugins.len());
+                    for (name, path) in &plugins {
+                        let skill_marker = if path.join("SKILL.md").exists()
+                            || path.join(".reasonix").join("skills").is_dir()
+                            || path.join("skills").is_dir()
+                        {
+                            "skills"
+                        } else {
+                            ""
+                        };
+                        let cmd_marker = if path.join(".reasonix").join("commands").is_dir()
+                            || path.join("commands").is_dir()
+                        {
+                            "cmds"
+                        } else {
+                            ""
+                        };
+                        let mcp_marker = if path.join("plugin.toml").exists() { "mcp" } else { "" };
+                        let markers = [skill_marker, cmd_marker, mcp_marker]
+                            .iter()
+                            .filter(|s| !s.is_empty())
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        let markers = if markers.is_empty() { "-".to_string() } else { markers };
+                        eprintln!("  \x1b[36m{}\x1b[0m [{}] {}", name, markers, path.display());
+                    }
+                    eprintln!();
+                }
+                Err(e) => {
+                    eprintln!("\x1b[31mList failed:\x1b[0m {}", e);
+                }
+            }
+        }
+        "remove" => {
+            let name = match parts.next() {
+                Some(n) => n,
+                None => {
+                    eprintln!("\x1b[33mUsage:\x1b[0m /plugin remove <name>");
+                    return;
+                }
+            };
+            match reasonix_core::plugin_install::remove(name) {
+                Ok(true) => {}
+                Ok(false) => {
+                    eprintln!("\x1b[33mNo plugin named '{}' is installed.\x1b[0m", name);
+                }
+                Err(e) => {
+                    eprintln!("\x1b[31mRemove failed:\x1b[0m {}", e);
+                }
+            }
+        }
+        other => {
+            eprintln!("\x1b[33mUnknown /plugin subcommand:\x1b[0m {}  (install|list|remove)", other);
         }
     }
 }

@@ -47,7 +47,7 @@
 | 12 | OAuth 登录 | AtomGit OAuth 一键 | ❌ |
 | 13 | 图片/VL 预处理 | Ctrl+V 粘贴截图 + OCR | ❌ |
 | 14 | Daemon 模式 | HTTP/SSE API server | ✅ serve 已接入 Agent（`/api/chat` 真实跑 agent，`/api/tools` 列工具） |
-| 15 | Plugin 安装 | `/plugin install <git-repo>` | ❌ |
+| 15 | Plugin 安装 | `/plugin install <git-repo>` | ✅ `reasonix plugin install|list|remove` 子命令 + chat 内 `/plugin` slash；clone 到 `~/.reasonix/plugins/`，surface skills/commands，读 `plugin.toml` MCP 配置 |
 | 16 | 首次运行向导 | 3 步交互式 | ✅ 3 步向导（语言+Provider 预设+确认），幂等跳过，cwd 只读时回退 `~/.reasonix/config.toml` |
 | 17 | Bash 后台任务 | `run_in_background: true` | ✅ detached spawn + `~/.reasonix/bg/<pid>.log` |
 
