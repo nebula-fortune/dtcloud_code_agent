@@ -1,8 +1,8 @@
 //! read_symbol: read the complete source of a single symbol by name.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 
 pub struct ReadSymbol;
@@ -33,10 +33,10 @@ impl Tool for ReadSymbol {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         let content = tokio::fs::read_to_string(&args.file_path).await
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
                 format!("failed to read {}: {}", args.file_path, e)
             ))?;
 
@@ -55,7 +55,7 @@ impl Tool for ReadSymbol {
 
         let start = match start_line {
             Some(i) => i,
-            None => return Err(reasonix_core::error::CoreError::ToolError(
+            None => return Err(dtcloud_code_core::error::CoreError::ToolError(
                 format!("symbol '{}' not found in {}", args.symbol_name, args.file_path)
             )),
         };

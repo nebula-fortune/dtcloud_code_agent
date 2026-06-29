@@ -1,10 +1,10 @@
 [package]
-name = "reasonix-plugin-example"
+name = "plugin-example"
 version = "0.1.0"
 edition = "2021"
 
 [[bin]]
-name = "reasonix-plugin-example"
+name = "plugin-example"
 path = "src/main.rs"
 
 [dependencies]

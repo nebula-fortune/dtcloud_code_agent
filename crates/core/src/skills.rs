@@ -31,13 +31,13 @@ impl SkillRegistry {
 
     /// Load skills from both global and project directories.
     pub fn load_all(&mut self) {
-        // Global: ~/.reasonix/skills/
+        // Global: ~/.dtcloud-code/skills/
         if let Ok(home) = std::env::var("HOME") {
-            let global_dir = PathBuf::from(home).join(".reasonix").join("skills");
+            let global_dir = PathBuf::from(home).join(".dtcloud-code").join("skills");
             self.load_from_dir(&global_dir);
         }
-        // Project: .reasonix/skills/
-        let project_dir = PathBuf::from(".reasonix").join("skills");
+        // Project: .dtcloud-code/skills/
+        let project_dir = PathBuf::from(".dtcloud-code").join("skills");
         self.load_from_dir(&project_dir);
     }
 

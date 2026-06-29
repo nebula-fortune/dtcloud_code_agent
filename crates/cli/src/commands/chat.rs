@@ -9,17 +9,17 @@ pub async fn chat(
     yolo: bool,
 ) -> anyhow::Result<()> {
     // Load config.
-    let config = reasonix_config::loader::load(None, model_override)
+    let config = dtcloud_code_config::loader::load(None, model_override)
         .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
 
     if config.providers.is_empty() {
         anyhow::bail!(
-            "No providers configured. Run `reasonix setup` first or create a reasonix.toml."
+            "No providers configured. Run `dtcloud-code setup` first or create a dtcloud-code."
         );
     }
 
     // Register the "openai" provider factory.
-    reasonix_provider_openai::register();
+    dtcloud_code_provider_openai::register();
 
     // Instantiate the default provider.
     let provider_entry = config
@@ -29,7 +29,7 @@ pub async fn chat(
         .or_else(|| config.providers.first())
         .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
 
-    let provider_cfg = reasonix_core::provider::ProviderConfig {
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
         name: provider_entry.name.clone(),
         kind: provider_entry.kind.clone(),
         base_url: provider_entry.base_url.clone(),
@@ -38,16 +38,16 @@ pub async fn chat(
         extra: provider_entry.extra.clone(),
     };
 
-    let provider = reasonix_core::provider::new_provider(provider_cfg)
+    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
     let provider = std::sync::Arc::from(provider);
 
     // Build tool registry with all built-ins + codegraph tools.
-    let mut registry = reasonix_core::tool::Registry::new();
-    for tool in reasonix_tool_builtin::all_builtins() {
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins() {
         registry.register(tool);
     }
-    for tool in reasonix_tool_codegraph::all_codegraph_tools() {
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
     let registry = std::sync::Arc::new(registry);
@@ -56,20 +56,20 @@ pub async fn chat(
     let permission_gate = build_permission_gate(&config, yolo);
 
     // Build agent config with session persistence and project instructions.
-    let session_id = reasonix_core::session_store::new_session_id();
-    let system_prompt = reasonix_core::project_instructions::build_system_prompt(&super::default_system_prompt());
-    let agent_config = reasonix_core::agent::AgentConfig {
+    let session_id = dtcloud_code_core::session_store::new_session_id();
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&super::default_system_prompt());
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,
     };
 
     // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
-    let mut agent = reasonix_core::agent::Agent::new(provider, registry, agent_config);
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
-    let agent: std::sync::Arc<tokio::sync::Mutex<reasonix_core::agent::Agent>> =
+    let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));
 
     // Wire up Ctrl-C (use a dedicated token; agent is behind the mutex now).
@@ -80,11 +80,11 @@ pub async fn chat(
     })?;
 
     // Background session manager + completion notifications.
-    let mut bg_manager = reasonix_core::bg_session::BgManager::new();
-    let (bg_tx, mut bg_rx) = tokio::sync::mpsc::unbounded_channel::<(usize, reasonix_core::bg_session::BgStatus)>();
+    let mut bg_manager = dtcloud_code_core::bg_session::BgManager::new();
+    let (bg_tx, mut bg_rx) = tokio::sync::mpsc::unbounded_channel::<(usize, dtcloud_code_core::bg_session::BgStatus)>();
 
     // Print welcome.
-    eprintln!("\x1b[1mReasonix\x1b[0m — DeepSeek-native AI coding agent");
+    eprintln!("\x1b[1mDtcloudCode\x1b[0m — DeepSeek-native AI coding agent");
     eprintln!("Type your prompt and press Enter. Ctrl-C to cancel, Ctrl-D to quit.\n");
 
     let stdin = io::stdin();
@@ -95,10 +95,10 @@ pub async fn chat(
         while let Ok((id, status)) = bg_rx.try_recv() {
             bg_manager.update_status(id, status.clone());
             match status {
-                reasonix_core::bg_session::BgStatus::Done => {
+                dtcloud_code_core::bg_session::BgStatus::Done => {
                     eprintln!("\n\x1b[1;36m[bg #{} done]\x1b[0m", id);
                 }
-                reasonix_core::bg_session::BgStatus::Error(e) => {
+                dtcloud_code_core::bg_session::BgStatus::Error(e) => {
                     eprintln!("\n\x1b[1;31m[bg #{} error: {}]\x1b[0m", id, e);
                 }
                 _ => {}
@@ -148,11 +148,11 @@ pub async fn chat(
         drop(agent);
         match result {
             Ok(()) => {}
-            Err(reasonix_core::error::CoreError::Cancelled) => {
+            Err(dtcloud_code_core::error::CoreError::Cancelled) => {
                 eprintln!("\n\x1b[33mCancelled.\x1b[0m");
                 break;
             }
-            Err(reasonix_core::error::CoreError::MaxStepsExceeded) => {
+            Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
                 eprintln!("\n\x1b[33mMax steps exceeded.\x1b[0m");
             }
             Err(e) => {
@@ -170,14 +170,14 @@ pub async fn chat_tui(
     _yolo: bool,
 ) -> anyhow::Result<()> {
     // Load config.
-    let config = reasonix_config::loader::load(None, model_override)
+    let config = dtcloud_code_config::loader::load(None, model_override)
         .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
 
     if config.providers.is_empty() {
-        anyhow::bail!("No providers configured. Run `reasonix setup` first.");
+        anyhow::bail!("No providers configured. Run `dtcloud-code setup` first.");
     }
 
-    reasonix_provider_openai::register();
+    dtcloud_code_provider_openai::register();
 
     let provider_entry = config
         .providers
@@ -186,7 +186,7 @@ pub async fn chat_tui(
         .or_else(|| config.providers.first())
         .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
 
-    let provider_cfg = reasonix_core::provider::ProviderConfig {
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
         name: provider_entry.name.clone(),
         kind: provider_entry.kind.clone(),
         base_url: provider_entry.base_url.clone(),
@@ -195,22 +195,22 @@ pub async fn chat_tui(
         extra: provider_entry.extra.clone(),
     };
 
-    let provider = reasonix_core::provider::new_provider(provider_cfg)
+    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
     let provider = std::sync::Arc::from(provider);
 
-    let mut registry = reasonix_core::tool::Registry::new();
-    for tool in reasonix_tool_builtin::all_builtins() {
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins() {
         registry.register(tool);
     }
-    for tool in reasonix_tool_codegraph::all_codegraph_tools() {
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
     let registry = std::sync::Arc::new(registry);
 
-    let session_id = reasonix_core::session_store::new_session_id();
-    let system_prompt = reasonix_core::project_instructions::build_system_prompt(&super::default_system_prompt());
-    let agent_config = reasonix_core::agent::AgentConfig {
+    let session_id = dtcloud_code_core::session_store::new_session_id();
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&super::default_system_prompt());
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,
@@ -221,15 +221,15 @@ pub async fn chat_tui(
 
 /// Build a permission gate from config.
 fn build_permission_gate(
-    config: &reasonix_config::Config,
+    config: &dtcloud_code_config::Config,
     yolo: bool,
-) -> Option<reasonix_core::agent::PermissionGate> {
+) -> Option<dtcloud_code_core::agent::PermissionGate> {
     if yolo {
         // YOLO mode: allow everything.
         return None;
     }
 
-    let policy = reasonix_permission::policy_from_config(
+    let policy = dtcloud_code_permission::policy_from_config(
         &config.permissions.mode,
         &config.permissions.deny,
         &config.permissions.allow,
@@ -240,11 +240,11 @@ fn build_permission_gate(
         let subject = extract_subject(tool_name, args);
         let decision = policy.decide(tool_name, read_only, &subject);
         match decision {
-            reasonix_permission::Decision::Allow => Ok(()),
-            reasonix_permission::Decision::Deny => {
+            dtcloud_code_permission::Decision::Allow => Ok(()),
+            dtcloud_code_permission::Decision::Deny => {
                 Err(format!("tool '{}' denied by permission policy", tool_name))
             }
-            reasonix_permission::Decision::Ask => {
+            dtcloud_code_permission::Decision::Ask => {
                 // Non-interactive: auto-allow (interactive prompting will be added with TUI).
                 Ok(())
             }
@@ -283,9 +283,9 @@ enum SlashCommandResult {
 
 async fn handle_slash_command(
     input: &str,
-    bg_manager: &mut reasonix_core::bg_session::BgManager,
-    agent: &std::sync::Arc<tokio::sync::Mutex<reasonix_core::agent::Agent>>,
-    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, reasonix_core::bg_session::BgStatus)>,
+    bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
+    agent: &std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>,
+    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
 ) -> SlashCommandResult {
     match input {
         "/quit" | "/exit" | "/q" => {
@@ -301,7 +301,7 @@ async fn handle_slash_command(
             eprintln!("  /bg <prompt>                 — Run a prompt in the background");
             eprintln!("  /bg list                     — List background sessions");
             eprintln!("  /bg drop <N>                 — Drop background session N");
-            eprintln!("  /plugin install <git-url>    — Clone a plugin repo into ~/.reasonix/plugins/");
+            eprintln!("  /plugin install <git-url>    — Clone a plugin repo into ~/.dtcloud-code/plugins/");
             eprintln!("  /plugin list                 — List installed plugins");
             eprintln!("  /plugin remove <name>        — Remove an installed plugin");
             eprintln!();
@@ -333,9 +333,9 @@ async fn handle_slash_command(
 /// Handle `/bg <prompt>` | `/bg list` | `/bg drop <N>`.
 async fn handle_bg_command(
     input: &str,
-    bg_manager: &mut reasonix_core::bg_session::BgManager,
-    agent: &std::sync::Arc<tokio::sync::Mutex<reasonix_core::agent::Agent>>,
-    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, reasonix_core::bg_session::BgStatus)>,
+    bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
+    agent: &std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>,
+    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
 ) {
     let rest = input.trim().strip_prefix("/bg").unwrap_or("").trim();
     if rest.is_empty() {
@@ -350,9 +350,9 @@ async fn handle_bg_command(
             eprintln!("\n\x1b[1mBackground sessions ({}):\x1b[0m", sessions.len());
             for s in sessions {
                 let status = match &s.status {
-                    reasonix_core::bg_session::BgStatus::Running => "\x1b[33mrunning\x1b[0m",
-                    reasonix_core::bg_session::BgStatus::Done => "\x1b[32mdone\x1b[0m",
-                    reasonix_core::bg_session::BgStatus::Error(_) => "\x1b[31merror\x1b[0m",
+                    dtcloud_code_core::bg_session::BgStatus::Running => "\x1b[33mrunning\x1b[0m",
+                    dtcloud_code_core::bg_session::BgStatus::Done => "\x1b[32mdone\x1b[0m",
+                    dtcloud_code_core::bg_session::BgStatus::Error(_) => "\x1b[31merror\x1b[0m",
                 };
                 eprintln!("  #{} [{}] {}", s.id, status, s.prompt);
             }
@@ -401,15 +401,15 @@ fn handle_plugin_command(input: &str) {
                     return;
                 }
             };
-            match reasonix_core::plugin_install::install(url) {
+            match dtcloud_code_core::plugin_install::install(url) {
                 Ok(_) => {
-                    eprintln!("Skills/commands are surfaced to ~/.reasonix/ and load on next session.");
+                    eprintln!("Skills/commands are surfaced to ~/.dtcloud-code/ and load on next session.");
                     if let Some(_toml) = std::fs::read_to_string(
-                        std::env::var("HOME").unwrap_or_default() + "/.reasonix/plugins"
+                        std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins"
                     ).ok().and_then(|_| None::<String>) {
                         // (MCP merge handled by caller if needed; surface note only.)
                     }
-                    eprintln!("\x1b[90mNote: restart `reasonix chat` for new MCP servers to register.\x1b[0m");
+                    eprintln!("\x1b[90mNote: restart `dtcloud-code chat` for new MCP servers to register.\x1b[0m");
                 }
                 Err(e) => {
                     eprintln!("\x1b[31mInstall failed:\x1b[0m {}", e);
@@ -417,7 +417,7 @@ fn handle_plugin_command(input: &str) {
             }
         }
         "list" => {
-            match reasonix_core::plugin_install::list_installed() {
+            match dtcloud_code_core::plugin_install::list_installed() {
                 Ok(plugins) if plugins.is_empty() => {
                     eprintln!("No plugins installed. Try: /plugin install <git-url>");
                 }
@@ -425,14 +425,14 @@ fn handle_plugin_command(input: &str) {
                     eprintln!("\n\x1b[1mInstalled plugins ({}):\x1b[0m", plugins.len());
                     for (name, path) in &plugins {
                         let skill_marker = if path.join("SKILL.md").exists()
-                            || path.join(".reasonix").join("skills").is_dir()
+                            || path.join(".dtcloud-code").join("skills").is_dir()
                             || path.join("skills").is_dir()
                         {
                             "skills"
                         } else {
                             ""
                         };
-                        let cmd_marker = if path.join(".reasonix").join("commands").is_dir()
+                        let cmd_marker = if path.join(".dtcloud-code").join("commands").is_dir()
                             || path.join("commands").is_dir()
                         {
                             "cmds"
@@ -464,7 +464,7 @@ fn handle_plugin_command(input: &str) {
                     return;
                 }
             };
-            match reasonix_core::plugin_install::remove(name) {
+            match dtcloud_code_core::plugin_install::remove(name) {
                 Ok(true) => {}
                 Ok(false) => {
                     eprintln!("\x1b[33mNo plugin named '{}' is installed.\x1b[0m", name);
@@ -488,11 +488,11 @@ fn handle_image_command(input: &str) {
         return;
     }
     // Use the read_image tool's execute directly.
-    let tool = reasonix_tool_builtin::read_image::ReadImage;
+    let tool = dtcloud_code_tool_builtin::read_image::ReadImage;
     let args = serde_json::json!({ "path": rest, "metadata_only": false });
     // We can't await here (not async), so run in a blocking context.
     let rt = tokio::runtime::Handle::current();
-    match rt.block_on(reasonix_core::tool::Tool::execute(&tool, args)) {
+    match rt.block_on(dtcloud_code_core::tool::Tool::execute(&tool, args)) {
         Ok(output) => {
             // Print a truncated version — the base64 payload can be huge.
             let lines: Vec<&str> = output.lines().collect();

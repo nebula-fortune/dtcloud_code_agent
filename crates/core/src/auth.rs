@@ -1,5 +1,5 @@
 //! OAuth login: persist AtomGit (or any OAuth2 Authorization Code) tokens
-//! to `~/.reasonix/auth.json`, and look them up later so providers can use
+//! to `~/.dtcloud-code/auth.json`, and look them up later so providers can use
 //! them instead of a static API key env var.
 //!
 //! The actual OAuth HTTP dance (browser launch + local callback server +
@@ -45,10 +45,10 @@ pub struct AuthStore {
     pub tokens: std::collections::BTreeMap<String, AuthToken>,
 }
 
-/// Path to the auth store: `~/.reasonix/auth.json`.
+/// Path to the auth store: `~/.dtcloud-code/auth.json`.
 pub fn auth_store_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
-    Some(PathBuf::from(home).join(".reasonix").join("auth.json"))
+    Some(PathBuf::from(home).join(".dtcloud-code").join("auth.json"))
 }
 
 /// Load the auth store from disk. Missing file → empty store.
@@ -66,7 +66,7 @@ pub fn load_store() -> AuthStore {
     }
 }
 
-/// Save the auth store to disk (creates `~/.reasonix` if missing).
+/// Save the auth store to disk (creates `~/.dtcloud-code` if missing).
 /// Permissions are tightened to 0600 on unix so the bearer isn't world-readable.
 pub fn save_store(store: &AuthStore) -> std::io::Result<()> {
     let path = auth_store_path()

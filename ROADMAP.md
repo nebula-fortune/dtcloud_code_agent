@@ -1,6 +1,6 @@
-# Reasonix Roadmap
+# DtcloudCode Roadmap
 
-> 基于 [DeepSeek-Reasonix](https://github.com/esengine/DeepSeek-Reasonix) (Go) 和 [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) (Rust) 的差距分析，规划后续补充方向。
+> 基于 [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode) (Go) 和 [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) (Rust) 的差距分析，规划后续补充方向。
 
 ## 已完成里程碑
 
@@ -44,12 +44,12 @@
 
 | # | 特性 | AtomCode | 我们 |
 |---|------|----------|------|
-| 12 | OAuth 登录 | AtomGit OAuth 一键 | ✅ `reasonix login/logout` 子命令，Authorization Code 流程（本地回调 server + 浏览器打开 + code 换 token），token 存 `~/.reasonix/auth.json`（chmod 600），多 issuer 支持 |
+| 12 | OAuth 登录 | AtomGit OAuth 一键 | ✅ `dtcloud-code login/logout` 子命令，Authorization Code 流程（本地回调 server + 浏览器打开 + code 换 token），token 存 `~/.dtcloud-code/auth.json`（chmod 600），多 issuer 支持 |
 | 13 | 图片/VL 预处理 | Ctrl+V 粋试截图 + OCR | ✅ `read_image` 工具（base64+元数据+PNG/JPEG 尺寸解析），TUI Ctrl+V 剪贴板图片粘贴（xclip/wl-paste/pbpaste），chat `/image <path>` slash 命令 |
 | 14 | Daemon 模式 | HTTP/SSE API server | ✅ serve 已接入 Agent（`/api/chat` 真实跑 agent，`/api/tools` 列工具） |
-| 15 | Plugin 安装 | `/plugin install <git-repo>` | ✅ `reasonix plugin install|list|remove` 子命令 + chat 内 `/plugin` slash；clone 到 `~/.reasonix/plugins/`，surface skills/commands，读 `plugin.toml` MCP 配置 |
-| 16 | 首次运行向导 | 3 步交互式 | ✅ 3 步向导（语言+Provider 预设+确认），幂等跳过，cwd 只读时回退 `~/.reasonix/config.toml` |
-| 17 | Bash 后台任务 | `run_in_background: true` | ✅ detached spawn + `~/.reasonix/bg/<pid>.log` |
+| 15 | Plugin 安装 | `/plugin install <git-repo>` | ✅ `dtcloud-code plugin install|list|remove` 子命令 + chat 内 `/plugin` slash；clone 到 `~/.dtcloud-code/plugins/`，surface skills/commands，读 `plugin.toml` MCP 配置 |
+| 16 | 首次运行向导 | 3 步交互式 | ✅ 3 步向导（语言+Provider 预设+确认），幂等跳过，cwd 只读时回退 `~/.dtcloud-code/config.toml` |
+| 17 | Bash 后台任务 | `run_in_background: true` | ✅ detached spawn + `~/.dtcloud-code/bg/<pid>.log` |
 
 ---
 
@@ -80,7 +80,7 @@
 
 | 功能 | 实现要点 |
 |------|----------|
-| Session 持久化 | `~/.reasonix/sessions/<project-hash>/<id>.jsonl`，每次 turn 追加写入 |
+| Session 持久化 | `~/.dtcloud-code/sessions/<project-hash>/<id>.jsonl`，每次 turn 追加写入 |
 | `/resume` | 列出历史 session，选择恢复 |
 | `/undo` | 回退到指定 turn，从 session 文件重放 |
 | `/clear` | 清空当前 session 消息，保留 session ID |
@@ -97,9 +97,9 @@
 
 | 功能 | 实现要点 |
 |------|----------|
-| Skills 系统 | `SKILL.md` + YAML frontmatter（name/description），加载自 `~/.reasonix/skills/` + `.reasonix/skills/`，`use_skill` 工具，`$` 菜单触发 |
-| 项目指令 | `.reasonix.md` 文件，内容注入 system prompt，项目级约定（技术栈/代码风格/命令） |
-| 永久记忆 | `~/.reasonix/memory/` 目录，`remember`/`forget`/`memory` 工具，BM25 检索 |
+| Skills 系统 | `SKILL.md` + YAML frontmatter（name/description），加载自 `~/.dtcloud-code/skills/` + `.dtcloud-code/skills/`，`use_skill` 工具，`$` 菜单触发 |
+| 项目指令 | `.dtcloud-code.md` 文件，内容注入 system prompt，项目级约定（技术栈/代码风格/命令） |
+| 永久记忆 | `~/.dtcloud-code/memory/` 目录，`remember`/`forget`/`memory` 工具，BM25 检索 |
 | Provider 预设 | 内置 Claude/GLM/Qwen/Ollama/SiliconFlow 配置模板，`/provider` 命令管理 |
 
 **预估工时**：3-4h
@@ -111,7 +111,7 @@
 | `/bg` 后台 Session | 最多 16 槽位，tokio task 后台运行，`/bg list`/`/bg N`/`/bg drop N` |
 | Bash 后台 | `run_in_background: true` → `tokio::process::Command` detached，返回 PID + log path |
 | 首次向导 | 3 步交互：语言选择 → Provider 配置 → 完成 |
-| `/plugin install` | git clone 到 `~/.reasonix/plugins/`，加载 skills/commands/hooks |
+| `/plugin install` | git clone 到 `~/.dtcloud-code/plugins/`，加载 skills/commands/hooks |
 
 **预估工时**：2-3h
 
@@ -183,5 +183,39 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 ## 参考项目
 
-- [DeepSeek-Reasonix](https://github.com/esengine/DeepSeek-Reasonix) — Go 版，config/plugin-driven 架构参考
+- [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode) — Go 版，config/plugin-driven 架构参考
 - [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) — Rust 版，代码图谱/Skills/Session/多 Provider 参考
+
+## Phase 6：对标 OpenCode 体验深化（🔵 规划中）
+
+基于与 OpenCode 的差距分析，聚焦"体验核心 + 差异化 + 重投入"三梯队。
+
+### Phase 6a — 体验核心（~6h，P0）
+
+| # | 特性 | 实现要点 |
+|---|------|----------|
+| 6.1 | **Plan/Build 双模式 TUI 切换** | Tab 键切换：Plan 只读工具集 + 不写文件；Build 全工具。复用现有 permission_gate，运行时切换 |
+| 6.2 | **`@文件引用`** | TUI 输入 `@` 触发 fuzzy 文件搜索（复用 glob），选中插入消息上下文 |
+| 6.3 | **`todowrite` agent 工具** | 新工具：agent 自建任务清单（JSON 持久 `~/.dtcloud-code/todos/<session>.json`），多步任务跟踪 |
+| 6.4 | **`/undo` `/redo` 文件回滚** | 每次 edit/write 前 git stash 快照到 `~/.dtcloud-code/undo/<session>/`，`/undo` 回滚、`/redo` 重做 |
+
+### Phase 6b — 差异化（~5h，P1）
+
+| # | 特性 | 实现要点 |
+|---|------|----------|
+| 6.5 | **文件变更追踪 + diff 可视化** | session 内记录所有 edit/write/move，TUI 加 diff 面板（unified diff 渲染） |
+| 6.6 | **`AGENTS.md` 自动生成** | `dtcloud-code init` 命令：agent 分析项目结构（list_symbols + read 关键文件）生成 `.dtcloud-code.md` 约定文件 |
+| 6.7 | **外部编辑器集成** | chat 内 `\e` 或 `/editor` 触发 `$EDITOR` 写长消息，临时文件回读 |
+| 6.8 | **`apply_patch` 工具** | 新工具：应用 unified diff patch 文件，支持 hunk 定位 + 模糊匹配 |
+
+### Phase 6c — 重投入（~12h，P2）
+
+| # | 特性 | 实现要点 |
+|---|------|----------|
+| 6.9 | **LSP 集成** | 新 crate `dtcloud-code-lsp`：tower-lsp 客户端，goToDefinition/findReferences/hover/callHierarchy，自动检测项目语言启动对应 LSP |
+| 6.10 | **子代理系统** | `@general`/`@explore`/`@scout` 子代理，主代理可 spawn 并行子任务，结果回灌 |
+| 6.11 | **SQLite 持久化** | 迁移 JSONL → SQLite（session/消息/memory），结构化查询 + 索引 |
+
+**Phase 6 总预估**：~23h，完成后对标 OpenCode 核心体验。
+
+- [OpenCode](https://opencode.ai) — 体验对标参考（Plan/Build、@文件、LSP、子代理）

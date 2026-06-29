@@ -1,8 +1,8 @@
 //! blast_radius: estimate the impact of changing a file (who depends on it, transitively).
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ impl Tool for BlastRadius {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         let target = PathBuf::from(&args.file);
         let base = target.parent().unwrap_or(Path::new(".")).to_path_buf();

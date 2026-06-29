@@ -1,14 +1,14 @@
-# Reasonix (Rust)
+# DtcloudCode (Rust)
 
 面向终端的 DeepSeek 原生 AI 编程代理 —— 用 Rust 重写。
 
-> 灵感来自 [DeepSeek-Reasonix](https://github.com/esengine/DeepSeek-Reasonix)（Go 版），
+> 灵感来自 [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode)（Go 版），
 > 本项目是遵循相同配置驱动与插件驱动架构的 Rust 全新实现，
 > 围绕 DeepSeek 前缀缓存优化，长会话 token 成本更低。
 
 ## 特性
 
-- **配置驱动。** Provider、Agent、启用的工具和插件全部声明在 `reasonix.toml`，无硬编码模型。
+- **配置驱动。** Provider、Agent、启用的工具和插件全部声明在 `dtcloud-code.toml`，无硬编码模型。
 - **多模型可组合。** DeepSeek 作为预设；任何 OpenAI 兼容端点只需配置，无需改代码。
 - **插件驱动。** 外部工具通过 stdio JSON-RPC（MCP 兼容）以子进程运行；内置工具通过显式数组自注册。
 - **零摩擦分发。** 单一静态二进制；`cargo build --release` 产出无运行时依赖的可执行文件。
@@ -20,20 +20,20 @@
 # 构建
 cargo build --release
 
-# 初始化（创建 reasonix.toml）
-./target/release/reasonix setup
+# 初始化（创建 dtcloud-code.toml）
+./target/release/dtcloud-code setup
 
 # 设置 API Key
 export DEEPSEEK_API_KEY=sk-...
 
 # 运行
-./target/release/reasonix run "解释 main.rs 文件"
-./target/release/reasonix run --model deepseek-pro "为这个函数添加单元测试"
+./target/release/dtcloud-code run "解释 main.rs 文件"
+./target/release/dtcloud-code run --model deepseek-pro "为这个函数添加单元测试"
 ```
 
 ## 配置
 
-最小 `reasonix.toml`：
+最小 `dtcloud-code.toml`：
 
 ```toml
 default_model = "deepseek-flash"
@@ -55,7 +55,7 @@ deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
 allow = []
 ```
 
-解析顺序：**命令行标志 > `./reasonix.toml` > `~/.reasonix/config.toml` > 内置默认值**。
+解析顺序：**命令行标志 > `./dtcloud-code.toml` > `~/.dtcloud-code/config.toml` > 内置默认值**。
 
 ## 架构
 

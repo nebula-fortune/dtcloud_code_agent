@@ -7,7 +7,7 @@ use std::path::PathBuf;
 /// Get the sessions directory for a project.
 pub fn sessions_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = PathBuf::from(home).join(".reasonix").join("sessions");
+    let dir = PathBuf::from(home).join(".dtcloud-code").join("sessions");
     std::fs::create_dir_all(&dir).ok();
     dir
 }

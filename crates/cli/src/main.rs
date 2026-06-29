@@ -1,4 +1,4 @@
-//! Reasonix CLI: the main entry point.
+//! DtcloudCode CLI: the main entry point.
 
 mod commands;
 mod tui;
@@ -6,7 +6,7 @@ mod tui;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "reasonix")]
+#[command(name = "dtcloud-code")]
 #[command(about = "A DeepSeek-native AI coding agent for your terminal")]
 #[command(version)]
 struct Cli {
@@ -95,7 +95,7 @@ enum Commands {
 
 #[derive(clap::Subcommand)]
 pub enum PluginAction {
-    /// Clone a plugin repo into ~/.reasonix/plugins/ and surface its skills/commands.
+    /// Clone a plugin repo into ~/.dtcloud-code/plugins/ and surface its skills/commands.
     Install {
         /// Git URL or local path to clone.
         url: String,

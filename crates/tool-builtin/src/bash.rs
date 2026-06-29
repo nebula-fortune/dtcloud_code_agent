@@ -1,8 +1,8 @@
 //! bash tool: run a shell command.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -11,7 +11,7 @@ static BG_PID: AtomicU64 = AtomicU64::new(1);
 
 /// Global registry of background bash task log paths, keyed by a synthetic pid.
 /// Each background command writes its stdout/stderr to a log file under
-/// `~/.reasonix/bg/<pid>.log`. The agent retrieves output by reading the file.
+/// `~/.dtcloud-code/bg/<pid>.log`. The agent retrieves output by reading the file.
 fn bg_log_path(pid: u64) -> String {
     let dir = dirs_like_bg_dir();
     format!("{}/{}.log", dir, pid)
@@ -20,7 +20,7 @@ fn bg_log_path(pid: u64) -> String {
 /// Resolve the background log directory, creating it if needed.
 fn dirs_like_bg_dir() -> String {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = format!("{}/.reasonix/bg", home);
+    let dir = format!("{}/.dtcloud-code/bg", home);
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -48,7 +48,7 @@ impl Tool for Bash {
     }
 
     fn description(&self) -> &str {
-        "Run a shell command and return its stdout and stderr. Use timeout_seconds to limit execution time (default 120s). Set run_in_background=true to spawn a detached command and return immediately with a pid + log path (use Bash `tail -f ~/.reasonix/bg/<pid>.log` to follow)."
+        "Run a shell command and return its stdout and stderr. Use timeout_seconds to limit execution time (default 120s). Set run_in_background=true to spawn a detached command and return immediately with a pid + log path (use Bash `tail -f ~/.dtcloud-code/bg/<pid>.log` to follow)."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -69,7 +69,7 @@ impl Tool for Bash {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         if args.run_in_background {
             return self.spawn_background(&args.command).await;
@@ -83,8 +83,8 @@ impl Tool for Bash {
                 .output(),
         )
         .await
-        .map_err(|_| reasonix_core::error::CoreError::ToolError("command timed out".to_string()))?
-        .map_err(|e| reasonix_core::error::CoreError::ToolError(
+        .map_err(|_| dtcloud_code_core::error::CoreError::ToolError("command timed out".to_string()))?
+        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
             format!("failed to run command: {}", e)
         ))?;
 
@@ -150,8 +150,8 @@ impl Bash {
             Ok(())
         })
         .await
-        .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("spawn task failed: {}", e)))?
-        .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("failed to spawn background command: {}", e)))?;
+        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("spawn task failed: {}", e)))?
+        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("failed to spawn background command: {}", e)))?;
 
         Ok(format!(
             "Started in background.\npid: {}\nlog: {}\nFollow output with: tail -f {}",
@@ -182,7 +182,7 @@ mod tests {
     #[tokio::test]
     async fn bash_background_writes_log_file() {
         // Use a marker string unique enough to detect.
-        let marker = "reasonix-bg-marker-9f3a";
+        let marker = "dtcloud-code-bg-marker-9f3a";
         let out = Bash
             .execute(serde_json::json!({
                 "command": format!("echo {}", marker),

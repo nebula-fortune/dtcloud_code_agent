@@ -1,4 +1,4 @@
-//! Slash commands: custom commands loaded from .reasonix/commands/*.md
+//! Slash commands: custom commands loaded from .dtcloud-code/commands/*.md
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,9 +26,9 @@ impl SlashCommandRegistry {
         Self::default()
     }
 
-    /// Load commands from .reasonix/commands/*.md in the given directory.
+    /// Load commands from .dtcloud-code/commands/*.md in the given directory.
     pub fn load_from_dir(&mut self, dir: &Path) {
-        let commands_dir = dir.join(".reasonix").join("commands");
+        let commands_dir = dir.join(".dtcloud-code").join("commands");
         if !commands_dir.exists() {
             return;
         }

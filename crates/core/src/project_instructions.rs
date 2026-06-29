@@ -1,14 +1,14 @@
-//! Project instructions: load .reasonix.md and inject into system prompt.
+//! Project instructions: load .dtcloud-code.md and inject into system prompt.
 
 
 
-/// Load project instructions from .reasonix.md in the current or parent directories.
+/// Load project instructions from .dtcloud-code.md in the current or parent directories.
 pub fn load_project_instructions() -> Option<String> {
     // Search from current dir upward.
     let mut dir = std::env::current_dir().ok()?;
 
     loop {
-        let path = dir.join(".reasonix.md");
+        let path = dir.join(".dtcloud-code.md");
         if path.exists() {
             if let Ok(content) = std::fs::read_to_string(&path) {
                 if !content.trim().is_empty() {

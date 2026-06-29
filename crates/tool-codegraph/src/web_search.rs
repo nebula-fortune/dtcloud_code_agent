@@ -1,8 +1,8 @@
 //! web_search: search the web for information.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 
 pub struct WebSearch;
@@ -36,7 +36,7 @@ impl Tool for WebSearch {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         // Use DuckDuckGo HTML search (no API key needed).
         let url = format!(
@@ -47,19 +47,19 @@ impl Tool for WebSearch {
         let client = reqwest::Client::new();
         let resp = client
             .get(&url)
-            .header("User-Agent", "Mozilla/5.0 (compatible; Reasonix/0.1)")
+            .header("User-Agent", "Mozilla/5.0 (compatible; DtcloudCode/0.1)")
             .send()
             .await
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("search request failed: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("search request failed: {}", e)))?;
 
         if !resp.status().is_success() {
-            return Err(reasonix_core::error::CoreError::ToolError(
+            return Err(dtcloud_code_core::error::CoreError::ToolError(
                 format!("search returned status {}", resp.status())
             ));
         }
 
         let html = resp.text().await
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("read body failed: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {}", e)))?;
 
         // Parse results from DDG HTML.
         let results = parse_ddg_results(&html, args.max_results);

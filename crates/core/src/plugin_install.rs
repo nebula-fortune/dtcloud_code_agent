@@ -1,17 +1,17 @@
-//! Plugin installation: `git clone` a plugin repo into `~/.reasonix/plugins/`
+//! Plugin installation: `git clone` a plugin repo into `~/.dtcloud-code/plugins/`
 //! and surface its skills/commands/MCP server config to the agent.
 //!
 //! A plugin repo may contain any subset of:
-//! - `SKILL.md` / `.reasonix/skills/<name>/SKILL.md` — copied into `~/.reasonix/skills/`
-//! - `.reasonix/commands/*.md`                     — copied into `~/.reasonix/commands/`
+//! - `SKILL.md` / `.dtcloud-code/skills/<name>/SKILL.md` — copied into `~/.dtcloud-code/skills/`
+//! - `.dtcloud-code/commands/*.md`                     — copied into `~/.dtcloud-code/commands/`
 //! - `plugin.toml` with `[[plugins]]` MCP entries  — returned for the caller to merge
 //!   into the active config (the caller owns the toml round-trip).
 //!
 //! Layout after install:
 //! ```text
-//! ~/.reasonix/plugins/<name>/        ← the cloned repo
-//! ~/.reasonix/skills/<name>/         ← skills surfaced (namespaced under the plugin)
-//! ~/.reasonix/commands/<name>/*.md   ← commands surfaced
+//! ~/.dtcloud-code/plugins/<name>/        ← the cloned repo
+//! ~/.dtcloud-code/skills/<name>/         ← skills surfaced (namespaced under the plugin)
+//! ~/.dtcloud-code/commands/<name>/*.md   ← commands surfaced
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ pub enum InstallError {
     GitNotFound,
     /// `git clone` failed (stderr included).
     CloneFailed(String),
-    /// ~/.reasonix unreachable (HOME unset / dir creation failed).
+    /// ~/.dtcloud-code unreachable (HOME unset / dir creation failed).
     HomeUnavailable(String),
     /// A plugin with this name is already installed.
     AlreadyInstalled(String),
@@ -83,12 +83,12 @@ impl std::fmt::Display for InstallError {
 
 impl std::error::Error for InstallError {}
 
-/// Root of the per-user reasonix data dir (`~/.reasonix`), created if missing.
-fn reasonix_home() -> Result<PathBuf, InstallError> {
+/// Root of the per-user dtcloud-code data dir (`~/.dtcloud-code`), created if missing.
+fn dtcloud_code_home() -> Result<PathBuf, InstallError> {
     let home = std::env::var("HOME").map_err(|_| {
         InstallError::HomeUnavailable("$HOME is not set".to_string())
     })?;
-    let dir = PathBuf::from(home).join(".reasonix");
+    let dir = PathBuf::from(home).join(".dtcloud-code");
     std::fs::create_dir_all(&dir).map_err(|e| {
         InstallError::HomeUnavailable(format!("create {} failed: {}", dir.display(), e))
     })?;
@@ -121,7 +121,7 @@ pub fn install(repo_url: &str) -> Result<InstallOutcome, InstallError> {
     which_git().ok_or(InstallError::GitNotFound)?;
 
     let name = plugin_name_from_url(repo_url).ok_or(InstallError::InvalidRepoUrl)?;
-    let home = reasonix_home()?;
+    let home = dtcloud_code_home()?;
     let plugins_dir = home.join("plugins");
     std::fs::create_dir_all(&plugins_dir).map_err(|e| {
         InstallError::HomeUnavailable(format!("create {} failed: {}", plugins_dir.display(), e))
@@ -162,7 +162,7 @@ pub fn install(repo_url: &str) -> Result<InstallOutcome, InstallError> {
 
 /// List installed plugins (names + whether each has skills/commands/MCP).
 pub fn list_installed() -> Result<Vec<(String, PathBuf)>, InstallError> {
-    let home = reasonix_home()?;
+    let home = dtcloud_code_home()?;
     let plugins_dir = home.join("plugins");
     if !plugins_dir.exists() {
         return Ok(Vec::new());
@@ -196,7 +196,7 @@ pub fn list_installed() -> Result<Vec<(String, PathBuf)>, InstallError> {
 pub fn remove(name: &str) -> Result<bool, InstallError> {
     // Sanitize the name to prevent path traversal.
     let sanitized = plugin_name_from_url(name).ok_or(InstallError::InvalidRepoUrl)?;
-    let home = reasonix_home()?;
+    let home = dtcloud_code_home()?;
     let clone_path = home.join("plugins").join(&sanitized);
     if !clone_path.exists() {
         return Ok(false);
@@ -212,10 +212,10 @@ pub fn remove(name: &str) -> Result<bool, InstallError> {
     Ok(true)
 }
 
-/// Surface skills from the cloned repo into ~/.reasonix/skills/<plugin>/.
+/// Surface skills from the cloned repo into ~/.dtcloud-code/skills/<plugin>/.
 /// Recognized layouts:
 /// - repo/SKILL.md
-/// - repo/.reasonix/skills/<name>/SKILL.md
+/// - repo/.dtcloud-code/skills/<name>/SKILL.md
 /// - repo/skills/<name>/SKILL.md
 fn surface_skills(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<String> {
     let dest_root = home.join("skills").join(plugin_name);
@@ -231,7 +231,7 @@ fn surface_skills(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<Stri
     }
 
     // Case 2 & 3: scan a skills directory for <name>/SKILL.md.
-    for skills_dir in [clone_root.join(".reasonix").join("skills"), clone_root.join("skills")] {
+    for skills_dir in [clone_root.join(".dtcloud-code").join("skills"), clone_root.join("skills")] {
         if !skills_dir.is_dir() {
             continue;
         }
@@ -267,15 +267,15 @@ fn surface_skills(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<Stri
     surfaced
 }
 
-/// Surface slash commands from the cloned repo into ~/.reasonix/commands/<plugin>/.
+/// Surface slash commands from the cloned repo into ~/.dtcloud-code/commands/<plugin>/.
 /// Recognized layouts:
-/// - repo/.reasonix/commands/*.md
+/// - repo/.dtcloud-code/commands/*.md
 /// - repo/commands/*.md
 fn surface_commands(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<String> {
     let dest = home.join("commands").join(plugin_name);
     let mut surfaced = Vec::new();
 
-    for commands_dir in [clone_root.join(".reasonix").join("commands"), clone_root.join("commands")] {
+    for commands_dir in [clone_root.join(".dtcloud-code").join("commands"), clone_root.join("commands")] {
         if !commands_dir.is_dir() {
             continue;
         }

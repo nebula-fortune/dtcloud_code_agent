@@ -16,8 +16,8 @@ pub type Result<T> = std::result::Result<T, LoadError>;
 
 /// Load configuration with the standard resolution order:
 /// 1. Built-in defaults
-/// 2. User config (~/.reasonix/config.toml)
-/// 3. Project config (./reasonix.toml)
+/// 2. User config (~/.dtcloud-code/config.toml)
+/// 3. Project config (./dtcloud-code)
 /// 4. CLI flag overrides (passed as arguments)
 pub fn load(
     project_config: Option<&Path>,
@@ -43,8 +43,8 @@ pub fn load(
             merge_into(&mut config, proj_cfg);
         }
     } else {
-        // Default project config: ./reasonix.toml
-        let default_path = Path::new("reasonix.toml");
+        // Default project config: ./dtcloud-code
+        let default_path = Path::new("dtcloud-code.toml");
         if default_path.exists() {
             let text = std::fs::read_to_string(default_path)?;
             let proj_cfg: Config = toml::from_str(&text)?;
@@ -63,7 +63,7 @@ pub fn load(
 /// Get the user config path.
 fn user_config_path() -> Option<std::path::PathBuf> {
     let home = std::env::var("HOME").ok()?;
-    Some(Path::new(&home).join(".reasonix").join("config.toml"))
+    Some(Path::new(&home).join(".dtcloud-code").join("config.toml"))
 }
 
 /// Merge `overlay` into `base` (overlay wins for non-empty fields).
@@ -100,15 +100,15 @@ fn merge_into(base: &mut Config, overlay: Config) {
     }
 }
 
-/// Run the setup wizard: create a minimal reasonix.toml.
+/// Run the setup wizard: create a minimal dtcloud-code.
 pub fn setup_wizard() -> Result<()> {
-    let path = Path::new("reasonix.toml");
+    let path = Path::new("dtcloud-code.toml");
     if path.exists() {
-        println!("reasonix.toml already exists. Skipping setup.");
+        println!("dtcloud-code already exists. Skipping setup.");
         return Ok(());
     }
 
-    println!("Reasonix Setup Wizard");
+    println!("DtcloudCode Setup Wizard");
     println!("=====================");
     println!();
 
@@ -145,7 +145,7 @@ allow = []
     );
 
     std::fs::write(path, &content)?;
-    println!("\nCreated reasonix.toml");
+    println!("\nCreated dtcloud-code");
     println!("Make sure your API key is set: export {}=sk-...", api_key_env);
     Ok(())
 }

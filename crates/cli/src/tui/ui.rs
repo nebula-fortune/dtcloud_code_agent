@@ -84,7 +84,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
         .block(Block::default()
             .borders(Borders::NONE)
             .title(Span::styled(
-                " Reasonix ",
+                " DtcloudCode ",
                 Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD),
             )));
     f.render_widget(chat, area);

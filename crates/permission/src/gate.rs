@@ -1,7 +1,7 @@
 //! Gate: the runtime permission checker that sits between the agent and tool execution.
 
 use crate::policy::{Decision, Policy};
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::tool::Tool;
 use std::sync::Arc;
 
 /// Extract the "subject" from tool call args for rule matching.

@@ -1,11 +1,11 @@
 [package]
-name = "reasonix-provider-openai"
+name = "dtcloud-code-provider-openai"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-reasonix-core = { workspace = true }
+dtcloud-code-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }

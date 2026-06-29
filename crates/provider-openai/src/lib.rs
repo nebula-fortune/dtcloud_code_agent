@@ -2,13 +2,13 @@
 
 mod streaming;
 
-use reasonix_core::provider::{Chunk, Provider, ProviderConfig, Request};
-use reasonix_core::error::{CoreError, Result};
+use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
+use dtcloud_code_core::error::{CoreError, Result};
 use reqwest::Client;
 
 /// Register the "openai" provider factory.
 pub fn register() {
-    reasonix_core::provider::register_factory("openai", Box::new(|cfg| {
+    dtcloud_code_core::provider::register_factory("openai", Box::new(|cfg| {
         let provider = OpenAiProvider::from_config(cfg)
             .map_err(|e| CoreError::ProviderError(e))?;
         Ok(Box::new(provider))
@@ -79,8 +79,8 @@ impl OpenAiProvider {
         body
     }
 
-    fn serialize_message(&self, msg: &reasonix_core::message::Message) -> serde_json::Value {
-        use reasonix_core::message::Role;
+    fn serialize_message(&self, msg: &dtcloud_code_core::message::Message) -> serde_json::Value {
+        use dtcloud_code_core::message::Role;
         match msg.role {
             Role::System | Role::User | Role::Assistant => {
                 let mut val = serde_json::json!({

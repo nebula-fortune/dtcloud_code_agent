@@ -1,21 +1,21 @@
 [package]
-name = "reasonix-cli"
+name = "dtcloud-code-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "reasonix"
+name = "dtcloud-code"
 path = "src/main.rs"
 
 [dependencies]
-reasonix-core = { workspace = true }
-reasonix-config = { workspace = true }
-reasonix-provider-openai = { workspace = true }
-reasonix-tool-builtin = { workspace = true }
-reasonix-tool-codegraph = { workspace = true }
-reasonix-permission = { workspace = true }
-reasonix-plugin = { workspace = true }
+dtcloud-code-core = { workspace = true }
+dtcloud-code-config = { workspace = true }
+dtcloud-code-provider-openai = { workspace = true }
+dtcloud-code-tool-builtin = { workspace = true }
+dtcloud-code-tool-codegraph = { workspace = true }
+dtcloud-code-permission = { workspace = true }
+dtcloud-code-plugin = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }

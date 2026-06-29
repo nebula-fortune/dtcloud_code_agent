@@ -1,8 +1,8 @@
 //! SSE streaming parser for OpenAI-compatible endpoints.
 
-use reasonix_core::message::ToolCall;
-use reasonix_core::provider::Chunk;
-use reasonix_core::error::{CoreError, Result};
+use dtcloud_code_core::message::ToolCall;
+use dtcloud_code_core::provider::Chunk;
+use dtcloud_code_core::error::{CoreError, Result};
 use reqwest::Response;
 use serde::Deserialize;
 use std::collections::HashMap;

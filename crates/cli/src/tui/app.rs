@@ -33,7 +33,7 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         Self {
-            entries: vec![ChatEntry::System("Reasonix — DeepSeek-native AI coding agent".to_string())],
+            entries: vec![ChatEntry::System("DtcloudCode — DeepSeek-native AI coding agent".to_string())],
             input: String::new(),
             cursor_pos: 0,
             input_focused: true,
@@ -93,9 +93,9 @@ impl App {
 
 /// Run the TUI chat loop.
 pub async fn run_tui(
-    provider: Arc<dyn reasonix_core::provider::Provider>,
-    registry: Arc<reasonix_core::tool::Registry>,
-    agent_config: reasonix_core::agent::AgentConfig,
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    registry: Arc<dtcloud_code_core::tool::Registry>,
+    agent_config: dtcloud_code_core::agent::AgentConfig,
 ) -> anyhow::Result<()> {
     // Setup terminal.
     terminal::enable_raw_mode()?;
@@ -109,7 +109,7 @@ pub async fn run_tui(
     let _handle = event::spawn_event_loop(tx);
 
     // Create agent.
-    let mut agent = reasonix_core::agent::Agent::new(provider, registry, agent_config);
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config);
 
     // Main loop.
     loop {
@@ -188,7 +188,7 @@ pub async fn run_tui(
 
 /// Run a single agent turn and capture the transcript entries.
 async fn run_agent_turn(
-    agent: &mut reasonix_core::agent::Agent,
+    agent: &mut dtcloud_code_core::agent::Agent,
     input: &str,
 ) -> anyhow::Result<Vec<ChatEntry>> {
     // For the TUI, we need a version of agent.run that returns entries instead of printing.
@@ -199,11 +199,11 @@ async fn run_agent_turn(
     match result {
         Ok(()) => {
             // Get the last assistant message from the session.
-            if let Some(msg) = agent.session().messages().iter().rev().find(|m| m.role == reasonix_core::message::Role::Assistant) {
+            if let Some(msg) = agent.session().messages().iter().rev().find(|m| m.role == dtcloud_code_core::message::Role::Assistant) {
                 entries.push(ChatEntry::Assistant(msg.content.clone()));
             }
         }
-        Err(reasonix_core::error::CoreError::Cancelled) => {
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
             entries.push(ChatEntry::System("Cancelled.".to_string()));
         }
         Err(e) => {
@@ -234,7 +234,7 @@ fn try_paste_clipboard_image() -> Option<String> {
                 // Check magic bytes to confirm it's an image.
                 let data = &output.stdout;
                 if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") || data.starts_with(b"GIF8") {
-                    match reasonix_tool_builtin::read_image::save_clipboard_image(data) {
+                    match dtcloud_code_tool_builtin::read_image::save_clipboard_image(data) {
                         Ok(path) => return Some(path),
                         Err(_) => continue,
                     }

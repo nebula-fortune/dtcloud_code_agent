@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### Phase 2 — Session Persistence + search_replace + auto_fix (P0)
 
-- Session persistence: `~/.reasonix/sessions/<hash>/<id>.jsonl`, append per turn.
+- Session persistence: `~/.dtcloud-code/sessions/<hash>/<id>.jsonl`, append per turn.
 - Slash commands: `/resume`, `/undo`, `/clear`, `/compact`, `/cost`, `/session`.
 - `search_replace`: multi-file batch replace with regex + capture groups.
 - `change_dir`: switch agent working directory.
@@ -20,24 +20,24 @@ All notable changes to this project will be documented in this file.
 
 ### Phase 3 — Skills + Project Instructions + Memory + Multi-Provider (P1)
 
-- Skills system: `SKILL.md` + YAML frontmatter, `use_skill` tool, `~/.reasonix/skills/` + `.reasonix/skills/`.
-- Project instructions: `.reasonix.md` injected into system prompt.
-- Persistent memory: `remember`/`recall`/`forget` tools, `~/.reasonix/memory/`.
+- Skills system: `SKILL.md` + YAML frontmatter, `use_skill` tool, `~/.dtcloud-code/skills/` + `.dtcloud-code/skills/`.
+- Project instructions: `.dtcloud-code.md` injected into system prompt.
+- Persistent memory: `remember`/`recall`/`forget` tools, `~/.dtcloud-code/memory/`.
 - Provider presets: DeepSeek, GLM, Qwen, Claude, Ollama, SiliconFlow built-in.
 
 ### Phase 4 — Background Sessions + Bash Background + Wizard + Plugin Install (P2)
 
 - Background session manager: `BgManager` (16 slots), tokio task spawn.
 - First-run wizard: 3-step (language → provider preset → confirm), idempotent, cwd read-only fallback.
-- Plugin install: `reasonix plugin install|list|remove` CLI + `/plugin` slash. Git clone → surface skills/commands/MCP.
+- Plugin install: `dtcloud-code plugin install|list|remove` CLI + `/plugin` slash. Git clone → surface skills/commands/MCP.
 
 ### Low-Value Gap Closure (#12–#17)
 
 - **#14 Daemon mode**: `serve` wired to real Agent (`/api/chat` runs agent, `/api/tools` lists tools).
-- **#17 Bash background**: `run_in_background=true` → detached spawn (setsid) + `~/.reasonix/bg/<pid>.log`.
-- **#16 First-run wizard**: 3-step interactive, idempotent skip, read-only cwd fallback to `~/.reasonix/config.toml`.
-- **#15 Plugin install**: `reasonix plugin install|list|remove` + `/plugin` slash in chat.
-- **#12 OAuth login**: `reasonix login/logout`, Authorization Code flow (local callback server + browser + token exchange), `~/.reasonix/auth.json` (chmod 600).
+- **#17 Bash background**: `run_in_background=true` → detached spawn (setsid) + `~/.dtcloud-code/bg/<pid>.log`.
+- **#16 First-run wizard**: 3-step interactive, idempotent skip, read-only cwd fallback to `~/.dtcloud-code/config.toml`.
+- **#15 Plugin install**: `dtcloud-code plugin install|list|remove` + `/plugin` slash in chat.
+- **#12 OAuth login**: `dtcloud-code login/logout`, Authorization Code flow (local callback server + browser + token exchange), `~/.dtcloud-code/auth.json` (chmod 600).
 - **#13 Image/VL**: `read_image` tool (base64 + metadata + PNG/JPEG dimension parsing), TUI Ctrl+V clipboard paste (xclip/wl-paste/pbpaste), `/image <path>` slash.
 
 ### Phase 5 — Experience Polish (🔵)
@@ -45,7 +45,7 @@ All notable changes to this project will be documented in this file.
 - **5.1 SSE streaming serve**: `POST /api/chat/stream` returns `text/event-stream` with `text`/`tool_call`/`tool_result`/`done`/`error` events. Frontend JS rewritten for incremental display.
 - **5.2 `/bg` chat wiring**: `/bg <prompt>`, `/bg list`, `/bg drop <N>` slash commands in chat loop. Completion notifications flushed before each prompt.
 - **5.3 Memory BM25**: `recall` search upgraded from linear substring to BM25 scoring (K1=1.2, B=0.75, top-5, key boost 2x). Empty query → recent-k by mtime.
-- **5.4 Coordinator `--planner`**: `reasonix run --planner` enables two-model coordination (planner → plan → executor). Separate sessions, prefix-cache-stable.
+- **5.4 Coordinator `--planner`**: `dtcloud-code run --planner` enables two-model coordination (planner → plan → executor). Separate sessions, prefix-cache-stable.
 
 ### Quality
 

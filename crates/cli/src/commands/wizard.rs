@@ -5,15 +5,15 @@ use std::io::{self, BufRead, Write};
 /// Run the first-run wizard.
 pub fn first_run_wizard() -> Result<(), String> {
     // Idempotency: if a config already exists in cwd, skip silently.
-    let cwd_config = std::path::Path::new("reasonix.toml");
+    let cwd_config = std::path::Path::new("dtcloud-code.toml");
     if cwd_config.exists() {
-        eprintln!("reasonix.toml already exists in this directory. Skipping setup.");
+        eprintln!("dtcloud-code already exists in this directory. Skipping setup.");
         eprintln!("  Delete it first if you want to re-run the wizard.");
         return Ok(());
     }
 
     eprintln!("\n\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
-    eprintln!("\x1b[1m║   Welcome to Reasonix! Let's set up.  ║\x1b[0m");
+    eprintln!("\x1b[1m║   Welcome to DtcloudCode! Let's set up.  ║\x1b[0m");
     eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
 
     // Step 1: Language.
@@ -32,7 +32,7 @@ pub fn first_run_wizard() -> Result<(), String> {
 
     // Step 2: Provider.
     eprintln!("\n\x1b[1mStep 2/3: AI Provider\x1b[0m");
-    let presets = reasonix_core::provider_presets::list_presets();
+    let presets = dtcloud_code_core::provider_presets::list_presets();
     for (i, (_, desc)) in presets.iter().enumerate() {
         eprintln!("  {}) {}", i + 1, desc);
     }
@@ -47,7 +47,7 @@ pub fn first_run_wizard() -> Result<(), String> {
         let choice: usize = input.trim().parse().unwrap_or(1);
         if choice >= 1 && choice <= presets.len() {
             let (preset_name, _) = presets[choice - 1];
-            let preset = reasonix_core::provider_presets::get_preset(preset_name).unwrap();
+            let preset = dtcloud_code_core::provider_presets::get_preset(preset_name).unwrap();
             (preset_name.into(), preset.kind, preset.base_url, preset.model, preset.api_key_env)
         } else {
             eprint!("  Base URL: ");
@@ -80,9 +80,9 @@ pub fn first_run_wizard() -> Result<(), String> {
         return Ok(());
     }
 
-    // Write reasonix.toml. Prefer the current directory; if that fails
+    // Write dtcloud-code. Prefer the current directory; if that fails
     // (read-only cwd, permission denied), fall back to the user-level
-    // config at ~/.reasonix/config.toml so setup still succeeds.
+    // config at ~/.dtcloud-code/config.toml so setup still succeeds.
     let lang_line = if lang == "zh" { "language = \"zh\"\n" } else { "" };
     let content = format!(
         r#"{lang_line}default_model = "{name}"
@@ -105,14 +105,14 @@ allow = []
 "#
     );
 
-    let (written_path, is_user_level) = match std::fs::write("reasonix.toml", &content) {
-        Ok(()) => ("reasonix.toml".to_string(), false),
+    let (written_path, is_user_level) = match std::fs::write("dtcloud-code.toml", &content) {
+        Ok(()) => ("dtcloud-code.toml".to_string(), false),
         Err(e) => {
-            eprintln!("\n\x1b[33mCould not write reasonix.toml in current directory ({}).\x1b[0m", e);
+            eprintln!("\n\x1b[33mCould not write dtcloud-code in current directory ({}).\x1b[0m", e);
             eprintln!("Falling back to user-level config...");
             let home = std::env::var("HOME").map_err(|_| "$HOME is not set".to_string())?;
-            let dir = format!("{}/.reasonix", home);
-            std::fs::create_dir_all(&dir).map_err(|e| format!("create ~/.reasonix failed: {}", e))?;
+            let dir = format!("{}/.dtcloud-code", home);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("create ~/.dtcloud-code failed: {}", e))?;
             let path = format!("{}/config.toml", dir);
             std::fs::write(&path, &content).map_err(|e| format!("write {} failed: {}", path, e))?;
             (path, true)
@@ -121,9 +121,9 @@ allow = []
 
     eprintln!("\n\x1b[32m✓ Created {}\x1b[0m", written_path);
     if is_user_level {
-        eprintln!("  (user-level config — applies to all projects without a local reasonix.toml)");
+        eprintln!("  (user-level config — applies to all projects without a local dtcloud-code)");
     }
     eprintln!("  Set your API key: export {}=sk-...", api_key_env);
-    eprintln!("  Then run: reasonix chat");
+    eprintln!("  Then run: dtcloud-code chat");
     Ok(())
 }

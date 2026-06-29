@@ -1,7 +1,7 @@
-//! MCP tool adapter: wraps remote MCP tools as reasonix_core::Tool.
+//! MCP tool adapter: wraps remote MCP tools as dtcloud_code_core::Tool.
 
-use reasonix_core::error::{CoreError, Result};
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::{CoreError, Result};
+use dtcloud_code_core::tool::Tool;
 use crate::client::McpClient;
 use async_trait::async_trait;
 use serde_json::Value;

@@ -1,8 +1,8 @@
 //! change_dir: switch the agent's working directory.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 
 pub struct ChangeDir;
@@ -31,22 +31,22 @@ impl Tool for ChangeDir {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         let path = std::path::Path::new(&args.path);
         if !path.exists() {
-            return Err(reasonix_core::error::CoreError::ToolError(
+            return Err(dtcloud_code_core::error::CoreError::ToolError(
                 format!("directory '{}' does not exist", args.path)
             ));
         }
         if !path.is_dir() {
-            return Err(reasonix_core::error::CoreError::ToolError(
+            return Err(dtcloud_code_core::error::CoreError::ToolError(
                 format!("'{}' is not a directory", args.path)
             ));
         }
 
         std::env::set_current_dir(path)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
                 format!("failed to change directory: {}", e)
             ))?;
 

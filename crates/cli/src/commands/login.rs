@@ -1,4 +1,4 @@
-//! `reasonix login` / `reasonix logout` — OAuth2 Authorization Code flow.
+//! `dtcloud-code login` / `dtcloud-code logout` — OAuth2 Authorization Code flow.
 //!
 //! Flow:
 //! 1. Bind a local callback HTTP server on 127.0.0.1 (ephemeral port, or
@@ -12,7 +12,7 @@
 //!    success page, and shuts down.
 //! 5. POST the code to the token endpoint (`grant_type=authorization_code`)
 //!    to exchange it for an access token.
-//! 6. Persist the token to `~/.reasonix/auth.json` via `reasonix_core::auth`.
+//! 6. Persist the token to `~/.dtcloud-code/auth.json` via `dtcloud_code_core::auth`.
 //!
 //! Credentials resolution order for client_id/secret:
 //!   CLI flag > env var (`<ISSUER>_CLIENT_ID` / `<ISSUER>_CLIENT_SECRET`)
@@ -122,7 +122,7 @@ pub async fn login(
             }),
         );
 
-    eprintln!("\x1b[1mReasonix login — {}\x1b[0m", cfg.name);
+    eprintln!("\x1b[1mDtcloudCode login — {}\x1b[0m", cfg.name);
     eprintln!("Callback listening on http://127.0.0.1:{}", local_port);
 
     // 4. Open the browser (best-effort). If we can't, print the URL.
@@ -159,20 +159,20 @@ pub async fn login(
     let token = exchange_code(&cfg.token_url, &client_id, &client_secret, &code, &redirect_uri)
         .await?;
 
-    let token = reasonix_core::auth::AuthToken {
+    let token = dtcloud_code_core::auth::AuthToken {
         issuer: cfg.name.clone(),
         access_token: token.access_token,
         refresh_token: token.refresh_token,
         token_type: token.token_type.unwrap_or_else(|| "Bearer".to_string()),
         scope: token.scope.unwrap_or_else(|| cfg.scope.clone()),
         expires_in: token.expires_in.unwrap_or(0),
-        stored_at: reasonix_core::auth::now_secs(),
+        stored_at: dtcloud_code_core::auth::now_secs(),
     };
 
-    reasonix_core::auth::save_token(token.clone())?;
+    dtcloud_code_core::auth::save_token(token.clone())?;
 
     eprintln!("\n\x1b[32m✓ Logged in as {}.\x1b[0m", cfg.name);
-    eprintln!("  Token stored at ~/.reasonix/auth.json (chmod 600).");
+    eprintln!("  Token stored at ~/.dtcloud-code/auth.json (chmod 600).");
     if !token.scope.is_empty() {
         eprintln!("  scopes: {}", token.scope);
     }
@@ -184,7 +184,7 @@ pub async fn login(
 
 /// Logout: drop the stored token for the issuer.
 pub fn logout(issuer: &str) -> anyhow::Result<()> {
-    let removed = reasonix_core::auth::remove_token(issuer)?;
+    let removed = dtcloud_code_core::auth::remove_token(issuer)?;
     if removed {
         eprintln!("\x1b[32m✓ Logged out of {}.\x1b[0m", issuer);
     } else {
@@ -227,7 +227,7 @@ async fn handle_callback(
             let html = "<html><body><h2>State mismatch</h2><p>CSRF check failed. Aborting.</p></body></html>".to_string();
             (html, Err("state mismatch".to_string()))
         } else {
-            let html = "<html><body><h2>Authorized ✓</h2><p>You can close this tab and return to Reasonix.</p></body></html>".to_string();
+            let html = "<html><body><h2>Authorized ✓</h2><p>You can close this tab and return to DtcloudCode.</p></body></html>".to_string();
             (html, Ok((code, state)))
         }
     } else {

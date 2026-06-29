@@ -1,4 +1,4 @@
-//! Configuration types (mirrors reasonix.toml structure).
+//! Configuration types (mirrors dtcloud-code structure).
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

@@ -1,8 +1,8 @@
 //! auto_fix: run linter/typechecker, parse errors, and iteratively fix them.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 
 pub struct AutoFix;
@@ -37,7 +37,7 @@ impl Tool for AutoFix {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         let mut iteration = 0u32;
         let mut log = Vec::new();
@@ -58,7 +58,7 @@ impl Tool for AutoFix {
                 .arg(&args.check_command)
                 .output()
                 .await
-                .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("failed to run check: {}", e)))?;
+                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("failed to run check: {}", e)))?;
 
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);

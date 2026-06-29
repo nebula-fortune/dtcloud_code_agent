@@ -1,8 +1,8 @@
 //! file_deps: show a file's dependencies (imports) and dependents (who imports it).
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -34,7 +34,7 @@ impl Tool for FileDeps {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         let target = PathBuf::from(&args.file);
         let base = target.parent().unwrap_or(Path::new(".")).to_path_buf();

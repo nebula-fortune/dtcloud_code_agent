@@ -3,7 +3,7 @@
 //! When prompt_tokens reach compactRatio × context_window, fold the session:
 //! - User turns and prior digests are kept verbatim
 //! - The remaining assistant/tool work is summarized in-place
-//! - Dropped originals are archived to ~/.reasonix/archive/<timestamp>.jsonl
+//! - Dropped originals are archived to ~/.dtcloud-code/archive/<timestamp>.jsonl
 
 use crate::message::{Message, Role};
 use crate::provider::{Provider, Request};
@@ -25,7 +25,7 @@ pub struct CompactionConfig {
 
 impl Default for CompactionConfig {
     fn default() -> Self {
-        let archive_dir = dirs::reasonix_home().join("archive");
+        let archive_dir = dirs::dtcloud_code_home().join("archive");
         Self {
             context_window: 0,
             compact_ratio: 0.8,
@@ -194,14 +194,14 @@ fn chrono_now() -> String {
     format!("{}", secs)
 }
 
-/// Get the Reasonix home directory.
+/// Get the DtcloudCode home directory.
 mod dirs {
     use std::path::PathBuf;
-    pub fn reasonix_home() -> PathBuf {
+    pub fn dtcloud_code_home() -> PathBuf {
         if let Ok(home) = std::env::var("HOME") {
-            PathBuf::from(home).join(".reasonix")
+            PathBuf::from(home).join(".dtcloud-code")
         } else {
-            PathBuf::from(".reasonix")
+            PathBuf::from(".dtcloud-code")
         }
     }
 }

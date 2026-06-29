@@ -1,4 +1,4 @@
-//! Reasonix core: Provider/Tool traits, Session, Agent, and type definitions.
+//! DtcloudCode core: Provider/Tool traits, Session, Agent, and type definitions.
 
 pub mod provider;
 pub mod tool;

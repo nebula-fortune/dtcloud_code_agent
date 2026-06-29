@@ -32,7 +32,7 @@ impl McpClient {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
             "clientInfo": {
-                "name": "reasonix",
+                "name": "dtcloud-code",
                 "version": env!("CARGO_PKG_VERSION")
             }
         });

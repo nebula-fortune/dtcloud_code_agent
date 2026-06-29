@@ -1,5 +1,5 @@
 [package]
-name = "reasonix-config"
+name = "dtcloud-code-config"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

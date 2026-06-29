@@ -38,13 +38,13 @@ ratatui = "0.29"
 crossterm = "0.28"
 
 # Internal crates share these paths.
-reasonix-core = { path = "crates/core" }
-reasonix-config = { path = "crates/config" }
-reasonix-provider-openai = { path = "crates/provider-openai" }
-reasonix-tool-builtin = { path = "crates/tool-builtin" }
-reasonix-tool-codegraph = { path = "crates/tool-codegraph" }
-reasonix-permission = { path = "crates/permission" }
-reasonix-plugin = { path = "crates/plugin" }
+dtcloud-code-core = { path = "crates/core" }
+dtcloud-code-config = { path = "crates/config" }
+dtcloud-code-provider-openai = { path = "crates/provider-openai" }
+dtcloud-code-tool-builtin = { path = "crates/tool-builtin" }
+dtcloud-code-tool-codegraph = { path = "crates/tool-codegraph" }
+dtcloud-code-permission = { path = "crates/permission" }
+dtcloud-code-plugin = { path = "crates/plugin" }
 
 [profile.release]
 opt-level = 3

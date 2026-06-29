@@ -1,4 +1,4 @@
-//! Error types for reasonix-core.
+//! Error types for dtcloud-code-core.
 
 use thiserror::Error;
 

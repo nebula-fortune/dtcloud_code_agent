@@ -1,8 +1,8 @@
 //! use_skill tool: invoke a named skill with arguments.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 
 pub struct UseSkill;
@@ -18,7 +18,7 @@ struct Args {
 impl Tool for UseSkill {
     fn name(&self) -> &str { "use_skill" }
     fn description(&self) -> &str {
-        "Invoke a named skill (reusable prompt template) with arguments. Skills are loaded from ~/.reasonix/skills/ and .reasonix/skills/."
+        "Invoke a named skill (reusable prompt template) with arguments. Skills are loaded from ~/.dtcloud-code/skills/ and .dtcloud-code/skills/."
     }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
@@ -34,9 +34,9 @@ impl Tool for UseSkill {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
-        let mut registry = reasonix_core::skills::SkillRegistry::new();
+        let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
         registry.load_all();
 
         match registry.resolve(&args.name, &args.arguments) {
@@ -46,11 +46,11 @@ impl Tool for UseSkill {
                     .map(|s| format!("  {} — {}", s.name, s.description))
                     .collect();
                 if available.is_empty() {
-                    Err(reasonix_core::error::CoreError::ToolError(
+                    Err(dtcloud_code_core::error::CoreError::ToolError(
                         format!("skill '{}' not found. No skills loaded.", args.name)
                     ))
                 } else {
-                    Err(reasonix_core::error::CoreError::ToolError(
+                    Err(dtcloud_code_core::error::CoreError::ToolError(
                         format!("skill '{}' not found. Available:\n{}", args.name, available.join("\n"))
                     ))
                 }

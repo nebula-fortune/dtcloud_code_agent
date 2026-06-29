@@ -1,14 +1,14 @@
-# Reasonix (Rust)
+# DtcloudCode (Rust)
 
 A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 
-> Inspired by [DeepSeek-Reasonix](https://github.com/esengine/DeepSeek-Reasonix) (Go),
+> Inspired by [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode) (Go),
 > this is a ground-up Rust implementation following the same config- and plugin-driven architecture,
 > tuned around DeepSeek's prefix cache so token costs stay low across long sessions.
 
 ## Features
 
-- **Config-driven.** Providers, the agent, enabled tools, and plugins are all declared in `reasonix.toml`. No hardcoded models.
+- **Config-driven.** Providers, the agent, enabled tools, and plugins are all declared in `dtcloud-code.toml`. No hardcoded models.
 - **Multi-model & composable.** DeepSeek ships as a preset; any OpenAI-compatible endpoint is a config entry, not new code.
 - **Plugin-driven.** External tools run as subprocesses over stdio JSON-RPC (MCP-compatible). Built-in tools self-register via explicit arrays.
 - **Zero-friction distribution.** Single static binary (7MB); `cargo build --release` produces a self-contained executable with no runtime dependencies.
@@ -23,39 +23,39 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 # Build
 cargo build --release
 
-# Setup (creates reasonix.toml)
-./target/release/reasonix setup
+# Setup (creates dtcloud-code.toml)
+./target/release/dtcloud-code setup
 
 # Set your API key
 export DEEPSEEK_API_KEY=sk-...
 
 # One-shot prompt
-./target/release/reasonix run "explain the main.rs file"
+./target/release/dtcloud-code run "explain the main.rs file"
 
 # Interactive chat
-./target/release/reasonix chat
+./target/release/dtcloud-code chat
 
 # Web frontend
-./target/release/reasonix serve
+./target/release/dtcloud-code serve
 ```
 
 ## Commands
 
 | Command | Description |
 |---------|-------------|
-| `reasonix setup` | Interactive setup wizard (3-step: language + provider + confirm) |
-| `reasonix run "prompt"` | One-shot prompt execution |
-| `reasonix chat` | Interactive multi-turn conversation (TUI by default; `--simple` for line UI) |
-| `reasonix serve` | Local web frontend (default: http://127.0.0.1:8787; real agent wired) |
-| `reasonix plugin install <git-url>` | Clone a plugin repo, surface skills/commands/MCP |
-| `reasonix plugin list` | List installed plugins (with skills/cmds/mcp markers) |
-| `reasonix plugin remove <name>` | Remove an installed plugin |
-| `reasonix login [--issuer atomgit]` | OAuth Authorization Code login (browser + callback server) |
-| `reasonix logout [--issuer atomgit]` | Drop a stored OAuth token |
+| `dtcloud-code setup` | Interactive setup wizard (3-step: language + provider + confirm) |
+| `dtcloud-code run "prompt"` | One-shot prompt execution |
+| `dtcloud-code chat` | Interactive multi-turn conversation (TUI by default; `--simple` for line UI) |
+| `dtcloud-code serve` | Local web frontend (default: http://127.0.0.1:8787; real agent wired) |
+| `dtcloud-code plugin install <git-url>` | Clone a plugin repo, surface skills/commands/MCP |
+| `dtcloud-code plugin list` | List installed plugins (with skills/cmds/mcp markers) |
+| `dtcloud-code plugin remove <name>` | Remove an installed plugin |
+| `dtcloud-code login [--issuer atomgit]` | OAuth Authorization Code login (browser + callback server) |
+| `dtcloud-code logout [--issuer atomgit]` | Drop a stored OAuth token |
 
 ## Configuration
 
-A minimal `reasonix.toml`:
+A minimal `dtcloud-code.toml`:
 
 ```toml
 default_model = "deepseek-flash"
@@ -77,7 +77,7 @@ deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
 allow = []
 ```
 
-Resolution order: **flag > `./reasonix.toml` > `~/.reasonix/config.toml` > built-in defaults**.
+Resolution order: **flag > `./dtcloud-code.toml` > `~/.dtcloud-code/config.toml` > built-in defaults**.
 
 ## Architecture
 
@@ -159,7 +159,7 @@ Priority: `deny > ask > allow > fallback`. Read-only tools default to `Allow`.
 ```toml
 [[plugins]]
 name    = "example"
-command = "reasonix-plugin-example"
+command = "dtcloud-code-plugin-example"
 type    = "stdio"              # or "http" with url = "..."
 ```
 

@@ -1,16 +1,16 @@
 //! Reference MCP stdio server: provides "echo" and "wordcount" tools.
 //!
-//! Run: `cargo run -p reasonix-plugin-example`
-//! Then configure in reasonix.toml:
+//! Run: `cargo run -p dtcloud-code-plugin-example`
+//! Then configure in dtcloud-code:
 //!   [[plugins]]
 //!   name = "example"
-//!   command = "reasonix-plugin-example"
+//!   command = "dtcloud-code-plugin-example"
 
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
 fn main() {
-    eprintln!("reasonix-plugin-example: MCP stdio server starting");
+    eprintln!("dtcloud-code-plugin-example: MCP stdio server starting");
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut stdout = stdout.lock();
@@ -61,7 +61,7 @@ fn handle_initialize(_params: Value) -> Result<Value, Value> {
             "tools": {}
         },
         "serverInfo": {
-            "name": "reasonix-plugin-example",
+            "name": "dtcloud-code-plugin-example",
             "version": "0.1.0"
         }
     }))

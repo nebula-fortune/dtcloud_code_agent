@@ -1,4 +1,4 @@
-//! Persistent memory: cross-session memory stored in ~/.reasonix/memory/.
+//! Persistent memory: cross-session memory stored in ~/.dtcloud-code/memory/.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ impl Memory {
     /// Load memory from disk.
     pub fn load() -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        let dir = PathBuf::from(home).join(".reasonix").join("memory");
+        let dir = PathBuf::from(home).join(".dtcloud-code").join("memory");
         std::fs::create_dir_all(&dir).ok();
 
         let mut entries = HashMap::new();

@@ -3,8 +3,8 @@
 //! models that accept inline images.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -46,17 +46,17 @@ impl Tool for ReadImage {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         let path = Path::new(&args.path);
         if !path.exists() {
-            return Err(reasonix_core::error::CoreError::ToolError(
+            return Err(dtcloud_code_core::error::CoreError::ToolError(
                 format!("file not found: {}", args.path)
             ));
         }
 
         let metadata = std::fs::metadata(path)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
                 format!("cannot stat {}: {}", args.path, e)
             ))?;
 
@@ -76,13 +76,13 @@ impl Tool for ReadImage {
         if !args.metadata_only {
             // Read and base64-encode.
             let data = std::fs::read(path)
-                .map_err(|e| reasonix_core::error::CoreError::ToolError(
+                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
                     format!("cannot read {}: {}", args.path, e)
                 ))?;
 
             // Cap at 20 MB to avoid blowing up context.
             if data.len() > 20 * 1024 * 1024 {
-                return Err(reasonix_core::error::CoreError::ToolError(
+                return Err(dtcloud_code_core::error::CoreError::ToolError(
                     format!("image too large ({} bytes, max 20 MB)", data.len())
                 ));
             }
@@ -176,15 +176,15 @@ fn guess_dimensions(path: &Path) -> (u32, u32) {
     (0, 0)
 }
 
-/// Save clipboard image data to ~/.reasonix/images/ and return the path.
+/// Save clipboard image data to ~/.dtcloud-code/images/ and return the path.
 /// The caller is responsible for obtaining the raw image bytes from the
 /// system clipboard (xclip, wl-paste, etc.).
 pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
     let home = std::env::var("HOME")
-        .map_err(|_| reasonix_core::error::CoreError::ToolError("$HOME not set".to_string()))?;
-    let dir = format!("{}/.reasonix/images", home);
+        .map_err(|_| dtcloud_code_core::error::CoreError::ToolError("$HOME not set".to_string()))?;
+    let dir = format!("{}/.dtcloud-code/images", home);
     std::fs::create_dir_all(&dir)
-        .map_err(|e| reasonix_core::error::CoreError::ToolError(
+        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
             format!("create {} failed: {}", dir, e)
         ))?;
 
@@ -209,7 +209,7 @@ pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
     let filename = format!("clipboard_{}.{}", timestamp, ext);
     let path = format!("{}/{}", dir, filename);
     std::fs::write(&path, data)
-        .map_err(|e| reasonix_core::error::CoreError::ToolError(
+        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
             format!("write {} failed: {}", path, e)
         ))?;
 
@@ -244,7 +244,7 @@ mod tests {
         png.extend_from_slice(&1u32.to_be_bytes()); // width = 1
         png.extend_from_slice(&1u32.to_be_bytes()); // height = 1
         png.extend_from_slice(&[0; 100]); // padding
-        let dir = std::env::temp_dir().join("reasonix_test_png.png");
+        let dir = std::env::temp_dir().join("dtcloud_code_test_png.png");
         std::fs::write(&dir, &png).unwrap();
         let (w, h) = guess_dimensions(&dir);
         assert_eq!((w, h), (1, 1));

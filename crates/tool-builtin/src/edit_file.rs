@@ -1,8 +1,8 @@
 //! edit_file tool: replace an exact text fragment in a file.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 
 pub struct EditFile;
@@ -45,21 +45,21 @@ impl Tool for EditFile {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
 
         let content = tokio::fs::read_to_string(&args.path).await
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
                 format!("failed to read {}: {}", args.path, e)
             ))?;
 
         let count = content.matches(&args.old_string).count();
         if count == 0 {
-            return Err(reasonix_core::error::CoreError::ToolError(
+            return Err(dtcloud_code_core::error::CoreError::ToolError(
                 format!("old_string not found in {}", args.path)
             ));
         }
         if count > 1 && !args.replace_all {
-            return Err(reasonix_core::error::CoreError::ToolError(
+            return Err(dtcloud_code_core::error::CoreError::ToolError(
                 format!("old_string found {} times in {}; set replace_all=true or make old_string unique", count, args.path)
             ));
         }
@@ -71,7 +71,7 @@ impl Tool for EditFile {
         };
 
         tokio::fs::write(&args.path, &new_content).await
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
                 format!("failed to write {}: {}", args.path, e)
             ))?;
 

@@ -7,8 +7,8 @@ use tokio::sync::Mutex;
 /// Shared agent state for the web server.
 #[derive(Clone)]
 struct AppState {
-    agent: Arc<Mutex<reasonix_core::agent::Agent>>,
-    registry: Arc<reasonix_core::tool::Registry>,
+    agent: Arc<Mutex<dtcloud_code_core::agent::Agent>>,
+    registry: Arc<dtcloud_code_core::tool::Registry>,
 }
 
 /// Run the web server.
@@ -19,15 +19,15 @@ pub async fn serve(
     yolo: bool,
 ) -> anyhow::Result<()> {
     // Load config.
-    let config = reasonix_config::loader::load(None, model_override)
+    let config = dtcloud_code_config::loader::load(None, model_override)
         .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
 
     if config.providers.is_empty() {
-        anyhow::bail!("No providers configured. Run `reasonix setup` first.");
+        anyhow::bail!("No providers configured. Run `dtcloud-code setup` first.");
     }
 
     // Register provider factory.
-    reasonix_provider_openai::register();
+    dtcloud_code_provider_openai::register();
 
     // Instantiate provider.
     let provider_entry = config
@@ -37,7 +37,7 @@ pub async fn serve(
         .or_else(|| config.providers.first())
         .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
 
-    let provider_cfg = reasonix_core::provider::ProviderConfig {
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
         name: provider_entry.name.clone(),
         kind: provider_entry.kind.clone(),
         base_url: provider_entry.base_url.clone(),
@@ -46,23 +46,23 @@ pub async fn serve(
         extra: provider_entry.extra.clone(),
     };
 
-    let provider = reasonix_core::provider::new_provider(provider_cfg)
+    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
     let provider = Arc::from(provider);
 
     // Build tool registry.
-    let mut registry = reasonix_core::tool::Registry::new();
-    for tool in reasonix_tool_builtin::all_builtins() {
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins() {
         registry.register(tool);
     }
-    for tool in reasonix_tool_codegraph::all_codegraph_tools() {
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
     let registry = Arc::new(registry);
 
-    let session_id = reasonix_core::session_store::new_session_id();
-    let system_prompt = reasonix_core::project_instructions::build_system_prompt(&super::default_system_prompt());
-    let agent_config = reasonix_core::agent::AgentConfig {
+    let session_id = dtcloud_code_core::session_store::new_session_id();
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&super::default_system_prompt());
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,
@@ -71,9 +71,9 @@ pub async fn serve(
     // Build the agent. In yolo mode, no permission gate; otherwise the
     // non-interactive web context auto-allows (the same policy chat.rs uses
     // for `ask` decisions outside the TUI).
-    let mut agent = reasonix_core::agent::Agent::new(provider, registry.clone(), agent_config);
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry.clone(), agent_config);
     if !yolo {
-        let policy = reasonix_permission::policy_from_config(
+        let policy = dtcloud_code_permission::policy_from_config(
             &config.permissions.mode,
             &config.permissions.deny,
             &config.permissions.allow,
@@ -82,11 +82,11 @@ pub async fn serve(
         agent = agent.with_permission_gate(Box::new(move |tool_name, read_only, args| {
             let subject = extract_subject(tool_name, args);
             match policy.decide(tool_name, read_only, &subject) {
-                reasonix_permission::Decision::Allow => Ok(()),
-                reasonix_permission::Decision::Deny => {
+                dtcloud_code_permission::Decision::Allow => Ok(()),
+                dtcloud_code_permission::Decision::Deny => {
                     Err(format!("tool '{}' denied by permission policy", tool_name))
                 }
-                reasonix_permission::Decision::Ask => Ok(()),
+                dtcloud_code_permission::Decision::Ask => Ok(()),
             }
         }));
     }
@@ -101,7 +101,7 @@ pub async fn serve(
     // Build the HTTP app.
     let app = build_app(state);
 
-    eprintln!("\x1b[1mReasonix Serve\x1b[0m — web frontend");
+    eprintln!("\x1b[1mDtcloudCode Serve\x1b[0m — web frontend");
     eprintln!("Listening on http://{}", addr);
     eprintln!("Press Ctrl-C to stop.\n");
 
@@ -177,7 +177,7 @@ async fn chat_handler(
                 .messages()
                 .iter()
                 .rev()
-                .find(|m| matches!(m.role, reasonix_core::message::Role::Assistant))
+                .find(|m| matches!(m.role, dtcloud_code_core::message::Role::Assistant))
                 .map(|m| m.content.clone())
                 .unwrap_or_default();
 
@@ -195,13 +195,13 @@ async fn chat_handler(
                 }
             }))
         }
-        Err(reasonix_core::error::CoreError::Cancelled) => {
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
             axum::Json(serde_json::json!({
                 "reply": "",
                 "error": "cancelled"
             }))
         }
-        Err(reasonix_core::error::CoreError::MaxStepsExceeded) => {
+        Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
             axum::Json(serde_json::json!({
                 "reply": "",
                 "error": "max steps exceeded"
@@ -233,7 +233,7 @@ async fn chat_stream_handler(
         return axum::response::Sse::new(stream);
     }
 
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<reasonix_core::agent::StreamEvent>();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
 
     let agent = state.agent.clone();
     tokio::spawn(async move {
@@ -249,15 +249,15 @@ async fn chat_stream_handler(
     let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
         Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
             let (event_type, data) = match &event {
-                reasonix_core::agent::StreamEvent::TextDelta(delta) => ("text", delta.clone()),
-                reasonix_core::agent::StreamEvent::ToolCall { name, id, arguments } => {
+                dtcloud_code_core::agent::StreamEvent::TextDelta(delta) => ("text", delta.clone()),
+                dtcloud_code_core::agent::StreamEvent::ToolCall { name, id, arguments } => {
                     ("tool_call", serde_json::json!({"name": name, "id": id, "arguments": arguments}).to_string())
                 }
-                reasonix_core::agent::StreamEvent::ToolResult { name, id, result, success } => {
+                dtcloud_code_core::agent::StreamEvent::ToolResult { name, id, result, success } => {
                     ("tool_result", serde_json::json!({"name": name, "id": id, "result": result, "success": success}).to_string())
                 }
-                reasonix_core::agent::StreamEvent::Done => ("done", String::new()),
-                reasonix_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
+                dtcloud_code_core::agent::StreamEvent::Done => ("done", String::new()),
+                dtcloud_code_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
             };
             Ok(axum::response::sse::Event::default().event(event_type).data(data))
         }));
@@ -294,7 +294,7 @@ static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reasonix</title>
+<title>DtcloudCode</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
@@ -313,7 +313,7 @@ static INDEX_HTML: &str = r#"<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header><h1>Reasonix</h1><span style="color:#666">DeepSeek-native AI coding agent</span></header>
+<header><h1>DtcloudCode</h1><span style="color:#666">DeepSeek-native AI coding agent</span></header>
 <div id="chat"></div>
 <div id="input-area">
   <input id="input" type="text" placeholder="Type a message..." autofocus>

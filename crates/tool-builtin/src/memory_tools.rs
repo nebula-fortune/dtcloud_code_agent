@@ -1,8 +1,8 @@
 //! Memory tools: remember, recall, forget.
 
 use async_trait::async_trait;
-use reasonix_core::error::Result;
-use reasonix_core::tool::Tool;
+use dtcloud_code_core::error::Result;
+use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 
 // --- remember ---
@@ -19,7 +19,7 @@ struct RememberArgs {
 impl Tool for Remember {
     fn name(&self) -> &str { "remember" }
     fn description(&self) -> &str {
-        "Save a key-value pair to persistent memory (survives across sessions). Stored in ~/.reasonix/memory/."
+        "Save a key-value pair to persistent memory (survives across sessions). Stored in ~/.dtcloud-code/memory/."
     }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
@@ -35,8 +35,8 @@ impl Tool for Remember {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: RememberArgs = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
-        let mut mem = reasonix_core::memory::Memory::load();
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let mut mem = dtcloud_code_core::memory::Memory::load();
         mem.remember(&args.key, &args.value);
         Ok(format!("Remembered: {} = {}", args.key, args.value))
     }
@@ -70,8 +70,8 @@ impl Tool for Recall {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: RecallArgs = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
-        let mem = reasonix_core::memory::Memory::load();
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let mem = dtcloud_code_core::memory::Memory::load();
         match mem.recall(&args.key) {
             Some(value) => Ok(value.to_string()),
             None => {
@@ -117,8 +117,8 @@ impl Tool for Forget {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: ForgetArgs = serde_json::from_value(args)
-            .map_err(|e| reasonix_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
-        let mut mem = reasonix_core::memory::Memory::load();
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let mut mem = dtcloud_code_core::memory::Memory::load();
         if mem.forget(&args.key) {
             Ok(format!("Forgot: {}", args.key))
         } else {
