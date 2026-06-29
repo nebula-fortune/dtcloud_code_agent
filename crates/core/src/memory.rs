@@ -1,7 +1,7 @@
 //! Persistent memory: cross-session memory stored in ~/.reasonix/memory/.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Memory store: key-value pairs persisted to disk.
 #[derive(Debug, Default)]

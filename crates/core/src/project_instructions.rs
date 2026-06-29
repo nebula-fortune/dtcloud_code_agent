@@ -1,6 +1,6 @@
 //! Project instructions: load .reasonix.md and inject into system prompt.
 
-use std::path::{Path, PathBuf};
+
 
 /// Load project instructions from .reasonix.md in the current or parent directories.
 pub fn load_project_instructions() -> Option<String> {

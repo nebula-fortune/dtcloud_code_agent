@@ -2,7 +2,7 @@
 
 use crate::message::Message;
 use std::io::{BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Get the sessions directory for a project.
 pub fn sessions_dir() -> PathBuf {

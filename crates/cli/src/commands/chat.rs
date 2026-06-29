@@ -147,7 +147,7 @@ pub async fn chat(
 pub async fn chat_tui(
     model_override: Option<&str>,
     max_steps: Option<u32>,
-    yolo: bool,
+    _yolo: bool,
 ) -> anyhow::Result<()> {
     // Load config.
     let config = reasonix_config::loader::load(None, model_override)

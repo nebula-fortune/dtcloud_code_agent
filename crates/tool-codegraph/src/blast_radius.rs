@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use reasonix_core::error::Result;
 use reasonix_core::tool::Tool;
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub struct BlastRadius;

@@ -43,10 +43,15 @@ export DEEPSEEK_API_KEY=sk-...
 
 | Command | Description |
 |---------|-------------|
-| `reasonix setup` | Interactive setup wizard (creates reasonix.toml) |
+| `reasonix setup` | Interactive setup wizard (3-step: language + provider + confirm) |
 | `reasonix run "prompt"` | One-shot prompt execution |
-| `reasonix chat` | Interactive multi-turn conversation |
-| `reasonix serve` | Local web frontend (default: http://127.0.0.1:8787) |
+| `reasonix chat` | Interactive multi-turn conversation (TUI by default; `--simple` for line UI) |
+| `reasonix serve` | Local web frontend (default: http://127.0.0.1:8787; real agent wired) |
+| `reasonix plugin install <git-url>` | Clone a plugin repo, surface skills/commands/MCP |
+| `reasonix plugin list` | List installed plugins (with skills/cmds/mcp markers) |
+| `reasonix plugin remove <name>` | Remove an installed plugin |
+| `reasonix login [--issuer atomgit]` | OAuth Authorization Code login (browser + callback server) |
+| `reasonix logout [--issuer atomgit]` | Drop a stored OAuth token |
 
 ## Configuration
 
@@ -78,18 +83,23 @@ Resolution order: **flag > `./reasonix.toml` > `~/.reasonix/config.toml` > built
 
 ```
 crates/
-├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction
+├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction, auth, memory, skills, plugin_install, bg_session
 ├── config/                 # TOML loading & resolution
 ├── provider-openai/        # OpenAI-compatible streaming impl (SSE)
-├── tool-builtin/           # read/write/edit/move/bash/ls/glob/grep
+├── tool-builtin/           # 14 builtins + read_image
+├── tool-codegraph/         # 8 code-graph + 2 web tools
 ├── permission/             # Policy, Gate, Sandbox, Approver, BashSafety
 ├── plugin/                 # MCP client (stdio + streamable-http), ToolAdapter
-└── cli/                    # main.rs, subcommands: setup/run/chat/serve
+└── cli/                    # main.rs, subcommands: setup/run/chat/serve/plugin/login/logout
 ```
 
 Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provider}`.
 
 ### Built-in Tools
+
+24 built-in tools across two crates:
+
+**Core file/shell tools** (`tool-builtin`):
 
 | Tool | Description | Read-only |
 |------|-------------|-----------|
@@ -97,10 +107,43 @@ Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provi
 | `write_file` | Write/create files with parent dirs | ❌ |
 | `edit_file` | Replace exact text fragments in files | ❌ |
 | `move_file` | Rename/move files | ❌ |
-| `Bash` | Run shell commands with timeout; `run_in_background=true` spawns detached | ❌ |
+| `Bash` | Run shell commands; `run_in_background=true` spawns detached | ❌ |
 | `ls` | List directory contents | ✅ |
 | `glob` | Find files by glob pattern | ✅ |
 | `grep` | Search file contents by regex | ✅ |
+| `search_replace` | Multi-file batch replace (regex + capture groups) | ❌ |
+| `change_dir` | Switch agent working directory | ❌ |
+| `auto_fix` | Run lint/typecheck → parse errors → iterate fixes | ❌ |
+| `read_image` | Read image → base64 + metadata (vision models) | ✅ |
+| `remember`/`recall`/`forget` | Persistent cross-session memory | ❌ |
+| `use_skill` | Invoke a named skill template | ✅ |
+
+**Code-graph + web tools** (`tool-codegraph`):
+
+| Tool | Description | Read-only |
+|------|-------------|-----------|
+| `list_symbols` | List symbols in a file (tree-sitter AST) | ✅ |
+| `read_symbol` | Read a single symbol's full source | ✅ |
+| `find_references` | Find all references to a symbol | ✅ |
+| `trace_callers` | Reverse call graph BFS | ✅ |
+| `trace_callees` | Forward call graph BFS | ✅ |
+| `trace_chain` | Shortest call chain between two symbols | ✅ |
+| `file_deps` | File dependency graph (import/use analysis) | ✅ |
+| `blast_radius` | Change impact analysis (transitive closure) | ✅ |
+| `web_search` | Web search | ✅ |
+| `web_fetch` | Fetch URL → Markdown | ✅ |
+
+### Slash Commands (in `chat`)
+
+| Command | Description |
+|---------|-------------|
+| `/help`, `/h` | Show available commands |
+| `/quit`, `/q` | Quit |
+| `/clear` | Clear conversation history |
+| `/image <path>` | Read an image (metadata + base64) |
+| `/plugin install <git-url>` | Install a plugin repo |
+| `/plugin list` | List installed plugins |
+| `/plugin remove <name>` | Remove a plugin |
 
 ### Permission Rules
 
@@ -132,6 +175,7 @@ See [ROADMAP.md](./ROADMAP.md) for the full plan based on gap analysis with Atom
 | Phase 2 | 🔴 P0 | Session persistence, search_replace, auto_fix |
 | Phase 3 | 🟡 P1 | Skills, project instructions, memory, multi-provider |
 | Phase 4 | 🟢 P2 | Background sessions, bash background, wizard, plugin install |
+| Phase 5 | 🔵 | SSE streaming serve, `/bg` chat wiring, memory BM25, planner+executor |
 
 ## Development
 

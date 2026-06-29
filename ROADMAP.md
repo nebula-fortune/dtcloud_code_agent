@@ -128,6 +128,57 @@
 
 **总计**：~12-17h，新增约 15 个工具 + 6 个子系统，代码量预计从 4800 行增长到 ~10000 行。
 
+> Phase 1-4 已全部完成（含低价值差距 #12-#17）。实际代码量 9187 行，25 个内置工具，9 个 CLI 子命令。
+
+---
+
+## Phase 5：体验深化与遗留联调（🔵 进行中）
+
+Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可进一步打磨。本阶段聚焦"接线 + 流式 + 检索质量"。
+
+| # | 特性 | 现状 | 目标 |
+|---|------|------|------|
+| 5.1 | **serve SSE 流式输出** | `/api/chat` 阻塞整轮返回（agent 跑完才回 JSON） | 改为 SSE `text/event-stream`，逐 chunk 推送 text delta / tool 调用 / 完成 |
+| 5.2 | **`/bg` 接入 chat slash** | `BgManager` 已实现（16 槽位）但 chat 循环未调用 | chat 内 `/bg <prompt>`、`/bg list`、`/bg N`、`/bg drop N`，完成后回灌主对话 |
+| 5.3 | **memory BM25 检索** | `recall` 全量线性匹配 | 自建倒排索引 + BM25 评分，top-k 截断 |
+| 5.4 | **coordinator planner+executor 联调** | `Coordinator` + `planner_model` 配置存在但未端到端跑通 | 真实两模型协作：planner 出计划 → executor 执行 → 验证 |
+
+**预估工时**：4-6h
+
+### 5.1 serve SSE 流式
+
+当前 `chat_handler` 持锁 agent 跑完整轮再返 JSON，前端体验是"卡住→一次性出全部"。改 SSE：
+
+- 新增 `GET /api/chat/stream`（或 `POST` 返 `text/event-stream`），handler 内 `agent.run()` 期间把 chunk 经 mpsc 推给 SSE writer
+- Agent 需暴露 chunk 订阅接口（当前 chunk 直接 `eprint!` 到 stderr）。改造 Agent：可选注入 `tx: mpsc::Sender<Chunk>`，stream 时转发
+- 事件类型：`text` / `tool_call` / `tool_result` / `done` / `error`
+- 保留 `/api/chat`（非流式）作为兼容回退
+
+### 5.2 `/bg` chat 接入
+
+- chat 循环持有 `Arc<Mutex<BgManager>>` + `mpsc::UnboundedReceiver<(usize, BgStatus)>`
+- `/bg <prompt>` → `manager.spawn(prompt, agent_clone, tx)`，返回 slot id
+- `/bg list` → 打印各 slot 状态
+- `/bg N` → 等待 slot N 完成并打印结果（或非阻塞查询）
+- `/bg drop N` → `manager.drop(N)`
+- 后台 task 完成时经 mpsc 通知主循环，主循环在下次读输入前 flush 通知
+
+### 5.3 memory BM25
+
+- `MemoryStore` 维护倒排索引：`token → Vec<(memory_id, tf)>`
+- 写入时增量更新索引；查询时 BM25 评分 + top-k（默认 5）
+- IDF 按 `log((N - df + 0.5) / (df + 0.5) + 1)`
+- 保留全量回退：查询为空时返最近 k 条
+
+### 5.4 coordinator planner+executor
+
+- `Coordinator::run(prompt)`：
+  1. planner provider 跑一轮，产出结构化计划（步骤列表，每步是 prompt）
+  2. executor agent 按计划逐步执行，每步结果回灌 planner 校验
+  3. planner 判断完成或修正
+- 端到端冒烟：mock planner 返回固定计划，验证 executor 执行 + 回灌
+- CLI 加 `--planner` flag 启用 coordinator 路径
+
 ---
 
 ## 参考项目

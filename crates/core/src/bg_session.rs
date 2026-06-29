@@ -1,7 +1,7 @@
 //! Background session manager: run agent tasks in background tokio tasks.
 
 use crate::agent::Agent;
-use crate::error::Result;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;

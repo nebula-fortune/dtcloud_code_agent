@@ -16,6 +16,7 @@ use crate::tui::ui;
 pub enum ChatEntry {
     User(String),
     Assistant(String),
+    #[allow(dead_code)]
     Tool { name: String, result: String, success: bool },
     System(String),
 }

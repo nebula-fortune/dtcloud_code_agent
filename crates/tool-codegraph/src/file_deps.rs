@@ -5,7 +5,7 @@ use reasonix_core::error::Result;
 use reasonix_core::tool::Tool;
 use regex::Regex;
 use serde::Deserialize;
-use std::collections::HashMap;
+
 use std::path::{Path, PathBuf};
 
 pub struct FileDeps;
