@@ -64,18 +64,24 @@ pub async fn chat(
         session_id,
     };
 
-    // Create agent.
+    // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
     let mut agent = reasonix_core::agent::Agent::new(provider, registry, agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
+    let agent: std::sync::Arc<tokio::sync::Mutex<reasonix_core::agent::Agent>> =
+        std::sync::Arc::new(tokio::sync::Mutex::new(agent));
 
-    // Wire up Ctrl-C.
-    let cancel = agent.cancel_token();
+    // Wire up Ctrl-C (use a dedicated token; agent is behind the mutex now).
+    let cancel = tokio_util::sync::CancellationToken::new();
     let cancel_clone = cancel.clone();
     ctrlc::set_handler(move || {
         cancel_clone.cancel();
     })?;
+
+    // Background session manager + completion notifications.
+    let mut bg_manager = reasonix_core::bg_session::BgManager::new();
+    let (bg_tx, mut bg_rx) = tokio::sync::mpsc::unbounded_channel::<(usize, reasonix_core::bg_session::BgStatus)>();
 
     // Print welcome.
     eprintln!("\x1b[1mReasonix\x1b[0m — DeepSeek-native AI coding agent");
@@ -85,6 +91,20 @@ pub async fn chat(
     let mut stdin_lock = stdin.lock();
 
     loop {
+        // Flush any completed background sessions before reading next input.
+        while let Ok((id, status)) = bg_rx.try_recv() {
+            bg_manager.update_status(id, status.clone());
+            match status {
+                reasonix_core::bg_session::BgStatus::Done => {
+                    eprintln!("\n\x1b[1;36m[bg #{} done]\x1b[0m", id);
+                }
+                reasonix_core::bg_session::BgStatus::Error(e) => {
+                    eprintln!("\n\x1b[1;31m[bg #{} error: {}]\x1b[0m", id, e);
+                }
+                _ => {}
+            }
+        }
+
         // Check if cancelled.
         if cancel.is_cancelled() {
             eprintln!("\nCancelled.");
@@ -116,20 +136,20 @@ pub async fn chat(
 
         // Handle slash commands.
         if input.starts_with('/') {
-            match handle_slash_command(input) {
+            match handle_slash_command(input, &mut bg_manager, &agent, &bg_tx).await {
                 SlashCommandResult::Continue => continue,
                 SlashCommandResult::Quit => break,
             }
         }
 
         // Run agent.
-        match agent.run(input).await {
+        let mut agent = agent.lock().await;
+        let result = agent.run(input).await;
+        drop(agent);
+        match result {
             Ok(()) => {}
             Err(reasonix_core::error::CoreError::Cancelled) => {
                 eprintln!("\n\x1b[33mCancelled.\x1b[0m");
-                // Reset the cancellation token for next turn.
-                // (CancellationToken is one-shot, so we need a new one.)
-                // For now, just break.
                 break;
             }
             Err(reasonix_core::error::CoreError::MaxStepsExceeded) => {
@@ -261,7 +281,12 @@ enum SlashCommandResult {
     Quit,
 }
 
-fn handle_slash_command(input: &str) -> SlashCommandResult {
+async fn handle_slash_command(
+    input: &str,
+    bg_manager: &mut reasonix_core::bg_session::BgManager,
+    agent: &std::sync::Arc<tokio::sync::Mutex<reasonix_core::agent::Agent>>,
+    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, reasonix_core::bg_session::BgStatus)>,
+) -> SlashCommandResult {
     match input {
         "/quit" | "/exit" | "/q" => {
             eprintln!("Goodbye!");
@@ -273,6 +298,9 @@ fn handle_slash_command(input: &str) -> SlashCommandResult {
             eprintln!("  /quit, /q                    — Quit");
             eprintln!("  /clear                       — Clear conversation history");
             eprintln!("  /image <path>                — Read an image file (base64 + metadata for vision models)");
+            eprintln!("  /bg <prompt>                 — Run a prompt in the background");
+            eprintln!("  /bg list                     — List background sessions");
+            eprintln!("  /bg drop <N>                 — Drop background session N");
             eprintln!("  /plugin install <git-url>    — Clone a plugin repo into ~/.reasonix/plugins/");
             eprintln!("  /plugin list                 — List installed plugins");
             eprintln!("  /plugin remove <name>        — Remove an installed plugin");
@@ -291,11 +319,67 @@ fn handle_slash_command(input: &str) -> SlashCommandResult {
             handle_plugin_command(s);
             SlashCommandResult::Continue
         }
+        s if s.starts_with("/bg") => {
+            handle_bg_command(s, bg_manager, agent, bg_tx).await;
+            SlashCommandResult::Continue
+        }
         _ => {
             eprintln!("\x1b[33mUnknown command: {}\x1b[0m  Type /help for available commands.", input);
             SlashCommandResult::Continue
         }
     }
+}
+
+/// Handle `/bg <prompt>` | `/bg list` | `/bg drop <N>`.
+async fn handle_bg_command(
+    input: &str,
+    bg_manager: &mut reasonix_core::bg_session::BgManager,
+    agent: &std::sync::Arc<tokio::sync::Mutex<reasonix_core::agent::Agent>>,
+    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, reasonix_core::bg_session::BgStatus)>,
+) {
+    let rest = input.trim().strip_prefix("/bg").unwrap_or("").trim();
+    if rest.is_empty() {
+        eprintln!("\x1b[33mUsage:\x1b[0m /bg <prompt> | /bg list | /bg drop <N>");
+        return;
+    }
+    if rest == "list" {
+        let sessions = bg_manager.list();
+        if sessions.is_empty() {
+            eprintln!("No background sessions.");
+        } else {
+            eprintln!("\n\x1b[1mBackground sessions ({}):\x1b[0m", sessions.len());
+            for s in sessions {
+                let status = match &s.status {
+                    reasonix_core::bg_session::BgStatus::Running => "\x1b[33mrunning\x1b[0m",
+                    reasonix_core::bg_session::BgStatus::Done => "\x1b[32mdone\x1b[0m",
+                    reasonix_core::bg_session::BgStatus::Error(_) => "\x1b[31merror\x1b[0m",
+                };
+                eprintln!("  #{} [{}] {}", s.id, status, s.prompt);
+            }
+            eprintln!();
+        }
+        return;
+    }
+    if let Some(drop_arg) = rest.strip_prefix("drop ") {
+        match drop_arg.trim().parse::<usize>() {
+            Ok(id) => {
+                if bg_manager.drop(id) {
+                    eprintln!("\x1b[32m✓ Dropped bg #{}\x1b[0m", id);
+                } else {
+                    eprintln!("\x1b[33mNo bg session #{}\x1b[0m", id);
+                }
+            }
+            Err(_) => eprintln!("\x1b[33mUsage:\x1b[0m /bg drop <N>"),
+        }
+        return;
+    }
+    // Otherwise: spawn a background session with the rest as the prompt.
+    if bg_manager.is_full() {
+        eprintln!("\x1b[31mBackground slots full (max 16). Drop one first.\x1b[0m");
+        return;
+    }
+    let id = bg_manager.spawn(rest.to_string(), agent.clone(), bg_tx.clone());
+    eprintln!("\x1b[1;36m[bg #{} spawned]\x1b[0m {}", id, rest);
 }
 
 /// Handle `/plugin install|list|remove <arg>`.
