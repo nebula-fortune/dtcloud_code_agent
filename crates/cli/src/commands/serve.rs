@@ -2,6 +2,14 @@
 
 use std::sync::Arc;
 use std::net::SocketAddr;
+use tokio::sync::Mutex;
+
+/// Shared agent state for the web server.
+#[derive(Clone)]
+struct AppState {
+    agent: Arc<Mutex<reasonix_core::agent::Agent>>,
+    registry: Arc<reasonix_core::tool::Registry>,
+}
 
 /// Run the web server.
 pub async fn serve(
@@ -60,12 +68,38 @@ pub async fn serve(
         session_id,
     };
 
+    // Build the agent. In yolo mode, no permission gate; otherwise the
+    // non-interactive web context auto-allows (the same policy chat.rs uses
+    // for `ask` decisions outside the TUI).
+    let mut agent = reasonix_core::agent::Agent::new(provider, registry.clone(), agent_config);
+    if !yolo {
+        let policy = reasonix_permission::policy_from_config(
+            &config.permissions.mode,
+            &config.permissions.deny,
+            &config.permissions.allow,
+            &config.permissions.ask,
+        );
+        agent = agent.with_permission_gate(Box::new(move |tool_name, read_only, args| {
+            let subject = extract_subject(tool_name, args);
+            match policy.decide(tool_name, read_only, &subject) {
+                reasonix_permission::Decision::Allow => Ok(()),
+                reasonix_permission::Decision::Deny => {
+                    Err(format!("tool '{}' denied by permission policy", tool_name))
+                }
+                reasonix_permission::Decision::Ask => Ok(()),
+            }
+        }));
+    }
+    let agent = Arc::new(Mutex::new(agent));
+
+    let state = AppState { agent, registry };
+
     // Parse address.
     let addr: SocketAddr = addr.parse()
         .map_err(|e| anyhow::anyhow!("invalid address '{}': {}", addr, e))?;
 
     // Build the HTTP app.
-    let app = build_app(provider, registry, agent_config, yolo);
+    let app = build_app(state);
 
     eprintln!("\x1b[1mReasonix Serve\x1b[0m — web frontend");
     eprintln!("Listening on http://{}", addr);
@@ -79,18 +113,15 @@ pub async fn serve(
 }
 
 /// Build the Axum application.
-fn build_app(
-    _provider: Arc<dyn reasonix_core::provider::Provider>,
-    _registry: Arc<reasonix_core::tool::Registry>,
-    _agent_config: reasonix_core::agent::AgentConfig,
-    _yolo: bool,
-) -> axum::Router {
+fn build_app(state: AppState) -> axum::Router {
     use axum::routing::{get, post};
 
     axum::Router::new()
         .route("/", get(root))
         .route("/api/health", get(health))
         .route("/api/chat", post(chat_handler))
+        .route("/api/tools", get(tools_handler))
+        .with_state(state)
 }
 
 async fn root() -> axum::response::Html<&'static str> {
@@ -104,14 +135,108 @@ async fn health() -> axum::Json<serde_json::Value> {
     }))
 }
 
+/// List registered tools (for UI tooling/transparency).
+async fn tools_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let names: Vec<String> = state.registry.list().iter().map(|t| t.name().to_string()).collect();
+    axum::Json(serde_json::json!({ "tools": names }))
+}
+
+/// Chat handler: run the agent on the user's message and stream back the
+/// final assistant text. We capture the agent's stderr-streamed text by
+/// swapping in a capturing writer — but the simplest correct integration is
+/// to run the agent and then read the last assistant message from the
+/// session, which Agent::run leaves in place after each turn.
 async fn chat_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
     let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
-    axum::Json(serde_json::json!({
-        "reply": format!("Echo: {}", message),
-        "note": "Full agent integration coming soon"
-    }))
+    if message.trim().is_empty() {
+        return axum::Json(serde_json::json!({
+            "reply": "",
+            "error": "empty message"
+        }));
+    }
+
+    // Run the agent turn. The agent streams deltas to stderr, but the final
+    // assistant message is stored in the session; we read it back as the
+    // HTTP reply. Long-running turns block the request; that's acceptable
+    // for a local single-user frontend.
+    let mut agent = state.agent.lock().await;
+    let session_id = agent.session_id().to_string();
+    let result = agent.run(message).await;
+
+    match result {
+        Ok(()) => {
+            // Pull the last assistant message from the session.
+            let session = agent.session();
+            let reply = session
+                .messages()
+                .iter()
+                .rev()
+                .find(|m| matches!(m.role, reasonix_core::message::Role::Assistant))
+                .map(|m| m.content.clone())
+                .unwrap_or_default();
+
+            let (prompt, completion) = (
+                agent.token_usage().0,
+                agent.token_usage().1,
+            );
+
+            axum::Json(serde_json::json!({
+                "reply": reply,
+                "session_id": session_id,
+                "usage": {
+                    "prompt_tokens": prompt,
+                    "completion_tokens": completion
+                }
+            }))
+        }
+        Err(reasonix_core::error::CoreError::Cancelled) => {
+            axum::Json(serde_json::json!({
+                "reply": "",
+                "error": "cancelled"
+            }))
+        }
+        Err(reasonix_core::error::CoreError::MaxStepsExceeded) => {
+            axum::Json(serde_json::json!({
+                "reply": "",
+                "error": "max steps exceeded"
+            }))
+        }
+        Err(e) => {
+            axum::Json(serde_json::json!({
+                "reply": "",
+                "error": format!("{}", e)
+            }))
+        }
+    }
+}
+
+/// Extract subject from tool args for permission matching.
+fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
+    let obj = match args.as_object() {
+        Some(o) => o,
+        None => return String::new(),
+    };
+
+    if tool_name.eq_ignore_ascii_case("bash") {
+        if let Some(v) = obj.get("command").and_then(|v| v.as_str()) {
+            return v.to_string();
+        }
+    }
+    if let Some(v) = obj.get("path").and_then(|v| v.as_str()) {
+        return v.to_string();
+    }
+    if let Some(v) = obj.get("file_path").and_then(|v| v.as_str()) {
+        return v.to_string();
+    }
+    if let Some(v) = obj.get("pattern").and_then(|v| v.as_str()) {
+        return v.to_string();
+    }
+    String::new()
 }
 
 static INDEX_HTML: &str = r#"<!DOCTYPE html>

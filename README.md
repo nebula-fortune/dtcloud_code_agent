@@ -97,7 +97,7 @@ Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provi
 | `write_file` | Write/create files with parent dirs | ❌ |
 | `edit_file` | Replace exact text fragments in files | ❌ |
 | `move_file` | Rename/move files | ❌ |
-| `Bash` | Run shell commands with timeout | ❌ |
+| `Bash` | Run shell commands with timeout; `run_in_background=true` spawns detached | ❌ |
 | `ls` | List directory contents | ✅ |
 | `glob` | Find files by glob pattern | ✅ |
 | `grep` | Search file contents by regex | ✅ |
