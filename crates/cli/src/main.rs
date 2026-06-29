@@ -67,6 +67,27 @@ enum Commands {
         #[command(subcommand)]
         action: PluginAction,
     },
+    /// OAuth login (Authorization Code flow). Currently wires AtomGit.
+    Login {
+        /// OAuth issuer to log in to (atomgit).
+        #[arg(long, default_value = "atomgit")]
+        issuer: String,
+        /// Override the registered client id (otherwise read from env/CLI).
+        #[arg(long)]
+        client_id: Option<String>,
+        /// Override the registered client secret (otherwise read from env/CLI).
+        #[arg(long)]
+        client_secret: Option<String>,
+        /// Local callback port (default: random ephemeral port).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Logout: drop a stored OAuth token.
+    Logout {
+        /// Issuer to log out from (default: atomgit).
+        #[arg(long, default_value = "atomgit")]
+        issuer: String,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -124,6 +145,13 @@ async fn main() -> anyhow::Result<()> {
             yolo,
         }) => commands::serve::serve(&addr, model.as_deref(), max_steps, yolo).await?,
         Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
+        Some(Commands::Login {
+            issuer,
+            client_id,
+            client_secret,
+            port,
+        }) => commands::login::login(&issuer, client_id, client_secret, port).await?,
+        Some(Commands::Logout { issuer }) => commands::login::logout(&issuer)?,
     }
 
     Ok(())

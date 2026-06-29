@@ -6,6 +6,7 @@ pub mod chat;
 pub mod serve;
 pub mod wizard;
 pub mod plugin;
+pub mod login;
 
 pub async fn setup() -> anyhow::Result<()> {
     // Prefer the new 3-step wizard (language + provider preset + confirm),
