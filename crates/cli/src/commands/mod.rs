@@ -7,7 +7,9 @@ pub mod serve;
 pub mod wizard;
 
 pub async fn setup() -> anyhow::Result<()> {
-    reasonix_config::loader::setup_wizard()
+    // Prefer the new 3-step wizard (language + provider preset + confirm),
+    // which supersedes the legacy single-question config::loader::setup_wizard.
+    crate::commands::wizard::first_run_wizard()
         .map_err(|e| anyhow::anyhow!("setup failed: {}", e))?;
     Ok(())
 }

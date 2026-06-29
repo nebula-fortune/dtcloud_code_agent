@@ -4,6 +4,14 @@ use std::io::{self, BufRead, Write};
 
 /// Run the first-run wizard.
 pub fn first_run_wizard() -> Result<(), String> {
+    // Idempotency: if a config already exists in cwd, skip silently.
+    let cwd_config = std::path::Path::new("reasonix.toml");
+    if cwd_config.exists() {
+        eprintln!("reasonix.toml already exists in this directory. Skipping setup.");
+        eprintln!("  Delete it first if you want to re-run the wizard.");
+        return Ok(());
+    }
+
     eprintln!("\n\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
     eprintln!("\x1b[1m║   Welcome to Reasonix! Let's set up.  ║\x1b[0m");
     eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
@@ -72,7 +80,9 @@ pub fn first_run_wizard() -> Result<(), String> {
         return Ok(());
     }
 
-    // Write reasonix.toml.
+    // Write reasonix.toml. Prefer the current directory; if that fails
+    // (read-only cwd, permission denied), fall back to the user-level
+    // config at ~/.reasonix/config.toml so setup still succeeds.
     let lang_line = if lang == "zh" { "language = \"zh\"\n" } else { "" };
     let content = format!(
         r#"{lang_line}default_model = "{name}"
@@ -95,9 +105,24 @@ allow = []
 "#
     );
 
-    std::fs::write("reasonix.toml", &content).map_err(|e| format!("write failed: {}", e))?;
+    let (written_path, is_user_level) = match std::fs::write("reasonix.toml", &content) {
+        Ok(()) => ("reasonix.toml".to_string(), false),
+        Err(e) => {
+            eprintln!("\n\x1b[33mCould not write reasonix.toml in current directory ({}).\x1b[0m", e);
+            eprintln!("Falling back to user-level config...");
+            let home = std::env::var("HOME").map_err(|_| "$HOME is not set".to_string())?;
+            let dir = format!("{}/.reasonix", home);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("create ~/.reasonix failed: {}", e))?;
+            let path = format!("{}/config.toml", dir);
+            std::fs::write(&path, &content).map_err(|e| format!("write {} failed: {}", path, e))?;
+            (path, true)
+        }
+    };
 
-    eprintln!("\n\x1b[32m✓ Created reasonix.toml\x1b[0m");
+    eprintln!("\n\x1b[32m✓ Created {}\x1b[0m", written_path);
+    if is_user_level {
+        eprintln!("  (user-level config — applies to all projects without a local reasonix.toml)");
+    }
     eprintln!("  Set your API key: export {}=sk-...", api_key_env);
     eprintln!("  Then run: reasonix chat");
     Ok(())
