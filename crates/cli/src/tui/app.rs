@@ -125,6 +125,17 @@ pub async fn run_tui(
                             KeyCode::Char('c') | KeyCode::Char('d') => {
                                 app.should_quit = true;
                             }
+                            KeyCode::Char('v') => {
+                                // Ctrl+V: try to paste an image from the system clipboard.
+                                if let Some(image_path) = try_paste_clipboard_image() {
+                                    app.entries.push(ChatEntry::System(
+                                        format!("[image pasted: {}]", image_path)
+                                    ));
+                                    // Insert a read_image tool invocation hint into the input.
+                                    app.input = format!("read_image {{\"path\": \"{}\"}}", image_path);
+                                    app.cursor_pos = app.input.len();
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -200,4 +211,35 @@ async fn run_agent_turn(
     }
 
     Ok(entries)
+}
+
+/// Try to read an image from the system clipboard and save it.
+/// Returns the saved file path on success, or None if no image is available.
+fn try_paste_clipboard_image() -> Option<String> {
+    // Try xclip (X11), wl-paste (Wayland), or pbpaste (macOS).
+    // We request image/png targets from the clipboard.
+    let commands: &[(&str, &[&str])] = &[
+        ("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"]),
+        ("wl-paste", &["-t", "image/png"]),
+        ("pbpaste", &[]), // macOS — pbpaste doesn't support image targets well
+    ];
+
+    for (cmd, args) in commands {
+        let output = std::process::Command::new(cmd)
+            .args(*args)
+            .output();
+        if let Ok(output) = output {
+            if output.status.success() && !output.stdout.is_empty() {
+                // Check magic bytes to confirm it's an image.
+                let data = &output.stdout;
+                if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") || data.starts_with(b"GIF8") {
+                    match reasonix_tool_builtin::read_image::save_clipboard_image(data) {
+                        Ok(path) => return Some(path),
+                        Err(_) => continue,
+                    }
+                }
+            }
+        }
+    }
+    None
 }

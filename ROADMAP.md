@@ -45,7 +45,7 @@
 | # | 特性 | AtomCode | 我们 |
 |---|------|----------|------|
 | 12 | OAuth 登录 | AtomGit OAuth 一键 | ✅ `reasonix login/logout` 子命令，Authorization Code 流程（本地回调 server + 浏览器打开 + code 换 token），token 存 `~/.reasonix/auth.json`（chmod 600），多 issuer 支持 |
-| 13 | 图片/VL 预处理 | Ctrl+V 粘贴截图 + OCR | ❌ |
+| 13 | 图片/VL 预处理 | Ctrl+V 粋试截图 + OCR | ✅ `read_image` 工具（base64+元数据+PNG/JPEG 尺寸解析），TUI Ctrl+V 剪贴板图片粘贴（xclip/wl-paste/pbpaste），chat `/image <path>` slash 命令 |
 | 14 | Daemon 模式 | HTTP/SSE API server | ✅ serve 已接入 Agent（`/api/chat` 真实跑 agent，`/api/tools` 列工具） |
 | 15 | Plugin 安装 | `/plugin install <git-repo>` | ✅ `reasonix plugin install|list|remove` 子命令 + chat 内 `/plugin` slash；clone 到 `~/.reasonix/plugins/`，surface skills/commands，读 `plugin.toml` MCP 配置 |
 | 16 | 首次运行向导 | 3 步交互式 | ✅ 3 步向导（语言+Provider 预设+确认），幂等跳过，cwd 只读时回退 `~/.reasonix/config.toml` |

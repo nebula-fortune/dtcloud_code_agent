@@ -14,6 +14,7 @@ mod change_dir;
 mod auto_fix;
 mod use_skill;
 mod memory_tools;
+pub mod read_image;
 
 use reasonix_core::tool::Tool;
 use std::sync::Arc;
@@ -36,5 +37,6 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(memory_tools::Remember),
         Arc::new(memory_tools::Recall),
         Arc::new(memory_tools::Forget),
+        Arc::new(read_image::ReadImage),
     ]
 }

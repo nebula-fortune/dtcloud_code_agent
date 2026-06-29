@@ -272,6 +272,7 @@ fn handle_slash_command(input: &str) -> SlashCommandResult {
             eprintln!("  /help, /h                    — Show this help");
             eprintln!("  /quit, /q                    — Quit");
             eprintln!("  /clear                       — Clear conversation history");
+            eprintln!("  /image <path>                — Read an image file (base64 + metadata for vision models)");
             eprintln!("  /plugin install <git-url>    — Clone a plugin repo into ~/.reasonix/plugins/");
             eprintln!("  /plugin list                 — List installed plugins");
             eprintln!("  /plugin remove <name>        — Remove an installed plugin");
@@ -280,6 +281,10 @@ fn handle_slash_command(input: &str) -> SlashCommandResult {
         }
         "/clear" => {
             eprintln!("(conversation cleared — TODO: implement session reset)");
+            SlashCommandResult::Continue
+        }
+        s if s.starts_with("/image") => {
+            handle_image_command(s);
             SlashCommandResult::Continue
         }
         s if s.starts_with("/plugin") => {
@@ -387,6 +392,40 @@ fn handle_plugin_command(input: &str) {
         }
         other => {
             eprintln!("\x1b[33mUnknown /plugin subcommand:\x1b[0m {}  (install|list|remove)", other);
+        }
+    }
+}
+
+/// Handle `/image <path>` — read an image and print metadata + base64 summary.
+fn handle_image_command(input: &str) {
+    let rest = input.trim().strip_prefix("/image").unwrap_or("").trim();
+    if rest.is_empty() {
+        eprintln!("\x1b[33mUsage:\x1b[0m /image <path-to-image>");
+        return;
+    }
+    // Use the read_image tool's execute directly.
+    let tool = reasonix_tool_builtin::read_image::ReadImage;
+    let args = serde_json::json!({ "path": rest, "metadata_only": false });
+    // We can't await here (not async), so run in a blocking context.
+    let rt = tokio::runtime::Handle::current();
+    match rt.block_on(reasonix_core::tool::Tool::execute(&tool, args)) {
+        Ok(output) => {
+            // Print a truncated version — the base64 payload can be huge.
+            let lines: Vec<&str> = output.lines().collect();
+            let meta_lines = lines.iter().take_while(|l| !l.starts_with("base64:")).count();
+            for line in &lines[..meta_lines] {
+                eprintln!("  {}", line);
+            }
+            if meta_lines < lines.len() {
+                // Show base64 length only, not the full payload.
+                if let Some(bl) = lines.iter().find(|l| l.starts_with("base64_length:")) {
+                    eprintln!("  {}", bl);
+                }
+                eprintln!("  \x1b[90m(base64 payload omitted for display — tool has full data)\x1b[0m");
+            }
+        }
+        Err(e) => {
+            eprintln!("\x1b[31mError:\x1b[0m {}", e);
         }
     }
 }
