@@ -31,6 +31,9 @@ enum Commands {
         /// YOLO mode: skip permission prompts.
         #[arg(long)]
         yolo: bool,
+        /// Enable planner+executor two-model coordination.
+        #[arg(long)]
+        planner: bool,
     },
     /// Interactive multi-turn chat (terminal UI).
     Chat {
@@ -125,7 +128,8 @@ async fn main() -> anyhow::Result<()> {
             model,
             max_steps,
             yolo,
-        }) => commands::run(&prompt, model.as_deref(), max_steps, yolo).await?,
+            planner,
+        }) => commands::run(&prompt, model.as_deref(), max_steps, yolo, planner).await?,
         Some(Commands::Chat {
             model,
             max_steps,

@@ -21,6 +21,7 @@ pub async fn run(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     yolo: bool,
+    use_planner: bool,
 ) -> anyhow::Result<()> {
     // Load config.
     let config = reasonix_config::loader::load(None, model_override)
@@ -54,7 +55,7 @@ pub async fn run(
 
     let provider = reasonix_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
-    let provider = std::sync::Arc::from(provider);
+    let provider: std::sync::Arc<dyn reasonix_core::provider::Provider> = std::sync::Arc::from(provider);
 
     // Build tool registry with all built-ins + codegraph tools.
     let mut registry = reasonix_core::tool::Registry::new();
@@ -79,7 +80,7 @@ pub async fn run(
     };
 
     // Create agent.
-    let mut agent = reasonix_core::agent::Agent::new(provider, registry, agent_config);
+    let mut agent = reasonix_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
@@ -90,6 +91,37 @@ pub async fn run(
     ctrlc::set_handler(move || {
         cancel_clone.cancel();
     })?;
+
+    // Run via coordinator if --planner is set.
+    if use_planner {
+        let planner_session = reasonix_core::session_store::new_session_id();
+        let planner_config = reasonix_core::agent::AgentConfig {
+            max_steps: config.agent.planner_max_steps,
+            system_prompt: default_system_prompt(),
+            session_id: planner_session,
+        };
+        let executor_session = reasonix_core::session_store::new_session_id();
+        let executor_config = reasonix_core::agent::AgentConfig {
+            max_steps: max_steps.unwrap_or(config.agent.max_steps),
+            system_prompt: default_system_prompt(),
+            session_id: executor_session,
+        };
+        let coord_config = reasonix_core::coordinator::CoordinatorConfig {
+            planner_config,
+            executor_config,
+        };
+        let mut coord = reasonix_core::coordinator::Coordinator::new(
+            provider.clone(), provider, registry.clone(), registry, coord_config,
+        );
+        return match coord.run(prompt).await {
+            Ok(()) => Ok(()),
+            Err(reasonix_core::error::CoreError::Cancelled) => {
+                eprintln!("\nCancelled.");
+                Ok(())
+            }
+            Err(e) => Err(anyhow::anyhow!("coordinator error: {}", e)),
+        };
+    }
 
     // Run the agent.
     match agent.run(prompt).await {
