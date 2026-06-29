@@ -120,6 +120,7 @@ fn build_app(state: AppState) -> axum::Router {
         .route("/", get(root))
         .route("/api/health", get(health))
         .route("/api/chat", post(chat_handler))
+        .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/tools", get(tools_handler))
         .with_state(state)
 }
@@ -215,6 +216,55 @@ async fn chat_handler(
     }
 }
 
+/// SSE streaming chat handler. Returns `text/event-stream` with agent events.
+async fn chat_stream_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
+) -> axum::response::Sse<std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>>> {
+    use futures::StreamExt;
+
+    let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    if message.trim().is_empty() {
+        let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
+            Box::pin(futures::stream::iter(vec![Ok(
+                axum::response::sse::Event::default().event("error").data("empty message")
+            )]));
+        return axum::response::Sse::new(stream);
+    }
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<reasonix_core::agent::StreamEvent>();
+
+    let agent = state.agent.clone();
+    tokio::spawn(async move {
+        let mut agent = agent.lock().await;
+        let _prev_tx = agent.swap_chunk_sender(Some(tx));
+        let result = agent.run(&message).await;
+        agent.swap_chunk_sender(None);
+        if let Err(e) = result {
+            eprintln!("\x1b[31mSSE agent error:\x1b[0m {}", e);
+        }
+    });
+
+    let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
+        Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
+            let (event_type, data) = match &event {
+                reasonix_core::agent::StreamEvent::TextDelta(delta) => ("text", delta.clone()),
+                reasonix_core::agent::StreamEvent::ToolCall { name, id, arguments } => {
+                    ("tool_call", serde_json::json!({"name": name, "id": id, "arguments": arguments}).to_string())
+                }
+                reasonix_core::agent::StreamEvent::ToolResult { name, id, result, success } => {
+                    ("tool_result", serde_json::json!({"name": name, "id": id, "result": result, "success": success}).to_string())
+                }
+                reasonix_core::agent::StreamEvent::Done => ("done", String::new()),
+                reasonix_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
+            };
+            Ok(axum::response::sse::Event::default().event(event_type).data(data))
+        }));
+
+    axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
+}
+
 /// Extract subject from tool args for permission matching.
 fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
     let obj = match args.as_object() {
@@ -280,8 +330,28 @@ async function send() {
   const text = input.value.trim(); if (!text) return;
   input.value = ''; addMsg(text, 'user');
   try {
-    const r = await fetch('/api/chat', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message:text})});
-    const d = await r.json(); addMsg(d.reply || 'No response', 'assistant');
+    const r = await fetch('/api/chat/stream', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message:text})});
+    const reader = r.body.getReader(); const dec = new TextDecoder();
+    let buf = ''; let cur = addMsg('', 'assistant');
+    function handle(type, data) {
+      if (type === 'text') { cur.textContent += data; }
+      else if (type === 'tool_call') { addMsg('▶ ' + JSON.parse(data).name, 'tool'); }
+      else if (type === 'tool_result') { const j = JSON.parse(data); addMsg((j.success?'✓':'✗') + ' ' + j.name + ': ' + j.result.slice(0,200), 'tool'); }
+      else if (type === 'done') { }
+      else if (type === 'error') { addMsg('Error: ' + data, 'assistant'); }
+      chat.scrollTop = chat.scrollHeight;
+    }
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream:true});
+      const events = buf.split('\n\n'); buf = events.pop();
+      for (const ev of events) {
+        const lines = ev.split('\n'); let type='', data='';
+        for (const ln of lines) { if (ln.startsWith('event:')) type=ln.slice(6).trim(); else if (ln.startsWith('data:')) data=ln.slice(5).trim(); }
+        if (type) handle(type, data);
+      }
+    }
   } catch(e) { addMsg('Error: ' + e.message, 'assistant'); }
 }
 input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });

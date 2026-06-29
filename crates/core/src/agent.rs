@@ -9,6 +9,27 @@ use crate::tool::Registry;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
+/// Events emitted by the agent during a streaming run.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "type", content = "data")]
+pub enum StreamEvent {
+    /// A text delta from the model.
+    #[serde(rename = "text")]
+    TextDelta(String),
+    /// A tool call is starting.
+    #[serde(rename = "tool_call")]
+    ToolCall { name: String, id: String, arguments: String },
+    /// A tool call finished.
+    #[serde(rename = "tool_result")]
+    ToolResult { name: String, id: String, result: String, success: bool },
+    /// The turn is complete.
+    #[serde(rename = "done")]
+    Done,
+    /// An error occurred.
+    #[serde(rename = "error")]
+    Error(String),
+}
+
 /// Callback for permission decisions. Returns Ok(()) if allowed, Err(reason) if denied.
 pub type PermissionGate = Box<dyn Fn(&str, bool, &serde_json::Value) -> std::result::Result<(), String> + Send + Sync>;
 
@@ -45,6 +66,8 @@ pub struct Agent {
     permission_gate: Option<Arc<PermissionGate>>,
     total_prompt_tokens: u32,
     total_completion_tokens: u32,
+    /// Optional channel to forward stream events (for SSE/web).
+    chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
 }
 
 impl Agent {
@@ -65,6 +88,7 @@ impl Agent {
             permission_gate: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            chunk_tx: None,
         }
     }
 
@@ -85,6 +109,7 @@ impl Agent {
             permission_gate: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            chunk_tx: None,
         }
     }
 
@@ -92,6 +117,25 @@ impl Agent {
     pub fn with_permission_gate(mut self, gate: PermissionGate) -> Self {
         self.permission_gate = Some(Arc::new(gate));
         self
+    }
+
+    /// Set a channel to forward stream events (for SSE/web).
+    pub fn with_chunk_sender(mut self, tx: tokio::sync::mpsc::UnboundedSender<StreamEvent>) -> Self {
+        self.chunk_tx = Some(tx);
+        self
+    }
+
+    /// Helper: emit a stream event if a sender is configured.
+    fn emit(&self, event: StreamEvent) {
+        if let Some(tx) = &self.chunk_tx {
+            let _ = tx.send(event);
+        }
+    }
+
+    /// Temporarily swap in a chunk sender for a streaming run.
+    /// Returns the previous sender (likely None) so it can be restored after.
+    pub fn swap_chunk_sender(&mut self, tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>) -> Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>> {
+        std::mem::replace(&mut self.chunk_tx, tx)
     }
 
     /// Get the cancellation token.
@@ -164,8 +208,14 @@ impl Agent {
                                 Chunk::TextDelta(delta) => {
                                     eprint!("{}", delta);
                                     text.push_str(&delta);
+                                    self.emit(StreamEvent::TextDelta(delta));
                                 }
                                 Chunk::ToolCall(tc) => {
+                                    self.emit(StreamEvent::ToolCall {
+                                        name: tc.name.clone(),
+                                        id: tc.id.clone(),
+                                        arguments: tc.arguments.clone(),
+                                    });
                                     tool_calls.push(tc);
                                 }
                                 Chunk::Usage { prompt_tokens, completion_tokens } => {
@@ -187,6 +237,7 @@ impl Agent {
                 let msg = Message::assistant(&text);
                 self.persist_message(&msg);
                 self.session.push(msg);
+                self.emit(StreamEvent::Done);
                 return Ok(());
             }
 
@@ -208,6 +259,12 @@ impl Agent {
                 match &result {
                     Ok(content) => {
                         eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(content, 500));
+                        self.emit(StreamEvent::ToolResult {
+                            name: tc.name.clone(),
+                            id: tc.id.clone(),
+                            result: truncate_result(content, 2000).to_string(),
+                            success: true,
+                        });
                         let msg = Message {
                             role: crate::message::Role::Tool,
                             content: content.clone(),
@@ -220,6 +277,12 @@ impl Agent {
                     }
                     Err(e) => {
                         eprintln!("  \x1b[31m✗\x1b[0m {}", e);
+                        self.emit(StreamEvent::ToolResult {
+                            name: tc.name.clone(),
+                            id: tc.id.clone(),
+                            result: format!("Tool error: {}", e),
+                            success: false,
+                        });
                         let msg = Message {
                             role: crate::message::Role::Tool,
                             content: format!("Tool error: {}", e),
