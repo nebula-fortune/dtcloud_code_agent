@@ -176,16 +176,29 @@ impl Agent {
     }
 
     /// Persist a message to session store.
-    fn persist_message(&self, msg: &Message) {
-        if !self.config.session_id.is_empty() {
-            let _ = session_store::append_message(&self.config.session_id, msg);
+    ///
+    /// Runs the (blocking) file append on a `spawn_blocking` thread so it
+    /// never stalls the tokio runtime's async worker. Previously this did
+    /// synchronous `std::fs` IO inline in the hot streaming loop.
+    async fn persist_message(&self, msg: &Message) {
+        if self.config.session_id.is_empty() {
+            return;
         }
+        let id = self.config.session_id.clone();
+        let msg = msg.clone();
+        // Fire-and-forget: we don't surface persistence errors to the model
+        // (writing a jsonl line is best-effort), so we don't await the join.
+        tokio::task::spawn_blocking(move || {
+            let _ = session_store::append_message(&id, &msg);
+        })
+        .await
+        .ok();
     }
 
     /// Run the agent loop with a user prompt.
     pub async fn run(&mut self, input: &str) -> Result<()> {
         let user_msg = Message::user(input);
-        self.persist_message(&user_msg);
+        self.persist_message(&user_msg).await;
         self.session.push(user_msg);
         let mut step = 0u32;
 
@@ -252,14 +265,14 @@ impl Agent {
 
             if tool_calls.is_empty() {
                 let msg = Message::assistant(&text);
-                self.persist_message(&msg);
+                self.persist_message(&msg).await;
                 self.session.push(msg);
                 self.emit(StreamEvent::Done);
                 return Ok(());
             }
 
             let msg = Message::assistant_with_tool_calls(&text, tool_calls.clone());
-            self.persist_message(&msg);
+            self.persist_message(&msg).await;
             self.session.push(msg);
 
             // Render to stderr only in non-streaming mode (one-shot `run` /
@@ -299,7 +312,7 @@ impl Agent {
                             tool_call_id: Some(tc.id.clone()),
                             is_error: Some(false),
                         };
-                        self.persist_message(&msg);
+                        self.persist_message(&msg).await;
                         self.session.push(msg);
                     }
                     Err(e) => {
@@ -319,7 +332,7 @@ impl Agent {
                             tool_call_id: Some(tc.id.clone()),
                             is_error: Some(true),
                         };
-                        self.persist_message(&msg);
+                        self.persist_message(&msg).await;
                         self.session.push(msg);
                     }
                 }

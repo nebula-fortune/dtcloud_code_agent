@@ -69,8 +69,8 @@ pub async fn serve(
     };
 
     // Build the agent. In yolo mode, no permission gate; otherwise the
-    // non-interactive web context auto-allows (the same policy chat.rs uses
-    // for `ask` decisions outside the TUI).
+    // non-interactive web context denies `ask` decisions (there is no stdin to
+    // prompt against). Previously `ask` silently allowed, bypassing the policy.
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry.clone(), agent_config);
     if !yolo {
         let policy = dtcloud_code_permission::policy_from_config(
@@ -79,16 +79,10 @@ pub async fn serve(
             &config.permissions.allow,
             &config.permissions.ask,
         );
-        agent = agent.with_permission_gate(Box::new(move |tool_name, read_only, args| {
-            let subject = extract_subject(tool_name, args);
-            match policy.decide(tool_name, read_only, &subject) {
-                dtcloud_code_permission::Decision::Allow => Ok(()),
-                dtcloud_code_permission::Decision::Deny => {
-                    Err(format!("tool '{}' denied by permission policy", tool_name))
-                }
-                dtcloud_code_permission::Decision::Ask => Ok(()),
-            }
-        }));
+        agent = agent.with_permission_gate(
+            dtcloud_code_permission::Gate::new(policy, /* interactive */ false)
+                .into_permission_gate(),
+        );
     }
     let agent = Arc::new(Mutex::new(agent));
 
@@ -263,30 +257,6 @@ async fn chat_stream_handler(
         }));
 
     axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
-}
-
-/// Extract subject from tool args for permission matching.
-fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
-    let obj = match args.as_object() {
-        Some(o) => o,
-        None => return String::new(),
-    };
-
-    if tool_name.eq_ignore_ascii_case("bash") {
-        if let Some(v) = obj.get("command").and_then(|v| v.as_str()) {
-            return v.to_string();
-        }
-    }
-    if let Some(v) = obj.get("path").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    if let Some(v) = obj.get("file_path").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    if let Some(v) = obj.get("pattern").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    String::new()
 }
 
 static INDEX_HTML: &str = r#"<!DOCTYPE html>

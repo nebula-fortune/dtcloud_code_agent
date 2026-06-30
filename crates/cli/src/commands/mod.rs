@@ -135,6 +135,8 @@ pub async fn run(
 }
 
 /// Build a permission gate from config.
+/// `run` is non-interactive: an `ask` policy DENIES (previously it silently
+/// allowed, defeating the whole permission layer). Use `chat` for prompts.
 fn build_permission_gate(
     config: &dtcloud_code_config::Config,
     yolo: bool,
@@ -142,47 +144,16 @@ fn build_permission_gate(
     if yolo {
         return None;
     }
-
     let policy = dtcloud_code_permission::policy_from_config(
         &config.permissions.mode,
         &config.permissions.deny,
         &config.permissions.allow,
         &config.permissions.ask,
     );
-
-    Some(Box::new(move |tool_name, read_only, args| {
-        let subject = extract_subject(tool_name, args);
-        let decision = policy.decide(tool_name, read_only, &subject);
-        match decision {
-            dtcloud_code_permission::Decision::Allow => Ok(()),
-            dtcloud_code_permission::Decision::Deny => {
-                Err(format!("tool '{}' denied by permission policy", tool_name))
-            }
-            dtcloud_code_permission::Decision::Ask => Ok(()),
-        }
-    }))
-}
-
-fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
-    let obj = match args.as_object() {
-        Some(o) => o,
-        None => return String::new(),
-    };
-    if tool_name.eq_ignore_ascii_case("bash") {
-        if let Some(v) = obj.get("command").and_then(|v| v.as_str()) {
-            return v.to_string();
-        }
-    }
-    if let Some(v) = obj.get("path").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    if let Some(v) = obj.get("file_path").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    if let Some(v) = obj.get("pattern").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    String::new()
+    Some(
+        dtcloud_code_permission::Gate::new(policy, /* interactive */ false)
+            .into_permission_gate(),
+    )
 }
 
 pub fn default_system_prompt() -> String {

@@ -30,20 +30,41 @@ async fn process_sse_stream(
     use futures::StreamExt;
 
     let mut stream = resp.bytes_stream();
-    let mut buffer = String::new();
+    // Accumulate raw bytes. Decoding to UTF-8 happens only on complete SSE
+    // lines (delimited by `\n`), so a multi-byte character split across two
+    // network chunks is never lossy-decoded into U+FFFD. Previously the code
+    // did `String::from_utf8_lossy(&bytes)` per chunk AND rebuilt the buffer
+    // with `buffer[pos+1..].to_string()` per line (O(n²)); both are fixed by
+    // keeping bytes and using `drain`.
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
 
     // Accumulate partial tool calls by index.
     let mut tool_call_accum: HashMap<u32, PartialToolCall> = HashMap::new();
 
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| CoreError::ProviderError(format!("stream error: {}", e)))?;
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        buf.extend_from_slice(&bytes);
 
-        // Process complete SSE lines.
-        while let Some(pos) = buffer.find('\n') {
-            let line = buffer[..pos].trim().to_string();
-            buffer = buffer[pos + 1..].to_string();
+        // Process every complete line currently in the buffer.
+        while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+            // The line is bytes [0..nl]; strip a trailing CR if present.
+            let line_end = if nl > 0 && buf[nl - 1] == b'\r' { nl - 1 } else { nl };
+            // Drain the line (including the `\n`) into an owned Vec. This
+            // releases the borrow on `buf` so the drain compiles, and avoids
+            // cloning the whole remaining tail (O(n²) in the old impl). The
+            // line itself is small.
+            let line_bytes: Vec<u8> = buf.drain(..=nl).collect();
 
+            let line = match std::str::from_utf8(&line_bytes[..line_end]) {
+                Ok(s) => s,
+                Err(_) => {
+                    // A line that isn't valid UTF-8 shouldn't happen for SSE;
+                    // skip it rather than aborting the whole stream.
+                    tracing::warn!(len = line_bytes.len(), "skipping non-utf8 SSE line");
+                    continue;
+                }
+            };
+            let line = line.trim();
             if line.is_empty() || line.starts_with(':') {
                 continue;
             }

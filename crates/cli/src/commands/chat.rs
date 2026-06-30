@@ -220,6 +220,8 @@ pub async fn chat_tui(
 }
 
 /// Build a permission gate from config.
+/// `chat` is interactive: an `ask` policy prompts the user (with session-grant
+/// memoization). Previously Ask silently allowed, bypassing the policy entirely.
 fn build_permission_gate(
     config: &dtcloud_code_config::Config,
     yolo: bool,
@@ -228,52 +230,16 @@ fn build_permission_gate(
         // YOLO mode: allow everything.
         return None;
     }
-
     let policy = dtcloud_code_permission::policy_from_config(
         &config.permissions.mode,
         &config.permissions.deny,
         &config.permissions.allow,
         &config.permissions.ask,
     );
-
-    Some(Box::new(move |tool_name, read_only, args| {
-        let subject = extract_subject(tool_name, args);
-        let decision = policy.decide(tool_name, read_only, &subject);
-        match decision {
-            dtcloud_code_permission::Decision::Allow => Ok(()),
-            dtcloud_code_permission::Decision::Deny => {
-                Err(format!("tool '{}' denied by permission policy", tool_name))
-            }
-            dtcloud_code_permission::Decision::Ask => {
-                // Non-interactive: auto-allow (interactive prompting will be added with TUI).
-                Ok(())
-            }
-        }
-    }))
-}
-
-/// Extract subject from tool args for permission matching.
-fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
-    let obj = match args.as_object() {
-        Some(o) => o,
-        None => return String::new(),
-    };
-
-    if tool_name.eq_ignore_ascii_case("bash") {
-        if let Some(v) = obj.get("command").and_then(|v| v.as_str()) {
-            return v.to_string();
-        }
-    }
-    if let Some(v) = obj.get("path").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    if let Some(v) = obj.get("file_path").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    if let Some(v) = obj.get("pattern").and_then(|v| v.as_str()) {
-        return v.to_string();
-    }
-    String::new()
+    Some(
+        dtcloud_code_permission::Gate::new(policy, /* interactive */ true)
+            .into_permission_gate(),
+    )
 }
 
 enum SlashCommandResult {
