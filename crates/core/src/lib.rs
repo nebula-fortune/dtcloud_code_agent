@@ -6,6 +6,7 @@ pub mod session;
 pub mod message;
 pub mod sandbox;
 pub mod agent;
+pub mod agent_utils;
 pub mod error;
 pub mod compaction;
 pub mod coordinator;
