@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_FILE_PATH\"; case \"$f\" in *.rs) cd /opt/DeepSeek-Rust && rustfmt \"$f\" 2>/dev/null; cargo clippy --quiet 2>&1 | head -20 ;; esac"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "case \"$CLAUDE_FILE_PATH\" in */Cargo.lock|*/reasonix.toml) echo 'BLOCKED: lock/core config — 请人工确认后再改' >&2; exit 2 ;; esac"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": ["Edit", "Write", "Bash(cargo fmt:*)", "Bash(cargo clippy:*)"]
+  }
+}

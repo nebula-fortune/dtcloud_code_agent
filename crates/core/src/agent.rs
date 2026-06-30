@@ -444,6 +444,16 @@ impl Agent {
         }
     }
 
+    /// Get the current permission gate (if any), for temporary save/restore.
+    pub fn permission_gate_arc(&self) -> Option<Arc<PermissionGate>> {
+        self.permission_gate.clone()
+    }
+
+    /// Set or clear the permission gate in-place (no ownership transfer).
+    pub fn set_permission_gate(&mut self, gate: Option<Arc<PermissionGate>>) {
+        self.permission_gate = gate;
+    }
+
     /// Get a reference to the session.
     pub fn session(&self) -> &Session {
         &self.session

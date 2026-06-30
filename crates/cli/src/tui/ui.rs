@@ -97,12 +97,20 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
         Style::default().fg(Color::DarkGray)
     };
 
+    let mode_label = match app.mode {
+        crate::tui::app::Mode::Plan => " PLAN ",
+        crate::tui::app::Mode::Build => " BUILD ",
+    };
+    let border_color = match app.mode {
+        crate::tui::app::Mode::Plan => Color::Yellow,
+        crate::tui::app::Mode::Build => Color::Green,
+    };
     let input = Paragraph::new(app.input.as_str())
         .style(style)
         .block(Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Magenta))
-            .title(" Prompt (Enter=send, Esc=quit) "))
+            .border_style(Style::default().fg(border_color))
+            .title(format!("{} (Tab=toggle, Enter=send, Esc=quit) ", mode_label)))
         .wrap(Wrap { trim: true });
     f.render_widget(input, area);
 

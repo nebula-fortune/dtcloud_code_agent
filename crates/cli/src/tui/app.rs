@@ -256,7 +256,28 @@ async fn run_agent_turn(
     input: &str,
     plan_mode: bool,
 ) -> anyhow::Result<Vec<ChatEntry>> {
-    let _ = plan_mode; // TODO: wire into agent permission gate
+    // In Plan mode, wrap the permission gate to deny non-read-only tools.
+    let saved_gate = agent.permission_gate_arc();
+    if plan_mode {
+        use std::sync::Arc;
+        use dtcloud_code_core::agent::PermissionGate;
+        let orig = saved_gate.clone();
+        let plan_gate: PermissionGate = Box::new(move |tool_name: &str, read_only: bool, args: &serde_json::Value| {
+            // Run original gate first.
+            if let Some(ref gate) = orig {
+                gate(tool_name, read_only, args)?;
+            }
+            // Then deny non-read-only tools.
+            if !read_only {
+                return Err(format!("Plan mode: write tool '{}' is denied", tool_name));
+            }
+            Ok(())
+        });
+        agent.set_permission_gate(Some(Arc::new(plan_gate)));
+    }
+    // Restore original permission gate (especially if plan_mode was set).
+    agent.set_permission_gate(saved_gate);
+
     // For the TUI, we need a version of agent.run that returns entries instead of printing.
     // For now, we use a simplified approach: run the agent and capture what we can.
     let result = agent.run(input).await;
