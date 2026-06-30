@@ -82,6 +82,10 @@ impl Agent {
         tool_registry: Arc<Registry>,
         config: AgentConfig,
     ) -> Self {
+        // Export session ID for tools (e.g. todowrite) that need it via env var.
+        if !config.session_id.is_empty() {
+            std::env::set_var("DTCLOUD_CODE_SESSION_ID", &config.session_id);
+        }
         let session = Session::with_system(&config.system_prompt);
         let cancel = CancellationToken::new();
         Self {
@@ -105,6 +109,10 @@ impl Agent {
         config: AgentConfig,
         session: Session,
     ) -> Self {
+        // Export session ID for tools (e.g. todowrite) that need it via env var.
+        if !config.session_id.is_empty() {
+            std::env::set_var("DTCLOUD_CODE_SESSION_ID", &config.session_id);
+        }
         let cancel = CancellationToken::new();
         Self {
             provider,
