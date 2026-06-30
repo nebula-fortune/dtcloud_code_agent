@@ -296,6 +296,7 @@ async fn handle_slash_command(
             eprintln!("  /clear                       — Clear conversation history");
             eprintln!("  /undo                        — Undo the last write tool (snapshot rollback)");
             eprintln!("  /redo                        — Redo the last undone write");
+            eprintln!("  /changes                     — Show recent file changes in this session");
             eprintln!("  /image <path>                — Read an image file (base64 + metadata for vision models)");
             eprintln!("  /bg <prompt>                 — Run a prompt in the background");
             eprintln!("  /bg list                     — List background sessions");
@@ -339,6 +340,21 @@ async fn handle_slash_command(
             match result {
                 Some(msg) => eprintln!("\x1b[36m{}\x1b[0m", msg),
                 None => eprintln!("\x1b[33mNothing to redo.\x1b[0m"),
+            }
+            SlashCommandResult::Continue
+        }
+        "/changes" => {
+            let agent_lock = agent.lock().await;
+            let changes = agent_lock.undo_manager.as_ref()
+                .map(|m| m.recent_changes(10))
+                .unwrap_or_default();
+            if changes.is_empty() {
+                eprintln!("\x1b[33mNo file changes in this session.\x1b[0m");
+            } else {
+                eprintln!("\x1b[1mRecent file changes:\x1b[0m");
+                for (i, c) in changes.iter().enumerate() {
+                    eprintln!("  {}. \x1b[36m{}\x1b[0m (\x1b[33m{}\x1b[0m)", i + 1, c.file, c.tool);
+                }
             }
             SlashCommandResult::Continue
         }

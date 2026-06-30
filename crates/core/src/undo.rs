@@ -14,6 +14,17 @@ use std::sync::Mutex;
 /// Maximum number of snapshots retained per session.
 const MAX_SNAPSHOTS: usize = 50;
 
+/// A record of a file change operation.
+#[derive(Debug, Clone)]
+pub struct ChangeRecord {
+    /// Tool that made the change (e.g. "write_file", "edit_file").
+    pub tool: String,
+    /// Path of the file that was changed.
+    pub file: String,
+    /// Wall-clock timestamp (nanos since epoch).
+    pub nanos: u128,
+}
+
 /// Thread-safe undo/redo stack.
 ///
 /// Each entry stores the file path and the path to a snapshot file that
@@ -26,6 +37,8 @@ pub struct UndoManager {
     undo_stack: Mutex<VecDeque<(PathBuf, PathBuf)>>,
     /// Stack of (file_path, snapshot_path) — snapshot was captured at undo time.
     redo_stack: Mutex<VecDeque<(PathBuf, PathBuf)>>,
+    /// Change log: records every file modification with tool name and timestamp.
+    change_log: Mutex<VecDeque<ChangeRecord>>,
 }
 
 impl UndoManager {
@@ -35,11 +48,36 @@ impl UndoManager {
             session_id: session_id.to_string(),
             undo_stack: Mutex::new(VecDeque::with_capacity(MAX_SNAPSHOTS)),
             redo_stack: Mutex::new(VecDeque::new()),
+            change_log: Mutex::new(VecDeque::with_capacity(100)),
         }
     }
 
-    /// Snapshot a file before it is modified. Returns the snapshot path.
-    pub fn snapshot(&self, file_path: &Path) -> std::io::Result<PathBuf> {
+    /// Record a file modification in the change log.
+    pub fn record_change(&self, tool: &str, file_path: &Path) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut log = self.change_log.lock().unwrap();
+        log.push_front(ChangeRecord {
+            tool: tool.to_string(),
+            file: file_path.to_string_lossy().to_string(),
+            nanos,
+        });
+        while log.len() > 100 {
+            log.pop_back();
+        }
+    }
+
+    /// Return the most recent file changes (newest first).
+    pub fn recent_changes(&self, max: usize) -> Vec<ChangeRecord> {
+        let log = self.change_log.lock().unwrap();
+        log.iter().take(max).cloned().collect()
+    }
+
+    /// Snapshot a file before it is modified. Also records the change.
+    pub fn snapshot(&self, tool_name: &str, file_path: &Path) -> std::io::Result<PathBuf> {
+        self.record_change(tool_name, file_path);
         let snapshot_path = self.create_snapshot_file(file_path)?;
         let mut stack = self.undo_stack.lock().unwrap();
         stack.push_front((file_path.to_path_buf(), snapshot_path.clone()));
@@ -152,7 +190,7 @@ mod tests {
         fs::write(&test_file, b"original content").unwrap();
 
         let mgr = UndoManager::new("test-session");
-        mgr.snapshot(&test_file).unwrap();
+        mgr.snapshot("test", &test_file).unwrap();
         fs::write(&test_file, b"modified content").unwrap();
 
         // Undo should restore original.
@@ -178,7 +216,7 @@ mod tests {
 
         let test_file = dir.join("new.txt");
         let mgr = UndoManager::new("test-session");
-        mgr.snapshot(&test_file).unwrap();
+        mgr.snapshot("test", &test_file).unwrap();
         fs::write(&test_file, b"created").unwrap();
         // Undo should delete the file.
         let result = mgr.undo();
@@ -198,12 +236,12 @@ mod tests {
         fs::write(&test_file, b"v1").unwrap();
         let mgr = UndoManager::new("test-session");
 
-        mgr.snapshot(&test_file).unwrap();
+        mgr.snapshot("test", &test_file).unwrap();
         fs::write(&test_file, b"v2").unwrap();
         mgr.undo(); // pop v2 → back to v1
 
         // New snapshot should clear redo.
-        mgr.snapshot(&test_file).unwrap();
+        mgr.snapshot("test", &test_file).unwrap();
         fs::write(&test_file, b"v3").unwrap();
         // Redo should be empty now.
         assert!(mgr.redo().is_none());

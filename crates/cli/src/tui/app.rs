@@ -102,6 +102,10 @@ pub struct App {
     pub file_picker: FilePicker,
     /// All project file paths (for @ file picker), populated once at startup.
     pub all_files: Vec<String>,
+    /// Toggle for the changes panel (Ctrl+O).
+    pub show_changes: bool,
+    /// Recent file changes (formatted strings, newest first).
+    pub recent_changes: Vec<String>,
 }
 
 impl App {
@@ -115,6 +119,8 @@ impl App {
             mode: Mode::Build,
             file_picker: FilePicker::new(),
             all_files: Vec::new(),
+            show_changes: false,
+            recent_changes: Vec::new(),
         }
     }
 
@@ -328,6 +334,10 @@ pub async fn run_tui(
                             KeyCode::Char('c') | KeyCode::Char('d') => {
                                 app.should_quit = true;
                             }
+                            KeyCode::Char('o') => {
+                                // Ctrl+O: toggle changes panel.
+                                app.show_changes = !app.show_changes;
+                            }
                             KeyCode::Char('v') => {
                                 // Ctrl+V: try to paste an image from the system clipboard.
                                 if let Some(image_path) = try_paste_clipboard_image() {
@@ -405,6 +415,14 @@ pub async fn run_tui(
                                 app.entries.push(ChatEntry::System(format!("Error: {}", e)));
                             }
                         }
+                        // Refresh recent changes from agent's undo manager.
+                        app.recent_changes = agent.undo_manager.as_ref()
+                            .map(|m| {
+                                m.recent_changes(20).iter().map(|c| {
+                                    format!("{} ({})", c.file, c.tool)
+                                }).collect()
+                            })
+                            .unwrap_or_default();
                     }
                 }
                 Event::Resize(_, _) => {}

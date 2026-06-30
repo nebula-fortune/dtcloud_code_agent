@@ -461,7 +461,7 @@ impl Agent {
                 // Extract the file paths from the tool arguments.
                 let paths = extract_write_paths(tool.name(), &args);
                 for p in &paths {
-                    let _ = mgr.snapshot(p);
+                    let _ = mgr.snapshot(tool.name(), p);
                 }
             }
         }

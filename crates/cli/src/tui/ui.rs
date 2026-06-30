@@ -26,6 +26,11 @@ pub fn render(f: &mut Frame, app: &App) {
     if app.file_picker.active {
         render_file_picker(f, app);
     }
+
+    // Changes panel overlay (toggle with Ctrl+O).
+    if app.show_changes {
+        render_changes_panel(f, app);
+    }
 }
 
 fn render_chat(f: &mut Frame, app: &App, area: Rect) {
@@ -177,4 +182,44 @@ fn render_file_picker(f: &mut Frame, app: &App) {
                 .title(format!(" @ find files (query: {}) ", app.file_picker.query)),
         );
     f.render_widget(list, popup);
+}
+
+/// Render a popup overlay with recent file changes.
+fn render_changes_panel(f: &mut Frame, app: &App) {
+    let area = f.area();
+    let panel_width = (area.width as f32 * 0.55) as u16;
+    let panel_height = (area.height as f32 * 0.45).min(18.0) as u16;
+    let panel_x = (area.width.saturating_sub(panel_width)) / 2;
+    let panel_y = (area.height.saturating_sub(panel_height)) / 2;
+    let panel = Rect::new(panel_x, panel_y, panel_width.max(30), panel_height.max(5));
+
+    f.render_widget(Clear, panel);
+
+    let items: Vec<ListItem> = if app.recent_changes.is_empty() {
+        vec![ListItem::new(Line::from(Span::styled(
+            "No file changes yet — edit files to see them here.",
+            Style::default().fg(Color::DarkGray),
+        )))]
+    } else {
+        app.recent_changes
+            .iter()
+            .enumerate()
+            .map(|(i, change)| {
+                let color = if i % 2 == 0 { Color::Cyan } else { Color::White };
+                ListItem::new(Line::from(Span::styled(
+                    format!("  {}. {}", i + 1, change),
+                    Style::default().fg(color),
+                )))
+            })
+            .collect()
+    };
+
+    let list = List::new(items)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Cyan))
+                .title(" File Changes (Ctrl+O to close) "),
+        );
+    f.render_widget(list, panel);
 }
