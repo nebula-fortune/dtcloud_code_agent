@@ -1,5 +1,5 @@
 //! Built-in tools: read_file, write_file, edit_file, bash, ls, glob, grep, move_file,
-//! search_replace, change_dir, auto_fix, todowrite.
+//! search_replace, change_dir, auto_fix, todowrite, apply_patch.
 
 mod read_file;
 mod write_file;
@@ -16,6 +16,7 @@ mod use_skill;
 mod memory_tools;
 pub mod read_image;
 mod todowrite;
+mod apply_patch;
 
 use dtcloud_code_core::tool::Tool;
 use std::sync::Arc;
@@ -40,5 +41,6 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(memory_tools::Forget),
         Arc::new(read_image::ReadImage),
         Arc::new(todowrite::TodoWrite),
+        Arc::new(apply_patch::ApplyPatch),
     ]
 }
