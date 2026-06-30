@@ -4,9 +4,10 @@
 //! The executor carries out the plan with full tool access.
 //! Sessions never mix, so both stay prefix-cache-stable.
 
-use crate::agent::{Agent, AgentConfig};
+use crate::agent::{Agent, AgentConfig, PermissionGate};
 use crate::error::{CoreError, Result};
 use crate::provider::Provider;
+use crate::sandbox::FileSandbox;
 use crate::tool::Registry;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -29,6 +30,13 @@ pub struct Coordinator {
 
 impl Coordinator {
     /// Create a new coordinator.
+    ///
+    /// The `permission_gate` and `sandbox` are applied to BOTH the planner and
+    /// the executor. Previously these were dropped here, so `--planner` mode
+    /// silently bypassed the entire permission/sandbox layer (the planner has
+    /// read tools that could read `~/.ssh`, and the executor could write
+    /// `/etc/passwd`). The sandbox especially must cover both: the planner
+    /// reads files (check_read) and the executor writes them (check_write).
     pub fn new(
         planner_provider: Arc<dyn Provider>,
         executor_provider: Arc<dyn Provider>,
@@ -36,8 +44,34 @@ impl Coordinator {
         executor_tools: Arc<Registry>,
         config: CoordinatorConfig,
     ) -> Self {
-        let planner = Agent::new(planner_provider, planner_tools, config.planner_config);
-        let executor = Agent::new(executor_provider, executor_tools, config.executor_config);
+        Self::with_gates(
+            planner_provider,
+            executor_provider,
+            planner_tools,
+            executor_tools,
+            config,
+            None,
+            None,
+        )
+    }
+
+    /// Create a coordinator with a permission gate and/or file sandbox that
+    /// are shared by both the planner and executor agents.
+    pub fn with_gates(
+        planner_provider: Arc<dyn Provider>,
+        executor_provider: Arc<dyn Provider>,
+        planner_tools: Arc<Registry>,
+        executor_tools: Arc<Registry>,
+        config: CoordinatorConfig,
+        permission_gate: Option<Arc<PermissionGate>>,
+        sandbox: Option<Arc<dyn FileSandbox>>,
+    ) -> Self {
+        let planner = Agent::new(planner_provider, planner_tools, config.planner_config)
+            .with_permission_gate_arc(permission_gate.clone())
+            .with_sandbox(sandbox.clone());
+        let executor = Agent::new(executor_provider, executor_tools, config.executor_config)
+            .with_permission_gate_arc(permission_gate)
+            .with_sandbox(sandbox);
         let cancel = CancellationToken::new();
 
         Self {

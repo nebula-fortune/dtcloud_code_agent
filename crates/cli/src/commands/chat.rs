@@ -217,7 +217,14 @@ pub async fn chat_tui(
         session_id,
     };
 
-    crate::tui::app::run_tui(provider, registry, agent_config).await
+    crate::tui::app::run_tui(
+        provider,
+        registry,
+        agent_config,
+        build_permission_gate(&config, _yolo),
+        super::build_sandbox(&config),
+    )
+    .await
 }
 
 /// Build a permission gate from config.

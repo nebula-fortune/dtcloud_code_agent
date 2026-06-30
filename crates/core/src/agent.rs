@@ -126,6 +126,15 @@ impl Agent {
         self
     }
 
+    /// Set a permission gate that is already shared via `Arc`, or clear it
+    /// (`None`). Used by callers that need one gate to cover several agents
+    /// (e.g. the Coordinator applies the same gate to both planner and
+    /// executor) — symmetric with `with_sandbox(Option<…>)`.
+    pub fn with_permission_gate_arc(mut self, gate: Option<Arc<PermissionGate>>) -> Self {
+        self.permission_gate = gate;
+        self
+    }
+
     /// Set a file sandbox. When present, every file-touching tool is checked
     /// by path (writes via `check_write`, reads via `check_read`) before
     /// dispatch. `None` disables sandboxing (back-comat with existing callers).

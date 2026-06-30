@@ -23,3 +23,11 @@ bash_timeout_seconds = 120
 mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
 allow = []
+
+# File-access sandbox: confines writes to the workspace and blocks reads of
+# sensitive directories. workspace_root empty = current working directory.
+# Add absolute dirs to forbid_read to block secrets (e.g. ~/.ssh, ~/.aws).
+[sandbox]
+workspace_root = ""           # empty = cwd; agents can't escape via ../..
+allow_write    = []           # extra write-allowed dirs (absolute paths)
+forbid_read    = []           # read-forbidden dirs, e.g. ["~/.ssh", "~/.aws"]

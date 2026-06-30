@@ -15,3 +15,11 @@ bash_timeout_seconds = 120
 mode  = "ask"
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
 allow = []
+
+# File-access sandbox: confines writes to the workspace and blocks reads of
+# sensitive directories. An empty workspace_root means "current working
+# directory" — agents started in a project dir can't escape it via ../..
+[sandbox]
+workspace_root = ""
+allow_write    = []
+forbid_read    = []

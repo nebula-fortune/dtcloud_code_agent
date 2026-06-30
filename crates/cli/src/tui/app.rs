@@ -131,10 +131,18 @@ impl App {
 }
 
 /// Run the TUI chat loop.
+///
+/// The permission gate and sandbox are passed in (rather than rebuilt inside)
+/// so the TUI runs under exactly the same security layer as the non-TUI paths.
+/// Previously `run_tui` constructed a bare `Agent::new` with no gate and no
+/// sandbox, so the TUI entry point (`dtcloud-code` interactive mode) could
+/// write `/etc/passwd` and read `~/.ssh` unimpeded.
 pub async fn run_tui(
     provider: Arc<dyn dtcloud_code_core::provider::Provider>,
     registry: Arc<dtcloud_code_core::tool::Registry>,
     agent_config: dtcloud_code_core::agent::AgentConfig,
+    permission_gate: Option<dtcloud_code_core::agent::PermissionGate>,
+    sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>,
 ) -> anyhow::Result<()> {
     // Setup terminal.
     terminal::enable_raw_mode()?;
@@ -149,6 +157,10 @@ pub async fn run_tui(
 
     // Create agent.
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config);
+    if let Some(gate) = permission_gate {
+        agent = agent.with_permission_gate(gate);
+    }
+    agent = agent.with_sandbox(sandbox);
 
     // Main loop.
     loop {

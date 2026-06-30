@@ -114,8 +114,16 @@ pub async fn run(
             planner_config,
             executor_config,
         };
-        let mut coord = dtcloud_code_core::coordinator::Coordinator::new(
+        // The coordinator must run under the SAME permission gate and sandbox
+        // as the single-agent path. Previously it used the no-arg `new()`,
+        // which dropped both — so `--planner` silently bypassed the entire
+        // security layer (planner could read ~/.ssh, executor could write
+        // /etc/passwd).
+        let coord_gate = build_permission_gate(&config, yolo).map(std::sync::Arc::new);
+        let coord_sandbox = build_sandbox(&config);
+        let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
             provider.clone(), provider, registry.clone(), registry, coord_config,
+            coord_gate, coord_sandbox,
         );
         return match coord.run(prompt).await {
             Ok(()) => Ok(()),
