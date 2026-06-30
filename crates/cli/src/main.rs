@@ -91,6 +91,8 @@ enum Commands {
         #[arg(long, default_value = "atomgit")]
         issuer: String,
     },
+    /// Analyze project and generate .dtcloud-code.md with conventions.
+    Init,
 }
 
 #[derive(clap::Subcommand)]
@@ -156,6 +158,7 @@ async fn main() -> anyhow::Result<()> {
             port,
         }) => commands::login::login(&issuer, client_id, client_secret, port).await?,
         Some(Commands::Logout { issuer }) => commands::login::logout(&issuer)?,
+        Some(Commands::Init) => commands::init::init()?,
     }
 
     Ok(())
