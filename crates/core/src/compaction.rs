@@ -101,7 +101,7 @@ pub async fn compact(
     }
 
     // Archive the folded messages.
-    archive_messages(&to_fold, &config.archive_dir)?;
+    archive_messages(&to_fold, &config.archive_dir).await?;
 
     // Summarize the folded content.
     let summary = summarize(&to_fold, provider).await?;
@@ -161,8 +161,8 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
 }
 
 /// Archive messages to a JSONL file.
-fn archive_messages(messages: &[Message], archive_dir: &Path) -> Result<()> {
-    std::fs::create_dir_all(archive_dir).map_err(|e| {
+async fn archive_messages(messages: &[Message], archive_dir: &Path) -> Result<()> {
+    tokio::fs::create_dir_all(archive_dir).await.map_err(|e| {
         crate::error::CoreError::ConfigError(format!("failed to create archive dir: {}", e))
     })?;
 
@@ -176,7 +176,7 @@ fn archive_messages(messages: &[Message], archive_dir: &Path) -> Result<()> {
     }
 
     let content = lines.join("\n");
-    std::fs::write(&path, content).map_err(|e| {
+    tokio::fs::write(&path, content).await.map_err(|e| {
         crate::error::CoreError::ConfigError(format!("failed to write archive: {}", e))
     })?;
 

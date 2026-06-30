@@ -149,7 +149,7 @@ pub async fn chat(
         // Handle `\e` — external editor for long messages.
         let input = if input == "\\e" || input.starts_with("\\e ") {
             let initial = input.strip_prefix("\\e").unwrap_or("").trim();
-            match edit_with_external_editor(initial) {
+            match edit_with_external_editor(initial).await {
                 Ok(text) => text,
                 Err(e) => {
                     eprintln!("\x1b[31mEditor error: {}\x1b[0m", e);
@@ -318,7 +318,7 @@ async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         s if s.starts_with("/plugin") => {
-            handle_plugin_command(s);
+            handle_plugin_command(s).await;
             SlashCommandResult::Continue
         }
         s if s.starts_with("/bg") => {
@@ -420,7 +420,7 @@ async fn handle_bg_command(
 }
 
 /// Handle `/plugin install|list|remove <arg>`.
-fn handle_plugin_command(input: &str) {
+async fn handle_plugin_command(input: &str) {
     // Split off the leading "/plugin", then tokenize the rest.
     let rest = input.trim().strip_prefix("/plugin").unwrap_or("").trim();
     let mut parts = rest.split_whitespace();
@@ -441,9 +441,9 @@ fn handle_plugin_command(input: &str) {
             match dtcloud_code_core::plugin_install::install(url) {
                 Ok(_) => {
                     eprintln!("Skills/commands are surfaced to ~/.dtcloud-code/ and load on next session.");
-                    if std::fs::read_to_string(
+                    if tokio::fs::read_to_string(
                         std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins"
-                    ).is_ok() {
+                    ).await.is_ok() {
                         // Placeholder for future MCP config merge.
                     }
                     eprintln!("\x1b[90mNote: restart `dtcloud-code chat` for new MCP servers to register.\x1b[0m");
@@ -554,22 +554,23 @@ fn handle_image_command(input: &str) {
 /// Open an external editor ($EDITOR / vi) for composing a long message.
 /// Writes `initial` text into a temp file, spawns $EDITOR, waits for it to
 /// close, then reads the file contents back.
-fn edit_with_external_editor(initial: &str) -> std::io::Result<String> {
+async fn edit_with_external_editor(initial: &str) -> std::io::Result<String> {
     let editor = std::env::var("EDITOR")
         .or_else(|_| std::env::var("VISUAL"))
         .unwrap_or_else(|_| "vi".to_string());
 
     let tmp = std::env::temp_dir().join("dtcloud-code-edit-msg.txt");
     if !initial.is_empty() {
-        std::fs::write(&tmp, initial)?;
+        tokio::fs::write(&tmp, initial).await?;
     } else {
         // Write a helpful comment as guidance.
-        std::fs::write(&tmp, "# Write your message here. Save and exit to send.\n")?;
+        tokio::fs::write(&tmp, "# Write your message here. Save and exit to send.\n").await?;
     }
 
-    let status = std::process::Command::new(&editor)
+    let status = tokio::process::Command::new(&editor)
         .arg(&tmp)
-        .status()?;
+        .status()
+        .await?;
 
     if !status.success() {
         return Err(std::io::Error::other(
@@ -577,7 +578,7 @@ fn edit_with_external_editor(initial: &str) -> std::io::Result<String> {
         ));
     }
 
-    let content = std::fs::read_to_string(&tmp)?;
+    let content = tokio::fs::read_to_string(&tmp).await?;
     let cleaned: String = content
         .lines()
         .filter(|l| !l.starts_with('#'))  // strip comment lines
@@ -586,6 +587,6 @@ fn edit_with_external_editor(initial: &str) -> std::io::Result<String> {
         .trim()
         .to_string();
 
-    let _ = std::fs::remove_file(&tmp);
+    let _ = tokio::fs::remove_file(&tmp).await;
     Ok(cleaned)
 }
