@@ -3,6 +3,7 @@
 pub mod setup;
 pub mod run;
 pub mod chat;
+pub mod editor;
 pub mod serve;
 pub mod wizard;
 pub mod plugin;
