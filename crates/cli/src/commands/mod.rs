@@ -84,6 +84,10 @@ pub async fn run(
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
+    // Wire the file sandbox from config (None only when no sandbox section is
+    // configured, never in yolo — yolo skips the *permission* gate but the
+    // sandbox still confines writes to the workspace).
+    agent = agent.with_sandbox(build_sandbox(&config));
 
     // Wire up Ctrl-C.
     let cancel = agent.cancel_token();
@@ -154,6 +158,28 @@ fn build_permission_gate(
         dtcloud_code_permission::Gate::new(policy, /* interactive */ false)
             .into_permission_gate(),
     )
+}
+
+/// Build a file sandbox from the `[sandbox]` config section.
+///
+/// Returns `None` only when no sandbox is configured at all (empty workspace
+/// root AND no allow/forbid lists). An empty `workspace_root` is meaningful: it
+/// means "confine to the current working directory", so we still build a
+/// sandbox in that case. This ensures the sandbox can never be silently
+/// bypassed just because the user left `workspace_root` blank.
+pub fn build_sandbox(
+    config: &dtcloud_code_config::Config,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>> {
+    let sb = &config.sandbox;
+    if sb.workspace_root.is_empty() && sb.allow_write.is_empty() && sb.forbid_read.is_empty() {
+        return None;
+    }
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(
+        &sb.workspace_root,
+        &sb.allow_write,
+        &sb.forbid_read,
+    );
+    Some(std::sync::Arc::new(sandbox))
 }
 
 pub fn default_system_prompt() -> String {

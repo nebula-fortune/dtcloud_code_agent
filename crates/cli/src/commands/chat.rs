@@ -69,6 +69,7 @@ pub async fn chat(
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
+    agent = agent.with_sandbox(super::build_sandbox(&config));
     let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));
 

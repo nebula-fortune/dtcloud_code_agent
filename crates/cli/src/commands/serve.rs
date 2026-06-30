@@ -84,6 +84,7 @@ pub async fn serve(
                 .into_permission_gate(),
         );
     }
+    agent = agent.with_sandbox(super::build_sandbox(&config));
     let agent = Arc::new(Mutex::new(agent));
 
     let state = AppState { agent, registry };

@@ -3,9 +3,11 @@
 use crate::error::{CoreError, Result};
 use crate::message::Message;
 use crate::provider::{Chunk, Provider, Request};
+use crate::sandbox::FileSandbox;
 use crate::session::Session;
 use crate::session_store;
 use crate::tool::Registry;
+use std::path::Path;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -64,6 +66,9 @@ pub struct Agent {
     session: Session,
     cancel: CancellationToken,
     permission_gate: Option<Arc<PermissionGate>>,
+    /// Optional file sandbox: gates every file-touching tool (read and write)
+    /// by path before dispatch. Injected via `with_sandbox`.
+    sandbox: Option<Arc<dyn FileSandbox>>,
     total_prompt_tokens: u32,
     total_completion_tokens: u32,
     /// Optional channel to forward stream events (for SSE/web).
@@ -86,6 +91,7 @@ impl Agent {
             session,
             cancel,
             permission_gate: None,
+            sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
@@ -107,6 +113,7 @@ impl Agent {
             session,
             cancel,
             permission_gate: None,
+            sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
@@ -116,6 +123,14 @@ impl Agent {
     /// Set a permission gate.
     pub fn with_permission_gate(mut self, gate: PermissionGate) -> Self {
         self.permission_gate = Some(Arc::new(gate));
+        self
+    }
+
+    /// Set a file sandbox. When present, every file-touching tool is checked
+    /// by path (writes via `check_write`, reads via `check_read`) before
+    /// dispatch. `None` disables sandboxing (back-comat with existing callers).
+    pub fn with_sandbox(mut self, sandbox: Option<Arc<dyn FileSandbox>>) -> Self {
+        self.sandbox = sandbox;
         self
     }
 
@@ -173,6 +188,54 @@ impl Agent {
         } else {
             Ok(())
         }
+    }
+
+    /// Check the file sandbox for a tool call. Extracts every path-like
+    /// argument the built-in and codegraph tools use (`path`, `file_path`,
+    /// `file`, `source`, `destination`) and, for each, calls `check_write` on
+    /// mutating tools or `check_read` on read-only tools. Returns the first
+    /// rejection. Tools that take no path argument (e.g. `bash`, `web_fetch`)
+    /// are left to the permission gate.
+    fn check_sandbox(&self, read_only: bool, args: &serde_json::Value) -> Result<()> {
+        let sandbox = match &self.sandbox {
+            Some(s) => s,
+            None => return Ok(()),
+        };
+
+        // Collect the path-like values this tool call references. The built-in
+        // and codegraph tools name the path argument inconsistently, so we
+        // gather from all known keys; most calls will reference just one.
+        const PATH_KEYS: [&str; 5] = ["path", "file_path", "file", "source", "destination"];
+
+        let obj = match args.as_object() {
+            Some(o) => o,
+            None => return Ok(()),
+        };
+
+        for key in PATH_KEYS {
+            let val = match obj.get(key).and_then(|v| v.as_str()) {
+                Some(v) => v,
+                None => continue,
+            };
+            // Skip empty / non-path values (e.g. some tool may pass "").
+            if val.is_empty() {
+                continue;
+            }
+            let path = Path::new(val);
+            let res = if read_only {
+                sandbox.check_read(path)
+            } else {
+                sandbox.check_write(path)
+            };
+            if let Err(reason) = res {
+                return Err(CoreError::ToolError(format!(
+                    "Sandbox denied {}: {}",
+                    path.display(),
+                    reason
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Persist a message to session store.
@@ -359,6 +422,12 @@ impl Agent {
         if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
             return Err(CoreError::ToolError(format!("Permission denied: {}", reason)));
         }
+
+        // Sandbox: gate every file-touching tool by path before dispatch.
+        // Read-only tools (read_file, ls, glob, grep, read_image, codegraph
+        // inspection tools) are checked with `check_read`; mutating tools
+        // (write_file, edit_file, move_file, search_replace) with `check_write`.
+        self.check_sandbox(tool.read_only(), &args)?;
 
         tokio::select! {
             result = tool.execute(args) => result,

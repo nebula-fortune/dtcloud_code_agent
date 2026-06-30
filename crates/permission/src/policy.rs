@@ -30,43 +30,59 @@ impl FromStr for Rule {
 
     fn from_str(s: &str) -> std::result::Result<Self, String> {
         let raw = s.to_string();
-        if let Some(rest) = s.strip_suffix(":*") {
-            // Prefix rule like "Bash(go test:*)"
-            if let Some(_spec) = rest.strip_suffix("(") {
-                // malformed
-                return Err(format!("invalid rule: {}", s));
+
+        if let Some(open) = s.find('(') {
+            // "Tool(spec)" form. The whole string must end in ')' so the
+            // parens are balanced; otherwise it's malformed (e.g.
+            // "Bash(go test:*" with a missing close paren). The previous code
+            // had a dead branch (`rest.strip_suffix("(")` that was always
+            // `None` because `:` `*` had already been stripped) in its place
+            // and silently accepted these.
+            if !s.ends_with(')') {
+                return Err(format!(
+                    "invalid rule '{}': missing closing parenthesis",
+                    s
+                ));
             }
-            // Parse "Tool(spec:*)" → tool=Tool, spec=spec:*, is_prefix=true
-            if let Some(idx) = s.find('(') {
-                let tool = s[..idx].to_string();
-                let spec = s[idx + 1..s.len() - 1].to_string(); // strip parens
+            let tool = s[..open].to_string();
+            let inner = &s[open + 1..s.len() - 1];
+
+            // A prefix rule is one whose spec ends in ":*", i.e. the rule has
+            // the canonical form "Tool(prefix:*)". Detect it on the *inner*
+            // spec, not on the whole string (the whole string ends in ')').
+            if let Some(prefix) = inner.strip_suffix(":*") {
+                // Empty prefix "Tool(:*)" is meaningless — reject it.
+                if prefix.is_empty() {
+                    return Err(format!("invalid rule '{}': empty prefix", s));
+                }
+                // Keep the ":*" suffix in the specifier to match the
+                // historical/serialized Rule shape; the matcher trims it off.
                 Ok(Rule {
                     raw,
                     tool,
-                    specifier: spec,
+                    specifier: format!("{}:*", prefix),
                     is_prefix: true,
                 })
             } else {
+                // Exact / glob rule ("Edit(docs/**)").
                 Ok(Rule {
                     raw,
-                    tool: s.to_string(),
-                    specifier: String::new(),
-                    is_prefix: true,
+                    tool,
+                    specifier: inner.to_string(),
+                    is_prefix: false,
                 })
             }
-        } else if let Some(idx) = s.find('(') {
-            if !s.ends_with(')') {
-                return Err(format!("invalid rule: {}", s));
-            }
-            let tool = s[..idx].to_string();
-            let spec = s[idx + 1..s.len() - 1].to_string();
-            Ok(Rule {
-                raw,
-                tool,
-                specifier: spec,
-                is_prefix: false,
-            })
         } else {
+            // No parens: a bare family rule ("Bash"). A bare prefix marker
+            // without parens ("go test:*") is ambiguous — there's no tool
+            // family — so reject it rather than silently treating it as a
+            // family rule named "go test:*".
+            if s.ends_with(":*") {
+                return Err(format!(
+                    "invalid rule '{}': prefix rule must be of the form Tool(prefix:*)",
+                    s
+                ));
+            }
             Ok(Rule {
                 raw,
                 tool: s.to_string(),
@@ -182,5 +198,54 @@ pub fn policy_from_config(
         allow: allow.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
         ask: ask.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
         deny: deny.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_rule_valid() {
+        // Canonical prefix rule: must parse to tool="Bash", spec="go test:*".
+        // The specifier keeps its ":*" suffix (historical Rule shape; the
+        // matcher trims it off at match time).
+        let r = Rule::from_str("Bash(go test:*)").expect("valid prefix rule");
+        assert_eq!(r.tool, "Bash");
+        assert_eq!(r.specifier, "go test:*");
+        assert!(r.is_prefix);
+        // And it actually matches.
+        assert!(r.matches("Bash", "go test ./..."));
+        assert!(!r.matches("Bash", "cargo test"));
+    }
+
+    #[test]
+    fn prefix_rule_missing_close_paren_rejected() {
+        // "Bash(go test:*" is missing the closing paren — previously this was
+        // silently misparsed; now it must be an error.
+        let res = Rule::from_str("Bash(go test:*");
+        assert!(res.is_err(), "missing close paren must be rejected: {:?}", res);
+    }
+
+    #[test]
+    fn prefix_rule_no_parens_rejected() {
+        // "go test:*" has no parens at all — a bare prefix rule is ambiguous
+        // (no tool family) and must be rejected, not treated as a family rule.
+        let res = Rule::from_str("go test:*");
+        assert!(res.is_err(), "bare prefix rule without parens must be rejected: {:?}", res);
+    }
+
+    #[test]
+    fn family_rule_and_glob_rule_still_parse() {
+        // Non-prefix forms must keep working.
+        let family = Rule::from_str("Bash").unwrap();
+        assert_eq!(family.tool, "Bash");
+        assert!(family.specifier.is_empty());
+        assert!(!family.is_prefix);
+
+        let glob = Rule::from_str("Edit(docs/**)").unwrap();
+        assert_eq!(glob.tool, "Edit");
+        assert_eq!(glob.specifier, "docs/**");
+        assert!(!glob.is_prefix);
     }
 }

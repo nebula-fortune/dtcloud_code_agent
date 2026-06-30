@@ -4,6 +4,7 @@ pub mod provider;
 pub mod tool;
 pub mod session;
 pub mod message;
+pub mod sandbox;
 pub mod agent;
 pub mod error;
 pub mod compaction;
