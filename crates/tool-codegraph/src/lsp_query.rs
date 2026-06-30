@@ -63,15 +63,16 @@ fn detect_lsp(file_path: &str) -> Option<LspServer> {
 }
 
 /// Minimal JSON-RPC message.
-fn make_request(id: u64, method: &str, params: serde_json::Value) -> Vec<u8> {
+fn make_request(id: u64, method: &str, params: serde_json::Value) -> Result<Vec<u8>> {
     let msg = serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
         "method": method,
         "params": params,
     });
-    let body = serde_json::to_string(&msg).unwrap();
-    format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes()
+    let body = serde_json::to_string(&msg)
+        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
+    Ok(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes())
 }
 
 /// Parse a JSON-RPC response from the server's byte stream.
@@ -149,8 +150,12 @@ impl Tool for LspQuery {
                 format!("Failed to spawn {}: {}", server.command, e)
             ))?;
 
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
+        let stdin = child.stdin.take().ok_or_else(|| dtcloud_code_core::error::CoreError::ToolError(
+            "LSP child process has no stdin".to_string()
+        ))?;
+        let stdout = child.stdout.take().ok_or_else(|| dtcloud_code_core::error::CoreError::ToolError(
+            "LSP child process has no stdout".to_string()
+        ))?;
         let stdin = Mutex::new(stdin);
         let reader = BufReader::new(stdout);
         let mut lines = reader.lines();
@@ -208,7 +213,7 @@ impl Tool for LspQuery {
             "rootUri": format!("file://{}", std::env::current_dir().unwrap_or_default().display()),
             "capabilities": {}
         });
-        let _init_resp = send_and_recv(&stdin, &mut lines, make_request(1, "initialize", init_params)).await?;
+        let _init_resp = send_and_recv(&stdin, &mut lines, make_request(1, "initialize", init_params)?).await?;
 
         // 2. Initialized notification.
         {
@@ -217,7 +222,8 @@ impl Tool for LspQuery {
                 "method": "initialized",
                 "params": {}
             });
-            let body = serde_json::to_string(&notif).unwrap();
+            let body = serde_json::to_string(&notif)
+                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
             let mut s = stdin.lock().await;
             let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
             let _ = s.flush().await;
@@ -240,7 +246,8 @@ impl Tool for LspQuery {
                 "method": "textDocument/didOpen",
                 "params": open_params,
             });
-            let body = serde_json::to_string(&notif).unwrap();
+            let body = serde_json::to_string(&notif)
+                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
             let mut s = stdin.lock().await;
             let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
             let _ = s.flush().await;
@@ -269,17 +276,18 @@ impl Tool for LspQuery {
             _ => unreachable!(),
         };
 
-        let response = send_and_recv(&stdin, &mut lines, make_request(2, method, params)).await?;
+        let response = send_and_recv(&stdin, &mut lines, make_request(2, method, params)?).await?;
 
         // 5. Shutdown.
-        let _ = send_and_recv(&stdin, &mut lines, make_request(3, "shutdown", serde_json::json!(null))).await;
+        let _ = send_and_recv(&stdin, &mut lines, make_request(3, "shutdown", serde_json::json!(null))?).await;
         {
             let notif = serde_json::json!({
                 "jsonrpc": "2.0",
                 "method": "exit",
                 "params": null
             });
-            let body = serde_json::to_string(&notif).unwrap();
+            let body = serde_json::to_string(&notif)
+                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
             let mut s = stdin.lock().await;
             let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
             let _ = s.flush().await;

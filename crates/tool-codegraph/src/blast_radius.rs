@@ -3,6 +3,8 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -165,7 +167,7 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
         "ts" | "tsx" | "js" | "jsx"
             if trimmed.contains("from ") || trimmed.contains("require(") =>
         {
-            let re = regex::Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).unwrap();
+            let re = JS_IMPORT_RE.clone();
             if let Some(caps) = re.captures(trimmed) {
                 deps.push(caps[1].to_string());
             }
@@ -174,3 +176,7 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
     }
     deps
 }
+
+static JS_IMPORT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).unwrap()
+});

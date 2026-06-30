@@ -47,7 +47,8 @@ pub fn first_run_wizard() -> Result<(), String> {
         let choice: usize = input.trim().parse().unwrap_or(1);
         if choice >= 1 && choice <= presets.len() {
             let (preset_name, _) = presets[choice - 1];
-            let preset = dtcloud_code_core::provider_presets::get_preset(preset_name).unwrap();
+            let preset = dtcloud_code_core::provider_presets::get_preset(preset_name)
+                .unwrap_or_else(|| panic!("Preset '{}' not found — this is a bug", preset_name));
             (preset_name.into(), preset.kind, preset.base_url, preset.model, preset.api_key_env)
         } else {
             eprint!("  Base URL: ");

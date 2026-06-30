@@ -3,6 +3,8 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::Deserialize;
 
 pub struct WebSearch;
@@ -74,8 +76,8 @@ impl Tool for WebSearch {
 
 fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
     let mut results = Vec::new();
-    let re_result = regex::Regex::new(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#).unwrap();
-    let _re_snippet = regex::Regex::new(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#).unwrap();
+    let re_result = RESULT_RE.clone();
+    let _re_snippet = SNIPPET_RE.clone();
 
     for (i, cap) in re_result.captures_iter(html).enumerate() {
         if i >= max { break; }
@@ -87,7 +89,7 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
 
     // If DDG parsing failed, try a simpler approach.
     if results.is_empty() {
-        let re_link = regex::Regex::new(r#"href="(https?://[^"]*)""#).unwrap();
+        let re_link = LINK_RE.clone();
         for (i, cap) in re_link.captures_iter(html).enumerate() {
             if i >= max { break; }
             let url = cap[1].to_string();
@@ -100,6 +102,16 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
 
     results
 }
+
+static RESULT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#).unwrap()
+});
+static SNIPPET_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#).unwrap()
+});
+static LINK_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"href="(https?://[^"]*)""#).unwrap()
+});
 
 mod urlencoding {
     pub fn encode(s: &str) -> String {
