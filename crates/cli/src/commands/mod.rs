@@ -89,6 +89,8 @@ pub async fn run(
     // configured, never in yolo — yolo skips the *permission* gate but the
     // sandbox still confines writes to the workspace).
     agent = agent.with_sandbox(build_sandbox(&config));
+    // Wire subagent capability for the `subagent` tool.
+    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
 
     // Wire up Ctrl-C.
     let cancel = agent.cancel_token();

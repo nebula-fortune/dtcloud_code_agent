@@ -17,6 +17,7 @@ mod memory_tools;
 pub mod read_image;
 mod todowrite;
 mod apply_patch;
+mod subagent;
 
 use dtcloud_code_core::tool::Tool;
 use std::sync::Arc;
@@ -42,5 +43,6 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(read_image::ReadImage),
         Arc::new(todowrite::TodoWrite),
         Arc::new(apply_patch::ApplyPatch),
+        Arc::new(subagent::Subagent),
     ]
 }

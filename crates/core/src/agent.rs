@@ -75,6 +75,9 @@ pub struct Agent {
     chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
     /// Undo manager: snapshots files before write tools execute.
     pub undo_manager: Option<std::sync::Arc<crate::undo::UndoManager>>,
+    /// Provider & registry for spawning sub-agents (the `subagent` tool).
+    subagent_provider: Option<Arc<dyn Provider>>,
+    subagent_registry: Option<Arc<Registry>>,
 }
 
 impl Agent {
@@ -102,7 +105,16 @@ impl Agent {
             total_completion_tokens: 0,
             chunk_tx: None,
             undo_manager: None,
+            subagent_provider: None,
+            subagent_registry: None,
         }
+    }
+
+    /// Attach provider/registry so the agent can spawn sub-agents.
+    pub fn with_subagent_capability(mut self, provider: Arc<dyn Provider>, registry: Arc<Registry>) -> Self {
+        self.subagent_provider = Some(provider);
+        self.subagent_registry = Some(registry);
+        self
     }
 
     /// Attach an undo manager for file-snapshot before write tools.
@@ -140,6 +152,8 @@ impl Agent {
             total_completion_tokens: 0,
             chunk_tx: None,
             undo_manager: None,
+            subagent_provider: None,
+            subagent_registry: None,
         }
     }
 
@@ -451,6 +465,11 @@ impl Agent {
             serde_json::from_str(&tc.arguments)?
         };
 
+        // Special handling for the "subagent" tool: spawn a child agent.
+        if tc.name == "subagent" {
+            return self.execute_subagent(&args).await;
+        }
+
         if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
             return Err(CoreError::ToolError(format!("Permission denied: {}", reason)));
         }
@@ -475,6 +494,62 @@ impl Agent {
         tokio::select! {
             result = tool.execute(args) => result,
             _ = self.cancel.cancelled() => Err(CoreError::Cancelled),
+        }
+    }
+
+    /// Execute the special "subagent" tool: spawn a child Agent with a role.
+    async fn execute_subagent(&self, args: &serde_json::Value) -> Result<String> {
+        let role = args.get("role").and_then(|v| v.as_str()).unwrap_or("general");
+        let task = args.get("task").and_then(|v| v.as_str()).unwrap_or("");
+
+        if task.is_empty() {
+            return Err(CoreError::ToolError("subagent: 'task' field is required".to_string()));
+        }
+
+        let provider = self.subagent_provider
+            .as_ref()
+            .ok_or_else(|| CoreError::ToolError("subagent: no provider configured (call with_subagent_capability)".to_string()))?
+            .clone();
+        let registry = self.subagent_registry
+            .as_ref()
+            .ok_or_else(|| CoreError::ToolError("subagent: no tool registry configured".to_string()))?
+            .clone();
+
+        let role_prompt = match role {
+            "explore" => "You are an exploration-focused sub-agent. Survey the codebase, find relevant files, and report findings concisely.",
+            "scout" => "You are a scout sub-agent. Quickly scan the project for specific patterns, configurations, or code structures and report.",
+            "reviewer" => "You are a code review sub-agent. Review the requested code for issues, bugs, and improvement suggestions.",
+            _ => "You are a general-purpose sub-agent. Accomplish the given task using available tools.",
+        };
+
+        let sub_config = crate::agent::AgentConfig {
+            session_id: String::new(), // no persistence for sub-agents
+            system_prompt: format!("{}\n\nTask: {}", role_prompt, task),
+            max_steps: self.config.max_steps.min(10),
+        };
+
+        let mut sub_agent = Agent::new(provider, registry, sub_config);
+        sub_agent = sub_agent.with_sandbox(self.sandbox.clone());
+        if let Some(ref gate) = self.permission_gate {
+            sub_agent = sub_agent.with_permission_gate_arc(Some(gate.clone()));
+        }
+
+        // Box the recursive future to avoid infinitely-sized type.
+        let result = Box::pin(sub_agent.run(task)).await;
+        match result {
+            Ok(()) => {
+                let messages = sub_agent.session().messages();
+                let reply = messages.iter()
+                    .rev()
+                    .find(|m| m.role == crate::message::Role::Assistant)
+                    .map(|m| m.content.clone())
+                    .unwrap_or_else(|| "(no response)".to_string());
+                let (pt, ct) = sub_agent.token_usage();
+                Ok(format!("[subagent:{} tokens={}+{}]\n{}", role, pt, ct, reply))
+            }
+            Err(e) => {
+                Ok(format!("[subagent:{} error] {}", role, e))
+            }
         }
     }
 

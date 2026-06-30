@@ -40,7 +40,7 @@ pub async fn chat(
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
-    let provider = std::sync::Arc::from(provider);
+    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> = std::sync::Arc::from(provider);
 
     // Build tool registry with all built-ins + codegraph tools.
     let mut registry = dtcloud_code_core::tool::Registry::new();
@@ -65,11 +65,13 @@ pub async fn chat(
     };
 
     // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config);
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
     agent = agent.with_sandbox(super::build_sandbox(&config));
+    // Wire subagent capability.
+    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     // Wire undo manager.
     {
         let sid = agent.session_id().to_string();
@@ -221,7 +223,7 @@ pub async fn chat_tui(
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
-    let provider = std::sync::Arc::from(provider);
+    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> = std::sync::Arc::from(provider);
 
     let mut registry = dtcloud_code_core::tool::Registry::new();
     for tool in dtcloud_code_tool_builtin::all_builtins() {

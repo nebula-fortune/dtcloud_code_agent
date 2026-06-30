@@ -48,7 +48,7 @@ pub async fn serve(
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
-    let provider = Arc::from(provider);
+    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
 
     // Build tool registry.
     let mut registry = dtcloud_code_core::tool::Registry::new();
@@ -71,7 +71,7 @@ pub async fn serve(
     // Build the agent. In yolo mode, no permission gate; otherwise the
     // non-interactive web context denies `ask` decisions (there is no stdin to
     // prompt against). Previously `ask` silently allowed, bypassing the policy.
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry.clone(), agent_config);
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if !yolo {
         let policy = dtcloud_code_permission::policy_from_config(
             &config.permissions.mode,
@@ -85,6 +85,8 @@ pub async fn serve(
         );
     }
     agent = agent.with_sandbox(super::build_sandbox(&config));
+    // Wire subagent capability.
+    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     let agent = Arc::new(Mutex::new(agent));
 
     let state = AppState { agent, registry };

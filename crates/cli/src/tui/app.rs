@@ -304,11 +304,13 @@ pub async fn run_tui(
     let _handle = event::spawn_event_loop(tx);
 
     // Create agent.
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config);
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
     agent = agent.with_sandbox(sandbox);
+    // Wire subagent capability.
+    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     // Wire undo manager.
     {
         let sid = agent.session_id().to_string();
