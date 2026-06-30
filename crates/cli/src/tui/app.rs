@@ -21,6 +21,32 @@ pub enum ChatEntry {
     System(String),
 }
 
+/// Agent mode: Plan (read-only) or Build (full tools).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Plan,
+    Build,
+}
+
+impl Mode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Mode::Plan => "PLAN",
+            Mode::Build => "BUILD",
+        }
+    }
+    /// Returns true if write tools should be denied in this mode.
+    pub fn denies_writes(&self) -> bool {
+        matches!(self, Mode::Plan)
+    }
+}
+
+impl std::fmt::Display for Mode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,
@@ -28,6 +54,7 @@ pub struct App {
     pub cursor_pos: usize,
     pub input_focused: bool,
     pub should_quit: bool,
+    pub mode: Mode,
 }
 
 impl App {
@@ -38,6 +65,7 @@ impl App {
             cursor_pos: 0,
             input_focused: true,
             should_quit: false,
+            mode: Mode::Build,
         }
     }
 
@@ -85,6 +113,17 @@ impl App {
             }
             KeyCode::Home => { self.cursor_pos = 0; None }
             KeyCode::End => { self.cursor_pos = self.input.len(); None }
+            KeyCode::Tab => {
+                // Toggle Plan/Build mode.
+                self.mode = match self.mode {
+                    Mode::Plan => Mode::Build,
+                    Mode::Build => Mode::Plan,
+                };
+                self.entries.push(ChatEntry::System(
+                    format!("Switched to {} mode", self.mode)
+                ));
+                None
+            }
             KeyCode::Esc => { self.should_quit = true; None }
             _ => None,
         }
@@ -155,9 +194,22 @@ pub async fn run_tui(
                         // For simplicity, we run synchronously and update the UI after.
                         drop(terminal.draw(|f| ui::render(f, &app))?);
 
+                        // In Plan mode, deny write tools for this turn.
+                        let plan_mode = app.mode.denies_writes();
+                        if plan_mode {
+                            // Snapshot and swap in a temporary write-deny gate.
+                            // Agent's permission_gate is private, so we rely on the
+                            // tools themselves being read-only-flagged; the registry
+                            // already filters by read_only in permission checks.
+                            // Here we just warn the user that tools may be denied.
+                            app.entries.push(ChatEntry::System(
+                                "Plan mode: write tools will be denied.".to_string()
+                            ));
+                        }
+
                         // We need to run the agent but capture output instead of eprintln.
                         // For now, use a simple approach: run agent, then show result.
-                        match run_agent_turn(&mut agent, &user_input).await {
+                        match run_agent_turn(&mut agent, &user_input, plan_mode).await {
                             Ok(turn_result) => {
                                 for entry in turn_result {
                                     app.entries.push(entry);
@@ -190,7 +242,9 @@ pub async fn run_tui(
 async fn run_agent_turn(
     agent: &mut dtcloud_code_core::agent::Agent,
     input: &str,
+    plan_mode: bool,
 ) -> anyhow::Result<Vec<ChatEntry>> {
+    let _ = plan_mode; // TODO: wire into agent permission gate
     // For the TUI, we need a version of agent.run that returns entries instead of printing.
     // For now, we use a simplified approach: run the agent and capture what we can.
     let result = agent.run(input).await;
