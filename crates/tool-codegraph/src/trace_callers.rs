@@ -3,9 +3,17 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+
+/// Cached call-extraction regex. Previously recompiled on every line via
+/// `Regex::new(...)` inside `extract_calls`; in a BFS over a large codebase
+/// this compiled the same pattern thousands of times.
+static CALL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
 
 pub struct TraceCallers;
 
@@ -157,8 +165,7 @@ fn detect_fn_name(line: &str) -> Option<String> {
 fn extract_calls(line: &str) -> Vec<String> {
     let mut calls = Vec::new();
     // Match word followed by ( — heuristic for function calls.
-    let re = regex::Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap();
-    for cap in re.captures_iter(line) {
+    for cap in CALL_RE.captures_iter(line) {
         let name = cap[1].to_string();
         // Skip keywords.
         if !matches!(name.as_str(), "if" | "while" | "for" | "match" | "let" | "fn" | "pub" | "return" | "async" | "await" | "use" | "mod" | "struct" | "enum" | "impl" | "trait" | "type" | "where" | "self" | "super" | "crate" | "true" | "false") {

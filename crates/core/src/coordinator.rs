@@ -62,7 +62,13 @@ impl Coordinator {
         }
 
         // Phase 1: Planning.
-        eprintln!("\n\x1b[1;35m◆ Planning phase\x1b[0m");
+        // Render phase markers to stderr only when the executor has no stream
+        // sender attached (one-shot `run` / `--simple`). In serve/TUI mode the
+        // structured StreamEvent channel is the sole output path.
+        let render = !self.executor.has_chunk_sender();
+        if render {
+            eprintln!("\n\x1b[1;35m◆ Planning phase\x1b[0m");
+        }
         let planner_prompt = format!(
             "Analyze the task and create a concise step-by-step plan. \
              Use read-only tools to inspect files and understand the codebase. \
@@ -101,7 +107,9 @@ impl Coordinator {
         }
 
         // Phase 2: Execution.
-        eprintln!("\n\x1b[1;35m◆ Execution phase\x1b[0m");
+        if render {
+            eprintln!("\n\x1b[1;35m◆ Execution phase\x1b[0m");
+        }
         let executor_prompt = format!(
             "Execute the following plan step by step using the available tools.\n\n\
              Original task: {}\n\n\

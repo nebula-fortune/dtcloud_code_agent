@@ -143,6 +143,14 @@ impl Agent {
         self.cancel.clone()
     }
 
+    /// Whether a stream-event sender is currently attached.
+    /// Callers (e.g. the Coordinator) use this to decide whether to render
+    /// progress to stderr: when a sender is attached (serve/TUI), the
+    /// structured channel is the sole output path.
+    pub fn has_chunk_sender(&self) -> bool {
+        self.chunk_tx.is_some()
+    }
+
     /// Request cancellation.
     pub fn cancel(&self) {
         self.cancel.cancel();
@@ -206,7 +214,14 @@ impl Agent {
                         match chunk {
                             Some(chunk) => match chunk? {
                                 Chunk::TextDelta(delta) => {
-                                    eprint!("{}", delta);
+                                    // Only render to stderr when no stream sender is attached
+                                    // (i.e. one-shot `run` / `--simple` mode). When a sender is
+                                    // present (serve/TUI), the delta is delivered via the channel
+                                    // and printing to stderr would both duplicate the output and
+                                    // pollute server logs.
+                                    if self.chunk_tx.is_none() {
+                                        eprint!("{}", delta);
+                                    }
                                     text.push_str(&delta);
                                     self.emit(StreamEvent::TextDelta(delta));
                                 }
@@ -231,7 +246,9 @@ impl Agent {
                     }
                 }
             }
-            eprintln!();
+            if self.chunk_tx.is_none() {
+                eprintln!();
+            }
 
             if tool_calls.is_empty() {
                 let msg = Message::assistant(&text);
@@ -245,20 +262,30 @@ impl Agent {
             self.persist_message(&msg);
             self.session.push(msg);
 
+            // Render to stderr only in non-streaming mode (one-shot `run` /
+            // `--simple`). When a chunk sender is attached (serve / TUI), the
+            // structured StreamEvent channel is the sole output path and we
+            // must not pollute stderr.
+            let render = self.chunk_tx.is_none();
+
             for tc in &tool_calls {
                 if self.cancel.is_cancelled() {
                     return Err(CoreError::Cancelled);
                 }
 
-                eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
-                if !tc.arguments.is_empty() {
-                    eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
+                if render {
+                    eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
+                    if !tc.arguments.is_empty() {
+                        eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
+                    }
                 }
 
                 let result = self.execute_tool(tc).await;
                 match &result {
                     Ok(content) => {
-                        eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(content, 500));
+                        if render {
+                            eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(content, 500));
+                        }
                         self.emit(StreamEvent::ToolResult {
                             name: tc.name.clone(),
                             id: tc.id.clone(),
@@ -276,7 +303,9 @@ impl Agent {
                         self.session.push(msg);
                     }
                     Err(e) => {
-                        eprintln!("  \x1b[31m✗\x1b[0m {}", e);
+                        if render {
+                            eprintln!("  \x1b[31m✗\x1b[0m {}", e);
+                        }
                         self.emit(StreamEvent::ToolResult {
                             name: tc.name.clone(),
                             id: tc.id.clone(),
@@ -295,7 +324,9 @@ impl Agent {
                     }
                 }
             }
-            eprintln!();
+            if render {
+                eprintln!();
+            }
         }
     }
 

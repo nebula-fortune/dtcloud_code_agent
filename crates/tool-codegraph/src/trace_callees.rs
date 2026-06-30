@@ -3,9 +3,15 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+
+/// Cached call-extraction regex (see trace_callers for rationale).
+static CALL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
 
 pub struct TraceCallees;
 
@@ -136,8 +142,7 @@ fn detect_fn_name(line: &str) -> Option<String> {
 
 fn extract_calls(line: &str) -> Vec<String> {
     let mut calls = Vec::new();
-    let re = regex::Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap();
-    for cap in re.captures_iter(line) {
+    for cap in CALL_RE.captures_iter(line) {
         let name = cap[1].to_string();
         if !matches!(name.as_str(), "if" | "while" | "for" | "match" | "let" | "fn" | "pub" | "return" | "async" | "await" | "use" | "mod" | "struct" | "enum" | "impl" | "trait" | "type" | "where" | "self" | "super" | "crate" | "true" | "false") {
             calls.push(name);

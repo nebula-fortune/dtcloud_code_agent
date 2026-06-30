@@ -3,18 +3,18 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
+use dtcloud_code_permission::bash_safety::check_dangerous_command;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Global PID counter for detached background commands.
-static BG_PID: AtomicU64 = AtomicU64::new(1);
+/// Local handle counter for background commands (used to label log files).
+/// The real OS pid is returned to the caller; this only disambiguates log paths.
+static BG_HANDLE: AtomicU64 = AtomicU64::new(1);
 
-/// Global registry of background bash task log paths, keyed by a synthetic pid.
-/// Each background command writes its stdout/stderr to a log file under
-/// `~/.dtcloud-code/bg/<pid>.log`. The agent retrieves output by reading the file.
-fn bg_log_path(pid: u64) -> String {
+/// Log path keyed by a local handle (disambiguates files), NOT the OS pid.
+fn bg_log_path(handle: u64) -> String {
     let dir = dirs_like_bg_dir();
-    format!("{}/{}.log", dir, pid)
+    format!("{}/{}.log", dir, handle)
 }
 
 /// Resolve the background log directory, creating it if needed.
@@ -48,7 +48,7 @@ impl Tool for Bash {
     }
 
     fn description(&self) -> &str {
-        "Run a shell command and return its stdout and stderr. Use timeout_seconds to limit execution time (default 120s). Set run_in_background=true to spawn a detached command and return immediately with a pid + log path (use Bash `tail -f ~/.dtcloud-code/bg/<pid>.log` to follow)."
+        "Run a shell command and return its stdout and stderr. Use timeout_seconds to limit execution time (default 120s). Set run_in_background=true to spawn a detached command and return immediately with the OS pid + log path (use Bash `tail -f ~/.dtcloud-code/bg/<handle>.log` to follow)."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -57,7 +57,7 @@ impl Tool for Bash {
             "properties": {
                 "command": { "type": "string", "description": "Shell command to run" },
                 "timeout_seconds": { "type": "integer", "description": "Timeout in seconds (default 120). Ignored when run_in_background=true." },
-                "run_in_background": { "type": "boolean", "description": "If true, spawn detached and return pid + log path immediately instead of waiting for output.", "default": false }
+                "run_in_background": { "type": "boolean", "description": "If true, spawn detached and return the OS pid + log path immediately instead of waiting for output.", "default": false }
             },
             "required": ["command"]
         })
@@ -70,6 +70,17 @@ impl Tool for Bash {
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args)
             .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+
+        // Pre-flight safety net: refuse obviously destructive commands
+        // (rm -rf /, dd to device, mkfs, fork bombs, …). This runs regardless
+        // of permission policy, since policy is string-pattern based and the
+        // dangerous-command heuristics catch aliases the policy may miss.
+        if let Some(reason) = check_dangerous_command(&args.command) {
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "Refused by bash safety check: {}. If this is a false positive, run the command manually.",
+                reason
+            )));
+        }
 
         if args.run_in_background {
             return self.spawn_background(&args.command).await;
@@ -113,17 +124,21 @@ impl Tool for Bash {
 
 impl Bash {
     /// Spawn a detached command, redirecting stdout+stderr to a log file,
-    /// and return immediately with a synthetic pid + log path.
+    /// and return immediately with the real OS pid + log path.
     async fn spawn_background(&self, command: &str) -> Result<String> {
-        let pid = BG_PID.fetch_add(1, Ordering::SeqCst);
-        let log_path = bg_log_path(pid);
+        // Local handle only labels the log file; it is NOT the pid we return.
+        let handle = BG_HANDLE.fetch_add(1, Ordering::SeqCst);
+        let log_path = bg_log_path(handle);
 
         let log_for_spawn = log_path.clone();
         let cmd_for_spawn = command.to_string();
 
         // Detached spawn: std{out,err} → log file, stdin → /dev/null,
         // process detached from the agent's process group.
-        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        // We return the real OS pid reported by the kernel so callers can
+        // actually `kill <pid>` (previously we returned this counter, which
+        // made the advertised pid useless).
+        let pid = tokio::task::spawn_blocking(move || -> std::io::Result<u32> {
             use std::os::unix::process::CommandExt;
             let log_file = std::fs::OpenOptions::new()
                 .create(true)
@@ -146,8 +161,11 @@ impl Bash {
                 });
             }
 
-            child.spawn()?;
-            Ok(())
+            // `spawn` returns a detached child (we never wait on it); its id()
+            // is the kernel pid. The child keeps running after this closure
+            // returns because setsid() detached it from our session.
+            let child = child.spawn()?;
+            Ok(child.id())
         })
         .await
         .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("spawn task failed: {}", e)))?

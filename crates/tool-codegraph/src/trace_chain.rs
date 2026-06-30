@@ -3,9 +3,15 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+
+/// Cached call-extraction regex (see trace_callers for rationale).
+static CALL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
 
 pub struct TraceChain;
 
@@ -116,8 +122,7 @@ async fn scan_file(path: &Path, graph: &mut HashMap<String, Vec<String>>) {
             }
         }
         if !current_fn.is_empty() {
-            let re = regex::Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap();
-            for cap in re.captures_iter(trimmed) {
+            for cap in CALL_RE.captures_iter(trimmed) {
                 let name = cap[1].to_string();
                 if !matches!(name.as_str(), "if" | "while" | "for" | "match" | "let" | "fn" | "pub" | "return" | "async" | "await" | "use" | "mod" | "struct" | "enum" | "impl" | "trait" | "type" | "self" | "true" | "false") {
                     graph.entry(current_fn.clone()).or_default().push(name);

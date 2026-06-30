@@ -3,10 +3,43 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
+use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Deserialize;
 
 use std::path::{Path, PathBuf};
+
+/// Cached per-language import patterns, keyed by extension. Previously
+/// `parse_imports` rebuilt the Vec<Regex> on every file scanned.
+fn import_patterns(ext: &str) -> Option<&'static [Regex]> {
+    static RS: Lazy<Vec<Regex>> = Lazy::new(|| vec![
+        Regex::new(r#"use\s+([^;]+)"#).unwrap(),
+        Regex::new(r#"mod\s+(\w+)"#).unwrap(),
+    ]);
+    static PY: Lazy<Vec<Regex>> = Lazy::new(|| vec![
+        Regex::new(r#"^(?:from|import)\s+(.+?)(?:\s+import|\s*$)"#).unwrap(),
+    ]);
+    static JS: Lazy<Vec<Regex>> = Lazy::new(|| vec![
+        Regex::new(r#"import\s+.+\s+from\s+['"](.+?)['"]"#).unwrap(),
+        Regex::new(r#"require\s*\(\s*['"](.+?)['"]\s*\)"#).unwrap(),
+    ]);
+    static GO: Lazy<Vec<Regex>> = Lazy::new(|| vec![
+        Regex::new(r#"import\s+"(.+?)""#).unwrap(),
+        Regex::new(r#""(.+?)""#).unwrap(), // multi-line import block
+    ]);
+    static JAVA: Lazy<Vec<Regex>> = Lazy::new(|| vec![
+        Regex::new(r#"import\s+(.+?);"#).unwrap(),
+    ]);
+
+    match ext {
+        "rs" => Some(&RS),
+        "py" => Some(&PY),
+        "ts" | "tsx" | "js" | "jsx" => Some(&JS),
+        "go" => Some(&GO),
+        "java" => Some(&JAVA),
+        _ => None,
+    }
+}
 
 pub struct FileDeps;
 
@@ -74,31 +107,14 @@ async fn parse_imports(path: &Path) -> Vec<String> {
     let content = match tokio::fs::read_to_string(path).await { Ok(c) => c, Err(_) => return Vec::new() };
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
-    let patterns: Vec<Regex> = match ext {
-        "rs" => vec![
-            Regex::new(r#"use\s+([^;]+)"#).unwrap(),
-            Regex::new(r#"mod\s+(\w+)"#).unwrap(),
-        ],
-        "py" => vec![
-            Regex::new(r#"^(?:from|import)\s+(.+?)(?:\s+import|\s*$)"#).unwrap(),
-        ],
-        "ts" | "tsx" | "js" | "jsx" => vec![
-            Regex::new(r#"import\s+.+\s+from\s+['"](.+?)['"]"#).unwrap(),
-            Regex::new(r#"require\s*\(\s*['"](.+?)['"]\s*\)"#).unwrap(),
-        ],
-        "go" => vec![
-            Regex::new(r#"import\s+"(.+?)""#).unwrap(),
-            Regex::new(r#""(.+?)""#).unwrap(), // multi-line import block
-        ],
-        "java" => vec![
-            Regex::new(r#"import\s+(.+?);"#).unwrap(),
-        ],
-        _ => return Vec::new(),
+    let patterns = match import_patterns(ext) {
+        Some(p) => p,
+        None => return Vec::new(),
     };
 
     let mut imports = Vec::new();
     for line in content.lines() {
-        for re in &patterns {
+        for re in patterns {
             if let Some(caps) = re.captures(line) {
                 if let Some(m) = caps.get(1) {
                     imports.push(m.as_str().trim().to_string());
