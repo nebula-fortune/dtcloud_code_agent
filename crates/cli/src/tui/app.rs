@@ -303,6 +303,15 @@ pub async fn run_tui(
         agent = agent.with_permission_gate(gate);
     }
     agent = agent.with_sandbox(sandbox);
+    // Wire undo manager.
+    {
+        let sid = agent.session_id().to_string();
+        if !sid.is_empty() {
+            agent = agent.with_undo_manager(
+                std::sync::Arc::new(dtcloud_code_core::undo::UndoManager::new(&sid))
+            );
+        }
+    }
 
     // Main loop.
     loop {
@@ -342,6 +351,29 @@ pub async fn run_tui(
                     if let Some(user_input) = app.handle_key(key) {
                         if app.should_quit {
                             break;
+                        }
+
+                        // Handle TUI slash commands.
+                        if user_input.starts_with('/') {
+                            let is_tui_slash = match user_input.as_str() {
+                                "/undo" | "/redo" => true,
+                                _ => false,
+                            };
+                            if is_tui_slash {
+                                let handled = match user_input.as_str() {
+                                    "/undo" => {
+                                        agent.undo_manager.as_ref().and_then(|m| m.undo())
+                                            .unwrap_or_else(|| "Nothing to undo.".to_string())
+                                    }
+                                    "/redo" => {
+                                        agent.undo_manager.as_ref().and_then(|m| m.redo())
+                                            .unwrap_or_else(|| "Nothing to redo.".to_string())
+                                    }
+                                    _ => unreachable!(),
+                                };
+                                app.entries.push(ChatEntry::System(handled));
+                                continue;
+                            }
                         }
 
                         // Run agent in background, streaming results back.

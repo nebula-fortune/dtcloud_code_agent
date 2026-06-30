@@ -70,6 +70,15 @@ pub async fn chat(
         agent = agent.with_permission_gate(gate);
     }
     agent = agent.with_sandbox(super::build_sandbox(&config));
+    // Wire undo manager.
+    {
+        let sid = agent.session_id().to_string();
+        if !sid.is_empty() {
+            agent = agent.with_undo_manager(
+                std::sync::Arc::new(dtcloud_code_core::undo::UndoManager::new(&sid))
+            );
+        }
+    }
     let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));
 
@@ -271,6 +280,8 @@ async fn handle_slash_command(
             eprintln!("  /help, /h                    — Show this help");
             eprintln!("  /quit, /q                    — Quit");
             eprintln!("  /clear                       — Clear conversation history");
+            eprintln!("  /undo                        — Undo the last write tool (snapshot rollback)");
+            eprintln!("  /redo                        — Redo the last undone write");
             eprintln!("  /image <path>                — Read an image file (base64 + metadata for vision models)");
             eprintln!("  /bg <prompt>                 — Run a prompt in the background");
             eprintln!("  /bg list                     — List background sessions");
@@ -295,6 +306,26 @@ async fn handle_slash_command(
         }
         s if s.starts_with("/bg") => {
             handle_bg_command(s, bg_manager, agent, bg_tx).await;
+            SlashCommandResult::Continue
+        }
+        "/undo" => {
+            let agent_lock = agent.lock().await;
+            let result = agent_lock.undo_manager.as_ref()
+                .and_then(|m| m.undo());
+            match result {
+                Some(msg) => eprintln!("\x1b[36m{}\x1b[0m", msg),
+                None => eprintln!("\x1b[33mNothing to undo.\x1b[0m"),
+            }
+            SlashCommandResult::Continue
+        }
+        "/redo" => {
+            let agent_lock = agent.lock().await;
+            let result = agent_lock.undo_manager.as_ref()
+                .and_then(|m| m.redo());
+            match result {
+                Some(msg) => eprintln!("\x1b[36m{}\x1b[0m", msg),
+                None => eprintln!("\x1b[33mNothing to redo.\x1b[0m"),
+            }
             SlashCommandResult::Continue
         }
         _ => {

@@ -73,6 +73,8 @@ pub struct Agent {
     total_completion_tokens: u32,
     /// Optional channel to forward stream events (for SSE/web).
     chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
+    /// Undo manager: snapshots files before write tools execute.
+    pub undo_manager: Option<std::sync::Arc<crate::undo::UndoManager>>,
 }
 
 impl Agent {
@@ -99,7 +101,19 @@ impl Agent {
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
+            undo_manager: None,
         }
+    }
+
+    /// Attach an undo manager for file-snapshot before write tools.
+    pub fn with_undo_manager(mut self, mgr: std::sync::Arc<crate::undo::UndoManager>) -> Self {
+        self.undo_manager = Some(mgr);
+        self
+    }
+
+    /// Set or clear the undo manager in-place.
+    pub fn set_undo_manager(&mut self, mgr: Option<std::sync::Arc<crate::undo::UndoManager>>) {
+        self.undo_manager = mgr;
     }
 
     /// Create an agent with a restored session.
@@ -125,6 +139,7 @@ impl Agent {
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
+            undo_manager: None,
         }
     }
 
@@ -440,6 +455,17 @@ impl Agent {
             return Err(CoreError::ToolError(format!("Permission denied: {}", reason)));
         }
 
+        // Snapshot files before write tools execute (for undo/redo).
+        if !tool.read_only() {
+            if let Some(ref mgr) = self.undo_manager {
+                // Extract the file paths from the tool arguments.
+                let paths = extract_write_paths(tool.name(), &args);
+                for p in &paths {
+                    let _ = mgr.snapshot(p);
+                }
+            }
+        }
+
         // Sandbox: gate every file-touching tool by path before dispatch.
         // Read-only tools (read_file, ls, glob, grep, read_image, codegraph
         // inspection tools) are checked with `check_read`; mutating tools
@@ -487,5 +513,33 @@ fn truncate_result(content: &str, max: usize) -> String {
         format!("{}…\n  ({} bytes total)", &content[..max], content.len())
     } else {
         content.to_string()
+    }
+}
+
+/// Extract file paths from tool arguments for write-tool snapshotting.
+fn extract_write_paths(tool_name: &str, args: &serde_json::Value) -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let obj = match args.as_object() {
+        Some(o) => o,
+        None => return Vec::new(),
+    };
+    let get_str = |key: &str| obj.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+
+    match tool_name {
+        "write_file" | "edit_file" => {
+            get_str("path").map(|p| vec![PathBuf::from(p)]).unwrap_or_default()
+        }
+        "move_file" => {
+            let mut paths = Vec::new();
+            if let Some(s) = get_str("source") {
+                paths.push(PathBuf::from(s));
+            }
+            if let Some(d) = get_str("destination") {
+                paths.push(PathBuf::from(d));
+            }
+            paths
+        }
+        // search_replace operates on directories/globs — skip for simplicity.
+        _ => Vec::new(),
     }
 }

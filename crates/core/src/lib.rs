@@ -18,3 +18,4 @@ pub mod provider_presets;
 pub mod bg_session;
 pub mod plugin_install;
 pub mod auth;
+pub mod undo;
