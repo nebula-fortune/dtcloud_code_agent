@@ -5,7 +5,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
 };
 use crate::tui::app::{App, ChatEntry};
 
@@ -21,6 +21,11 @@ pub fn render(f: &mut Frame, app: &App) {
 
     render_chat(f, app, chunks[0]);
     render_input(f, app, chunks[1]);
+
+    // File picker popup overlay.
+    if app.file_picker.active {
+        render_file_picker(f, app);
+    }
 }
 
 fn render_chat(f: &mut Frame, app: &App, area: Rect) {
@@ -119,4 +124,57 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
         area.x + 1 + app.cursor_pos as u16,
         area.y + 1,
     ));
+}
+
+/// Render a popup overlay with file picker results.
+fn render_file_picker(f: &mut Frame, app: &App) {
+    let area = f.area();
+    // Popup size: 60% width, 40% height, centered.
+    let popup_width = (area.width as f32 * 0.6) as u16;
+    let popup_height = (area.height as f32 * 0.4).min(15.0) as u16;
+    let popup_x = (area.width.saturating_sub(popup_width)) / 2;
+    let popup_y = (area.height.saturating_sub(popup_height)) / 2;
+    let popup = Rect::new(popup_x, popup_y, popup_width.max(30), popup_height.max(5));
+
+    f.render_widget(Clear, popup);
+
+    let items: Vec<ListItem> = if app.file_picker.matches.is_empty() {
+        if app.file_picker.query.is_empty() {
+            vec![ListItem::new(Line::from(Span::styled(
+                "Type to search files… (Esc to cancel)",
+                Style::default().fg(Color::DarkGray),
+            )))]
+        } else {
+            vec![ListItem::new(Line::from(Span::styled(
+                "No matching files",
+                Style::default().fg(Color::Red),
+            )))]
+        }
+    } else {
+        app.file_picker
+            .matches
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let style = if i == app.file_picker.selected {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                ListItem::new(Line::from(Span::styled(format!(" {}", path), style)))
+            })
+            .collect()
+    };
+
+    let list = List::new(items)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Cyan))
+                .title(format!(" @ find files (query: {}) ", app.file_picker.query)),
+        );
+    f.render_widget(list, popup);
 }

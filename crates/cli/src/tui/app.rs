@@ -47,6 +47,50 @@ impl std::fmt::Display for Mode {
     }
 }
 
+/// File picker state for @ file references.
+#[derive(Debug, Clone)]
+pub struct FilePicker {
+    pub query: String,
+    pub matches: Vec<String>,
+    pub selected: usize,
+    pub active: bool,
+}
+
+impl FilePicker {
+    pub fn new() -> Self {
+        Self {
+            query: String::new(),
+            matches: Vec::new(),
+            selected: 0,
+            active: false,
+        }
+    }
+
+    /// Filter all_files by substring match on the query, update matches.
+    pub fn refresh(&mut self, all_files: &[String]) {
+        if self.query.is_empty() {
+            self.matches.clear();
+            return;
+        }
+        let q = self.query.to_lowercase();
+        let matched: Vec<String> = all_files
+            .iter()
+            .filter(|f| f.to_lowercase().contains(&q))
+            .take(20)
+            .cloned()
+            .collect();
+        self.matches = matched;
+        if self.selected >= self.matches.len() {
+            self.selected = self.matches.len().saturating_sub(1);
+        }
+    }
+
+    /// Select the currently highlighted match and insert it as a reference.
+    pub fn selected_path(&self) -> Option<String> {
+        self.matches.get(self.selected).cloned()
+    }
+}
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,
@@ -55,6 +99,9 @@ pub struct App {
     pub input_focused: bool,
     pub should_quit: bool,
     pub mode: Mode,
+    pub file_picker: FilePicker,
+    /// All project file paths (for @ file picker), populated once at startup.
+    pub all_files: Vec<String>,
 }
 
 impl App {
@@ -66,10 +113,67 @@ impl App {
             input_focused: true,
             should_quit: false,
             mode: Mode::Build,
+            file_picker: FilePicker::new(),
+            all_files: Vec::new(),
         }
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Option<String> {
+        // If file picker is active, handle picker navigation.
+        if self.file_picker.active {
+            return match key.code {
+                KeyCode::Char(c) => {
+                    self.file_picker.query.push(c);
+                    self.file_picker.refresh(&self.all_files);
+                    None
+                }
+                KeyCode::Backspace => {
+                    if !self.file_picker.query.is_empty() {
+                        self.file_picker.query.pop();
+                        self.file_picker.refresh(&self.all_files);
+                    } else {
+                        // Exit picker on empty query backspace.
+                        self.file_picker.active = false;
+                        self.file_picker.query.clear();
+                        self.file_picker.matches.clear();
+                    }
+                    None
+                }
+                KeyCode::Up => {
+                    if self.file_picker.selected > 0 {
+                        self.file_picker.selected -= 1;
+                    }
+                    None
+                }
+                KeyCode::Down => {
+                    if self.file_picker.selected + 1 < self.file_picker.matches.len() {
+                        self.file_picker.selected += 1;
+                    }
+                    None
+                }
+                KeyCode::Enter | KeyCode::Tab => {
+                    if let Some(path) = self.file_picker.selected_path() {
+                        // Insert the file reference into the input.
+                        let ref_text = format!("{{{}}}", path);
+                        self.input.insert_str(self.cursor_pos, &ref_text);
+                        self.cursor_pos += ref_text.len();
+                    }
+                    self.file_picker.active = false;
+                    self.file_picker.query.clear();
+                    self.file_picker.matches.clear();
+                    None
+                }
+                KeyCode::Esc => {
+                    self.file_picker.active = false;
+                    self.file_picker.query.clear();
+                    self.file_picker.matches.clear();
+                    None
+                }
+                _ => None,
+            };
+        }
+
+        // Normal input mode.
         match key.code {
             KeyCode::Enter => {
                 let input = self.input.trim().to_string();
@@ -82,6 +186,15 @@ impl App {
                 None
             }
             KeyCode::Char(c) => {
+                // '@' triggers file picker instead of inserting char.
+                if c == '@' {
+                    self.file_picker.active = true;
+                    self.file_picker.query.clear();
+                    self.file_picker.matches.clear();
+                    self.file_picker.selected = 0;
+                    self.file_picker.refresh(&self.all_files);
+                    return None;
+                }
                 self.input.insert(self.cursor_pos, c);
                 self.cursor_pos += 1;
                 None
@@ -152,6 +265,35 @@ pub async fn run_tui(
     let mut terminal = Terminal::new(backend)?;
 
     let mut app = App::new();
+
+    // Populate all_files for @ file picker via glob at startup.
+    {
+        let base = std::env::current_dir().unwrap_or_default();
+        let base_str = base.display().to_string();
+        if let Ok(entries) = glob::glob_with(
+            &format!("{}/**/*", base_str),
+            glob::MatchOptions {
+                case_sensitive: false,
+                require_literal_separator: false,
+                require_literal_leading_dot: false,
+                ..Default::default()
+            },
+        ) {
+            let mut paths: Vec<String> = entries
+                .filter_map(|r| r.ok())
+                .filter(|p| p.is_file())
+                .map(|p| {
+                    p.strip_prefix(&base)
+                        .unwrap_or(&p)
+                        .display()
+                        .to_string()
+                })
+                .collect();
+            paths.sort();
+            app.all_files = paths;
+        }
+    }
+
     let (tx, mut rx) = mpsc::unbounded_channel();
     let _handle = event::spawn_event_loop(tx);
 
