@@ -72,10 +72,10 @@ impl SkillRegistry {
         let name_from_file = path.file_stem()?.to_str()?.to_string();
 
         // Check for YAML frontmatter (between --- delimiters).
-        if content.starts_with("---") {
-            if let Some(end) = content[3..].find("---") {
-                let frontmatter = &content[3..end + 3];
-                let body = content[end + 6..].trim().to_string();
+        if let Some(stripped) = content.strip_prefix("---") {
+            if let Some(end) = stripped.find("---") {
+                let frontmatter = &stripped[..end];
+                let body = stripped[end + 3..].trim().to_string();
 
                 // Parse frontmatter as simple key: value.
                 let mut name = name_from_file;

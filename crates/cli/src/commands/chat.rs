@@ -441,10 +441,10 @@ fn handle_plugin_command(input: &str) {
             match dtcloud_code_core::plugin_install::install(url) {
                 Ok(_) => {
                     eprintln!("Skills/commands are surfaced to ~/.dtcloud-code/ and load on next session.");
-                    if let Some(_toml) = std::fs::read_to_string(
+                    if std::fs::read_to_string(
                         std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins"
-                    ).ok().and_then(|_| None::<String>) {
-                        // (MCP merge handled by caller if needed; surface note only.)
+                    ).is_ok() {
+                        // Placeholder for future MCP config merge.
                     }
                     eprintln!("\x1b[90mNote: restart `dtcloud-code chat` for new MCP servers to register.\x1b[0m");
                 }
@@ -572,8 +572,7 @@ fn edit_with_external_editor(initial: &str) -> std::io::Result<String> {
         .status()?;
 
     if !status.success() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Other,
+        return Err(std::io::Error::other(
             format!("Editor '{}' exited with error", editor),
         ));
     }

@@ -86,9 +86,9 @@ pub fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
 ///
 /// `interactive` controls how `Decision::Ask` is resolved:
 /// - `true`  → prompt the user via the approver; remember the grant for the
-///             rest of the session (so we don't re-prompt on every call).
+///   rest of the session (so we don't re-prompt on every call).
 /// - `false` → deny. Auto-allowing an `ask` decision silently defeats the
-///             entire policy (the previous behaviour).
+///   entire policy (the previous behaviour).
 pub struct Gate {
     policy: Policy,
     interactive: bool,

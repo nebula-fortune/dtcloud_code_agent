@@ -158,7 +158,7 @@ fn guess_dimensions(path: &Path) -> (u32, u32) {
             }
             let marker = data[i + 1];
             // SOF0, SOF1, SOF2 markers carry dimensions.
-            if matches!(marker, 0xC0 | 0xC1 | 0xC2) {
+            if matches!(marker, 0xC0..=0xC2) {
                 let h = u32::from_be_bytes([0, 0, data[i + 5], data[i + 6]]);
                 let w = u32::from_be_bytes([0, 0, data[i + 7], data[i + 8]]);
                 return (w, h);

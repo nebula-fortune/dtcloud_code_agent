@@ -157,17 +157,17 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
                 if let Some(name) = trimmed.split_whitespace().nth(1) {
                     let name = name.trim_end_matches('.').trim_end_matches(',');
                     if !name.starts_with('.') && !name.contains('/') {
-                        deps.push(format!("{}.py", name.replace('.', "/")));
+                        deps.push(name.replace('.', "/") + ".py");
                     }
                 }
             }
         }
-        "ts" | "tsx" | "js" | "jsx" => {
-            if trimmed.contains("from ") || trimmed.contains("require(") {
-                let re = regex::Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).unwrap();
-                if let Some(caps) = re.captures(trimmed) {
-                    deps.push(caps[1].to_string());
-                }
+        "ts" | "tsx" | "js" | "jsx"
+            if trimmed.contains("from ") || trimmed.contains("require(") =>
+        {
+            let re = regex::Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).unwrap();
+            if let Some(caps) = re.captures(trimmed) {
+                deps.push(caps[1].to_string());
             }
         }
         _ => {}

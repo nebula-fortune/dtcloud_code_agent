@@ -28,6 +28,12 @@ pub struct BgManager {
     next_id: usize,
 }
 
+impl Default for BgManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BgManager {
     pub fn new() -> Self {
         Self {

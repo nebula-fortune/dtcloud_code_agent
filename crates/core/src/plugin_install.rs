@@ -98,7 +98,7 @@ fn dtcloud_code_home() -> Result<PathBuf, InstallError> {
 /// Derive a plugin name from a git URL: last path segment, strip `.git`.
 pub fn plugin_name_from_url(url: &str) -> Option<String> {
     let trimmed = url.trim().trim_end_matches('/');
-    let last = trimmed.rsplit(|c| c == '/' || c == ':').next()?;
+    let last = trimmed.rsplit(['/', ':']).next()?;
     let name = last.trim_end_matches(".git");
     if name.is_empty() || name.contains('/') {
         return None;

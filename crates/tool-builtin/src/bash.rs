@@ -222,7 +222,7 @@ mod tests {
         let mut seen = false;
         for _ in 0..20 {
             if let Ok(contents) = std::fs::read_to_string(log_path) {
-                if contents.contains(&marker) {
+                if contents.contains(marker) {
                     seen = true;
                     break;
                 }

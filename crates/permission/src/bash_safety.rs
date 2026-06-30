@@ -44,12 +44,10 @@ pub fn check_dangerous_command(command: &str) -> Option<String> {
     let lower = command.trim().to_lowercase();
     
     // rm -rf / or rm -rf /*
-    if lower.starts_with("rm") && lower.contains("-rf") {
-        if lower.contains(" /") || lower.contains(" /*") || lower.contains(" ~") {
-            return Some(format!(
-                "⚠ Dangerous: 'rm -rf' targeting root or home directory"
-            ));
-        }
+    if lower.starts_with("rm") && lower.contains("-rf")
+        && (lower.contains(" /") || lower.contains(" /*") || lower.contains(" ~"))
+    {
+        return Some("⚠ Dangerous: 'rm -rf' targeting root or home directory".to_string());
     }
     
     // dd if=... of=/dev/...

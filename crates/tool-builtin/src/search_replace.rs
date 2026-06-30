@@ -89,6 +89,7 @@ impl Tool for SearchReplace {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn search_and_replace_dir(
     dir: &Path,
     re: &Regex,
@@ -112,7 +113,7 @@ async fn search_and_replace_dir(
             if let Some(pattern) = glob_pattern {
                 if let Ok(glob) = glob::Pattern::new(pattern) {
                     let rel = path.to_string_lossy();
-                    if !glob.matches(&*rel) { continue; }
+                    if !glob.matches(&rel) { continue; }
                 }
             }
             process_file(&path, re, replace, dry_run, results, total_replacements, total_files).await;

@@ -64,7 +64,9 @@ impl Tool for TraceChain {
         while let Some((sym, path)) = queue.pop_front() {
             if sym == args.to {
                 let result: Vec<String> = path.iter().enumerate()
-                    .map(|(i, s)| if i == 0 { format!("{}", s) } else { format!("  → {}", s) })
+                    .map(|(i, s)| {
+                        if i == 0 { s.clone() } else { format!("  → {}", s) }
+                    })
                     .collect();
                 return Ok(format!("Chain found ({} hops):\n{}", path.len() - 1, result.join("\n")));
             }

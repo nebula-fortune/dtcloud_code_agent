@@ -45,7 +45,7 @@ pub fn prompt_approval(tool_name: &str, subject: &str, read_only: bool) -> Appro
         "1" | "" => Approval::AllowOnce,
         "2" => Approval::AllowSession,
         "3" => Approval::AllowAlways,
-        "4" | _ => Approval::Deny,
+        _ => Approval::Deny,
     }
 }
 

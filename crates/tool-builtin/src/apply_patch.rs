@@ -27,6 +27,7 @@ struct Args {
     patch: String,
     /// If true, strip leading "a/" and "b/" prefixes from paths in hunk headers (default: true).
     #[serde(default = "default_strip")]
+    #[allow(dead_code)]
     strip: bool,
     /// Allow fuzzy matching when exact context lines don't match (default: true).
     #[serde(default = "default_fuzzy")]
@@ -167,7 +168,7 @@ fn apply_hunk(
         if line.is_empty() { continue; }
         let c = line.chars().next().unwrap();
         if c == ' ' || c == '-' || c == '+' {
-            entries.push(Entry { kind: c, text: (&line[1..]).to_string() });
+            entries.push(Entry { kind: c, text: line[1..].to_string() });
         }
     }
 

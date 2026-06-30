@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Top-level configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     /// Default model reference (provider name or provider/model).
     #[serde(default)]
@@ -37,21 +37,6 @@ pub struct Config {
     /// Plugin (MCP server) entries.
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            default_model: String::new(),
-            language: None,
-            providers: Vec::new(),
-            tools: ToolsConfig::default(),
-            permissions: PermissionsConfig::default(),
-            agent: AgentConfig::default(),
-            sandbox: SandboxConfig::default(),
-            plugins: Vec::new(),
-        }
-    }
 }
 
 /// A provider entry in config.
@@ -160,7 +145,7 @@ impl Default for AgentConfig {
 }
 
 /// Sandbox configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SandboxConfig {
     /// Workspace root for file writes (empty = current dir).
     #[serde(default)]
@@ -171,16 +156,6 @@ pub struct SandboxConfig {
     /// Directories the agent must not read.
     #[serde(default)]
     pub forbid_read: Vec<String>,
-}
-
-impl Default for SandboxConfig {
-    fn default() -> Self {
-        Self {
-            workspace_root: String::new(),
-            allow_write: Vec::new(),
-            forbid_read: Vec::new(),
-        }
-    }
 }
 
 /// A plugin (MCP server) entry.

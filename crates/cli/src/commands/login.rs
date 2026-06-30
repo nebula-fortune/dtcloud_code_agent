@@ -209,6 +209,7 @@ struct CallbackQuery {
 
 /// Handle the `/callback` hit. Validates state, captures code (or error),
 /// returns a tiny HTML page to the browser, and signals the waiting login.
+#[allow(clippy::type_complexity)]
 async fn handle_callback(
     q: axum::extract::Query<CallbackQuery>,
     code_tx: Arc<Mutex<Option<oneshot::Sender<Result<(String, String), String>>>>>,
@@ -301,17 +302,11 @@ fn open_browser(url: &str) -> bool {
 
     #[cfg(unix)]
     {
-        match std::process::Command::new(cmd.0).args(&cmd.1).spawn() {
-            Ok(_) => true,
-            Err(_) => false,
-        }
+        std::process::Command::new(cmd.0).args(&cmd.1).spawn().is_ok()
     }
     #[cfg(not(unix))]
     {
-        match std::process::Command::new(cmd.0).args(&cmd.1).spawn() {
-            Ok(_) => true,
-            Err(_) => false,
-        }
+        std::process::Command::new(cmd.0).args(&cmd.1).spawn().is_ok()
     }
 }
 

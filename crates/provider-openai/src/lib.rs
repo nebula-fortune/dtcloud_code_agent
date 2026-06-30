@@ -10,7 +10,7 @@ use reqwest::Client;
 pub fn register() {
     dtcloud_code_core::provider::register_factory("openai", Box::new(|cfg| {
         let provider = OpenAiProvider::from_config(cfg)
-            .map_err(|e| CoreError::ProviderError(e))?;
+            .map_err(CoreError::ProviderError)?;
         Ok(Box::new(provider))
     }));
 }

@@ -141,8 +141,7 @@ impl UndoManager {
 
         let safe_name = file_path
             .to_string_lossy()
-            .replace('/', "_")
-            .replace('\\', "_");
+            .replace(['/', '\\'], "_");
         let snapshot_path = snapshot_dir.join(format!("{}-{}.bak", ts, safe_name));
 
         if file_path.exists() {

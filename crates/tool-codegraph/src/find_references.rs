@@ -98,9 +98,10 @@ async fn search_file(path: &Path, re: &Regex, context: usize, results: &mut Vec<
             results.push(format!("{}:{}", path.display(), i + 1));
             let start = i.saturating_sub(context);
             let end = (i + context + 1).min(lines.len());
-            for j in start..end {
-                let prefix = if j == i { ">" } else { " " };
-                results.push(format!("  {}{:>4}\t{}", prefix, j + 1, lines[j]));
+            for (j, line) in lines[start..end].iter().enumerate() {
+                let line_num = start + j;
+                let prefix = if line_num == i { ">" } else { " " };
+                results.push(format!("  {}{:>4}\t{}", prefix, line_num + 1, line));
             }
         }
     }

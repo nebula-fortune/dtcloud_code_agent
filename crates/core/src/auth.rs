@@ -57,13 +57,10 @@ pub fn load_store() -> AuthStore {
         Some(p) => p,
         None => return AuthStore::default(),
     };
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(s) => s,
-            Err(_) => AuthStore::default(),
-        },
-        Err(_) => AuthStore::default(),
-    }
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// Save the auth store to disk (creates `~/.dtcloud-code` if missing).

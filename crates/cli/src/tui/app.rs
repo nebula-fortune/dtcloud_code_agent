@@ -282,7 +282,6 @@ pub async fn run_tui(
                 case_sensitive: false,
                 require_literal_separator: false,
                 require_literal_leading_dot: false,
-                ..Default::default()
             },
         ) {
             let mut paths: Vec<String> = entries
@@ -367,10 +366,7 @@ pub async fn run_tui(
 
                         // Handle TUI slash commands.
                         if user_input.starts_with('/') {
-                            let is_tui_slash = match user_input.as_str() {
-                                "/undo" | "/redo" => true,
-                                _ => false,
-                            };
+                            let is_tui_slash = matches!(user_input.as_str(), "/undo" | "/redo");
                             if is_tui_slash {
                                 let handled = match user_input.as_str() {
                                     "/undo" => {
@@ -390,7 +386,7 @@ pub async fn run_tui(
 
                         // Run agent in background, streaming results back.
                         // For simplicity, we run synchronously and update the UI after.
-                        drop(terminal.draw(|f| ui::render(f, &app))?);
+                        let _ = terminal.draw(|f| ui::render(f, &app))?;
 
                         // In Plan mode, deny write tools for this turn.
                         let plan_mode = app.mode.denies_writes();

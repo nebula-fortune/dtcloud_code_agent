@@ -52,7 +52,6 @@ impl Tool for Glob {
                 case_sensitive: true,
                 require_literal_separator: false,
                 require_literal_leading_dot: false,
-                ..Default::default()
             },
         )
         .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(

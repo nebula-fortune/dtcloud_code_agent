@@ -80,7 +80,7 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
             .flatten();
         Ok(max.unwrap_or(1))
     })
-    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
 
     with_db(|conn| {
         conn.execute(
@@ -97,7 +97,7 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
             ],
         )
     })
-    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(())
 }
 
@@ -135,7 +135,7 @@ pub fn load_session(id: &str) -> std::io::Result<Vec<Message>> {
             .collect::<rusqlite::Result<Vec<Message>>>()?;
         Ok(messages)
     })
-    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    .map_err(|e| std::io::Error::other(e.to_string()))
 }
 
 /// Session metadata.
@@ -178,7 +178,7 @@ pub fn list_sessions() -> Vec<SessionInfo> {
 /// Delete a session.
 pub fn delete_session(id: &str) -> std::io::Result<()> {
     with_db(|conn| conn.execute("DELETE FROM sessions WHERE id = ?1", rusqlite::params![id]))
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(())
 }
 
