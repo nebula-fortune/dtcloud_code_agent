@@ -144,9 +144,23 @@ pub async fn chat(
             continue;
         }
 
+        // Handle `\e` — external editor for long messages.
+        let input = if input == "\\e" || input.starts_with("\\e ") {
+            let initial = input.strip_prefix("\\e").unwrap_or("").trim();
+            match edit_with_external_editor(initial) {
+                Ok(text) => text,
+                Err(e) => {
+                    eprintln!("\x1b[31mEditor error: {}\x1b[0m", e);
+                    continue;
+                }
+            }
+        } else {
+            input.to_string()
+        };
+
         // Handle slash commands.
         if input.starts_with('/') {
-            match handle_slash_command(input, &mut bg_manager, &agent, &bg_tx).await {
+            match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {
                 SlashCommandResult::Continue => continue,
                 SlashCommandResult::Quit => break,
             }
@@ -154,7 +168,7 @@ pub async fn chat(
 
         // Run agent.
         let mut agent = agent.lock().await;
-        let result = agent.run(input).await;
+        let result = agent.run(&input).await;
         drop(agent);
         match result {
             Ok(()) => {}
@@ -517,4 +531,44 @@ fn handle_image_command(input: &str) {
             eprintln!("\x1b[31mError:\x1b[0m {}", e);
         }
     }
+}
+
+/// Open an external editor ($EDITOR / vi) for composing a long message.
+/// Writes `initial` text into a temp file, spawns $EDITOR, waits for it to
+/// close, then reads the file contents back.
+fn edit_with_external_editor(initial: &str) -> std::io::Result<String> {
+    let editor = std::env::var("EDITOR")
+        .or_else(|_| std::env::var("VISUAL"))
+        .unwrap_or_else(|_| "vi".to_string());
+
+    let tmp = std::env::temp_dir().join("dtcloud-code-edit-msg.txt");
+    if !initial.is_empty() {
+        std::fs::write(&tmp, initial)?;
+    } else {
+        // Write a helpful comment as guidance.
+        std::fs::write(&tmp, "# Write your message here. Save and exit to send.\n")?;
+    }
+
+    let status = std::process::Command::new(&editor)
+        .arg(&tmp)
+        .status()?;
+
+    if !status.success() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("Editor '{}' exited with error", editor),
+        ));
+    }
+
+    let content = std::fs::read_to_string(&tmp)?;
+    let cleaned: String = content
+        .lines()
+        .filter(|l| !l.starts_with('#'))  // strip comment lines
+        .collect::<Vec<&str>>()
+        .join("\n")
+        .trim()
+        .to_string();
+
+    let _ = std::fs::remove_file(&tmp);
+    Ok(cleaned)
 }
