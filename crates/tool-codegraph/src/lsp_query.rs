@@ -75,15 +75,6 @@ fn make_request(id: u64, method: &str, params: serde_json::Value) -> Result<Vec<
     Ok(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes())
 }
 
-/// Parse a JSON-RPC response from the server's byte stream.
-#[allow(dead_code)]
-fn parse_response(data: &[u8]) -> Option<serde_json::Value> {
-    let text = std::str::from_utf8(data).ok()?;
-    // Find the JSON body after the headers.
-    let body_start = text.find("\r\n\r\n")? + 4;
-    serde_json::from_str(&text[body_start..]).ok()
-}
-
 #[async_trait]
 impl Tool for LspQuery {
     fn name(&self) -> &str {

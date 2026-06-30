@@ -6,14 +6,11 @@ use tokio::sync::mpsc;
 
 /// Internal event type.
 pub enum Event {
-    #[allow(dead_code)]
     Key(KeyEvent),
     #[allow(dead_code)]
     Mouse(MouseEvent),
     #[allow(dead_code)]
     Resize(u16, u16),
-    #[allow(dead_code)]
-    Tick,
 }
 
 /// Spawn a task that polls crossterm events and sends them to a channel.

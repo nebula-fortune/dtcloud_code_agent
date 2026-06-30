@@ -62,25 +62,6 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 all.extend(lines);
                 ListItem::new(all)
             }
-            ChatEntry::Tool { name, result, success } => {
-                let icon = if *success { "✓" } else { "✗" };
-                let color = if *success { Color::Yellow } else { Color::Red };
-                let display = if result.len() > 200 {
-                    format!("{}…", &result[..200])
-                } else {
-                    result.clone()
-                };
-                let lines: Vec<Line> = display.lines().map(|l| Line::from(Span::styled(
-                    format!("    {}", l),
-                    Style::default().fg(color),
-                ))).collect();
-                let mut all = vec![Line::from(vec![
-                    Span::styled(format!("▶ {}", name), Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-                    Span::styled(format!(" {}", icon), Style::default().fg(color)),
-                ])];
-                all.extend(lines);
-                ListItem::new(all)
-            }
             ChatEntry::System(msg) => {
                 ListItem::new(Line::from(Span::styled(
                     format!("ℹ {}", msg),
