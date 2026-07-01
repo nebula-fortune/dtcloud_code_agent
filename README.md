@@ -19,24 +19,39 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 
 ## Quick Start
 
-```bash
-# Build
-cargo build --release
+### Install
 
+```bash
+# Option A: One-liner (Linux / macOS)
+curl -fsSL https://raw.githubusercontent.com/xingyun666666/dtcloud_code_agent/master/install.sh | bash
+
+# Option B: Clone & Make
+git clone https://github.com/xingyun666666/dtcloud_code_agent.git
+cd dtcloud_code_agent
+make install
+
+# Option C: Manual build
+cargo build --release
+cp target/release/dtcloud-code ~/.local/bin/
+```
+
+### Configure & Run
+
+```bash
 # Setup (creates dtcloud-code.toml)
-./target/release/dtcloud-code setup
+dtcloud-code setup
 
 # Set your API key
 export DEEPSEEK_API_KEY=sk-...
 
-# One-shot prompt
-./target/release/dtcloud-code run "explain the main.rs file"
+# AtomCode-style: just pass a prompt
+dtcloud-code "explain the main.rs file"
 
 # Interactive chat
-./target/release/dtcloud-code chat
+dtcloud-code --chat
 
 # Web frontend
-./target/release/dtcloud-code serve
+dtcloud-code serve
 ```
 
 ## Commands

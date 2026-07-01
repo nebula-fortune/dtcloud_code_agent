@@ -16,25 +16,39 @@
 
 ## 快速开始
 
-```bash
-# 构建
-cargo build --release
+### 安装
 
+```bash
+# 方式一：一行命令安装（Linux / macOS）
+curl -fsSL https://raw.githubusercontent.com/xingyun666666/dtcloud_code_agent/master/install.sh | bash
+
+# 方式二：克隆并用 Make
+git clone https://github.com/xingyun666666/dtcloud_code_agent.git
+cd dtcloud_code_agent
+make install
+
+# 方式三：手动构建
+cargo build --release
+cp target/release/dtcloud-code ~/.local/bin/
+```
+
+### 配置与运行
+
+```bash
 # 初始化（创建 dtcloud-code.toml）
-./target/release/dtcloud-code setup
+dtcloud-code setup
 
 # 设置 API Key
 export DEEPSEEK_API_KEY=sk-...
 
-# 运行
-./target/release/dtcloud-code run "解释 main.rs 文件"
-./target/release/dtcloud-code run --model deepseek-pro "为这个函数添加单元测试"
+# AtomCode 风格：直接传 prompt
+dtcloud-code "解释 main.rs 文件"
 
 # 交互式聊天
-./target/release/dtcloud-code chat
+dtcloud-code --chat
 
-# 使用规划器协调模式（双模型）
-./target/release/dtcloud-code run --planner "重构这个模块"
+# Web 前端
+dtcloud-code serve
 ```
 
 ## 配置
