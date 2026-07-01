@@ -79,6 +79,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_make_request_has_id() {
+        let req = make_request(42, "test_method", serde_json::json!({"key": "val"}));
+        assert_eq!(req["jsonrpc"], "2.0");
+        assert_eq!(req["id"], 42);
+        assert_eq!(req["method"], "test_method");
+        assert_eq!(req["params"]["key"], "val");
+    }
+
+    #[test]
+    fn test_make_notification_has_no_id() {
+        let notif = make_notification("test_notify", serde_json::json!({"x": 1}));
+        assert_eq!(notif["jsonrpc"], "2.0");
+        assert!(notif.get("id").is_none());
+        assert_eq!(notif["method"], "test_notify");
+    }
+
+    #[test]
     fn test_expand_env_vars() {
         std::env::set_var("TEST_MCP_KEY", "secret123");
         assert_eq!(expand_env_vars("key=${TEST_MCP_KEY}"), "key=secret123");
