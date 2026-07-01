@@ -29,6 +29,12 @@ export DEEPSEEK_API_KEY=sk-...
 # 运行
 ./target/release/dtcloud-code run "解释 main.rs 文件"
 ./target/release/dtcloud-code run --model deepseek-pro "为这个函数添加单元测试"
+
+# 交互式聊天
+./target/release/dtcloud-code chat
+
+# 使用规划器协调模式（双模型）
+./target/release/dtcloud-code run --planner "重构这个模块"
 ```
 
 ## 配置
@@ -64,15 +70,16 @@ crates/
 ├── core/                   # Provider/Tool trait, Session, Agent, Coordinator
 ├── config/                 # TOML 加载与解析
 ├── provider-openai/        # OpenAI 兼容流式实现
-├── tool-builtin/           # read/write/edit/move/bash/ls/glob/grep
+├── tool-builtin/           # 19 个内置工具
+├── tool-codegraph/         # 11 个代码图谱工具
 ├── permission/             # per-call 策略：allow/ask/deny 规则
 ├── plugin/                 # MCP 客户端（stdio + streamable-http）
-└── cli/                    # main.rs，子命令路由
+└── cli/                    # main.rs，子命令路由 + TUI
 ```
 
 依赖方向（无环）：`cli → {core, plugin, config} → {tool, provider}`。
 
-### 内置工具
+### 内置工具（19 个）
 
 | 工具 | 描述 | 只读 |
 |------|------|------|
@@ -80,10 +87,37 @@ crates/
 | `write_file` | 写入/创建文件（自动建父目录） | ❌ |
 | `edit_file` | 替换文件中的精确文本片段 | ❌ |
 | `move_file` | 重命名/移动文件 | ❌ |
-| `Bash` | 运行 shell 命令（带超时） | ❌ |
+| `Bash` | 运行 shell 命令（带超时 / 后台模式） | ❌ |
 | `ls` | 列出目录内容 | ✅ |
 | `glob` | 按 glob 模式查找文件 | ✅ |
 | `grep` | 按正则搜索文件内容 | ✅ |
+| `search_replace` | 多文件批量正则替换 | ❌ |
+| `change_dir` | 切换工作目录 | ❌ |
+| `auto_fix` | Lint/类型检查 → 自动修复循环 | ❌ |
+| `apply_patch` | 应用 unified diff 补丁 | ❌ |
+| `read_image` | 读取图片（base64 + 元数据 + 尺寸） | ✅ |
+| `remember` | 持久记忆：存储键值对 | ❌ |
+| `recall` | 持久记忆：BM25 搜索检索 | ✅ |
+| `forget` | 持久记忆：删除键 | ❌ |
+| `use_skill` | 加载 SKILL.md 模板 | ❌ |
+| `todowrite` | 任务列表管理 | ❌ |
+| `subagent` | 生成子代理执行子任务 | ❌ |
+
+### 代码图谱工具（11 个）
+
+| 工具 | 描述 | 只读 |
+|------|------|------|
+| `list_symbols` | 列出源文件中的符号 | ✅ |
+| `read_symbol` | 读取单个符号的完整源码 | ✅ |
+| `find_references` | 查找符号的所有引用 | ✅ |
+| `trace_callers` | 反向调用图（谁调用了这个函数） | ✅ |
+| `trace_callees` | 正向调用图（这个函数调用了谁） | ✅ |
+| `trace_chain` | 两符号间的最短调用链 | ✅ |
+| `file_deps` | 文件的依赖和反向依赖 | ✅ |
+| `blast_radius` | 变更影响范围分析 | ✅ |
+| `web_search` | DuckDuckGo 网页搜索 | ✅ |
+| `web_fetch` | HTTP 取网页 → 纯文本/Markdown | ✅ |
+| `lsp_query` | LSP 代码智能（定义/悬停/引用） | ✅ |
 
 ### 权限规则
 
@@ -94,16 +128,13 @@ crates/
 
 优先级：`deny > ask > allow > fallback`。只读工具默认 `Allow`。
 
-## 路线图
+## 工程质量
 
-| 里程碑 | 状态 | 描述 |
-|--------|------|------|
-| M1 | ✅ | 骨架、配置、Provider trait、CLI |
-| M2 | 🔜 | 流式 SSE、Agent 主循环、tool-use 循环 |
-| M3 | ✅ | 内置工具集 |
-| M4 | 🔜 | 权限门控、沙箱、交互式审批 |
-| M5 | 🔜 | MCP 插件客户端（stdio + streamable-http） |
-| M6 | 🔜 | 上下文压缩、双模型协作、斜杠命令、TUI、serve |
+- **173 单元测试**，覆盖全部 8 个 crate
+- **0 Clippy 警告**，生产代码零 unwrap
+- **CI 流水线**：fmt → clippy → build → test → release → security audit
+- **Dependabot** 自动依赖更新
+- **CHANGELOG.md** 记录所有版本变更
 
 ## 开发
 
@@ -119,6 +150,9 @@ cargo build --release
 
 # 代码检查
 cargo clippy --workspace
+
+# 格式化
+cargo fmt --all
 ```
 
 ## 许可证
