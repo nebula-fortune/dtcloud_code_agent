@@ -1,6 +1,7 @@
 //! todowrite: agent-managed task list, persisted to ~/.dtcloud-code/todos/.
 //!
-//! Supports add / list / complete / remove operations.
+//! Supports add / list / complete / remove / subtask operations.
+//! Task IDs use tree notation: T1, T1.1, T1.2, T1.1.1, etc.
 //! Each session gets its own task file, scoped by `session_id`.
 
 use async_trait::async_trait;
@@ -12,14 +13,19 @@ pub struct TodoWrite;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
-    pub id: u64,
+    /// Tree-structured ID: "1", "1.1", "1.2.1", etc.
+    pub id: String,
     pub description: String,
     pub done: bool,
+    /// Parent task ID (None for top-level tasks).
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct TaskList {
-    next_id: u64,
+    /// Monotonic counter for generating the next top-level ID.
+    next_top_id: u64,
     tasks: Vec<Task>,
 }
 
@@ -29,7 +35,10 @@ struct Args {
     #[serde(default)]
     task: String,
     #[serde(default)]
-    id: u64,
+    id: String,
+    /// Parent task ID for creating subtasks (e.g. "1" makes "1.1").
+    #[serde(default)]
+    parent: String,
 }
 
 impl TaskList {
@@ -50,12 +59,63 @@ impl TaskList {
             let _ = std::fs::write(&path, data);
         }
     }
+
+    /// Generate the next child ID under a given parent.
+    /// "" or "0" means top-level: finds max top-level ID and increments.
+    fn next_child_id(&self, parent: &str) -> String {
+        if parent.is_empty() || parent == "0" {
+            // Top-level: just use the monotonic counter.
+            let id = self.next_top_id;
+            id.to_string()
+        } else {
+            // Find all existing children of this parent and compute the next.
+            let prefix = format!("{}.", parent);
+            let max_child: u64 = self
+                .tasks
+                .iter()
+                .filter_map(|t| {
+                    if t.id.starts_with(&prefix) {
+                        t.id[prefix.len()..].split('.').next()?.parse().ok()
+                    } else {
+                        None
+                    }
+                })
+                .max()
+                .unwrap_or(0);
+            format!("{}.{}", parent, max_child + 1)
+        }
+    }
+
+    /// Get the display depth of a task (1 for top-level, 2 for T1.1, etc.)
+    fn depth(id: &str) -> usize {
+        id.chars().filter(|c| *c == '.').count() + 1
+    }
+
+    /// Render a task with tree indentation.
+    fn render(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+
+        // Sort by ID for stable tree ordering
+        let mut sorted = self.tasks.clone();
+        sorted.sort_by(|a, b| {
+            let a_parts: Vec<u64> = a.id.split('.').filter_map(|p| p.parse().ok()).collect();
+            let b_parts: Vec<u64> = b.id.split('.').filter_map(|p| p.parse().ok()).collect();
+            a_parts.cmp(&b_parts)
+        });
+
+        for t in &sorted {
+            let status = if t.done { "✅" } else { "⬜" };
+            let indent = "  ".repeat(Self::depth(&t.id).saturating_sub(1));
+            lines.push(format!("{}{} T{} — {}", indent, status, t.id, t.description));
+        }
+        lines
+    }
 }
 
 impl Default for TaskList {
     fn default() -> Self {
         Self {
-            next_id: 1,
+            next_top_id: 1,
             tasks: Vec::new(),
         }
     }
@@ -82,7 +142,9 @@ impl Tool for TodoWrite {
     }
 
     fn description(&self) -> &'static str {
-        "Manage a persistent task list. Actions: 'add' (with 'task' text), 'list', 'complete' (with 'id'), 'remove' (with 'id'). Persisted per session."
+        "Manage a persistent task list with tree-structured IDs (T1, T1.1, T1.1.1). \
+         Actions: 'add' (with 'task' text, optional 'parent' for subtask), 'list', \
+         'complete' (with 'id'), 'remove' (with 'id'). Persisted per session."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -91,7 +153,7 @@ impl Tool for TodoWrite {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["add", "list", "complete", "remove"],
+                    "enum": ["add", "list", "complete", "remove", "subtask"],
                     "description": "Operation to perform"
                 },
                 "task": {
@@ -99,8 +161,12 @@ impl Tool for TodoWrite {
                     "description": "Task description (required for 'add')"
                 },
                 "id": {
-                    "type": "integer",
-                    "description": "Task ID (required for 'complete' and 'remove')"
+                    "type": "string",
+                    "description": "Task ID like '1', '1.1', '1.2.1' (required for 'complete' and 'remove')"
+                },
+                "parent": {
+                    "type": "string",
+                    "description": "Parent task ID for adding a subtask (e.g. '1' makes '1.1')"
                 }
             },
             "required": ["action"]
@@ -120,34 +186,46 @@ impl Tool for TodoWrite {
         let mut task_list = TaskList::load(&session);
 
         match args.action.as_str() {
-            "add" => {
+            "add" | "subtask" => {
                 let desc = args.task.trim().to_string();
                 if desc.is_empty() {
                     return Err(dtcloud_code_core::error::CoreError::ToolError(
                         "todowrite: 'task' field is required for 'add' action".to_string(),
                     ));
                 }
-                let id = task_list.next_id;
-                task_list.next_id += 1;
+                let parent = if args.action == "subtask" || !args.parent.is_empty() {
+                    args.parent.clone()
+                } else {
+                    String::new()
+                };
+                let id = task_list.next_child_id(&parent);
+
+                // Track if we used top-level ID (increment counter).
+                if parent.is_empty() || parent == "0" {
+                    task_list.next_top_id += 1;
+                }
+
+                let parent_id = if parent.is_empty() || parent == "0" {
+                    None
+                } else {
+                    Some(parent.clone())
+                };
+
                 task_list.tasks.push(Task {
-                    id,
+                    id: id.clone(),
                     description: desc.clone(),
                     done: false,
+                    parent_id,
                 });
                 task_list.save(&session);
-                Ok(format!("✅ Task #{id} added: {desc}"))
+                Ok(format!("✅ Task T{} added: {}", id, desc))
             }
 
             "list" => {
                 if task_list.tasks.is_empty() {
                     return Ok("📋 No tasks.".to_string());
                 }
-                let mut lines = Vec::new();
-                for t in &task_list.tasks {
-                    let status = if t.done { "✅" } else { "⬜" };
-                    lines.push(format!("{} #{} — {}", status, t.id, t.description));
-                }
-                Ok(lines.join("\n"))
+                Ok(task_list.render().join("\n"))
             }
 
             "complete" => {
@@ -157,23 +235,32 @@ impl Tool for TodoWrite {
                     desc = t.description.clone();
                 } else {
                     return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "todowrite: no task with id #{}",
+                        "todowrite: no task with id T{}",
                         args.id
                     )));
                 }
                 task_list.save(&session);
-                Ok(format!("✅ Task #{} completed: {}", args.id, desc))
+                Ok(format!("✅ Task T{} completed: {}", args.id, desc))
             }
 
             "remove" => {
                 let len_before = task_list.tasks.len();
-                task_list.tasks.retain(|t| t.id != args.id);
+                // Remove the task and all its subtasks.
+                let prefix = format!("{}.", args.id);
+                task_list
+                    .tasks
+                    .retain(|t| t.id != args.id && !t.id.starts_with(&prefix));
                 if task_list.tasks.len() < len_before {
                     task_list.save(&session);
-                    Ok(format!("🗑️ Removed task #{}", args.id))
+                    let removed = len_before - task_list.tasks.len();
+                    if removed > 1 {
+                        Ok(format!("🗑️ Removed T{} and {} subtask(s)", args.id, removed - 1))
+                    } else {
+                        Ok(format!("🗑️ Removed task T{}", args.id))
+                    }
                 } else {
                     Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "todowrite: no task with id #{}",
+                        "todowrite: no task with id T{}",
                         args.id
                     )))
                 }
