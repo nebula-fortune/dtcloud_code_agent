@@ -100,3 +100,60 @@ impl SlashCommandRegistry {
         cmds
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_registry_new_is_empty() {
+        let r = SlashCommandRegistry::new();
+        assert!(r.list().is_empty());
+        assert!(r.get("anything").is_none());
+    }
+
+    #[test]
+    fn test_resolve_nonexistent() {
+        let r = SlashCommandRegistry::new();
+        assert!(r.resolve("nope", "args").is_none());
+    }
+
+    #[test]
+    fn test_resolve_with_arguments() {
+        let mut r = SlashCommandRegistry::new();
+        r.commands.insert("test".into(), SlashCommand {
+            name: "test".into(),
+            template: "Run: $ARGUMENTS".into(),
+            description: "A test command".into(),
+        });
+        let resolved = r.resolve("test", "my args").unwrap();
+        assert_eq!(resolved, "Run: my args");
+    }
+
+    #[test]
+    fn test_list_ordering() {
+        let mut r = SlashCommandRegistry::new();
+        r.commands.insert("b".into(), SlashCommand {
+            name: "b".into(), template: "b".into(), description: "".into(),
+        });
+        r.commands.insert("a".into(), SlashCommand {
+            name: "a".into(), template: "a".into(), description: "".into(),
+        });
+        let list = r.list();
+        assert_eq!(list[0].name, "a");
+        assert_eq!(list[1].name, "b");
+    }
+
+    #[test]
+    fn test_get_command() {
+        let mut r = SlashCommandRegistry::new();
+        r.commands.insert("review".into(), SlashCommand {
+            name: "review".into(),
+            template: "Review the code".into(),
+            description: "Code review".into(),
+        });
+        let cmd = r.get("review").unwrap();
+        assert_eq!(cmd.description, "Code review");
+        assert!(cmd.template.contains("Review"));
+    }
+}
