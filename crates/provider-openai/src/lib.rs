@@ -28,8 +28,6 @@ pub struct OpenAiProvider {
 
 impl OpenAiProvider {
     pub fn from_config(cfg: ProviderConfig) -> std::result::Result<Self, String> {
-        eprintln!("DEBUG from_config: name={}, api_key.len={}, api_key_env={:?}",
-            cfg.name, cfg.api_key.len(), cfg.api_key_env);
         let api_key = if !cfg.api_key.is_empty() {
             cfg.api_key
         } else {

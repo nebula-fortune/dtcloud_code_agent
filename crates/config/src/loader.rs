@@ -120,7 +120,35 @@ fn merge_into(base: &mut Config, overlay: Config) {
         base.language = overlay.language;
     }
     if !overlay.providers.is_empty() {
-        base.providers = overlay.providers;
+        // Smart merge: overlay entries by name, preserving missing fields from base.
+        let mut merged = base.providers.clone();
+        for ov in &overlay.providers {
+            if let Some(base_p) = merged.iter_mut().find(|p| p.name == ov.name) {
+                // Merge fields: overlay wins, but preserve base's api_key if overlay's is empty.
+                if !ov.base_url.is_empty() {
+                    base_p.base_url = ov.base_url.clone();
+                }
+                if !ov.model.is_empty() {
+                    base_p.model = ov.model.clone();
+                }
+                if !ov.api_key_env.is_empty() {
+                    base_p.api_key_env = ov.api_key_env.clone();
+                }
+                // api_key: only override if overlay has a non-empty one
+                if !ov.api_key.is_empty() {
+                    base_p.api_key = ov.api_key.clone();
+                }
+                if !ov.kind.is_empty() {
+                    base_p.kind = ov.kind.clone();
+                }
+                if !ov.extra.is_empty() {
+                    base_p.extra = ov.extra.clone();
+                }
+            } else {
+                merged.push(ov.clone());
+            }
+        }
+        base.providers = merged;
     }
     if !overlay.tools.enabled.is_empty() {
         base.tools.enabled = overlay.tools.enabled;
