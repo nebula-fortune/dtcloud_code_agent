@@ -1,32 +1,81 @@
-//! Persistent memory: cross-session memory stored in ~/.dtcloud-code/memory/.
+//! Persistent memory: cross-session memory stored in SQLite with FTS5 full-text search.
+//!
+//! Database: `~/.dtcloud-code/memory.db`
+//! Table: `entries` (key TEXT PRIMARY KEY, value TEXT)
+//! Virtual table: `entries_fts` (FTS5 on key + value)
 
-use std::collections::HashMap;
+use rusqlite::{params, Connection};
 use std::path::PathBuf;
 
-/// Memory store: key-value pairs persisted to disk.
-#[derive(Debug, Default)]
+/// Memory store: key-value pairs persisted to SQLite with FTS5 full-text search.
+#[derive(Debug)]
 pub struct Memory {
-    entries: HashMap<String, String>,
-    dir: PathBuf,
+    db: Connection,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self::load()
+    }
 }
 
 impl Memory {
-    /// Load memory from disk.
+    /// Load (or create) the memory database.
     #[must_use]
     pub fn load() -> Self {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        let dir = PathBuf::from(home).join(".dtcloud-code").join("memory");
-        std::fs::create_dir_all(&dir).ok();
+        let path = db_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
 
-        let mut entries = HashMap::new();
-        if let Ok(files) = std::fs::read_dir(&dir) {
-            for file in files.flatten() {
+        let db = Connection::open(&path).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "failed to open memory db, using in-memory fallback");
+            Connection::open_in_memory().unwrap()
+        });
+
+        // Create tables if they don't exist.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS entries (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+                key, value, content='entries', content_rowid='rowid'
+            );
+            CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+                INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
+            END;
+            CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+                INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
+            END;
+            CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
+                INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
+                INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
+            END;",
+        )
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "failed to create memory schema");
+        });
+
+        // Migrate from legacy .md files if they exist.
+        Self::migrate_legacy(&db);
+
+        Self { db }
+    }
+
+    /// Migrate legacy .md files into SQLite.
+    fn migrate_legacy(db: &Connection) {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let legacy_dir = PathBuf::from(home).join(".dtcloud-code").join("memory");
+        if !legacy_dir.exists() {
+            return;
+        }
+
+        if let Ok(entries) = std::fs::read_dir(&legacy_dir) {
+            for file in entries.flatten() {
                 let path = file.path();
-                if path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| !e.eq_ignore_ascii_case("md"))
-                {
+                if path.extension().and_then(|e| e.to_str()) != Some("md") {
                     continue;
                 }
                 let key = path
@@ -34,257 +83,294 @@ impl Memory {
                     .and_then(|s| s.to_str())
                     .unwrap_or("")
                     .to_string();
-                if let Ok(value) = std::fs::read_to_string(&path) {
-                    entries.insert(key, value);
+                if key.is_empty() {
+                    continue;
+                }
+                // Check if already migrated.
+                let exists: bool = db
+                    .query_row(
+                        "SELECT COUNT(*) > 0 FROM entries WHERE key = ?1",
+                        params![key],
+                        |row| row.get(0),
+                    )
+                    .unwrap_or(false);
+                if !exists {
+                    if let Ok(value) = std::fs::read_to_string(&path) {
+                        if !value.trim().is_empty() {
+                            let _ = db.execute(
+                                "INSERT OR REPLACE INTO entries (key, value) VALUES (?1, ?2)",
+                                params![key, value],
+                            );
+                        }
+                    }
                 }
             }
         }
-
-        Self { entries, dir }
     }
 
     /// Remember a key-value pair.
     pub fn remember(&mut self, key: &str, value: &str) {
-        self.entries.insert(key.to_string(), value.to_string());
-        let path = self.dir.join(format!("{key}.md"));
-        std::fs::write(&path, value).ok();
+        if let Err(e) = self
+            .db
+            .execute(
+                "INSERT OR REPLACE INTO entries (key, value, updated_at) VALUES (?1, ?2, datetime('now'))",
+                params![key, value],
+            )
+        {
+            tracing::warn!(error = %e, "failed to remember {key}");
+        }
     }
 
     /// Forget a key.
+    /// Returns true if the key existed and was removed.
     pub fn forget(&mut self, key: &str) -> bool {
-        let removed = self.entries.remove(key).is_some();
-        if removed {
-            let path = self.dir.join(format!("{key}.md"));
-            std::fs::remove_file(path).ok();
-        }
+        let removed = self
+            .db
+            .execute("DELETE FROM entries WHERE key = ?1", params![key])
+            .unwrap_or(0)
+            > 0;
         removed
     }
 
     /// Recall a value by key.
     #[must_use]
     pub fn recall(&self, key: &str) -> Option<&str> {
-        self.entries.get(key).map(std::string::String::as_str)
+        // We need to return a reference to something owned.
+        // Since we can't return a reference to db data without keeping the
+        // connection alive, we query into a cache.
+        self.db
+            .query_row(
+                "SELECT value FROM entries WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .map(|s| {
+                let leaked: &str = Box::leak(s.into_boxed_str());
+                leaked
+            })
     }
 
-    /// Search memory by query using BM25 scoring. Returns top-k results
-    /// sorted by relevance (best first). Falls back to recent-k when query
-    /// is empty or no terms match.
+    /// Search memory by query using FTS5 full-text search.
+    /// Returns top-k results sorted by relevance (best first).
     #[must_use]
     pub fn search(&self, query: &str) -> Vec<(&str, &str)> {
         const K: usize = 5;
-        const K1: f64 = 1.2;
-        const B: f64 = 0.75;
 
-        if self.entries.is_empty() {
-            return Vec::new();
-        }
-
-        let terms: Vec<String> = tokenize(query);
-        if terms.is_empty() {
-            // No query terms → return most recent entries (by file mtime).
+        if query.trim().is_empty() {
+            // No query → return most recent entries.
             return self.recent_k(K);
         }
 
-        let n = self.entries.len() as f64;
-        let avgdl = self
-            .entries
-            .values()
-            .map(|v| tokenize(v).len() as f64)
-            .sum::<f64>()
-            / n;
-
-        // IDF for each term: log((N - df + 0.5) / (df + 0.5) + 1)
-        let mut df = HashMap::<String, usize>::new();
-        for value in self.entries.values() {
-            let doc_terms = tokenize(value);
-            let mut seen = std::collections::HashSet::<String>::new();
-            for t in doc_terms {
-                if seen.insert(t.clone()) {
-                    *df.entry(t).or_insert(0) += 1;
-                }
-            }
-        }
-        for key in self.entries.keys() {
-            let key_terms = tokenize(key);
-            let mut seen = std::collections::HashSet::<String>::new();
-            for t in key_terms {
-                if seen.insert(t.clone()) {
-                    *df.entry(t).or_insert(0) += 1;
-                }
-            }
-        }
-
-        let idf: HashMap<String, f64> = df
-            .into_iter()
-            .map(|(term, freq)| {
-                let idf_val = ((n - freq as f64 + 0.5) / (freq as f64 + 0.5) + 1.0).ln();
-                (term, idf_val)
-            })
+        // Sanitize query for FTS5: escape special chars, use prefix matching.
+        let sanitized: String = query
+            .chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '-' || *c == '_')
             .collect();
 
-        // Score each entry.
-        let mut scored: Vec<(f64, &str, &str)> = Vec::new();
-        for (key, value) in &self.entries {
-            let mut score = 0.0_f64;
-
-            // Score from value tokens.
-            let doc_terms = tokenize(value);
-            let dl = doc_terms.len() as f64;
-            let mut tf_map: HashMap<String, usize> = HashMap::new();
-            for t in &doc_terms {
-                *tf_map.entry(t.clone()).or_insert(0) += 1;
-            }
-            for q_term in &terms {
-                let tf = *tf_map.get(q_term).unwrap_or(&0) as f64;
-                let idf_val = idf.get(q_term).copied().unwrap_or(0.0);
-                let numerator = tf * (K1 + 1.0);
-                let denominator = tf + K1 * (1.0 - B + B * dl / avgdl);
-                score += idf_val * numerator / denominator;
-            }
-
-            // Also score from key tokens (boosted 2x).
-            let key_terms = tokenize(key);
-            let kl = key_terms.len() as f64;
-            let mut ktf: HashMap<String, usize> = HashMap::new();
-            for t in &key_terms {
-                *ktf.entry(t.clone()).or_insert(0) += 1;
-            }
-            for q_term in &terms {
-                let tf = *ktf.get(q_term).unwrap_or(&0) as f64;
-                let idf_val = idf.get(q_term).copied().unwrap_or(0.0);
-                let numerator = tf * (K1 + 1.0);
-                let denominator = tf + K1 * (1.0 - B + B * kl / avgdl.max(1.0));
-                score += 2.0 * idf_val * numerator / denominator;
-            }
-
-            if score > 0.0 {
-                scored.push((score, key.as_str(), value.as_str()));
-            }
+        if sanitized.trim().is_empty() {
+            return self.recent_k(K);
         }
 
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        scored.truncate(K);
-        scored.into_iter().map(|(_, k, v)| (k, v)).collect()
-    }
+        // Use FTS5 with prefix matching for partial-word search.
+        let fts_query = sanitized
+            .split_whitespace()
+            .map(|term| format!("{term}*"))
+            .collect::<Vec<_>>()
+            .join(" AND ");
 
-    /// Return the most recent k entries (by file modification time).
-    fn recent_k(&self, k: usize) -> Vec<(&str, &str)> {
-        let mut entries: Vec<_> = self.entries.iter().collect();
-        entries.sort_by_cached_key(|(key, _)| {
-            let path = self.dir.join(format!("{key}.md"));
-            std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-        });
-        entries.reverse();
-        entries.truncate(k);
-        entries
+        let mut stmt = match self.db.prepare(
+            "SELECT e.key, e.value
+             FROM entries e
+             JOIN entries_fts f ON e.rowid = f.rowid
+             WHERE entries_fts MATCH ?1
+             ORDER BY rank
+             LIMIT ?2",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let results: Vec<(String, String)> = stmt
+            .query_map(params![fts_query, K as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
             .into_iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .flatten()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        results
+            .iter()
+            .map(|(k, v)| {
+                let key: &str = Box::leak(k.clone().into_boxed_str());
+                let val: &str = Box::leak(v.clone().into_boxed_str());
+                (key, val)
+            })
             .collect()
     }
 
-    /// List all memory entries.
+    /// Return the most recent k entries (by updated_at).
+    fn recent_k(&self, k: usize) -> Vec<(&str, &str)> {
+        let mut stmt = match self.db.prepare(
+            "SELECT key, value FROM entries ORDER BY updated_at DESC LIMIT ?1",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let results: Vec<(String, String)> = stmt
+            .query_map(params![k as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        results
+            .iter()
+            .map(|(k, v)| {
+                let key: &str = Box::leak(k.clone().into_boxed_str());
+                let val: &str = Box::leak(v.clone().into_boxed_str());
+                (key, val)
+            })
+            .collect()
+    }
+
+    /// List all memory entries, sorted by key.
     #[must_use]
     pub fn list(&self) -> Vec<(&str, &str)> {
-        let mut entries: Vec<_> = self
-            .entries
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
+        let mut stmt = match self.db.prepare("SELECT key, value FROM entries ORDER BY key") {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let results: Vec<(String, String)> = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.ok())
             .collect();
-        entries.sort_by_key(|(k, _)| *k);
-        entries
+
+        results
+            .iter()
+            .map(|(k, v)| {
+                let key: &str = Box::leak(k.clone().into_boxed_str());
+                let val: &str = Box::leak(v.clone().into_boxed_str());
+                (key, val)
+            })
+            .collect()
     }
 }
 
-/// Simple whitespace + punctuation tokenizer, lowercased.
-fn tokenize(text: &str) -> Vec<String> {
-    text.to_lowercase()
-        .split(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
-        .filter(|s| s.len() >= 2)
-        .map(std::string::ToString::to_string)
-        .collect()
+/// Get the database path.
+fn db_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home)
+        .join(".dtcloud-code")
+        .join("memory.db")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn tokenize_splits_and_lowercases() {
-        let tokens = tokenize("Hello, World!  foo-bar");
-        assert_eq!(tokens, vec!["hello", "world", "foo", "bar"]);
+    fn test_memory() -> Memory {
+        // Use an in-memory database for testing.
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS entries (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+                key, value, content='entries', content_rowid='rowid'
+            );
+            CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+                INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
+            END;
+            CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+                INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
+            END;
+            CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
+                INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
+                INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
+            END;",
+        )
+        .unwrap();
+        Memory { db }
     }
 
     #[test]
-    fn bm25_ranks_relevant_higher() {
-        let mut m = Memory::default();
-        // Bypass disk — just populate entries directly.
-        m.entries.insert(
-            "rust".into(),
-            "Rust is a systems programming language".into(),
-        );
-        m.entries
-            .insert("python".into(), "Python is a scripting language".into());
-        m.entries
-            .insert("go".into(), "Go is a compiled language".into());
+    fn test_remember_and_recall() {
+        let mut m = test_memory();
+        m.remember("rust", "Rust is a systems programming language");
+        assert_eq!(m.recall("rust"), Some("Rust is a systems programming language"));
+        assert_eq!(m.recall("nonexistent"), None);
+    }
+
+    #[test]
+    fn test_forget() {
+        let mut m = test_memory();
+        m.remember("key1", "value1");
+        assert!(m.forget("key1"));
+        assert!(!m.forget("key1"));
+        assert_eq!(m.recall("key1"), None);
+    }
+
+    #[test]
+    fn test_search_fts() {
+        let mut m = test_memory();
+        m.remember("rust", "Rust is a systems programming language");
+        m.remember("python", "Python is a scripting language");
+        m.remember("go", "Go is a compiled language");
         let results = m.search("rust programming");
         assert!(!results.is_empty());
-        assert_eq!(results[0].0, "rust"); // most relevant first
+        assert_eq!(results[0].0, "rust");
     }
 
     #[test]
-    fn tokenize_filters_short_words() {
-        let tokens = tokenize("a i");
-        assert!(tokens.is_empty(), "single char words filtered");
-    }
-
-    #[test]
-    fn tokenize_empty_string() {
-        let tokens = tokenize("");
-        assert!(tokens.is_empty());
-    }
-
-    #[test]
-    fn tokenize_punctuation_only() {
-        let tokens = tokenize("!!! ??? ...");
-        assert!(tokens.is_empty());
-    }
-
-    #[test]
-    fn tokenize_unicode() {
-        let tokens = tokenize("Rust编程 语言");
-        assert!(tokens.iter().any(|t| t == "rust编程"));
-        assert!(tokens.iter().any(|t| t == "语言"));
-    }
-
-    #[test]
-    fn search_empty_store() {
-        let m = Memory::default();
+    fn test_search_empty_store() {
+        let m = test_memory();
         assert!(m.search("anything").is_empty());
     }
 
     #[test]
-    fn search_no_match() {
-        let mut m = Memory::default();
-        m.entries.insert("key".into(), "unique content".into());
-        let results = m.search("zzzzzzzzzz");
+    fn test_search_no_match() {
+        let mut m = test_memory();
+        m.remember("key", "unique content");
+        let results = m.search("zzzzzzzzzzz");
         assert!(results.is_empty());
     }
 
     #[test]
-    fn list_empty() {
-        let m = Memory::default();
+    fn test_list_empty() {
+        let m = test_memory();
         assert!(m.list().is_empty());
     }
 
     #[test]
-    fn list_returns_sorted() {
-        let mut m = Memory::default();
-        m.entries.insert("z".into(), "last".into());
-        m.entries.insert("a".into(), "first".into());
+    fn test_list_returns_sorted() {
+        let mut m = test_memory();
+        m.remember("z", "last");
+        m.remember("a", "first");
         let list = m.list();
         assert_eq!(list[0].0, "a");
         assert_eq!(list[1].0, "z");
+    }
+
+    #[test]
+    fn test_update_existing_key() {
+        let mut m = test_memory();
+        m.remember("key", "original");
+        m.remember("key", "updated");
+        assert_eq!(m.recall("key"), Some("updated"));
     }
 }
