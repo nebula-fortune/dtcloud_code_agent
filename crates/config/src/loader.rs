@@ -112,7 +112,7 @@ pub fn setup_wizard() -> Result<()> {
     // Ask for API key env var name.
     println!("DeepSeek API key environment variable name [DEEPSEEK_API_KEY]:");
     let mut api_key_env = String::new();
-    std::io::stdin().read_line(&mut api_key_env).unwrap();
+    std::io::stdin().read_line(&mut api_key_env).ok();
     let api_key_env = api_key_env.trim();
     let api_key_env = if api_key_env.is_empty() {
         "DEEPSEEK_API_KEY"
@@ -145,4 +145,48 @@ allow = []
     println!("\nCreated dtcloud-code");
     println!("Make sure your API key is set: export {api_key_env}=sk-...");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_merge_into_empty_overlay() {
+        let mut base = Config::default();
+        let overlay = Config::default();
+        merge_into(&mut base, overlay);
+        assert_eq!(base.default_model, "");
+    }
+
+    #[test]
+    fn test_merge_into_overrides_model() {
+        let mut base = Config::default();
+        let mut overlay = Config::default();
+        overlay.default_model = "test-model".into();
+        merge_into(&mut base, overlay);
+        assert_eq!(base.default_model, "test-model");
+    }
+
+    #[test]
+    fn test_merge_into_overrides_providers() {
+        let mut base = Config::default();
+        let mut overlay = Config::default();
+        overlay.providers.push(crate::types::ProviderEntry {
+            name: "p".into(), kind: "openai".into(), base_url: "u".into(),
+            model: "m".into(), api_key_env: "k".into(),
+            models: vec![], extra: Default::default(),
+        });
+        merge_into(&mut base, overlay);
+        assert_eq!(base.providers.len(), 1);
+    }
+
+    #[test]
+    fn test_merge_into_empty_providers_does_not_override() {
+        let mut base = Config::default();
+        base.default_model = "base-model".into();
+        let overlay = Config::default();
+        merge_into(&mut base, overlay);
+        assert_eq!(base.default_model, "base-model");
+    }
 }
