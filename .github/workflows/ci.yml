@@ -43,6 +43,10 @@ jobs:
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install cargo-deny
+        run: cargo install cargo-deny
+      - name: cargo-deny
+        run: cargo deny check advisories licenses bans sources
 
   release:
     name: Release Build
