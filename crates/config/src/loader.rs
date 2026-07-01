@@ -162,8 +162,7 @@ mod tests {
     #[test]
     fn test_merge_into_overrides_model() {
         let mut base = Config::default();
-        let mut overlay = Config::default();
-        overlay.default_model = "test-model".into();
+        let overlay = Config { default_model: "test-model".into(), ..Default::default() };
         merge_into(&mut base, overlay);
         assert_eq!(base.default_model, "test-model");
     }
@@ -183,8 +182,7 @@ mod tests {
 
     #[test]
     fn test_merge_into_empty_providers_does_not_override() {
-        let mut base = Config::default();
-        base.default_model = "base-model".into();
+        let mut base = Config { default_model: "base-model".into(), ..Default::default() };
         let overlay = Config::default();
         merge_into(&mut base, overlay);
         assert_eq!(base.default_model, "base-model");
