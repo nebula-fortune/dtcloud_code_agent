@@ -201,12 +201,15 @@ pub async fn chat_tui(
     max_steps: Option<u32>,
     _yolo: bool,
 ) -> anyhow::Result<()> {
-    // Load config.
-    let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
+    // Load config (auto-configure from env if no config file).
+    let config = dtcloud_code_config::loader::load_or_auto(model_override);
 
     if config.providers.is_empty() {
-        anyhow::bail!("No providers configured. Run `dtcloud-code setup` first.");
+        anyhow::bail!(
+            "No API key found.\n\
+             Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
+             run `dtcloud-code setup` to create a config file."
+        );
     }
 
     dtcloud_code_provider_openai::register();

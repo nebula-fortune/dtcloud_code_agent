@@ -57,6 +57,53 @@ pub fn load(project_config: Option<&Path>, model_override: Option<&str>) -> Resu
     Ok(config)
 }
 
+/// Load configuration, or auto-create a default from environment variables
+/// when no config file exists. This enables zero-config operation:
+/// `dtcloud-code "explain this"` works immediately if `DEEPSEEK_API_KEY` is set.
+pub fn load_or_auto(model_override: Option<&str>) -> Config {
+    // Try the standard load chain first.
+    if let Ok(cfg) = load(None, model_override) {
+        if !cfg.providers.is_empty() {
+            return cfg;
+        }
+    }
+
+    // No config found — try auto-config from environment.
+    let mut config = Config::default();
+
+    // Try common API key env vars.
+    let env_vars = [
+        ("DEEPSEEK_API_KEY", "deepseek-chat", "https://api.deepseek.com"),
+        ("OPENAI_API_KEY", "gpt-4o", "https://api.openai.com/v1"),
+        ("ANTHROPIC_API_KEY", "claude-sonnet-4-20250514", "https://api.anthropic.com/v1"),
+    ];
+
+    for (key_var, default_model, base_url) in &env_vars {
+        if let Ok(api_key) = std::env::var(key_var) {
+            if !api_key.is_empty() && api_key != "sk-your-key-here" {
+                let kind = key_var.trim_end_matches("_API_KEY").to_lowercase();
+                config.default_model = if let Some(m) = model_override {
+                    m.to_string()
+                } else {
+                    default_model.to_string()
+                };
+                config.providers.push(crate::types::ProviderEntry {
+                    name: config.default_model.clone(),
+                    kind,
+                    base_url: base_url.to_string(),
+                    model: default_model.to_string(),
+                    api_key_env: key_var.to_string(),
+                    models: vec![],
+                    extra: std::collections::HashMap::new(),
+                });
+                return config;
+            }
+        }
+    }
+
+    config
+}
+
 /// Get the user config path.
 fn user_config_path() -> Option<std::path::PathBuf> {
     let home = std::env::var("HOME").ok()?;

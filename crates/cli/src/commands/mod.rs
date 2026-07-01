@@ -25,13 +25,14 @@ pub async fn run(
     yolo: bool,
     use_planner: bool,
 ) -> anyhow::Result<()> {
-    // Load config.
-    let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
+    // Load config (auto-configure from env if no config file).
+    let config = dtcloud_code_config::loader::load_or_auto(model_override);
 
     if config.providers.is_empty() {
         anyhow::bail!(
-            "No providers configured. Run `dtcloud-code setup` first or create a dtcloud-code."
+            "No API key found.\n\
+             Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
+             run `dtcloud-code setup` to create a config file."
         );
     }
 
