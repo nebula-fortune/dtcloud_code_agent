@@ -27,7 +27,7 @@ fn main() {
             Ok(v) => v,
             Err(e) => {
                 let err = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":format!("Parse error: {}",e)}});
-                writeln!(stdout, "{}", err).ok();
+                writeln!(stdout, "{err}").ok();
                 stdout.flush().ok();
                 continue;
             }
@@ -51,7 +51,7 @@ fn main() {
             Err(e) => json!({"jsonrpc":"2.0","id":id,"error":e}),
         };
 
-        writeln!(stdout, "{}", response).ok();
+        writeln!(stdout, "{response}").ok();
         stdout.flush().ok();
     }
 }
