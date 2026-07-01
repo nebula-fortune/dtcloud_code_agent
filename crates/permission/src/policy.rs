@@ -246,4 +246,103 @@ mod tests {
         assert_eq!(glob.specifier, "docs/**");
         assert!(!glob.is_prefix);
     }
+
+    #[test]
+    fn empty_rule_creates_empty_tool() {
+        let r = Rule::from_str("").unwrap();
+        assert_eq!(r.tool, "");
+        assert!(r.specifier.is_empty());
+    }
+
+    #[test]
+    fn empty_parens_creates_family_rule() {
+        // "Tool()" is a family rule with empty specifier = matches any call
+        let r = Rule::from_str("Tool()").unwrap();
+        assert_eq!(r.tool, "Tool");
+        assert!(r.specifier.is_empty());
+        assert!(r.matches("Tool", "anything"));
+    }
+
+    #[test]
+    fn empty_prefix_rejected() {
+        let res = Rule::from_str("Bash(:*)");
+        assert!(res.is_err(), "empty prefix must be rejected: {res:?}");
+    }
+
+    #[test]
+    fn matches_case_insensitive() {
+        let r = Rule::from_str("bash(ls)").unwrap();
+        assert!(r.matches("Bash", "ls"));
+        assert!(r.matches("bash", "ls"));
+        assert!(!r.matches("Edit", "ls"));
+    }
+
+    #[test]
+    fn matches_no_specifier() {
+        let r = Rule::from_str("Bash").unwrap();
+        assert!(r.matches("Bash", "anything"));
+        assert!(r.matches("Bash", ""));
+    }
+
+    #[test]
+    fn matches_exact_specifier() {
+        let r = Rule::from_str("Edit(src/main.rs)").unwrap();
+        assert!(r.matches("Edit", "src/main.rs"));
+        assert!(!r.matches("Edit", "src/other.rs"));
+    }
+
+    #[test]
+    fn matches_glob_specifier() {
+        let r = Rule::from_str("Edit(src/**)").unwrap();
+        assert!(r.matches("Edit", "src/main.rs"));
+        assert!(r.matches("Edit", "src/lib/mod.rs"));
+        assert!(!r.matches("Edit", "other/file.rs"));
+    }
+
+    #[test]
+    fn decide_deny_overrides_ask() {
+        let deny_rule = Rule::from_str("Bash(rm:*)").expect("valid prefix rule");
+        let policy = Policy {
+            mode: Decision::Allow,
+            allow: vec![],
+            ask: vec![Rule::from_str("Bash(ls)").unwrap()],
+            deny: vec![deny_rule],
+        };
+        assert_eq!(policy.decide("Bash", false, "rm -rf /"), Decision::Deny);
+        assert_eq!(policy.decide("Bash", false, "ls"), Decision::Ask);
+        assert_eq!(policy.decide("Bash", false, "cargo test"), Decision::Allow);
+    }
+
+    #[test]
+    fn decide_read_only_fallback() {
+        let policy = Policy {
+            mode: Decision::Deny,
+            allow: vec![],
+            ask: vec![],
+            deny: vec![],
+        };
+        // Read-only tools default to Allow even when mode is Deny
+        assert_eq!(policy.decide("read_file", true, ""), Decision::Allow);
+        // Write tools use the fallback mode
+        assert_eq!(policy.decide("write_file", false, ""), Decision::Deny);
+    }
+
+    #[test]
+    fn policy_from_config_modes() {
+        let p = policy_from_config("allow", &[], &[], &[]);
+        assert_eq!(p.mode, Decision::Allow);
+        let p = policy_from_config("deny", &[], &[], &[]);
+        assert_eq!(p.mode, Decision::Deny);
+        let p = policy_from_config("ask", &[], &[], &[]);
+        assert_eq!(p.mode, Decision::Ask);
+        let p = policy_from_config("unknown", &[], &[], &[]);
+        assert_eq!(p.mode, Decision::Ask);
+    }
+
+    #[test]
+    fn glob_match_invalid_pattern_falls_back() {
+        // Invalid glob pattern like "[invalid" falls back to exact match
+        assert!(glob_match("[invalid", "[invalid"));
+        assert!(!glob_match("[invalid", "something"));
+    }
 }
