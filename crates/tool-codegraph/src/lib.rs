@@ -33,3 +33,40 @@ pub fn all_codegraph_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(lsp_query::LspQuery),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_all_codegraph_tools_count() {
+        let tools = all_codegraph_tools();
+        assert_eq!(tools.len(), 11);
+    }
+
+    #[test]
+    fn test_all_codegraph_tools_names() {
+        let tools = all_codegraph_tools();
+        let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        assert!(names.contains(&"list_symbols"));
+        assert!(names.contains(&"read_symbol"));
+        assert!(names.contains(&"find_references"));
+        assert!(names.contains(&"trace_callers"));
+        assert!(names.contains(&"trace_callees"));
+        assert!(names.contains(&"trace_chain"));
+        assert!(names.contains(&"file_deps"));
+        assert!(names.contains(&"blast_radius"));
+        assert!(names.contains(&"web_search"));
+        assert!(names.contains(&"web_fetch"));
+        assert!(names.contains(&"lsp_query"));
+    }
+
+    #[test]
+    fn test_all_codegraph_tools_unique() {
+        let tools = all_codegraph_tools();
+        let mut names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), tools.len());
+    }
+}
