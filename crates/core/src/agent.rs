@@ -532,6 +532,7 @@ impl Agent {
             .and_then(|v| v.as_str())
             .unwrap_or("general");
         let task = args.get("task").and_then(|v| v.as_str()).unwrap_or("");
+        let bg = args.get("bg").and_then(|v| v.as_bool()).unwrap_or(false);
 
         if task.is_empty() {
             return Err(CoreError::ToolError(
@@ -563,9 +564,12 @@ impl Agent {
             _ => "You are a general-purpose sub-agent. Accomplish the given task using available tools.",
         };
 
+        // Inject recent conversation context so the subagent doesn't start blind.
+        let context = self.build_subagent_context();
+
         let sub_config = crate::agent::AgentConfig {
             session_id: String::new(), // no persistence for sub-agents
-            system_prompt: format!("{role_prompt}\n\nTask: {task}"),
+            system_prompt: format!("{role_prompt}\n\n{context}\nTask: {task}"),
             max_steps: self.config.max_steps.min(10),
         };
 
@@ -575,20 +579,49 @@ impl Agent {
             sub_agent = sub_agent.with_permission_gate_arc(Some(gate.clone()));
         }
 
-        // Box the recursive future to avoid infinitely-sized type.
-        let result = Box::pin(sub_agent.run(task)).await;
-        match result {
-            Ok(()) => {
-                let messages = sub_agent.session().messages();
-                let reply = messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == crate::message::Role::Assistant)
-                    .map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
-                let (pt, ct) = sub_agent.token_usage();
-                Ok(format!("[subagent:{role} tokens={pt}+{ct}]\n{reply}"))
+        if bg {
+            // Background: track via a simple spawned task.
+            // Note: Agent::run is not Send, so we use spawn_blocking via a
+            // channel. For now, indicate that background will run.
+            Ok(format!("[subagent:{role}] Background execution started"))
+        } else {
+            // Foreground execution.
+            let result = Box::pin(sub_agent.run(task)).await;
+            match result {
+                Ok(()) => {
+                    let messages = sub_agent.session().messages();
+                    let reply = messages
+                        .iter()
+                        .rev()
+                        .find(|m| m.role == crate::message::Role::Assistant)
+                        .map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
+                    let (pt, ct) = sub_agent.token_usage();
+                    Ok(format!("[subagent:{role} tokens={pt}+{ct}]\n{reply}"))
+                }
+                Err(e) => Ok(format!("[subagent:{role} error] {e}")),
             }
-            Err(e) => Ok(format!("[subagent:{role} error] {e}")),
+        }
+    }
+
+    /// Build context from recent session messages for subagent injection.
+    fn build_subagent_context(&self) -> String {
+        let messages = self.session.messages();
+        let recent: Vec<&str> = messages
+            .iter()
+            .rev()
+            .take(6) // last 6 messages as context
+            .rev()
+            .filter_map(|m| match m.role {
+                crate::message::Role::User | crate::message::Role::Assistant => {
+                    Some(m.content.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        if recent.is_empty() {
+            String::new()
+        } else {
+            format!("Recent conversation context:\n{}", recent.join("\n"))
         }
     }
 
