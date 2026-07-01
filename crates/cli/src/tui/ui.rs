@@ -1,6 +1,6 @@
 //! TUI rendering.
 
-use crate::tui::app::{App, ChatEntry};
+use crate::tui::state::{App, ChatEntry};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -102,12 +102,12 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
     };
 
     let mode_label = match app.mode {
-        crate::tui::app::Mode::Plan => " 规划 ",
-        crate::tui::app::Mode::Build => " 执行 ",
+        crate::tui::state::Mode::Plan => " 规划 ",
+        crate::tui::state::Mode::Build => " 执行 ",
     };
     let border_color = match app.mode {
-        crate::tui::app::Mode::Plan => Color::Yellow,
-        crate::tui::app::Mode::Build => Color::Green,
+        crate::tui::state::Mode::Plan => Color::Yellow,
+        crate::tui::state::Mode::Build => Color::Green,
     };
     let input = Paragraph::new(app.input.as_str())
         .style(style)

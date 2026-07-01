@@ -30,7 +30,7 @@ impl Memory {
 
         let db = Connection::open(&path).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "failed to open memory db, using in-memory fallback");
-            Connection::open_in_memory().unwrap()
+            Connection::open_in_memory().expect("failed to open in-memory SQLite — out of memory?")
         });
 
         // Create tables if they don't exist.

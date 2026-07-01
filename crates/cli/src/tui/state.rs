@@ -1,0 +1,147 @@
+//! TUI state: application state, chat entries, mode, and file picker.
+
+use std::path::Path;
+
+/// A chat entry in the transcript.
+#[derive(Debug, Clone)]
+pub enum ChatEntry {
+    User(String),
+    Assistant(String),
+    System(String),
+}
+
+/// Agent mode: Plan (read-only) or Build (full tools).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Plan,
+    Build,
+}
+
+impl Mode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Mode::Plan => "PLAN",
+            Mode::Build => "BUILD",
+        }
+    }
+
+    /// Returns true if write tools should be denied in this mode.
+    pub fn denies_writes(&self) -> bool {
+        matches!(self, Mode::Plan)
+    }
+}
+
+impl std::fmt::Display for Mode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// File picker state for @ file references.
+#[derive(Debug, Clone)]
+pub struct FilePicker {
+    pub query: String,
+    pub matches: Vec<String>,
+    pub selected: usize,
+    pub active: bool,
+}
+
+impl FilePicker {
+    pub fn new() -> Self {
+        Self {
+            query: String::new(),
+            matches: Vec::new(),
+            selected: 0,
+            active: false,
+        }
+    }
+
+    /// Filter `all_files` by substring match on the query, update matches.
+    pub fn refresh(&mut self, all_files: &[String]) {
+        if self.query.is_empty() {
+            self.matches.clear();
+            return;
+        }
+        let q = self.query.to_lowercase();
+        let matched: Vec<String> = all_files
+            .iter()
+            .filter(|f| f.to_lowercase().contains(&q))
+            .take(20)
+            .cloned()
+            .collect();
+        self.matches = matched;
+        if self.selected >= self.matches.len() {
+            self.selected = self.matches.len().saturating_sub(1);
+        }
+    }
+
+    /// Select the currently highlighted match and insert it as a reference.
+    pub fn selected_path(&self) -> Option<String> {
+        self.matches.get(self.selected).cloned()
+    }
+}
+
+/// Application state.
+pub struct App {
+    pub entries: Vec<ChatEntry>,
+    pub input: String,
+    pub cursor_pos: usize,
+    pub input_focused: bool,
+    pub should_quit: bool,
+    pub mode: Mode,
+    pub file_picker: FilePicker,
+    /// All project file paths (for @ file picker), populated once at startup.
+    pub all_files: Vec<String>,
+    /// Toggle for the changes panel (Ctrl+O).
+    pub show_changes: bool,
+    /// Recent file changes (formatted strings, newest first).
+    pub recent_changes: Vec<String>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self {
+            entries: vec![ChatEntry::System(
+                "DTCloud Code Agent — DeepSeek-native AI coding assistant".to_string(),
+            )],
+            input: String::new(),
+            cursor_pos: 0,
+            input_focused: true,
+            should_quit: false,
+            mode: Mode::Build,
+            file_picker: FilePicker::new(),
+            all_files: Vec::new(),
+            show_changes: false,
+            recent_changes: Vec::new(),
+        }
+    }
+
+    /// Load project files for the @ picker using glob.
+    pub fn load_project_files(&mut self) {
+        let base = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
+        let base_str = base.display().to_string();
+        let Ok(entries) = glob::glob_with(
+            &format!("{base_str}/**/*"),
+            glob::MatchOptions {
+                case_sensitive: false,
+                require_literal_separator: false,
+                require_literal_leading_dot: false,
+            },
+        ) else {
+            return;
+        };
+        let mut paths: Vec<String> = entries
+            .filter_map(std::result::Result::ok)
+            .filter(|p| p.is_file())
+            .map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string())
+            .collect();
+        paths.sort();
+        self.all_files = paths;
+    }
+}

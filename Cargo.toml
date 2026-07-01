@@ -20,7 +20,7 @@ license = "MIT"
 repository = "https://github.com/nebula/DeepSeek-Rust"
 
 [workspace.dependencies]
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "io-util", "time", "net", "rt"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -38,7 +38,7 @@ tokio-util = "0.7"
 ratatui = "0.29"
 crossterm = "0.28"
 
-# Internal crates share these paths.
+# Internal crates (must be in workspace.dependencies for workspace=true to work).
 dtcloud-code-core = { path = "crates/core" }
 dtcloud-code-config = { path = "crates/config" }
 dtcloud-code-provider-openai = { path = "crates/provider-openai" }
@@ -47,9 +47,19 @@ dtcloud-code-tool-codegraph = { path = "crates/tool-codegraph" }
 dtcloud-code-permission = { path = "crates/permission" }
 dtcloud-code-plugin = { path = "crates/plugin" }
 
+[profile.dev]
+opt-level = 0
+debug = true
+split-debuginfo = "unpacked"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = true
 panic = "abort"
+
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::RwLock;
 
 /// Maximum number of snapshots retained per session.
 const MAX_SNAPSHOTS: usize = 50;
@@ -34,11 +34,11 @@ pub struct ChangeRecord {
 pub struct UndoManager {
     session_id: String,
     /// Stack of (`file_path`, `snapshot_path`) — snapshot is the state before a write.
-    undo_stack: Mutex<VecDeque<(PathBuf, PathBuf)>>,
+    undo_stack: RwLock<VecDeque<(PathBuf, PathBuf)>>,
     /// Stack of (`file_path`, `snapshot_path`) — snapshot was captured at undo time.
-    redo_stack: Mutex<VecDeque<(PathBuf, PathBuf)>>,
+    redo_stack: RwLock<VecDeque<(PathBuf, PathBuf)>>,
     /// Change log: records every file modification with tool name and timestamp.
-    change_log: Mutex<VecDeque<ChangeRecord>>,
+    change_log: RwLock<VecDeque<ChangeRecord>>,
 }
 
 impl UndoManager {
@@ -47,9 +47,9 @@ impl UndoManager {
     pub fn new(session_id: &str) -> Self {
         Self {
             session_id: session_id.to_string(),
-            undo_stack: Mutex::new(VecDeque::with_capacity(MAX_SNAPSHOTS)),
-            redo_stack: Mutex::new(VecDeque::new()),
-            change_log: Mutex::new(VecDeque::with_capacity(100)),
+            undo_stack: RwLock::new(VecDeque::with_capacity(MAX_SNAPSHOTS)),
+            redo_stack: RwLock::new(VecDeque::new()),
+            change_log: RwLock::new(VecDeque::with_capacity(100)),
         }
     }
 
@@ -59,7 +59,7 @@ impl UndoManager {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let mut log = self.change_log.lock().unwrap();
+        let mut log = self.change_log.write().unwrap();
         log.push_front(ChangeRecord {
             tool: tool.to_string(),
             file: file_path.to_string_lossy().to_string(),
@@ -72,7 +72,7 @@ impl UndoManager {
 
     /// Return the most recent file changes (newest first).
     pub fn recent_changes(&self, max: usize) -> Vec<ChangeRecord> {
-        let log = self.change_log.lock().unwrap();
+        let log = self.change_log.read().unwrap();
         log.iter().take(max).cloned().collect()
     }
 
@@ -80,13 +80,13 @@ impl UndoManager {
     pub fn snapshot(&self, tool_name: &str, file_path: &Path) -> std::io::Result<PathBuf> {
         self.record_change(tool_name, file_path);
         let snapshot_path = self.create_snapshot_file(file_path)?;
-        let mut stack = self.undo_stack.lock().unwrap();
+        let mut stack = self.undo_stack.write().unwrap();
         stack.push_front((file_path.to_path_buf(), snapshot_path.clone()));
         while stack.len() > MAX_SNAPSHOTS {
             stack.pop_back();
         }
         // New snapshot invalidates redo history.
-        self.redo_stack.lock().unwrap().clear();
+        self.redo_stack.write().unwrap().clear();
         Ok(snapshot_path)
     }
 
@@ -98,7 +98,7 @@ impl UndoManager {
 
     /// Undo the most recent snapshot. Returns a description of what was done.
     pub fn undo(&self) -> Option<String> {
-        let (file_path, pre_bak) = self.undo_stack.lock().unwrap().pop_front()?;
+        let (file_path, pre_bak) = self.undo_stack.write().unwrap().pop_front()?;
         let desc = format!("{}", file_path.display());
 
         // Before restoring the pre-state, snapshot the current state so redo can restore it.
@@ -109,7 +109,7 @@ impl UndoManager {
 
         // Push the current-state snapshot onto the redo stack.
         self.redo_stack
-            .lock()
+            .write()
             .unwrap()
             .push_front((file_path, redo_bak));
 
@@ -118,7 +118,7 @@ impl UndoManager {
 
     /// Redo the most recently undone snapshot.
     pub fn redo(&self) -> Option<String> {
-        let (file_path, post_bak) = self.redo_stack.lock().unwrap().pop_front()?;
+        let (file_path, post_bak) = self.redo_stack.write().unwrap().pop_front()?;
         let desc = format!("{}", file_path.display());
 
         // Before restoring the redo state, snapshot the current state so undo can restore it.
@@ -129,7 +129,7 @@ impl UndoManager {
 
         // Push the current-state snapshot onto the undo stack.
         self.undo_stack
-            .lock()
+            .write()
             .unwrap()
             .push_front((file_path, undo_bak));
 

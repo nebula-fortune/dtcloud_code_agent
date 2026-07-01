@@ -103,10 +103,23 @@ impl Tool for AutoFix {
     }
 }
 
+/// Fallback parser when regex compilation fails.
+fn fallback_parse_errors(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter(|l| l.to_lowercase().contains("error"))
+        .take(20)
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
 /// Parse error lines from check output.
 fn parse_errors(output: &str) -> Vec<String> {
+    let re = match regex::Regex::new(r"(error|Error|ERROR)[^\n]*") {
+        Ok(r) => r,
+        Err(_) => return fallback_parse_errors(output),
+    };
     let mut errors = Vec::new();
-    let re = regex::Regex::new(r"(error|Error|ERROR)[^\n]*").unwrap();
     for cap in re.captures_iter(output) {
         let line = cap[0].to_string();
         if line.len() > 200 {

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::RwLock;
 
 /// A chunk of streaming response from the provider.
 #[derive(Debug, Clone)]
@@ -107,16 +107,16 @@ pub struct CompleteResponse {
 /// A factory function that builds a Provider from config.
 pub type Factory = Box<dyn Fn(ProviderConfig) -> Result<Box<dyn Provider>> + Send + Sync>;
 
-static FACTORIES: Lazy<Mutex<HashMap<String, Factory>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static FACTORIES: Lazy<RwLock<HashMap<String, Factory>>> = Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// Register a provider factory under a kind (e.g. "openai").
 pub fn register_factory(kind: &str, factory: Factory) {
-    FACTORIES.lock().unwrap().insert(kind.to_string(), factory);
+    FACTORIES.write().unwrap().insert(kind.to_string(), factory);
 }
 
 /// Instantiate a provider from a config entry.
 pub fn new_provider(cfg: ProviderConfig) -> Result<Box<dyn Provider>> {
-    let factories = FACTORIES.lock().unwrap();
+    let factories = FACTORIES.read().unwrap();
     let factory = factories.get(&cfg.kind).ok_or_else(|| {
         crate::error::CoreError::ProviderNotFound(format!(
             "no factory registered for kind '{}'",
@@ -128,7 +128,7 @@ pub fn new_provider(cfg: ProviderConfig) -> Result<Box<dyn Provider>> {
 
 /// List all registered factory kinds (for diagnostics).
 pub fn registered_kinds() -> Vec<String> {
-    FACTORIES.lock().unwrap().keys().cloned().collect()
+    FACTORIES.read().unwrap().keys().cloned().collect()
 }
 
 #[cfg(test)]
