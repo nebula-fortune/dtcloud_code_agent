@@ -108,3 +108,54 @@ impl BgManager {
         self.sessions.len() >= 16
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bg_manager_new() {
+        let m = BgManager::new();
+        assert!(m.list().is_empty());
+        assert!(!m.is_full());
+        assert!(m.get(1).is_none());
+    }
+
+    #[test]
+    fn test_bg_manager_drop_nonexistent() {
+        let mut m = BgManager::new();
+        assert!(!m.drop(99));
+    }
+
+    #[test]
+    fn test_bg_manager_update_status_nonexistent() {
+        let mut m = BgManager::new();
+        m.update_status(99, BgStatus::Done); // should not panic
+        assert!(m.list().is_empty());
+    }
+
+    #[test]
+    fn test_bg_status_equality() {
+        assert_eq!(BgStatus::Running, BgStatus::Running);
+        assert_eq!(BgStatus::Done, BgStatus::Done);
+        assert_eq!(BgStatus::Error("x".into()), BgStatus::Error("x".into()));
+        assert_ne!(BgStatus::Running, BgStatus::Done);
+    }
+
+    #[test]
+    fn test_bg_manager_not_full() {
+        let m = BgManager::new();
+        assert!(!m.is_full());
+    }
+
+    #[test]
+    fn test_bg_session_debug() {
+        let s = BgSession {
+            id: 1,
+            prompt: "test".into(),
+            status: BgStatus::Running,
+        };
+        let debug = format!("{:?}", s);
+        assert!(debug.contains("test"));
+    }
+}
