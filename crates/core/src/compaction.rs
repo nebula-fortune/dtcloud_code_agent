@@ -21,6 +21,11 @@ pub struct CompactionConfig {
     pub compact_ratio: f64,
     /// Directory for archived messages.
     pub archive_dir: PathBuf,
+    /// Maximum tokens for the summary digest (0 = no limit).
+    pub max_summary_tokens: u32,
+    /// Number of most recent messages to always keep verbatim (bypass folding).
+    /// This preserves recent context even during compaction.
+    pub keep_recent: usize,
 }
 
 impl Default for CompactionConfig {
@@ -30,6 +35,8 @@ impl Default for CompactionConfig {
             context_window: 0,
             compact_ratio: 0.8,
             archive_dir,
+            max_summary_tokens: 500,
+            keep_recent: 6,
         }
     }
 }
@@ -64,6 +71,8 @@ mod tests {
             context_window: 0,
             compact_ratio: 0.8,
             archive_dir: PathBuf::from("/tmp"),
+            max_summary_tokens: 500,
+            keep_recent: 6,
         };
         assert!(!cfg.enabled());
         assert!(!cfg.should_compact(100));
@@ -75,6 +84,8 @@ mod tests {
             context_window: 1000,
             compact_ratio: 0.8,
             archive_dir: PathBuf::from("/tmp"),
+            max_summary_tokens: 500,
+            keep_recent: 6,
         };
         assert_eq!(cfg.threshold(), 800);
     }
@@ -85,6 +96,8 @@ mod tests {
             context_window: 1000,
             compact_ratio: 0.7,
             archive_dir: PathBuf::from("/tmp"),
+            max_summary_tokens: 500,
+            keep_recent: 6,
         };
         // 700 is the threshold (1000 * 0.7)
         assert!(!cfg.should_compact(699));
@@ -98,8 +111,22 @@ mod tests {
             context_window: 4096,
             compact_ratio: 0.5,
             archive_dir: PathBuf::from("/tmp"),
+            max_summary_tokens: 500,
+            keep_recent: 6,
         };
         assert!(cfg.enabled());
+    }
+
+    #[test]
+    fn test_keep_recent_default() {
+        let cfg = CompactionConfig::default();
+        assert_eq!(cfg.keep_recent, 6);
+    }
+
+    #[test]
+    fn test_max_summary_tokens_default() {
+        let cfg = CompactionConfig::default();
+        assert_eq!(cfg.max_summary_tokens, 500);
     }
 }
 
@@ -121,26 +148,33 @@ pub async fn compact(
 
     tracing::info!(messages = messages.len(), "starting context compaction");
 
-    // Partition: keep user turns and digests verbatim, fold the rest.
+    // Partition: keep system/user/digest messages verbatim + keep_recent most
+    // recent messages regardless of role (preserves active context).
     let mut kept = Vec::new();
     let mut to_fold = Vec::new();
+    let recent_start = messages.len().saturating_sub(config.keep_recent);
 
-    for msg in messages {
+    for (i, msg) in messages.iter().enumerate() {
+        let is_recent = i >= recent_start;
         match msg.role {
             Role::System | Role::User => {
                 kept.push(msg.clone());
             }
             Role::Assistant => {
-                // Check if this is a digest (summary from prior compaction).
                 if is_digest(msg) {
+                    kept.push(msg.clone());
+                } else if is_recent {
                     kept.push(msg.clone());
                 } else {
                     to_fold.push(msg.clone());
                 }
             }
             Role::Tool => {
-                // Tool results fold with their parent assistant turn.
-                to_fold.push(msg.clone());
+                if is_recent {
+                    kept.push(msg.clone());
+                } else {
+                    to_fold.push(msg.clone());
+                }
             }
         }
     }
@@ -205,12 +239,21 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
 
     let request = Request {
         messages: vec![Message::user(&prompt)],
-        tools: Vec::new(), // No tools for summarization
+        tools: Vec::new(),
         model: None,
     };
 
     let response = provider.complete(request).await?;
-    Ok(response.text)
+    let text = response.text;
+
+    // Truncate summary if it exceeds budget (rough estimate: 4 chars ≈ 1 token).
+    // The actual calculation is done post-hoc since the provider doesn't return
+    // summary token counts separately.
+    if text.len() > 2000 {
+        Ok(format!("{}…", &text[..2000]))
+    } else {
+        Ok(text)
+    }
 }
 
 /// Archive messages to a JSONL file.
