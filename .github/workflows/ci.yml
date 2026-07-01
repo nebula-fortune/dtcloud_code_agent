@@ -32,6 +32,9 @@ jobs:
       - name: Unused dependencies
         run: cargo machete --with-metadata
 
+      - name: Spell check
+        run: pip install codespell && codespell -S "*.lock" -L "ratatui,serde"
+
       - name: Build
         run: cargo build --all-targets
 
