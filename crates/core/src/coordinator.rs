@@ -155,3 +155,85 @@ impl Coordinator {
         self.executor.run(&executor_prompt).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_coordinator_config_debug() {
+        let cfg = CoordinatorConfig {
+            planner_config: AgentConfig {
+                max_steps: 3,
+                system_prompt: "plan".into(),
+                session_id: "s1".into(),
+            },
+            executor_config: AgentConfig {
+                max_steps: 10,
+                system_prompt: "exec".into(),
+                session_id: "s2".into(),
+            },
+        };
+        let debug = format!("{:?}", cfg);
+        assert!(debug.contains("s1"));
+        assert!(debug.contains("s2"));
+    }
+
+    #[test]
+    fn test_coordinator_cancel_token() {
+        use crate::provider::Provider;
+        use crate::tool::Registry;
+        use async_trait::async_trait;
+        use std::sync::Arc;
+
+        struct DummyProvider;
+        #[async_trait]
+        impl Provider for DummyProvider {
+            fn name(&self) -> &str { "dummy" }
+            fn model(&self) -> &str { "dummy" }
+            async fn stream(&self, _req: crate::provider::Request) -> Result<tokio::sync::mpsc::Receiver<Result<crate::provider::Chunk>>> {
+                let (_, rx) = tokio::sync::mpsc::channel(1);
+                Ok(rx)
+            }
+        }
+
+        #[async_trait]
+        impl crate::tool::Tool for DummyTool {
+            fn name(&self) -> &str { "dummy" }
+            fn description(&self) -> &str { "dummy" }
+            fn schema(&self) -> serde_json::Value { serde_json::json!({}) }
+            async fn execute(&self, _args: serde_json::Value) -> Result<String> {
+                Ok("".into())
+            }
+        }
+        struct DummyTool;
+
+        let provider = Arc::new(DummyProvider) as Arc<dyn Provider>;
+        let mut reg = Registry::new();
+        reg.register(Arc::new(DummyTool));
+        let tools = Arc::new(reg);
+
+        let config = CoordinatorConfig {
+            planner_config: AgentConfig {
+                max_steps: 1,
+                system_prompt: "p".into(),
+                session_id: "p".into(),
+            },
+            executor_config: AgentConfig {
+                max_steps: 1,
+                system_prompt: "e".into(),
+                session_id: "e".into(),
+            },
+        };
+
+        let coord = Coordinator::new(
+            provider.clone(),
+            provider,
+            tools.clone(),
+            tools,
+            config,
+        );
+        let token = coord.cancel_token();
+        assert!(!token.is_cancelled());
+    }
+}
