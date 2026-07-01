@@ -6,6 +6,7 @@ set -euo pipefail
 
 APP_NAME="dtcloud-code"
 REPO="xingyun666666/dtcloud_code_agent"
+GITEE_BASE="https://gitee.com"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 INSTALL_DIR="${INSTALL_DIR:-$BIN_DIR}"
 
@@ -38,7 +39,7 @@ esac
 
 # 尝试使用预编译二进制（如果 release 里有）
 ARCHIVE="${APP_NAME}-${TARGET}.tar.gz"
-RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARCHIVE}"
+RELEASE_URL="${GITEE_BASE}/${REPO}/releases/latest/download/${ARCHIVE}"
 
 if curl -fsSL -o /tmp/${ARCHIVE} "${RELEASE_URL}" 2>/dev/null; then
     echo -e "${GREEN}✔${NC} Downloaded pre-built binary"
@@ -57,7 +58,7 @@ else
     fi
 
     BUILD_DIR=$(mktemp -d)
-    git clone --depth 1 "https://github.com/${REPO}.git" "$BUILD_DIR" 2>/dev/null || {
+    git clone --depth 1 "${GITEE_BASE}/${REPO}.git" "$BUILD_DIR" 2>/dev/null || {
         echo -e "${RED}✖${NC} Failed to clone repository"
         rm -rf "$BUILD_DIR"
         exit 1
