@@ -9,7 +9,36 @@ use clap::Parser;
 #[command(name = "dtcloud-code")]
 #[command(about = "A DeepSeek-native AI coding agent for your terminal")]
 #[command(version)]
+#[command(arg_required_else_help = true)]
 struct Cli {
+    /// Prompt to run directly (positional, like AtomCode).
+    /// If provided without a subcommand, runs in one-shot mode.
+    prompt: Option<String>,
+
+    /// Model override (provider name or provider/model).
+    #[arg(long, short, global = true)]
+    model: Option<String>,
+
+    /// Max tool-call steps (0 = unlimited).
+    #[arg(long, global = true)]
+    max_steps: Option<u32>,
+
+    /// YOLO mode: skip permission prompts.
+    #[arg(long, global = true)]
+    yolo: bool,
+
+    /// Enable planner+executor two-model coordination.
+    #[arg(long, global = true)]
+    planner: bool,
+
+    /// Start interactive chat (terminal UI). Default when no prompt.
+    #[arg(long, short, global = true)]
+    chat: bool,
+
+    /// Use simple line-based UI instead of TUI (for --chat).
+    #[arg(long, global = true)]
+    simple: bool,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -18,10 +47,10 @@ struct Cli {
 enum Commands {
     /// Interactive setup wizard.
     Setup,
-    /// Run a one-shot prompt.
+    /// Run a one-shot prompt. (Default when a positional prompt is given.)
     Run {
         /// The prompt to send.
-        prompt: String,
+        prompt: Option<String>,
         /// Model override (provider name or provider/model).
         #[arg(long, short)]
         model: Option<String>,
@@ -123,22 +152,55 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
+    // If a positional prompt is given without a subcommand, treat as run.
+    // This enables the AtomCode-like `dtcloud-code "explain this"` workflow.
     match cli.command {
-        None | Some(Commands::Setup) => commands::setup().await?,
+        None => {
+            if let Some(prompt) = cli.prompt {
+                commands::run(&prompt, cli.model.as_deref(), cli.max_steps, cli.yolo, cli.planner).await?;
+            } else if cli.chat {
+                if cli.simple {
+                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
+                } else {
+                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
+                }
+            } else {
+                commands::setup().await?;
+            }
+        }
         Some(Commands::Run {
             prompt,
             model,
             max_steps,
             yolo,
             planner,
-        }) => commands::run(&prompt, model.as_deref(), max_steps, yolo, planner).await?,
+        }) => {
+            let prompt = prompt.or_else(|| {
+                // If Run subcommand has no prompt, use the top-level positional.
+                if !cli.prompt.as_deref().unwrap_or("").is_empty() {
+                    cli.prompt
+                } else {
+                    None
+                }
+            });
+            match prompt {
+                Some(p) => commands::run(&p, model.as_deref().or_else(|| cli.model.as_deref()), max_steps.or(cli.max_steps), yolo || cli.yolo, planner || cli.planner).await?,
+                None => {
+                    eprintln!("⚠  No prompt provided. Usage: dtcloud-code run \"<prompt>\"");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(Commands::Chat {
             model,
             max_steps,
             yolo,
             simple,
         }) => {
-            if simple {
+            let model = model.or_else(|| cli.model.clone());
+            let max_steps = max_steps.or(cli.max_steps);
+            let yolo = yolo || cli.yolo;
+            if simple || cli.simple {
                 commands::chat::chat(model.as_deref(), max_steps, yolo).await?;
             } else {
                 commands::chat::chat_tui(model.as_deref(), max_steps, yolo).await?;
@@ -149,7 +211,7 @@ async fn main() -> anyhow::Result<()> {
             model,
             max_steps,
             yolo,
-        }) => commands::serve::serve(&addr, model.as_deref(), max_steps, yolo).await?,
+        }) => commands::serve::serve(&addr, model.as_deref().or_else(|| cli.model.as_deref()), max_steps.or(cli.max_steps), yolo || cli.yolo).await?,
         Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
         Some(Commands::Login {
             issuer,
@@ -159,6 +221,7 @@ async fn main() -> anyhow::Result<()> {
         }) => commands::login::login(&issuer, client_id, client_secret, port).await?,
         Some(Commands::Logout { issuer }) => commands::login::logout(&issuer)?,
         Some(Commands::Init) => commands::init::init()?,
+        Some(Commands::Setup) => commands::setup().await?,
     }
 
     Ok(())
