@@ -41,7 +41,7 @@ impl Tool for Remember {
         let args: RememberArgs = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
-        let mut mem = dtcloud_code_core::memory::Memory::load();
+        let mut mem = dtcloud_code_memory::Memory::load();
         mem.remember(&args.key, &args.value);
         Ok(format!("Remembered: {} = {}", args.key, args.value))
     }
@@ -81,7 +81,7 @@ impl Tool for Recall {
         let args: RecallArgs = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
-        let mem = dtcloud_code_core::memory::Memory::load();
+        let mem = dtcloud_code_memory::Memory::load();
         if let Some(value) = mem.recall(&args.key) {
             Ok(value.to_string())
         } else {
@@ -130,7 +130,7 @@ impl Tool for Forget {
         let args: ForgetArgs = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
-        let mut mem = dtcloud_code_core::memory::Memory::load();
+        let mut mem = dtcloud_code_memory::Memory::load();
         if mem.forget(&args.key) {
             Ok(format!("Forgot: {}", args.key))
         } else {

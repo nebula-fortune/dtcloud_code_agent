@@ -7,7 +7,7 @@ pub mod bg_session;
 pub mod compaction;
 pub mod coordinator;
 pub mod error;
-pub mod memory;
+
 pub mod message;
 pub mod plugin_install;
 pub mod project_instructions;

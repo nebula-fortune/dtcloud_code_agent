@@ -219,3 +219,4 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 **Phase 6 总预估**：~23 小时，完成后对标 OpenCode 核心体验。
 
 - [OpenCode](https://opencode.ai) — 体验对标参考（Plan/Build、@文件、LSP、子代理）
+- [D1Box Codex](https://gitee.com/d1box/codex) — 参考项目

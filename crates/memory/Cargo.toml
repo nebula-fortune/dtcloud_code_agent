@@ -1,0 +1,11 @@
+[package]
+name = "dtcloud-code-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.31", features = ["bundled"] }
+serde = { workspace = true }
+tracing = { workspace = true }
