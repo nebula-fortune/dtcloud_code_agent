@@ -28,12 +28,13 @@ pub struct OpenAiProvider {
 
 impl OpenAiProvider {
     pub fn from_config(cfg: ProviderConfig) -> std::result::Result<Self, String> {
-        let api_key = if !cfg.api_key.is_empty() {
-            cfg.api_key
-        } else {
-            std::env::var(&cfg.api_key_env)
-                .map_err(|_| format!("environment variable {} not set", cfg.api_key_env))?
-        };
+        let api_key = dtcloud_code_secrets::get_secret(
+            &cfg.api_key,
+            &cfg.api_key_env,
+            "dtcloud-code",
+            &cfg.name,
+        )
+        .map_err(|e| e.to_string())?;
 
         let base_url = cfg.base_url.trim_end_matches('/').to_string();
 

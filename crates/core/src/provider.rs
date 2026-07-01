@@ -198,6 +198,7 @@ mod tests {
             kind: kind.into(),
             base_url: "https://example.com".into(),
             model: "test-model".into(),
+            api_key: String::new(),
             api_key_env: "KEY".into(),
             extra: HashMap::new(),
         };
@@ -213,6 +214,7 @@ mod tests {
             kind: "nonexistent_kind".into(),
             base_url: String::new(),
             model: String::new(),
+            api_key: String::new(),
             api_key_env: String::new(),
             extra: HashMap::new(),
         });

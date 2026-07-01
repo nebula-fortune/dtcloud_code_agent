@@ -490,6 +490,7 @@ name = "dtcloud-code-provider-openai"
 version = "0.1.0"
 dependencies = [
  "dtcloud-code-core",
+ "dtcloud-code-secrets",
  "futures",
  "reqwest",
  "serde",
@@ -497,6 +498,15 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-stream",
+ "tracing",
+]
+
+[[package]]
+name = "dtcloud-code-secrets"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "thiserror 1.0.69",
  "tracing",
 ]
 
@@ -1096,6 +1106,16 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "keyring"
+version = "3.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c"
+dependencies = [
+ "log",
+ "zeroize",
 ]
 
 [[package]]
