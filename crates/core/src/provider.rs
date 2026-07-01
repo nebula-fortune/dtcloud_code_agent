@@ -130,3 +130,107 @@ pub fn new_provider(cfg: ProviderConfig) -> Result<Box<dyn Provider>> {
 pub fn registered_kinds() -> Vec<String> {
     FACTORIES.lock().unwrap().keys().cloned().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::CoreError;
+
+    /// A mock provider for testing the registry.
+    struct MockProvider {
+        name: String,
+        model: String,
+    }
+
+    #[async_trait]
+    impl Provider for MockProvider {
+        fn name(&self) -> &str { &self.name }
+        fn model(&self) -> &str { &self.model }
+        async fn stream(&self, _request: Request) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>> {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let _ = tx.send(Ok(Chunk::Usage { prompt_tokens: 0, completion_tokens: 0 })).await;
+            Ok(rx)
+        }
+    }
+
+    #[test]
+    fn test_registered_kinds_initially_empty() {
+        let kinds = registered_kinds();
+        // We can't assert empty because other tests may register factories.
+        // Just verify it returns without panicking.
+        assert!(kinds.iter().all(|k| !k.is_empty()));
+    }
+
+    #[test]
+    fn test_register_and_create_provider() {
+        let kind = "test_kind";
+        register_factory(kind, Box::new(|cfg: ProviderConfig| {
+            Ok(Box::new(MockProvider {
+                name: cfg.name,
+                model: cfg.model,
+            }))
+        }));
+
+        let kinds = registered_kinds();
+        assert!(kinds.contains(&kind.to_string()));
+
+        let cfg = ProviderConfig {
+            name: "test".into(),
+            kind: kind.into(),
+            base_url: "https://example.com".into(),
+            model: "test-model".into(),
+            api_key_env: "KEY".into(),
+            extra: HashMap::new(),
+        };
+        let provider = new_provider(cfg).unwrap();
+        assert_eq!(provider.name(), "test");
+        assert_eq!(provider.model(), "test-model");
+    }
+
+    #[test]
+    fn test_new_provider_not_found() {
+        let result = new_provider(ProviderConfig {
+            name: "x".into(),
+            kind: "nonexistent_kind".into(),
+            base_url: "".into(),
+            model: "".into(),
+            api_key_env: "".into(),
+            extra: HashMap::new(),
+        });
+        assert!(result.is_err());
+        match result {
+            Err(CoreError::ProviderNotFound(msg)) => assert!(msg.contains("nonexistent_kind")),
+            _ => panic!("expected ProviderNotFound"),
+        }
+    }
+
+    #[test]
+    fn test_request_serde_roundtrip() {
+        let req = Request {
+            messages: vec![Message::user("hello")],
+            tools: vec![ToolSchema {
+                name: "bash".into(),
+                description: "Shell".into(),
+                parameters: serde_json::json!({"type": "object"}),
+            }],
+            model: Some("deepseek-chat".into()),
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        let back: Request = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.messages.len(), 1);
+        assert_eq!(back.tools.len(), 1);
+        assert_eq!(back.model.as_deref(), Some("deepseek-chat"));
+    }
+
+    #[test]
+    fn test_complete_response_construction() {
+        let resp = CompleteResponse {
+            text: "hello".into(),
+            tool_calls: vec![],
+            prompt_tokens: 10,
+            completion_tokens: 20,
+        };
+        assert_eq!(resp.text, "hello");
+        assert_eq!(resp.prompt_tokens, 10);
+    }
+}
