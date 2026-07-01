@@ -176,3 +176,100 @@ impl Provider for OpenAiProvider {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dtcloud_code_core::message::{Message, ToolCall};
+
+    fn test_provider() -> OpenAiProvider {
+        OpenAiProvider {
+            name: "test".into(),
+            model: "test-model".into(),
+            base_url: "https://api.example.com".into(),
+            api_key: "sk-test".into(),
+            client: Client::new(),
+        }
+    }
+
+    #[test]
+    fn test_chat_url() {
+        let p = test_provider();
+        assert_eq!(p.chat_url(), "https://api.example.com/chat/completions");
+    }
+
+    #[test]
+    fn test_chat_url_trailing_slash() {
+        // chat_url doesn't re-strip — from_config already removes trailing slashes
+        let p = OpenAiProvider {
+            base_url: "https://api.example.com/".into(),
+            ..test_provider()
+        };
+        assert_eq!(p.chat_url(), "https://api.example.com//chat/completions");
+    }
+
+    #[test]
+    fn test_build_body_simple() {
+        let p = test_provider();
+        let req = Request {
+            messages: vec![Message::user("hello")],
+            tools: vec![],
+            model: None,
+        };
+        let body = p.build_body(&req, true);
+        assert_eq!(body["model"], "test-model");
+        assert_eq!(body["stream"], true);
+        assert!(body.get("tools").is_none());
+    }
+
+    #[test]
+    fn test_build_body_with_tools() {
+        let p = test_provider();
+        let req = Request {
+            messages: vec![Message::user("hello")],
+            tools: vec![dtcloud_code_core::provider::ToolSchema {
+                name: "bash".into(),
+                description: "Shell".into(),
+                parameters: serde_json::json!({"type": "object"}),
+            }],
+            model: None,
+        };
+        let body = p.build_body(&req, true);
+        assert!(body.get("tools").is_some());
+        assert_eq!(body["tools"][0]["function"]["name"], "bash");
+    }
+
+    #[test]
+    fn test_serialize_user_message() {
+        let p = test_provider();
+        let msg = Message::user("hi");
+        let val = p.serialize_message(&msg);
+        assert_eq!(val["role"], "user");
+        assert_eq!(val["content"], "hi");
+    }
+
+    #[test]
+    fn test_serialize_assistant_with_tool_calls() {
+        let p = test_provider();
+        let msg = Message::assistant_with_tool_calls(
+            "thinking",
+            vec![ToolCall {
+                id: "call_1".into(),
+                name: "read_file".into(),
+                arguments: r#"{"path":"x"}"#.into(),
+            }],
+        );
+        let val = p.serialize_message(&msg);
+        assert_eq!(val["role"], "assistant");
+        assert!(val.get("tool_calls").is_some());
+    }
+
+    #[test]
+    fn test_serialize_tool_message() {
+        let p = test_provider();
+        let msg = Message::tool_result("call_1", "result", false);
+        let val = p.serialize_message(&msg);
+        assert_eq!(val["role"], "tool");
+        assert_eq!(val["tool_call_id"], "call_1");
+    }
+}
