@@ -290,7 +290,7 @@ fn chrono_now() -> String {
     format!("{secs}")
 }
 
-/// Get the `DtcloudCode` home directory.
+/// Get the `DTCloud Code Agent` home directory.
 mod dirs {
     use std::path::PathBuf;
     pub fn dtcloud_code_home() -> PathBuf {

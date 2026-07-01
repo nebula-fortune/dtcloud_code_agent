@@ -58,7 +58,7 @@ impl Tool for WebFetch {
         let client = reqwest::Client::new();
         let resp = client
             .get(&args.url)
-            .header("User-Agent", "Mozilla/5.0 (compatible; DtcloudCode/0.1)")
+            .header("User-Agent", "Mozilla/5.0 (compatible; DTCloud Code Agent/0.1)")
             .send()
             .await
             .map_err(|e| {

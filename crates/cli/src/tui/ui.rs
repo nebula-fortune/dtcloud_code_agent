@@ -85,7 +85,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
 
     let chat = List::new(items).block(
         Block::default().borders(Borders::NONE).title(Span::styled(
-            " DtcloudCode ",
+            " DTCloud Code Agent ",
             Style::default()
                 .fg(Color::Magenta)
                 .add_modifier(Modifier::BOLD),

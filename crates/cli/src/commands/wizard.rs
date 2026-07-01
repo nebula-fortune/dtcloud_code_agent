@@ -13,7 +13,7 @@ pub fn first_run_wizard() -> Result<(), String> {
     }
 
     eprintln!("\n\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
-    eprintln!("\x1b[1m║   Welcome to DtcloudCode! Let's set up.  ║\x1b[0m");
+    eprintln!("\x1b[1m║   Welcome to DTCloud Code Agent! Let's set up.  ║\x1b[0m");
     eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
 
     // Step 1: Language.

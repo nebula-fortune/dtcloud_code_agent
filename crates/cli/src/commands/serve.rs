@@ -105,7 +105,7 @@ pub async fn serve(
     // Build the HTTP app.
     let app = build_app(state);
 
-    eprintln!("\x1b[1mDtcloudCode Serve\x1b[0m — web frontend");
+    eprintln!("\x1b[1mDTCloud Code Agent Serve\x1b[0m — web frontend");
     eprintln!("Listening on http://{addr}");
     eprintln!("Press Ctrl-C to stop.\n");
 
@@ -290,7 +290,7 @@ static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DtcloudCode</title>
+<title>DTCloud Code Agent</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
@@ -309,7 +309,7 @@ static INDEX_HTML: &str = r#"<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header><h1>DtcloudCode</h1><span style="color:#666">DeepSeek-native AI coding agent</span></header>
+<header><h1>DTCloud Code Agent</h1><span style="color:#666">DeepSeek-native AI coding agent</span></header>
 <div id="chat"></div>
 <div id="input-area">
   <input id="input" type="text" placeholder="Type a message..." autofocus>

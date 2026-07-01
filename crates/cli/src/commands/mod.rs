@@ -202,7 +202,7 @@ pub fn build_sandbox(
 
 pub fn default_system_prompt() -> String {
     String::from(
-        "You are DtcloudCode, a DeepSeek-native AI coding agent. \
+        "You are DTCloud Code Agent, a DeepSeek-native AI coding agent. \
          Use the available tools to read, write, edit, search files and run commands \
          to accomplish the user's task. Always prefer tools over guessing file contents. \
          When editing files, use edit_file for targeted changes and write_file for new files or full rewrites.",

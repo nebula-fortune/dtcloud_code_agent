@@ -102,7 +102,7 @@ pub async fn chat(
         tokio::sync::mpsc::unbounded_channel::<(usize, dtcloud_code_core::bg_session::BgStatus)>();
 
     // Print welcome.
-    eprintln!("\x1b[1mDtcloudCode\x1b[0m — DeepSeek-native AI coding agent");
+    eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — DeepSeek-native AI coding agent");
     eprintln!("Type your prompt and press Enter. Ctrl-C to cancel, Ctrl-D to quit.\n");
 
     let stdin = io::stdin();

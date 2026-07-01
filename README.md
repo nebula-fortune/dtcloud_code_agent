@@ -1,8 +1,8 @@
-# DtcloudCode (Rust)
+# DTCloud Code Agent (Rust)
 
 A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 
-> Inspired by [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode) (Go),
+> Inspired by [DeepSeek-DTCloud Code Agent](https://github.com/esengine/DeepSeek-DTCloud Code Agent) (Go),
 > this is a ground-up Rust implementation following the same config- and plugin-driven architecture,
 > tuned around DeepSeek's prefix cache so token costs stay low across long sessions.
 

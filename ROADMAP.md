@@ -1,6 +1,6 @@
-# DtcloudCode Roadmap
+# DTCloud Code Agent Roadmap
 
-> 基于 [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode) (Go) 和 [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) (Rust) 的差距分析，规划后续补充方向。
+> 基于 [DeepSeek-DTCloud Code Agent](https://github.com/esengine/DeepSeek-DTCloud Code Agent) (Go) 和 [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) (Rust) 的差距分析，规划后续补充方向。
 
 ## 已完成里程碑
 
@@ -183,7 +183,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 ## 参考项目
 
-- [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode) — Go 版，config/plugin-driven 架构参考
+- [DeepSeek-DTCloud Code Agent](https://github.com/esengine/DeepSeek-DTCloud Code Agent) — Go 版，config/plugin-driven 架构参考
 - [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) — Rust 版，代码图谱/Skills/Session/多 Provider 参考
 
 ## Phase 6：对标 OpenCode 体验深化（🔵 规划中）

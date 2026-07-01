@@ -110,7 +110,7 @@ impl App {
     pub fn new() -> Self {
         Self {
             entries: vec![ChatEntry::System(
-                "DtcloudCode — DeepSeek-native AI coding agent".to_string(),
+                "DTCloud Code Agent — DeepSeek-native AI coding agent".to_string(),
             )],
             input: String::new(),
             cursor_pos: 0,

@@ -81,15 +81,15 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     for (key_var, default_model, base_url) in &env_vars {
         if let Ok(api_key) = std::env::var(key_var) {
             if !api_key.is_empty() && api_key != "sk-your-key-here" {
-                let kind = key_var.trim_end_matches("_API_KEY").to_lowercase();
                 config.default_model = if let Some(m) = model_override {
                     m.to_string()
                 } else {
                     default_model.to_string()
                 };
+                // All presets use the "openai"-compatible factory.
                 config.providers.push(crate::types::ProviderEntry {
                     name: config.default_model.clone(),
-                    kind,
+                    kind: "openai".to_string(),
                     base_url: base_url.to_string(),
                     model: default_model.to_string(),
                     api_key_env: key_var.to_string(),
@@ -152,7 +152,7 @@ pub fn setup_wizard() -> Result<()> {
         return Ok(());
     }
 
-    println!("DtcloudCode Setup Wizard");
+    println!("DTCloud Code Agent Setup Wizard");
     println!("=====================");
     println!();
 

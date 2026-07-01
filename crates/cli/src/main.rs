@@ -1,4 +1,4 @@
-//! `DtcloudCode` CLI: the main entry point.
+//! `DTCloud Code Agent` CLI: the main entry point.
 
 mod commands;
 mod tui;

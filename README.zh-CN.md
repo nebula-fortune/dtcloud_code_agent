@@ -1,8 +1,8 @@
-# DtcloudCode (Rust)
+# DTCloud Code Agent (Rust)
 
 面向终端的 DeepSeek 原生 AI 编程代理 —— 用 Rust 重写。
 
-> 灵感来自 [DeepSeek-DtcloudCode](https://github.com/esengine/DeepSeek-DtcloudCode)（Go 版），
+> 灵感来自 [DeepSeek-DTCloud Code Agent](https://github.com/esengine/DeepSeek-DTCloud Code Agent)（Go 版），
 > 本项目是遵循相同配置驱动与插件驱动架构的 Rust 全新实现，
 > 围绕 DeepSeek 前缀缓存优化，长会话 token 成本更低。
 
