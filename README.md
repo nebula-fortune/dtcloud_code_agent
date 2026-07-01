@@ -86,8 +86,8 @@ crates/
 ├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction, auth, memory, skills, plugin_install, bg_session
 ├── config/                 # TOML loading & resolution
 ├── provider-openai/        # OpenAI-compatible streaming impl (SSE)
-├── tool-builtin/           # 14 builtins + read_image
-├── tool-codegraph/         # 8 code-graph + 2 web tools
+├── tool-builtin/           # 19 built-in tools
+├── tool-codegraph/         # 11 code-intelligence tools
 ├── permission/             # Policy, Gate, Sandbox, Approver, BashSafety
 ├── plugin/                 # MCP client (stdio + streamable-http), ToolAdapter
 └── cli/                    # main.rs, subcommands: setup/run/chat/serve/plugin/login/logout
