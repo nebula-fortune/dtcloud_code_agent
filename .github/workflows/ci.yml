@@ -29,6 +29,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets
 
+      - name: Unused dependencies
+        run: cargo machete --with-metadata
+
       - name: Build
         run: cargo build --all-targets
 
