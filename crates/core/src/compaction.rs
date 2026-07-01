@@ -3,7 +3,7 @@
 //! When prompt_tokens reach compactRatio × context_window, fold the session:
 //! - User turns and prior digests are kept verbatim
 //! - The remaining assistant/tool work is summarized in-place
-//! - Dropped originals are archived to ~/.dtcloud-code/archive/<timestamp>.jsonl
+//! - Dropped originals are archived to `~/.dtcloud-code/archive/{timestamp}.jsonl`
 
 use crate::message::{Message, Role};
 use crate::provider::{Provider, Request};

@@ -8,9 +8,9 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// An MCP remote tool adapted to the Tool interface.
-/// Namespaced as `mcp__<server>__<tool>` to avoid clashes.
+/// Namespaced as `mcp__SERVER__TOOL` to avoid clashes.
 pub struct McpToolAdapter {
-    /// The full namespaced name: mcp__<server>__<tool>
+    /// The full namespaced name: `mcp__SERVER__TOOL`
     full_name: String,
     /// The original tool name on the MCP server.
     tool_name: String,
