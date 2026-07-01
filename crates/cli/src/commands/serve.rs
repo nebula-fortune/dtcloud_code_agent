@@ -106,8 +106,8 @@ pub async fn serve(
     let app = build_app(state);
 
     eprintln!("\x1b[1mDTCloud Code Agent Serve\x1b[0m — web frontend");
-    eprintln!("Listening on http://{addr}");
-    eprintln!("Press Ctrl-C to stop.\n");
+    eprintln!("监听中: http://{addr}");
+    eprintln!("按 Ctrl-C 停止。\n");
 
     // Start the server.
     let listener = tokio::net::TcpListener::bind(addr).await?;

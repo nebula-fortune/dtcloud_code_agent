@@ -114,10 +114,10 @@ pub async fn chat(
             bg_manager.update_status(id, status.clone());
             match status {
                 dtcloud_code_core::bg_session::BgStatus::Done => {
-                    eprintln!("\n\x1b[1;36m[bg #{id} done]\x1b[0m");
+                    eprintln!("\n\x1b[1;36m[bg #{id} 完成]\x1b[0m");
                 }
                 dtcloud_code_core::bg_session::BgStatus::Error(e) => {
-                    eprintln!("\n\x1b[1;31m[bg #{id} error: {e}]\x1b[0m");
+                    eprintln!("\n\x1b[1;31m[bg #{id} 错误: {e}]\x1b[0m");
                 }
                 _ => {}
             }
@@ -125,7 +125,7 @@ pub async fn chat(
 
         // Check if cancelled.
         if cancel.is_cancelled() {
-            eprintln!("\nCancelled.");
+            eprintln!("\n已取消。");
             break;
         }
 
@@ -158,7 +158,7 @@ pub async fn chat(
             match edit_with_external_editor(initial).await {
                 Ok(text) => text,
                 Err(e) => {
-                    eprintln!("\x1b[31mEditor error: {e}\x1b[0m");
+                    eprintln!("\x1b[31m编辑器错误: {e}\x1b[0m");
                     continue;
                 }
             }
@@ -181,14 +181,14 @@ pub async fn chat(
         match result {
             Ok(()) => {}
             Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-                eprintln!("\n\x1b[33mCancelled.\x1b[0m");
+                eprintln!("\n\x1b[33m已取消。\x1b[0m");
                 break;
             }
             Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
-                eprintln!("\n\x1b[33mMax steps exceeded.\x1b[0m");
+                eprintln!("\n\x1b[33m超过最大步数。\x1b[0m");
             }
             Err(e) => {
-                eprintln!("\n\x1b[31mError:\x1b[0m {e}");
+                eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
             }
         }
     }
@@ -297,7 +297,7 @@ async fn handle_slash_command(
 ) -> SlashCommandResult {
     match input {
         "/quit" | "/exit" | "/q" => {
-            eprintln!("Goodbye!");
+            eprintln!("再见！");
             SlashCommandResult::Quit
         }
         "/help" | "/h" => {
@@ -324,7 +324,7 @@ async fn handle_slash_command(
             let mut agent_lock = agent.lock().await;
             agent_lock.clear_session();
             drop(agent_lock);
-            eprintln!("\x1b[36mConversation cleared.\x1b[0m");
+            eprintln!("\x1b[36m对话已清除。\x1b[0m");
             SlashCommandResult::Continue
         }
         s if s.starts_with("/image") => {
@@ -344,7 +344,7 @@ async fn handle_slash_command(
             let result = agent_lock.undo_manager.as_ref().and_then(|m| m.undo());
             match result {
                 Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
-                None => eprintln!("\x1b[33mNothing to undo.\x1b[0m"),
+                None => eprintln!("\x1b[33m没有可撤销的操作。\x1b[0m"),
             }
             SlashCommandResult::Continue
         }
@@ -353,7 +353,7 @@ async fn handle_slash_command(
             let result = agent_lock.undo_manager.as_ref().and_then(|m| m.redo());
             match result {
                 Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
-                None => eprintln!("\x1b[33mNothing to redo.\x1b[0m"),
+                None => eprintln!("\x1b[33m没有可重做的操作。\x1b[0m"),
             }
             SlashCommandResult::Continue
         }
@@ -365,9 +365,9 @@ async fn handle_slash_command(
                 .map(|m| m.recent_changes(10))
                 .unwrap_or_default();
             if changes.is_empty() {
-                eprintln!("\x1b[33mNo file changes in this session.\x1b[0m");
+                eprintln!("\x1b[33m本次会话没有文件变更。\x1b[0m");
             } else {
-                eprintln!("\x1b[1mRecent file changes:\x1b[0m");
+                eprintln!("\x1b[1m最近文件变更:\x1b[0m");
                 for (i, c) in changes.iter().enumerate() {
                     eprintln!(
                         "  {}. \x1b[36m{}\x1b[0m (\x1b[33m{}\x1b[0m)",
@@ -397,20 +397,20 @@ async fn handle_bg_command(
 ) {
     let rest = input.trim().strip_prefix("/bg").unwrap_or("").trim();
     if rest.is_empty() {
-        eprintln!("\x1b[33mUsage:\x1b[0m /bg <prompt> | /bg list | /bg drop <N>");
+        eprintln!("\x1b[33m用法:\x1b[0m /bg <prompt> | /bg list | /bg drop <N>");
         return;
     }
     if rest == "list" {
         let sessions = bg_manager.list();
         if sessions.is_empty() {
-            eprintln!("No background sessions.");
+            eprintln!("没有后台会话。");
         } else {
-            eprintln!("\n\x1b[1mBackground sessions ({}):\x1b[0m", sessions.len());
+            eprintln!("\n\x1b[1m后台会话 ({}):\x1b[0m", sessions.len());
             for s in sessions {
                 let status = match &s.status {
-                    dtcloud_code_core::bg_session::BgStatus::Running => "\x1b[33mrunning\x1b[0m",
-                    dtcloud_code_core::bg_session::BgStatus::Done => "\x1b[32mdone\x1b[0m",
-                    dtcloud_code_core::bg_session::BgStatus::Error(_) => "\x1b[31merror\x1b[0m",
+                    dtcloud_code_core::bg_session::BgStatus::Running => "\x1b[33m运行中\x1b[0m",
+                    dtcloud_code_core::bg_session::BgStatus::Done => "\x1b[32m已完成\x1b[0m",
+                    dtcloud_code_core::bg_session::BgStatus::Error(_) => "\x1b[31m错误\x1b[0m",
                 };
                 eprintln!("  #{} [{}] {}", s.id, status, s.prompt);
             }
@@ -427,13 +427,13 @@ async fn handle_bg_command(
                     eprintln!("\x1b[33mNo bg session #{id}\x1b[0m");
                 }
             }
-            Err(_) => eprintln!("\x1b[33mUsage:\x1b[0m /bg drop <N>"),
+            Err(_) => eprintln!("\x1b[33m用法:\x1b[0m /bg drop <N>"),
         }
         return;
     }
     // Otherwise: spawn a background session with the rest as the prompt.
     if bg_manager.is_full() {
-        eprintln!("\x1b[31mBackground slots full (max 16). Drop one first.\x1b[0m");
+        eprintln!("\x1b[31m后台会话已满（最多16个）。请先删除一个。\x1b[0m");
         return;
     }
     let id = bg_manager.spawn(rest.to_string(), agent.clone(), bg_tx.clone());
@@ -449,18 +449,18 @@ async fn handle_plugin_command(input: &str) {
 
     match sub {
         "" => {
-            eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url> | /plugin list | /plugin remove <name>");
+            eprintln!("\x1b[33m用法:\x1b[0m /plugin install <git-url> | /plugin list | /plugin remove <name>");
         }
         "install" => {
             let url = if let Some(u) = parts.next() {
                 u
             } else {
-                eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url>");
+                eprintln!("\x1b[33m用法:\x1b[0m /plugin install <git-url>");
                 return;
             };
             match dtcloud_code_core::plugin_install::install(url) {
                 Ok(_) => {
-                    eprintln!("Skills/commands are surfaced to ~/.dtcloud-code/ and load on next session.");
+                    eprintln!("技能和命令已加载到 ~/.dtcloud-code/，下次会话生效。");
                     if tokio::fs::read_to_string(
                         std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins",
                     )
@@ -478,7 +478,7 @@ async fn handle_plugin_command(input: &str) {
         }
         "list" => match dtcloud_code_core::plugin_install::list_installed() {
             Ok(plugins) if plugins.is_empty() => {
-                eprintln!("No plugins installed. Try: /plugin install <git-url>");
+                eprintln!("没有已安装的插件。试试: /plugin install <git-url>");
             }
             Ok(plugins) => {
                 eprintln!("\n\x1b[1mInstalled plugins ({}):\x1b[0m", plugins.len());
@@ -526,7 +526,7 @@ async fn handle_plugin_command(input: &str) {
             let name = if let Some(n) = parts.next() {
                 n
             } else {
-                eprintln!("\x1b[33mUsage:\x1b[0m /plugin remove <name>");
+                eprintln!("\x1b[33m用法:\x1b[0m /plugin remove <name>");
                 return;
             };
             match dtcloud_code_core::plugin_install::remove(name) {
@@ -549,7 +549,7 @@ async fn handle_plugin_command(input: &str) {
 fn handle_image_command(input: &str) {
     let rest = input.trim().strip_prefix("/image").unwrap_or("").trim();
     if rest.is_empty() {
-        eprintln!("\x1b[33mUsage:\x1b[0m /image <path-to-image>");
+        eprintln!("\x1b[33m用法:\x1b[0m /image <图片路径>");
         return;
     }
     // Use the read_image tool's execute directly.

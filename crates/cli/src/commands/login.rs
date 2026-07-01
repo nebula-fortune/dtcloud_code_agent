@@ -122,14 +122,14 @@ pub async fn login(
     );
 
     eprintln!("\x1b[1mDTCloud Code Agent login — {}\x1b[0m", cfg.name);
-    eprintln!("Callback listening on http://127.0.0.1:{local_port}");
+    eprintln!("回调监听中: http://127.0.0.1:{local_port}");
 
     // 4. Open the browser (best-effort). If we can't, print the URL.
     if open_browser(&authorize_url) {
-        eprintln!("Opened your browser to authorize. Waiting for callback…");
+        eprintln!("已打开浏览器进行授权。等待回调…");
     } else {
-        eprintln!("\n\x1b[33mCould not open a browser automatically.\x1b[0m");
-        eprintln!("Open this URL manually to authorize:\n");
+        eprintln!("\n\x1b[33m无法自动打开浏览器。\x1b[0m");
+        eprintln!("请手动访问以下地址进行授权:\n");
         eprintln!("  {authorize_url}\n");
     }
 
@@ -193,7 +193,7 @@ pub fn logout(issuer: &str) -> anyhow::Result<()> {
     if removed {
         eprintln!("\x1b[32m✓ Logged out of {issuer}.\x1b[0m");
     } else {
-        eprintln!("No stored token for '{issuer}'. Nothing to log out.");
+        eprintln!("'{issuer}' 没有存储的令牌。无需退出登录。");
     }
     Ok(())
 }

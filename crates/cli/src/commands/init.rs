@@ -12,7 +12,7 @@ pub fn init() -> anyhow::Result<()> {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
         if line.trim().to_lowercase() != "y" {
-            eprintln!("Aborted.");
+            eprintln!("已取消。");
             return Ok(());
         }
     }

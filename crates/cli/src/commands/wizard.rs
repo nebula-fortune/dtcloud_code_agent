@@ -107,7 +107,7 @@ pub fn first_run_wizard() -> Result<(), String> {
         .read_line(&mut input)
         .map_err(|e| e.to_string())?;
     if input.trim().eq_ignore_ascii_case("n") {
-        eprintln!("Cancelled.");
+        eprintln!("已取消。");
         return Ok(());
     }
 
@@ -144,7 +144,7 @@ allow = []
         Ok(()) => ("dtcloud-code.toml".to_string(), false),
         Err(e) => {
             eprintln!("\n\x1b[33mCould not write dtcloud-code in current directory ({e}).\x1b[0m");
-            eprintln!("Falling back to user-level config...");
+            eprintln!("回退到用户级配置...");
             let home = std::env::var("HOME").map_err(|_| "$HOME is not set".to_string())?;
             let dir = format!("{home}/.dtcloud-code");
             std::fs::create_dir_all(&dir)

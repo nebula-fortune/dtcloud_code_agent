@@ -13,11 +13,11 @@ pub fn run(action: PluginAction) -> anyhow::Result<()> {
             let plugins = dtcloud_code_core::plugin_install::list_installed()
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             if plugins.is_empty() {
-                println!("No plugins installed.");
-                println!("Try: dtcloud-code plugin install <git-url>");
+                println!("没有已安装的插件。");
+                println!("试试: dtcloud-code plugin install <git-url>");
                 return Ok(());
             }
-            println!("Installed plugins ({}):", plugins.len());
+            println!("已安装插件 ({}):", plugins.len());
             for (name, path) in &plugins {
                 let mut markers: Vec<&str> = Vec::new();
                 if path.join("SKILL.md").exists()
@@ -46,7 +46,7 @@ pub fn run(action: PluginAction) -> anyhow::Result<()> {
         PluginAction::Remove { name } => match dtcloud_code_core::plugin_install::remove(&name) {
             Ok(true) => Ok(()),
             Ok(false) => {
-                println!("No plugin named '{name}' is installed.");
+                println!("没有名为 '{name}' 的插件。");
                 Ok(())
             }
             Err(e) => Err(anyhow::anyhow!("{e}")),
