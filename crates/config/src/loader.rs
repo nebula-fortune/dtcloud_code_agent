@@ -92,7 +92,8 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
                     kind: "openai".to_string(),
                     base_url: base_url.to_string(),
                     model: default_model.to_string(),
-                    api_key_env: key_var.to_string(),
+                    api_key: api_key.clone(),
+                    api_key_env: String::new(),
                     models: vec![],
                     extra: std::collections::HashMap::new(),
                 });
@@ -226,6 +227,7 @@ mod tests {
             kind: "openai".into(),
             base_url: "u".into(),
             model: "m".into(),
+            api_key: String::new(),
             api_key_env: "k".into(),
             models: vec![],
             extra: Default::default(),

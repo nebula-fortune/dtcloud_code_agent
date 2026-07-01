@@ -45,6 +45,7 @@ pub async fn serve(
         kind: provider_entry.kind.clone(),
         base_url: provider_entry.base_url.clone(),
         model: provider_entry.model.clone(),
+        api_key: provider_entry.api_key.clone(),
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
     };
@@ -297,9 +298,20 @@ static INDEX_HTML: &str = r#"<!DOCTYPE html>
   header { padding: 12px 20px; background: #16213e; border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 12px; }
   header h1 { font-size: 18px; color: #e94560; }
   #chat { flex: 1; overflow-y: auto; padding: 20px; }
-  .msg { margin-bottom: 16px; padding: 12px 16px; border-radius: 8px; max-width: 80%; white-space: pre-wrap; }
+  .msg { margin-bottom: 16px; padding: 12px 16px; border-radius: 8px; max-width: 80%; white-space: pre-wrap; overflow-wrap: break-word; }
   .user { background: #0f3460; margin-left: auto; }
   .assistant { background: #16213e; margin-right: auto; }
+  .assistant p { margin: 0 0 8px 0; }
+  .assistant p:last-child { margin-bottom: 0; }
+  .assistant code { background: #0a0a1a; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
+  .assistant pre { background: #0a0a1a; padding: 12px; border-radius: 6px; overflow-x: auto; margin: 8px 0; }
+  .assistant pre code { background: none; padding: 0; }
+  .assistant a { color: #e94560; }
+  .assistant ul, .assistant ol { margin: 8px 0 8px 20px; padding-left: 20px; }
+  .assistant li { margin: 4px 0; }
+  .assistant blockquote { border-left: 3px solid #e94560; padding-left: 12px; color: #aaa; margin: 8px 0; }
+  .assistant strong { color: #fff; }
+  .assistant em { color: #ccc; }
   .tool { background: #1a3a1a; margin-right: auto; font-size: 13px; color: #80c080; }
   #input-area { padding: 12px 20px; background: #16213e; border-top: 1px solid #0f3460; display: flex; gap: 8px; }
   #input { flex: 1; padding: 10px 14px; border: 1px solid #0f3460; border-radius: 6px; background: #1a1a2e; color: #e0e0e0; font-size: 14px; outline: none; }
@@ -318,9 +330,24 @@ static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <script>
 const chat = document.getElementById('chat');
 const input = document.getElementById('input');
+function parseMd(text) {
+  text = text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_,lang,code) => '<pre><code>'+code.trimEnd()+'</code></pre>');
+  text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
+  text = text.replace(/\*\*([^\*]+)\*\*/g, '<strong>$1</strong>');
+  text = text.replace(/(?<!\*)\*([^\*\n]+)\*(?!\*)/g, '<em>$1</em>');
+  text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+  text = text.replace(/^[-*] (.+)$/gm, '<li>$1</li>');
+  text = text.replace(/(<li>.*?<\/li>\n?)+/g, '<ul>$&</ul>');
+  text = text.replace(/\n\n/g, '</p><p>');
+  return '<p>'+text+'</p>';
+}
 function addMsg(text, cls) {
-  const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text;
+  const d = document.createElement('div'); d.className = 'msg ' + cls;
+  if (cls === 'assistant') { d.innerHTML = parseMd(text); }
+  else { d.textContent = text; }
   chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
+  return d;
 }
 async function send() {
   const text = input.value.trim(); if (!text) return;
@@ -333,7 +360,7 @@ async function send() {
       if (type === 'text') { cur.textContent += data; }
       else if (type === 'tool_call') { addMsg('▶ ' + JSON.parse(data).name, 'tool'); }
       else if (type === 'tool_result') { const j = JSON.parse(data); addMsg((j.success?'✓':'✗') + ' ' + j.name + ': ' + j.result.slice(0,200), 'tool'); }
-      else if (type === 'done') { }
+      else if (type === 'done') { cur.innerHTML = parseMd(cur.textContent); }
       else if (type === 'error') { addMsg('Error: ' + data, 'assistant'); }
       chat.scrollTop = chat.scrollHeight;
     }

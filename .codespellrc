@@ -1,0 +1,3 @@
+[codespell]
+ignore-words-list = "ratatui,serde"
+skip = "*.lock,target,.git,LICENSE,*.svg"

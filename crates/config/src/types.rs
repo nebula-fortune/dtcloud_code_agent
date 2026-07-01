@@ -47,6 +47,10 @@ pub struct ProviderEntry {
     pub base_url: String,
     #[serde(default)]
     pub model: String,
+    /// Direct API key (takes precedence over api_key_env).
+    #[serde(default)]
+    pub api_key: String,
+    /// Environment variable name holding the API key.
     #[serde(default)]
     pub api_key_env: String,
     /// Additional models offered by the same endpoint.

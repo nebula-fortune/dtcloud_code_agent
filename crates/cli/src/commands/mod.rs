@@ -52,6 +52,7 @@ pub async fn run(
         kind: provider_entry.kind.clone(),
         base_url: provider_entry.base_url.clone(),
         model: provider_entry.model.clone(),
+        api_key: provider_entry.api_key.clone(),
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
     };

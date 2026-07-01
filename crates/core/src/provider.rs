@@ -49,6 +49,10 @@ pub struct ProviderConfig {
     pub kind: String,
     pub base_url: String,
     pub model: String,
+    /// Direct API key (takes precedence over api_key_env).
+    #[serde(default)]
+    pub api_key: String,
+    /// Environment variable name holding the API key.
     pub api_key_env: String,
     #[serde(default)]
     pub extra: HashMap<String, serde_json::Value>,

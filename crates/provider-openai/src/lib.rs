@@ -28,8 +28,14 @@ pub struct OpenAiProvider {
 
 impl OpenAiProvider {
     pub fn from_config(cfg: ProviderConfig) -> std::result::Result<Self, String> {
-        let api_key = std::env::var(&cfg.api_key_env)
-            .map_err(|_| format!("environment variable {} not set", cfg.api_key_env))?;
+        eprintln!("DEBUG from_config: name={}, api_key.len={}, api_key_env={:?}",
+            cfg.name, cfg.api_key.len(), cfg.api_key_env);
+        let api_key = if !cfg.api_key.is_empty() {
+            cfg.api_key
+        } else {
+            std::env::var(&cfg.api_key_env)
+                .map_err(|_| format!("environment variable {} not set", cfg.api_key_env))?
+        };
 
         let base_url = cfg.base_url.trim_end_matches('/').to_string();
 
