@@ -253,4 +253,63 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_undo_nothing_to_undo() {
+        let mgr = UndoManager::new("empty-session");
+        assert!(mgr.undo().is_none());
+        assert!(mgr.redo().is_none());
+    }
+
+    #[test]
+    fn test_multiple_snapshots_chain() {
+        let dir = std::env::temp_dir().join("undo_test_chain");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let test_file = dir.join("chain.txt");
+        let mgr = UndoManager::new("test-session");
+
+        fs::write(&test_file, b"v1").unwrap();
+        mgr.snapshot("test", &test_file).unwrap();
+        fs::write(&test_file, b"v2").unwrap();
+        mgr.snapshot("test", &test_file).unwrap();
+        fs::write(&test_file, b"v3").unwrap();
+
+        // Undo twice: v3 → v2 → v1
+        let r1 = mgr.undo();
+        assert!(r1.is_some());
+        assert_eq!(fs::read_to_string(&test_file).unwrap(), "v2");
+
+        let r2 = mgr.undo();
+        assert!(r2.is_some());
+        assert_eq!(fs::read_to_string(&test_file).unwrap(), "v1");
+
+        // Third undo should fail
+        assert!(mgr.undo().is_none());
+
+        // Redo twice
+        assert!(mgr.redo().is_some());
+        assert_eq!(fs::read_to_string(&test_file).unwrap(), "v2");
+        assert!(mgr.redo().is_some());
+        assert_eq!(fs::read_to_string(&test_file).unwrap(), "v3");
+        assert!(mgr.redo().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_snapshot_non_existent_file() {
+        let dir = std::env::temp_dir().join("undo_test_missing");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let test_file = dir.join("missing.txt");
+        let mgr = UndoManager::new("test-session");
+        // Snapshot of a file that doesn't exist yet (new file creation).
+        let result = mgr.snapshot("test", &test_file);
+        assert!(result.is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
