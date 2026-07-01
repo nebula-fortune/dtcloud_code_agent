@@ -30,3 +30,40 @@ pub enum CoreError {
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_error_display_provider_not_found() {
+        let e = CoreError::ProviderNotFound("openai".into());
+        assert_eq!(e.to_string(), "provider not found: openai");
+    }
+
+    #[test]
+    fn test_error_display_tool_not_found() {
+        let e = CoreError::ToolNotFound("bash".into());
+        assert_eq!(e.to_string(), "tool not found: bash");
+    }
+
+    #[test]
+    fn test_error_display_max_steps() {
+        let e = CoreError::MaxStepsExceeded;
+        assert_eq!(e.to_string(), "max steps exceeded");
+    }
+
+    #[test]
+    fn test_error_display_cancelled() {
+        let e = CoreError::Cancelled;
+        assert_eq!(e.to_string(), "cancelled");
+    }
+
+    #[test]
+    fn test_error_debug() {
+        let e = CoreError::ToolError("oops".into());
+        let debug = format!("{:?}", e);
+        assert!(debug.contains("ToolError"));
+        assert!(debug.contains("oops"));
+    }
+}
