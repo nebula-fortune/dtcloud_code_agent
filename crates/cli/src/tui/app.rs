@@ -434,7 +434,7 @@ pub async fn run_tui(
                     }
                 }
                 Event::Resize(_, _) => {}
-                _ => {}
+                Event::Mouse(_) => {}
             }
         }
 
