@@ -614,4 +614,11 @@ impl Agent {
     pub fn session_id(&self) -> &str {
         &self.config.session_id
     }
+
+    /// Clear the session and re-add the system prompt.
+    pub fn clear_session(&mut self) {
+        let system_prompt = self.config.system_prompt.clone();
+        self.session.clear();
+        self.session.push(Message::system(&system_prompt));
+    }
 }

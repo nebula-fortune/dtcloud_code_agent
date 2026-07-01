@@ -318,7 +318,10 @@ async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/clear" => {
-            eprintln!("(conversation cleared — TODO: implement session reset)");
+            let mut agent_lock = agent.lock().await;
+            agent_lock.clear_session();
+            drop(agent_lock);
+            eprintln!("\x1b[36mConversation cleared.\x1b[0m");
             SlashCommandResult::Continue
         }
         s if s.starts_with("/image") => {
