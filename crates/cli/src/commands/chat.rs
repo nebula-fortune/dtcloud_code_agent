@@ -446,7 +446,9 @@ async fn handle_plugin_command(input: &str) {
             eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url> | /plugin list | /plugin remove <name>");
         }
         "install" => {
-            let url = if let Some(u) = parts.next() { u } else {
+            let url = if let Some(u) = parts.next() {
+                u
+            } else {
                 eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url>");
                 return;
             };
@@ -515,7 +517,9 @@ async fn handle_plugin_command(input: &str) {
             }
         },
         "remove" => {
-            let name = if let Some(n) = parts.next() { n } else {
+            let name = if let Some(n) = parts.next() {
+                n
+            } else {
                 eprintln!("\x1b[33mUsage:\x1b[0m /plugin remove <name>");
                 return;
             };
@@ -530,9 +534,7 @@ async fn handle_plugin_command(input: &str) {
             }
         }
         other => {
-            eprintln!(
-                "\x1b[33mUnknown /plugin subcommand:\x1b[0m {other}  (install|list|remove)"
-            );
+            eprintln!("\x1b[33mUnknown /plugin subcommand:\x1b[0m {other}  (install|list|remove)");
         }
     }
 }

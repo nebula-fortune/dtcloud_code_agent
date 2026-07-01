@@ -101,8 +101,12 @@ mod tests {
 
     #[async_trait]
     impl Tool for TestTool {
-        fn name(&self) -> &'static str { "test_tool" }
-        fn description(&self) -> &'static str { "A test tool" }
+        fn name(&self) -> &'static str {
+            "test_tool"
+        }
+        fn description(&self) -> &'static str {
+            "A test tool"
+        }
         fn schema(&self) -> serde_json::Value {
             serde_json::json!({"type": "object"})
         }
@@ -115,10 +119,18 @@ mod tests {
 
     #[async_trait]
     impl Tool for ReadOnlyTool {
-        fn name(&self) -> &'static str { "read_tool" }
-        fn description(&self) -> &'static str { "Read only" }
-        fn schema(&self) -> serde_json::Value { serde_json::json!({}) }
-        fn read_only(&self) -> bool { true }
+        fn name(&self) -> &'static str {
+            "read_tool"
+        }
+        fn description(&self) -> &'static str {
+            "Read only"
+        }
+        fn schema(&self) -> serde_json::Value {
+            serde_json::json!({})
+        }
+        fn read_only(&self) -> bool {
+            true
+        }
         async fn execute(&self, _args: serde_json::Value) -> Result<String> {
             Ok("read".to_string())
         }

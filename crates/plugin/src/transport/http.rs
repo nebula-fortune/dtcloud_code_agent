@@ -117,7 +117,10 @@ impl Transport for HttpTransport {
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown error");
-            let code = error.get("code").and_then(serde_json::Value::as_i64).unwrap_or(-1);
+            let code = error
+                .get("code")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
             return Err(format!("JSON-RPC error {code}: {msg}"));
         }
 

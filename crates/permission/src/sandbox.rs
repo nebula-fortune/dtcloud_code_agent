@@ -205,10 +205,7 @@ mod tests {
         // Non-existent path that escapes via .. — the bug this fixes.
         let escaped = tmp.join("../../../etc/passwd");
         let res = sb.check_write(&escaped);
-        assert!(
-            res.is_err(),
-            "escape via .. must be rejected, got {res:?}"
-        );
+        assert!(res.is_err(), "escape via .. must be rejected, got {res:?}");
         std::fs::remove_dir_all(&tmp).ok();
     }
 

@@ -22,7 +22,11 @@ impl Memory {
         if let Ok(files) = std::fs::read_dir(&dir) {
             for file in files.flatten() {
                 let path = file.path();
-                if path.extension().and_then(|e| e.to_str()).map(|e| !e.eq_ignore_ascii_case("md")) == Some(true) {
+                if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| !e.eq_ignore_ascii_case("md"))
+                {
                     continue;
                 }
                 let key = path

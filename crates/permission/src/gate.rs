@@ -144,9 +144,7 @@ impl Gate {
 
         match decision {
             Decision::Allow => Ok(()),
-            Decision::Deny => Err(format!(
-                "tool '{tool_name}' is denied by permission policy"
-            )),
+            Decision::Deny => Err(format!("tool '{tool_name}' is denied by permission policy")),
             Decision::Ask => {
                 if self.interactive {
                     let approval = prompt_approval(tool_name, &subject, read_only);

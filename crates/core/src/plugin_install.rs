@@ -311,7 +311,11 @@ fn surface_commands(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<St
         if let Ok(entries) = std::fs::read_dir(&commands_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()).map(|e| !e.eq_ignore_ascii_case("md")) == Some(true) {
+                if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| !e.eq_ignore_ascii_case("md"))
+                {
                     continue;
                 }
                 let cmd_name = path

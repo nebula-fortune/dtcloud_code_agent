@@ -115,9 +115,7 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(border_color))
-                .title(format!(
-                    "{mode_label} (Tab=toggle, Enter=send, Esc=quit) "
-                )),
+                .title(format!("{mode_label} (Tab=toggle, Enter=send, Esc=quit) ")),
         )
         .wrap(Wrap { trim: true });
     f.render_widget(input, area);

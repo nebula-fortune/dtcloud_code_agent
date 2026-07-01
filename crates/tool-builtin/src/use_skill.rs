@@ -44,7 +44,9 @@ impl Tool for UseSkill {
         let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
         registry.load_all();
 
-        if let Some(prompt) = registry.resolve(&args.name, &args.arguments) { Ok(prompt) } else {
+        if let Some(prompt) = registry.resolve(&args.name, &args.arguments) {
+            Ok(prompt)
+        } else {
             let available: Vec<String> = registry
                 .list()
                 .iter()

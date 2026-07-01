@@ -144,11 +144,23 @@ mod tests {
 
     #[async_trait]
     impl Provider for MockProvider {
-        fn name(&self) -> &str { &self.name }
-        fn model(&self) -> &str { &self.model }
-        async fn stream(&self, _request: Request) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>> {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn model(&self) -> &str {
+            &self.model
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+        ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>> {
             let (tx, rx) = tokio::sync::mpsc::channel(1);
-            let _ = tx.send(Ok(Chunk::Usage { prompt_tokens: 0, completion_tokens: 0 })).await;
+            let _ = tx
+                .send(Ok(Chunk::Usage {
+                    prompt_tokens: 0,
+                    completion_tokens: 0,
+                }))
+                .await;
             Ok(rx)
         }
     }
@@ -164,12 +176,15 @@ mod tests {
     #[test]
     fn test_register_and_create_provider() {
         let kind = "test_kind";
-        register_factory(kind, Box::new(|cfg: ProviderConfig| {
-            Ok(Box::new(MockProvider {
-                name: cfg.name,
-                model: cfg.model,
-            }))
-        }));
+        register_factory(
+            kind,
+            Box::new(|cfg: ProviderConfig| {
+                Ok(Box::new(MockProvider {
+                    name: cfg.name,
+                    model: cfg.model,
+                }))
+            }),
+        );
 
         let kinds = registered_kinds();
         assert!(kinds.contains(&kind.to_string()));

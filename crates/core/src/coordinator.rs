@@ -188,9 +188,16 @@ mod tests {
         struct DummyProvider;
         #[async_trait]
         impl Provider for DummyProvider {
-            fn name(&self) -> &'static str { "dummy" }
-            fn model(&self) -> &'static str { "dummy" }
-            async fn stream(&self, _req: crate::provider::Request) -> Result<tokio::sync::mpsc::Receiver<Result<crate::provider::Chunk>>> {
+            fn name(&self) -> &'static str {
+                "dummy"
+            }
+            fn model(&self) -> &'static str {
+                "dummy"
+            }
+            async fn stream(
+                &self,
+                _req: crate::provider::Request,
+            ) -> Result<tokio::sync::mpsc::Receiver<Result<crate::provider::Chunk>>> {
                 let (_, rx) = tokio::sync::mpsc::channel(1);
                 Ok(rx)
             }
@@ -198,9 +205,15 @@ mod tests {
 
         #[async_trait]
         impl crate::tool::Tool for DummyTool {
-            fn name(&self) -> &'static str { "dummy" }
-            fn description(&self) -> &'static str { "dummy" }
-            fn schema(&self) -> serde_json::Value { serde_json::json!({}) }
+            fn name(&self) -> &'static str {
+                "dummy"
+            }
+            fn description(&self) -> &'static str {
+                "dummy"
+            }
+            fn schema(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
             async fn execute(&self, _args: serde_json::Value) -> Result<String> {
                 Ok(String::new())
             }
@@ -225,13 +238,7 @@ mod tests {
             },
         };
 
-        let coord = Coordinator::new(
-            provider.clone(),
-            provider,
-            tools.clone(),
-            tools,
-            config,
-        );
+        let coord = Coordinator::new(provider.clone(), provider, tools.clone(), tools, config);
         let token = coord.cancel_token();
         assert!(!token.is_cancelled());
     }

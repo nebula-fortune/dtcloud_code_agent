@@ -75,8 +75,7 @@ impl Transport for StdioTransport {
     async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id();
         let request = make_request(id, method, params);
-        let line =
-            serde_json::to_string(&request).map_err(|e| format!("serialize error: {e}"))?;
+        let line = serde_json::to_string(&request).map_err(|e| format!("serialize error: {e}"))?;
 
         // Write request.
         {
@@ -112,8 +111,8 @@ impl Transport for StdioTransport {
             return Err("empty response from MCP server".to_string());
         }
 
-        let response: Value = serde_json::from_str(line)
-            .map_err(|e| format!("parse error: {e} (line: {line})"))?;
+        let response: Value =
+            serde_json::from_str(line).map_err(|e| format!("parse error: {e} (line: {line})"))?;
 
         // Check for JSON-RPC error.
         if let Some(error) = response.get("error") {
@@ -121,7 +120,10 @@ impl Transport for StdioTransport {
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown error");
-            let code = error.get("code").and_then(serde_json::Value::as_i64).unwrap_or(-1);
+            let code = error
+                .get("code")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
             return Err(format!("JSON-RPC error {code}: {msg}"));
         }
 

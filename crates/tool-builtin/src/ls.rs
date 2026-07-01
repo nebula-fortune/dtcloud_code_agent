@@ -53,10 +53,7 @@ impl Tool for Ls {
             dtcloud_code_core::error::CoreError::ToolError(format!("read_dir error: {e}"))
         })? {
             let name = entry.file_name().to_string_lossy().to_string();
-            let is_dir = entry
-                .file_type()
-                .await
-                .is_ok_and(|ft| ft.is_dir());
+            let is_dir = entry.file_type().await.is_ok_and(|ft| ft.is_dir());
             if is_dir {
                 result.push(format!("{name}/"));
             } else {

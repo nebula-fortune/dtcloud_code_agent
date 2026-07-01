@@ -59,7 +59,11 @@ impl SkillRegistry {
                         self.skills.insert(skill.name.clone(), skill);
                     }
                 }
-            } else if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("md")) == Some(true) {
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            {
                 if let Some(skill) = Self::parse_skill_file(&path) {
                     self.skills.insert(skill.name.clone(), skill);
                 }
@@ -150,7 +154,8 @@ mod tests {
 
     #[test]
     fn test_parse_skill_with_frontmatter() {
-        let content = "---\nname: test-skill\ndescription: A test skill\n---\n\nDo something with $ARGUMENTS";
+        let content =
+            "---\nname: test-skill\ndescription: A test skill\n---\n\nDo something with $ARGUMENTS";
         let skill = SkillRegistry::parse_skill_content(content, "filename");
         assert_eq!(skill.name, "test-skill");
         assert_eq!(skill.description, "A test skill");

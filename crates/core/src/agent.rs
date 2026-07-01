@@ -499,9 +499,7 @@ impl Agent {
         }
 
         if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
-            return Err(CoreError::ToolError(format!(
-                "Permission denied: {reason}"
-            )));
+            return Err(CoreError::ToolError(format!("Permission denied: {reason}")));
         }
 
         // Snapshot files before write tools execute (for undo/redo).
@@ -585,11 +583,10 @@ impl Agent {
                 let reply = messages
                     .iter()
                     .rev()
-                    .find(|m| m.role == crate::message::Role::Assistant).map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
+                    .find(|m| m.role == crate::message::Role::Assistant)
+                    .map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
                 let (pt, ct) = sub_agent.token_usage();
-                Ok(format!(
-                    "[subagent:{role} tokens={pt}+{ct}]\n{reply}"
-                ))
+                Ok(format!("[subagent:{role} tokens={pt}+{ct}]\n{reply}"))
             }
             Err(e) => Ok(format!("[subagent:{role} error] {e}")),
         }

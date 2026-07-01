@@ -6,8 +6,7 @@ use crate::PluginAction;
 pub fn run(action: PluginAction) -> anyhow::Result<()> {
     match action {
         PluginAction::Install { url } => {
-            dtcloud_code_core::plugin_install::install(&url)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            dtcloud_code_core::plugin_install::install(&url).map_err(|e| anyhow::anyhow!("{e}"))?;
             Ok(())
         }
         PluginAction::List => {

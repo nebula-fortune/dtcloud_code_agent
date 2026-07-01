@@ -196,7 +196,10 @@ fn apply_hunk(lines: &[String], hunk_lines: &[&str], fuzzy: bool) -> IResult<Vec
     // Find position where orig_lines match the file.
     let pos = find_hunk_position(
         lines,
-        &orig_lines.iter().map(std::string::String::as_str).collect::<Vec<&str>>(),
+        &orig_lines
+            .iter()
+            .map(std::string::String::as_str)
+            .collect::<Vec<&str>>(),
         old_line,
         fuzzy,
     )?;

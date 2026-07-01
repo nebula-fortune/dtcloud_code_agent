@@ -177,14 +177,10 @@ impl Tool for LspQuery {
             {
                 let mut s = stdin.lock().await;
                 s.write_all(&request).await.map_err(|e| {
-                    dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "LSP write error: {e}"
-                    ))
+                    dtcloud_code_core::error::CoreError::ToolError(format!("LSP write error: {e}"))
                 })?;
                 s.flush().await.map_err(|e| {
-                    dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "LSP flush error: {e}"
-                    ))
+                    dtcloud_code_core::error::CoreError::ToolError(format!("LSP flush error: {e}"))
                 })?;
             }
 
@@ -228,9 +224,7 @@ impl Tool for LspQuery {
                 .unwrap_or_default();
 
             serde_json::from_str(&body_str).map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "LSP JSON parse error: {e}"
-                ))
+                dtcloud_code_core::error::CoreError::ToolError(format!("LSP JSON parse error: {e}"))
             })
         }
 
@@ -362,8 +356,14 @@ impl Tool for LspQuery {
                         let range = loc.get("range").or_else(|| loc.get("targetRange"));
                         if let Some(rng) = range {
                             let start = &rng["start"];
-                            let line = start.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                            let col = start.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                            let line = start
+                                .get("line")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0);
+                            let col = start
+                                .get("character")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0);
                             lines.push(format!("{}:{}:{}", uri, line + 1, col + 1));
                         } else {
                             lines.push(uri.to_string());
@@ -379,8 +379,16 @@ impl Tool for LspQuery {
                     let range = loc.get("range").or_else(|| loc.get("targetRange"));
                     if let Some(rng) = range {
                         let start = &rng["start"];
-                        let line = start.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
-                        let col = start.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+                        let line = start
+                            .get("line")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0)
+                            + 1;
+                        let col = start
+                            .get("character")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0)
+                            + 1;
                         Ok(format!("{uri}:{line}:{col}"))
                     } else {
                         Ok(uri.to_string())
@@ -405,9 +413,16 @@ impl Tool for LspQuery {
                         let range = loc.get("range");
                         if let Some(rng) = range {
                             let start = &rng["start"];
-                            let line = start.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
-                            let col =
-                                start.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+                            let line = start
+                                .get("line")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0)
+                                + 1;
+                            let col = start
+                                .get("character")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0)
+                                + 1;
                             lines.push(format!("{uri}:{line}:{col}"));
                         } else {
                             lines.push(uri.to_string());

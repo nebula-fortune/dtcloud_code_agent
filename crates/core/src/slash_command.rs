@@ -41,7 +41,11 @@ impl SlashCommandRegistry {
 
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()).map(|e| !e.eq_ignore_ascii_case("md")) == Some(true) {
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| !e.eq_ignore_ascii_case("md"))
+            {
                 continue;
             }
 
@@ -125,11 +129,14 @@ mod tests {
     #[test]
     fn test_resolve_with_arguments() {
         let mut r = SlashCommandRegistry::new();
-        r.commands.insert("test".into(), SlashCommand {
-            name: "test".into(),
-            template: "Run: $ARGUMENTS".into(),
-            description: "A test command".into(),
-        });
+        r.commands.insert(
+            "test".into(),
+            SlashCommand {
+                name: "test".into(),
+                template: "Run: $ARGUMENTS".into(),
+                description: "A test command".into(),
+            },
+        );
         let resolved = r.resolve("test", "my args").unwrap();
         assert_eq!(resolved, "Run: my args");
     }
@@ -137,12 +144,22 @@ mod tests {
     #[test]
     fn test_list_ordering() {
         let mut r = SlashCommandRegistry::new();
-        r.commands.insert("b".into(), SlashCommand {
-            name: "b".into(), template: "b".into(), description: String::new(),
-        });
-        r.commands.insert("a".into(), SlashCommand {
-            name: "a".into(), template: "a".into(), description: String::new(),
-        });
+        r.commands.insert(
+            "b".into(),
+            SlashCommand {
+                name: "b".into(),
+                template: "b".into(),
+                description: String::new(),
+            },
+        );
+        r.commands.insert(
+            "a".into(),
+            SlashCommand {
+                name: "a".into(),
+                template: "a".into(),
+                description: String::new(),
+            },
+        );
         let list = r.list();
         assert_eq!(list[0].name, "a");
         assert_eq!(list[1].name, "b");
@@ -151,11 +168,14 @@ mod tests {
     #[test]
     fn test_get_command() {
         let mut r = SlashCommandRegistry::new();
-        r.commands.insert("review".into(), SlashCommand {
-            name: "review".into(),
-            template: "Review the code".into(),
-            description: "Code review".into(),
-        });
+        r.commands.insert(
+            "review".into(),
+            SlashCommand {
+                name: "review".into(),
+                template: "Review the code".into(),
+                description: "Code review".into(),
+            },
+        );
         let cmd = r.get("review").unwrap();
         assert_eq!(cmd.description, "Code review");
         assert!(cmd.template.contains("Review"));

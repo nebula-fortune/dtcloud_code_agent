@@ -108,8 +108,17 @@ mod tests {
 
     #[test]
     fn test_get_known_presets() {
-        let presets = ["deepseek-chat", "deepseek-reasoner", "glm-4", "glm-4-flash",
-                        "qwen-turbo", "qwen-plus", "claude", "ollama", "siliconflow"];
+        let presets = [
+            "deepseek-chat",
+            "deepseek-reasoner",
+            "glm-4",
+            "glm-4-flash",
+            "qwen-turbo",
+            "qwen-plus",
+            "claude",
+            "ollama",
+            "siliconflow",
+        ];
         for name in &presets {
             let preset = get_preset(name);
             assert!(preset.is_some(), "preset '{name}' should exist");

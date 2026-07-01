@@ -54,7 +54,9 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
             // line itself is small.
             let line_bytes: Vec<u8> = buf.drain(..=nl).collect();
 
-            let line = if let Ok(s) = std::str::from_utf8(&line_bytes[..line_end]) { s } else {
+            let line = if let Ok(s) = std::str::from_utf8(&line_bytes[..line_end]) {
+                s
+            } else {
                 // A line that isn't valid UTF-8 shouldn't happen for SSE;
                 // skip it rather than aborting the whole stream.
                 tracing::warn!(len = line_bytes.len(), "skipping non-utf8 SSE line");

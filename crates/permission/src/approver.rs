@@ -20,13 +20,9 @@ pub enum Approval {
 pub fn prompt_approval(tool_name: &str, subject: &str, read_only: bool) -> Approval {
     eprintln!();
     if read_only {
-        eprintln!(
-            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (read-only)"
-        );
+        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (read-only)");
     } else {
-        eprintln!(
-            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (writes)"
-        );
+        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (writes)");
     }
     if !subject.is_empty() {
         eprintln!("  Subject: {subject}");
@@ -133,7 +129,7 @@ mod tests {
         let mut g = SessionGrants::new();
         g.grant_tool("Bash");
         g.grant_tool("bash"); // duplicate
-        // is_granted should still work — we just check there's no double-count bug
+                              // is_granted should still work — we just check there's no double-count bug
         assert!(g.is_granted("bash", ""));
     }
 

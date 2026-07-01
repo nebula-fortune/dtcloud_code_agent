@@ -82,15 +82,14 @@ impl Tool for Recall {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
         let mem = dtcloud_code_core::memory::Memory::load();
-        if let Some(value) = mem.recall(&args.key) { Ok(value.to_string()) } else {
+        if let Some(value) = mem.recall(&args.key) {
+            Ok(value.to_string())
+        } else {
             let results = mem.search(&args.key);
             if results.is_empty() {
                 Ok(format!("No memory found for '{}'", args.key))
             } else {
-                let lines: Vec<String> = results
-                    .iter()
-                    .map(|(k, v)| format!("{k}: {v}"))
-                    .collect();
+                let lines: Vec<String> = results.iter().map(|(k, v)| format!("{k}: {v}")).collect();
                 Ok(format!("Search results:\n{}", lines.join("\n")))
             }
         }

@@ -143,9 +143,7 @@ allow = []
     let (written_path, is_user_level) = match std::fs::write("dtcloud-code.toml", &content) {
         Ok(()) => ("dtcloud-code.toml".to_string(), false),
         Err(e) => {
-            eprintln!(
-                "\n\x1b[33mCould not write dtcloud-code in current directory ({e}).\x1b[0m"
-            );
+            eprintln!("\n\x1b[33mCould not write dtcloud-code in current directory ({e}).\x1b[0m");
             eprintln!("Falling back to user-level config...");
             let home = std::env::var("HOME").map_err(|_| "$HOME is not set".to_string())?;
             let dir = format!("{home}/.dtcloud-code");
