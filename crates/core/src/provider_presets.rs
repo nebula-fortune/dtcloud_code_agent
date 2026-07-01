@@ -98,3 +98,47 @@ pub fn list_presets() -> Vec<(&'static str, &'static str)> {
         ("siliconflow", "SiliconFlow (Qwen2.5-7B)"),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_get_known_presets() {
+        let presets = ["deepseek-chat", "deepseek-reasoner", "glm-4", "glm-4-flash",
+                        "qwen-turbo", "qwen-plus", "claude", "ollama", "siliconflow"];
+        for name in &presets {
+            let preset = get_preset(name);
+            assert!(preset.is_some(), "preset '{}' should exist", name);
+            assert_eq!(preset.unwrap().kind, "openai");
+        }
+    }
+
+    #[test]
+    fn test_get_unknown_preset() {
+        assert!(get_preset("nonexistent-provider-xyz").is_none());
+    }
+
+    #[test]
+    fn test_list_presets_count() {
+        let list = list_presets();
+        assert_eq!(list.len(), 9);
+    }
+
+    #[test]
+    fn test_list_presets_includes_all() {
+        let list = list_presets();
+        let names: Vec<&str> = list.iter().map(|(n, _)| *n).collect();
+        assert!(names.contains(&"deepseek-chat"));
+        assert!(names.contains(&"siliconflow"));
+    }
+
+    #[test]
+    fn test_preset_to_config() {
+        let preset = get_preset("deepseek-chat").unwrap();
+        let config = preset_to_config("my-name", &preset);
+        assert_eq!(config.name, "my-name");
+        assert_eq!(config.kind, "openai");
+        assert_eq!(config.model, "deepseek-chat");
+    }
+}
