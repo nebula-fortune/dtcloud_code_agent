@@ -162,7 +162,10 @@ mod tests {
     #[test]
     fn test_merge_into_overrides_model() {
         let mut base = Config::default();
-        let overlay = Config { default_model: "test-model".into(), ..Default::default() };
+        let overlay = Config {
+            default_model: "test-model".into(),
+            ..Default::default()
+        };
         merge_into(&mut base, overlay);
         assert_eq!(base.default_model, "test-model");
     }
@@ -172,9 +175,13 @@ mod tests {
         let mut base = Config::default();
         let mut overlay = Config::default();
         overlay.providers.push(crate::types::ProviderEntry {
-            name: "p".into(), kind: "openai".into(), base_url: "u".into(),
-            model: "m".into(), api_key_env: "k".into(),
-            models: vec![], extra: Default::default(),
+            name: "p".into(),
+            kind: "openai".into(),
+            base_url: "u".into(),
+            model: "m".into(),
+            api_key_env: "k".into(),
+            models: vec![],
+            extra: Default::default(),
         });
         merge_into(&mut base, overlay);
         assert_eq!(base.providers.len(), 1);
@@ -182,7 +189,10 @@ mod tests {
 
     #[test]
     fn test_merge_into_empty_providers_does_not_override() {
-        let mut base = Config { default_model: "base-model".into(), ..Default::default() };
+        let mut base = Config {
+            default_model: "base-model".into(),
+            ..Default::default()
+        };
         let overlay = Config::default();
         merge_into(&mut base, overlay);
         assert_eq!(base.default_model, "base-model");

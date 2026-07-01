@@ -2,9 +2,11 @@
 //!
 //! Run: `cargo run -p dtcloud-code-plugin-example`
 //! Then configure in dtcloud-code:
-//!   [[plugins]]
-//!   name = "example"
-//!   command = "dtcloud-code-plugin-example"
+//! ```toml
+//! [[plugins]]
+//! name = "example"
+//! command = "dtcloud-code-plugin-example"
+//! ```
 
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
