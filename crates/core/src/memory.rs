@@ -224,4 +224,59 @@ mod tests {
         assert!(!results.is_empty());
         assert_eq!(results[0].0, "rust"); // most relevant first
     }
+
+    #[test]
+    fn tokenize_filters_short_words() {
+        let tokens = tokenize("a i");
+        assert!(tokens.is_empty(), "single char words filtered");
+    }
+
+    #[test]
+    fn tokenize_empty_string() {
+        let tokens = tokenize("");
+        assert!(tokens.is_empty());
+    }
+
+    #[test]
+    fn tokenize_punctuation_only() {
+        let tokens = tokenize("!!! ??? ...");
+        assert!(tokens.is_empty());
+    }
+
+    #[test]
+    fn tokenize_unicode() {
+        let tokens = tokenize("Rust编程 语言");
+        assert!(tokens.iter().any(|t| t == "rust编程"));
+        assert!(tokens.iter().any(|t| t == "语言"));
+    }
+
+    #[test]
+    fn search_empty_store() {
+        let m = Memory::default();
+        assert!(m.search("anything").is_empty());
+    }
+
+    #[test]
+    fn search_no_match() {
+        let mut m = Memory::default();
+        m.entries.insert("key".into(), "unique content".into());
+        let results = m.search("zzzzzzzzzz");
+        assert!(results.is_empty());
+    }
+
+    #[test]
+    fn list_empty() {
+        let m = Memory::default();
+        assert!(m.list().is_empty());
+    }
+
+    #[test]
+    fn list_returns_sorted() {
+        let mut m = Memory::default();
+        m.entries.insert("z".into(), "last".into());
+        m.entries.insert("a".into(), "first".into());
+        let list = m.list();
+        assert_eq!(list[0].0, "a");
+        assert_eq!(list[1].0, "z");
+    }
 }
