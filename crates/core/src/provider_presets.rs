@@ -87,14 +87,14 @@ pub fn preset_to_config(name: &str, preset: &ProviderPreset) -> ProviderConfig {
 /// List all available presets.
 pub fn list_presets() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("deepseek-chat",    "DeepSeek Chat (deepseek-chat)"),
-        ("deepseek-reasoner","DeepSeek Reasoner (deepseek-reasoner)"),
-        ("glm-4",            "智谱 GLM-4"),
-        ("glm-4-flash",      "智谱 GLM-4 Flash"),
-        ("qwen-turbo",       "通义千问 Turbo"),
-        ("qwen-plus",        "通义千问 Plus"),
-        ("claude",           "Claude Sonnet 4"),
-        ("ollama",           "Ollama (local, llama3)"),
-        ("siliconflow",      "SiliconFlow (Qwen2.5-7B)"),
+        ("deepseek-chat", "DeepSeek Chat (deepseek-chat)"),
+        ("deepseek-reasoner", "DeepSeek Reasoner (deepseek-reasoner)"),
+        ("glm-4", "智谱 GLM-4"),
+        ("glm-4-flash", "智谱 GLM-4 Flash"),
+        ("qwen-turbo", "通义千问 Turbo"),
+        ("qwen-plus", "通义千问 Plus"),
+        ("claude", "Claude Sonnet 4"),
+        ("ollama", "Ollama (local, llama3)"),
+        ("siliconflow", "SiliconFlow (Qwen2.5-7B)"),
     ]
 }

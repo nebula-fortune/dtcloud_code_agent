@@ -1,14 +1,14 @@
 //! CLI subcommand implementations.
 
-pub mod setup;
-pub mod run;
 pub mod chat;
 pub mod editor;
-pub mod serve;
-pub mod wizard;
-pub mod plugin;
-pub mod login;
 pub mod init;
+pub mod login;
+pub mod plugin;
+pub mod run;
+pub mod serve;
+pub mod setup;
+pub mod wizard;
 
 pub async fn setup() -> anyhow::Result<()> {
     // Prefer the new 3-step wizard (language + provider preset + confirm),
@@ -57,7 +57,8 @@ pub async fn run(
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> = std::sync::Arc::from(provider);
+    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
+        std::sync::Arc::from(provider);
 
     // Build tool registry with all built-ins + codegraph tools.
     let mut registry = dtcloud_code_core::tool::Registry::new();
@@ -74,7 +75,8 @@ pub async fn run(
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&default_system_prompt());
+    let system_prompt =
+        dtcloud_code_core::project_instructions::build_system_prompt(&default_system_prompt());
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
@@ -82,7 +84,8 @@ pub async fn run(
     };
 
     // Create agent.
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
@@ -126,8 +129,13 @@ pub async fn run(
         let coord_gate = build_permission_gate(&config, yolo).map(std::sync::Arc::new);
         let coord_sandbox = build_sandbox(&config);
         let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
-            provider.clone(), provider, registry.clone(), registry, coord_config,
-            coord_gate, coord_sandbox,
+            provider.clone(),
+            provider,
+            registry.clone(),
+            registry,
+            coord_config,
+            coord_gate,
+            coord_sandbox,
         );
         return match coord.run(prompt).await {
             Ok(()) => Ok(()),
@@ -166,10 +174,7 @@ fn build_permission_gate(
         &config.permissions.allow,
         &config.permissions.ask,
     );
-    Some(
-        dtcloud_code_permission::Gate::new(policy, /* interactive */ false)
-            .into_permission_gate(),
-    )
+    Some(dtcloud_code_permission::Gate::new(policy, /* interactive */ false).into_permission_gate())
 }
 
 /// Build a file sandbox from the `[sandbox]` config section.

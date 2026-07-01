@@ -2,17 +2,19 @@
 
 mod streaming;
 
-use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
 use dtcloud_code_core::error::{CoreError, Result};
+use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
 use reqwest::Client;
 
 /// Register the "openai" provider factory.
 pub fn register() {
-    dtcloud_code_core::provider::register_factory("openai", Box::new(|cfg| {
-        let provider = OpenAiProvider::from_config(cfg)
-            .map_err(CoreError::ProviderError)?;
-        Ok(Box::new(provider))
-    }));
+    dtcloud_code_core::provider::register_factory(
+        "openai",
+        Box::new(|cfg| {
+            let provider = OpenAiProvider::from_config(cfg).map_err(CoreError::ProviderError)?;
+            Ok(Box::new(provider))
+        }),
+    );
 }
 
 /// OpenAI-compatible provider.
@@ -136,9 +138,9 @@ impl Provider for OpenAiProvider {
         request: Request,
     ) -> core::pin::Pin<
         Box<
-            dyn core::future::Future<
-                Output = Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>,
-            > + Send + 'async_trait,
+            dyn core::future::Future<Output = Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>>
+                + Send
+                + 'async_trait,
         >,
     >
     where

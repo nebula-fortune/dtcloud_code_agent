@@ -1,7 +1,7 @@
 //! Configuration loading and types.
 
-mod types;
 pub mod loader;
+mod types;
 
-pub use types::*;
 pub use loader::load;
+pub use types::*;

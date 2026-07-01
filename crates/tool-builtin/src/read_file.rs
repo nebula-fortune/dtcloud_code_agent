@@ -43,13 +43,16 @@ impl Tool for ReadFile {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
-        let content = tokio::fs::read_to_string(&args.path).await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("failed to read {}: {}", args.path, e)
-            ))?;
+        let content = tokio::fs::read_to_string(&args.path).await.map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to read {}: {}",
+                args.path, e
+            ))
+        })?;
 
         let lines: Vec<&str> = content.lines().collect();
         let offset = args.offset.unwrap_or(1).max(1) - 1; // convert 1-based to 0-based

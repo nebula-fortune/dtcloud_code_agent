@@ -1,9 +1,9 @@
 //! MCP tool adapter: wraps remote MCP tools as dtcloud_code_core::Tool.
 
-use dtcloud_code_core::error::{CoreError, Result};
-use dtcloud_code_core::tool::Tool;
 use crate::client::McpClient;
 use async_trait::async_trait;
+use dtcloud_code_core::error::{CoreError, Result};
+use dtcloud_code_core::tool::Tool;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -94,6 +94,8 @@ impl Tool for McpToolAdapter {
         self.client
             .call_tool(&self.tool_name, args)
             .await
-            .map_err(|e| CoreError::ToolError(format!("MCP tool '{}' error: {}", self.full_name, e)))
+            .map_err(|e| {
+                CoreError::ToolError(format!("MCP tool '{}' error: {}", self.full_name, e))
+            })
     }
 }

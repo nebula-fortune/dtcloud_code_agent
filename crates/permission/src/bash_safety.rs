@@ -2,12 +2,11 @@
 
 /// Shell operators that should not appear in a prefix-approved command.
 const SHELL_OPERATORS: &[&str] = &[
-    "&&", "||", ";", "|", "&", "$(", "`", ">", ">>", "<", "<<",
-    "$((", "#", "!", "~",
+    "&&", "||", ";", "|", "&", "$(", "`", ">", ">>", "<", "<<", "$((", "#", "!", "~",
 ];
 
 /// Check if a command introduces shell operators beyond the approved prefix.
-/// 
+///
 /// When a user approves a prefix like `go test:*`, we need to ensure that
 /// subsequent commands matching that prefix don't introduce shell operators
 /// that would allow arbitrary execution (e.g. `go test ./... && rm -rf /`).
@@ -25,7 +24,7 @@ pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), Strin
 
     // Check the remainder (after the prefix) for shell operators.
     let remainder = &command[prefix.len()..];
-    
+
     for op in SHELL_OPERATORS {
         if remainder.contains(op) {
             return Err(format!(
@@ -42,29 +41,30 @@ pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), Strin
 /// Returns a warning message if dangerous patterns are detected, or None if safe.
 pub fn check_dangerous_command(command: &str) -> Option<String> {
     let lower = command.trim().to_lowercase();
-    
+
     // rm -rf / or rm -rf /*
-    if lower.starts_with("rm") && lower.contains("-rf")
+    if lower.starts_with("rm")
+        && lower.contains("-rf")
         && (lower.contains(" /") || lower.contains(" /*") || lower.contains(" ~"))
     {
         return Some("⚠ Dangerous: 'rm -rf' targeting root or home directory".to_string());
     }
-    
+
     // dd if=... of=/dev/...
     if lower.starts_with("dd") && lower.contains("/dev/") {
         return Some("⚠ Dangerous: dd writing to device".to_string());
     }
-    
+
     // mkfs
     if lower.starts_with("mkfs") {
         return Some("⚠ Dangerous: filesystem format command".to_string());
     }
-    
+
     // :(){ :|:& };: (fork bomb)
     if command.contains(":(){ :|:& };:") || command.contains(":(){:|:&};:") {
         return Some("⚠ Dangerous: fork bomb pattern detected".to_string());
     }
-    
+
     None
 }
 

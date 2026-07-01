@@ -14,7 +14,9 @@ struct Args {
 
 #[async_trait]
 impl Tool for ChangeDir {
-    fn name(&self) -> &str { "change_dir" }
+    fn name(&self) -> &str {
+        "change_dir"
+    }
     fn description(&self) -> &str {
         "Change the working directory for subsequent tool calls. Updates the agent's workspace root."
     }
@@ -27,28 +29,35 @@ impl Tool for ChangeDir {
             "required": ["path"]
         })
     }
-    fn read_only(&self) -> bool { false }
+    fn read_only(&self) -> bool {
+        false
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let path = std::path::Path::new(&args.path);
         if !path.exists() {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("directory '{}' does not exist", args.path)
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "directory '{}' does not exist",
+                args.path
+            )));
         }
         if !path.is_dir() {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("'{}' is not a directory", args.path)
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "'{}' is not a directory",
+                args.path
+            )));
         }
 
-        std::env::set_current_dir(path)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("failed to change directory: {}", e)
-            ))?;
+        std::env::set_current_dir(path).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to change directory: {}",
+                e
+            ))
+        })?;
 
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())

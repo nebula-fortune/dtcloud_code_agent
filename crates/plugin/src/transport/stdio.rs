@@ -1,6 +1,6 @@
 //! Stdio transport: communicates with a subprocess over stdin/stdout via JSON-RPC.
 
-use super::{Transport, expand_env_vars, make_request, make_notification};
+use super::{expand_env_vars, make_notification, make_request, Transport};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -75,8 +75,8 @@ impl Transport for StdioTransport {
     async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id();
         let request = make_request(id, method, params);
-        let line = serde_json::to_string(&request)
-            .map_err(|e| format!("serialize error: {}", e))?;
+        let line =
+            serde_json::to_string(&request).map_err(|e| format!("serialize error: {}", e))?;
 
         // Write request.
         {
@@ -121,24 +121,18 @@ impl Transport for StdioTransport {
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown error");
-            let code = error
-                .get("code")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(-1);
+            let code = error.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
             return Err(format!("JSON-RPC error {}: {}", code, msg));
         }
 
         // Return the result field.
-        Ok(response
-            .get("result")
-            .cloned()
-            .unwrap_or(Value::Null))
+        Ok(response.get("result").cloned().unwrap_or(Value::Null))
     }
 
     async fn notify(&self, method: &str, params: Value) -> Result<(), String> {
         let notification = make_notification(method, params);
-        let line = serde_json::to_string(&notification)
-            .map_err(|e| format!("serialize error: {}", e))?;
+        let line =
+            serde_json::to_string(&notification).map_err(|e| format!("serialize error: {}", e))?;
 
         let mut stdin = self.stdin.lock().await;
         stdin

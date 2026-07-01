@@ -107,7 +107,10 @@ impl UndoManager {
         self.restore_snapshot(&file_path, &pre_bak);
 
         // Push the current-state snapshot onto the redo stack.
-        self.redo_stack.lock().unwrap().push_front((file_path, redo_bak));
+        self.redo_stack
+            .lock()
+            .unwrap()
+            .push_front((file_path, redo_bak));
 
         Some(format!("Undid: {}", desc))
     }
@@ -124,7 +127,10 @@ impl UndoManager {
         self.restore_snapshot(&file_path, &post_bak);
 
         // Push the current-state snapshot onto the undo stack.
-        self.undo_stack.lock().unwrap().push_front((file_path, undo_bak));
+        self.undo_stack
+            .lock()
+            .unwrap()
+            .push_front((file_path, undo_bak));
 
         Some(format!("Redid: {}", desc))
     }
@@ -139,9 +145,7 @@ impl UndoManager {
             .unwrap_or_default()
             .as_nanos();
 
-        let safe_name = file_path
-            .to_string_lossy()
-            .replace(['/', '\\'], "_");
+        let safe_name = file_path.to_string_lossy().replace(['/', '\\'], "_");
         let snapshot_path = snapshot_dir.join(format!("{}-{}.bak", ts, safe_name));
 
         if file_path.exists() {
@@ -165,9 +169,7 @@ impl UndoManager {
 
     /// Return the base directory for snapshots.
     fn snapshot_dir(&self) -> PathBuf {
-        let home = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
         home.join(".dtcloud-code")
             .join("undo")
             .join(&self.session_id)

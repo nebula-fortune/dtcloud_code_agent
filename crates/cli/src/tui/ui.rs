@@ -1,20 +1,20 @@
 //! TUI rendering.
 
+use crate::tui::app::{App, ChatEntry};
 use ratatui::{
-    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
+    Frame,
 };
-use crate::tui::app::{App, ChatEntry};
 
 /// Render the full TUI.
 pub fn render(f: &mut Frame, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Min(3),   // chat area
+            Constraint::Min(3),    // chat area
             Constraint::Length(3), // input area
         ])
         .split(f.area());
@@ -39,45 +39,58 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
         .iter()
         .map(|entry| match entry {
             ChatEntry::User(msg) => {
-                let lines: Vec<Line> = msg.lines().map(|l| Line::from(Span::styled(
-                    format!("  {}", l),
-                    Style::default().fg(Color::Green),
-                ))).collect();
+                let lines: Vec<Line> = msg
+                    .lines()
+                    .map(|l| {
+                        Line::from(Span::styled(
+                            format!("  {}", l),
+                            Style::default().fg(Color::Green),
+                        ))
+                    })
+                    .collect();
                 let mut all = vec![Line::from(Span::styled(
                     "❯ You",
-                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
                 ))];
                 all.extend(lines);
                 ListItem::new(all)
             }
             ChatEntry::Assistant(msg) => {
-                let lines: Vec<Line> = msg.lines().map(|l| Line::from(Span::styled(
-                    format!("  {}", l),
-                    Style::default().fg(Color::Cyan),
-                ))).collect();
+                let lines: Vec<Line> = msg
+                    .lines()
+                    .map(|l| {
+                        Line::from(Span::styled(
+                            format!("  {}", l),
+                            Style::default().fg(Color::Cyan),
+                        ))
+                    })
+                    .collect();
                 let mut all = vec![Line::from(Span::styled(
                     "◆ Assistant",
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
                 ))];
                 all.extend(lines);
                 ListItem::new(all)
             }
-            ChatEntry::System(msg) => {
-                ListItem::new(Line::from(Span::styled(
-                    format!("ℹ {}", msg),
-                    Style::default().fg(Color::DarkGray),
-                )))
-            }
+            ChatEntry::System(msg) => ListItem::new(Line::from(Span::styled(
+                format!("ℹ {}", msg),
+                Style::default().fg(Color::DarkGray),
+            ))),
         })
         .collect();
 
-    let chat = List::new(items)
-        .block(Block::default()
-            .borders(Borders::NONE)
-            .title(Span::styled(
-                " DtcloudCode ",
-                Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD),
-            )));
+    let chat = List::new(items).block(
+        Block::default().borders(Borders::NONE).title(Span::styled(
+            " DtcloudCode ",
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(Modifier::BOLD),
+        )),
+    );
     f.render_widget(chat, area);
 }
 
@@ -98,18 +111,20 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
     };
     let input = Paragraph::new(app.input.as_str())
         .style(style)
-        .block(Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(border_color))
-            .title(format!("{} (Tab=toggle, Enter=send, Esc=quit) ", mode_label)))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(border_color))
+                .title(format!(
+                    "{} (Tab=toggle, Enter=send, Esc=quit) ",
+                    mode_label
+                )),
+        )
         .wrap(Wrap { trim: true });
     f.render_widget(input, area);
 
     // Place cursor.
-    f.set_cursor_position((
-        area.x + 1 + app.cursor_pos as u16,
-        area.y + 1,
-    ));
+    f.set_cursor_position((area.x + 1 + app.cursor_pos as u16, area.y + 1));
 }
 
 /// Render a popup overlay with file picker results.
@@ -155,13 +170,12 @@ fn render_file_picker(f: &mut Frame, app: &App) {
             .collect()
     };
 
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
-                .title(format!(" @ find files (query: {}) ", app.file_picker.query)),
-        );
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(format!(" @ find files (query: {}) ", app.file_picker.query)),
+    );
     f.render_widget(list, popup);
 }
 
@@ -186,7 +200,11 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
             .iter()
             .enumerate()
             .map(|(i, change)| {
-                let color = if i % 2 == 0 { Color::Cyan } else { Color::White };
+                let color = if i % 2 == 0 {
+                    Color::Cyan
+                } else {
+                    Color::White
+                };
                 ListItem::new(Line::from(Span::styled(
                     format!("  {}. {}", i + 1, change),
                     Style::default().fg(color),
@@ -195,12 +213,11 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
             .collect()
     };
 
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
-                .title(" File Changes (Ctrl+O to close) "),
-        );
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(" File Changes (Ctrl+O to close) "),
+    );
     f.render_widget(list, panel);
 }

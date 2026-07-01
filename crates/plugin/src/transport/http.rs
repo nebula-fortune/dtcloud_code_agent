@@ -1,6 +1,6 @@
 //! Streamable HTTP transport: communicates with a remote MCP server via HTTP POST.
 
-use super::{Transport, expand_env_vars, make_request, make_notification};
+use super::{expand_env_vars, make_notification, make_request, Transport};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde_json::Value;
@@ -103,8 +103,13 @@ impl Transport for HttpTransport {
             .await
             .map_err(|e| format!("read body error: {}", e))?;
 
-        let response: Value = serde_json::from_str(&body)
-            .map_err(|e| format!("parse error: {} (body: {})", e, &body[..body.len().min(200)]))?;
+        let response: Value = serde_json::from_str(&body).map_err(|e| {
+            format!(
+                "parse error: {} (body: {})",
+                e,
+                &body[..body.len().min(200)]
+            )
+        })?;
 
         // Check for JSON-RPC error.
         if let Some(error) = response.get("error") {
@@ -112,17 +117,11 @@ impl Transport for HttpTransport {
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown error");
-            let code = error
-                .get("code")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(-1);
+            let code = error.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
             return Err(format!("JSON-RPC error {}: {}", code, msg));
         }
 
-        Ok(response
-            .get("result")
-            .cloned()
-            .unwrap_or(Value::Null))
+        Ok(response.get("result").cloned().unwrap_or(Value::Null))
     }
 
     async fn notify(&self, method: &str, params: Value) -> Result<(), String> {

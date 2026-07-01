@@ -16,11 +16,15 @@ struct Args {
     max_chars: Option<usize>,
 }
 
-fn default_format() -> String { "text".to_string() }
+fn default_format() -> String {
+    "text".to_string()
+}
 
 #[async_trait]
 impl Tool for WebFetch {
-    fn name(&self) -> &str { "web_fetch" }
+    fn name(&self) -> &str {
+        "web_fetch"
+    }
     fn description(&self) -> &str {
         "Fetch a web page over http(s) and return its content. HTML is converted to clean text or Markdown. Use after web_search to read a specific page."
     }
@@ -35,16 +39,19 @@ impl Tool for WebFetch {
             "required": ["url"]
         })
     }
-    fn read_only(&self) -> bool { true }
+    fn read_only(&self) -> bool {
+        true
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         // Validate URL.
         if !args.url.starts_with("http://") && !args.url.starts_with("https://") {
             return Err(dtcloud_code_core::error::CoreError::ToolError(
-                "Only http/https URLs are allowed".to_string()
+                "Only http/https URLs are allowed".to_string(),
             ));
         }
 
@@ -54,12 +61,15 @@ impl Tool for WebFetch {
             .header("User-Agent", "Mozilla/5.0 (compatible; DtcloudCode/0.1)")
             .send()
             .await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("request failed: {}", e)))?;
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!("request failed: {}", e))
+            })?;
 
         if !resp.status().is_success() {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("HTTP error {}", resp.status())
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "HTTP error {}",
+                resp.status()
+            )));
         }
 
         let content_type = resp
@@ -69,8 +79,9 @@ impl Tool for WebFetch {
             .unwrap_or("")
             .to_string();
 
-        let body = resp.text().await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {}", e)))?;
+        let body = resp.text().await.map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {}", e))
+        })?;
 
         // Convert based on content type and format.
         let result = if content_type.contains("text/html") {
@@ -86,7 +97,11 @@ impl Tool for WebFetch {
 
         // Apply max_chars limit.
         match args.max_chars {
-            Some(max) if result.len() > max => Ok(format!("{}…\n(truncated, {} chars total)", &result[..max], result.len())),
+            Some(max) if result.len() > max => Ok(format!(
+                "{}…\n(truncated, {} chars total)",
+                &result[..max],
+                result.len()
+            )),
             _ => Ok(result),
         }
     }

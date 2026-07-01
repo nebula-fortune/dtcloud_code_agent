@@ -30,7 +30,9 @@ pub fn spawn_event_loop(tx: mpsc::UnboundedSender<Event>) -> std::thread::JoinHa
                             break;
                         }
                     }
-                    Ok(CrosstermEvent::Resize(w, h)) if tx.send(Event::Resize(w, h)).is_err() => break,
+                    Ok(CrosstermEvent::Resize(w, h)) if tx.send(Event::Resize(w, h)).is_err() => {
+                        break
+                    }
                     _ => {}
                 }
             }

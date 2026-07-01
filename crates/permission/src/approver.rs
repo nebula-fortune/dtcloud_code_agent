@@ -19,9 +19,15 @@ pub enum Approval {
 pub fn prompt_approval(tool_name: &str, subject: &str, read_only: bool) -> Approval {
     eprintln!();
     if read_only {
-        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{}\x1b[0m (read-only)", tool_name);
+        eprintln!(
+            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{}\x1b[0m (read-only)",
+            tool_name
+        );
     } else {
-        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{}\x1b[0m (writes)", tool_name);
+        eprintln!(
+            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{}\x1b[0m (writes)",
+            tool_name
+        );
     }
     if !subject.is_empty() {
         eprintln!("  Subject: {}", subject);
@@ -80,7 +86,11 @@ impl SessionGrants {
     /// Check if a tool+subject is session-granted.
     pub fn is_granted(&self, tool_name: &str, subject: &str) -> bool {
         // Tool-level grant covers all subjects.
-        if self.allowed_tools.iter().any(|t| t.eq_ignore_ascii_case(tool_name)) {
+        if self
+            .allowed_tools
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(tool_name))
+        {
             return true;
         }
         // Subject-level grant.

@@ -16,7 +16,10 @@ pub enum Chunk {
     /// A complete tool call (accumulated from deltas).
     ToolCall(ToolCall),
     /// Usage stats at the end of the stream.
-    Usage { prompt_tokens: u32, completion_tokens: u32 },
+    Usage {
+        prompt_tokens: u32,
+        completion_tokens: u32,
+    },
 }
 
 /// A request to send to a provider.
@@ -61,10 +64,7 @@ pub trait Provider: Send + Sync {
     fn model(&self) -> &str;
 
     /// Stream a chat completion request.
-    async fn stream(
-        &self,
-        request: Request,
-    ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>;
+    async fn stream(&self, request: Request) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>;
 
     /// Non-streaming convenience: collect the full response.
     async fn complete(&self, request: Request) -> Result<CompleteResponse> {
@@ -76,7 +76,10 @@ pub trait Provider: Send + Sync {
             match chunk? {
                 Chunk::TextDelta(delta) => text.push_str(&delta),
                 Chunk::ToolCall(tc) => tool_calls.push(tc),
-                Chunk::Usage { prompt_tokens, completion_tokens } => {
+                Chunk::Usage {
+                    prompt_tokens,
+                    completion_tokens,
+                } => {
                     usage = (prompt_tokens, completion_tokens);
                 }
             }
@@ -108,21 +111,18 @@ static FACTORIES: Lazy<Mutex<HashMap<String, Factory>>> = Lazy::new(|| Mutex::ne
 
 /// Register a provider factory under a kind (e.g. "openai").
 pub fn register_factory(kind: &str, factory: Factory) {
-    FACTORIES
-        .lock()
-        .unwrap()
-        .insert(kind.to_string(), factory);
+    FACTORIES.lock().unwrap().insert(kind.to_string(), factory);
 }
 
 /// Instantiate a provider from a config entry.
 pub fn new_provider(cfg: ProviderConfig) -> Result<Box<dyn Provider>> {
     let factories = FACTORIES.lock().unwrap();
-    let factory = factories
-        .get(&cfg.kind)
-        .ok_or_else(|| crate::error::CoreError::ProviderNotFound(format!(
+    let factory = factories.get(&cfg.kind).ok_or_else(|| {
+        crate::error::CoreError::ProviderNotFound(format!(
             "no factory registered for kind '{}'",
             cfg.kind
-        )))?;
+        ))
+    })?;
     factory(cfg)
 }
 

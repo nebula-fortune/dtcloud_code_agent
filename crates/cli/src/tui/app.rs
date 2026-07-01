@@ -1,15 +1,15 @@
 //! TUI application state and main loop.
 
+use crate::tui::event::{self, Event};
+use crate::tui::ui;
 use crossterm::{
     event::{KeyCode, KeyEvent, KeyModifiers},
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ratatui::prelude::*;
 use ratatui::backend::CrosstermBackend;
+use ratatui::prelude::*;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use crate::tui::event::{self, Event};
-use crate::tui::ui;
 
 /// A chat entry in the transcript.
 #[derive(Debug, Clone)]
@@ -109,7 +109,9 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         Self {
-            entries: vec![ChatEntry::System("DtcloudCode — DeepSeek-native AI coding agent".to_string())],
+            entries: vec![ChatEntry::System(
+                "DtcloudCode — DeepSeek-native AI coding agent".to_string(),
+            )],
             input: String::new(),
             cursor_pos: 0,
             input_focused: true,
@@ -228,20 +230,28 @@ impl App {
                 }
                 None
             }
-            KeyCode::Home => { self.cursor_pos = 0; None }
-            KeyCode::End => { self.cursor_pos = self.input.len(); None }
+            KeyCode::Home => {
+                self.cursor_pos = 0;
+                None
+            }
+            KeyCode::End => {
+                self.cursor_pos = self.input.len();
+                None
+            }
             KeyCode::Tab => {
                 // Toggle Plan/Build mode.
                 self.mode = match self.mode {
                     Mode::Plan => Mode::Build,
                     Mode::Build => Mode::Plan,
                 };
-                self.entries.push(ChatEntry::System(
-                    format!("Switched to {} mode", self.mode)
-                ));
+                self.entries
+                    .push(ChatEntry::System(format!("Switched to {} mode", self.mode)));
                 None
             }
-            KeyCode::Esc => { self.should_quit = true; None }
+            KeyCode::Esc => {
+                self.should_quit = true;
+                None
+            }
             _ => None,
         }
     }
@@ -285,12 +295,7 @@ pub async fn run_tui(
             let mut paths: Vec<String> = entries
                 .filter_map(|r| r.ok())
                 .filter(|p| p.is_file())
-                .map(|p| {
-                    p.strip_prefix(&base)
-                        .unwrap_or(&p)
-                        .display()
-                        .to_string()
-                })
+                .map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string())
                 .collect();
             paths.sort();
             app.all_files = paths;
@@ -301,7 +306,8 @@ pub async fn run_tui(
     let _handle = event::spawn_event_loop(tx);
 
     // Create agent.
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
@@ -312,9 +318,9 @@ pub async fn run_tui(
     {
         let sid = agent.session_id().to_string();
         if !sid.is_empty() {
-            agent = agent.with_undo_manager(
-                std::sync::Arc::new(dtcloud_code_core::undo::UndoManager::new(&sid))
-            );
+            agent = agent.with_undo_manager(std::sync::Arc::new(
+                dtcloud_code_core::undo::UndoManager::new(&sid),
+            ));
         }
     }
 
@@ -340,11 +346,13 @@ pub async fn run_tui(
                             KeyCode::Char('v') => {
                                 // Ctrl+V: try to paste an image from the system clipboard.
                                 if let Some(image_path) = try_paste_clipboard_image() {
-                                    app.entries.push(ChatEntry::System(
-                                        format!("[image pasted: {}]", image_path)
-                                    ));
+                                    app.entries.push(ChatEntry::System(format!(
+                                        "[image pasted: {}]",
+                                        image_path
+                                    )));
                                     // Insert a read_image tool invocation hint into the input.
-                                    app.input = format!("read_image {{\"path\": \"{}\"}}", image_path);
+                                    app.input =
+                                        format!("read_image {{\"path\": \"{}\"}}", image_path);
                                     app.cursor_pos = app.input.len();
                                 }
                             }
@@ -367,14 +375,16 @@ pub async fn run_tui(
                             let is_tui_slash = matches!(user_input.as_str(), "/undo" | "/redo");
                             if is_tui_slash {
                                 let handled = match user_input.as_str() {
-                                    "/undo" => {
-                                        agent.undo_manager.as_ref().and_then(|m| m.undo())
-                                            .unwrap_or_else(|| "Nothing to undo.".to_string())
-                                    }
-                                    "/redo" => {
-                                        agent.undo_manager.as_ref().and_then(|m| m.redo())
-                                            .unwrap_or_else(|| "Nothing to redo.".to_string())
-                                    }
+                                    "/undo" => agent
+                                        .undo_manager
+                                        .as_ref()
+                                        .and_then(|m| m.undo())
+                                        .unwrap_or_else(|| "Nothing to undo.".to_string()),
+                                    "/redo" => agent
+                                        .undo_manager
+                                        .as_ref()
+                                        .and_then(|m| m.redo())
+                                        .unwrap_or_else(|| "Nothing to redo.".to_string()),
                                     _ => unreachable!(),
                                 };
                                 app.entries.push(ChatEntry::System(handled));
@@ -395,7 +405,7 @@ pub async fn run_tui(
                             // already filters by read_only in permission checks.
                             // Here we just warn the user that tools may be denied.
                             app.entries.push(ChatEntry::System(
-                                "Plan mode: write tools will be denied.".to_string()
+                                "Plan mode: write tools will be denied.".to_string(),
                             ));
                         }
 
@@ -412,11 +422,14 @@ pub async fn run_tui(
                             }
                         }
                         // Refresh recent changes from agent's undo manager.
-                        app.recent_changes = agent.undo_manager.as_ref()
+                        app.recent_changes = agent
+                            .undo_manager
+                            .as_ref()
                             .map(|m| {
-                                m.recent_changes(20).iter().map(|c| {
-                                    format!("{} ({})", c.file, c.tool)
-                                }).collect()
+                                m.recent_changes(20)
+                                    .iter()
+                                    .map(|c| format!("{} ({})", c.file, c.tool))
+                                    .collect()
                             })
                             .unwrap_or_default();
                     }
@@ -447,20 +460,22 @@ async fn run_agent_turn(
     // In Plan mode, wrap the permission gate to deny non-read-only tools.
     let saved_gate = agent.permission_gate_arc();
     if plan_mode {
-        use std::sync::Arc;
         use dtcloud_code_core::agent::PermissionGate;
+        use std::sync::Arc;
         let orig = saved_gate.clone();
-        let plan_gate: PermissionGate = Box::new(move |tool_name: &str, read_only: bool, args: &serde_json::Value| {
-            // Run original gate first.
-            if let Some(ref gate) = orig {
-                gate(tool_name, read_only, args)?;
-            }
-            // Then deny non-read-only tools.
-            if !read_only {
-                return Err(format!("Plan mode: write tool '{}' is denied", tool_name));
-            }
-            Ok(())
-        });
+        let plan_gate: PermissionGate = Box::new(
+            move |tool_name: &str, read_only: bool, args: &serde_json::Value| {
+                // Run original gate first.
+                if let Some(ref gate) = orig {
+                    gate(tool_name, read_only, args)?;
+                }
+                // Then deny non-read-only tools.
+                if !read_only {
+                    return Err(format!("Plan mode: write tool '{}' is denied", tool_name));
+                }
+                Ok(())
+            },
+        );
         agent.set_permission_gate(Some(Arc::new(plan_gate)));
     }
     // Restore original permission gate (especially if plan_mode was set).
@@ -474,7 +489,13 @@ async fn run_agent_turn(
     match result {
         Ok(()) => {
             // Get the last assistant message from the session.
-            if let Some(msg) = agent.session().messages().iter().rev().find(|m| m.role == dtcloud_code_core::message::Role::Assistant) {
+            if let Some(msg) = agent
+                .session()
+                .messages()
+                .iter()
+                .rev()
+                .find(|m| m.role == dtcloud_code_core::message::Role::Assistant)
+            {
                 entries.push(ChatEntry::Assistant(msg.content.clone()));
             }
         }
@@ -495,20 +516,24 @@ fn try_paste_clipboard_image() -> Option<String> {
     // Try xclip (X11), wl-paste (Wayland), or pbpaste (macOS).
     // We request image/png targets from the clipboard.
     let commands: &[(&str, &[&str])] = &[
-        ("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"]),
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-o"],
+        ),
         ("wl-paste", &["-t", "image/png"]),
         ("pbpaste", &[]), // macOS — pbpaste doesn't support image targets well
     ];
 
     for (cmd, args) in commands {
-        let output = std::process::Command::new(cmd)
-            .args(*args)
-            .output();
+        let output = std::process::Command::new(cmd).args(*args).output();
         if let Ok(output) = output {
             if output.status.success() && !output.stdout.is_empty() {
                 // Check magic bytes to confirm it's an image.
                 let data = &output.stdout;
-                if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") || data.starts_with(b"GIF8") {
+                if data.starts_with(b"\x89PNG")
+                    || data.starts_with(b"\xff\xd8")
+                    || data.starts_with(b"GIF8")
+                {
                     match dtcloud_code_tool_builtin::read_image::save_clipboard_image(data) {
                         Ok(path) => return Some(path),
                         Err(_) => continue,

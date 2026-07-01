@@ -61,7 +61,8 @@ fn issuer_config(issuer: &str) -> anyhow::Result<IssuerConfig> {
 
 /// Resolve a credential: flag > env var. Empty/missing → None.
 fn resolve_credential(flag: Option<String>, env_var: &str) -> Option<String> {
-    flag.or_else(|| std::env::var(env_var).ok()).filter(|s| !s.is_empty())
+    flag.or_else(|| std::env::var(env_var).ok())
+        .filter(|s| !s.is_empty())
 }
 
 /// Run the login flow.
@@ -79,8 +80,8 @@ pub async fn login(
             cfg.client_id_env
         )
     })?;
-    let client_secret = resolve_credential(client_secret_flag, &cfg.client_secret_env)
-        .ok_or_else(|| {
+    let client_secret =
+        resolve_credential(client_secret_flag, &cfg.client_secret_env).ok_or_else(|| {
             anyhow::anyhow!(
                 "missing client secret. Set --client-secret or export {}=...",
                 cfg.client_secret_env
@@ -112,15 +113,14 @@ pub async fn login(
     let code_tx = Arc::new(Mutex::new(Some(code_tx)));
     let expected_state = state.clone();
 
-    let app = axum::Router::new()
-        .route(
-            "/callback",
-            axum::routing::get(move |q: axum::extract::Query<CallbackQuery>| {
-                let code_tx = code_tx.clone();
-                let expected_state = expected_state.clone();
-                async move { handle_callback(q, code_tx, expected_state).await }
-            }),
-        );
+    let app = axum::Router::new().route(
+        "/callback",
+        axum::routing::get(move |q: axum::extract::Query<CallbackQuery>| {
+            let code_tx = code_tx.clone();
+            let expected_state = expected_state.clone();
+            async move { handle_callback(q, code_tx, expected_state).await }
+        }),
+    );
 
     eprintln!("\x1b[1mDtcloudCode login — {}\x1b[0m", cfg.name);
     eprintln!("Callback listening on http://127.0.0.1:{}", local_port);
@@ -156,8 +156,14 @@ pub async fn login(
     eprintln!("\n\x1b[32m✓ Received authorization code. Exchanging for token…\x1b[0m");
 
     // 6. Exchange the code for an access token.
-    let token = exchange_code(&cfg.token_url, &client_id, &client_secret, &code, &redirect_uri)
-        .await?;
+    let token = exchange_code(
+        &cfg.token_url,
+        &client_id,
+        &client_secret,
+        &code,
+        &redirect_uri,
+    )
+    .await?;
 
     let token = dtcloud_code_core::auth::AuthToken {
         issuer: cfg.name.clone(),
@@ -302,11 +308,17 @@ fn open_browser(url: &str) -> bool {
 
     #[cfg(unix)]
     {
-        std::process::Command::new(cmd.0).args(&cmd.1).spawn().is_ok()
+        std::process::Command::new(cmd.0)
+            .args(&cmd.1)
+            .spawn()
+            .is_ok()
     }
     #[cfg(not(unix))]
     {
-        std::process::Command::new(cmd.0).args(&cmd.1).spawn().is_ok()
+        std::process::Command::new(cmd.0)
+            .args(&cmd.1)
+            .spawn()
+            .is_ok()
     }
 }
 

@@ -1,17 +1,15 @@
 //! SSE streaming parser for OpenAI-compatible endpoints.
 
+use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::message::ToolCall;
 use dtcloud_code_core::provider::Chunk;
-use dtcloud_code_core::error::{CoreError, Result};
 use reqwest::Response;
 use serde::Deserialize;
 use std::collections::HashMap;
 use tokio::sync::mpsc;
 
 /// Parse an SSE response stream and send chunks to a channel.
-pub fn stream_sse(
-    resp: Response,
-) -> Result<mpsc::Receiver<Result<Chunk>>> {
+pub fn stream_sse(resp: Response) -> Result<mpsc::Receiver<Result<Chunk>>> {
     let (tx, rx) = mpsc::channel(64);
 
     tokio::spawn(async move {
@@ -23,10 +21,7 @@ pub fn stream_sse(
     Ok(rx)
 }
 
-async fn process_sse_stream(
-    resp: Response,
-    tx: &mpsc::Sender<Result<Chunk>>,
-) -> Result<()> {
+async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) -> Result<()> {
     use futures::StreamExt;
 
     let mut stream = resp.bytes_stream();
@@ -48,7 +43,11 @@ async fn process_sse_stream(
         // Process every complete line currently in the buffer.
         while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
             // The line is bytes [0..nl]; strip a trailing CR if present.
-            let line_end = if nl > 0 && buf[nl - 1] == b'\r' { nl - 1 } else { nl };
+            let line_end = if nl > 0 && buf[nl - 1] == b'\r' {
+                nl - 1
+            } else {
+                nl
+            };
             // Drain the line (including the `\n`) into an owned Vec. This
             // releases the borrow on `buf` so the drain compiles, and avoids
             // cloning the whole remaining tail (O(n²) in the old impl). The

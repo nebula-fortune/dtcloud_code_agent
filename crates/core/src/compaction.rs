@@ -5,10 +5,10 @@
 //! - The remaining assistant/tool work is summarized in-place
 //! - Dropped originals are archived to `~/.dtcloud-code/archive/{timestamp}.jsonl`
 
+use crate::error::Result;
 use crate::message::{Message, Role};
 use crate::provider::{Provider, Request};
 use crate::session::Session;
-use crate::error::Result;
 use std::path::{Path, PathBuf};
 use tracing;
 
@@ -67,10 +67,7 @@ pub async fn compact(
         return Ok(0); // Too few messages to compact
     }
 
-    tracing::info!(
-        messages = messages.len(),
-        "starting context compaction"
-    );
+    tracing::info!(messages = messages.len(), "starting context compaction");
 
     // Partition: keep user turns and digests verbatim, fold the rest.
     let mut kept = Vec::new();
@@ -141,7 +138,11 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
                 Role::Assistant => "assistant",
                 Role::Tool => "tool",
             };
-            format!("{}: {}", role, m.content.chars().take(500).collect::<String>())
+            format!(
+                "{}: {}",
+                role,
+                m.content.chars().take(500).collect::<String>()
+            )
         })
         .collect();
 

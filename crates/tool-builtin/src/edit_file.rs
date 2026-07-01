@@ -44,24 +44,29 @@ impl Tool for EditFile {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
-        let content = tokio::fs::read_to_string(&args.path).await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("failed to read {}: {}", args.path, e)
-            ))?;
+        let content = tokio::fs::read_to_string(&args.path).await.map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to read {}: {}",
+                args.path, e
+            ))
+        })?;
 
         let count = content.matches(&args.old_string).count();
         if count == 0 {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("old_string not found in {}", args.path)
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "old_string not found in {}",
+                args.path
+            )));
         }
         if count > 1 && !args.replace_all {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("old_string found {} times in {}; set replace_all=true or make old_string unique", count, args.path)
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "old_string found {} times in {}; set replace_all=true or make old_string unique",
+                count, args.path
+            )));
         }
 
         let new_content = if args.replace_all {
@@ -70,10 +75,14 @@ impl Tool for EditFile {
             content.replacen(&args.old_string, &args.new_string, 1)
         };
 
-        tokio::fs::write(&args.path, &new_content).await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("failed to write {}: {}", args.path, e)
-            ))?;
+        tokio::fs::write(&args.path, &new_content)
+            .await
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "failed to write {}: {}",
+                    args.path, e
+                ))
+            })?;
 
         Ok(format!("Replaced {} occurrence(s) in {}", count, args.path))
     }

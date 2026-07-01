@@ -68,8 +68,9 @@ impl Tool for Bash {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         // Pre-flight safety net: refuse obviously destructive commands
         // (rm -rf /, dd to device, mkfs, fork bombs, …). This runs regardless
@@ -94,10 +95,12 @@ impl Tool for Bash {
                 .output(),
         )
         .await
-        .map_err(|_| dtcloud_code_core::error::CoreError::ToolError("command timed out".to_string()))?
-        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-            format!("failed to run command: {}", e)
-        ))?;
+        .map_err(|_| {
+            dtcloud_code_core::error::CoreError::ToolError("command timed out".to_string())
+        })?
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("failed to run command: {}", e))
+        })?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -115,7 +118,10 @@ impl Tool for Bash {
         }
 
         if !output.status.success() {
-            result.push_str(&format!("\n[exit code: {}]", output.status.code().unwrap_or(-1)));
+            result.push_str(&format!(
+                "\n[exit code: {}]",
+                output.status.code().unwrap_or(-1)
+            ));
         }
 
         Ok(result)
@@ -168,8 +174,15 @@ impl Bash {
             Ok(child.id())
         })
         .await
-        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("spawn task failed: {}", e)))?
-        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("failed to spawn background command: {}", e)))?;
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("spawn task failed: {}", e))
+        })?
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to spawn background command: {}",
+                e
+            ))
+        })?;
 
         Ok(format!(
             "Started in background.\npid: {}\nlog: {}\nFollow output with: tail -f {}",

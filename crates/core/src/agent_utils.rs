@@ -6,7 +6,11 @@ use serde_json;
 pub fn format_args_pretty(args: &str) -> String {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(args) {
         let s = serde_json::to_string_pretty(&val).unwrap_or_else(|_| args.to_string());
-        if s.len() > 200 { format!("{}…", &s[..200]) } else { s }
+        if s.len() > 200 {
+            format!("{}…", &s[..200])
+        } else {
+            s
+        }
     } else {
         args.to_string()
     }
@@ -28,12 +32,16 @@ pub fn extract_write_paths(tool_name: &str, args: &serde_json::Value) -> Vec<std
         Some(o) => o,
         None => return Vec::new(),
     };
-    let get_str = |key: &str| obj.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let get_str = |key: &str| {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+    };
 
     match tool_name {
-        "write_file" | "edit_file" => {
-            get_str("path").map(|p| vec![PathBuf::from(p)]).unwrap_or_default()
-        }
+        "write_file" | "edit_file" => get_str("path")
+            .map(|p| vec![PathBuf::from(p)])
+            .unwrap_or_default(),
         "move_file" => {
             let mut paths = Vec::new();
             if let Some(s) = get_str("source") {

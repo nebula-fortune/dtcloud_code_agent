@@ -35,20 +35,22 @@ pub fn run(action: PluginAction) -> anyhow::Result<()> {
                 if path.join("plugin.toml").exists() {
                     markers.push("mcp");
                 }
-                let m = if markers.is_empty() { "-".to_string() } else { markers.join(",") };
+                let m = if markers.is_empty() {
+                    "-".to_string()
+                } else {
+                    markers.join(",")
+                };
                 println!("  {} [{}] {}", name, m, path.display());
             }
             Ok(())
         }
-        PluginAction::Remove { name } => {
-            match dtcloud_code_core::plugin_install::remove(&name) {
-                Ok(true) => Ok(()),
-                Ok(false) => {
-                    println!("No plugin named '{}' is installed.", name);
-                    Ok(())
-                }
-                Err(e) => Err(anyhow::anyhow!("{}", e)),
+        PluginAction::Remove { name } => match dtcloud_code_core::plugin_install::remove(&name) {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                println!("No plugin named '{}' is installed.", name);
+                Ok(())
             }
-        }
+            Err(e) => Err(anyhow::anyhow!("{}", e)),
+        },
     }
 }

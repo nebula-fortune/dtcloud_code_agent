@@ -33,9 +33,10 @@ pub async fn edit_with_external_editor(initial: &str) -> std::io::Result<String>
         .await?;
 
     if !status.success() {
-        return Err(std::io::Error::other(
-            format!("Editor '{}' exited with error", editor),
-        ));
+        return Err(std::io::Error::other(format!(
+            "Editor '{}' exited with error",
+            editor
+        )));
     }
 
     let content = tokio::fs::read_to_string(&tmp).await?;

@@ -16,11 +16,15 @@ struct Args {
     max_results: usize,
 }
 
-fn default_max() -> usize { 8 }
+fn default_max() -> usize {
+    8
+}
 
 #[async_trait]
 impl Tool for WebSearch {
-    fn name(&self) -> &str { "web_search" }
+    fn name(&self) -> &str {
+        "web_search"
+    }
     fn description(&self) -> &str {
         "Search the web for information — returns titles, URLs, and snippets. Use to find documentation, APIs, or research libraries."
     }
@@ -34,11 +38,14 @@ impl Tool for WebSearch {
             "required": ["query"]
         })
     }
-    fn read_only(&self) -> bool { true }
+    fn read_only(&self) -> bool {
+        true
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         // Use DuckDuckGo HTML search (no API key needed).
         let url = format!(
@@ -52,16 +59,23 @@ impl Tool for WebSearch {
             .header("User-Agent", "Mozilla/5.0 (compatible; DtcloudCode/0.1)")
             .send()
             .await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("search request failed: {}", e)))?;
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "search request failed: {}",
+                    e
+                ))
+            })?;
 
         if !resp.status().is_success() {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("search returned status {}", resp.status())
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "search returned status {}",
+                resp.status()
+            )));
         }
 
-        let html = resp.text().await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {}", e)))?;
+        let html = resp.text().await.map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {}", e))
+        })?;
 
         // Parse results from DDG HTML.
         let results = parse_ddg_results(&html, args.max_results);
@@ -80,10 +94,13 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
     let _re_snippet = SNIPPET_RE.clone();
 
     for (i, cap) in re_result.captures_iter(html).enumerate() {
-        if i >= max { break; }
+        if i >= max {
+            break;
+        }
         let url = cap[1].to_string();
         let title = html2text::from_read(cap[2].as_bytes(), 200)
-            .trim().to_string();
+            .trim()
+            .to_string();
         results.push(format!("{}. {}\n   {}", i + 1, title, url));
     }
 
@@ -91,12 +108,18 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
     if results.is_empty() {
         let re_link = LINK_RE.clone();
         for (i, cap) in re_link.captures_iter(html).enumerate() {
-            if i >= max { break; }
+            if i >= max {
+                break;
+            }
             let url = cap[1].to_string();
             // Skip DDG internal URLs.
-            if url.contains("duckduckgo.com") || url.contains("ddg") { continue; }
+            if url.contains("duckduckgo.com") || url.contains("ddg") {
+                continue;
+            }
             results.push(format!("{}. {}", results.len() + 1, url));
-            if results.len() >= max { break; }
+            if results.len() >= max {
+                break;
+            }
         }
     }
 
@@ -106,21 +129,20 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
 static RESULT_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#).unwrap()
 });
-static SNIPPET_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#).unwrap()
-});
-static LINK_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"href="(https?://[^"]*)""#).unwrap()
-});
+static SNIPPET_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#).unwrap());
+static LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"href="(https?://[^"]*)""#).unwrap());
 
 mod urlencoding {
     pub fn encode(s: &str) -> String {
-        s.chars().map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
-                c.to_string()
-            } else {
-                format!("%{:02X}", c as u8)
-            }
-        }).collect()
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
+                    c.to_string()
+                } else {
+                    format!("%{:02X}", c as u8)
+                }
+            })
+            .collect()
     }
 }

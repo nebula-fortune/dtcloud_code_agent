@@ -41,7 +41,10 @@ impl McpClient {
 
         // Send initialized notification.
         self.transport
-            .notify("notifications/initialized", Value::Object(serde_json::Map::new()))
+            .notify(
+                "notifications/initialized",
+                Value::Object(serde_json::Map::new()),
+            )
             .await?;
 
         *self.initialized.lock().await = true;

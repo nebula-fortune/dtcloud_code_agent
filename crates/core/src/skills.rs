@@ -90,13 +90,22 @@ impl SkillRegistry {
                     }
                 }
 
-                return Some(Skill { name, description, template: body });
+                return Some(Skill {
+                    name,
+                    description,
+                    template: body,
+                });
             }
         }
 
         // No frontmatter — use first line as description.
         let mut lines = content.lines();
-        let description = lines.next().unwrap_or("").trim_start_matches('#').trim().to_string();
+        let description = lines
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('#')
+            .trim()
+            .to_string();
         let template = content.clone();
 
         Some(Skill {

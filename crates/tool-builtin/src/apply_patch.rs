@@ -34,12 +34,18 @@ struct Args {
     fuzzy: bool,
 }
 
-fn default_strip() -> bool { true }
-fn default_fuzzy() -> bool { true }
+fn default_strip() -> bool {
+    true
+}
+fn default_fuzzy() -> bool {
+    true
+}
 
 #[async_trait]
 impl Tool for ApplyPatch {
-    fn name(&self) -> &str { "apply_patch" }
+    fn name(&self) -> &str {
+        "apply_patch"
+    }
 
     fn description(&self) -> &str {
         "Apply a unified diff patch to a file. Parses standard diff format (---/+++ headers, @@ hunks). Supports fuzzy matching when exact context fails. Returns summary of applied hunks."
@@ -58,23 +64,29 @@ impl Tool for ApplyPatch {
         })
     }
 
-    fn read_only(&self) -> bool { false }
+    fn read_only(&self) -> bool {
+        false
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let file_path = Path::new(&args.path);
         if !file_path.exists() {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("File not found: {}", args.path),
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "File not found: {}",
+                args.path
+            )));
         }
 
-        let content = std::fs::read_to_string(file_path)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("Cannot read {}: {}", args.path, e),
-            ))?;
+        let content = std::fs::read_to_string(file_path).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "Cannot read {}: {}",
+                args.path, e
+            ))
+        })?;
 
         let lines: Vec<&str> = content.lines().collect();
         let patch_lines: Vec<&str> = args.patch.lines().collect();
@@ -83,10 +95,12 @@ impl Tool for ApplyPatch {
             Ok(new_lines) => {
                 let modified = new_lines.join("\n");
                 if modified != content {
-                    std::fs::write(file_path, &modified)
-                        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                            format!("Cannot write {}: {}", args.path, e),
-                        ))?;
+                    std::fs::write(file_path, &modified).map_err(|e| {
+                        dtcloud_code_core::error::CoreError::ToolError(format!(
+                            "Cannot write {}: {}",
+                            args.path, e
+                        ))
+                    })?;
                 }
                 Ok(format!(
                     "✅ Patch applied to {}. {} lines → {} lines.",
@@ -95,19 +109,16 @@ impl Tool for ApplyPatch {
                     new_lines.len(),
                 ))
             }
-            Err(e) => Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("Patch failed: {}", e),
-            )),
+            Err(e) => Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "Patch failed: {}",
+                e
+            ))),
         }
     }
 }
 
 /// Internal patch application logic, operating on Vec<&str> slices.
-fn apply_patch_internal(
-    content: &[&str],
-    patch: &[&str],
-    fuzzy: bool,
-) -> IResult<Vec<String>> {
+fn apply_patch_internal(content: &[&str], patch: &[&str], fuzzy: bool) -> IResult<Vec<String>> {
     // Find all hunk headers (lines starting with @@).
     let mut hunks: Vec<(usize, &[&str])> = Vec::new();
     let mut i = 0;
@@ -152,23 +163,27 @@ fn apply_patch_internal(
 
 /// Apply a single hunk (the @@ header + context/lines) to the buffer.
 /// Returns the new buffer after applying the hunk.
-fn apply_hunk(
-    lines: &[String],
-    hunk_lines: &[&str],
-    fuzzy: bool,
-) -> IResult<Vec<String>> {
+fn apply_hunk(lines: &[String], hunk_lines: &[&str], fuzzy: bool) -> IResult<Vec<String>> {
     // Parse hunk header: @@ -line[,count] +line[,count] @@
     let header = hunk_lines[0];
     let (old_line, _old_count, _new_line, _new_count) = parse_hunk_header(header)?;
 
     // Parse hunk body into tagged entries, preserving order.
-    struct Entry { kind: char, text: String }
+    struct Entry {
+        kind: char,
+        text: String,
+    }
     let mut entries: Vec<Entry> = Vec::new();
     for line in &hunk_lines[1..] {
-        if line.is_empty() { continue; }
+        if line.is_empty() {
+            continue;
+        }
         let c = line.chars().next().unwrap();
         if c == ' ' || c == '-' || c == '+' {
-            entries.push(Entry { kind: c, text: line[1..].to_string() });
+            entries.push(Entry {
+                kind: c,
+                text: line[1..].to_string(),
+            });
         }
     }
 
@@ -188,9 +203,8 @@ fn apply_hunk(
     )?;
 
     // Build the new lines: keep context (' '), add added ('+'), skip removed ('-').
-    let mut result: Vec<String> = Vec::with_capacity(
-        lines.len() + entries.len() - orig_lines.len(),
-    );
+    let mut result: Vec<String> =
+        Vec::with_capacity(lines.len() + entries.len() - orig_lines.len());
     result.extend_from_slice(&lines[..pos]);
     for e in &entries {
         if e.kind != '-' {
@@ -212,7 +226,10 @@ fn find_hunk_position(
     // Try exact match first at the hinted position (0-indexed).
     let hint = hint_line.saturating_sub(1);
     if hint + orig.len() <= lines.len() {
-        let slice: Vec<&str> = lines[hint..hint + orig.len()].iter().map(|s| s.as_str()).collect();
+        let slice: Vec<&str> = lines[hint..hint + orig.len()]
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
         if slice == orig {
             return Ok(hint);
         }
@@ -220,7 +237,10 @@ fn find_hunk_position(
 
     // Scan forward from hint.
     for start in hint..lines.len().saturating_sub(orig.len()) {
-        let slice: Vec<&str> = lines[start..start + orig.len()].iter().map(|s| s.as_str()).collect();
+        let slice: Vec<&str> = lines[start..start + orig.len()]
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
         if slice == orig {
             return Ok(start);
         }
@@ -241,7 +261,11 @@ fn find_hunk_position(
             }
             // Bonus for being close to hint.
             let dist: usize = hint_line.saturating_sub(start).saturating_sub(1);
-            let bonus = if dist < 20 { 20usize.saturating_sub(dist) } else { 0 };
+            let bonus = if dist < 20 {
+                20usize.saturating_sub(dist)
+            } else {
+                0
+            };
             let total = score + bonus;
             if total > best_score {
                 best_score = total;
@@ -267,7 +291,10 @@ fn find_hunk_position(
 /// Parse "@@ -line,count +line,count @@" → (old_line, old_count, new_line, new_count).
 fn parse_hunk_header(header: &str) -> IResult<(usize, usize, usize, usize)> {
     // Strip @@ markers.
-    let inner = header.trim().trim_start_matches("@@ ").trim_end_matches(" @@");
+    let inner = header
+        .trim()
+        .trim_start_matches("@@ ")
+        .trim_end_matches(" @@");
     let parts: Vec<&str> = inner.split(' ').collect();
     if parts.len() < 2 {
         return Err(format!("Invalid hunk header: {}", header));
@@ -276,11 +303,17 @@ fn parse_hunk_header(header: &str) -> IResult<(usize, usize, usize, usize)> {
     let parse_chunk = |s: &str| -> IResult<(usize, usize)> {
         let s = s.trim_start_matches('-').trim_start_matches('+');
         if let Some((line_str, count_str)) = s.split_once(',') {
-            let line = line_str.parse::<usize>().map_err(|e| format!("Invalid line number '{}': {}", line_str, e))?;
-            let count = count_str.parse::<usize>().map_err(|e| format!("Invalid count '{}': {}", count_str, e))?;
+            let line = line_str
+                .parse::<usize>()
+                .map_err(|e| format!("Invalid line number '{}': {}", line_str, e))?;
+            let count = count_str
+                .parse::<usize>()
+                .map_err(|e| format!("Invalid count '{}': {}", count_str, e))?;
             Ok((line, count))
         } else {
-            let line = s.parse::<usize>().map_err(|e| format!("Invalid line number '{}': {}", s, e))?;
+            let line = s
+                .parse::<usize>()
+                .map_err(|e| format!("Invalid line number '{}': {}", s, e))?;
             Ok((line, 1))
         }
     };
@@ -297,11 +330,7 @@ mod tests {
 
     #[test]
     fn test_simple_patch() {
-        let content = vec![
-            "fn hello() {",
-            "    println!(\"old\");",
-            "}",
-        ];
+        let content = vec!["fn hello() {", "    println!(\"old\");", "}"];
         let patch = vec![
             "@@ -1,3 +1,3 @@",
             " fn hello() {",
@@ -336,13 +365,7 @@ mod tests {
     #[test]
     fn test_fuzzy_fallback() {
         // Hunk hints at line 5 but content has only 4 lines before the match.
-        let content = vec![
-            "line1",
-            "line2",
-            "fn old_func() {",
-            "    return 1;",
-            "}",
-        ];
+        let content = vec!["line1", "line2", "fn old_func() {", "    return 1;", "}"];
         let patch = vec![
             "@@ -3,3 +3,3 @@",
             " fn old_func() {",
@@ -356,11 +379,7 @@ mod tests {
 
     #[test]
     fn test_add_lines() {
-        let content = vec![
-            "fn main() {",
-            "    let x = 1;",
-            "}",
-        ];
+        let content = vec!["fn main() {", "    let x = 1;", "}"];
         let patch = vec![
             "@@ -1,3 +1,5 @@",
             " fn main() {",

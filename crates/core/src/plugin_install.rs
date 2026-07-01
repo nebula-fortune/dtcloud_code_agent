@@ -38,16 +38,26 @@ impl InstallOutcome {
         eprintln!("\n\x1b[32m✓ Installed plugin '{}'\x1b[0m", self.name);
         eprintln!("  path: {}", self.clone_path.display());
         if !self.skills.is_empty() {
-            eprintln!("  skills ({}): {}", self.skills.len(), self.skills.join(", "));
+            eprintln!(
+                "  skills ({}): {}",
+                self.skills.len(),
+                self.skills.join(", ")
+            );
         }
         if !self.commands.is_empty() {
-            eprintln!("  commands ({}): {}", self.commands.len(), self.commands.join(", "));
+            eprintln!(
+                "  commands ({}): {}",
+                self.commands.len(),
+                self.commands.join(", ")
+            );
         }
         if self.plugin_toml.is_some() {
             eprintln!("  MCP servers: declared in plugin.toml (merge pending)");
         }
         if self.skills.is_empty() && self.commands.is_empty() && self.plugin_toml.is_none() {
-            eprintln!("  \x1b[33m(no skills/commands/MCP config found — plugin may be empty)\x1b[0m");
+            eprintln!(
+                "  \x1b[33m(no skills/commands/MCP config found — plugin may be empty)\x1b[0m"
+            );
         }
     }
 }
@@ -74,9 +84,15 @@ impl std::fmt::Display for InstallError {
             InstallError::CloneFailed(s) => write!(f, "git clone failed: {}", s),
             InstallError::HomeUnavailable(s) => write!(f, "home dir unavailable: {}", s),
             InstallError::AlreadyInstalled(n) => {
-                write!(f, "plugin '{}' already installed (use `/plugin remove {}` first)", n, n)
+                write!(
+                    f,
+                    "plugin '{}' already installed (use `/plugin remove {}` first)",
+                    n, n
+                )
             }
-            InstallError::InvalidRepoUrl => write!(f, "could not derive a plugin name from the URL"),
+            InstallError::InvalidRepoUrl => {
+                write!(f, "could not derive a plugin name from the URL")
+            }
         }
     }
 }
@@ -85,9 +101,8 @@ impl std::error::Error for InstallError {}
 
 /// Root of the per-user dtcloud-code data dir (`~/.dtcloud-code`), created if missing.
 fn dtcloud_code_home() -> Result<PathBuf, InstallError> {
-    let home = std::env::var("HOME").map_err(|_| {
-        InstallError::HomeUnavailable("$HOME is not set".to_string())
-    })?;
+    let home = std::env::var("HOME")
+        .map_err(|_| InstallError::HomeUnavailable("$HOME is not set".to_string()))?;
     let dir = PathBuf::from(home).join(".dtcloud-code");
     std::fs::create_dir_all(&dir).map_err(|e| {
         InstallError::HomeUnavailable(format!("create {} failed: {}", dir.display(), e))
@@ -106,7 +121,13 @@ pub fn plugin_name_from_url(url: &str) -> Option<String> {
     // Sanitize: keep alnum, dash, underscore, dot.
     let sanitized: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if sanitized.is_empty() {
         None
@@ -138,7 +159,9 @@ pub fn install(repo_url: &str) -> Result<InstallOutcome, InstallError> {
         .output()
         .map_err(|e| InstallError::CloneFailed(format!("spawn git: {}", e)))?;
     if !clone_out.status.success() {
-        let stderr = String::from_utf8_lossy(&clone_out.stderr).trim().to_string();
+        let stderr = String::from_utf8_lossy(&clone_out.stderr)
+            .trim()
+            .to_string();
         // Clean up partial clone if any.
         let _ = std::fs::remove_dir_all(&clone_path);
         return Err(InstallError::CloneFailed(stderr));
@@ -231,7 +254,10 @@ fn surface_skills(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<Stri
     }
 
     // Case 2 & 3: scan a skills directory for <name>/SKILL.md.
-    for skills_dir in [clone_root.join(".dtcloud-code").join("skills"), clone_root.join("skills")] {
+    for skills_dir in [
+        clone_root.join(".dtcloud-code").join("skills"),
+        clone_root.join("skills"),
+    ] {
         if !skills_dir.is_dir() {
             continue;
         }
@@ -275,7 +301,10 @@ fn surface_commands(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<St
     let dest = home.join("commands").join(plugin_name);
     let mut surfaced = Vec::new();
 
-    for commands_dir in [clone_root.join(".dtcloud-code").join("commands"), clone_root.join("commands")] {
+    for commands_dir in [
+        clone_root.join(".dtcloud-code").join("commands"),
+        clone_root.join("commands"),
+    ] {
         if !commands_dir.is_dir() {
             continue;
         }
@@ -335,12 +364,27 @@ mod tests {
 
     #[test]
     fn name_from_url_handles_common_shapes() {
-        assert_eq!(plugin_name_from_url("https://github.com/foo/bar.git"), Some("bar".into()));
-        assert_eq!(plugin_name_from_url("git@github.com:foo/bar"), Some("bar".into()));
-        assert_eq!(plugin_name_from_url("https://atomgit.com/a/b/c.git"), Some("c".into()));
-        assert_eq!(plugin_name_from_url("ssh://git@host/x/y.git/"), Some("y".into()));
+        assert_eq!(
+            plugin_name_from_url("https://github.com/foo/bar.git"),
+            Some("bar".into())
+        );
+        assert_eq!(
+            plugin_name_from_url("git@github.com:foo/bar"),
+            Some("bar".into())
+        );
+        assert_eq!(
+            plugin_name_from_url("https://atomgit.com/a/b/c.git"),
+            Some("c".into())
+        );
+        assert_eq!(
+            plugin_name_from_url("ssh://git@host/x/y.git/"),
+            Some("y".into())
+        );
         // Sanitization: spaces/special chars become underscores.
-        assert_eq!(plugin_name_from_url("https://h/o/weird name.git"), Some("weird_name".into()));
+        assert_eq!(
+            plugin_name_from_url("https://h/o/weird name.git"),
+            Some("weird_name".into())
+        );
         // Empty / no slash → None.
         assert_eq!(plugin_name_from_url(""), None);
         assert_eq!(plugin_name_from_url("   "), None);

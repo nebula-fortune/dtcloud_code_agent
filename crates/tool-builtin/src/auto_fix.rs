@@ -15,12 +15,18 @@ struct Args {
     max_iterations: u32,
 }
 
-fn default_check_command() -> String { "cargo check 2>&1".to_string() }
-fn default_max_iterations() -> u32 { 5 }
+fn default_check_command() -> String {
+    "cargo check 2>&1".to_string()
+}
+fn default_max_iterations() -> u32 {
+    5
+}
 
 #[async_trait]
 impl Tool for AutoFix {
-    fn name(&self) -> &str { "auto_fix" }
+    fn name(&self) -> &str {
+        "auto_fix"
+    }
     fn description(&self) -> &str {
         "Run a linter/typechecker, parse errors, and iteratively fix them. Default: cargo check. Stops when clean or max iterations reached."
     }
@@ -33,11 +39,14 @@ impl Tool for AutoFix {
             }
         })
     }
-    fn read_only(&self) -> bool { false }
+    fn read_only(&self) -> bool {
+        false
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let mut iteration = 0u32;
         let mut log = Vec::new();
@@ -45,7 +54,10 @@ impl Tool for AutoFix {
         loop {
             iteration += 1;
             if iteration > args.max_iterations {
-                log.push(format!("Reached max iterations ({}) — stopping.", args.max_iterations));
+                log.push(format!(
+                    "Reached max iterations ({}) — stopping.",
+                    args.max_iterations
+                ));
                 break;
             }
 
@@ -58,7 +70,12 @@ impl Tool for AutoFix {
                 .arg(&args.check_command)
                 .output()
                 .await
-                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("failed to run check: {}", e)))?;
+                .map_err(|e| {
+                    dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "failed to run check: {}",
+                        e
+                    ))
+                })?;
 
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -98,7 +115,9 @@ fn parse_errors(output: &str) -> Vec<String> {
         } else {
             errors.push(line);
         }
-        if errors.len() >= 20 { break; }
+        if errors.len() >= 20 {
+            break;
+        }
     }
     if errors.is_empty() {
         // Fallback: return first few non-empty lines.

@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use serde::Deserialize;
 use regex::Regex;
+use serde::Deserialize;
 use std::path::Path;
 
 pub struct Grep;
@@ -49,13 +49,13 @@ impl Tool for Grep {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
-        let re = Regex::new(&args.pattern)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("invalid regex: {}", e)
-            ))?;
+        let re = Regex::new(&args.pattern).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {}", e))
+        })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
         let base_path = Path::new(&base);
@@ -87,7 +87,9 @@ async fn search_dir(dir: &Path, re: &Regex, context: usize, results: &mut Vec<St
         if ft.is_dir() {
             // Skip hidden and common build dirs.
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | "__pycache__") {
+            if name.starts_with('.')
+                || matches!(name.as_str(), "target" | "node_modules" | "__pycache__")
+            {
                 continue;
             }
             // Box the recursive call to satisfy the compiler.

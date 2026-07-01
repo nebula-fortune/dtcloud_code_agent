@@ -41,7 +41,8 @@ pub async fn chat(
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> = std::sync::Arc::from(provider);
+    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
+        std::sync::Arc::from(provider);
 
     // Build tool registry with all built-ins + codegraph tools.
     let mut registry = dtcloud_code_core::tool::Registry::new();
@@ -58,7 +59,9 @@ pub async fn chat(
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&super::default_system_prompt());
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+        &super::default_system_prompt(),
+    );
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
@@ -66,7 +69,8 @@ pub async fn chat(
     };
 
     // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
@@ -77,9 +81,9 @@ pub async fn chat(
     {
         let sid = agent.session_id().to_string();
         if !sid.is_empty() {
-            agent = agent.with_undo_manager(
-                std::sync::Arc::new(dtcloud_code_core::undo::UndoManager::new(&sid))
-            );
+            agent = agent.with_undo_manager(std::sync::Arc::new(
+                dtcloud_code_core::undo::UndoManager::new(&sid),
+            ));
         }
     }
     let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
@@ -94,7 +98,8 @@ pub async fn chat(
 
     // Background session manager + completion notifications.
     let mut bg_manager = dtcloud_code_core::bg_session::BgManager::new();
-    let (bg_tx, mut bg_rx) = tokio::sync::mpsc::unbounded_channel::<(usize, dtcloud_code_core::bg_session::BgStatus)>();
+    let (bg_tx, mut bg_rx) =
+        tokio::sync::mpsc::unbounded_channel::<(usize, dtcloud_code_core::bg_session::BgStatus)>();
 
     // Print welcome.
     eprintln!("\x1b[1mDtcloudCode\x1b[0m — DeepSeek-native AI coding agent");
@@ -224,7 +229,8 @@ pub async fn chat_tui(
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> = std::sync::Arc::from(provider);
+    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
+        std::sync::Arc::from(provider);
 
     let mut registry = dtcloud_code_core::tool::Registry::new();
     for tool in dtcloud_code_tool_builtin::all_builtins() {
@@ -236,7 +242,9 @@ pub async fn chat_tui(
     let registry = std::sync::Arc::new(registry);
 
     let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&super::default_system_prompt());
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+        &super::default_system_prompt(),
+    );
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
@@ -270,10 +278,7 @@ fn build_permission_gate(
         &config.permissions.allow,
         &config.permissions.ask,
     );
-    Some(
-        dtcloud_code_permission::Gate::new(policy, /* interactive */ true)
-            .into_permission_gate(),
-    )
+    Some(dtcloud_code_permission::Gate::new(policy, /* interactive */ true).into_permission_gate())
 }
 
 enum SlashCommandResult {
@@ -297,7 +302,9 @@ async fn handle_slash_command(
             eprintln!("  /help, /h                    — Show this help");
             eprintln!("  /quit, /q                    — Quit");
             eprintln!("  /clear                       — Clear conversation history");
-            eprintln!("  /undo                        — Undo the last write tool (snapshot rollback)");
+            eprintln!(
+                "  /undo                        — Undo the last write tool (snapshot rollback)"
+            );
             eprintln!("  /redo                        — Redo the last undone write");
             eprintln!("  /changes                     — Show recent file changes in this session");
             eprintln!("  /image <path>                — Read an image file (base64 + metadata for vision models)");
@@ -328,8 +335,7 @@ async fn handle_slash_command(
         }
         "/undo" => {
             let agent_lock = agent.lock().await;
-            let result = agent_lock.undo_manager.as_ref()
-                .and_then(|m| m.undo());
+            let result = agent_lock.undo_manager.as_ref().and_then(|m| m.undo());
             match result {
                 Some(msg) => eprintln!("\x1b[36m{}\x1b[0m", msg),
                 None => eprintln!("\x1b[33mNothing to undo.\x1b[0m"),
@@ -338,8 +344,7 @@ async fn handle_slash_command(
         }
         "/redo" => {
             let agent_lock = agent.lock().await;
-            let result = agent_lock.undo_manager.as_ref()
-                .and_then(|m| m.redo());
+            let result = agent_lock.undo_manager.as_ref().and_then(|m| m.redo());
             match result {
                 Some(msg) => eprintln!("\x1b[36m{}\x1b[0m", msg),
                 None => eprintln!("\x1b[33mNothing to redo.\x1b[0m"),
@@ -348,7 +353,9 @@ async fn handle_slash_command(
         }
         "/changes" => {
             let agent_lock = agent.lock().await;
-            let changes = agent_lock.undo_manager.as_ref()
+            let changes = agent_lock
+                .undo_manager
+                .as_ref()
                 .map(|m| m.recent_changes(10))
                 .unwrap_or_default();
             if changes.is_empty() {
@@ -356,13 +363,21 @@ async fn handle_slash_command(
             } else {
                 eprintln!("\x1b[1mRecent file changes:\x1b[0m");
                 for (i, c) in changes.iter().enumerate() {
-                    eprintln!("  {}. \x1b[36m{}\x1b[0m (\x1b[33m{}\x1b[0m)", i + 1, c.file, c.tool);
+                    eprintln!(
+                        "  {}. \x1b[36m{}\x1b[0m (\x1b[33m{}\x1b[0m)",
+                        i + 1,
+                        c.file,
+                        c.tool
+                    );
                 }
             }
             SlashCommandResult::Continue
         }
         _ => {
-            eprintln!("\x1b[33mUnknown command: {}\x1b[0m  Type /help for available commands.", input);
+            eprintln!(
+                "\x1b[33mUnknown command: {}\x1b[0m  Type /help for available commands.",
+                input
+            );
             SlashCommandResult::Continue
         }
     }
@@ -443,8 +458,11 @@ async fn handle_plugin_command(input: &str) {
                 Ok(_) => {
                     eprintln!("Skills/commands are surfaced to ~/.dtcloud-code/ and load on next session.");
                     if tokio::fs::read_to_string(
-                        std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins"
-                    ).await.is_ok() {
+                        std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins",
+                    )
+                    .await
+                    .is_ok()
+                    {
                         // Placeholder for future MCP config merge.
                     }
                     eprintln!("\x1b[90mNote: restart `dtcloud-code chat` for new MCP servers to register.\x1b[0m");
@@ -454,46 +472,52 @@ async fn handle_plugin_command(input: &str) {
                 }
             }
         }
-        "list" => {
-            match dtcloud_code_core::plugin_install::list_installed() {
-                Ok(plugins) if plugins.is_empty() => {
-                    eprintln!("No plugins installed. Try: /plugin install <git-url>");
-                }
-                Ok(plugins) => {
-                    eprintln!("\n\x1b[1mInstalled plugins ({}):\x1b[0m", plugins.len());
-                    for (name, path) in &plugins {
-                        let skill_marker = if path.join("SKILL.md").exists()
-                            || path.join(".dtcloud-code").join("skills").is_dir()
-                            || path.join("skills").is_dir()
-                        {
-                            "skills"
-                        } else {
-                            ""
-                        };
-                        let cmd_marker = if path.join(".dtcloud-code").join("commands").is_dir()
-                            || path.join("commands").is_dir()
-                        {
-                            "cmds"
-                        } else {
-                            ""
-                        };
-                        let mcp_marker = if path.join("plugin.toml").exists() { "mcp" } else { "" };
-                        let markers = [skill_marker, cmd_marker, mcp_marker]
-                            .iter()
-                            .filter(|s| !s.is_empty())
-                            .copied()
-                            .collect::<Vec<_>>()
-                            .join(",");
-                        let markers = if markers.is_empty() { "-".to_string() } else { markers };
-                        eprintln!("  \x1b[36m{}\x1b[0m [{}] {}", name, markers, path.display());
-                    }
-                    eprintln!();
-                }
-                Err(e) => {
-                    eprintln!("\x1b[31mList failed:\x1b[0m {}", e);
-                }
+        "list" => match dtcloud_code_core::plugin_install::list_installed() {
+            Ok(plugins) if plugins.is_empty() => {
+                eprintln!("No plugins installed. Try: /plugin install <git-url>");
             }
-        }
+            Ok(plugins) => {
+                eprintln!("\n\x1b[1mInstalled plugins ({}):\x1b[0m", plugins.len());
+                for (name, path) in &plugins {
+                    let skill_marker = if path.join("SKILL.md").exists()
+                        || path.join(".dtcloud-code").join("skills").is_dir()
+                        || path.join("skills").is_dir()
+                    {
+                        "skills"
+                    } else {
+                        ""
+                    };
+                    let cmd_marker = if path.join(".dtcloud-code").join("commands").is_dir()
+                        || path.join("commands").is_dir()
+                    {
+                        "cmds"
+                    } else {
+                        ""
+                    };
+                    let mcp_marker = if path.join("plugin.toml").exists() {
+                        "mcp"
+                    } else {
+                        ""
+                    };
+                    let markers = [skill_marker, cmd_marker, mcp_marker]
+                        .iter()
+                        .filter(|s| !s.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let markers = if markers.is_empty() {
+                        "-".to_string()
+                    } else {
+                        markers
+                    };
+                    eprintln!("  \x1b[36m{}\x1b[0m [{}] {}", name, markers, path.display());
+                }
+                eprintln!();
+            }
+            Err(e) => {
+                eprintln!("\x1b[31mList failed:\x1b[0m {}", e);
+            }
+        },
         "remove" => {
             let name = match parts.next() {
                 Some(n) => n,
@@ -513,7 +537,10 @@ async fn handle_plugin_command(input: &str) {
             }
         }
         other => {
-            eprintln!("\x1b[33mUnknown /plugin subcommand:\x1b[0m {}  (install|list|remove)", other);
+            eprintln!(
+                "\x1b[33mUnknown /plugin subcommand:\x1b[0m {}  (install|list|remove)",
+                other
+            );
         }
     }
 }
@@ -534,7 +561,10 @@ fn handle_image_command(input: &str) {
         Ok(output) => {
             // Print a truncated version — the base64 payload can be huge.
             let lines: Vec<&str> = output.lines().collect();
-            let meta_lines = lines.iter().take_while(|l| !l.starts_with("base64:")).count();
+            let meta_lines = lines
+                .iter()
+                .take_while(|l| !l.starts_with("base64:"))
+                .count();
             for line in &lines[..meta_lines] {
                 eprintln!("  {}", line);
             }
@@ -543,7 +573,9 @@ fn handle_image_command(input: &str) {
                 if let Some(bl) = lines.iter().find(|l| l.starts_with("base64_length:")) {
                     eprintln!("  {}", bl);
                 }
-                eprintln!("  \x1b[90m(base64 payload omitted for display — tool has full data)\x1b[0m");
+                eprintln!(
+                    "  \x1b[90m(base64 payload omitted for display — tool has full data)\x1b[0m"
+                );
             }
         }
         Err(e) => {

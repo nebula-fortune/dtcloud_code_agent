@@ -15,7 +15,9 @@ struct Args {
 
 #[async_trait]
 impl Tool for ReadSymbol {
-    fn name(&self) -> &str { "read_symbol" }
+    fn name(&self) -> &str {
+        "read_symbol"
+    }
     fn description(&self) -> &str {
         "Read the complete source of a single symbol (function/class/struct/method) by name. Returns the exact lines with line numbers."
     }
@@ -29,16 +31,23 @@ impl Tool for ReadSymbol {
             "required": ["file_path", "symbol_name"]
         })
     }
-    fn read_only(&self) -> bool { true }
+    fn read_only(&self) -> bool {
+        true
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
-        let content = tokio::fs::read_to_string(&args.file_path).await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("failed to read {}: {}", args.file_path, e)
-            ))?;
+        let content = tokio::fs::read_to_string(&args.file_path)
+            .await
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "failed to read {}: {}",
+                    args.file_path, e
+                ))
+            })?;
 
         let lines: Vec<&str> = content.lines().collect();
 
@@ -50,14 +59,21 @@ impl Tool for ReadSymbol {
             let pattern3 = format!("{}<", args.symbol_name);
             let pattern4 = format!("{}:", args.symbol_name);
             let pattern5 = format!("{} {{", args.symbol_name);
-            l.contains(&pattern) || l.contains(&pattern2) || l.contains(&pattern3) || l.contains(&pattern4) || l.contains(&pattern5)
+            l.contains(&pattern)
+                || l.contains(&pattern2)
+                || l.contains(&pattern3)
+                || l.contains(&pattern4)
+                || l.contains(&pattern5)
         });
 
         let start = match start_line {
             Some(i) => i,
-            None => return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("symbol '{}' not found in {}", args.symbol_name, args.file_path)
-            )),
+            None => {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "symbol '{}' not found in {}",
+                    args.symbol_name, args.file_path
+                )))
+            }
         };
 
         // Determine the end of the symbol by tracking brace depth.
@@ -68,8 +84,13 @@ impl Tool for ReadSymbol {
         for (i, line) in lines.iter().enumerate().skip(start) {
             for ch in line.chars() {
                 match ch {
-                    '{' => { brace_depth += 1; found_open = true; }
-                    '}' => { brace_depth = brace_depth.saturating_sub(1); }
+                    '{' => {
+                        brace_depth += 1;
+                        found_open = true;
+                    }
+                    '}' => {
+                        brace_depth = brace_depth.saturating_sub(1);
+                    }
                     _ => {}
                 }
             }

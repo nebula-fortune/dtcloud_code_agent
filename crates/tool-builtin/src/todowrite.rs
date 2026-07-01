@@ -112,8 +112,9 @@ impl Tool for TodoWrite {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let session = current_session_id();
         let mut task_list = TaskList::load(&session);
@@ -155,9 +156,10 @@ impl Tool for TodoWrite {
                     t.done = true;
                     desc = t.description.clone();
                 } else {
-                    return Err(dtcloud_code_core::error::CoreError::ToolError(
-                        format!("todowrite: no task with id #{}", args.id),
-                    ));
+                    return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "todowrite: no task with id #{}",
+                        args.id
+                    )));
                 }
                 task_list.save(&session);
                 Ok(format!("✅ Task #{} completed: {}", args.id, desc))
@@ -170,15 +172,17 @@ impl Tool for TodoWrite {
                     task_list.save(&session);
                     Ok(format!("🗑️ Removed task #{}", args.id))
                 } else {
-                    Err(dtcloud_code_core::error::CoreError::ToolError(
-                        format!("todowrite: no task with id #{}", args.id),
-                    ))
+                    Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "todowrite: no task with id #{}",
+                        args.id
+                    )))
                 }
             }
 
-            other => Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("todowrite: unknown action '{}'. Use: add, list, complete, remove", other),
-            )),
+            other => Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "todowrite: unknown action '{}'. Use: add, list, complete, remove",
+                other
+            ))),
         }
     }
 }

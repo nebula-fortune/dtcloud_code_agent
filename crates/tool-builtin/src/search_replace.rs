@@ -25,7 +25,9 @@ struct Args {
 
 #[async_trait]
 impl Tool for SearchReplace {
-    fn name(&self) -> &str { "search_replace" }
+    fn name(&self) -> &str {
+        "search_replace"
+    }
     fn description(&self) -> &str {
         "Find and replace text across many files at once. Supports literal or regex matching with $1/$2 capture groups. Use dry_run=true to preview without modifying."
     }
@@ -43,21 +45,26 @@ impl Tool for SearchReplace {
             "required": ["search", "replace"]
         })
     }
-    fn read_only(&self) -> bool { false }
+    fn read_only(&self) -> bool {
+        false
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
         let base_path = Path::new(&base);
 
         let re = if args.regex {
-            Regex::new(&args.search)
-                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {}", e)))?
+            Regex::new(&args.search).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {}", e))
+            })?
         } else {
-            Regex::new(&regex::escape(&args.search))
-                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("regex error: {}", e)))?
+            Regex::new(&regex::escape(&args.search)).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!("regex error: {}", e))
+            })?
         };
 
         let mut results = Vec::new();
@@ -73,16 +80,23 @@ impl Tool for SearchReplace {
             &mut results,
             &mut total_replacements,
             &mut total_files,
-        ).await;
+        )
+        .await;
 
         if results.is_empty() {
             Ok("No matches found".to_string())
         } else {
             let mut out = results.join("\n");
             if args.dry_run {
-                out.push_str(&format!("\n\n[dry run] Would replace {} occurrences in {} files", total_replacements, total_files));
+                out.push_str(&format!(
+                    "\n\n[dry run] Would replace {} occurrences in {} files",
+                    total_replacements, total_files
+                ));
             } else {
-                out.push_str(&format!("\n\nReplaced {} occurrences in {} files", total_replacements, total_files));
+                out.push_str(&format!(
+                    "\n\nReplaced {} occurrences in {} files",
+                    total_replacements, total_files
+                ));
             }
             Ok(out)
         }
@@ -100,23 +114,57 @@ async fn search_and_replace_dir(
     total_replacements: &mut usize,
     total_files: &mut usize,
 ) {
-    let mut entries = match tokio::fs::read_dir(dir).await { Ok(e) => e, Err(_) => return };
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(e) => e,
+        Err(_) => return,
+    };
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        let ft = match entry.file_type().await { Ok(ft) => ft, Err(_) => continue };
+        let ft = match entry.file_type().await {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
         if ft.is_dir() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | ".git" | "__pycache__") { continue; }
-            Box::pin(search_and_replace_dir(&path, re, replace, glob_pattern, dry_run, results, total_replacements, total_files)).await;
+            if name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "target" | "node_modules" | ".git" | "__pycache__"
+                )
+            {
+                continue;
+            }
+            Box::pin(search_and_replace_dir(
+                &path,
+                re,
+                replace,
+                glob_pattern,
+                dry_run,
+                results,
+                total_replacements,
+                total_files,
+            ))
+            .await;
         } else if ft.is_file() {
             // Check glob filter.
             if let Some(pattern) = glob_pattern {
                 if let Ok(glob) = glob::Pattern::new(pattern) {
                     let rel = path.to_string_lossy();
-                    if !glob.matches(&rel) { continue; }
+                    if !glob.matches(&rel) {
+                        continue;
+                    }
                 }
             }
-            process_file(&path, re, replace, dry_run, results, total_replacements, total_files).await;
+            process_file(
+                &path,
+                re,
+                replace,
+                dry_run,
+                results,
+                total_replacements,
+                total_files,
+            )
+            .await;
         }
     }
 }
@@ -130,7 +178,10 @@ async fn process_file(
     total_replacements: &mut usize,
     total_files: &mut usize,
 ) {
-    let content = match tokio::fs::read_to_string(path).await { Ok(c) => c, Err(_) => return };
+    let content = match tokio::fs::read_to_string(path).await {
+        Ok(c) => c,
+        Err(_) => return,
+    };
 
     let mut file_replacements = 0usize;
     let mut new_content = String::new();
@@ -153,11 +204,17 @@ async fn process_file(
         last_end = m.end();
     }
 
-    if file_replacements == 0 { return; }
+    if file_replacements == 0 {
+        return;
+    }
 
     new_content.push_str(&content[last_end..]);
 
-    results.push(format!("{}: {} replacement(s)", path.display(), file_replacements));
+    results.push(format!(
+        "{}: {} replacement(s)",
+        path.display(),
+        file_replacements
+    ));
     *total_replacements += file_replacements;
     *total_files += 1;
 

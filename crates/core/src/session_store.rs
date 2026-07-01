@@ -41,7 +41,7 @@ where
             created_at  TEXT NOT NULL DEFAULT (datetime('now')),
             PRIMARY KEY (id, seq)
         );
-        CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);"
+        CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);",
     )?;
     f(&conn).map_err(|e| e.into())
 }
@@ -276,7 +276,10 @@ mod tests {
         };
         append_message(&sid, &msg).unwrap();
         let sessions = list_sessions();
-        let info = sessions.iter().find(|s| s.id == sid).expect("session should exist");
+        let info = sessions
+            .iter()
+            .find(|s| s.id == sid)
+            .expect("session should exist");
         assert_eq!(info.message_count, 1);
         assert!(info.preview.contains("hello"));
         delete_session(&sid).unwrap();

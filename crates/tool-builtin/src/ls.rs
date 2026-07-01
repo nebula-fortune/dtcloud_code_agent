@@ -37,20 +37,21 @@ impl Tool for Ls {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
-        let mut entries = tokio::fs::read_dir(&args.path).await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("failed to list {}: {}", args.path, e)
-            ))?;
+        let mut entries = tokio::fs::read_dir(&args.path).await.map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to list {}: {}",
+                args.path, e
+            ))
+        })?;
 
         let mut result = Vec::new();
-        while let Some(entry) = entries.next_entry().await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("read_dir error: {}", e)
-            ))?
-        {
+        while let Some(entry) = entries.next_entry().await.map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("read_dir error: {}", e))
+        })? {
             let name = entry.file_name().to_string_lossy().to_string();
             let is_dir = entry
                 .file_type()

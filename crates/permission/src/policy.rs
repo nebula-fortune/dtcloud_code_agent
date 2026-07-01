@@ -39,10 +39,7 @@ impl FromStr for Rule {
             // `None` because `:` `*` had already been stripped) in its place
             // and silently accepted these.
             if !s.ends_with(')') {
-                return Err(format!(
-                    "invalid rule '{}': missing closing parenthesis",
-                    s
-                ));
+                return Err(format!("invalid rule '{}': missing closing parenthesis", s));
             }
             let tool = s[..open].to_string();
             let inner = &s[open + 1..s.len() - 1];
@@ -109,12 +106,7 @@ pub struct Policy {
 impl Policy {
     /// Decide whether to allow/ask/deny a tool call.
     /// Priority: deny > ask > allow > fallback.
-    pub fn decide(
-        &self,
-        tool_name: &str,
-        read_only: bool,
-        subject: &str,
-    ) -> Decision {
+    pub fn decide(&self, tool_name: &str, read_only: bool, subject: &str) -> Decision {
         // Check deny first (highest priority).
         if self.matches(&self.deny, tool_name, subject) {
             return Decision::Deny;
@@ -181,12 +173,7 @@ fn glob_match(pattern: &str, subject: &str) -> bool {
 }
 
 /// Build a Policy from config strings.
-pub fn policy_from_config(
-    mode: &str,
-    deny: &[String],
-    allow: &[String],
-    ask: &[String],
-) -> Policy {
+pub fn policy_from_config(mode: &str, deny: &[String], allow: &[String], ask: &[String]) -> Policy {
     let mode = match mode {
         "allow" => Decision::Allow,
         "deny" => Decision::Deny,
@@ -195,7 +182,10 @@ pub fn policy_from_config(
 
     Policy {
         mode,
-        allow: allow.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
+        allow: allow
+            .iter()
+            .filter_map(|s| Rule::from_str(s).ok())
+            .collect(),
         ask: ask.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
         deny: deny.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
     }
@@ -224,7 +214,11 @@ mod tests {
         // "Bash(go test:*" is missing the closing paren — previously this was
         // silently misparsed; now it must be an error.
         let res = Rule::from_str("Bash(go test:*");
-        assert!(res.is_err(), "missing close paren must be rejected: {:?}", res);
+        assert!(
+            res.is_err(),
+            "missing close paren must be rejected: {:?}",
+            res
+        );
     }
 
     #[test]
@@ -232,7 +226,11 @@ mod tests {
         // "go test:*" has no parens at all — a bare prefix rule is ambiguous
         // (no tool family) and must be rejected, not treated as a family rule.
         let res = Rule::from_str("go test:*");
-        assert!(res.is_err(), "bare prefix rule without parens must be rejected: {:?}", res);
+        assert!(
+            res.is_err(),
+            "bare prefix rule without parens must be rejected: {:?}",
+            res
+        );
     }
 
     #[test]

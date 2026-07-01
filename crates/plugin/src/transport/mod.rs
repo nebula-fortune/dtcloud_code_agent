@@ -1,7 +1,7 @@
 //! MCP transport trait and implementations: stdio and streamable-http.
 
-pub mod stdio;
 pub mod http;
+pub mod stdio;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -79,8 +79,14 @@ mod tests {
     fn test_expand_env_vars() {
         std::env::set_var("TEST_MCP_KEY", "secret123");
         assert_eq!(expand_env_vars("key=${TEST_MCP_KEY}"), "key=secret123");
-        assert_eq!(expand_env_vars("key=${TEST_MCP_KEY:-fallback}"), "key=secret123");
-        assert_eq!(expand_env_vars("key=${NONEXISTENT_VAR:-fallback}"), "key=fallback");
+        assert_eq!(
+            expand_env_vars("key=${TEST_MCP_KEY:-fallback}"),
+            "key=secret123"
+        );
+        assert_eq!(
+            expand_env_vars("key=${NONEXISTENT_VAR:-fallback}"),
+            "key=fallback"
+        );
         assert_eq!(expand_env_vars("no vars here"), "no vars here");
         std::env::remove_var("TEST_MCP_KEY");
     }

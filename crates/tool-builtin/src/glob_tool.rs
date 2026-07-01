@@ -40,8 +40,9 @@ impl Tool for Glob {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let _base = args.path.unwrap_or_else(|| ".".to_string());
         let pattern = args.pattern;
@@ -54,9 +55,9 @@ impl Tool for Glob {
                 require_literal_leading_dot: false,
             },
         )
-        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-            format!("invalid glob pattern: {}", e)
-        ))?
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid glob pattern: {}", e))
+        })?
         .filter_map(|r| r.ok())
         .map(|p| p.display().to_string())
         .collect();

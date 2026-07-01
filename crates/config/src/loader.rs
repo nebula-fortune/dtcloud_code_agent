@@ -19,10 +19,7 @@ pub type Result<T> = std::result::Result<T, LoadError>;
 /// 2. User config (~/.dtcloud-code/config.toml)
 /// 3. Project config (./dtcloud-code)
 /// 4. CLI flag overrides (passed as arguments)
-pub fn load(
-    project_config: Option<&Path>,
-    model_override: Option<&str>,
-) -> Result<Config> {
+pub fn load(project_config: Option<&Path>, model_override: Option<&str>) -> Result<Config> {
     // Start with defaults.
     let mut config = Config::default();
 
@@ -146,6 +143,9 @@ allow = []
 
     std::fs::write(path, &content)?;
     println!("\nCreated dtcloud-code");
-    println!("Make sure your API key is set: export {}=sk-...", api_key_env);
+    println!(
+        "Make sure your API key is set: export {}=sk-...",
+        api_key_env
+    );
     Ok(())
 }

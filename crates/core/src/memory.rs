@@ -24,7 +24,11 @@ impl Memory {
                 if path.extension().and_then(|e| e.to_str()) != Some("md") {
                     continue;
                 }
-                let key = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                let key = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
                 if let Ok(value) = std::fs::read_to_string(&path) {
                     entries.insert(key, value);
                 }
@@ -75,7 +79,12 @@ impl Memory {
         }
 
         let n = self.entries.len() as f64;
-        let avgdl = self.entries.values().map(|v| tokenize(v).len() as f64).sum::<f64>() / n;
+        let avgdl = self
+            .entries
+            .values()
+            .map(|v| tokenize(v).len() as f64)
+            .sum::<f64>()
+            / n;
 
         // IDF for each term: log((N - df + 0.5) / (df + 0.5) + 1)
         let mut df = HashMap::<String, usize>::new();
@@ -98,10 +107,13 @@ impl Memory {
             }
         }
 
-        let idf: HashMap<String, f64> = df.into_iter().map(|(term, freq)| {
-            let idf_val = ((n - freq as f64 + 0.5) / (freq as f64 + 0.5) + 1.0).ln();
-            (term, idf_val)
-        }).collect();
+        let idf: HashMap<String, f64> = df
+            .into_iter()
+            .map(|(term, freq)| {
+                let idf_val = ((n - freq as f64 + 0.5) / (freq as f64 + 0.5) + 1.0).ln();
+                (term, idf_val)
+            })
+            .collect();
 
         // Score each entry.
         let mut scored: Vec<(f64, &str, &str)> = Vec::new();
@@ -159,12 +171,19 @@ impl Memory {
         });
         entries.reverse();
         entries.truncate(k);
-        entries.into_iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect()
     }
 
     /// List all memory entries.
     pub fn list(&self) -> Vec<(&str, &str)> {
-        let mut entries: Vec<_> = self.entries.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let mut entries: Vec<_> = self
+            .entries
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         entries.sort_by_key(|(k, _)| *k);
         entries
     }
@@ -193,9 +212,14 @@ mod tests {
     fn bm25_ranks_relevant_higher() {
         let mut m = Memory::default();
         // Bypass disk — just populate entries directly.
-        m.entries.insert("rust".into(), "Rust is a systems programming language".into());
-        m.entries.insert("python".into(), "Python is a scripting language".into());
-        m.entries.insert("go".into(), "Go is a compiled language".into());
+        m.entries.insert(
+            "rust".into(),
+            "Rust is a systems programming language".into(),
+        );
+        m.entries
+            .insert("python".into(), "Python is a scripting language".into());
+        m.entries
+            .insert("go".into(), "Go is a compiled language".into());
         let results = m.search("rust programming");
         assert!(!results.is_empty());
         assert_eq!(results[0].0, "rust"); // most relevant first

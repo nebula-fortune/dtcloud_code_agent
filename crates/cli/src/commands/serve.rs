@@ -1,7 +1,7 @@
 //! Serve command: start a local web frontend for the agent.
 
-use std::sync::Arc;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use tokio::sync::Mutex;
 
 /// Shared agent state for the web server.
@@ -61,7 +61,9 @@ pub async fn serve(
     let registry = Arc::new(registry);
 
     let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&super::default_system_prompt());
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+        &super::default_system_prompt(),
+    );
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
@@ -71,7 +73,8 @@ pub async fn serve(
     // Build the agent. In yolo mode, no permission gate; otherwise the
     // non-interactive web context denies `ask` decisions (there is no stdin to
     // prompt against). Previously `ask` silently allowed, bypassing the policy.
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if !yolo {
         let policy = dtcloud_code_permission::policy_from_config(
             &config.permissions.mode,
@@ -92,7 +95,8 @@ pub async fn serve(
     let state = AppState { agent, registry };
 
     // Parse address.
-    let addr: SocketAddr = addr.parse()
+    let addr: SocketAddr = addr
+        .parse()
         .map_err(|e| anyhow::anyhow!("invalid address '{}': {}", addr, e))?;
 
     // Build the HTTP app.
@@ -137,7 +141,12 @@ async fn health() -> axum::Json<serde_json::Value> {
 async fn tools_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> axum::Json<serde_json::Value> {
-    let names: Vec<String> = state.registry.list().iter().map(|t| t.name().to_string()).collect();
+    let names: Vec<String> = state
+        .registry
+        .list()
+        .iter()
+        .map(|t| t.name().to_string())
+        .collect();
     axum::Json(serde_json::json!({ "tools": names }))
 }
 
@@ -178,10 +187,7 @@ async fn chat_handler(
                 .map(|m| m.content.clone())
                 .unwrap_or_default();
 
-            let (prompt, completion) = (
-                agent.token_usage().0,
-                agent.token_usage().1,
-            );
+            let (prompt, completion) = (agent.token_usage().0, agent.token_usage().1);
 
             axum::Json(serde_json::json!({
                 "reply": reply,
@@ -192,24 +198,20 @@ async fn chat_handler(
                 }
             }))
         }
-        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-            axum::Json(serde_json::json!({
-                "reply": "",
-                "error": "cancelled"
-            }))
-        }
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => axum::Json(serde_json::json!({
+            "reply": "",
+            "error": "cancelled"
+        })),
         Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
             axum::Json(serde_json::json!({
                 "reply": "",
                 "error": "max steps exceeded"
             }))
         }
-        Err(e) => {
-            axum::Json(serde_json::json!({
-                "reply": "",
-                "error": format!("{}", e)
-            }))
-        }
+        Err(e) => axum::Json(serde_json::json!({
+            "reply": "",
+            "error": format!("{}", e)
+        })),
     }
 }
 
@@ -217,16 +219,34 @@ async fn chat_handler(
 async fn chat_stream_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
-) -> axum::response::Sse<std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>>> {
+) -> axum::response::Sse<
+    std::pin::Pin<
+        Box<
+            dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>
+                + Send,
+        >,
+    >,
+> {
     use futures::StreamExt;
 
-    let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let message = body
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
 
     if message.trim().is_empty() {
-        let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
-            Box::pin(futures::stream::iter(vec![Ok(
-                axum::response::sse::Event::default().event("error").data("empty message")
-            )]));
+        let stream: std::pin::Pin<
+            Box<
+                dyn futures::Stream<
+                        Item = Result<axum::response::sse::Event, std::convert::Infallible>,
+                    > + Send,
+            >,
+        > = Box::pin(futures::stream::iter(vec![Ok(
+            axum::response::sse::Event::default()
+                .event("error")
+                .data("empty message"),
+        )]));
         return axum::response::Sse::new(stream);
     }
 

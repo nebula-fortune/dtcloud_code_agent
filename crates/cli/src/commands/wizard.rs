@@ -24,7 +24,10 @@ pub fn first_run_wizard() -> Result<(), String> {
     io::stderr().flush().map_err(|e| e.to_string())?;
 
     let mut input = String::new();
-    io::stdin().lock().read_line(&mut input).map_err(|e| e.to_string())?;
+    io::stdin()
+        .lock()
+        .read_line(&mut input)
+        .map_err(|e| e.to_string())?;
     let lang = match input.trim() {
         "2" => "zh",
         _ => "en",
@@ -41,29 +44,53 @@ pub fn first_run_wizard() -> Result<(), String> {
     io::stderr().flush().map_err(|e| e.to_string())?;
 
     input.clear();
-    io::stdin().lock().read_line(&mut input).map_err(|e| e.to_string())?;
+    io::stdin()
+        .lock()
+        .read_line(&mut input)
+        .map_err(|e| e.to_string())?;
 
-    let (name, kind, base_url, model, api_key_env): (String,String,String,String,String) = {
+    let (name, kind, base_url, model, api_key_env): (String, String, String, String, String) = {
         let choice: usize = input.trim().parse().unwrap_or(1);
         if choice >= 1 && choice <= presets.len() {
             let (preset_name, _) = presets[choice - 1];
             let preset = dtcloud_code_core::provider_presets::get_preset(preset_name)
                 .unwrap_or_else(|| panic!("Preset '{}' not found — this is a bug", preset_name));
-            (preset_name.into(), preset.kind, preset.base_url, preset.model, preset.api_key_env)
+            (
+                preset_name.into(),
+                preset.kind,
+                preset.base_url,
+                preset.model,
+                preset.api_key_env,
+            )
         } else {
             eprint!("  Base URL: ");
             io::stderr().flush().map_err(|e| e.to_string())?;
             let mut url = String::new();
-            io::stdin().lock().read_line(&mut url).map_err(|e| e.to_string())?;
+            io::stdin()
+                .lock()
+                .read_line(&mut url)
+                .map_err(|e| e.to_string())?;
             eprint!("  Model: ");
             io::stderr().flush().map_err(|e| e.to_string())?;
             let mut m = String::new();
-            io::stdin().lock().read_line(&mut m).map_err(|e| e.to_string())?;
+            io::stdin()
+                .lock()
+                .read_line(&mut m)
+                .map_err(|e| e.to_string())?;
             eprint!("  API key env var: ");
             io::stderr().flush().map_err(|e| e.to_string())?;
             let mut env_var = String::new();
-            io::stdin().lock().read_line(&mut env_var).map_err(|e| e.to_string())?;
-            ("custom".into(), "openai".into(), url.trim().into(), m.trim().into(), env_var.trim().into())
+            io::stdin()
+                .lock()
+                .read_line(&mut env_var)
+                .map_err(|e| e.to_string())?;
+            (
+                "custom".into(),
+                "openai".into(),
+                url.trim().into(),
+                m.trim().into(),
+                env_var.trim().into(),
+            )
         }
     };
 
@@ -75,7 +102,10 @@ pub fn first_run_wizard() -> Result<(), String> {
     io::stderr().flush().map_err(|e| e.to_string())?;
 
     input.clear();
-    io::stdin().lock().read_line(&mut input).map_err(|e| e.to_string())?;
+    io::stdin()
+        .lock()
+        .read_line(&mut input)
+        .map_err(|e| e.to_string())?;
     if input.trim().eq_ignore_ascii_case("n") {
         eprintln!("Cancelled.");
         return Ok(());
@@ -84,7 +114,11 @@ pub fn first_run_wizard() -> Result<(), String> {
     // Write dtcloud-code. Prefer the current directory; if that fails
     // (read-only cwd, permission denied), fall back to the user-level
     // config at ~/.dtcloud-code/config.toml so setup still succeeds.
-    let lang_line = if lang == "zh" { "language = \"zh\"\n" } else { "" };
+    let lang_line = if lang == "zh" {
+        "language = \"zh\"\n"
+    } else {
+        ""
+    };
     let content = format!(
         r#"{lang_line}default_model = "{name}"
 
@@ -109,11 +143,15 @@ allow = []
     let (written_path, is_user_level) = match std::fs::write("dtcloud-code.toml", &content) {
         Ok(()) => ("dtcloud-code.toml".to_string(), false),
         Err(e) => {
-            eprintln!("\n\x1b[33mCould not write dtcloud-code in current directory ({}).\x1b[0m", e);
+            eprintln!(
+                "\n\x1b[33mCould not write dtcloud-code in current directory ({}).\x1b[0m",
+                e
+            );
             eprintln!("Falling back to user-level config...");
             let home = std::env::var("HOME").map_err(|_| "$HOME is not set".to_string())?;
             let dir = format!("{}/.dtcloud-code", home);
-            std::fs::create_dir_all(&dir).map_err(|e| format!("create ~/.dtcloud-code failed: {}", e))?;
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("create ~/.dtcloud-code failed: {}", e))?;
             let path = format!("{}/config.toml", dir);
             std::fs::write(&path, &content).map_err(|e| format!("write {} failed: {}", path, e))?;
             (path, true)

@@ -45,20 +45,24 @@ impl Tool for ReadImage {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let path = Path::new(&args.path);
         if !path.exists() {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("file not found: {}", args.path)
-            ));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "file not found: {}",
+                args.path
+            )));
         }
 
-        let metadata = std::fs::metadata(path)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("cannot stat {}: {}", args.path, e)
-            ))?;
+        let metadata = std::fs::metadata(path).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "cannot stat {}: {}",
+                args.path, e
+            ))
+        })?;
 
         let file_size = metadata.len();
         let format = guess_format(path);
@@ -66,25 +70,24 @@ impl Tool for ReadImage {
 
         let mut result = format!(
             "path: {}\nformat: {}\nsize: {} bytes\ndimensions: {}x{}",
-            args.path,
-            format,
-            file_size,
-            width,
-            height
+            args.path, format, file_size, width, height
         );
 
         if !args.metadata_only {
             // Read and base64-encode.
-            let data = std::fs::read(path)
-                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                    format!("cannot read {}: {}", args.path, e)
-                ))?;
+            let data = std::fs::read(path).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "cannot read {}: {}",
+                    args.path, e
+                ))
+            })?;
 
             // Cap at 20 MB to avoid blowing up context.
             if data.len() > 20 * 1024 * 1024 {
-                return Err(dtcloud_code_core::error::CoreError::ToolError(
-                    format!("image too large ({} bytes, max 20 MB)", data.len())
-                ));
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "image too large ({} bytes, max 20 MB)",
+                    data.len()
+                )));
             }
 
             use base64::Engine;
@@ -183,10 +186,9 @@ pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
     let home = std::env::var("HOME")
         .map_err(|_| dtcloud_code_core::error::CoreError::ToolError("$HOME not set".to_string()))?;
     let dir = format!("{}/.dtcloud-code/images", home);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-            format!("create {} failed: {}", dir, e)
-        ))?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        dtcloud_code_core::error::CoreError::ToolError(format!("create {} failed: {}", dir, e))
+    })?;
 
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -208,10 +210,9 @@ pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
 
     let filename = format!("clipboard_{}.{}", timestamp, ext);
     let path = format!("{}/{}", dir, filename);
-    std::fs::write(&path, data)
-        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-            format!("write {} failed: {}", path, e)
-        ))?;
+    std::fs::write(&path, data).map_err(|e| {
+        dtcloud_code_core::error::CoreError::ToolError(format!("write {} failed: {}", path, e))
+    })?;
 
     Ok(path)
 }
@@ -255,11 +256,11 @@ mod tests {
     fn save_clipboard_image_writes_file() {
         // 1x1 red pixel PNG.
         let png_1x1: &[u8] = &[
-            0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,
-            0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x08,0x02,0x00,0x00,0x00,0x90,0x77,0x53,
-            0xDE,0x00,0x00,0x00,0x0C,0x49,0x44,0x41,0x54,0x08,0xD7,0x63,0xF8,0xCF,0xC0,0x00,
-            0x00,0x00,0x02,0x00,0x01,0xE2,0x21,0xBC,0x33,0x00,0x00,0x00,0x00,0x49,0x45,0x4E,
-            0x44,0xAE,0x42,0x60,0x82,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0xE2, 0x21, 0xBC,
+            0x33, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
         ];
         let path = save_clipboard_image(png_1x1).unwrap();
         assert!(path.ends_with(".png"));

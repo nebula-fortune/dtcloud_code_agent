@@ -78,7 +78,9 @@ impl Sandbox {
         let resolved = self.resolve_path(path);
 
         for forbidden in &self.forbid_read {
-            let forbidden_resolved = forbidden.canonicalize().unwrap_or_else(|_| forbidden.clone());
+            let forbidden_resolved = forbidden
+                .canonicalize()
+                .unwrap_or_else(|_| forbidden.clone());
             if resolved.starts_with(&forbidden_resolved) {
                 return Err(format!(
                     "path '{}' is in forbidden read directory '{}'",
@@ -202,7 +204,11 @@ mod tests {
         // Non-existent path that escapes via .. — the bug this fixes.
         let escaped = tmp.join("../../../etc/passwd");
         let res = sb.check_write(&escaped);
-        assert!(res.is_err(), "escape via .. must be rejected, got {:?}", res);
+        assert!(
+            res.is_err(),
+            "escape via .. must be rejected, got {:?}",
+            res
+        );
         std::fs::remove_dir_all(&tmp).ok();
     }
 
@@ -212,7 +218,10 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let sb = sandbox_in(&tmp);
         let res = sb.check_write(Path::new("/etc/passwd"));
-        assert!(res.is_err(), "absolute path outside workspace must be rejected");
+        assert!(
+            res.is_err(),
+            "absolute path outside workspace must be rejected"
+        );
         std::fs::remove_dir_all(&tmp).ok();
     }
 

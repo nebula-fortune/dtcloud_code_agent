@@ -1,7 +1,5 @@
 //! Project instructions: load .dtcloud-code.md and inject into system prompt.
 
-
-
 /// Load project instructions from .dtcloud-code.md in the current or parent directories.
 pub fn load_project_instructions() -> Option<String> {
     // Search from current dir upward.

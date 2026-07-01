@@ -165,10 +165,7 @@ impl Gate {
                             }
                             Ok(())
                         }
-                        Approval::Deny => Err(format!(
-                            "tool '{}' denied by user",
-                            tool_name
-                        )),
+                        Approval::Deny => Err(format!("tool '{}' denied by user", tool_name)),
                     }
                 } else {
                     // Non-interactive (serve / run / --simple): an explicit
@@ -189,9 +186,7 @@ impl Gate {
         // Wrap in Arc so every invocation shares one Policy + SessionGrants
         // instead of cloning the Policy on each tool call.
         let this = Arc::new(self);
-        Box::new(move |tool_name, read_only, args| {
-            this.check(tool_name, read_only, args)
-        })
+        Box::new(move |tool_name, read_only, args| this.check(tool_name, read_only, args))
     }
 }
 
@@ -208,22 +203,14 @@ mod tests {
     fn non_interactive_ask_denies() {
         // Regression: previously Ask returned Ok(()) unconditionally.
         let gate = Gate::new(policy("ask"), false);
-        let res = gate.check(
-            "Bash",
-            false,
-            &serde_json::json!({ "command": "ls" }),
-        );
+        let res = gate.check("Bash", false, &serde_json::json!({ "command": "ls" }));
         assert!(res.is_err(), "non-interactive ask must deny, got {:?}", res);
     }
 
     #[test]
     fn deny_rule_blocks() {
-        let p = crate::policy::policy_from_config(
-            "allow",
-            &["Bash(rm -rf*)".to_string()],
-            &[],
-            &[],
-        );
+        let p =
+            crate::policy::policy_from_config("allow", &["Bash(rm -rf*)".to_string()], &[], &[]);
         let gate = Gate::new(p, false);
         let res = gate.check(
             "Bash",
@@ -247,12 +234,7 @@ mod tests {
     #[test]
     fn family_alias_matches_edit_rule() {
         // README documents `Edit(docs/**)`; the real tool is `edit_file`.
-        let p = crate::policy::policy_from_config(
-            "deny",
-            &[],
-            &["Edit(docs/**)".to_string()],
-            &[],
-        );
+        let p = crate::policy::policy_from_config("deny", &[], &["Edit(docs/**)".to_string()], &[]);
         let gate = Gate::new(p, false);
         let res = gate.check(
             "edit_file",

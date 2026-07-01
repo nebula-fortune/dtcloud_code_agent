@@ -1,11 +1,11 @@
 //! Permission layer: per-call gating for tool execution.
 
-mod policy;
-mod gate;
-pub mod sandbox;
 pub mod approver;
 pub mod bash_safety;
+mod gate;
+mod policy;
+pub mod sandbox;
 
-pub use policy::{Decision, Policy, Rule, policy_from_config};
 pub use gate::Gate;
+pub use policy::{policy_from_config, Decision, Policy, Rule};
 pub use sandbox::Sandbox;

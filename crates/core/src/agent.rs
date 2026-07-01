@@ -1,5 +1,6 @@
 //! Agent: the main loop that drives provider → tool calls → provider → ...
 
+use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_result};
 use crate::error::{CoreError, Result};
 use crate::message::Message;
 use crate::provider::{Chunk, Provider, Request};
@@ -8,7 +9,6 @@ use crate::session::Session;
 use crate::session_store;
 use crate::tool::Registry;
 use std::path::Path;
-use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_result};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -21,10 +21,19 @@ pub enum StreamEvent {
     TextDelta(String),
     /// A tool call is starting.
     #[serde(rename = "tool_call")]
-    ToolCall { name: String, id: String, arguments: String },
+    ToolCall {
+        name: String,
+        id: String,
+        arguments: String,
+    },
     /// A tool call finished.
     #[serde(rename = "tool_result")]
-    ToolResult { name: String, id: String, result: String, success: bool },
+    ToolResult {
+        name: String,
+        id: String,
+        result: String,
+        success: bool,
+    },
     /// The turn is complete.
     #[serde(rename = "done")]
     Done,
@@ -34,7 +43,8 @@ pub enum StreamEvent {
 }
 
 /// Callback for permission decisions. Returns Ok(()) if allowed, Err(reason) if denied.
-pub type PermissionGate = Box<dyn Fn(&str, bool, &serde_json::Value) -> std::result::Result<(), String> + Send + Sync>;
+pub type PermissionGate =
+    Box<dyn Fn(&str, bool, &serde_json::Value) -> std::result::Result<(), String> + Send + Sync>;
 
 /// Agent configuration.
 #[derive(Debug, Clone)]
@@ -112,7 +122,11 @@ impl Agent {
     }
 
     /// Attach provider/registry so the agent can spawn sub-agents.
-    pub fn with_subagent_capability(mut self, provider: Arc<dyn Provider>, registry: Arc<Registry>) -> Self {
+    pub fn with_subagent_capability(
+        mut self,
+        provider: Arc<dyn Provider>,
+        registry: Arc<Registry>,
+    ) -> Self {
         self.subagent_provider = Some(provider);
         self.subagent_registry = Some(registry);
         self
@@ -182,7 +196,10 @@ impl Agent {
     }
 
     /// Set a channel to forward stream events (for SSE/web).
-    pub fn with_chunk_sender(mut self, tx: tokio::sync::mpsc::UnboundedSender<StreamEvent>) -> Self {
+    pub fn with_chunk_sender(
+        mut self,
+        tx: tokio::sync::mpsc::UnboundedSender<StreamEvent>,
+    ) -> Self {
         self.chunk_tx = Some(tx);
         self
     }
@@ -196,7 +213,10 @@ impl Agent {
 
     /// Temporarily swap in a chunk sender for a streaming run.
     /// Returns the previous sender (likely None) so it can be restored after.
-    pub fn swap_chunk_sender(&mut self, tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>) -> Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>> {
+    pub fn swap_chunk_sender(
+        &mut self,
+        tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
+    ) -> Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>> {
         std::mem::replace(&mut self.chunk_tx, tx)
     }
 
@@ -472,7 +492,10 @@ impl Agent {
         }
 
         if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
-            return Err(CoreError::ToolError(format!("Permission denied: {}", reason)));
+            return Err(CoreError::ToolError(format!(
+                "Permission denied: {}",
+                reason
+            )));
         }
 
         // Snapshot files before write tools execute (for undo/redo).
@@ -500,20 +523,33 @@ impl Agent {
 
     /// Execute the special "subagent" tool: spawn a child Agent with a role.
     async fn execute_subagent(&self, args: &serde_json::Value) -> Result<String> {
-        let role = args.get("role").and_then(|v| v.as_str()).unwrap_or("general");
+        let role = args
+            .get("role")
+            .and_then(|v| v.as_str())
+            .unwrap_or("general");
         let task = args.get("task").and_then(|v| v.as_str()).unwrap_or("");
 
         if task.is_empty() {
-            return Err(CoreError::ToolError("subagent: 'task' field is required".to_string()));
+            return Err(CoreError::ToolError(
+                "subagent: 'task' field is required".to_string(),
+            ));
         }
 
-        let provider = self.subagent_provider
+        let provider = self
+            .subagent_provider
             .as_ref()
-            .ok_or_else(|| CoreError::ToolError("subagent: no provider configured (call with_subagent_capability)".to_string()))?
+            .ok_or_else(|| {
+                CoreError::ToolError(
+                    "subagent: no provider configured (call with_subagent_capability)".to_string(),
+                )
+            })?
             .clone();
-        let registry = self.subagent_registry
+        let registry = self
+            .subagent_registry
             .as_ref()
-            .ok_or_else(|| CoreError::ToolError("subagent: no tool registry configured".to_string()))?
+            .ok_or_else(|| {
+                CoreError::ToolError("subagent: no tool registry configured".to_string())
+            })?
             .clone();
 
         let role_prompt = match role {
@@ -540,17 +576,19 @@ impl Agent {
         match result {
             Ok(()) => {
                 let messages = sub_agent.session().messages();
-                let reply = messages.iter()
+                let reply = messages
+                    .iter()
                     .rev()
                     .find(|m| m.role == crate::message::Role::Assistant)
                     .map(|m| m.content.clone())
                     .unwrap_or_else(|| "(no response)".to_string());
                 let (pt, ct) = sub_agent.token_usage();
-                Ok(format!("[subagent:{} tokens={}+{}]\n{}", role, pt, ct, reply))
+                Ok(format!(
+                    "[subagent:{} tokens={}+{}]\n{}",
+                    role, pt, ct, reply
+                ))
             }
-            Err(e) => {
-                Ok(format!("[subagent:{} error] {}", role, e))
-            }
+            Err(e) => Ok(format!("[subagent:{} error] {}", role, e)),
         }
     }
 

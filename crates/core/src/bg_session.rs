@@ -52,11 +52,14 @@ impl BgManager {
         let id = self.next_id;
         self.next_id += 1;
 
-        self.sessions.insert(id, BgSession {
+        self.sessions.insert(
             id,
-            prompt: prompt.clone(),
-            status: BgStatus::Running,
-        });
+            BgSession {
+                id,
+                prompt: prompt.clone(),
+                status: BgStatus::Running,
+            },
+        );
 
         let agent_clone = agent.clone();
         let prompt_clone = prompt.clone();

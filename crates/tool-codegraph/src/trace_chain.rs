@@ -10,8 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 /// Cached call-extraction regex (see trace_callers for rationale).
-static CALL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
+static CALL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
 
 pub struct TraceChain;
 
@@ -25,7 +24,9 @@ struct Args {
 
 #[async_trait]
 impl Tool for TraceChain {
-    fn name(&self) -> &str { "trace_chain" }
+    fn name(&self) -> &str {
+        "trace_chain"
+    }
     fn description(&self) -> &str {
         "Find the shortest call chain between two symbols (BFS, max 10 hops). Example: from=main, to=db_query."
     }
@@ -40,11 +41,14 @@ impl Tool for TraceChain {
             "required": ["from", "to"]
         })
     }
-    fn read_only(&self) -> bool { true }
+    fn read_only(&self) -> bool {
+        true
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
         let base_path = Path::new(&base);
@@ -63,15 +67,27 @@ impl Tool for TraceChain {
 
         while let Some((sym, path)) = queue.pop_front() {
             if sym == args.to {
-                let result: Vec<String> = path.iter().enumerate()
+                let result: Vec<String> = path
+                    .iter()
+                    .enumerate()
                     .map(|(i, s)| {
-                        if i == 0 { s.clone() } else { format!("  → {}", s) }
+                        if i == 0 {
+                            s.clone()
+                        } else {
+                            format!("  → {}", s)
+                        }
                     })
                     .collect();
-                return Ok(format!("Chain found ({} hops):\n{}", path.len() - 1, result.join("\n")));
+                return Ok(format!(
+                    "Chain found ({} hops):\n{}",
+                    path.len() - 1,
+                    result.join("\n")
+                ));
             }
 
-            if path.len() > max_hops { continue; }
+            if path.len() > max_hops {
+                continue;
+            }
 
             if let Some(callees) = call_graph.get(&sym) {
                 for callee in callees {
@@ -85,7 +101,10 @@ impl Tool for TraceChain {
             }
         }
 
-        Ok(format!("No call chain found from '{}' to '{}' (within {} hops)", args.from, args.to, max_hops))
+        Ok(format!(
+            "No call chain found from '{}' to '{}' (within {} hops)",
+            args.from, args.to, max_hops
+        ))
     }
 }
 
@@ -96,13 +115,22 @@ async fn build_forward_call_graph(dir: &Path) -> HashMap<String, Vec<String>> {
 }
 
 async fn scan_dir(dir: &Path, graph: &mut HashMap<String, Vec<String>>) {
-    let mut entries = match tokio::fs::read_dir(dir).await { Ok(e) => e, Err(_) => return };
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(e) => e,
+        Err(_) => return,
+    };
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        let ft = match entry.file_type().await { Ok(ft) => ft, Err(_) => continue };
+        let ft = match entry.file_type().await {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
         if ft.is_dir() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | ".git") { continue; }
+            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | ".git")
+            {
+                continue;
+            }
             Box::pin(scan_dir(&path, graph)).await;
         } else if ft.is_file() {
             scan_file(&path, graph).await;
@@ -111,14 +139,29 @@ async fn scan_dir(dir: &Path, graph: &mut HashMap<String, Vec<String>>) {
 }
 
 async fn scan_file(path: &Path, graph: &mut HashMap<String, Vec<String>>) {
-    let content = match tokio::fs::read_to_string(path).await { Ok(c) => c, Err(_) => return };
+    let content = match tokio::fs::read_to_string(path).await {
+        Ok(c) => c,
+        Err(_) => return,
+    };
     let mut current_fn = String::new();
     for line in content.lines() {
         let trimmed = line.trim();
-        for prefix in &["fn ", "pub fn ", "pub async fn ", "async fn ", "def ", "func "] {
+        for prefix in &[
+            "fn ",
+            "pub fn ",
+            "pub async fn ",
+            "async fn ",
+            "def ",
+            "func ",
+        ] {
             if let Some(rest) = trimmed.strip_prefix(prefix) {
-                if *prefix == "func " && rest.starts_with('(') { continue; }
-                if let Some(name) = rest.split(|c: char| c == '(' || c == '<' || c.is_whitespace()).next() {
+                if *prefix == "func " && rest.starts_with('(') {
+                    continue;
+                }
+                if let Some(name) = rest
+                    .split(|c: char| c == '(' || c == '<' || c.is_whitespace())
+                    .next()
+                {
                     current_fn = name.to_string();
                 }
             }
@@ -126,7 +169,28 @@ async fn scan_file(path: &Path, graph: &mut HashMap<String, Vec<String>>) {
         if !current_fn.is_empty() {
             for cap in CALL_RE.captures_iter(trimmed) {
                 let name = cap[1].to_string();
-                if !matches!(name.as_str(), "if" | "while" | "for" | "match" | "let" | "fn" | "pub" | "return" | "async" | "await" | "use" | "mod" | "struct" | "enum" | "impl" | "trait" | "type" | "self" | "true" | "false") {
+                if !matches!(
+                    name.as_str(),
+                    "if" | "while"
+                        | "for"
+                        | "match"
+                        | "let"
+                        | "fn"
+                        | "pub"
+                        | "return"
+                        | "async"
+                        | "await"
+                        | "use"
+                        | "mod"
+                        | "struct"
+                        | "enum"
+                        | "impl"
+                        | "trait"
+                        | "type"
+                        | "self"
+                        | "true"
+                        | "false"
+                ) {
                     graph.entry(current_fn.clone()).or_default().push(name);
                 }
             }

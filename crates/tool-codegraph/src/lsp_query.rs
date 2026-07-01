@@ -27,7 +27,9 @@ struct Args {
     query: String,
 }
 
-fn default_query() -> String { "definition".to_string() }
+fn default_query() -> String {
+    "definition".to_string()
+}
 
 /// LSP server info: command to spawn.
 struct LspServer {
@@ -70,8 +72,9 @@ fn make_request(id: u64, method: &str, params: serde_json::Value) -> Result<Vec<
         "method": method,
         "params": params,
     });
-    let body = serde_json::to_string(&msg)
-        .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
+    let body = serde_json::to_string(&msg).map_err(|e| {
+        dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e))
+    })?;
     Ok(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes())
 }
 
@@ -103,31 +106,38 @@ impl Tool for LspQuery {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e)))?;
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+        })?;
 
-        let server = detect_lsp(&args.file_path)
-            .ok_or_else(|| dtcloud_code_core::error::CoreError::ToolError(
-                format!("No LSP server available for: {}. Supported: .rs, .ts/.tsx, .js/.jsx, .py, .go", args.file_path)
-            ))?;
+        let server = detect_lsp(&args.file_path).ok_or_else(|| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "No LSP server available for: {}. Supported: .rs, .ts/.tsx, .js/.jsx, .py, .go",
+                args.file_path
+            ))
+        })?;
 
         // Check if LSP server is installed.
         let which = tokio::process::Command::new("which")
             .arg(server.command)
             .output()
             .await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("Failed to check for '{}': {}", server.command, e)
-            ))?;
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "Failed to check for '{}': {}",
+                    server.command, e
+                ))
+            })?;
 
         if !which.status.success() {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                format!("LSP server '{}' not found. Install it first:\n\
+            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                "LSP server '{}' not found. Install it first:\n\
                          - Rust: rustup component add rust-analyzer\n\
                          - TypeScript: npm install -g typescript-language-server\n\
                          - Python: pip install pyright\n\
-                         - Go: go install golang.org/x/tools/gopls@latest", server.command)
-            ));
+                         - Go: go install golang.org/x/tools/gopls@latest",
+                server.command
+            )));
         }
 
         // Spawn the LSP server process.
@@ -137,16 +147,23 @@ impl Tool for LspQuery {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(
-                format!("Failed to spawn {}: {}", server.command, e)
-            ))?;
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "Failed to spawn {}: {}",
+                    server.command, e
+                ))
+            })?;
 
-        let stdin = child.stdin.take().ok_or_else(|| dtcloud_code_core::error::CoreError::ToolError(
-            "LSP child process has no stdin".to_string()
-        ))?;
-        let stdout = child.stdout.take().ok_or_else(|| dtcloud_code_core::error::CoreError::ToolError(
-            "LSP child process has no stdout".to_string()
-        ))?;
+        let stdin = child.stdin.take().ok_or_else(|| {
+            dtcloud_code_core::error::CoreError::ToolError(
+                "LSP child process has no stdin".to_string(),
+            )
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            dtcloud_code_core::error::CoreError::ToolError(
+                "LSP child process has no stdout".to_string(),
+            )
+        })?;
         let stdin = Mutex::new(stdin);
         let reader = BufReader::new(stdout);
         let mut lines = reader.lines();
@@ -159,12 +176,18 @@ impl Tool for LspQuery {
         ) -> Result<serde_json::Value> {
             {
                 let mut s = stdin.lock().await;
-                s.write_all(&request).await.map_err(|e|
-                    dtcloud_code_core::error::CoreError::ToolError(format!("LSP write error: {}", e))
-                )?;
-                s.flush().await.map_err(|e|
-                    dtcloud_code_core::error::CoreError::ToolError(format!("LSP flush error: {}", e))
-                )?;
+                s.write_all(&request).await.map_err(|e| {
+                    dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "LSP write error: {}",
+                        e
+                    ))
+                })?;
+                s.flush().await.map_err(|e| {
+                    dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "LSP flush error: {}",
+                        e
+                    ))
+                })?;
             }
 
             // Read response headers + body.
@@ -172,9 +195,17 @@ impl Tool for LspQuery {
             let mut content_length = 0usize;
             loop {
                 header.clear();
-                if lines.next_line().await.map_err(|e|
-                    dtcloud_code_core::error::CoreError::ToolError(format!("LSP read error: {}", e))
-                )?.is_none() {
+                if lines
+                    .next_line()
+                    .await
+                    .map_err(|e| {
+                        dtcloud_code_core::error::CoreError::ToolError(format!(
+                            "LSP read error: {}",
+                            e
+                        ))
+                    })?
+                    .is_none()
+                {
                     break;
                 }
                 if header.trim().is_empty() {
@@ -189,13 +220,23 @@ impl Tool for LspQuery {
             // Read the body.
             let _body = vec![0u8; content_length];
             // Simple read — actual impl would use async read.
-            let body_str = lines.next_line().await.map_err(|e|
-                dtcloud_code_core::error::CoreError::ToolError(format!("LSP body read error: {}", e))
-            )?.unwrap_or_default();
+            let body_str = lines
+                .next_line()
+                .await
+                .map_err(|e| {
+                    dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "LSP body read error: {}",
+                        e
+                    ))
+                })?
+                .unwrap_or_default();
 
-            serde_json::from_str(&body_str).map_err(|e|
-                dtcloud_code_core::error::CoreError::ToolError(format!("LSP JSON parse error: {}", e))
-            )
+            serde_json::from_str(&body_str).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "LSP JSON parse error: {}",
+                    e
+                ))
+            })
         }
 
         // 1. Initialize.
@@ -204,7 +245,12 @@ impl Tool for LspQuery {
             "rootUri": format!("file://{}", std::env::current_dir().unwrap_or_default().display()),
             "capabilities": {}
         });
-        let _init_resp = send_and_recv(&stdin, &mut lines, make_request(1, "initialize", init_params)?).await?;
+        let _init_resp = send_and_recv(
+            &stdin,
+            &mut lines,
+            make_request(1, "initialize", init_params)?,
+        )
+        .await?;
 
         // 2. Initialized notification.
         {
@@ -213,16 +259,24 @@ impl Tool for LspQuery {
                 "method": "initialized",
                 "params": {}
             });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
+            let body = serde_json::to_string(&notif).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "LSP serialization error: {}",
+                    e
+                ))
+            })?;
             let mut s = stdin.lock().await;
-            let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
+            let _ = s
+                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
+                .await;
             let _ = s.flush().await;
         }
 
         // 3. didOpen notification.
         let file_uri = format!("file://{}", args.file_path);
-        let file_content = tokio::fs::read_to_string(&args.file_path).await.unwrap_or_default();
+        let file_content = tokio::fs::read_to_string(&args.file_path)
+            .await
+            .unwrap_or_default();
         {
             let open_params = serde_json::json!({
                 "textDocument": {
@@ -237,10 +291,16 @@ impl Tool for LspQuery {
                 "method": "textDocument/didOpen",
                 "params": open_params,
             });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
+            let body = serde_json::to_string(&notif).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "LSP serialization error: {}",
+                    e
+                ))
+            })?;
             let mut s = stdin.lock().await;
-            let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
+            let _ = s
+                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
+                .await;
             let _ = s.flush().await;
         }
 
@@ -270,17 +330,28 @@ impl Tool for LspQuery {
         let response = send_and_recv(&stdin, &mut lines, make_request(2, method, params)?).await?;
 
         // 5. Shutdown.
-        let _ = send_and_recv(&stdin, &mut lines, make_request(3, "shutdown", serde_json::json!(null))?).await;
+        let _ = send_and_recv(
+            &stdin,
+            &mut lines,
+            make_request(3, "shutdown", serde_json::json!(null))?,
+        )
+        .await;
         {
             let notif = serde_json::json!({
                 "jsonrpc": "2.0",
                 "method": "exit",
                 "params": null
             });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e)))?;
+            let body = serde_json::to_string(&notif).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "LSP serialization error: {}",
+                    e
+                ))
+            })?;
             let mut s = stdin.lock().await;
-            let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
+            let _ = s
+                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
+                .await;
             let _ = s.flush().await;
         }
 
@@ -343,7 +414,8 @@ impl Tool for LspQuery {
                         if let Some(rng) = range {
                             let start = &rng["start"];
                             let line = start.get("line").and_then(|l| l.as_u64()).unwrap_or(0) + 1;
-                            let col = start.get("character").and_then(|c| c.as_u64()).unwrap_or(0) + 1;
+                            let col =
+                                start.get("character").and_then(|c| c.as_u64()).unwrap_or(0) + 1;
                             lines.push(format!("{}:{}:{}", uri, line, col));
                         } else {
                             lines.push(uri.to_string());
