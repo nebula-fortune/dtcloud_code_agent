@@ -48,3 +48,77 @@ pub fn extract_write_paths(tool_name: &str, args: &serde_json::Value) -> Vec<std
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_format_args_pretty_valid_json() {
+        let result = format_args_pretty(r#"{"key": "value"}"#);
+        assert!(result.contains("key"));
+        assert!(result.contains("value"));
+    }
+
+    #[test]
+    fn test_format_args_pretty_invalid() {
+        let result = format_args_pretty("not json");
+        assert_eq!(result, "not json");
+    }
+
+    #[test]
+    fn test_format_args_pretty_truncated() {
+        let long = serde_json::json!({"data": "x".repeat(300)});
+        let result = format_args_pretty(&long.to_string());
+        assert!(result.len() <= 210); // 200 chars + ellipsis
+    }
+
+    #[test]
+    fn test_truncate_result_short() {
+        let result = truncate_result("hello", 100);
+        assert_eq!(result, "hello");
+    }
+
+    #[test]
+    fn test_truncate_result_long() {
+        let result = truncate_result("hello world", 5);
+        assert!(result.starts_with("hello"));
+        assert!(result.contains("bytes total"));
+    }
+
+    #[test]
+    fn test_extract_write_paths_write_file() {
+        let args = json!({"path": "src/main.rs"});
+        let paths = extract_write_paths("write_file", &args);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].to_str().unwrap(), "src/main.rs");
+    }
+
+    #[test]
+    fn test_extract_write_paths_move_file() {
+        let args = json!({"source": "a.rs", "destination": "b.rs"});
+        let paths = extract_write_paths("move_file", &args);
+        assert_eq!(paths.len(), 2);
+    }
+
+    #[test]
+    fn test_extract_write_paths_no_path() {
+        let args = json!({"other": "val"});
+        let paths = extract_write_paths("edit_file", &args);
+        assert!(paths.is_empty());
+    }
+
+    #[test]
+    fn test_extract_write_paths_not_object() {
+        let paths = extract_write_paths("write_file", &json!("string"));
+        assert!(paths.is_empty());
+    }
+
+    #[test]
+    fn test_extract_write_paths_unknown_tool() {
+        let args = json!({"path": "file.txt"});
+        let paths = extract_write_paths("unknown_tool", &args);
+        assert!(paths.is_empty());
+    }
+}
