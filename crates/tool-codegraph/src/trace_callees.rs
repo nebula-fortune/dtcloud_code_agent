@@ -1,4 +1,4 @@
-//! trace_callees: trace all callees of a symbol (forward call graph), BFS.
+//! `trace_callees`: trace all callees of a symbol (forward call graph), BFS.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-/// Cached call-extraction regex (see trace_callers for rationale).
+/// Cached call-extraction regex (see `trace_callers` for rationale).
 static CALL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
 
 pub struct TraceCallees;
@@ -29,10 +29,10 @@ fn default_depth() -> usize {
 
 #[async_trait]
 impl Tool for TraceCallees {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "trace_callees"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Trace all callees of a symbol (forward call graph), BFS up to a depth. Shows the callee chain with depth + defining file."
     }
     fn schema(&self) -> serde_json::Value {
@@ -52,7 +52,7 @@ impl Tool for TraceCallees {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
@@ -71,9 +71,9 @@ impl Tool for TraceCallees {
 
         while let Some((sym, d)) = queue.pop_front() {
             if d > 0 {
-                results.push(format!("depth {}: {}", d, sym));
+                results.push(format!("depth {d}: {sym}"));
             } else {
-                results.push(format!("target: {}", sym));
+                results.push(format!("target: {sym}"));
             }
 
             if d >= args.depth {

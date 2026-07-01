@@ -64,7 +64,7 @@ impl FilePicker {
         }
     }
 
-    /// Filter all_files by substring match on the query, update matches.
+    /// Filter `all_files` by substring match on the query, update matches.
     pub fn refresh(&mut self, all_files: &[String]) {
         if self.query.is_empty() {
             self.matches.clear();
@@ -134,14 +134,14 @@ impl App {
                     None
                 }
                 KeyCode::Backspace => {
-                    if !self.file_picker.query.is_empty() {
-                        self.file_picker.query.pop();
-                        self.file_picker.refresh(&self.all_files);
-                    } else {
+                    if self.file_picker.query.is_empty() {
                         // Exit picker on empty query backspace.
                         self.file_picker.active = false;
                         self.file_picker.query.clear();
                         self.file_picker.matches.clear();
+                    } else {
+                        self.file_picker.query.pop();
+                        self.file_picker.refresh(&self.all_files);
                     }
                     None
                 }
@@ -160,7 +160,7 @@ impl App {
                 KeyCode::Enter | KeyCode::Tab => {
                     if let Some(path) = self.file_picker.selected_path() {
                         // Insert the file reference into the input.
-                        let ref_text = format!("{{{}}}", path);
+                        let ref_text = format!("{{{path}}}");
                         self.input.insert_str(self.cursor_pos, &ref_text);
                         self.cursor_pos += ref_text.len();
                     }
@@ -285,7 +285,7 @@ pub async fn run_tui(
         let base = std::env::current_dir().unwrap_or_default();
         let base_str = base.display().to_string();
         if let Ok(entries) = glob::glob_with(
-            &format!("{}/**/*", base_str),
+            &format!("{base_str}/**/*"),
             glob::MatchOptions {
                 case_sensitive: false,
                 require_literal_separator: false,
@@ -293,7 +293,7 @@ pub async fn run_tui(
             },
         ) {
             let mut paths: Vec<String> = entries
-                .filter_map(|r| r.ok())
+                .filter_map(std::result::Result::ok)
                 .filter(|p| p.is_file())
                 .map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string())
                 .collect();
@@ -336,7 +336,7 @@ pub async fn run_tui(
                     // Handle Ctrl-C and Ctrl-D.
                     if key.modifiers.contains(KeyModifiers::CONTROL) {
                         match key.code {
-                            KeyCode::Char('c') | KeyCode::Char('d') => {
+                            KeyCode::Char('c' | 'd') => {
                                 app.should_quit = true;
                             }
                             KeyCode::Char('o') => {
@@ -347,12 +347,11 @@ pub async fn run_tui(
                                 // Ctrl+V: try to paste an image from the system clipboard.
                                 if let Some(image_path) = try_paste_clipboard_image() {
                                     app.entries.push(ChatEntry::System(format!(
-                                        "[image pasted: {}]",
-                                        image_path
+                                        "[image pasted: {image_path}]"
                                     )));
                                     // Insert a read_image tool invocation hint into the input.
                                     app.input =
-                                        format!("read_image {{\"path\": \"{}\"}}", image_path);
+                                        format!("read_image {{\"path\": \"{image_path}\"}}");
                                     app.cursor_pos = app.input.len();
                                 }
                             }
@@ -418,7 +417,7 @@ pub async fn run_tui(
                                 }
                             }
                             Err(e) => {
-                                app.entries.push(ChatEntry::System(format!("Error: {}", e)));
+                                app.entries.push(ChatEntry::System(format!("Error: {e}")));
                             }
                         }
                         // Refresh recent changes from agent's undo manager.
@@ -471,7 +470,7 @@ async fn run_agent_turn(
                 }
                 // Then deny non-read-only tools.
                 if !read_only {
-                    return Err(format!("Plan mode: write tool '{}' is denied", tool_name));
+                    return Err(format!("Plan mode: write tool '{tool_name}' is denied"));
                 }
                 Ok(())
             },
@@ -503,7 +502,7 @@ async fn run_agent_turn(
             entries.push(ChatEntry::System("Cancelled.".to_string()));
         }
         Err(e) => {
-            entries.push(ChatEntry::System(format!("Error: {}", e)));
+            entries.push(ChatEntry::System(format!("Error: {e}")));
         }
     }
 

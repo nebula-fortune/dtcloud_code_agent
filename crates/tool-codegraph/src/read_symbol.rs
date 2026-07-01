@@ -1,4 +1,4 @@
-//! read_symbol: read the complete source of a single symbol by name.
+//! `read_symbol`: read the complete source of a single symbol by name.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -15,10 +15,10 @@ struct Args {
 
 #[async_trait]
 impl Tool for ReadSymbol {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "read_symbol"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Read the complete source of a single symbol (function/class/struct/method) by name. Returns the exact lines with line numbers."
     }
     fn schema(&self) -> serde_json::Value {
@@ -37,7 +37,7 @@ impl Tool for ReadSymbol {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let content = tokio::fs::read_to_string(&args.file_path)

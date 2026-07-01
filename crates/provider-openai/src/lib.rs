@@ -161,14 +161,13 @@ impl Provider for OpenAiProvider {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| CoreError::ProviderError(format!("HTTP request failed: {}", e)))?;
+                .map_err(|e| CoreError::ProviderError(format!("HTTP request failed: {e}")))?;
 
             if !resp.status().is_success() {
                 let status = resp.status();
                 let text = resp.text().await.unwrap_or_default();
                 return Err(CoreError::ProviderError(format!(
-                    "API error {}: {}",
-                    status, text
+                    "API error {status}: {text}"
                 )));
             }
 

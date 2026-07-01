@@ -1,4 +1,4 @@
-//! read_image tool: read an image file and return base64-encoded content
+//! `read_image` tool: read an image file and return base64-encoded content
 //! plus metadata (dimensions, format, size). Intended for vision-capable
 //! models that accept inline images.
 
@@ -21,11 +21,11 @@ struct Args {
 
 #[async_trait]
 impl Tool for ReadImage {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "read_image"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Read an image file and return base64-encoded content plus metadata (dimensions, format, size). For vision-capable models. Set metadata_only=true to skip the base64 payload."
     }
 
@@ -46,7 +46,7 @@ impl Tool for ReadImage {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let path = Path::new(&args.path);
@@ -185,15 +185,14 @@ fn guess_dimensions(path: &Path) -> (u32, u32) {
 pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
     let home = std::env::var("HOME")
         .map_err(|_| dtcloud_code_core::error::CoreError::ToolError("$HOME not set".to_string()))?;
-    let dir = format!("{}/.dtcloud-code/images", home);
+    let dir = format!("{home}/.dtcloud-code/images");
     std::fs::create_dir_all(&dir).map_err(|e| {
-        dtcloud_code_core::error::CoreError::ToolError(format!("create {} failed: {}", dir, e))
+        dtcloud_code_core::error::CoreError::ToolError(format!("create {dir} failed: {e}"))
     })?;
 
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_millis());
 
     // Guess format from magic bytes.
     let ext = if data.starts_with(b"\x89PNG") {
@@ -208,10 +207,10 @@ pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
         "bin"
     };
 
-    let filename = format!("clipboard_{}.{}", timestamp, ext);
-    let path = format!("{}/{}", dir, filename);
+    let filename = format!("clipboard_{timestamp}.{ext}");
+    let path = format!("{dir}/{filename}");
     std::fs::write(&path, data).map_err(|e| {
-        dtcloud_code_core::error::CoreError::ToolError(format!("write {} failed: {}", path, e))
+        dtcloud_code_core::error::CoreError::ToolError(format!("write {path} failed: {e}"))
     })?;
 
     Ok(path)

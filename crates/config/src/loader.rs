@@ -144,8 +144,7 @@ allow = []
     std::fs::write(path, &content)?;
     println!("\nCreated dtcloud-code");
     println!(
-        "Make sure your API key is set: export {}=sk-...",
-        api_key_env
+        "Make sure your API key is set: export {api_key_env}=sk-..."
     );
     Ok(())
 }

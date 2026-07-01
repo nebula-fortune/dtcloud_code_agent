@@ -7,12 +7,12 @@ pub fn run(action: PluginAction) -> anyhow::Result<()> {
     match action {
         PluginAction::Install { url } => {
             dtcloud_code_core::plugin_install::install(&url)
-                .map_err(|e| anyhow::anyhow!("{}", e))?;
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             Ok(())
         }
         PluginAction::List => {
             let plugins = dtcloud_code_core::plugin_install::list_installed()
-                .map_err(|e| anyhow::anyhow!("{}", e))?;
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             if plugins.is_empty() {
                 println!("No plugins installed.");
                 println!("Try: dtcloud-code plugin install <git-url>");
@@ -47,10 +47,10 @@ pub fn run(action: PluginAction) -> anyhow::Result<()> {
         PluginAction::Remove { name } => match dtcloud_code_core::plugin_install::remove(&name) {
             Ok(true) => Ok(()),
             Ok(false) => {
-                println!("No plugin named '{}' is installed.", name);
+                println!("No plugin named '{name}' is installed.");
                 Ok(())
             }
-            Err(e) => Err(anyhow::anyhow!("{}", e)),
+            Err(e) => Err(anyhow::anyhow!("{e}")),
         },
     }
 }

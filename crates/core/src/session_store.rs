@@ -1,6 +1,6 @@
 //! Session persistence: save/restore conversation sessions to disk.
 //!
-//! Uses SQLite (rusqlite) for structured storage with indexing.
+//! Uses `SQLite` (rusqlite) for structured storage with indexing.
 //! DB: `~/.dtcloud-code/sessions.db`
 
 use crate::message::Message;
@@ -18,12 +18,12 @@ fn data_dir() -> PathBuf {
     dir
 }
 
-/// Path to the SQLite database.
+/// Path to the `SQLite` database.
 fn db_path() -> PathBuf {
     data_dir().join("sessions.db")
 }
 
-/// Run a closure with a fresh SQLite connection (schema created on first use).
+/// Run a closure with a fresh `SQLite` connection (schema created on first use).
 fn with_db<F, T>(f: F) -> Result<T, Box<dyn std::error::Error>>
 where
     F: FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
@@ -43,7 +43,7 @@ where
         );
         CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);",
     )?;
-    f(&conn).map_err(|e| e.into())
+    f(&conn).map_err(std::convert::Into::into)
 }
 
 /// Generate a session ID.
@@ -52,16 +52,16 @@ pub fn new_session_id() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = dur.as_secs();
-    let nanos = dur.subsec_nanos() as u64;
+    let nanos = u64::from(dur.subsec_nanos());
     let seq = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
     let suffix = (nanos ^ seq) & 0xFFFF_FFFF;
-    format!("{}-{:08x}", secs, suffix)
+    format!("{secs}-{suffix:08x}")
 }
 
 /// Append a message to a session.
 pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
     let tool_calls = serde_json::to_string(&msg.tool_calls).unwrap_or_default();
-    let is_error = if msg.is_error.unwrap_or(false) { 1 } else { 0 };
+    let is_error = i32::from(msg.is_error.unwrap_or(false));
     let role_str = match msg.role {
         crate::message::Role::User => "user",
         crate::message::Role::Assistant => "assistant",
@@ -147,6 +147,7 @@ pub struct SessionInfo {
 }
 
 /// List all saved sessions (newest first).
+#[must_use]
 pub fn list_sessions() -> Vec<SessionInfo> {
     with_db(|conn| {
         let mut stmt = conn.prepare(
@@ -251,7 +252,7 @@ mod tests {
         for i in 0..5 {
             let msg = Message {
                 role: Role::User,
-                content: format!("msg {}", i),
+                content: format!("msg {i}"),
                 tool_calls: vec![],
                 tool_call_id: None,
                 is_error: None,

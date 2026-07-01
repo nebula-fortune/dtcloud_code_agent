@@ -22,6 +22,7 @@ pub struct SlashCommandRegistry {
 }
 
 impl SlashCommandRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -40,7 +41,7 @@ impl SlashCommandRegistry {
 
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            if path.extension().and_then(|e| e.to_str()).map(|e| !e.eq_ignore_ascii_case("md")) == Some(true) {
                 continue;
             }
 
@@ -81,12 +82,14 @@ impl SlashCommandRegistry {
     }
 
     /// Look up a command by name.
+    #[must_use]
     pub fn get(&self, name: &str) -> Option<&SlashCommand> {
         self.commands.get(name)
     }
 
     /// Resolve a command with arguments.
     /// Replaces $ARGUMENTS in the template with the provided arguments.
+    #[must_use]
     pub fn resolve(&self, name: &str, arguments: &str) -> Option<String> {
         let cmd = self.commands.get(name)?;
         let resolved = cmd.template.replace("$ARGUMENTS", arguments);
@@ -94,6 +97,7 @@ impl SlashCommandRegistry {
     }
 
     /// List all commands.
+    #[must_use]
     pub fn list(&self) -> Vec<&SlashCommand> {
         let mut cmds: Vec<_> = self.commands.values().collect();
         cmds.sort_by_key(|c| c.name.clone());
@@ -134,10 +138,10 @@ mod tests {
     fn test_list_ordering() {
         let mut r = SlashCommandRegistry::new();
         r.commands.insert("b".into(), SlashCommand {
-            name: "b".into(), template: "b".into(), description: "".into(),
+            name: "b".into(), template: "b".into(), description: String::new(),
         });
         r.commands.insert("a".into(), SlashCommand {
-            name: "a".into(), template: "a".into(), description: "".into(),
+            name: "a".into(), template: "a".into(), description: String::new(),
         });
         let list = r.list();
         assert_eq!(list[0].name, "a");

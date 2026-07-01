@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn test_error_debug() {
         let e = CoreError::ToolError("oops".into());
-        let debug = format!("{:?}", e);
+        let debug = format!("{e:?}");
         assert!(debug.contains("ToolError"));
         assert!(debug.contains("oops"));
     }

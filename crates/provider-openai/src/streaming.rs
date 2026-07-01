@@ -37,7 +37,7 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
     let mut tool_call_accum: HashMap<u32, PartialToolCall> = HashMap::new();
 
     while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| CoreError::ProviderError(format!("stream error: {}", e)))?;
+        let bytes = chunk.map_err(|e| CoreError::ProviderError(format!("stream error: {e}")))?;
         buf.extend_from_slice(&bytes);
 
         // Process every complete line currently in the buffer.
@@ -54,14 +54,11 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
             // line itself is small.
             let line_bytes: Vec<u8> = buf.drain(..=nl).collect();
 
-            let line = match std::str::from_utf8(&line_bytes[..line_end]) {
-                Ok(s) => s,
-                Err(_) => {
-                    // A line that isn't valid UTF-8 shouldn't happen for SSE;
-                    // skip it rather than aborting the whole stream.
-                    tracing::warn!(len = line_bytes.len(), "skipping non-utf8 SSE line");
-                    continue;
-                }
+            let line = if let Ok(s) = std::str::from_utf8(&line_bytes[..line_end]) { s } else {
+                // A line that isn't valid UTF-8 shouldn't happen for SSE;
+                // skip it rather than aborting the whole stream.
+                tracing::warn!(len = line_bytes.len(), "skipping non-utf8 SSE line");
+                continue;
             };
             let line = line.trim();
             if line.is_empty() || line.starts_with(':') {

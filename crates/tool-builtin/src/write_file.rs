@@ -1,4 +1,4 @@
-//! write_file tool.
+//! `write_file` tool.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -15,11 +15,11 @@ struct Args {
 
 #[async_trait]
 impl Tool for WriteFile {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "write_file"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Write content to a file. Creates the file and any parent directories if they don't exist. Overwrites if the file exists."
     }
 
@@ -40,7 +40,7 @@ impl Tool for WriteFile {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         // Create parent directories.

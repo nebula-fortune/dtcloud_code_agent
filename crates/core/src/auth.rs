@@ -1,4 +1,4 @@
-//! OAuth login: persist AtomGit (or any OAuth2 Authorization Code) tokens
+//! OAuth login: persist `AtomGit` (or any `OAuth2` Authorization Code) tokens
 //! to `~/.dtcloud-code/auth.json`, and look them up later so providers can use
 //! them instead of a static API key env var.
 //!
@@ -46,12 +46,14 @@ pub struct AuthStore {
 }
 
 /// Path to the auth store: `~/.dtcloud-code/auth.json`.
+#[must_use]
 pub fn auth_store_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     Some(PathBuf::from(home).join(".dtcloud-code").join("auth.json"))
 }
 
 /// Load the auth store from disk. Missing file → empty store.
+#[must_use]
 pub fn load_store() -> AuthStore {
     let path = match auth_store_path() {
         Some(p) => p,
@@ -85,6 +87,7 @@ pub fn save_token(token: AuthToken) -> std::io::Result<()> {
 }
 
 /// Look up a token by issuer.
+#[must_use]
 pub fn get_token(issuer: &str) -> Option<AuthToken> {
     load_store().tokens.get(issuer).cloned()
 }
@@ -113,11 +116,11 @@ fn restrict_perms(path: &Path) {
 fn restrict_perms(_path: &Path) {}
 
 /// Current unix timestamp in seconds (best-effort; falls back to 0).
+#[must_use]
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]
@@ -161,7 +164,7 @@ mod tests {
                 access_token: "a".into(),
                 refresh_token: None,
                 token_type: "Bearer".into(),
-                scope: "".into(),
+                scope: String::new(),
                 expires_in: 0,
                 stored_at: 1,
             },
@@ -173,7 +176,7 @@ mod tests {
                 access_token: "b".into(),
                 refresh_token: None,
                 token_type: "Bearer".into(),
-                scope: "".into(),
+                scope: String::new(),
                 expires_in: 0,
                 stored_at: 2,
             },

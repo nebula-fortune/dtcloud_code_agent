@@ -192,9 +192,9 @@ mod tests {
         let result = new_provider(ProviderConfig {
             name: "x".into(),
             kind: "nonexistent_kind".into(),
-            base_url: "".into(),
-            model: "".into(),
-            api_key_env: "".into(),
+            base_url: String::new(),
+            model: String::new(),
+            api_key_env: String::new(),
             extra: HashMap::new(),
         });
         assert!(result.is_err());

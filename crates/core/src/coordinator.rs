@@ -36,7 +36,7 @@ impl Coordinator {
     /// silently bypassed the entire permission/sandbox layer (the planner has
     /// read tools that could read `~/.ssh`, and the executor could write
     /// `/etc/passwd`). The sandbox especially must cover both: the planner
-    /// reads files (check_read) and the executor writes them (check_write).
+    /// reads files (`check_read`) and the executor writes them (`check_write`).
     pub fn new(
         planner_provider: Arc<dyn Provider>,
         executor_provider: Arc<dyn Provider>,
@@ -82,6 +82,7 @@ impl Coordinator {
     }
 
     /// Get the cancellation token.
+    #[must_use]
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel.clone()
     }
@@ -106,8 +107,7 @@ impl Coordinator {
         let planner_prompt = format!(
             "Analyze the task and create a concise step-by-step plan. \
              Use read-only tools to inspect files and understand the codebase. \
-             Do NOT make any changes.\n\nTask: {}",
-            input
+             Do NOT make any changes.\n\nTask: {input}"
         );
 
         match self.planner.run(&planner_prompt).await {
@@ -146,10 +146,9 @@ impl Coordinator {
         }
         let executor_prompt = format!(
             "Execute the following plan step by step using the available tools.\n\n\
-             Original task: {}\n\n\
-             Plan:\n{}\n\n\
-             Carry out each step. Report what you did after each step.",
-            input, plan
+             Original task: {input}\n\n\
+             Plan:\n{plan}\n\n\
+             Carry out each step. Report what you did after each step."
         );
 
         self.executor.run(&executor_prompt).await
@@ -174,7 +173,7 @@ mod tests {
                 session_id: "s2".into(),
             },
         };
-        let debug = format!("{:?}", cfg);
+        let debug = format!("{cfg:?}");
         assert!(debug.contains("s1"));
         assert!(debug.contains("s2"));
     }
@@ -189,8 +188,8 @@ mod tests {
         struct DummyProvider;
         #[async_trait]
         impl Provider for DummyProvider {
-            fn name(&self) -> &str { "dummy" }
-            fn model(&self) -> &str { "dummy" }
+            fn name(&self) -> &'static str { "dummy" }
+            fn model(&self) -> &'static str { "dummy" }
             async fn stream(&self, _req: crate::provider::Request) -> Result<tokio::sync::mpsc::Receiver<Result<crate::provider::Chunk>>> {
                 let (_, rx) = tokio::sync::mpsc::channel(1);
                 Ok(rx)
@@ -199,11 +198,11 @@ mod tests {
 
         #[async_trait]
         impl crate::tool::Tool for DummyTool {
-            fn name(&self) -> &str { "dummy" }
-            fn description(&self) -> &str { "dummy" }
+            fn name(&self) -> &'static str { "dummy" }
+            fn description(&self) -> &'static str { "dummy" }
             fn schema(&self) -> serde_json::Value { serde_json::json!({}) }
             async fn execute(&self, _args: serde_json::Value) -> Result<String> {
-                Ok("".into())
+                Ok(String::new())
             }
         }
         struct DummyTool;

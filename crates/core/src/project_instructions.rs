@@ -1,6 +1,7 @@
 //! Project instructions: load .dtcloud-code.md and inject into system prompt.
 
 /// Load project instructions from .dtcloud-code.md in the current or parent directories.
+#[must_use]
 pub fn load_project_instructions() -> Option<String> {
     // Search from current dir upward.
     let mut dir = std::env::current_dir().ok()?;
@@ -23,6 +24,7 @@ pub fn load_project_instructions() -> Option<String> {
 }
 
 /// Build a system prompt that includes project instructions.
+#[must_use]
 pub fn build_system_prompt(base_prompt: &str) -> String {
     let mut prompt = base_prompt.to_string();
 

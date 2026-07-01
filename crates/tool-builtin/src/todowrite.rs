@@ -1,7 +1,7 @@
 //! todowrite: agent-managed task list, persisted to ~/.dtcloud-code/todos/.
 //!
 //! Supports add / list / complete / remove operations.
-//! Each session gets its own task file, scoped by session_id.
+//! Each session gets its own task file, scoped by `session_id`.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -34,7 +34,7 @@ struct Args {
 
 impl TaskList {
     fn load(session_id: &str) -> Self {
-        let path = todos_dir().join(format!("{}.json", session_id));
+        let path = todos_dir().join(format!("{session_id}.json"));
         if let Ok(data) = std::fs::read_to_string(&path) {
             serde_json::from_str(&data).unwrap_or_default()
         } else {
@@ -45,7 +45,7 @@ impl TaskList {
     fn save(&self, session_id: &str) {
         let dir = todos_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join(format!("{}.json", session_id));
+        let path = dir.join(format!("{session_id}.json"));
         if let Ok(data) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(&path, data);
         }
@@ -68,7 +68,7 @@ fn todos_dir() -> std::path::PathBuf {
     base.join(".dtcloud-code").join("todos")
 }
 
-/// Return a session ID from the environment (set by AgentConfig when session
+/// Return a session ID from the environment (set by `AgentConfig` when session
 /// persistence is active), or "default" as fallback.
 fn current_session_id() -> String {
     // The agent sets this env var from AgentConfig.session_id at startup.
@@ -77,11 +77,11 @@ fn current_session_id() -> String {
 
 #[async_trait]
 impl Tool for TodoWrite {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "todowrite"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Manage a persistent task list. Actions: 'add' (with 'task' text), 'list', 'complete' (with 'id'), 'remove' (with 'id'). Persisted per session."
     }
 
@@ -113,7 +113,7 @@ impl Tool for TodoWrite {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let session = current_session_id();
@@ -135,7 +135,7 @@ impl Tool for TodoWrite {
                     done: false,
                 });
                 task_list.save(&session);
-                Ok(format!("✅ Task #{} added: {}", id, desc))
+                Ok(format!("✅ Task #{id} added: {desc}"))
             }
 
             "list" => {
@@ -180,8 +180,7 @@ impl Tool for TodoWrite {
             }
 
             other => Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                "todowrite: unknown action '{}'. Use: add, list, complete, remove",
-                other
+                "todowrite: unknown action '{other}'. Use: add, list, complete, remove"
             ))),
         }
     }

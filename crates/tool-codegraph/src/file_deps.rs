@@ -1,4 +1,4 @@
-//! file_deps: show a file's dependencies (imports) and dependents (who imports it).
+//! `file_deps`: show a file's dependencies (imports) and dependents (who imports it).
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 fn import_patterns(ext: &str) -> Option<&'static [Regex]> {
     static RS: Lazy<Vec<Regex>> = Lazy::new(|| {
         vec![
-            Regex::new(r#"use\s+([^;]+)"#).unwrap(),
-            Regex::new(r#"mod\s+(\w+)"#).unwrap(),
+            Regex::new(r"use\s+([^;]+)").unwrap(),
+            Regex::new(r"mod\s+(\w+)").unwrap(),
         ]
     });
     static PY: Lazy<Vec<Regex>> =
-        Lazy::new(|| vec![Regex::new(r#"^(?:from|import)\s+(.+?)(?:\s+import|\s*$)"#).unwrap()]);
+        Lazy::new(|| vec![Regex::new(r"^(?:from|import)\s+(.+?)(?:\s+import|\s*$)").unwrap()]);
     static JS: Lazy<Vec<Regex>> = Lazy::new(|| {
         vec![
             Regex::new(r#"import\s+.+\s+from\s+['"](.+?)['"]"#).unwrap(),
@@ -32,7 +32,7 @@ fn import_patterns(ext: &str) -> Option<&'static [Regex]> {
             Regex::new(r#""(.+?)""#).unwrap(), // multi-line import block
         ]
     });
-    static JAVA: Lazy<Vec<Regex>> = Lazy::new(|| vec![Regex::new(r#"import\s+(.+?);"#).unwrap()]);
+    static JAVA: Lazy<Vec<Regex>> = Lazy::new(|| vec![Regex::new(r"import\s+(.+?);").unwrap()]);
 
     match ext {
         "rs" => Some(&RS),
@@ -53,10 +53,10 @@ struct Args {
 
 #[async_trait]
 impl Tool for FileDeps {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "file_deps"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Show a file's dependencies: which files it USES (imports) and which files USE it (importers)."
     }
     fn schema(&self) -> serde_json::Value {
@@ -74,7 +74,7 @@ impl Tool for FileDeps {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let target = PathBuf::from(&args.file);
@@ -94,7 +94,7 @@ impl Tool for FileDeps {
             result.push_str("  (none)\n");
         } else {
             for u in &uses {
-                result.push_str(&format!("  → {}\n", u));
+                result.push_str(&format!("  → {u}\n"));
             }
         }
 
@@ -103,7 +103,7 @@ impl Tool for FileDeps {
             result.push_str("  (none)\n");
         } else {
             for i in &importers {
-                result.push_str(&format!("  ← {}\n", i));
+                result.push_str(&format!("  ← {i}\n"));
             }
         }
 

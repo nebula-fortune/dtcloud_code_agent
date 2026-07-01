@@ -1,4 +1,4 @@
-//! MCP tool adapter: wraps remote MCP tools as dtcloud_code_core::Tool.
+//! MCP tool adapter: wraps remote MCP tools as `dtcloud_code_core::Tool`.
 
 use crate::client::McpClient;
 use async_trait::async_trait;
@@ -36,7 +36,7 @@ impl McpToolAdapter {
     ) -> Self {
         // Namespace: mcp__<server>__<tool>, spaces → _
         let server_normalized = server_name.replace(' ', "_");
-        let full_name = format!("mcp__{}__{}", server_normalized, tool_name);
+        let full_name = format!("mcp__{server_normalized}__{tool_name}");
 
         Self {
             full_name,
@@ -53,7 +53,7 @@ impl McpToolAdapter {
         let tools = client
             .list_tools()
             .await
-            .map_err(|e| CoreError::ToolError(format!("MCP list_tools failed: {}", e)))?;
+            .map_err(|e| CoreError::ToolError(format!("MCP list_tools failed: {e}")))?;
 
         let server_name = client.name().to_string();
         Ok(tools

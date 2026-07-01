@@ -35,6 +35,7 @@ impl Default for BgManager {
 }
 
 impl BgManager {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             sessions: HashMap::new(),
@@ -71,7 +72,7 @@ impl BgManager {
             };
             let status = match result {
                 Ok(()) => BgStatus::Done,
-                Err(e) => BgStatus::Error(format!("{}", e)),
+                Err(e) => BgStatus::Error(format!("{e}")),
             };
             let _ = tx.send((id, status));
         });
@@ -87,6 +88,7 @@ impl BgManager {
     }
 
     /// List all background sessions.
+    #[must_use]
     pub fn list(&self) -> Vec<&BgSession> {
         let mut sessions: Vec<_> = self.sessions.values().collect();
         sessions.sort_by_key(|s| s.id);
@@ -94,6 +96,7 @@ impl BgManager {
     }
 
     /// Get a session by id.
+    #[must_use]
     pub fn get(&self, id: usize) -> Option<&BgSession> {
         self.sessions.get(&id)
     }
@@ -104,6 +107,7 @@ impl BgManager {
     }
 
     /// Check if at capacity.
+    #[must_use]
     pub fn is_full(&self) -> bool {
         self.sessions.len() >= 16
     }
@@ -155,7 +159,7 @@ mod tests {
             prompt: "test".into(),
             status: BgStatus::Running,
         };
-        let debug = format!("{:?}", s);
+        let debug = format!("{s:?}");
         assert!(debug.contains("test"));
     }
 }

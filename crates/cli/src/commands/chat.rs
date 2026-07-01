@@ -11,7 +11,7 @@ pub async fn chat(
 ) -> anyhow::Result<()> {
     // Load config.
     let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
 
     if config.providers.is_empty() {
         anyhow::bail!(
@@ -40,7 +40,7 @@ pub async fn chat(
     };
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
     let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
         std::sync::Arc::from(provider);
 
@@ -114,10 +114,10 @@ pub async fn chat(
             bg_manager.update_status(id, status.clone());
             match status {
                 dtcloud_code_core::bg_session::BgStatus::Done => {
-                    eprintln!("\n\x1b[1;36m[bg #{} done]\x1b[0m", id);
+                    eprintln!("\n\x1b[1;36m[bg #{id} done]\x1b[0m");
                 }
                 dtcloud_code_core::bg_session::BgStatus::Error(e) => {
-                    eprintln!("\n\x1b[1;31m[bg #{} error: {}]\x1b[0m", id, e);
+                    eprintln!("\n\x1b[1;31m[bg #{id} error: {e}]\x1b[0m");
                 }
                 _ => {}
             }
@@ -143,7 +143,7 @@ pub async fn chat(
             }
             Ok(_) => {}
             Err(e) => {
-                anyhow::bail!("read error: {}", e);
+                anyhow::bail!("read error: {e}");
             }
         }
 
@@ -158,7 +158,7 @@ pub async fn chat(
             match edit_with_external_editor(initial).await {
                 Ok(text) => text,
                 Err(e) => {
-                    eprintln!("\x1b[31mEditor error: {}\x1b[0m", e);
+                    eprintln!("\x1b[31mEditor error: {e}\x1b[0m");
                     continue;
                 }
             }
@@ -188,7 +188,7 @@ pub async fn chat(
                 eprintln!("\n\x1b[33mMax steps exceeded.\x1b[0m");
             }
             Err(e) => {
-                eprintln!("\n\x1b[31mError:\x1b[0m {}", e);
+                eprintln!("\n\x1b[31mError:\x1b[0m {e}");
             }
         }
     }
@@ -203,7 +203,7 @@ pub async fn chat_tui(
 ) -> anyhow::Result<()> {
     // Load config.
     let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
 
     if config.providers.is_empty() {
         anyhow::bail!("No providers configured. Run `dtcloud-code setup` first.");
@@ -228,7 +228,7 @@ pub async fn chat_tui(
     };
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
     let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
         std::sync::Arc::from(provider);
 
@@ -337,7 +337,7 @@ async fn handle_slash_command(
             let agent_lock = agent.lock().await;
             let result = agent_lock.undo_manager.as_ref().and_then(|m| m.undo());
             match result {
-                Some(msg) => eprintln!("\x1b[36m{}\x1b[0m", msg),
+                Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
                 None => eprintln!("\x1b[33mNothing to undo.\x1b[0m"),
             }
             SlashCommandResult::Continue
@@ -346,7 +346,7 @@ async fn handle_slash_command(
             let agent_lock = agent.lock().await;
             let result = agent_lock.undo_manager.as_ref().and_then(|m| m.redo());
             match result {
-                Some(msg) => eprintln!("\x1b[36m{}\x1b[0m", msg),
+                Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
                 None => eprintln!("\x1b[33mNothing to redo.\x1b[0m"),
             }
             SlashCommandResult::Continue
@@ -375,8 +375,7 @@ async fn handle_slash_command(
         }
         _ => {
             eprintln!(
-                "\x1b[33mUnknown command: {}\x1b[0m  Type /help for available commands.",
-                input
+                "\x1b[33mUnknown command: {input}\x1b[0m  Type /help for available commands."
             );
             SlashCommandResult::Continue
         }
@@ -417,9 +416,9 @@ async fn handle_bg_command(
         match drop_arg.trim().parse::<usize>() {
             Ok(id) => {
                 if bg_manager.drop(id) {
-                    eprintln!("\x1b[32m✓ Dropped bg #{}\x1b[0m", id);
+                    eprintln!("\x1b[32m✓ Dropped bg #{id}\x1b[0m");
                 } else {
-                    eprintln!("\x1b[33mNo bg session #{}\x1b[0m", id);
+                    eprintln!("\x1b[33mNo bg session #{id}\x1b[0m");
                 }
             }
             Err(_) => eprintln!("\x1b[33mUsage:\x1b[0m /bg drop <N>"),
@@ -432,7 +431,7 @@ async fn handle_bg_command(
         return;
     }
     let id = bg_manager.spawn(rest.to_string(), agent.clone(), bg_tx.clone());
-    eprintln!("\x1b[1;36m[bg #{} spawned]\x1b[0m {}", id, rest);
+    eprintln!("\x1b[1;36m[bg #{id} spawned]\x1b[0m {rest}");
 }
 
 /// Handle `/plugin install|list|remove <arg>`.
@@ -447,12 +446,9 @@ async fn handle_plugin_command(input: &str) {
             eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url> | /plugin list | /plugin remove <name>");
         }
         "install" => {
-            let url = match parts.next() {
-                Some(u) => u,
-                None => {
-                    eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url>");
-                    return;
-                }
+            let url = if let Some(u) = parts.next() { u } else {
+                eprintln!("\x1b[33mUsage:\x1b[0m /plugin install <git-url>");
+                return;
             };
             match dtcloud_code_core::plugin_install::install(url) {
                 Ok(_) => {
@@ -468,7 +464,7 @@ async fn handle_plugin_command(input: &str) {
                     eprintln!("\x1b[90mNote: restart `dtcloud-code chat` for new MCP servers to register.\x1b[0m");
                 }
                 Err(e) => {
-                    eprintln!("\x1b[31mInstall failed:\x1b[0m {}", e);
+                    eprintln!("\x1b[31mInstall failed:\x1b[0m {e}");
                 }
             }
         }
@@ -515,31 +511,27 @@ async fn handle_plugin_command(input: &str) {
                 eprintln!();
             }
             Err(e) => {
-                eprintln!("\x1b[31mList failed:\x1b[0m {}", e);
+                eprintln!("\x1b[31mList failed:\x1b[0m {e}");
             }
         },
         "remove" => {
-            let name = match parts.next() {
-                Some(n) => n,
-                None => {
-                    eprintln!("\x1b[33mUsage:\x1b[0m /plugin remove <name>");
-                    return;
-                }
+            let name = if let Some(n) = parts.next() { n } else {
+                eprintln!("\x1b[33mUsage:\x1b[0m /plugin remove <name>");
+                return;
             };
             match dtcloud_code_core::plugin_install::remove(name) {
                 Ok(true) => {}
                 Ok(false) => {
-                    eprintln!("\x1b[33mNo plugin named '{}' is installed.\x1b[0m", name);
+                    eprintln!("\x1b[33mNo plugin named '{name}' is installed.\x1b[0m");
                 }
                 Err(e) => {
-                    eprintln!("\x1b[31mRemove failed:\x1b[0m {}", e);
+                    eprintln!("\x1b[31mRemove failed:\x1b[0m {e}");
                 }
             }
         }
         other => {
             eprintln!(
-                "\x1b[33mUnknown /plugin subcommand:\x1b[0m {}  (install|list|remove)",
-                other
+                "\x1b[33mUnknown /plugin subcommand:\x1b[0m {other}  (install|list|remove)"
             );
         }
     }
@@ -566,12 +558,12 @@ fn handle_image_command(input: &str) {
                 .take_while(|l| !l.starts_with("base64:"))
                 .count();
             for line in &lines[..meta_lines] {
-                eprintln!("  {}", line);
+                eprintln!("  {line}");
             }
             if meta_lines < lines.len() {
                 // Show base64 length only, not the full payload.
                 if let Some(bl) = lines.iter().find(|l| l.starts_with("base64_length:")) {
-                    eprintln!("  {}", bl);
+                    eprintln!("  {bl}");
                 }
                 eprintln!(
                     "  \x1b[90m(base64 payload omitted for display — tool has full data)\x1b[0m"
@@ -579,7 +571,7 @@ fn handle_image_command(input: &str) {
             }
         }
         Err(e) => {
-            eprintln!("\x1b[31mError:\x1b[0m {}", e);
+            eprintln!("\x1b[31mError:\x1b[0m {e}");
         }
     }
 }

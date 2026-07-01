@@ -1,4 +1,4 @@
-//! auto_fix: run linter/typechecker, parse errors, and iteratively fix them.
+//! `auto_fix`: run linter/typechecker, parse errors, and iteratively fix them.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -24,10 +24,10 @@ fn default_max_iterations() -> u32 {
 
 #[async_trait]
 impl Tool for AutoFix {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "auto_fix"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Run a linter/typechecker, parse errors, and iteratively fix them. Default: cargo check. Stops when clean or max iterations reached."
     }
     fn schema(&self) -> serde_json::Value {
@@ -45,7 +45,7 @@ impl Tool for AutoFix {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let mut iteration = 0u32;
@@ -61,7 +61,7 @@ impl Tool for AutoFix {
                 break;
             }
 
-            log.push(format!("\n--- Iteration {} ---", iteration));
+            log.push(format!("\n--- Iteration {iteration} ---"));
             log.push(format!("Running: {}", args.check_command));
 
             // Run the check command.
@@ -72,14 +72,13 @@ impl Tool for AutoFix {
                 .await
                 .map_err(|e| {
                     dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "failed to run check: {}",
-                        e
+                        "failed to run check: {e}"
                     ))
                 })?;
 
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let combined = format!("{}{}", stdout, stderr);
+            let combined = format!("{stdout}{stderr}");
 
             if output.status.success() {
                 log.push("✓ Check passed — no errors!".to_string());
@@ -90,7 +89,7 @@ impl Tool for AutoFix {
             let errors = parse_errors(&combined);
             log.push(format!("Found {} error(s):", errors.len()));
             for err in &errors {
-                log.push(format!("  {}", err));
+                log.push(format!("  {err}"));
             }
 
             // Truncate log if too long.

@@ -46,7 +46,7 @@ impl StdioTransport {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("failed to spawn '{}': {}", command, e))?;
+            .map_err(|e| format!("failed to spawn '{command}': {e}"))?;
 
         let stdin = child
             .stdin
@@ -76,7 +76,7 @@ impl Transport for StdioTransport {
         let id = self.next_id();
         let request = make_request(id, method, params);
         let line =
-            serde_json::to_string(&request).map_err(|e| format!("serialize error: {}", e))?;
+            serde_json::to_string(&request).map_err(|e| format!("serialize error: {e}"))?;
 
         // Write request.
         {
@@ -84,15 +84,15 @@ impl Transport for StdioTransport {
             stdin
                 .write_all(line.as_bytes())
                 .await
-                .map_err(|e| format!("write error: {}", e))?;
+                .map_err(|e| format!("write error: {e}"))?;
             stdin
                 .write_all(b"\n")
                 .await
-                .map_err(|e| format!("write error: {}", e))?;
+                .map_err(|e| format!("write error: {e}"))?;
             stdin
                 .flush()
                 .await
-                .map_err(|e| format!("flush error: {}", e))?;
+                .map_err(|e| format!("flush error: {e}"))?;
         }
 
         tracing::debug!(method, id, "sent JSON-RPC request");
@@ -104,7 +104,7 @@ impl Transport for StdioTransport {
             stdout
                 .read_line(&mut line)
                 .await
-                .map_err(|e| format!("read error: {}", e))?;
+                .map_err(|e| format!("read error: {e}"))?;
         }
 
         let line = line.trim();
@@ -113,7 +113,7 @@ impl Transport for StdioTransport {
         }
 
         let response: Value = serde_json::from_str(line)
-            .map_err(|e| format!("parse error: {} (line: {})", e, line))?;
+            .map_err(|e| format!("parse error: {e} (line: {line})"))?;
 
         // Check for JSON-RPC error.
         if let Some(error) = response.get("error") {
@@ -121,8 +121,8 @@ impl Transport for StdioTransport {
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown error");
-            let code = error.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
-            return Err(format!("JSON-RPC error {}: {}", code, msg));
+            let code = error.get("code").and_then(serde_json::Value::as_i64).unwrap_or(-1);
+            return Err(format!("JSON-RPC error {code}: {msg}"));
         }
 
         // Return the result field.
@@ -132,21 +132,21 @@ impl Transport for StdioTransport {
     async fn notify(&self, method: &str, params: Value) -> Result<(), String> {
         let notification = make_notification(method, params);
         let line =
-            serde_json::to_string(&notification).map_err(|e| format!("serialize error: {}", e))?;
+            serde_json::to_string(&notification).map_err(|e| format!("serialize error: {e}"))?;
 
         let mut stdin = self.stdin.lock().await;
         stdin
             .write_all(line.as_bytes())
             .await
-            .map_err(|e| format!("write error: {}", e))?;
+            .map_err(|e| format!("write error: {e}"))?;
         stdin
             .write_all(b"\n")
             .await
-            .map_err(|e| format!("write error: {}", e))?;
+            .map_err(|e| format!("write error: {e}"))?;
         stdin
             .flush()
             .await
-            .map_err(|e| format!("flush error: {}", e))?;
+            .map_err(|e| format!("flush error: {e}"))?;
 
         tracing::debug!(method, "sent JSON-RPC notification");
         Ok(())

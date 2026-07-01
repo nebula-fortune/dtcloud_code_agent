@@ -20,7 +20,7 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     // Load config.
     let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
 
     if config.providers.is_empty() {
         anyhow::bail!("No providers configured. Run `dtcloud-code setup` first.");
@@ -47,7 +47,7 @@ pub async fn serve(
     };
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
     let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
 
     // Build tool registry.
@@ -97,13 +97,13 @@ pub async fn serve(
     // Parse address.
     let addr: SocketAddr = addr
         .parse()
-        .map_err(|e| anyhow::anyhow!("invalid address '{}': {}", addr, e))?;
+        .map_err(|e| anyhow::anyhow!("invalid address '{addr}': {e}"))?;
 
     // Build the HTTP app.
     let app = build_app(state);
 
     eprintln!("\x1b[1mDtcloudCode Serve\x1b[0m — web frontend");
-    eprintln!("Listening on http://{}", addr);
+    eprintln!("Listening on http://{addr}");
     eprintln!("Press Ctrl-C to stop.\n");
 
     // Start the server.
@@ -154,7 +154,7 @@ async fn tools_handler(
 /// final assistant text. We capture the agent's stderr-streamed text by
 /// swapping in a capturing writer — but the simplest correct integration is
 /// to run the agent and then read the last assistant message from the
-/// session, which Agent::run leaves in place after each turn.
+/// session, which `Agent::run` leaves in place after each turn.
 async fn chat_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
@@ -259,7 +259,7 @@ async fn chat_stream_handler(
         let result = agent.run(&message).await;
         agent.swap_chunk_sender(None);
         if let Err(e) = result {
-            eprintln!("\x1b[31mSSE agent error:\x1b[0m {}", e);
+            eprintln!("\x1b[31mSSE agent error:\x1b[0m {e}");
         }
     });
 

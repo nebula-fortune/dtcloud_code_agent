@@ -54,7 +54,7 @@ pub fn first_run_wizard() -> Result<(), String> {
         if choice >= 1 && choice <= presets.len() {
             let (preset_name, _) = presets[choice - 1];
             let preset = dtcloud_code_core::provider_presets::get_preset(preset_name)
-                .unwrap_or_else(|| panic!("Preset '{}' not found — this is a bug", preset_name));
+                .unwrap_or_else(|| panic!("Preset '{preset_name}' not found — this is a bug"));
             (
                 preset_name.into(),
                 preset.kind,
@@ -96,8 +96,8 @@ pub fn first_run_wizard() -> Result<(), String> {
 
     // Step 3: Confirm.
     eprintln!("\n\x1b[1mStep 3/3: Confirm\x1b[0m");
-    eprintln!("  Provider: {} ({})", name, model);
-    eprintln!("  API key env: {}", api_key_env);
+    eprintln!("  Provider: {name} ({model})");
+    eprintln!("  API key env: {api_key_env}");
     eprint!("\n  Create config? [Y/n]: ");
     io::stderr().flush().map_err(|e| e.to_string())?;
 
@@ -144,25 +144,24 @@ allow = []
         Ok(()) => ("dtcloud-code.toml".to_string(), false),
         Err(e) => {
             eprintln!(
-                "\n\x1b[33mCould not write dtcloud-code in current directory ({}).\x1b[0m",
-                e
+                "\n\x1b[33mCould not write dtcloud-code in current directory ({e}).\x1b[0m"
             );
             eprintln!("Falling back to user-level config...");
             let home = std::env::var("HOME").map_err(|_| "$HOME is not set".to_string())?;
-            let dir = format!("{}/.dtcloud-code", home);
+            let dir = format!("{home}/.dtcloud-code");
             std::fs::create_dir_all(&dir)
-                .map_err(|e| format!("create ~/.dtcloud-code failed: {}", e))?;
-            let path = format!("{}/config.toml", dir);
-            std::fs::write(&path, &content).map_err(|e| format!("write {} failed: {}", path, e))?;
+                .map_err(|e| format!("create ~/.dtcloud-code failed: {e}"))?;
+            let path = format!("{dir}/config.toml");
+            std::fs::write(&path, &content).map_err(|e| format!("write {path} failed: {e}"))?;
             (path, true)
         }
     };
 
-    eprintln!("\n\x1b[32m✓ Created {}\x1b[0m", written_path);
+    eprintln!("\n\x1b[32m✓ Created {written_path}\x1b[0m");
     if is_user_level {
         eprintln!("  (user-level config — applies to all projects without a local dtcloud-code)");
     }
-    eprintln!("  Set your API key: export {}=sk-...", api_key_env);
+    eprintln!("  Set your API key: export {api_key_env}=sk-...");
     eprintln!("  Then run: dtcloud-code chat");
     Ok(())
 }

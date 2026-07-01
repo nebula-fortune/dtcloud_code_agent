@@ -17,7 +17,7 @@ const MAX_SNAPSHOTS: usize = 50;
 /// A record of a file change operation.
 #[derive(Debug, Clone)]
 pub struct ChangeRecord {
-    /// Tool that made the change (e.g. "write_file", "edit_file").
+    /// Tool that made the change (e.g. "`write_file`", "`edit_file`").
     pub tool: String,
     /// Path of the file that was changed.
     pub file: String,
@@ -29,13 +29,13 @@ pub struct ChangeRecord {
 ///
 /// Each entry stores the file path and the path to a snapshot file that
 /// represents the file's state at the time of entry creation.
-/// - undo_stack: entries whose restoration rolls the file BACK
-/// - redo_stack: entries whose restoration rolls the file FORWARD
+/// - `undo_stack`: entries whose restoration rolls the file BACK
+/// - `redo_stack`: entries whose restoration rolls the file FORWARD
 pub struct UndoManager {
     session_id: String,
-    /// Stack of (file_path, snapshot_path) — snapshot is the state before a write.
+    /// Stack of (`file_path`, `snapshot_path`) — snapshot is the state before a write.
     undo_stack: Mutex<VecDeque<(PathBuf, PathBuf)>>,
-    /// Stack of (file_path, snapshot_path) — snapshot was captured at undo time.
+    /// Stack of (`file_path`, `snapshot_path`) — snapshot was captured at undo time.
     redo_stack: Mutex<VecDeque<(PathBuf, PathBuf)>>,
     /// Change log: records every file modification with tool name and timestamp.
     change_log: Mutex<VecDeque<ChangeRecord>>,
@@ -43,6 +43,7 @@ pub struct UndoManager {
 
 impl UndoManager {
     /// Create a new undo manager for the given session.
+    #[must_use]
     pub fn new(session_id: &str) -> Self {
         Self {
             session_id: session_id.to_string(),
@@ -112,7 +113,7 @@ impl UndoManager {
             .unwrap()
             .push_front((file_path, redo_bak));
 
-        Some(format!("Undid: {}", desc))
+        Some(format!("Undid: {desc}"))
     }
 
     /// Redo the most recently undone snapshot.
@@ -132,7 +133,7 @@ impl UndoManager {
             .unwrap()
             .push_front((file_path, undo_bak));
 
-        Some(format!("Redid: {}", desc))
+        Some(format!("Redid: {desc}"))
     }
 
     /// Create a snapshot file for the given file path.
@@ -146,7 +147,7 @@ impl UndoManager {
             .as_nanos();
 
         let safe_name = file_path.to_string_lossy().replace(['/', '\\'], "_");
-        let snapshot_path = snapshot_dir.join(format!("{}-{}.bak", ts, safe_name));
+        let snapshot_path = snapshot_dir.join(format!("{ts}-{safe_name}.bak"));
 
         if file_path.exists() {
             std::fs::copy(file_path, &snapshot_path)?;
@@ -159,7 +160,7 @@ impl UndoManager {
 
     /// Restore a file from a snapshot. Empty snapshot = file was new → delete.
     fn restore_snapshot(&self, file_path: &Path, snapshot_path: &Path) {
-        let is_empty = snapshot_path.metadata().map(|m| m.len()).unwrap_or(0) == 0;
+        let is_empty = snapshot_path.metadata().map_or(0, |m| m.len()) == 0;
         if is_empty {
             let _ = std::fs::remove_file(file_path);
         } else {

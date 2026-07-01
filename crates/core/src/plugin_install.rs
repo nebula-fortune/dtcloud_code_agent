@@ -81,13 +81,12 @@ impl std::fmt::Display for InstallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             InstallError::GitNotFound => write!(f, "git binary not found on PATH"),
-            InstallError::CloneFailed(s) => write!(f, "git clone failed: {}", s),
-            InstallError::HomeUnavailable(s) => write!(f, "home dir unavailable: {}", s),
+            InstallError::CloneFailed(s) => write!(f, "git clone failed: {s}"),
+            InstallError::HomeUnavailable(s) => write!(f, "home dir unavailable: {s}"),
             InstallError::AlreadyInstalled(n) => {
                 write!(
                     f,
-                    "plugin '{}' already installed (use `/plugin remove {}` first)",
-                    n, n
+                    "plugin '{n}' already installed (use `/plugin remove {n}` first)"
                 )
             }
             InstallError::InvalidRepoUrl => {
@@ -111,6 +110,7 @@ fn dtcloud_code_home() -> Result<PathBuf, InstallError> {
 }
 
 /// Derive a plugin name from a git URL: last path segment, strip `.git`.
+#[must_use]
 pub fn plugin_name_from_url(url: &str) -> Option<String> {
     let trimmed = url.trim().trim_end_matches('/');
     let last = trimmed.rsplit(['/', ':']).next()?;
@@ -157,7 +157,7 @@ pub fn install(repo_url: &str) -> Result<InstallOutcome, InstallError> {
         .args(["clone", "--depth", "1", "--quiet", repo_url])
         .arg(&clone_path)
         .output()
-        .map_err(|e| InstallError::CloneFailed(format!("spawn git: {}", e)))?;
+        .map_err(|e| InstallError::CloneFailed(format!("spawn git: {e}")))?;
     if !clone_out.status.success() {
         let stderr = String::from_utf8_lossy(&clone_out.stderr)
             .trim()
@@ -231,7 +231,7 @@ pub fn remove(name: &str) -> Result<bool, InstallError> {
     // Remove surfaced skills/commands (best-effort).
     let _ = std::fs::remove_dir_all(home.join("skills").join(&sanitized));
     let _ = std::fs::remove_dir_all(home.join("commands").join(&sanitized));
-    eprintln!("\x1b[32m✓ Removed plugin '{}'\x1b[0m", sanitized);
+    eprintln!("\x1b[32m✓ Removed plugin '{sanitized}'\x1b[0m");
     Ok(true)
 }
 
@@ -282,7 +282,7 @@ fn surface_skills(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<Stri
                 let dest = dest_root.join(&skill_name);
                 let _ = std::fs::create_dir_all(&dest);
                 if std::fs::copy(&skill_file, dest.join("SKILL.md")).is_ok() {
-                    surfaced.push(format!("{}/{}", plugin_name, skill_name));
+                    surfaced.push(format!("{plugin_name}/{skill_name}"));
                 }
             }
         }
@@ -311,7 +311,7 @@ fn surface_commands(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<St
         if let Ok(entries) = std::fs::read_dir(&commands_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                if path.extension().and_then(|e| e.to_str()).map(|e| !e.eq_ignore_ascii_case("md")) == Some(true) {
                     continue;
                 }
                 let cmd_name = path
@@ -323,7 +323,7 @@ fn surface_commands(home: &Path, plugin_name: &str, clone_root: &Path) -> Vec<St
                     continue;
                 }
                 let _ = std::fs::create_dir_all(&dest);
-                if std::fs::copy(&path, dest.join(format!("{}.md", cmd_name))).is_ok() {
+                if std::fs::copy(&path, dest.join(format!("{cmd_name}.md"))).is_ok() {
                     surfaced.push(cmd_name);
                 }
             }
@@ -399,8 +399,8 @@ mod tests {
         let res = install("https://example.invalid/x/y.git");
         std::env::set_var("PATH", "/usr/bin:/bin:/usr/local/bin");
         match res {
-            Err(InstallError::GitNotFound) | Err(InstallError::CloneFailed(_)) => {}
-            other => panic!("expected GitNotFound or CloneFailed, got {:?}", other),
+            Err(InstallError::GitNotFound | InstallError::CloneFailed(_)) => {}
+            other => panic!("expected GitNotFound or CloneFailed, got {other:?}"),
         }
     }
 }

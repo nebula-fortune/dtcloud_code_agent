@@ -43,7 +43,7 @@ fn analyze_project(root: &Path) -> anyhow::Result<String> {
             .to_string(),
     );
 
-    sections.push(format!("## Tech Stack\n\n- **Language**: {}", lang));
+    sections.push(format!("## Tech Stack\n\n- **Language**: {lang}"));
 
     // Build command.
     sections.push(format!(
@@ -52,10 +52,10 @@ fn analyze_project(root: &Path) -> anyhow::Result<String> {
     ));
 
     if let Some(cmd) = &test_cmd {
-        sections.push(format!("\n## Test\n{}", cmd));
+        sections.push(format!("\n## Test\n{cmd}"));
     }
     if let Some(cmd) = &lint_cmd {
-        sections.push(format!("\n## Lint / Check\n{}", cmd));
+        sections.push(format!("\n## Lint / Check\n{cmd}"));
     }
     sections.push("```".to_string());
 
@@ -195,7 +195,7 @@ fn protected_files(root: &Path, lang: &str) -> Vec<String> {
             if f.ends_with(pattern.trim_end_matches('*'))
                 || (pattern.ends_with('*') && f.starts_with(pattern.trim_end_matches('*')))
             {
-                protected.push(format!("- `{}`", f));
+                protected.push(format!("- `{f}`"));
             }
         }
     }
@@ -248,7 +248,7 @@ fn list_files(root: &Path) -> Vec<String> {
         ".mocharc.js",
     ] {
         if root.join(name).exists() && !files.iter().any(|f| f == name) {
-            files.push(name.to_string());
+            files.push((*name).to_string());
         }
     }
     files

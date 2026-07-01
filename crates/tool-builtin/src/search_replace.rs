@@ -1,4 +1,4 @@
-//! search_replace: find and replace text across many files at once.
+//! `search_replace`: find and replace text across many files at once.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -25,10 +25,10 @@ struct Args {
 
 #[async_trait]
 impl Tool for SearchReplace {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "search_replace"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Find and replace text across many files at once. Supports literal or regex matching with $1/$2 capture groups. Use dry_run=true to preview without modifying."
     }
     fn schema(&self) -> serde_json::Value {
@@ -51,7 +51,7 @@ impl Tool for SearchReplace {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
@@ -59,11 +59,11 @@ impl Tool for SearchReplace {
 
         let re = if args.regex {
             Regex::new(&args.search).map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {}", e))
+                dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {e}"))
             })?
         } else {
             Regex::new(&regex::escape(&args.search)).map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!("regex error: {}", e))
+                dtcloud_code_core::error::CoreError::ToolError(format!("regex error: {e}"))
             })?
         };
 
@@ -89,13 +89,11 @@ impl Tool for SearchReplace {
             let mut out = results.join("\n");
             if args.dry_run {
                 out.push_str(&format!(
-                    "\n\n[dry run] Would replace {} occurrences in {} files",
-                    total_replacements, total_files
+                    "\n\n[dry run] Would replace {total_replacements} occurrences in {total_files} files"
                 ));
             } else {
                 out.push_str(&format!(
-                    "\n\nReplaced {} occurrences in {} files",
-                    total_replacements, total_files
+                    "\n\nReplaced {total_replacements} occurrences in {total_files} files"
                 ));
             }
             Ok(out)
@@ -197,7 +195,7 @@ async fn process_file(
         let mut expanded = replace.to_string();
         for i in 1..=cap.len() {
             if let Some(group) = cap.get(i) {
-                expanded = expanded.replace(&format!("${}", i), group.as_str());
+                expanded = expanded.replace(&format!("${i}"), group.as_str());
             }
         }
         new_content.push_str(&expanded);

@@ -12,6 +12,7 @@ pub struct ProviderPreset {
 }
 
 /// Get a provider preset by name.
+#[must_use]
 pub fn get_preset(name: &str) -> Option<ProviderPreset> {
     match name {
         "deepseek-chat" => Some(ProviderPreset {
@@ -72,7 +73,8 @@ pub fn get_preset(name: &str) -> Option<ProviderPreset> {
     }
 }
 
-/// Convert a preset to a ProviderConfig.
+/// Convert a preset to a `ProviderConfig`.
+#[must_use]
 pub fn preset_to_config(name: &str, preset: &ProviderPreset) -> ProviderConfig {
     ProviderConfig {
         name: name.to_string(),
@@ -85,6 +87,7 @@ pub fn preset_to_config(name: &str, preset: &ProviderPreset) -> ProviderConfig {
 }
 
 /// List all available presets.
+#[must_use]
 pub fn list_presets() -> Vec<(&'static str, &'static str)> {
     vec![
         ("deepseek-chat", "DeepSeek Chat (deepseek-chat)"),
@@ -109,7 +112,7 @@ mod tests {
                         "qwen-turbo", "qwen-plus", "claude", "ollama", "siliconflow"];
         for name in &presets {
             let preset = get_preset(name);
-            assert!(preset.is_some(), "preset '{}' should exist", name);
+            assert!(preset.is_some(), "preset '{name}' should exist");
             assert_eq!(preset.unwrap().kind, "openai");
         }
     }

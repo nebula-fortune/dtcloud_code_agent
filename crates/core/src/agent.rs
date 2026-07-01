@@ -173,6 +173,7 @@ impl Agent {
     }
 
     /// Set a permission gate.
+    #[must_use]
     pub fn with_permission_gate(mut self, gate: PermissionGate) -> Self {
         self.permission_gate = Some(Arc::new(gate));
         self
@@ -182,6 +183,7 @@ impl Agent {
     /// (`None`). Used by callers that need one gate to cover several agents
     /// (e.g. the Coordinator applies the same gate to both planner and
     /// executor) — symmetric with `with_sandbox(Option<…>)`.
+    #[must_use]
     pub fn with_permission_gate_arc(mut self, gate: Option<Arc<PermissionGate>>) -> Self {
         self.permission_gate = gate;
         self
@@ -190,12 +192,14 @@ impl Agent {
     /// Set a file sandbox. When present, every file-touching tool is checked
     /// by path (writes via `check_write`, reads via `check_read`) before
     /// dispatch. `None` disables sandboxing (back-comat with existing callers).
+    #[must_use]
     pub fn with_sandbox(mut self, sandbox: Option<Arc<dyn FileSandbox>>) -> Self {
         self.sandbox = sandbox;
         self
     }
 
     /// Set a channel to forward stream events (for SSE/web).
+    #[must_use]
     pub fn with_chunk_sender(
         mut self,
         tx: tokio::sync::mpsc::UnboundedSender<StreamEvent>,
@@ -221,6 +225,7 @@ impl Agent {
     }
 
     /// Get the cancellation token.
+    #[must_use]
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel.clone()
     }
@@ -229,6 +234,7 @@ impl Agent {
     /// Callers (e.g. the Coordinator) use this to decide whether to render
     /// progress to stderr: when a sender is attached (serve/TUI), the
     /// structured channel is the sole output path.
+    #[must_use]
     pub fn has_chunk_sender(&self) -> bool {
         self.chunk_tx.is_some()
     }
@@ -239,6 +245,7 @@ impl Agent {
     }
 
     /// Get token usage stats.
+    #[must_use]
     pub fn token_usage(&self) -> (u32, u32) {
         (self.total_prompt_tokens, self.total_completion_tokens)
     }
@@ -363,7 +370,7 @@ impl Agent {
                                     // and printing to stderr would both duplicate the output and
                                     // pollute server logs.
                                     if self.chunk_tx.is_none() {
-                                        eprint!("{}", delta);
+                                        eprint!("{delta}");
                                     }
                                     text.push_str(&delta);
                                     self.emit(StreamEvent::TextDelta(delta));
@@ -384,7 +391,7 @@ impl Agent {
                             None => break,
                         }
                     }
-                    _ = self.cancel.cancelled() => {
+                    () = self.cancel.cancelled() => {
                         return Err(CoreError::Cancelled);
                     }
                 }
@@ -432,7 +439,7 @@ impl Agent {
                         self.emit(StreamEvent::ToolResult {
                             name: tc.name.clone(),
                             id: tc.id.clone(),
-                            result: truncate_result(content, 2000).to_string(),
+                            result: truncate_result(content, 2000).clone(),
                             success: true,
                         });
                         let msg = Message {
@@ -447,17 +454,17 @@ impl Agent {
                     }
                     Err(e) => {
                         if render {
-                            eprintln!("  \x1b[31m✗\x1b[0m {}", e);
+                            eprintln!("  \x1b[31m✗\x1b[0m {e}");
                         }
                         self.emit(StreamEvent::ToolResult {
                             name: tc.name.clone(),
                             id: tc.id.clone(),
-                            result: format!("Tool error: {}", e),
+                            result: format!("Tool error: {e}"),
                             success: false,
                         });
                         let msg = Message {
                             role: crate::message::Role::Tool,
-                            content: format!("Tool error: {}", e),
+                            content: format!("Tool error: {e}"),
                             tool_calls: Vec::new(),
                             tool_call_id: Some(tc.id.clone()),
                             is_error: Some(true),
@@ -493,8 +500,7 @@ impl Agent {
 
         if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
             return Err(CoreError::ToolError(format!(
-                "Permission denied: {}",
-                reason
+                "Permission denied: {reason}"
             )));
         }
 
@@ -517,7 +523,7 @@ impl Agent {
 
         tokio::select! {
             result = tool.execute(args) => result,
-            _ = self.cancel.cancelled() => Err(CoreError::Cancelled),
+            () = self.cancel.cancelled() => Err(CoreError::Cancelled),
         }
     }
 
@@ -561,7 +567,7 @@ impl Agent {
 
         let sub_config = crate::agent::AgentConfig {
             session_id: String::new(), // no persistence for sub-agents
-            system_prompt: format!("{}\n\nTask: {}", role_prompt, task),
+            system_prompt: format!("{role_prompt}\n\nTask: {task}"),
             max_steps: self.config.max_steps.min(10),
         };
 
@@ -579,20 +585,18 @@ impl Agent {
                 let reply = messages
                     .iter()
                     .rev()
-                    .find(|m| m.role == crate::message::Role::Assistant)
-                    .map(|m| m.content.clone())
-                    .unwrap_or_else(|| "(no response)".to_string());
+                    .find(|m| m.role == crate::message::Role::Assistant).map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
                 let (pt, ct) = sub_agent.token_usage();
                 Ok(format!(
-                    "[subagent:{} tokens={}+{}]\n{}",
-                    role, pt, ct, reply
+                    "[subagent:{role} tokens={pt}+{ct}]\n{reply}"
                 ))
             }
-            Err(e) => Ok(format!("[subagent:{} error] {}", role, e)),
+            Err(e) => Ok(format!("[subagent:{role} error] {e}")),
         }
     }
 
     /// Get the current permission gate (if any), for temporary save/restore.
+    #[must_use]
     pub fn permission_gate_arc(&self) -> Option<Arc<PermissionGate>> {
         self.permission_gate.clone()
     }
@@ -603,11 +607,13 @@ impl Agent {
     }
 
     /// Get a reference to the session.
+    #[must_use]
     pub fn session(&self) -> &Session {
         &self.session
     }
 
     /// Get the session ID.
+    #[must_use]
     pub fn session_id(&self) -> &str {
         &self.config.session_id
     }

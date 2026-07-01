@@ -3,6 +3,7 @@
 use serde_json;
 
 /// Pretty-print JSON arguments for display (truncated to 200 chars).
+#[must_use]
 pub fn format_args_pretty(args: &str) -> String {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(args) {
         let s = serde_json::to_string_pretty(&val).unwrap_or_else(|_| args.to_string());
@@ -17,6 +18,7 @@ pub fn format_args_pretty(args: &str) -> String {
 }
 
 /// Truncate a result string to `max` chars, appending a byte-total note when truncated.
+#[must_use]
 pub fn truncate_result(content: &str, max: usize) -> String {
     if content.len() > max {
         format!("{}…\n  ({} bytes total)", &content[..max], content.len())
@@ -26,6 +28,7 @@ pub fn truncate_result(content: &str, max: usize) -> String {
 }
 
 /// Extract file paths from tool arguments for write-tool snapshotting.
+#[must_use]
 pub fn extract_write_paths(tool_name: &str, args: &serde_json::Value) -> Vec<std::path::PathBuf> {
     use std::path::PathBuf;
     let obj = match args.as_object() {

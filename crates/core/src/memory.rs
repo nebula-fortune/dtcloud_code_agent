@@ -12,6 +12,7 @@ pub struct Memory {
 
 impl Memory {
     /// Load memory from disk.
+    #[must_use]
     pub fn load() -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         let dir = PathBuf::from(home).join(".dtcloud-code").join("memory");
@@ -21,7 +22,7 @@ impl Memory {
         if let Ok(files) = std::fs::read_dir(&dir) {
             for file in files.flatten() {
                 let path = file.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                if path.extension().and_then(|e| e.to_str()).map(|e| !e.eq_ignore_ascii_case("md")) == Some(true) {
                     continue;
                 }
                 let key = path
@@ -41,7 +42,7 @@ impl Memory {
     /// Remember a key-value pair.
     pub fn remember(&mut self, key: &str, value: &str) {
         self.entries.insert(key.to_string(), value.to_string());
-        let path = self.dir.join(format!("{}.md", key));
+        let path = self.dir.join(format!("{key}.md"));
         std::fs::write(&path, value).ok();
     }
 
@@ -49,20 +50,22 @@ impl Memory {
     pub fn forget(&mut self, key: &str) -> bool {
         let removed = self.entries.remove(key).is_some();
         if removed {
-            let path = self.dir.join(format!("{}.md", key));
+            let path = self.dir.join(format!("{key}.md"));
             std::fs::remove_file(path).ok();
         }
         removed
     }
 
     /// Recall a value by key.
+    #[must_use]
     pub fn recall(&self, key: &str) -> Option<&str> {
-        self.entries.get(key).map(|s| s.as_str())
+        self.entries.get(key).map(std::string::String::as_str)
     }
 
     /// Search memory by query using BM25 scoring. Returns top-k results
     /// sorted by relevance (best first). Falls back to recent-k when query
     /// is empty or no terms match.
+    #[must_use]
     pub fn search(&self, query: &str) -> Vec<(&str, &str)> {
         const K: usize = 5;
         const K1: f64 = 1.2;
@@ -164,7 +167,7 @@ impl Memory {
     fn recent_k(&self, k: usize) -> Vec<(&str, &str)> {
         let mut entries: Vec<_> = self.entries.iter().collect();
         entries.sort_by_cached_key(|(key, _)| {
-            let path = self.dir.join(format!("{}.md", key));
+            let path = self.dir.join(format!("{key}.md"));
             std::fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
@@ -178,6 +181,7 @@ impl Memory {
     }
 
     /// List all memory entries.
+    #[must_use]
     pub fn list(&self) -> Vec<(&str, &str)> {
         let mut entries: Vec<_> = self
             .entries
@@ -194,7 +198,7 @@ fn tokenize(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
         .filter(|s| s.len() >= 2)
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .collect()
 }
 

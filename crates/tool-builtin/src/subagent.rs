@@ -1,23 +1,23 @@
 //! subagent: spawn a specialized child agent to accomplish tasks.
 //!
-//! Execution is handled by Agent::execute_subagent — this file only provides
+//! Execution is handled by `Agent::execute_subagent` — this file only provides
 //! the tool descriptor (name, description, schema) so the model knows about it.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
 
-/// Placeholder — the actual subagent logic runs in Agent::execute_subagent.
+/// Placeholder — the actual subagent logic runs in `Agent::execute_subagent`.
 /// This tool exists only to register the schema in the tool registry.
 pub struct Subagent;
 
 #[async_trait]
 impl Tool for Subagent {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "subagent"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (general|explore|scout|reviewer) and 'task' (the prompt for the sub-agent). The sub-agent runs independently with its own tools and returns results."
     }
 
@@ -43,7 +43,7 @@ impl Tool for Subagent {
         true
     }
 
-    /// This method should never be called — Agent::execute_tool intercepts
+    /// This method should never be called — `Agent::execute_tool` intercepts
     /// the "subagent" name. Fallback: return a helpful message.
     async fn execute(&self, _args: serde_json::Value) -> Result<String> {
         Ok("[subagent] This tool is handled internally by the agent.".to_string())

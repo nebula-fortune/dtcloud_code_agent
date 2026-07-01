@@ -1,4 +1,4 @@
-//! DtcloudCode CLI: the main entry point.
+//! `DtcloudCode` CLI: the main entry point.
 
 mod commands;
 mod tui;
@@ -70,7 +70,7 @@ enum Commands {
         #[command(subcommand)]
         action: PluginAction,
     },
-    /// OAuth login (Authorization Code flow). Currently wires AtomGit.
+    /// OAuth login (Authorization Code flow). Currently wires `AtomGit`.
     Login {
         /// OAuth issuer to log in to (atomgit).
         #[arg(long, default_value = "atomgit")]
@@ -139,9 +139,9 @@ async fn main() -> anyhow::Result<()> {
             simple,
         }) => {
             if simple {
-                commands::chat::chat(model.as_deref(), max_steps, yolo).await?
+                commands::chat::chat(model.as_deref(), max_steps, yolo).await?;
             } else {
-                commands::chat::chat_tui(model.as_deref(), max_steps, yolo).await?
+                commands::chat::chat_tui(model.as_deref(), max_steps, yolo).await?;
             }
         }
         Some(Commands::Serve {

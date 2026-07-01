@@ -25,6 +25,7 @@ pub struct SkillRegistry {
 }
 
 impl SkillRegistry {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -58,7 +59,7 @@ impl SkillRegistry {
                         self.skills.insert(skill.name.clone(), skill);
                     }
                 }
-            } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            } else if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("md")) == Some(true) {
                 if let Some(skill) = Self::parse_skill_file(&path) {
                     self.skills.insert(skill.name.clone(), skill);
                 }
@@ -121,11 +122,13 @@ impl SkillRegistry {
     }
 
     /// Look up a skill by name.
+    #[must_use]
     pub fn get(&self, name: &str) -> Option<&Skill> {
         self.skills.get(name)
     }
 
     /// Resolve a skill with arguments (replace $ARGUMENTS).
+    #[must_use]
     pub fn resolve(&self, name: &str, arguments: &str) -> Option<String> {
         let skill = self.skills.get(name)?;
         let resolved = skill.template.replace("$ARGUMENTS", arguments);
@@ -133,6 +136,7 @@ impl SkillRegistry {
     }
 
     /// List all skills.
+    #[must_use]
     pub fn list(&self) -> Vec<&Skill> {
         let mut skills: Vec<_> = self.skills.values().collect();
         skills.sort_by_key(|s| s.name.clone());

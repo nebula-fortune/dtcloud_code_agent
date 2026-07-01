@@ -14,13 +14,13 @@ static BG_HANDLE: AtomicU64 = AtomicU64::new(1);
 /// Log path keyed by a local handle (disambiguates files), NOT the OS pid.
 fn bg_log_path(handle: u64) -> String {
     let dir = dirs_like_bg_dir();
-    format!("{}/{}.log", dir, handle)
+    format!("{dir}/{handle}.log")
 }
 
 /// Resolve the background log directory, creating it if needed.
 fn dirs_like_bg_dir() -> String {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = format!("{}/.dtcloud-code/bg", home);
+    let dir = format!("{home}/.dtcloud-code/bg");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -43,11 +43,11 @@ fn default_timeout() -> u64 {
 
 #[async_trait]
 impl Tool for Bash {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "Bash"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Run a shell command and return its stdout and stderr. Use timeout_seconds to limit execution time (default 120s). Set run_in_background=true to spawn a detached command and return immediately with the OS pid + log path (use Bash `tail -f ~/.dtcloud-code/bg/<handle>.log` to follow)."
     }
 
@@ -69,7 +69,7 @@ impl Tool for Bash {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         // Pre-flight safety net: refuse obviously destructive commands
@@ -78,8 +78,7 @@ impl Tool for Bash {
         // dangerous-command heuristics catch aliases the policy may miss.
         if let Some(reason) = check_dangerous_command(&args.command) {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                "Refused by bash safety check: {}. If this is a false positive, run the command manually.",
-                reason
+                "Refused by bash safety check: {reason}. If this is a false positive, run the command manually."
             )));
         }
 
@@ -99,7 +98,7 @@ impl Tool for Bash {
             dtcloud_code_core::error::CoreError::ToolError("command timed out".to_string())
         })?
         .map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("failed to run command: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("failed to run command: {e}"))
         })?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -175,18 +174,16 @@ impl Bash {
         })
         .await
         .map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("spawn task failed: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("spawn task failed: {e}"))
         })?
         .map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!(
-                "failed to spawn background command: {}",
-                e
+                "failed to spawn background command: {e}"
             ))
         })?;
 
         Ok(format!(
-            "Started in background.\npid: {}\nlog: {}\nFollow output with: tail -f {}",
-            pid, log_path, log_path
+            "Started in background.\npid: {pid}\nlog: {log_path}\nFollow output with: tail -f {log_path}"
         ))
     }
 }
@@ -223,7 +220,7 @@ mod tests {
             .unwrap();
 
         // Reply must advertise pid + log path.
-        assert!(out.contains("pid:"), "reply missing pid: {}", out);
+        assert!(out.contains("pid:"), "reply missing pid: {out}");
         let log_line = out
             .lines()
             .find(|l| l.starts_with("log: "))
@@ -242,6 +239,6 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        assert!(seen, "marker not found in log file {}", log_path);
+        assert!(seen, "marker not found in log file {log_path}");
     }
 }

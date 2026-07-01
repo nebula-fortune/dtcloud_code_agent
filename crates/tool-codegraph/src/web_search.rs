@@ -1,4 +1,4 @@
-//! web_search: search the web for information.
+//! `web_search`: search the web for information.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -22,10 +22,10 @@ fn default_max() -> usize {
 
 #[async_trait]
 impl Tool for WebSearch {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "web_search"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Search the web for information — returns titles, URLs, and snippets. Use to find documentation, APIs, or research libraries."
     }
     fn schema(&self) -> serde_json::Value {
@@ -44,7 +44,7 @@ impl Tool for WebSearch {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         // Use DuckDuckGo HTML search (no API key needed).
@@ -61,8 +61,7 @@ impl Tool for WebSearch {
             .await
             .map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "search request failed: {}",
-                    e
+                    "search request failed: {e}"
                 ))
             })?;
 
@@ -74,7 +73,7 @@ impl Tool for WebSearch {
         }
 
         let html = resp.text().await.map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {e}"))
         })?;
 
         // Parse results from DDG HTML.

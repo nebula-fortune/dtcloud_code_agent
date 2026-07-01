@@ -1,4 +1,4 @@
-//! find_references: find all references to a symbol across the project.
+//! `find_references`: find all references to a symbol across the project.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -24,10 +24,10 @@ fn default_context() -> usize {
 
 #[async_trait]
 impl Tool for FindReferences {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "find_references"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Find all references to a symbol (function/class/variable) across the project as whole-word matches. Returns file:line: content."
     }
     fn schema(&self) -> serde_json::Value {
@@ -47,13 +47,13 @@ impl Tool for FindReferences {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         // Build a whole-word regex for the symbol.
         let pattern = format!(r"\b{}\b", regex::escape(&args.symbol));
         let re = Regex::new(&pattern).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid pattern: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid pattern: {e}"))
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());

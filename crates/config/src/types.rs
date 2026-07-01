@@ -193,6 +193,7 @@ fn default_plugin_type() -> String {
 }
 
 /// Resolve the API key from the environment variable named in `api_key_env`.
+#[must_use]
 pub fn resolve_api_key(api_key_env: &str) -> Option<String> {
     std::env::var(api_key_env).ok()
 }

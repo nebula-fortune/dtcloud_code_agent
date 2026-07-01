@@ -1,4 +1,4 @@
-//! edit_file tool: replace an exact text fragment in a file.
+//! `edit_file` tool: replace an exact text fragment in a file.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -18,11 +18,11 @@ struct Args {
 
 #[async_trait]
 impl Tool for EditFile {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "edit_file"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Replace an exact text fragment in a file. old_string must match exactly. Unless replace_all is true, old_string must be unique in the file."
     }
 
@@ -45,7 +45,7 @@ impl Tool for EditFile {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let content = tokio::fs::read_to_string(&args.path).await.map_err(|e| {

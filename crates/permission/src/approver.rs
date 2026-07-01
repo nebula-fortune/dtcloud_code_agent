@@ -16,21 +16,20 @@ pub enum Approval {
 }
 
 /// Prompt the user for a tool approval decision (interactive mode).
+#[must_use]
 pub fn prompt_approval(tool_name: &str, subject: &str, read_only: bool) -> Approval {
     eprintln!();
     if read_only {
         eprintln!(
-            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{}\x1b[0m (read-only)",
-            tool_name
+            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (read-only)"
         );
     } else {
         eprintln!(
-            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{}\x1b[0m (writes)",
-            tool_name
+            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (writes)"
         );
     }
     if !subject.is_empty() {
-        eprintln!("  Subject: {}", subject);
+        eprintln!("  Subject: {subject}");
     }
     eprintln!();
     eprintln!("  \x1b[1m1\x1b[0m) Allow once");
@@ -65,6 +64,7 @@ pub struct SessionGrants {
 }
 
 impl SessionGrants {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -84,6 +84,7 @@ impl SessionGrants {
     }
 
     /// Check if a tool+subject is session-granted.
+    #[must_use]
     pub fn is_granted(&self, tool_name: &str, subject: &str) -> bool {
         // Tool-level grant covers all subjects.
         if self

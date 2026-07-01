@@ -1,4 +1,4 @@
-//! move_file tool: rename or move a file.
+//! `move_file` tool: rename or move a file.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -15,11 +15,11 @@ struct Args {
 
 #[async_trait]
 impl Tool for MoveFile {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "move_file"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Move or rename a file from source to destination. Creates destination parent directories if needed."
     }
 
@@ -40,15 +40,14 @@ impl Tool for MoveFile {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         // Create destination parent dirs.
         if let Some(parent) = std::path::Path::new(&args.destination).parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to create dirs: {}",
-                    e
+                    "failed to create dirs: {e}"
                 ))
             })?;
         }

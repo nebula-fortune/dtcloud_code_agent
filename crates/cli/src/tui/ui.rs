@@ -43,7 +43,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                     .lines()
                     .map(|l| {
                         Line::from(Span::styled(
-                            format!("  {}", l),
+                            format!("  {l}"),
                             Style::default().fg(Color::Green),
                         ))
                     })
@@ -62,7 +62,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                     .lines()
                     .map(|l| {
                         Line::from(Span::styled(
-                            format!("  {}", l),
+                            format!("  {l}"),
                             Style::default().fg(Color::Cyan),
                         ))
                     })
@@ -77,7 +77,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 ListItem::new(all)
             }
             ChatEntry::System(msg) => ListItem::new(Line::from(Span::styled(
-                format!("ℹ {}", msg),
+                format!("ℹ {msg}"),
                 Style::default().fg(Color::DarkGray),
             ))),
         })
@@ -116,8 +116,7 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(border_color))
                 .title(format!(
-                    "{} (Tab=toggle, Enter=send, Esc=quit) ",
-                    mode_label
+                    "{mode_label} (Tab=toggle, Enter=send, Esc=quit) "
                 )),
         )
         .wrap(Wrap { trim: true });
@@ -131,8 +130,8 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
 fn render_file_picker(f: &mut Frame, app: &App) {
     let area = f.area();
     // Popup size: 60% width, 40% height, centered.
-    let popup_width = (area.width as f32 * 0.6) as u16;
-    let popup_height = (area.height as f32 * 0.4).min(15.0) as u16;
+    let popup_width = (f32::from(area.width) * 0.6) as u16;
+    let popup_height = (f32::from(area.height) * 0.4).min(15.0) as u16;
     let popup_x = (area.width.saturating_sub(popup_width)) / 2;
     let popup_y = (area.height.saturating_sub(popup_height)) / 2;
     let popup = Rect::new(popup_x, popup_y, popup_width.max(30), popup_height.max(5));
@@ -165,7 +164,7 @@ fn render_file_picker(f: &mut Frame, app: &App) {
                 } else {
                     Style::default().fg(Color::White)
                 };
-                ListItem::new(Line::from(Span::styled(format!(" {}", path), style)))
+                ListItem::new(Line::from(Span::styled(format!(" {path}"), style)))
             })
             .collect()
     };
@@ -182,8 +181,8 @@ fn render_file_picker(f: &mut Frame, app: &App) {
 /// Render a popup overlay with recent file changes.
 fn render_changes_panel(f: &mut Frame, app: &App) {
     let area = f.area();
-    let panel_width = (area.width as f32 * 0.55) as u16;
-    let panel_height = (area.height as f32 * 0.45).min(18.0) as u16;
+    let panel_width = (f32::from(area.width) * 0.55) as u16;
+    let panel_height = (f32::from(area.height) * 0.45).min(18.0) as u16;
     let panel_x = (area.width.saturating_sub(panel_width)) / 2;
     let panel_y = (area.height.saturating_sub(panel_height)) / 2;
     let panel = Rect::new(panel_x, panel_y, panel_width.max(30), panel_height.max(5));

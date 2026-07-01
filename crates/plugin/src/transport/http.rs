@@ -42,7 +42,7 @@ impl HttpTransport {
         }
         let client = client_builder
             .build()
-            .map_err(|e| format!("failed to build HTTP client: {}", e))?;
+            .map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
         Ok(Self {
             client,
@@ -81,12 +81,12 @@ impl Transport for HttpTransport {
         let resp = req
             .send()
             .await
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
+            .map_err(|e| format!("HTTP request failed: {e}"))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            return Err(format!("HTTP error {}: {}", status, text));
+            return Err(format!("HTTP error {status}: {text}"));
         }
 
         // Capture session ID from response.
@@ -101,7 +101,7 @@ impl Transport for HttpTransport {
         let body = resp
             .text()
             .await
-            .map_err(|e| format!("read body error: {}", e))?;
+            .map_err(|e| format!("read body error: {e}"))?;
 
         let response: Value = serde_json::from_str(&body).map_err(|e| {
             format!(
@@ -117,8 +117,8 @@ impl Transport for HttpTransport {
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown error");
-            let code = error.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
-            return Err(format!("JSON-RPC error {}: {}", code, msg));
+            let code = error.get("code").and_then(serde_json::Value::as_i64).unwrap_or(-1);
+            return Err(format!("JSON-RPC error {code}: {msg}"));
         }
 
         Ok(response.get("result").cloned().unwrap_or(Value::Null))
@@ -142,11 +142,11 @@ impl Transport for HttpTransport {
         let resp = req
             .send()
             .await
-            .map_err(|e| format!("HTTP request failed: {}", e))?;
+            .map_err(|e| format!("HTTP request failed: {e}"))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
-            return Err(format!("HTTP error {} for notification {}", status, method));
+            return Err(format!("HTTP error {status} for notification {method}"));
         }
 
         tracing::debug!(method, "sent JSON-RPC notification via HTTP");

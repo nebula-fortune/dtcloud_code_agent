@@ -84,7 +84,7 @@ impl McpClient {
             let read_only = tool_val
                 .get("annotations")
                 .and_then(|a| a.get("readOnlyHint"))
-                .and_then(|v| v.as_bool())
+                .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
 
             tool_infos.push(McpToolInfo {
@@ -114,7 +114,7 @@ impl McpClient {
                 .iter()
                 .filter_map(|item| {
                     if item.get("type")?.as_str()? == "text" {
-                        item.get("text")?.as_str().map(|s| s.to_string())
+                        item.get("text")?.as_str().map(std::string::ToString::to_string)
                     } else {
                         None
                     }
@@ -126,7 +126,7 @@ impl McpClient {
         }
 
         // Fallback: return the raw result.
-        Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| format!("{:?}", result)))
+        Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| format!("{result:?}")))
     }
 
     /// List prompts provided by the server.

@@ -9,7 +9,7 @@
 //!    underlying tools are named `edit_file`/`write_file`/`search_replace`/…
 //!    We normalize to a small set of canonical family names so user-written
 //!    rules actually match.
-//! 3. The Gate struct, prompt_approval and SessionGrants were previously dead
+//! 3. The Gate struct, `prompt_approval` and `SessionGrants` were previously dead
 //!    code — CLI built inline closures instead. Gate now exposes
 //!    `into_permission_gate()` to unify those three call sites.
 
@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 /// Canonical tool family names used by user-facing permission rules.
 ///
 /// Rules in config are written against friendly names (`Edit`, `Write`,
-/// `Read`, …) but the actual `Tool::name()` values are snake_case identifiers
+/// `Read`, …) but the actual `Tool::name()` values are `snake_case` identifiers
 /// (`edit_file`, `write_file`, …). Without normalization, a rule like
 /// `Edit(docs/**)` would never match anything.
 fn canonical_family(tool_name: &str) -> String {
@@ -96,6 +96,7 @@ pub struct Gate {
 }
 
 impl Gate {
+    #[must_use]
     pub fn new(policy: Policy, interactive: bool) -> Self {
         Self {
             policy,
@@ -105,6 +106,7 @@ impl Gate {
     }
 
     /// Whether this gate will prompt on `Ask` decisions.
+    #[must_use]
     pub fn is_interactive(&self) -> bool {
         self.interactive
     }
@@ -143,8 +145,7 @@ impl Gate {
         match decision {
             Decision::Allow => Ok(()),
             Decision::Deny => Err(format!(
-                "tool '{}' is denied by permission policy",
-                tool_name
+                "tool '{tool_name}' is denied by permission policy"
             )),
             Decision::Ask => {
                 if self.interactive {
@@ -165,15 +166,14 @@ impl Gate {
                             }
                             Ok(())
                         }
-                        Approval::Deny => Err(format!("tool '{}' denied by user", tool_name)),
+                        Approval::Deny => Err(format!("tool '{tool_name}' denied by user")),
                     }
                 } else {
                     // Non-interactive (serve / run / --simple): an explicit
                     // `ask` policy must NOT silently become allow. Default to
                     // deny with a clear reason.
                     Err(format!(
-                        "tool '{}' requires approval (policy=ask) but no interactive prompt is available",
-                        tool_name
+                        "tool '{tool_name}' requires approval (policy=ask) but no interactive prompt is available"
                     ))
                 }
             }
@@ -182,6 +182,7 @@ impl Gate {
 
     /// Adapt this gate into the boxed-closure shape the Agent expects, so the
     /// CLI can build one Gate and hand it to `Agent::with_permission_gate`.
+    #[must_use]
     pub fn into_permission_gate(self) -> dtcloud_code_core::agent::PermissionGate {
         // Wrap in Arc so every invocation shares one Policy + SessionGrants
         // instead of cloning the Policy on each tool call.
@@ -204,7 +205,7 @@ mod tests {
         // Regression: previously Ask returned Ok(()) unconditionally.
         let gate = Gate::new(policy("ask"), false);
         let res = gate.check("Bash", false, &serde_json::json!({ "command": "ls" }));
-        assert!(res.is_err(), "non-interactive ask must deny, got {:?}", res);
+        assert!(res.is_err(), "non-interactive ask must deny, got {res:?}");
     }
 
     #[test]
@@ -228,7 +229,7 @@ mod tests {
             true,
             &serde_json::json!({ "file_path": "/etc/hosts" }),
         );
-        assert!(res.is_ok(), "read-only should be allowed: {:?}", res);
+        assert!(res.is_ok(), "read-only should be allowed: {res:?}");
     }
 
     #[test]
@@ -241,6 +242,6 @@ mod tests {
             false,
             &serde_json::json!({ "file_path": "docs/readme.md" }),
         );
-        assert!(res.is_ok(), "Edit rule should match edit_file: {:?}", res);
+        assert!(res.is_ok(), "Edit rule should match edit_file: {res:?}");
     }
 }

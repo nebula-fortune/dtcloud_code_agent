@@ -14,7 +14,7 @@ pub async fn setup() -> anyhow::Result<()> {
     // Prefer the new 3-step wizard (language + provider preset + confirm),
     // which supersedes the legacy single-question config::loader::setup_wizard.
     crate::commands::wizard::first_run_wizard()
-        .map_err(|e| anyhow::anyhow!("setup failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("setup failed: {e}"))?;
     Ok(())
 }
 
@@ -27,7 +27,7 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     // Load config.
     let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
 
     if config.providers.is_empty() {
         anyhow::bail!(
@@ -56,7 +56,7 @@ pub async fn run(
     };
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
     let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
         std::sync::Arc::from(provider);
 
@@ -143,7 +143,7 @@ pub async fn run(
                 eprintln!("\nCancelled.");
                 Ok(())
             }
-            Err(e) => Err(anyhow::anyhow!("coordinator error: {}", e)),
+            Err(e) => Err(anyhow::anyhow!("coordinator error: {e}")),
         };
     }
 
@@ -154,7 +154,7 @@ pub async fn run(
             eprintln!("\nCancelled.");
             Ok(())
         }
-        Err(e) => Err(anyhow::anyhow!("agent error: {}", e)),
+        Err(e) => Err(anyhow::anyhow!("agent error: {e}")),
     }
 }
 

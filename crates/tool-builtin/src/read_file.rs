@@ -1,4 +1,4 @@
-//! read_file tool.
+//! `read_file` tool.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -18,11 +18,11 @@ struct Args {
 
 #[async_trait]
 impl Tool for ReadFile {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "read_file"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Read the contents of a file. Returns file content with line numbers. Use offset/limit for large files."
     }
 
@@ -44,7 +44,7 @@ impl Tool for ReadFile {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let content = tokio::fs::read_to_string(&args.path).await.map_err(|e| {

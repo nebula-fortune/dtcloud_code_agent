@@ -1,4 +1,4 @@
-//! list_symbols: list functions, classes, structs, methods in a source file.
+//! `list_symbols`: list functions, classes, structs, methods in a source file.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -140,10 +140,10 @@ fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
 
 #[async_trait]
 impl Tool for ListSymbols {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "list_symbols"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "List functions, classes, structs, methods and other symbols defined in a source file. Supports Rust, Python, TS/JS, Go, Java, C/C++."
     }
     fn schema(&self) -> serde_json::Value {
@@ -161,7 +161,7 @@ impl Tool for ListSymbols {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let content = tokio::fs::read_to_string(&args.file_path)
@@ -190,7 +190,7 @@ impl Tool for ListSymbols {
                         .unwrap_or_default();
                     if !name.is_empty() && name != "(" && name != "<" {
                         symbols.push(Symbol {
-                            kind: kind.to_string(),
+                            kind: (*kind).to_string(),
                             name,
                             line: line_no + 1,
                         });

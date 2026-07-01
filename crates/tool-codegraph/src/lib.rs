@@ -1,6 +1,6 @@
-//! Code graph tools: list_symbols, read_symbol, find_references, trace_callers,
-//! trace_callees, trace_chain, file_deps, blast_radius, web_search, web_fetch,
-//! lsp_query.
+//! Code graph tools: `list_symbols`, `read_symbol`, `find_references`, `trace_callers`,
+//! `trace_callees`, `trace_chain`, `file_deps`, `blast_radius`, `web_search`, `web_fetch`,
+//! `lsp_query`.
 
 pub mod blast_radius;
 pub mod file_deps;
@@ -18,6 +18,7 @@ use dtcloud_code_core::tool::Tool;
 use std::sync::Arc;
 
 /// Return all codegraph tools as an explicit array.
+#[must_use]
 pub fn all_codegraph_tools() -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(list_symbols::ListSymbols),
@@ -65,7 +66,7 @@ mod tests {
     fn test_all_codegraph_tools_unique() {
         let tools = all_codegraph_tools();
         let mut names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        names.sort();
+        names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), tools.len());
     }

@@ -10,6 +10,7 @@ pub struct Session {
 
 impl Session {
     /// Create an empty session.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -27,6 +28,7 @@ impl Session {
     }
 
     /// Get all messages.
+    #[must_use]
     pub fn messages(&self) -> &[Message] {
         &self.messages
     }
@@ -37,16 +39,19 @@ impl Session {
     }
 
     /// Number of messages.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.messages.len()
     }
 
     /// Whether the session is empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
     }
 
     /// Last message, if any.
+    #[must_use]
     pub fn last(&self) -> Option<&Message> {
         self.messages.last()
     }
@@ -57,6 +62,7 @@ impl Session {
     }
 
     /// Create a session from existing messages (used after compaction).
+    #[must_use]
     pub fn from_messages(messages: Vec<Message>) -> Self {
         Self { messages }
     }

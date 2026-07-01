@@ -20,6 +20,7 @@ pub trait Transport: Send + Sync {
 }
 
 /// Build a JSON-RPC request object.
+#[must_use]
 pub fn make_request(id: u64, method: &str, params: Value) -> Value {
     serde_json::json!({
         "jsonrpc": "2.0",
@@ -30,6 +31,7 @@ pub fn make_request(id: u64, method: &str, params: Value) -> Value {
 }
 
 /// Build a JSON-RPC notification object (no id, no response).
+#[must_use]
 pub fn make_notification(method: &str, params: Value) -> Value {
     serde_json::json!({
         "jsonrpc": "2.0",
@@ -39,6 +41,7 @@ pub fn make_notification(method: &str, params: Value) -> Value {
 }
 
 /// Expand `${VAR}` and `${VAR:-default}` in a string using environment variables.
+#[must_use]
 pub fn expand_env_vars(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();

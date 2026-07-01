@@ -16,11 +16,11 @@ struct Args {
 
 #[async_trait]
 impl Tool for Glob {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "glob"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Find files by glob pattern (e.g. '**/*.rs', 'src/**/*.ts'). ** crosses directories, * does not."
     }
 
@@ -41,7 +41,7 @@ impl Tool for Glob {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let _base = args.path.unwrap_or_else(|| ".".to_string());
@@ -56,9 +56,9 @@ impl Tool for Glob {
             },
         )
         .map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid glob pattern: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid glob pattern: {e}"))
         })?
-        .filter_map(|r| r.ok())
+        .filter_map(std::result::Result::ok)
         .map(|p| p.display().to_string())
         .collect();
 

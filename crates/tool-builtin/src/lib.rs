@@ -1,5 +1,5 @@
-//! Built-in tools: read_file, write_file, edit_file, bash, ls, glob, grep, move_file,
-//! search_replace, change_dir, auto_fix, todowrite, apply_patch.
+//! Built-in tools: `read_file`, `write_file`, `edit_file`, bash, ls, glob, grep, `move_file`,
+//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`.
 
 mod apply_patch;
 mod auto_fix;
@@ -23,6 +23,7 @@ use dtcloud_code_core::tool::Tool;
 use std::sync::Arc;
 
 /// Return all built-in tools as an explicit array.
+#[must_use]
 pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(read_file::ReadFile),
@@ -83,7 +84,7 @@ mod tests {
     fn test_all_builtins_unique() {
         let tools = all_builtins();
         let mut names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        names.sort();
+        names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), tools.len());
     }

@@ -1,4 +1,4 @@
-//! trace_callers: trace all callers of a symbol (reverse call graph), BFS.
+//! `trace_callers`: trace all callers of a symbol (reverse call graph), BFS.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -31,10 +31,10 @@ fn default_depth() -> usize {
 
 #[async_trait]
 impl Tool for TraceCallers {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "trace_callers"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Trace all callers of a symbol (reverse call graph), BFS up to a depth. Shows the caller chain with depth + defining file."
     }
     fn schema(&self) -> serde_json::Value {
@@ -54,7 +54,7 @@ impl Tool for TraceCallers {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
@@ -73,9 +73,9 @@ impl Tool for TraceCallers {
 
         while let Some((sym, d)) = queue.pop_front() {
             if d > 0 {
-                results.push(format!("depth {}: {}", d, sym));
+                results.push(format!("depth {d}: {sym}"));
             } else {
-                results.push(format!("target: {}", sym));
+                results.push(format!("target: {sym}"));
             }
 
             if d >= args.depth {

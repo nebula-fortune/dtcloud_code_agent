@@ -24,11 +24,11 @@ fn default_context() -> usize {
 
 #[async_trait]
 impl Tool for Grep {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "grep"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Search file contents by regular expression under a directory. Returns matching lines with context."
     }
 
@@ -50,11 +50,11 @@ impl Tool for Grep {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let re = Regex::new(&args.pattern).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {e}"))
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());

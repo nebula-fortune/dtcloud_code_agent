@@ -16,6 +16,7 @@ pub struct Sandbox {
 
 impl Sandbox {
     /// Create a sandbox from config values.
+    #[must_use]
     pub fn from_config(
         workspace_root: &str,
         allow_write: &[String],
@@ -206,8 +207,7 @@ mod tests {
         let res = sb.check_write(&escaped);
         assert!(
             res.is_err(),
-            "escape via .. must be rejected, got {:?}",
-            res
+            "escape via .. must be rejected, got {res:?}"
         );
         std::fs::remove_dir_all(&tmp).ok();
     }
@@ -236,7 +236,7 @@ mod tests {
             forbid_read: vec![secret.canonicalize().unwrap()],
         };
         let res = sb.check_read(&secret.join("id_rsa"));
-        assert!(res.is_err(), "forbid_read must block, got {:?}", res);
+        assert!(res.is_err(), "forbid_read must block, got {res:?}");
         // A file outside the forbidden dir is fine.
         assert!(sb.check_read(&tmp.join("ok.txt")).is_ok());
         std::fs::remove_dir_all(&tmp).ok();

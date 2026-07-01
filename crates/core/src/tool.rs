@@ -9,7 +9,7 @@ use std::sync::Arc;
 /// A tool that the agent can invoke.
 #[async_trait]
 pub trait Tool: Send + Sync {
-    /// The tool name (e.g. "read_file").
+    /// The tool name (e.g. "`read_file`").
     fn name(&self) -> &str;
 
     /// Human-readable description for the model.
@@ -35,6 +35,7 @@ pub struct Registry {
 
 impl Registry {
     /// Create an empty registry.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -45,16 +46,19 @@ impl Registry {
     }
 
     /// Look up a tool by name.
+    #[must_use]
     pub fn get(&self, name: &str) -> Option<&Arc<dyn Tool>> {
         self.tools.get(name)
     }
 
     /// List all registered tools.
+    #[must_use]
     pub fn list(&self) -> Vec<&Arc<dyn Tool>> {
         self.tools.values().collect()
     }
 
     /// Build tool schemas for inclusion in a provider request.
+    #[must_use]
     pub fn schemas(&self) -> Vec<crate::provider::ToolSchema> {
         self.tools
             .values()
@@ -67,11 +71,13 @@ impl Registry {
     }
 
     /// Number of registered tools.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.tools.len()
     }
 
     /// Whether the registry is empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.tools.is_empty()
     }
@@ -95,8 +101,8 @@ mod tests {
 
     #[async_trait]
     impl Tool for TestTool {
-        fn name(&self) -> &str { "test_tool" }
-        fn description(&self) -> &str { "A test tool" }
+        fn name(&self) -> &'static str { "test_tool" }
+        fn description(&self) -> &'static str { "A test tool" }
         fn schema(&self) -> serde_json::Value {
             serde_json::json!({"type": "object"})
         }
@@ -109,8 +115,8 @@ mod tests {
 
     #[async_trait]
     impl Tool for ReadOnlyTool {
-        fn name(&self) -> &str { "read_tool" }
-        fn description(&self) -> &str { "Read only" }
+        fn name(&self) -> &'static str { "read_tool" }
+        fn description(&self) -> &'static str { "Read only" }
         fn schema(&self) -> serde_json::Value { serde_json::json!({}) }
         fn read_only(&self) -> bool { true }
         async fn execute(&self, _args: serde_json::Value) -> Result<String> {

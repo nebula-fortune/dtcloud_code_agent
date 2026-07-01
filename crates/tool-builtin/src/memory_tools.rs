@@ -17,10 +17,10 @@ struct RememberArgs {
 
 #[async_trait]
 impl Tool for Remember {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "remember"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Save a key-value pair to persistent memory (survives across sessions). Stored in ~/.dtcloud-code/memory/."
     }
     fn schema(&self) -> serde_json::Value {
@@ -39,7 +39,7 @@ impl Tool for Remember {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: RememberArgs = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
         let mut mem = dtcloud_code_core::memory::Memory::load();
         mem.remember(&args.key, &args.value);
@@ -58,10 +58,10 @@ struct RecallArgs {
 
 #[async_trait]
 impl Tool for Recall {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "recall"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Recall a value from persistent memory by key. Search across sessions."
     }
     fn schema(&self) -> serde_json::Value {
@@ -79,22 +79,19 @@ impl Tool for Recall {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: RecallArgs = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
         let mem = dtcloud_code_core::memory::Memory::load();
-        match mem.recall(&args.key) {
-            Some(value) => Ok(value.to_string()),
-            None => {
-                let results = mem.search(&args.key);
-                if results.is_empty() {
-                    Ok(format!("No memory found for '{}'", args.key))
-                } else {
-                    let lines: Vec<String> = results
-                        .iter()
-                        .map(|(k, v)| format!("{}: {}", k, v))
-                        .collect();
-                    Ok(format!("Search results:\n{}", lines.join("\n")))
-                }
+        if let Some(value) = mem.recall(&args.key) { Ok(value.to_string()) } else {
+            let results = mem.search(&args.key);
+            if results.is_empty() {
+                Ok(format!("No memory found for '{}'", args.key))
+            } else {
+                let lines: Vec<String> = results
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect();
+                Ok(format!("Search results:\n{}", lines.join("\n")))
             }
         }
     }
@@ -111,10 +108,10 @@ struct ForgetArgs {
 
 #[async_trait]
 impl Tool for Forget {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "forget"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Delete a key from persistent memory."
     }
     fn schema(&self) -> serde_json::Value {
@@ -132,7 +129,7 @@ impl Tool for Forget {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: ForgetArgs = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
         let mut mem = dtcloud_code_core::memory::Memory::load();
         if mem.forget(&args.key) {

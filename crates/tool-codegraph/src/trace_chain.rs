@@ -1,4 +1,4 @@
-//! trace_chain: find the shortest call chain between two symbols.
+//! `trace_chain`: find the shortest call chain between two symbols.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-/// Cached call-extraction regex (see trace_callers for rationale).
+/// Cached call-extraction regex (see `trace_callers` for rationale).
 static CALL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
 
 pub struct TraceChain;
@@ -24,10 +24,10 @@ struct Args {
 
 #[async_trait]
 impl Tool for TraceChain {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "trace_chain"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Find the shortest call chain between two symbols (BFS, max 10 hops). Example: from=main, to=db_query."
     }
     fn schema(&self) -> serde_json::Value {
@@ -47,7 +47,7 @@ impl Tool for TraceChain {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
@@ -74,7 +74,7 @@ impl Tool for TraceChain {
                         if i == 0 {
                             s.clone()
                         } else {
-                            format!("  → {}", s)
+                            format!("  → {s}")
                         }
                     })
                     .collect();

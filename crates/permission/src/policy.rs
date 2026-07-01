@@ -39,7 +39,7 @@ impl FromStr for Rule {
             // `None` because `:` `*` had already been stripped) in its place
             // and silently accepted these.
             if !s.ends_with(')') {
-                return Err(format!("invalid rule '{}': missing closing parenthesis", s));
+                return Err(format!("invalid rule '{s}': missing closing parenthesis"));
             }
             let tool = s[..open].to_string();
             let inner = &s[open + 1..s.len() - 1];
@@ -50,14 +50,14 @@ impl FromStr for Rule {
             if let Some(prefix) = inner.strip_suffix(":*") {
                 // Empty prefix "Tool(:*)" is meaningless — reject it.
                 if prefix.is_empty() {
-                    return Err(format!("invalid rule '{}': empty prefix", s));
+                    return Err(format!("invalid rule '{s}': empty prefix"));
                 }
                 // Keep the ":*" suffix in the specifier to match the
                 // historical/serialized Rule shape; the matcher trims it off.
                 Ok(Rule {
                     raw,
                     tool,
-                    specifier: format!("{}:*", prefix),
+                    specifier: format!("{prefix}:*"),
                     is_prefix: true,
                 })
             } else {
@@ -76,8 +76,7 @@ impl FromStr for Rule {
             // family rule named "go test:*".
             if s.ends_with(":*") {
                 return Err(format!(
-                    "invalid rule '{}': prefix rule must be of the form Tool(prefix:*)",
-                    s
+                    "invalid rule '{s}': prefix rule must be of the form Tool(prefix:*)"
                 ));
             }
             Ok(Rule {
@@ -106,6 +105,7 @@ pub struct Policy {
 impl Policy {
     /// Decide whether to allow/ask/deny a tool call.
     /// Priority: deny > ask > allow > fallback.
+    #[must_use]
     pub fn decide(&self, tool_name: &str, read_only: bool, subject: &str) -> Decision {
         // Check deny first (highest priority).
         if self.matches(&self.deny, tool_name, subject) {
@@ -139,6 +139,7 @@ impl Policy {
 
 impl Rule {
     /// Check if this rule matches a tool call.
+    #[must_use]
     pub fn matches(&self, tool_name: &str, subject: &str) -> bool {
         // Tool name must match (case-insensitive).
         if !self.tool.eq_ignore_ascii_case(tool_name) {
@@ -173,6 +174,7 @@ fn glob_match(pattern: &str, subject: &str) -> bool {
 }
 
 /// Build a Policy from config strings.
+#[must_use]
 pub fn policy_from_config(mode: &str, deny: &[String], allow: &[String], ask: &[String]) -> Policy {
     let mode = match mode {
         "allow" => Decision::Allow,
@@ -216,8 +218,7 @@ mod tests {
         let res = Rule::from_str("Bash(go test:*");
         assert!(
             res.is_err(),
-            "missing close paren must be rejected: {:?}",
-            res
+            "missing close paren must be rejected: {res:?}"
         );
     }
 
@@ -228,8 +229,7 @@ mod tests {
         let res = Rule::from_str("go test:*");
         assert!(
             res.is_err(),
-            "bare prefix rule without parens must be rejected: {:?}",
-            res
+            "bare prefix rule without parens must be rejected: {res:?}"
         );
     }
 

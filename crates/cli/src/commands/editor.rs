@@ -20,11 +20,11 @@ pub async fn edit_with_external_editor(initial: &str) -> std::io::Result<String>
         .unwrap_or_else(|_| "vi".to_string());
 
     let tmp = std::env::temp_dir().join("dtcloud-code-edit-msg.txt");
-    if !initial.is_empty() {
-        tokio::fs::write(&tmp, initial).await?;
-    } else {
+    if initial.is_empty() {
         // Write a helpful comment as guidance.
         tokio::fs::write(&tmp, "# Write your message here. Save and exit to send.\n").await?;
+    } else {
+        tokio::fs::write(&tmp, initial).await?;
     }
 
     let status = tokio::process::Command::new(&editor)
@@ -34,8 +34,7 @@ pub async fn edit_with_external_editor(initial: &str) -> std::io::Result<String>
 
     if !status.success() {
         return Err(std::io::Error::other(format!(
-            "Editor '{}' exited with error",
-            editor
+            "Editor '{editor}' exited with error"
         )));
     }
 

@@ -1,4 +1,4 @@
-//! blast_radius: estimate the impact of changing a file (who depends on it, transitively).
+//! `blast_radius`: estimate the impact of changing a file (who depends on it, transitively).
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -18,10 +18,10 @@ struct Args {
 
 #[async_trait]
 impl Tool for BlastRadius {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "blast_radius"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Estimate the blast radius of changing a file: direct dependents (depth 1), indirect dependents (depth 2-3), and total impacted file count."
     }
     fn schema(&self) -> serde_json::Value {
@@ -39,7 +39,7 @@ impl Tool for BlastRadius {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let target = PathBuf::from(&args.file);
@@ -99,17 +99,17 @@ impl Tool for BlastRadius {
         }
 
         let mut result = String::new();
-        result.push_str(&format!("Blast radius for: {}\n\n", target_str));
+        result.push_str(&format!("Blast radius for: {target_str}\n\n"));
         result.push_str(&format!("Direct dependents (depth 1): {}\n", depth1.len()));
         for f in &depth1 {
-            result.push_str(&format!("  → {}\n", f));
+            result.push_str(&format!("  → {f}\n"));
         }
         result.push_str(&format!(
             "\nIndirect dependents (depth 2): {}\n",
             depth2.len()
         ));
         for f in depth2.iter().take(20) {
-            result.push_str(&format!("  → {}\n", f));
+            result.push_str(&format!("  → {f}\n"));
         }
         if depth2.len() > 20 {
             result.push_str(&format!("  ... and {} more\n", depth2.len() - 20));
@@ -119,7 +119,7 @@ impl Tool for BlastRadius {
             depth3.len()
         ));
         for f in depth3.iter().take(10) {
-            result.push_str(&format!("  → {}\n", f));
+            result.push_str(&format!("  → {f}\n"));
         }
         if depth3.len() > 10 {
             result.push_str(&format!("  ... and {} more\n", depth3.len() - 10));
@@ -204,7 +204,7 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
                         && !name.starts_with("std")
                         && !name.starts_with("crate")
                     {
-                        deps.push(format!("{}.rs", name));
+                        deps.push(format!("{name}.rs"));
                     }
                 }
             }

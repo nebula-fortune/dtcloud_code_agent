@@ -1,6 +1,6 @@
 //! Context compaction: summarize old turns when context window fills up.
 //!
-//! When prompt_tokens reach compactRatio × context_window, fold the session:
+//! When `prompt_tokens` reach compactRatio × `context_window`, fold the session:
 //! - User turns and prior digests are kept verbatim
 //! - The remaining assistant/tool work is summarized in-place
 //! - Dropped originals are archived to `~/.dtcloud-code/archive/{timestamp}.jsonl`
@@ -36,16 +36,19 @@ impl Default for CompactionConfig {
 
 impl CompactionConfig {
     /// Whether compaction is enabled.
+    #[must_use]
     pub fn enabled(&self) -> bool {
         self.context_window > 0
     }
 
     /// Token threshold to trigger compaction.
+    #[must_use]
     pub fn threshold(&self) -> u32 {
-        ((self.context_window as f64) * self.compact_ratio) as u32
+        (f64::from(self.context_window) * self.compact_ratio) as u32
     }
 
     /// Check if compaction should trigger based on current prompt tokens.
+    #[must_use]
     pub fn should_compact(&self, prompt_tokens: u32) -> bool {
         self.enabled() && prompt_tokens >= self.threshold()
     }
@@ -155,7 +158,7 @@ pub async fn compact(
     // Build the compacted session.
     let digest = Message {
         role: Role::Assistant,
-        content: format!("[Compacted] {}", summary),
+        content: format!("[Compacted] {summary}"),
         tool_calls: Vec::new(),
         tool_call_id: None,
         is_error: None,
@@ -213,11 +216,11 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
 /// Archive messages to a JSONL file.
 async fn archive_messages(messages: &[Message], archive_dir: &Path) -> Result<()> {
     tokio::fs::create_dir_all(archive_dir).await.map_err(|e| {
-        crate::error::CoreError::ConfigError(format!("failed to create archive dir: {}", e))
+        crate::error::CoreError::ConfigError(format!("failed to create archive dir: {e}"))
     })?;
 
     let timestamp = chrono_now();
-    let path = archive_dir.join(format!("{}.jsonl", timestamp));
+    let path = archive_dir.join(format!("{timestamp}.jsonl"));
 
     let mut lines = Vec::new();
     for msg in messages {
@@ -227,7 +230,7 @@ async fn archive_messages(messages: &[Message], archive_dir: &Path) -> Result<()
 
     let content = lines.join("\n");
     tokio::fs::write(&path, content).await.map_err(|e| {
-        crate::error::CoreError::ConfigError(format!("failed to write archive: {}", e))
+        crate::error::CoreError::ConfigError(format!("failed to write archive: {e}"))
     })?;
 
     tracing::debug!(path = %path.display(), "archived {} messages", messages.len());
@@ -241,10 +244,10 @@ fn chrono_now() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    format!("{}", secs)
+    format!("{secs}")
 }
 
-/// Get the DtcloudCode home directory.
+/// Get the `DtcloudCode` home directory.
 mod dirs {
     use std::path::PathBuf;
     pub fn dtcloud_code_home() -> PathBuf {

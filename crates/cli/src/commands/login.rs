@@ -1,4 +1,4 @@
-//! `dtcloud-code login` / `dtcloud-code logout` — OAuth2 Authorization Code flow.
+//! `dtcloud-code login` / `dtcloud-code logout` — `OAuth2` Authorization Code flow.
 //!
 //! Flow:
 //! 1. Bind a local callback HTTP server on 127.0.0.1 (ephemeral port, or
@@ -14,7 +14,7 @@
 //!    to exchange it for an access token.
 //! 6. Persist the token to `~/.dtcloud-code/auth.json` via `dtcloud_code_core::auth`.
 //!
-//! Credentials resolution order for client_id/secret:
+//! Credentials resolution order for `client_id/secret`:
 //!   CLI flag > env var (`<ISSUER>_CLIENT_ID` / `<ISSUER>_CLIENT_SECRET`)
 //!   > built-in issuer defaults (none shipped — user must supply).
 
@@ -49,12 +49,11 @@ fn issuer_config(issuer: &str) -> anyhow::Result<IssuerConfig> {
             authorize_url: "https://atomgit.com/login/oauth/authorize".into(),
             token_url: "https://atomgit.com/login/oauth/token".into(),
             scope: "repo user".into(),
-            client_id_env: format!("{}_CLIENT_ID", upper),
-            client_secret_env: format!("{}_CLIENT_SECRET", upper),
+            client_id_env: format!("{upper}_CLIENT_ID"),
+            client_secret_env: format!("{upper}_CLIENT_SECRET"),
         }),
         other => anyhow::bail!(
-            "unknown issuer '{}'. Supported: atomgit. (Reach out if you want another wired in.)",
-            other
+            "unknown issuer '{other}'. Supported: atomgit. (Reach out if you want another wired in.)"
         ),
     }
 }
@@ -90,12 +89,12 @@ pub async fn login(
 
     // 1. Bind the callback server on an ephemeral (or user) port.
     let bind_addr: SocketAddr = match port {
-        Some(p) => format!("127.0.0.1:{}", p).parse()?,
+        Some(p) => format!("127.0.0.1:{p}").parse()?,
         None => "127.0.0.1:0".parse()?,
     };
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     let local_port = listener.local_addr()?.port();
-    let redirect_uri = format!("http://127.0.0.1:{}/callback", local_port);
+    let redirect_uri = format!("http://127.0.0.1:{local_port}/callback");
 
     // 2. Build the authorize URL with a random state.
     let state = random_state();
@@ -123,15 +122,15 @@ pub async fn login(
     );
 
     eprintln!("\x1b[1mDtcloudCode login — {}\x1b[0m", cfg.name);
-    eprintln!("Callback listening on http://127.0.0.1:{}", local_port);
+    eprintln!("Callback listening on http://127.0.0.1:{local_port}");
 
     // 4. Open the browser (best-effort). If we can't, print the URL.
-    if !open_browser(&authorize_url) {
+    if open_browser(&authorize_url) {
+        eprintln!("Opened your browser to authorize. Waiting for callback…");
+    } else {
         eprintln!("\n\x1b[33mCould not open a browser automatically.\x1b[0m");
         eprintln!("Open this URL manually to authorize:\n");
-        eprintln!("  {}\n", authorize_url);
-    } else {
-        eprintln!("Opened your browser to authorize. Waiting for callback…");
+        eprintln!("  {authorize_url}\n");
     }
 
     // 5. Serve the callback until we get the code (or the listener fails).
@@ -141,7 +140,7 @@ pub async fn login(
     // Wait for the callback to deliver the code.
     let (code, returned_state) = match code_rx.await {
         Ok(Ok((c, s))) => (c, s),
-        Ok(Err(e)) => anyhow::bail!("authorization callback failed: {}", e),
+        Ok(Err(e)) => anyhow::bail!("authorization callback failed: {e}"),
         Err(_) => anyhow::bail!("authorization callback dropped before delivering a code"),
     };
 
@@ -192,9 +191,9 @@ pub async fn login(
 pub fn logout(issuer: &str) -> anyhow::Result<()> {
     let removed = dtcloud_code_core::auth::remove_token(issuer)?;
     if removed {
-        eprintln!("\x1b[32m✓ Logged out of {}.\x1b[0m", issuer);
+        eprintln!("\x1b[32m✓ Logged out of {issuer}.\x1b[0m");
     } else {
-        eprintln!("No stored token for '{}'. Nothing to log out.", issuer);
+        eprintln!("No stored token for '{issuer}'. Nothing to log out.");
     }
     Ok(())
 }
@@ -228,14 +227,14 @@ async fn handle_callback(
             html_escape(err),
             html_escape(&desc)
         );
-        (html, Err(format!("issuer error: {} — {}", err, desc)))
+        (html, Err(format!("issuer error: {err} — {desc}")))
     } else if let (Some(code), Some(state)) = (q.code.clone(), q.state.clone()) {
-        if state != expected_state {
-            let html = "<html><body><h2>State mismatch</h2><p>CSRF check failed. Aborting.</p></body></html>".to_string();
-            (html, Err("state mismatch".to_string()))
-        } else {
+        if state == expected_state {
             let html = "<html><body><h2>Authorized ✓</h2><p>You can close this tab and return to DtcloudCode.</p></body></html>".to_string();
             (html, Ok((code, state)))
+        } else {
+            let html = "<html><body><h2>State mismatch</h2><p>CSRF check failed. Aborting.</p></body></html>".to_string();
+            (html, Err("state mismatch".to_string()))
         }
     } else {
         let html = "<html><body><h2>Missing code</h2><p>The callback did not include an authorization code.</p></body></html>".to_string();
@@ -284,16 +283,16 @@ async fn exchange_code(
         ])
         .send()
         .await
-        .map_err(|e| anyhow::anyhow!("token exchange request failed: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("token exchange request failed: {e}"))?;
 
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        anyhow::bail!("token exchange failed ({}): {}", status, text);
+        anyhow::bail!("token exchange failed ({status}): {text}");
     }
 
     serde_json::from_str::<TokenResponse>(&text)
-        .map_err(|e| anyhow::anyhow!("could not parse token response: {} — body: {}", e, text))
+        .map_err(|e| anyhow::anyhow!("could not parse token response: {e} — body: {text}"))
 }
 
 /// Open a URL in the user's default browser. Returns false if no GUI/browser
@@ -332,7 +331,7 @@ fn random_state() -> String {
         if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
             let mut buf = [0u8; 16];
             if f.read_exact(&mut buf).is_ok() {
-                return buf.iter().map(|b| format!("{:02x}", b)).collect();
+                return buf.iter().map(|b| format!("{b:02x}")).collect();
             }
         }
     }
@@ -341,8 +340,7 @@ fn random_state() -> String {
         "{:x}{:x}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0),
+            .map_or(0, |d| d.as_nanos()),
         std::process::id()
     )
 }

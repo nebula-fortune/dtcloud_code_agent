@@ -1,4 +1,4 @@
-//! change_dir: switch the agent's working directory.
+//! `change_dir`: switch the agent's working directory.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -14,10 +14,10 @@ struct Args {
 
 #[async_trait]
 impl Tool for ChangeDir {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "change_dir"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Change the working directory for subsequent tool calls. Updates the agent's workspace root."
     }
     fn schema(&self) -> serde_json::Value {
@@ -35,7 +35,7 @@ impl Tool for ChangeDir {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let path = std::path::Path::new(&args.path);
@@ -54,8 +54,7 @@ impl Tool for ChangeDir {
 
         std::env::set_current_dir(path).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!(
-                "failed to change directory: {}",
-                e
+                "failed to change directory: {e}"
             ))
         })?;
 
@@ -63,6 +62,6 @@ impl Tool for ChangeDir {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
 
-        Ok(format!("Working directory changed to: {}", cwd))
+        Ok(format!("Working directory changed to: {cwd}"))
     }
 }

@@ -17,8 +17,7 @@ pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), Strin
     // The command must start with the prefix.
     if !command.starts_with(prefix) {
         return Err(format!(
-            "command '{}' does not match approved prefix '{}'",
-            command, prefix
+            "command '{command}' does not match approved prefix '{prefix}'"
         ));
     }
 
@@ -28,8 +27,7 @@ pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), Strin
     for op in SHELL_OPERATORS {
         if remainder.contains(op) {
             return Err(format!(
-                "command '{}' contains shell operator '{}' after approved prefix '{}' — this could allow arbitrary execution",
-                command, op, prefix
+                "command '{command}' contains shell operator '{op}' after approved prefix '{prefix}' — this could allow arbitrary execution"
             ));
         }
     }
@@ -39,6 +37,7 @@ pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), Strin
 
 /// Check if a raw command contains dangerous patterns.
 /// Returns a warning message if dangerous patterns are detected, or None if safe.
+#[must_use]
 pub fn check_dangerous_command(command: &str) -> Option<String> {
     let lower = command.trim().to_lowercase();
 

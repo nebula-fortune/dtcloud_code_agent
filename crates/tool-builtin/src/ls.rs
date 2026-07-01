@@ -14,11 +14,11 @@ struct Args {
 
 #[async_trait]
 impl Tool for Ls {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "ls"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "List directory contents. Directories are marked with '/'."
     }
 
@@ -38,7 +38,7 @@ impl Tool for Ls {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let mut entries = tokio::fs::read_dir(&args.path).await.map_err(|e| {
@@ -50,16 +50,15 @@ impl Tool for Ls {
 
         let mut result = Vec::new();
         while let Some(entry) = entries.next_entry().await.map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("read_dir error: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("read_dir error: {e}"))
         })? {
             let name = entry.file_name().to_string_lossy().to_string();
             let is_dir = entry
                 .file_type()
                 .await
-                .map(|ft| ft.is_dir())
-                .unwrap_or(false);
+                .is_ok_and(|ft| ft.is_dir());
             if is_dir {
-                result.push(format!("{}/", name));
+                result.push(format!("{name}/"));
             } else {
                 result.push(name);
             }

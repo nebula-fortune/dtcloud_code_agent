@@ -1,4 +1,4 @@
-//! apply_patch: apply a unified diff patch to a file.
+//! `apply_patch`: apply a unified diff patch to a file.
 //!
 //! Supports standard unified diff format with hunk headers like:
 //! ```diff
@@ -14,7 +14,7 @@ use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
 use std::path::Path;
 
-/// Internal helper result type (plain String errors, not CoreError).
+/// Internal helper result type (plain String errors, not `CoreError`).
 type IResult<T> = std::result::Result<T, String>;
 
 pub struct ApplyPatch;
@@ -43,11 +43,11 @@ fn default_fuzzy() -> bool {
 
 #[async_trait]
 impl Tool for ApplyPatch {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "apply_patch"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Apply a unified diff patch to a file. Parses standard diff format (---/+++ headers, @@ hunks). Supports fuzzy matching when exact context fails. Returns summary of applied hunks."
     }
 
@@ -70,7 +70,7 @@ impl Tool for ApplyPatch {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let file_path = Path::new(&args.path);
@@ -110,8 +110,7 @@ impl Tool for ApplyPatch {
                 ))
             }
             Err(e) => Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                "Patch failed: {}",
-                e
+                "Patch failed: {e}"
             ))),
         }
     }
@@ -197,7 +196,7 @@ fn apply_hunk(lines: &[String], hunk_lines: &[&str], fuzzy: bool) -> IResult<Vec
     // Find position where orig_lines match the file.
     let pos = find_hunk_position(
         lines,
-        &orig_lines.iter().map(|s| s.as_str()).collect::<Vec<&str>>(),
+        &orig_lines.iter().map(std::string::String::as_str).collect::<Vec<&str>>(),
         old_line,
         fuzzy,
     )?;
@@ -228,7 +227,7 @@ fn find_hunk_position(
     if hint + orig.len() <= lines.len() {
         let slice: Vec<&str> = lines[hint..hint + orig.len()]
             .iter()
-            .map(|s| s.as_str())
+            .map(std::string::String::as_str)
             .collect();
         if slice == orig {
             return Ok(hint);
@@ -239,7 +238,7 @@ fn find_hunk_position(
     for start in hint..lines.len().saturating_sub(orig.len()) {
         let slice: Vec<&str> = lines[start..start + orig.len()]
             .iter()
-            .map(|s| s.as_str())
+            .map(std::string::String::as_str)
             .collect();
         if slice == orig {
             return Ok(start);
@@ -288,7 +287,7 @@ fn find_hunk_position(
     ))
 }
 
-/// Parse "@@ -line,count +line,count @@" → (old_line, old_count, new_line, new_count).
+/// Parse "@@ -line,count +line,count @@" → (`old_line`, `old_count`, `new_line`, `new_count`).
 fn parse_hunk_header(header: &str) -> IResult<(usize, usize, usize, usize)> {
     // Strip @@ markers.
     let inner = header
@@ -297,7 +296,7 @@ fn parse_hunk_header(header: &str) -> IResult<(usize, usize, usize, usize)> {
         .trim_end_matches(" @@");
     let parts: Vec<&str> = inner.split(' ').collect();
     if parts.len() < 2 {
-        return Err(format!("Invalid hunk header: {}", header));
+        return Err(format!("Invalid hunk header: {header}"));
     }
 
     let parse_chunk = |s: &str| -> IResult<(usize, usize)> {
@@ -305,15 +304,15 @@ fn parse_hunk_header(header: &str) -> IResult<(usize, usize, usize, usize)> {
         if let Some((line_str, count_str)) = s.split_once(',') {
             let line = line_str
                 .parse::<usize>()
-                .map_err(|e| format!("Invalid line number '{}': {}", line_str, e))?;
+                .map_err(|e| format!("Invalid line number '{line_str}': {e}"))?;
             let count = count_str
                 .parse::<usize>()
-                .map_err(|e| format!("Invalid count '{}': {}", count_str, e))?;
+                .map_err(|e| format!("Invalid count '{count_str}': {e}"))?;
             Ok((line, count))
         } else {
             let line = s
                 .parse::<usize>()
-                .map_err(|e| format!("Invalid line number '{}': {}", s, e))?;
+                .map_err(|e| format!("Invalid line number '{s}': {e}"))?;
             Ok((line, 1))
         }
     };

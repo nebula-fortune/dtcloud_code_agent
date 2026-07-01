@@ -1,4 +1,4 @@
-//! lsp_query: query Language Server Protocol for definition, hover, references.
+//! `lsp_query`: query Language Server Protocol for definition, hover, references.
 //!
 //! Spawns an LSP server (e.g. rust-analyzer) over stdio JSON-RPC,
 //! sends the requested query, and returns the result as text.
@@ -73,18 +73,18 @@ fn make_request(id: u64, method: &str, params: serde_json::Value) -> Result<Vec<
         "params": params,
     });
     let body = serde_json::to_string(&msg).map_err(|e| {
-        dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {}", e))
+        dtcloud_code_core::error::CoreError::ToolError(format!("LSP serialization error: {e}"))
     })?;
     Ok(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes())
 }
 
 #[async_trait]
 impl Tool for LspQuery {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "lsp_query"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Query a Language Server for code intelligence. Supports 'definition' (go-to-definition), 'hover' (documentation on hover), 'references' (find all references). Takes file_path (string), line (1-based), column (1-based), query (default: 'definition')."
     }
 
@@ -107,7 +107,7 @@ impl Tool for LspQuery {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         let server = detect_lsp(&args.file_path).ok_or_else(|| {
@@ -178,14 +178,12 @@ impl Tool for LspQuery {
                 let mut s = stdin.lock().await;
                 s.write_all(&request).await.map_err(|e| {
                     dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "LSP write error: {}",
-                        e
+                        "LSP write error: {e}"
                     ))
                 })?;
                 s.flush().await.map_err(|e| {
                     dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "LSP flush error: {}",
-                        e
+                        "LSP flush error: {e}"
                     ))
                 })?;
             }
@@ -200,8 +198,7 @@ impl Tool for LspQuery {
                     .await
                     .map_err(|e| {
                         dtcloud_code_core::error::CoreError::ToolError(format!(
-                            "LSP read error: {}",
-                            e
+                            "LSP read error: {e}"
                         ))
                     })?
                     .is_none()
@@ -225,16 +222,14 @@ impl Tool for LspQuery {
                 .await
                 .map_err(|e| {
                     dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "LSP body read error: {}",
-                        e
+                        "LSP body read error: {e}"
                     ))
                 })?
                 .unwrap_or_default();
 
             serde_json::from_str(&body_str).map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "LSP JSON parse error: {}",
-                    e
+                    "LSP JSON parse error: {e}"
                 ))
             })
         }
@@ -261,8 +256,7 @@ impl Tool for LspQuery {
             });
             let body = serde_json::to_string(&notif).map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "LSP serialization error: {}",
-                    e
+                    "LSP serialization error: {e}"
                 ))
             })?;
             let mut s = stdin.lock().await;
@@ -293,8 +287,7 @@ impl Tool for LspQuery {
             });
             let body = serde_json::to_string(&notif).map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "LSP serialization error: {}",
-                    e
+                    "LSP serialization error: {e}"
                 ))
             })?;
             let mut s = stdin.lock().await;
@@ -344,8 +337,7 @@ impl Tool for LspQuery {
             });
             let body = serde_json::to_string(&notif).map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "LSP serialization error: {}",
-                    e
+                    "LSP serialization error: {e}"
                 ))
             })?;
             let mut s = stdin.lock().await;
@@ -370,8 +362,8 @@ impl Tool for LspQuery {
                         let range = loc.get("range").or_else(|| loc.get("targetRange"));
                         if let Some(rng) = range {
                             let start = &rng["start"];
-                            let line = start.get("line").and_then(|l| l.as_u64()).unwrap_or(0);
-                            let col = start.get("character").and_then(|c| c.as_u64()).unwrap_or(0);
+                            let line = start.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                            let col = start.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0);
                             lines.push(format!("{}:{}:{}", uri, line + 1, col + 1));
                         } else {
                             lines.push(uri.to_string());
@@ -387,9 +379,9 @@ impl Tool for LspQuery {
                     let range = loc.get("range").or_else(|| loc.get("targetRange"));
                     if let Some(rng) = range {
                         let start = &rng["start"];
-                        let line = start.get("line").and_then(|l| l.as_u64()).unwrap_or(0) + 1;
-                        let col = start.get("character").and_then(|c| c.as_u64()).unwrap_or(0) + 1;
-                        Ok(format!("{}:{}:{}", uri, line, col))
+                        let line = start.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+                        let col = start.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+                        Ok(format!("{uri}:{line}:{col}"))
                     } else {
                         Ok(uri.to_string())
                     }
@@ -413,10 +405,10 @@ impl Tool for LspQuery {
                         let range = loc.get("range");
                         if let Some(rng) = range {
                             let start = &rng["start"];
-                            let line = start.get("line").and_then(|l| l.as_u64()).unwrap_or(0) + 1;
+                            let line = start.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
                             let col =
-                                start.get("character").and_then(|c| c.as_u64()).unwrap_or(0) + 1;
-                            lines.push(format!("{}:{}:{}", uri, line, col));
+                                start.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+                            lines.push(format!("{uri}:{line}:{col}"));
                         } else {
                             lines.push(uri.to_string());
                         }
@@ -448,7 +440,7 @@ fn extract_hover_text(contents: &serde_json::Value) -> String {
             } else if let Some(obj) = item.as_object() {
                 if let Some(lang) = obj.get("language").and_then(|v| v.as_str()) {
                     if let Some(value) = obj.get("value").and_then(|v| v.as_str()) {
-                        parts.push(format!("```{}\n{}\n```", lang, value));
+                        parts.push(format!("```{lang}\n{value}\n```"));
                     }
                 } else if let Some(value) = obj.get("value").and_then(|v| v.as_str()) {
                     parts.push(value.to_string());
@@ -460,9 +452,9 @@ fn extract_hover_text(contents: &serde_json::Value) -> String {
     if let Some(obj) = contents.as_object() {
         if let Some(kind) = obj.get("kind").and_then(|v| v.as_str()) {
             if let Some(value) = obj.get("value").and_then(|v| v.as_str()) {
-                return format!("```{}\n{}\n```", kind, value);
+                return format!("```{kind}\n{value}\n```");
             }
         }
     }
-    format!("{:?}", contents)
+    format!("{contents:?}")
 }

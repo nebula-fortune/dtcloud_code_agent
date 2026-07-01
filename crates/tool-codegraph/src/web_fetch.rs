@@ -1,4 +1,4 @@
-//! web_fetch: fetch a web page and convert to clean text/markdown.
+//! `web_fetch`: fetch a web page and convert to clean text/markdown.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -22,10 +22,10 @@ fn default_format() -> String {
 
 #[async_trait]
 impl Tool for WebFetch {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "web_fetch"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Fetch a web page over http(s) and return its content. HTML is converted to clean text or Markdown. Use after web_search to read a specific page."
     }
     fn schema(&self) -> serde_json::Value {
@@ -45,7 +45,7 @@ impl Tool for WebFetch {
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
         // Validate URL.
@@ -62,7 +62,7 @@ impl Tool for WebFetch {
             .send()
             .await
             .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!("request failed: {}", e))
+                dtcloud_code_core::error::CoreError::ToolError(format!("request failed: {e}"))
             })?;
 
         if !resp.status().is_success() {
@@ -80,7 +80,7 @@ impl Tool for WebFetch {
             .to_string();
 
         let body = resp.text().await.map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {}", e))
+            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {e}"))
         })?;
 
         // Convert based on content type and format.
