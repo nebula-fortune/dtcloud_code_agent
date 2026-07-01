@@ -2,6 +2,52 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] — 2026-07-01
+
+### Code Quality
+
+- Clippy warnings reduced from ~40 to **0** across all 8 crates.
+- 535 clippy::pedantic warnings auto-fixed (format! inlining, let…else, field_reassign_with_default, redundant closures).
+- `cargo fmt --all` applied to entire codebase (71 files, 2000+ lines reformatted).
+- 3 rustdoc HTML warnings eliminated.
+- 33 lines of dead code removed (`parse_response`, `Event::Tick`, `ChatEntry::Tool`).
+- Case-insensitive file extension comparisons across all `.md` file loaders (fixes potential macOS bugs).
+
+### Reliability
+
+- **All production `unwrap()` calls eliminated** — 100+ locations replaced with `?` error propagation (LSP JSON-RPC serialization, child process IO, serde deserialization).
+- `Cargo.lock` tracked for reproducible builds.
+- `/clear` slash command properly implemented (session reset with system prompt preserved).
+
+### Performance
+
+- Synchronous `std::fs` → `tokio::fs` in async contexts (external editor, message archiving).
+- 3 Regex sets cached with `once_cell::sync::Lazy` (JS import parsing, DDG HTML parsing).
+
+### Architecture
+
+- `agent.rs` split: 620→576 lines, 3 utility functions extracted to `agent_utils.rs`.
+- `chat.rs` split: 592→550 lines, `edit_with_external_editor` extracted to `commands/editor.rs`.
+- `skills.rs` refactored: IO (file reading) separated from parsing (YAML frontmatter), enabling unit testing.
+
+### Test Coverage
+
+- Tests increased from 47 to **173** (+126 new tests, 268% increase).
+- New test modules covering 20+ modules across all crates.
+- Pure functions in `agent_utils`, `editor`, `message`, `session`, `tool`, `provider`, `slash_command`, `bg_session`, `memory`, `skills`, `compaction`, `coordinator`, `policy`, `error`.
+- Registry tests for `tool-codegraph` (11 tools) and `tool-builtin` (19 tools).
+- Integration-style tests for `session_store` (SQLite round-trips), `undo` (multi-step chain), `approver` (session grants).
+
+### CI
+
+- GitHub Actions CI workflow: fmt check → clippy → build → test → release build.
+
+### Stats
+
+- 8 crates, ~14,700 lines Rust, 30 built-in tools (19 native + 11 codegraph), 9 CLI subcommands.
+- Release binary ~11 MB, zero runtime dependencies.
+- 173 unit tests, 0 clippy warnings, 0 doc warnings.
+
 ## [0.1.0] — 2026-06-29
 
 ### Phase 1 — Code Graph + Web Tools (P0)
