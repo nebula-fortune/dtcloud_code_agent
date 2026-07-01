@@ -102,8 +102,8 @@ pub async fn chat(
         tokio::sync::mpsc::unbounded_channel::<(usize, dtcloud_code_core::bg_session::BgStatus)>();
 
     // Print welcome.
-    eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — DeepSeek-native AI coding agent");
-    eprintln!("Type your prompt and press Enter. Ctrl-C to cancel, Ctrl-D to quit.\n");
+    eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — AI 编码助手");
+    eprintln!("输入你的问题，按 Enter 发送。Ctrl-C 取消，Ctrl-D 退出。\n");
 
     let stdin = io::stdin();
     let mut stdin_lock = stdin.lock();
@@ -301,22 +301,22 @@ async fn handle_slash_command(
             SlashCommandResult::Quit
         }
         "/help" | "/h" => {
-            eprintln!("\n\x1b[1mSlash Commands:\x1b[0m");
-            eprintln!("  /help, /h                    — Show this help");
-            eprintln!("  /quit, /q                    — Quit");
-            eprintln!("  /clear                       — Clear conversation history");
+            eprintln!("\x1b[1m斜杠命令:\x1b[0m");
+            eprintln!("  /help, /h                    — 显示帮助");
+            eprintln!("  /quit, /q                    — 退出");
+            eprintln!("  /clear                       — 清空对话历史");
             eprintln!(
-                "  /undo                        — Undo the last write tool (snapshot rollback)"
+                "  /undo                        — 撤销上一次写操作（快照回滚）"
             );
-            eprintln!("  /redo                        — Redo the last undone write");
-            eprintln!("  /changes                     — Show recent file changes in this session");
-            eprintln!("  /image <path>                — Read an image file (base64 + metadata for vision models)");
-            eprintln!("  /bg <prompt>                 — Run a prompt in the background");
-            eprintln!("  /bg list                     — List background sessions");
-            eprintln!("  /bg drop <N>                 — Drop background session N");
-            eprintln!("  /plugin install <git-url>    — Clone a plugin repo into ~/.dtcloud-code/plugins/");
-            eprintln!("  /plugin list                 — List installed plugins");
-            eprintln!("  /plugin remove <name>        — Remove an installed plugin");
+            eprintln!("  /redo                        — 重做上一次撤销");
+            eprintln!("  /changes                     — 查看本次会话的文件变更");
+            eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
+            eprintln!("  /bg <prompt>                 — 后台执行一个任务");
+            eprintln!("  /bg list                     — 列出后台会话");
+            eprintln!("  /bg drop <N>                 — 删除后台会话 N");
+            eprintln!("  /plugin install <git-url>    — 安装插件");
+            eprintln!("  /plugin list                 — 列出已安装插件");
+            eprintln!("  /plugin remove <名称>        — 移除插件");
             eprintln!();
             SlashCommandResult::Continue
         }

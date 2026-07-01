@@ -49,7 +49,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                     })
                     .collect();
                 let mut all = vec![Line::from(Span::styled(
-                    "❯ You",
+                    "❯ 你",
                     Style::default()
                         .fg(Color::Green)
                         .add_modifier(Modifier::BOLD),
@@ -68,7 +68,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                     })
                     .collect();
                 let mut all = vec![Line::from(Span::styled(
-                    "◆ Assistant",
+                    "◆ 助手",
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
@@ -102,8 +102,8 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
     };
 
     let mode_label = match app.mode {
-        crate::tui::app::Mode::Plan => " PLAN ",
-        crate::tui::app::Mode::Build => " BUILD ",
+        crate::tui::app::Mode::Plan => " 规划 ",
+        crate::tui::app::Mode::Build => " 执行 ",
     };
     let border_color = match app.mode {
         crate::tui::app::Mode::Plan => Color::Yellow,
@@ -115,7 +115,7 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(border_color))
-                .title(format!("{mode_label} (Tab=toggle, Enter=send, Esc=quit) ")),
+                .title(format!("{mode_label} (Tab=切换, Enter=发送, Esc=退出) ")),
         )
         .wrap(Wrap { trim: true });
     f.render_widget(input, area);
@@ -139,7 +139,7 @@ fn render_file_picker(f: &mut Frame, app: &App) {
     let items: Vec<ListItem> = if app.file_picker.matches.is_empty() {
         if app.file_picker.query.is_empty() {
             vec![ListItem::new(Line::from(Span::styled(
-                "Type to search files… (Esc to cancel)",
+                "输入搜索文件… (Esc 取消)",
                 Style::default().fg(Color::DarkGray),
             )))]
         } else {
