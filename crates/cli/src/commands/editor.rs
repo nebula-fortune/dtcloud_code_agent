@@ -1,5 +1,16 @@
 //! External editor helper: opens $EDITOR for composing long messages.
 
+/// Strip comment lines (starting with `#`) and trim whitespace.
+pub fn clean_editor_output(content: &str) -> String {
+    content
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .collect::<Vec<&str>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 /// Open an external editor ($EDITOR / vi) for composing a long message.
 /// Writes `initial` text into a temp file, spawns $EDITOR, waits for it to
 /// close, then reads the file contents back.
@@ -28,14 +39,42 @@ pub async fn edit_with_external_editor(initial: &str) -> std::io::Result<String>
     }
 
     let content = tokio::fs::read_to_string(&tmp).await?;
-    let cleaned: String = content
-        .lines()
-        .filter(|l| !l.starts_with('#'))  // strip comment lines
-        .collect::<Vec<&str>>()
-        .join("\n")
-        .trim()
-        .to_string();
+    let cleaned = clean_editor_output(&content);
 
     let _ = tokio::fs::remove_file(&tmp).await;
     Ok(cleaned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clean_editor_output_strips_comments() {
+        let input = "# This is a comment\nactual content\n# another comment";
+        assert_eq!(clean_editor_output(input), "actual content");
+    }
+
+    #[test]
+    fn test_clean_editor_output_trims_whitespace() {
+        let input = "  hello world  ";
+        assert_eq!(clean_editor_output(input), "hello world");
+    }
+
+    #[test]
+    fn test_clean_editor_output_empty() {
+        assert_eq!(clean_editor_output(""), "");
+    }
+
+    #[test]
+    fn test_clean_editor_output_all_comments() {
+        let input = "# line 1\n# line 2\n  ";
+        assert_eq!(clean_editor_output(input), "");
+    }
+
+    #[test]
+    fn test_clean_editor_output_mixed() {
+        let input = "# header\nbody\n# footer\n  \ntrailing";
+        assert_eq!(clean_editor_output(input), "body\n  \ntrailing");
+    }
 }
