@@ -51,6 +51,55 @@ impl CompactionConfig {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compaction_disabled() {
+        let cfg = CompactionConfig {
+            context_window: 0,
+            compact_ratio: 0.8,
+            archive_dir: PathBuf::from("/tmp"),
+        };
+        assert!(!cfg.enabled());
+        assert!(!cfg.should_compact(100));
+    }
+
+    #[test]
+    fn test_compaction_threshold() {
+        let cfg = CompactionConfig {
+            context_window: 1000,
+            compact_ratio: 0.8,
+            archive_dir: PathBuf::from("/tmp"),
+        };
+        assert_eq!(cfg.threshold(), 800);
+    }
+
+    #[test]
+    fn test_compaction_should_compact() {
+        let cfg = CompactionConfig {
+            context_window: 1000,
+            compact_ratio: 0.7,
+            archive_dir: PathBuf::from("/tmp"),
+        };
+        // 700 is the threshold (1000 * 0.7)
+        assert!(!cfg.should_compact(699));
+        assert!(cfg.should_compact(700));
+        assert!(cfg.should_compact(999));
+    }
+
+    #[test]
+    fn test_compaction_enabled() {
+        let cfg = CompactionConfig {
+            context_window: 4096,
+            compact_ratio: 0.5,
+            archive_dir: PathBuf::from("/tmp"),
+        };
+        assert!(cfg.enabled());
+    }
+}
+
 /// Perform compaction on a session.
 /// Returns the number of messages that were folded.
 pub async fn compact(

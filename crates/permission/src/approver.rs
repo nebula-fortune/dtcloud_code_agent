@@ -100,3 +100,46 @@ impl SessionGrants {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_session_grants_new() {
+        let g = SessionGrants::new();
+        assert!(!g.is_granted("bash", ""));
+    }
+
+    #[test]
+    fn test_session_grants_tool_level() {
+        let mut g = SessionGrants::new();
+        g.grant_tool("Bash");
+        assert!(g.is_granted("bash", "ls -la"));
+        assert!(g.is_granted("Bash", ""));
+    }
+
+    #[test]
+    fn test_session_grants_subject_level() {
+        let mut g = SessionGrants::new();
+        g.grant_subject("edit src/main.rs");
+        assert!(g.is_granted("edit_file", "edit src/main.rs"));
+        assert!(!g.is_granted("edit_file", "edit other.rs"));
+    }
+
+    #[test]
+    fn test_session_grants_no_duplicates() {
+        let mut g = SessionGrants::new();
+        g.grant_tool("Bash");
+        g.grant_tool("bash"); // duplicate
+        // is_granted should still work — we just check there's no double-count bug
+        assert!(g.is_granted("bash", ""));
+    }
+
+    #[test]
+    fn test_approval_equality() {
+        assert_eq!(Approval::AllowOnce, Approval::AllowOnce);
+        assert_eq!(Approval::Deny, Approval::Deny);
+        assert_ne!(Approval::AllowOnce, Approval::Deny);
+    }
+}
