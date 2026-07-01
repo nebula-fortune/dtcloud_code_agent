@@ -84,3 +84,91 @@ pub struct ToolDescriptor {
     pub description: String,
     pub read_only: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Result;
+    use async_trait::async_trait;
+
+    struct TestTool;
+
+    #[async_trait]
+    impl Tool for TestTool {
+        fn name(&self) -> &str { "test_tool" }
+        fn description(&self) -> &str { "A test tool" }
+        fn schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        async fn execute(&self, _args: serde_json::Value) -> Result<String> {
+            Ok("done".to_string())
+        }
+    }
+
+    struct ReadOnlyTool;
+
+    #[async_trait]
+    impl Tool for ReadOnlyTool {
+        fn name(&self) -> &str { "read_tool" }
+        fn description(&self) -> &str { "Read only" }
+        fn schema(&self) -> serde_json::Value { serde_json::json!({}) }
+        fn read_only(&self) -> bool { true }
+        async fn execute(&self, _args: serde_json::Value) -> Result<String> {
+            Ok("read".to_string())
+        }
+    }
+
+    #[test]
+    fn test_registry_new_is_empty() {
+        let r = Registry::new();
+        assert!(r.is_empty());
+        assert_eq!(r.len(), 0);
+    }
+
+    #[test]
+    fn test_registry_register_and_get() {
+        let mut r = Registry::new();
+        r.register(Arc::new(TestTool));
+        assert!(!r.is_empty());
+        assert_eq!(r.len(), 1);
+        assert!(r.get("test_tool").is_some());
+        assert!(r.get("nonexistent").is_none());
+    }
+
+    #[test]
+    fn test_registry_list() {
+        let mut r = Registry::new();
+        r.register(Arc::new(TestTool));
+        r.register(Arc::new(ReadOnlyTool));
+        assert_eq!(r.list().len(), 2);
+    }
+
+    #[test]
+    fn test_registry_schemas() {
+        let mut r = Registry::new();
+        r.register(Arc::new(TestTool));
+        let schemas = r.schemas();
+        assert_eq!(schemas.len(), 1);
+        assert_eq!(schemas[0].name, "test_tool");
+        assert_eq!(schemas[0].description, "A test tool");
+    }
+
+    #[test]
+    fn test_tool_read_only_default() {
+        assert!(!TestTool.read_only());
+        assert!(ReadOnlyTool.read_only());
+    }
+
+    #[test]
+    fn test_tool_descriptor_serde() {
+        let d = ToolDescriptor {
+            name: "bash".into(),
+            description: "Run shell commands".into(),
+            read_only: false,
+        };
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains("bash"));
+        let back: ToolDescriptor = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.name, "bash");
+    }
+}
