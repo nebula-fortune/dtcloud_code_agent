@@ -70,7 +70,12 @@ impl SkillRegistry {
     fn parse_skill_file(path: &Path) -> Option<Skill> {
         let content = std::fs::read_to_string(path).ok()?;
         let name_from_file = path.file_stem()?.to_str()?.to_string();
+        Some(Self::parse_skill_content(&content, &name_from_file))
+    }
 
+    /// Parse skill content (with optional YAML frontmatter) into a Skill struct.
+    /// Public for testing — separate parsing from IO.
+    pub(crate) fn parse_skill_content(content: &str, name_from_file: &str) -> Skill {
         // Check for YAML frontmatter (between --- delimiters).
         if let Some(stripped) = content.strip_prefix("---") {
             if let Some(end) = stripped.find("---") {
@@ -78,7 +83,7 @@ impl SkillRegistry {
                 let body = stripped[end + 3..].trim().to_string();
 
                 // Parse frontmatter as simple key: value.
-                let mut name = name_from_file;
+                let mut name = name_from_file.to_string();
                 let mut description = String::new();
 
                 for line in frontmatter.lines() {
@@ -90,11 +95,11 @@ impl SkillRegistry {
                     }
                 }
 
-                return Some(Skill {
+                return Skill {
                     name,
                     description,
                     template: body,
-                });
+                };
             }
         }
 
@@ -106,13 +111,13 @@ impl SkillRegistry {
             .trim_start_matches('#')
             .trim()
             .to_string();
-        let template = content.clone();
+        let template = content.to_string();
 
-        Some(Skill {
-            name: name_from_file,
+        Skill {
+            name: name_from_file.to_string(),
             description,
             template,
-        })
+        }
     }
 
     /// Look up a skill by name.
@@ -132,5 +137,68 @@ impl SkillRegistry {
         let mut skills: Vec<_> = self.skills.values().collect();
         skills.sort_by_key(|s| s.name.clone());
         skills
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_skill_with_frontmatter() {
+        let content = "---\nname: test-skill\ndescription: A test skill\n---\n\nDo something with $ARGUMENTS";
+        let skill = SkillRegistry::parse_skill_content(content, "filename");
+        assert_eq!(skill.name, "test-skill");
+        assert_eq!(skill.description, "A test skill");
+        assert!(skill.template.contains("$ARGUMENTS"));
+    }
+
+    #[test]
+    fn test_parse_skill_without_frontmatter() {
+        let content = "# My Skill\n\nJust a plain template";
+        let skill = SkillRegistry::parse_skill_content(content, "my-skill");
+        assert_eq!(skill.name, "my-skill");
+        assert_eq!(skill.description, "My Skill");
+        assert_eq!(skill.template, content);
+    }
+
+    #[test]
+    fn test_parse_skill_empty() {
+        let skill = SkillRegistry::parse_skill_content("", "empty");
+        assert_eq!(skill.name, "empty");
+        assert!(skill.description.is_empty());
+    }
+
+    #[test]
+    fn test_parse_skill_frontmatter_quoted_values() {
+        let content = "---\nname: \"quoted-name\"\ndescription: \"Quoted description\"\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert_eq!(skill.name, "quoted-name");
+        assert_eq!(skill.description, "Quoted description");
+    }
+
+    #[test]
+    fn test_skill_registry_new() {
+        let reg = SkillRegistry::new();
+        assert!(reg.list().is_empty());
+    }
+
+    #[test]
+    fn test_skill_resolve_arguments() {
+        let mut reg = SkillRegistry::new();
+        let skill = Skill {
+            name: "test".into(),
+            description: "desc".into(),
+            template: "Do: $ARGUMENTS".into(),
+        };
+        reg.skills.insert("test".into(), skill);
+        let resolved = reg.resolve("test", "my args").unwrap();
+        assert_eq!(resolved, "Do: my args");
+    }
+
+    #[test]
+    fn test_skill_resolve_nonexistent() {
+        let reg = SkillRegistry::new();
+        assert!(reg.resolve("nope", "x").is_none());
     }
 }

@@ -108,3 +108,82 @@ impl Message {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_system_message() {
+        let msg = Message::system("hello");
+        assert_eq!(msg.role, Role::System);
+        assert_eq!(msg.content, "hello");
+        assert!(msg.tool_calls.is_empty());
+        assert!(msg.tool_call_id.is_none());
+    }
+
+    #[test]
+    fn test_user_message() {
+        let msg = Message::user("user input");
+        assert_eq!(msg.role, Role::User);
+        assert_eq!(msg.content, "user input");
+    }
+
+    #[test]
+    fn test_assistant_message() {
+        let msg = Message::assistant("response");
+        assert_eq!(msg.role, Role::Assistant);
+        assert_eq!(msg.content, "response");
+        assert!(msg.tool_calls.is_empty());
+    }
+
+    #[test]
+    fn test_assistant_with_tool_calls() {
+        let calls = vec![ToolCall {
+            id: "call_1".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path": "x"}"#.into(),
+        }];
+        let msg = Message::assistant_with_tool_calls("thinking", calls);
+        assert_eq!(msg.role, Role::Assistant);
+        assert_eq!(msg.tool_calls.len(), 1);
+        assert_eq!(msg.tool_calls[0].name, "read_file");
+    }
+
+    #[test]
+    fn test_tool_result_ok() {
+        let msg = Message::tool_result("call_1", "file content", false);
+        assert_eq!(msg.role, Role::Tool);
+        assert_eq!(msg.tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!(msg.is_error, Some(false));
+    }
+
+    #[test]
+    fn test_tool_result_error() {
+        let msg = Message::tool_result("call_2", "error msg", true);
+        assert_eq!(msg.role, Role::Tool);
+        assert_eq!(msg.is_error, Some(true));
+    }
+
+    #[test]
+    fn test_message_serialization_roundtrip() {
+        let original = Message::user("hello");
+        let json = serde_json::to_string(&original).unwrap();
+        let deserialized: Message = serde_json::from_str(&json).unwrap();
+        assert_eq!(original.role, deserialized.role);
+        assert_eq!(original.content, deserialized.content);
+    }
+
+    #[test]
+    fn test_tool_call_serde() {
+        let tc = ToolCall {
+            id: "1".into(),
+            name: "bash".into(),
+            arguments: "{}".into(),
+        };
+        let json = serde_json::to_string(&tc).unwrap();
+        assert!(json.contains("bash"));
+        let back: ToolCall = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.name, "bash");
+    }
+}
