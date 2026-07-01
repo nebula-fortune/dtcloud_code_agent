@@ -46,3 +46,54 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(subagent::Subagent),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_all_builtins_count() {
+        let tools = all_builtins();
+        assert_eq!(tools.len(), 19);
+    }
+
+    #[test]
+    fn test_all_builtins_names() {
+        let tools = all_builtins();
+        let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        assert!(names.contains(&"Bash"));
+        assert!(names.contains(&"read_file"));
+        assert!(names.contains(&"write_file"));
+        assert!(names.contains(&"edit_file"));
+        assert!(names.contains(&"ls"));
+        assert!(names.contains(&"glob"));
+        assert!(names.contains(&"grep"));
+        assert!(names.contains(&"move_file"));
+        assert!(names.contains(&"search_replace"));
+        assert!(names.contains(&"change_dir"));
+        assert!(names.contains(&"auto_fix"));
+        assert!(names.contains(&"use_skill"));
+        assert!(names.contains(&"todowrite"));
+        assert!(names.contains(&"apply_patch"));
+        assert!(names.contains(&"subagent"));
+        assert!(names.contains(&"read_image"));
+    }
+
+    #[test]
+    fn test_all_builtins_unique() {
+        let tools = all_builtins();
+        let mut names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), tools.len());
+    }
+
+    #[test]
+    fn test_memory_tools_present() {
+        let tools = all_builtins();
+        let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        assert!(names.contains(&"remember"));
+        assert!(names.contains(&"recall"));
+        assert!(names.contains(&"forget"));
+    }
+}
