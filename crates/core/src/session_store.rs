@@ -238,4 +238,53 @@ mod tests {
         assert!(sessions.iter().any(|s| s.id == sid));
         delete_session(&sid).unwrap();
     }
+
+    #[test]
+    fn load_nonexistent_session() {
+        let msgs = load_session("nonexistent-session-99999").unwrap();
+        assert!(msgs.is_empty());
+    }
+
+    #[test]
+    fn append_multiple_messages() {
+        let sid = format!("multi-{}", new_session_id());
+        for i in 0..5 {
+            let msg = Message {
+                role: Role::User,
+                content: format!("msg {}", i),
+                tool_calls: vec![],
+                tool_call_id: None,
+                is_error: None,
+            };
+            append_message(&sid, &msg).unwrap();
+        }
+        let msgs = load_session(&sid).unwrap();
+        assert_eq!(msgs.len(), 5);
+        assert_eq!(msgs[2].content, "msg 2");
+        delete_session(&sid).unwrap();
+    }
+
+    #[test]
+    fn session_info_has_preview() {
+        let sid = format!("prev-{}", new_session_id());
+        let msg = Message {
+            role: Role::User,
+            content: "hello world this is a test message for preview".to_string(),
+            tool_calls: vec![],
+            tool_call_id: None,
+            is_error: None,
+        };
+        append_message(&sid, &msg).unwrap();
+        let sessions = list_sessions();
+        let info = sessions.iter().find(|s| s.id == sid).expect("session should exist");
+        assert_eq!(info.message_count, 1);
+        assert!(info.preview.contains("hello"));
+        delete_session(&sid).unwrap();
+    }
+
+    #[test]
+    fn delete_nonexistent_session() {
+        let result = delete_session("definitely-not-a-real-session-id-99999");
+        assert!(result.is_ok());
+    }
 }
