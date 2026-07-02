@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 
 impl App {
     /// Handle a key event. Returns `Some(input)` when the user submits a message.
-    fn handle_key(&mut self, key: KeyEvent) -> Option<String> {
+    pub fn handle_key(&mut self, key: KeyEvent) -> Option<String> {
         // File picker takes priority.
         if self.file_picker.active {
             return self.handle_picker_key(key);
@@ -33,10 +33,16 @@ impl App {
             }
             KeyCode::Char(c) => {
                 if c == '@' {
+                    self.input.insert(self.cursor_pos, c);
+                    self.cursor_pos += c.len_utf8();
                     self.file_picker.active = true;
                     self.file_picker.query.clear();
                     self.file_picker.matches.clear();
                     self.file_picker.selected = 0;
+                    // Anchor = the byte offset OF the '@' itself, so the
+                    // splice range is [anchor, cursor_pos) and covers
+                    // exactly '@<query>'. Cursor_pos is already past '@'.
+                    self.picker_anchor = Some(self.cursor_pos - c.len_utf8());
                     self.file_picker.refresh(&self.all_files);
                     return None;
                 }
@@ -119,17 +125,32 @@ impl App {
     fn handle_picker_key(&mut self, key: KeyEvent) -> Option<String> {
         match key.code {
             KeyCode::Char(c) => {
+                // Typing while the picker is active extends the query and
+                // (because the user is implicitly still inside the '@<query>'
+                // span) also appends into the input buffer at the cursor so
+                // the visual state stays consistent.
                 self.file_picker.query.push(c);
+                self.input.insert(self.cursor_pos, c);
+                self.cursor_pos += c.len_utf8();
                 self.file_picker.refresh(&self.all_files);
                 None
             }
             KeyCode::Backspace => {
                 if self.file_picker.query.is_empty() {
-                    self.file_picker.active = false;
-                    self.file_picker.query.clear();
-                    self.file_picker.matches.clear();
+                    // Backspace on empty query closes the picker and
+                    // strips the trailing '@' from input.
+                    self.exit_picker_strip_query();
                 } else {
                     self.file_picker.query.pop();
+                    if self.cursor_pos > 0 {
+                        let prev_len = self.input[..self.cursor_pos]
+                            .chars()
+                            .next_back()
+                            .map(|c| c.len_utf8())
+                            .unwrap_or(0);
+                        self.cursor_pos -= prev_len;
+                        self.input.remove(self.cursor_pos);
+                    }
                     self.file_picker.refresh(&self.all_files);
                 }
                 None
@@ -149,22 +170,57 @@ impl App {
             KeyCode::Enter | KeyCode::Tab => {
                 if let Some(path) = self.file_picker.selected_path() {
                     let ref_text = format!("{{{path}}}");
-                    self.input.insert_str(self.cursor_pos, &ref_text);
-                    self.cursor_pos += ref_text.len();
+                    self.splice_picker_with_replacement(&ref_text);
+                } else {
+                    self.exit_picker_strip_query();
                 }
-                self.file_picker.active = false;
-                self.file_picker.query.clear();
-                self.file_picker.matches.clear();
                 None
             }
             KeyCode::Esc => {
-                self.file_picker.active = false;
-                self.file_picker.query.clear();
-                self.file_picker.matches.clear();
+                self.exit_picker_strip_query();
                 None
             }
             _ => None,
         }
+    }
+
+    /// Strip the '@<query>' span (anchor..cursor_pos) from input and exit
+    /// the picker. Used by Esc and by Backspace-on-empty-query.
+    fn exit_picker_strip_query(&mut self) {
+        if let Some(anchor) = self.picker_anchor.take() {
+            if self.cursor_pos > anchor {
+                self.input.replace_range(anchor..self.cursor_pos, "");
+            }
+            self.cursor_pos = anchor;
+        }
+        self.file_picker.active = false;
+        self.file_picker.query.clear();
+        self.file_picker.matches.clear();
+        self.file_picker.selected = 0;
+    }
+
+    /// Replace the '@<query>' span (anchor..cursor_pos) with `replacement`,
+    /// place the cursor right after the replacement, and exit the picker.
+    /// Used by Enter/Tab when the user picked a file.
+    fn splice_picker_with_replacement(&mut self, replacement: &str) {
+        if let Some(anchor) = self.picker_anchor.take() {
+            if self.cursor_pos > anchor {
+                self.input
+                    .replace_range(anchor..self.cursor_pos, replacement);
+            } else {
+                self.input.insert_str(anchor, replacement);
+            }
+            self.cursor_pos = anchor + replacement.len();
+        } else {
+            // Fallback (anchor missing — should not happen in normal flow):
+            // insert at cursor.
+            self.input.insert_str(self.cursor_pos, replacement);
+            self.cursor_pos += replacement.len();
+        }
+        self.file_picker.active = false;
+        self.file_picker.query.clear();
+        self.file_picker.matches.clear();
+        self.file_picker.selected = 0;
     }
 }
 
@@ -194,12 +250,8 @@ pub async fn run_tui(
     // registry entirely so the model cannot even see them; in Build mode the
     // full registry (the original `registry` Arc) is used.
     let base_system_prompt = agent_config.system_prompt.clone();
-    let plan_registry = Arc::new(registry.excluding(&[
-        "write_file",
-        "edit_file",
-        "move_file",
-        "bash",
-    ]));
+    let plan_registry =
+        Arc::new(registry.excluding(&["write_file", "edit_file", "move_file", "bash"]));
 
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);

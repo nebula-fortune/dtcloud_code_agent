@@ -96,6 +96,11 @@ pub struct App {
     pub should_quit: bool,
     pub mode: Mode,
     pub file_picker: FilePicker,
+    /// Byte position in `input` immediately after the '@' that opened the
+    /// current picker session. Used to splice in the chosen path (and to
+    /// strip the trailing '@<query>' on cancel). `None` when picker is
+    /// inactive.
+    pub picker_anchor: Option<usize>,
     /// All project file paths (for @ file picker), populated once at startup.
     pub all_files: Vec<String>,
     /// Toggle for the changes panel (Ctrl+O).
@@ -122,6 +127,7 @@ impl App {
             should_quit: false,
             mode: Mode::Build,
             file_picker: FilePicker::new(),
+            picker_anchor: None,
             all_files: Vec::new(),
             show_changes: false,
             recent_changes: Vec::new(),
