@@ -58,9 +58,7 @@ fn heading_color(level: &HeadingLevel) -> Color {
 /// Render a markdown string into a vector of styled lines (no wrapping here;
 /// the caller wraps via `Paragraph`). Each line's indent / prefix is baked in.
 pub fn render(md: &str) -> Vec<Line<'static>> {
-    let opts = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let parser = Parser::new_ext(md, opts);
 
     let mut out: Vec<Line<'static>> = Vec::new();
@@ -142,10 +140,7 @@ pub fn render(md: &str) -> Vec<Line<'static>> {
             }
             Event::Start(Tag::BlockQuote(_)) => {
                 flush_inline(&mut out, &mut current);
-                current.push(Span::styled(
-                    "▌ ",
-                    Style::default().fg(Color::DarkGray),
-                ));
+                current.push(Span::styled("▌ ", Style::default().fg(Color::DarkGray)));
             }
 
             // --- Inline text ---

@@ -3,19 +3,9 @@
 use crate::commands::editor::edit_with_external_editor;
 use std::io::{self, BufRead, Write};
 
-
-
-
 mod handlers;
 
-pub use handlers::{
-    SlashCommandResult,
-    handle_slash_command,
-    handle_bg_command,
-    handle_plugin_command,
-    handle_image_command,
-};
-
+pub use handlers::{handle_slash_command, SlashCommandResult};
 
 /// Run an interactive chat loop.
 pub async fn chat(

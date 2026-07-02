@@ -56,7 +56,10 @@ impl Tool for WebSearch {
         let client = reqwest::Client::new();
         let resp = client
             .get(&url)
-            .header("User-Agent", "Mozilla/5.0 (compatible; DTCloud Code Agent/0.1)")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (compatible; DTCloud Code Agent/0.1)",
+            )
             .send()
             .await
             .map_err(|e| {

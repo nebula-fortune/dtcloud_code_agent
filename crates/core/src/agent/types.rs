@@ -1,16 +1,11 @@
 //! Agent types: StreamEvent, PermissionGate, AgentConfig.
-
+//!
 //! Agent: the main loop that drives provider → tool calls → provider → ...
 
-use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_result};
-use crate::error::{CoreError, Result};
-use crate::message::Message;
-    pub(crate) use crate::provider::{Chunk, Provider, Request};
-    pub(crate) use crate::sandbox::FileSandbox;
-    pub(crate) use crate::session::Session;
-use crate::session_store;
+pub(crate) use crate::provider::Provider;
+pub(crate) use crate::sandbox::FileSandbox;
+pub(crate) use crate::session::Session;
 use crate::tool::Registry;
-use std::path::Path;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -70,7 +65,6 @@ impl Default for AgentConfig {
         }
     }
 }
-
 
 /// The agent: drives the provider–tool loop.
 pub struct Agent {

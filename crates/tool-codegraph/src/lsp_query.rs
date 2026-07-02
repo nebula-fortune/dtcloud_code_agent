@@ -72,9 +72,8 @@ fn make_request(id: u64, method: &str, params: serde_json::Value) -> Result<Vec<
         "method": method,
         "params": params,
     });
-    let body = serde_json::to_string(&msg).map_err(|e| {
-        CoreError::ToolError(format!("LSP serialization error: {e}"))
-    })?;
+    let body = serde_json::to_string(&msg)
+        .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
     Ok(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes())
 }
 
@@ -147,12 +146,14 @@ impl Tool for LspQuery {
                 CoreError::ToolError(format!("Failed to spawn {}: {}", server.command, e))
             })?;
 
-        let stdin = child.stdin.take().ok_or_else(|| {
-            CoreError::ToolError("LSP child process has no stdin".to_string())
-        })?;
-        let stdout = child.stdout.take().ok_or_else(|| {
-            CoreError::ToolError("LSP child process has no stdout".to_string())
-        })?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| CoreError::ToolError("LSP child process has no stdin".to_string()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| CoreError::ToolError("LSP child process has no stdout".to_string()))?;
         let stdin = Mutex::new(stdin);
         let reader = BufReader::new(stdout);
         let mut lines = reader.lines();
@@ -165,12 +166,12 @@ impl Tool for LspQuery {
         ) -> Result<serde_json::Value> {
             {
                 let mut s = stdin.lock().await;
-                s.write_all(&request).await.map_err(|e| {
-                    CoreError::ToolError(format!("LSP write error: {e}"))
-                })?;
-                s.flush().await.map_err(|e| {
-                    CoreError::ToolError(format!("LSP flush error: {e}"))
-                })?;
+                s.write_all(&request)
+                    .await
+                    .map_err(|e| CoreError::ToolError(format!("LSP write error: {e}")))?;
+                s.flush()
+                    .await
+                    .map_err(|e| CoreError::ToolError(format!("LSP flush error: {e}")))?;
             }
             // Read response headers (discard, LSP body is self-delimiting via lines()).
             loop {
@@ -286,8 +287,7 @@ impl Tool for LspQuery {
             _ => return Ok("Unknown query type.".to_string()),
         };
 
-        let response =
-            send_and_recv(&stdin, &mut lines, make_request(2, method, params)?).await?;
+        let response = send_and_recv(&stdin, &mut lines, make_request(2, method, params)?).await?;
 
         // 5. Shutdown.
         let _ = send_and_recv(
@@ -322,10 +322,7 @@ impl Tool for LspQuery {
                 if let Some(locations) = result.and_then(|r| r.as_array()) {
                     let mut lines_out = Vec::new();
                     for loc in locations {
-                        let uri = loc
-                            .get("uri")
-                            .and_then(|u| u.as_str())
-                            .unwrap_or("unknown");
+                        let uri = loc.get("uri").and_then(|u| u.as_str()).unwrap_or("unknown");
                         let range = loc.get("range").or_else(|| loc.get("targetRange"));
                         if let Some(rng) = range {
                             let start = &rng["start"];
@@ -348,10 +345,7 @@ impl Tool for LspQuery {
                         Ok(lines_out.join("\n"))
                     }
                 } else if let Some(loc) = result.and_then(|r| r.as_object()) {
-                    let uri = loc
-                        .get("uri")
-                        .and_then(|u| u.as_str())
-                        .unwrap_or("unknown");
+                    let uri = loc.get("uri").and_then(|u| u.as_str()).unwrap_or("unknown");
                     let range = loc.get("range").or_else(|| loc.get("targetRange"));
                     if let Some(rng) = range {
                         let start = &rng["start"];
@@ -385,10 +379,7 @@ impl Tool for LspQuery {
                 if let Some(locations) = result.and_then(|r| r.as_array()) {
                     let mut lines_out = Vec::new();
                     for loc in locations {
-                        let uri = loc
-                            .get("uri")
-                            .and_then(|u| u.as_str())
-                            .unwrap_or("unknown");
+                        let uri = loc.get("uri").and_then(|u| u.as_str()).unwrap_or("unknown");
                         let range = loc.get("range");
                         if let Some(rng) = range {
                             let start = &rng["start"];

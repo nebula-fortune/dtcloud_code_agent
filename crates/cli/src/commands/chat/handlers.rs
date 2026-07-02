@@ -19,9 +19,7 @@ pub async fn handle_slash_command(
             eprintln!("  /help, /h                    — 显示帮助");
             eprintln!("  /quit, /q                    — 退出");
             eprintln!("  /clear                       — 清空对话历史");
-            eprintln!(
-                "  /undo                        — 撤销上一次写操作（快照回滚）"
-            );
+            eprintln!("  /undo                        — 撤销上一次写操作（快照回滚）");
             eprintln!("  /redo                        — 重做上一次撤销");
             eprintln!("  /changes                     — 查看本次会话的文件变更");
             eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");

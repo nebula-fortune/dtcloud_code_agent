@@ -9,6 +9,12 @@ use ratatui::{
     Frame,
 };
 
+/// A single character together with its style, used as the unit for wrapping.
+type Cell = (char, Style);
+/// A word for wrapping: its cells, display width, and whether it had a
+/// leading space before it.
+type Word = (Vec<Cell>, usize, bool);
+
 /// Render the full TUI.
 pub fn render(f: &mut Frame, app: &App) {
     let chunks = Layout::default()
@@ -121,7 +127,7 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
         )];
     }
     // Flatten to (char, style) pairs.
-    let mut cells: Vec<(char, Style)> = Vec::new();
+    let mut cells: Vec<Cell> = Vec::new();
     for span in &line.spans {
         for ch in span.content.chars() {
             cells.push((ch, span.style));
@@ -130,8 +136,8 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
 
     // First pass: split by existing whitespace into words, tracking each
     // word's char+style sequence and its display width.
-    let mut words: Vec<(Vec<(char, Style)>, usize, bool)> = Vec::new(); // (cells, width, starts_with_space)
-    let mut cur: Vec<(char, Style)> = Vec::new();
+    let mut words: Vec<Word> = Vec::new(); // (cells, width, starts_with_space)
+    let mut cur: Vec<Cell> = Vec::new();
     let mut cur_w = 0usize;
     let mut leading_space = false;
     let mut in_space = false;
@@ -162,7 +168,7 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
 
     // Greedy line fill.
     let mut out: Vec<Line<'static>> = Vec::new();
-    let mut row: Vec<(char, Style)> = Vec::new();
+    let mut row: Vec<Cell> = Vec::new();
     let mut row_w = 0usize;
 
     for (word_cells, word_w, had_space) in words {
@@ -173,7 +179,7 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
                 out.push(cells_to_line(std::mem::take(&mut row)));
                 row_w = 0;
             }
-            let mut seg: Vec<(char, Style)> = Vec::new();
+            let mut seg: Vec<Cell> = Vec::new();
             let mut seg_w = 0;
             for (ch, st) in word_cells {
                 let w = UnicodeWidthChar::width(ch).unwrap_or(0);
@@ -191,7 +197,15 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
             continue;
         }
 
-        let need = if row.is_empty() { 0 } else { if had_space { 1 } else { 0 } } + word_w;
+        let need = if row.is_empty() {
+            0
+        } else {
+            if had_space {
+                1
+            } else {
+                0
+            }
+        } + word_w;
         if row_w + need > max_width && !row.is_empty() {
             out.push(cells_to_line(std::mem::take(&mut row)));
             row_w = 0;
@@ -217,7 +231,7 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
     out
 }
 
-fn cells_to_line(cells: Vec<(char, Style)>) -> Line<'static> {
+fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
     // Coalesce consecutive cells with equal style into one Span for efficiency.
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut buf = String::new();

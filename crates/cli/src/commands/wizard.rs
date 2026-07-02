@@ -165,7 +165,9 @@ allow = []
     // is stored in ~/.dtcloud-code/credentials (mode 0600), and a real
     // env var still takes precedence. Skipping keeps the legacy behavior.
     eprintln!();
-    eprint!("\x1b[1m现在输入 {api_key_env} 可保存（回车跳过，稍后用 export 或再跑 setup）:\x1b[0m ");
+    eprint!(
+        "\x1b[1m现在输入 {api_key_env} 可保存（回车跳过，稍后用 export 或再跑 setup）:\x1b[0m "
+    );
     io::stderr().flush().map_err(|e| e.to_string())?;
     let mut key = String::new();
     io::stdin()
@@ -182,7 +184,9 @@ allow = []
                 eprintln!("  以后自动加载；如需修改可编辑该文件或用环境变量覆盖。");
             }
             Err(e) => {
-                eprintln!("\x1b[33m保存凭据失败 ({e})。请手动设置: export {api_key_env}=sk-...\x1b[0m");
+                eprintln!(
+                    "\x1b[33m保存凭据失败 ({e})。请手动设置: export {api_key_env}=sk-...\x1b[0m"
+                );
             }
         }
     }

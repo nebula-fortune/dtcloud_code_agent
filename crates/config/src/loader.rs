@@ -78,9 +78,17 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
 
     // Try common API key env vars.
     let env_vars = [
-        ("DEEPSEEK_API_KEY", "deepseek-chat", "https://api.deepseek.com"),
+        (
+            "DEEPSEEK_API_KEY",
+            "deepseek-chat",
+            "https://api.deepseek.com",
+        ),
         ("OPENAI_API_KEY", "gpt-4o", "https://api.openai.com/v1"),
-        ("ANTHROPIC_API_KEY", "claude-sonnet-4-20250514", "https://api.anthropic.com/v1"),
+        (
+            "ANTHROPIC_API_KEY",
+            "claude-sonnet-4-20250514",
+            "https://api.anthropic.com/v1",
+        ),
     ];
 
     for (key_var, default_model, base_url) in &env_vars {

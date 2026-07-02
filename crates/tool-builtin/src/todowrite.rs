@@ -106,7 +106,10 @@ impl TaskList {
         for t in &sorted {
             let status = if t.done { "✅" } else { "⬜" };
             let indent = "  ".repeat(Self::depth(&t.id).saturating_sub(1));
-            lines.push(format!("{}{} T{} — {}", indent, status, t.id, t.description));
+            lines.push(format!(
+                "{}{} T{} — {}",
+                indent, status, t.id, t.description
+            ));
         }
         lines
     }
@@ -254,7 +257,11 @@ impl Tool for TodoWrite {
                     task_list.save(&session);
                     let removed = len_before - task_list.tasks.len();
                     if removed > 1 {
-                        Ok(format!("🗑️ Removed T{} and {} subtask(s)", args.id, removed - 1))
+                        Ok(format!(
+                            "🗑️ Removed T{} and {} subtask(s)",
+                            args.id,
+                            removed - 1
+                        ))
                     } else {
                         Ok(format!("🗑️ Removed task T{}", args.id))
                     }

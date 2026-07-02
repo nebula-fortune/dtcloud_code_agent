@@ -161,9 +161,7 @@ pub async fn compact(
                 kept.push(msg.clone());
             }
             Role::Assistant => {
-                if is_digest(msg) {
-                    kept.push(msg.clone());
-                } else if is_recent {
+                if is_digest(msg) || is_recent {
                     kept.push(msg.clone());
                 } else {
                     to_fold.push(msg.clone());

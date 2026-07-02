@@ -124,12 +124,10 @@ impl Memory {
     /// Forget a key.
     /// Returns true if the key existed and was removed.
     pub fn forget(&mut self, key: &str) -> bool {
-        let removed = self
-            .db
+        self.db
             .execute("DELETE FROM entries WHERE key = ?1", params![key])
             .unwrap_or(0)
-            > 0;
-        removed
+            > 0
     }
 
     /// Recall a value by key.
@@ -213,9 +211,10 @@ impl Memory {
 
     /// Return the most recent k entries (by updated_at).
     fn recent_k(&self, k: usize) -> Vec<(&str, &str)> {
-        let mut stmt = match self.db.prepare(
-            "SELECT key, value FROM entries ORDER BY updated_at DESC LIMIT ?1",
-        ) {
+        let mut stmt = match self
+            .db
+            .prepare("SELECT key, value FROM entries ORDER BY updated_at DESC LIMIT ?1")
+        {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -243,7 +242,10 @@ impl Memory {
     /// List all memory entries, sorted by key.
     #[must_use]
     pub fn list(&self) -> Vec<(&str, &str)> {
-        let mut stmt = match self.db.prepare("SELECT key, value FROM entries ORDER BY key") {
+        let mut stmt = match self
+            .db
+            .prepare("SELECT key, value FROM entries ORDER BY key")
+        {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -272,9 +274,7 @@ impl Memory {
 /// Get the database path.
 fn db_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
-        .join(".dtcloud-code")
-        .join("memory.db")
+    PathBuf::from(home).join(".dtcloud-code").join("memory.db")
 }
 
 #[cfg(test)]
@@ -312,7 +312,10 @@ mod tests {
     fn test_remember_and_recall() {
         let mut m = test_memory();
         m.remember("rust", "Rust is a systems programming language");
-        assert_eq!(m.recall("rust"), Some("Rust is a systems programming language"));
+        assert_eq!(
+            m.recall("rust"),
+            Some("Rust is a systems programming language")
+        );
         assert_eq!(m.recall("nonexistent"), None);
     }
 

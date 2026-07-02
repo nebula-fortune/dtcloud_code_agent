@@ -241,24 +241,24 @@ pub async fn run_tui(
                             break;
                         }
 
-                        if user_input.starts_with('/') {
-                            if matches!(user_input.as_str(), "/undo" | "/redo") {
-                                let handled = match user_input.as_str() {
-                                    "/undo" => agent
-                                        .undo_manager
-                                        .as_ref()
-                                        .and_then(|m| m.undo())
-                                        .unwrap_or_else(|| "Nothing to undo.".to_string()),
-                                    "/redo" => agent
-                                        .undo_manager
-                                        .as_ref()
-                                        .and_then(|m| m.redo())
-                                        .unwrap_or_else(|| "Nothing to redo.".to_string()),
-                                    _ => unreachable!(),
-                                };
-                                app.entries.push(ChatEntry::System(handled));
-                                continue;
-                            }
+                        if user_input.starts_with('/')
+                            && matches!(user_input.as_str(), "/undo" | "/redo")
+                        {
+                            let handled = match user_input.as_str() {
+                                "/undo" => agent
+                                    .undo_manager
+                                    .as_ref()
+                                    .and_then(|m| m.undo())
+                                    .unwrap_or_else(|| "Nothing to undo.".to_string()),
+                                "/redo" => agent
+                                    .undo_manager
+                                    .as_ref()
+                                    .and_then(|m| m.redo())
+                                    .unwrap_or_else(|| "Nothing to redo.".to_string()),
+                                _ => unreachable!(),
+                            };
+                            app.entries.push(ChatEntry::System(handled));
+                            continue;
                         }
 
                         let _ = terminal.draw(|f| ui::render(f, &app))?;
@@ -320,9 +320,7 @@ async fn run_agent_turn(
         let plan_gate: PermissionGate = Box::new(
             move |tool_name: &str, read_only: bool, _args: &serde_json::Value| {
                 if !read_only {
-                    return Err(format!(
-                        "Plan mode: write tool '{tool_name}' is denied"
-                    ));
+                    return Err(format!("Plan mode: write tool '{tool_name}' is denied"));
                 }
                 Ok(())
             },
@@ -359,7 +357,10 @@ async fn run_agent_turn(
 /// Try to read an image from the system clipboard and save it.
 fn try_paste_clipboard_image() -> Option<String> {
     let commands: &[(&str, &[&str])] = &[
-        ("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"]),
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-o"],
+        ),
         ("wl-paste", &["-t", "image/png"]),
         ("pbpaste", &[]),
     ];

@@ -20,7 +20,12 @@ pub use error::SecretsError;
 ///
 /// Returns [`SecretsError`] if none of the sources yield a value.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn get_secret(direct: &str, env_var: &str, service: &str, account: &str) -> Result<String, SecretsError> {
+pub fn get_secret(
+    direct: &str,
+    env_var: &str,
+    service: &str,
+    account: &str,
+) -> Result<String, SecretsError> {
     // 1. Direct value takes precedence
     if !direct.is_empty() {
         tracing::debug!("using direct secret value");
@@ -36,8 +41,8 @@ pub fn get_secret(direct: &str, env_var: &str, service: &str, account: &str) -> 
     }
 
     // 3. Keyring fallback
-    let entry = keyring::Entry::new(service, account)
-        .map_err(|e| SecretsError::Keyring(e.to_string()))?;
+    let entry =
+        keyring::Entry::new(service, account).map_err(|e| SecretsError::Keyring(e.to_string()))?;
 
     match entry.get_password() {
         Ok(password) => {
@@ -47,7 +52,11 @@ pub fn get_secret(direct: &str, env_var: &str, service: &str, account: &str) -> 
         Err(keyring::Error::NoEntry) => Err(SecretsError::NotFound {
             service: service.to_string(),
             account: account.to_string(),
-            sources: vec!["direct".to_string(), env_var.to_string(), "keyring".to_string()],
+            sources: vec![
+                "direct".to_string(),
+                env_var.to_string(),
+                "keyring".to_string(),
+            ],
         }),
         Err(e) => Err(SecretsError::Keyring(e.to_string())),
     }
@@ -55,7 +64,12 @@ pub fn get_secret(direct: &str, env_var: &str, service: &str, account: &str) -> 
 
 /// WASM stub: only supports direct value and environment variable.
 #[cfg(target_arch = "wasm32")]
-pub fn get_secret(direct: &str, env_var: &str, _service: &str, _account: &str) -> Result<String, SecretsError> {
+pub fn get_secret(
+    direct: &str,
+    env_var: &str,
+    _service: &str,
+    _account: &str,
+) -> Result<String, SecretsError> {
     if !direct.is_empty() {
         return Ok(direct.to_string());
     }
@@ -72,9 +86,10 @@ pub fn get_secret(direct: &str, env_var: &str, _service: &str, _account: &str) -
 /// Sets a secret in the system keyring.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn set_secret(service: &str, account: &str, password: &str) -> Result<(), SecretsError> {
-    let entry = keyring::Entry::new(service, account)
-        .map_err(|e| SecretsError::Keyring(e.to_string()))?;
-    entry.set_password(password)
+    let entry =
+        keyring::Entry::new(service, account).map_err(|e| SecretsError::Keyring(e.to_string()))?;
+    entry
+        .set_password(password)
         .map_err(|e| SecretsError::Keyring(e.to_string()))?;
     tracing::info!(service = %service, account = %account, "secret stored in keyring");
     Ok(())
@@ -83,8 +98,8 @@ pub fn set_secret(service: &str, account: &str, password: &str) -> Result<(), Se
 /// Deletes a secret from the system keyring.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn delete_secret(service: &str, account: &str) -> Result<(), SecretsError> {
-    let entry = keyring::Entry::new(service, account)
-        .map_err(|e| SecretsError::Keyring(e.to_string()))?;
+    let entry =
+        keyring::Entry::new(service, account).map_err(|e| SecretsError::Keyring(e.to_string()))?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => {
             tracing::info!(service = %service, account = %account, "secret deleted from keyring");

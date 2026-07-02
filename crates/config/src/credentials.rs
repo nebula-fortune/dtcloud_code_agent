@@ -32,7 +32,7 @@ pub fn load_all() -> HashMap<String, String> {
     let Ok(file) = std::fs::File::open(&path) else {
         return out;
     };
-    for line in BufReader::new(file).lines().flatten() {
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
         let line = line.trim().to_string();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -62,9 +62,8 @@ pub fn apply_to_env() {
 
 /// Persist a credential. Creates the credentials dir (0700) and file (0600).
 pub fn set(key: &str, value: &str) -> std::io::Result<()> {
-    let dir = credentials_dir().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "$HOME is not set")
-    })?;
+    let dir = credentials_dir()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "$HOME is not set"))?;
     std::fs::create_dir_all(&dir)?;
     restrict_dir(&dir);
 
@@ -114,10 +113,7 @@ mod tests {
     fn parse_skips_blank_comments_and_bad_lines() {
         // Round-trip a couple of keys via the in-memory parser path used by
         // load_all, by writing to a temp HOME.
-        let tmp = std::env::temp_dir().join(format!(
-            "dtcloud-cred-test-{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("dtcloud-cred-test-{}", std::process::id()));
         std::fs::remove_dir_all(&tmp).ok();
         std::fs::create_dir_all(&tmp).unwrap();
         let prev_home = std::env::var("HOME").ok();

@@ -157,7 +157,14 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         None => {
             if let Some(prompt) = cli.prompt {
-                commands::run(&prompt, cli.model.as_deref(), cli.max_steps, cli.yolo, cli.planner).await?;
+                commands::run(
+                    &prompt,
+                    cli.model.as_deref(),
+                    cli.max_steps,
+                    cli.yolo,
+                    cli.planner,
+                )
+                .await?;
             } else {
                 // No prompt and no subcommand: default to interactive chat
                 // (equivalent to `--chat`). `--chat` flag is accepted but now
@@ -185,7 +192,16 @@ async fn main() -> anyhow::Result<()> {
                 }
             });
             match prompt {
-                Some(p) => commands::run(&p, model.as_deref().or_else(|| cli.model.as_deref()), max_steps.or(cli.max_steps), yolo || cli.yolo, planner || cli.planner).await?,
+                Some(p) => {
+                    commands::run(
+                        &p,
+                        model.as_deref().or(cli.model.as_deref()),
+                        max_steps.or(cli.max_steps),
+                        yolo || cli.yolo,
+                        planner || cli.planner,
+                    )
+                    .await?
+                }
                 None => {
                     eprintln!("⚠  No prompt provided. Usage: dtcloud-code run \"<prompt>\"");
                     std::process::exit(1);
@@ -212,7 +228,15 @@ async fn main() -> anyhow::Result<()> {
             model,
             max_steps,
             yolo,
-        }) => commands::serve::serve(&addr, model.as_deref().or_else(|| cli.model.as_deref()), max_steps.or(cli.max_steps), yolo || cli.yolo).await?,
+        }) => {
+            commands::serve::serve(
+                &addr,
+                model.as_deref().or(cli.model.as_deref()),
+                max_steps.or(cli.max_steps),
+                yolo || cli.yolo,
+            )
+            .await?
+        }
         Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
         Some(Commands::Login {
             issuer,

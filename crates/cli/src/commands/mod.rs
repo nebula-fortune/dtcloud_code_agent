@@ -47,7 +47,9 @@ pub fn ensure_providers_or_guide(
     // Interactive: guide the user to input their key right now.
     use std::io::{BufRead, Write};
     eprintln!("\n\x1b[1m未检测到 API key。\x1b[0m");
-    eprintln!("  输入后将保存到 \x1b[36m~/.dtcloud-code/credentials\x1b[0m（权限 0600），以后自动加载。");
+    eprintln!(
+        "  输入后将保存到 \x1b[36m~/.dtcloud-code/credentials\x1b[0m（权限 0600），以后自动加载。"
+    );
     eprintln!("  如需修改，可直接编辑该文件或设置环境变量覆盖。\n");
     eprint!("\x1b[1m请输入 DEEPSEEK_API_KEY (sk-...):\x1b[0m ");
     std::io::stderr().flush().ok();
