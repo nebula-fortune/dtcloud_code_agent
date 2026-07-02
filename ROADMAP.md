@@ -432,7 +432,12 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 >    - **废弃** `crates/core/src/undo.rs`（自建文件级 undo/redo 快照栈，`MAX_SNAPSHOTS=50`、`~/.dtcloud-code/undo/<sid>/`、`VecDeque<(PathBuf, PathBuf)>` 双栈全删）；`Agent.undo_manager` 字段 → `git_workflow`，`with_undo_manager`/`set_undo_manager` → `with_git_workflow`/`set_git_workflow`。
 >    - 斜杠命令重定向：`/undo`=`git reset --hard HEAD^`（根提交特判：`update-ref -d HEAD` + 清空 index + 删除该提交引入的文件）、新增 `/diff`=`git diff --cached HEAD`（含未跟踪文件、diff 后自动 `reset` 不留 stage）、`/changes`=`git log`；**移除** `/redo`（git-reset 无原生 redo）。chat CLI 与 TUI 两处接线点同步更新；TUI 的 changes 面板（Ctrl+O）数据源由 `recent_changes` 改为 `wf.log(20)`。
 >    - 测试：`git_workflow` 7 个 unit test（open 初始化 / commit+undo 往返 / 重复提交报 Clean / diff 显示手改 / 空仓库 undo 返回 None / disabled 跳过 / log 截断 max），全过；cargo check --workspace + clippy（core+cli，--all-targets）零 warning。
-> 3. Git worktree 隔离（Qwen，纯工程）
+> 3. ✅ **Git worktree 隔离**（Qwen，纯工程）：`--worktree` 把整个 agent 跑在隔离 worktree 里，改动落 `dtcloud/<id>` 分支不碰用户工作树 — **已完成 2026-07-03**
+>    - 新增 `crates/core/src/worktree.rs`（`Worktree` RAII guard：`create(source, branch)` / `path()` / `branch()` / `discard_on_drop()`）。通过系统 `git worktree add -b <branch> <path> HEAD` 创建，worktree 起点是源仓库 `HEAD` 的干净快照——**源工作树里的未提交改动不进 worktree**（已写 test 验证）。worktree 物理路径放 `~/.dtcloud-code/worktrees/<basename>/`（不嵌套进源仓库，git 本就禁止）。`unique_branch_name()` 产出 `dtcloud/<secs>-<counter>`，与 `session_store::new_session_id` 同格式。
+>    - **生命周期**：默认 Drop 时**保留** worktree + 分支（auto-commit 的提交在分支上，静默丢弃=丢活，参档2）；`kept_notice()` 在退出时打印 promote/discard 食谱（`git merge` / `git worktree remove --force`）。`--worktree-discard` opt-in 全清（CI/一次性）。
+>    - **接入**：`main.rs` 加 `--worktree` + `--worktree-discard` 两个 global flag，dispatch 前 `Worktree::create` + `set_current_dir(wt.path())`——所有下游 `current_dir()` 调用（git_workflow / sandbox workspace_root / project_instructions 向上查找 / skills 加载）自然落到 worktree，零处需改 agent 层。
+>    - **错误处理**：非 git 仓库 → `NotARepo`（与 `GitWorkflow` 的 auto-`git init` 不同，worktree 隔离必须有源仓库才有意义）；分支名冲突 → `BranchExists`（typed，让 caller 重试）；git 失败 → `Git{command,message}` 含 stderr。
+>    - 测试：`worktree` 7 个 unit test（create+isolation / 非仓库报错 / 重复分支报错 / keep-on-drop 保留 / discard-on-drop 清除 / kept_notice 含 merge+discard 食谱 / unique_branch_name 唯一）全过；cargo check --workspace + clippy（core+cli，--all-targets）零 warning；实跑 `dtcloudcode --worktree init` 与 `--worktree-discard` 端到端验证隔离（源仓库无 `.dtcloud-code.md` 泄漏）+ 保留 + 清除。核心测试套件 102 全过（95 原有 + 7 新增）。
 > 4. Repo Map（Aider，补 ast_grep）
 > 5. 运行时权限可变 + 编辑/命令双轴
 > 6. 多层 AGENTS.md + CLAUDE.md 兼容

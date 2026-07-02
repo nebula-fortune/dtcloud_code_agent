@@ -40,6 +40,19 @@ struct Cli {
     #[arg(long, global = true)]
     planner: bool,
 
+    /// Run inside an isolated git worktree branched from HEAD. Writes land on
+    /// a throwaway branch (`dtcloud/<id>`); the user's working tree and
+    /// current branch are untouched. Requires an existing git repo.
+    /// By default the worktree is KEPT after the run (so auto-commits survive)
+    /// — pair with `--worktree-discard` to remove it.
+    #[arg(long, global = true)]
+    worktree: bool,
+
+    /// When `--worktree` is set, remove the worktree + branch at end of run
+    /// (ephemeral / CI mode). No effect without `--worktree`.
+    #[arg(long, global = true)]
+    worktree_discard: bool,
+
     /// Start interactive chat (terminal UI). Now the default with no prompt;
     /// this flag is accepted for backward compatibility.
     #[arg(long, short, global = true)]
@@ -169,6 +182,33 @@ async fn main() -> anyhow::Result<()> {
             }
         });
 
+    // Worktree isolation (Qwen pattern). Created before dispatch so all
+    // downstream `current_dir()` lookups — git_workflow, sandbox workspace
+    // root, project_instructions upward search, skills loading — land in the
+    // isolated tree. The guard is held to end of process: on drop it either
+    // keeps the worktree+branch (default, so auto-commits survive) or removes
+    // them (--worktree-discard).
+    let _worktree_guard = if cli.worktree {
+        let cwd = std::env::current_dir()
+            .map_err(|e| anyhow::anyhow!("cannot read cwd: {e}"))?;
+        let branch = dtcloud_code_core::worktree::unique_branch_name();
+        let mut wt = dtcloud_code_core::worktree::Worktree::create(&cwd, &branch)
+            .map_err(|e| anyhow::anyhow!("worktree create failed: {e}"))?;
+        // chdir into the worktree before any downstream code reads cwd.
+        std::env::set_current_dir(wt.path())
+            .map_err(|e| anyhow::anyhow!("chdir to worktree failed: {e}"))?;
+        let display_path = wt.path().display().to_string();
+        let branch_str = wt.branch().to_string();
+        eprintln!("🧪 worktree: {display_path} (branch: {branch_str})");
+        if cli.worktree_discard {
+            wt = wt.discard_on_drop();
+            eprintln!("   (will be removed on exit — --worktree-discard)");
+        }
+        Some(wt)
+    } else {
+        None
+    };
+
     // If a positional prompt is given without a subcommand, treat as run.
     // This enables the AtomCode-like `dtcloudcode "explain this"` workflow.
     match cli.command {
@@ -268,6 +308,14 @@ async fn main() -> anyhow::Result<()> {
         Some(Commands::Logout { issuer }) => commands::login::logout(&issuer)?,
         Some(Commands::Init) => commands::init::init()?,
         Some(Commands::Setup) => commands::setup().await?,
+    }
+
+    // After a successful run, if the worktree is being kept, tell the user how
+    // to promote or discard it. (Discard mode is silent — Drop already removed it.)
+    if let Some(wt) = &_worktree_guard {
+        if !cli.worktree_discard {
+            eprintln!("{}", wt.kept_notice());
+        }
     }
 
     Ok(())
