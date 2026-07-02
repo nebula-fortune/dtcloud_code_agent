@@ -22,6 +22,9 @@ pub async fn handle_slash_command(
             eprintln!("  /undo                        — 撤销上一次写操作（快照回滚）");
             eprintln!("  /redo                        — 重做上一次撤销");
             eprintln!("  /changes                     — 查看本次会话的文件变更");
+            eprintln!("  /cost                        — 显示累计 token 使用统计");
+            eprintln!("  /compact                     — 手动触发上下文压缩");
+            eprintln!("  /context                     — 显示当前上下文占用");
             eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
             eprintln!("  /bg <prompt>                 — 后台执行一个任务");
             eprintln!("  /bg list                     — 列出后台会话");
@@ -87,6 +90,45 @@ pub async fn handle_slash_command(
                         c.file,
                         c.tool
                     );
+                }
+            }
+            SlashCommandResult::Continue
+        }
+        "/cost" => {
+            let agent_lock = agent.lock().await;
+            let (prompt, completion) = agent_lock.token_usage();
+            let total = prompt + completion;
+            eprintln!("\x1b[1;36m累计 Token 使用:\x1b[0m");
+            eprintln!("  输入 (prompt):     \x1b[33m{prompt}\x1b[0m");
+            eprintln!("  输出 (completion): \x1b[33m{completion}\x1b[0m");
+            eprintln!("  总计:              \x1b[1;33m{total}\x1b[0m");
+            SlashCommandResult::Continue
+        }
+        "/context" => {
+            let agent_lock = agent.lock().await;
+            let (msgs, tokens) = agent_lock.context_stats();
+            drop(agent_lock);
+            eprintln!("\x1b[1;36m上下文占用:\x1b[0m");
+            eprintln!("  消息数:   \x1b[33m{msgs}\x1b[0m");
+            eprintln!("  估算 token: \x1b[33m{tokens}\x1b[0m (按 ~4 字符/token 粗估)");
+            SlashCommandResult::Continue
+        }
+        "/compact" => {
+            let mut agent_lock = agent.lock().await;
+            eprintln!("\x1b[90m正在压缩上下文...\x1b[0m");
+            match agent_lock.compact_session().await {
+                Ok(folded) => {
+                    if folded == 0 {
+                        eprintln!("\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m");
+                    } else {
+                        let (msgs, tokens) = agent_lock.context_stats();
+                        eprintln!(
+                            "\x1b[1;36m已压缩 {folded} 条消息。当前: {msgs} 消息 / ~{tokens} tokens\x1b[0m"
+                        );
+                    }
+                }
+                Err(e) => {
+                    eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
                 }
             }
             SlashCommandResult::Continue
@@ -181,7 +223,7 @@ pub async fn handle_plugin_command(input: &str) {
                     {
                         // Placeholder for future MCP config merge.
                     }
-                    eprintln!("\x1b[90mNote: restart `dtcloud-code chat` for new MCP servers to register.\x1b[0m");
+                    eprintln!("\x1b[90mNote: restart `dtcloudcode chat` for new MCP servers to register.\x1b[0m");
                 }
                 Err(e) => {
                     eprintln!("\x1b[31mInstall failed:\x1b[0m {e}");

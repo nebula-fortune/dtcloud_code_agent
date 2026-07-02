@@ -207,6 +207,16 @@ pub async fn compact(
 }
 
 /// Check if an assistant message is a digest from prior compaction.
+/// Default archive directory: `~/.dtcloud-code/archive`.
+#[must_use]
+pub fn default_archive_dir() -> PathBuf {
+    if let Ok(home) = std::env::var("HOME") {
+        PathBuf::from(home).join(".dtcloud-code").join("archive")
+    } else {
+        PathBuf::from(".dtcloud-code").join("archive")
+    }
+}
+
 fn is_digest(msg: &Message) -> bool {
     msg.content.starts_with("[Compacted]")
 }

@@ -595,4 +595,35 @@ impl Agent {
         self.session.clear();
         self.session.push(Message::system(&system_prompt));
     }
+
+    /// Manually trigger context compaction. Returns the number of messages
+    /// folded into the summary digest. Exposed for the `/compact` slash command.
+    pub async fn compact_session(&mut self) -> Result<u32> {
+        let config = crate::compaction::CompactionConfig {
+            // Non-zero context_window => enabled. The threshold check is
+            // bypassed because `compact()` does not call `should_compact`.
+            context_window: 1,
+            compact_ratio: 0.0,
+            archive_dir: crate::compaction::default_archive_dir(),
+            max_summary_tokens: 512,
+            keep_recent: 6,
+        };
+        crate::compaction::compact(&mut self.session, &*self.provider, &config).await
+    }
+
+    /// Approximate context usage for the `/context` slash command.
+    /// Returns `(message_count, estimated_tokens)` where the token estimate is a
+    /// rough char/4 heuristic summed over every message's content + tool calls.
+    #[must_use]
+    pub fn context_stats(&self) -> (usize, u32) {
+        let mut chars: usize = 0;
+        for msg in self.session.messages() {
+            chars += msg.content.chars().count();
+            for tc in &msg.tool_calls {
+                chars += tc.name.len() + tc.arguments.len();
+            }
+        }
+        let tokens = (chars / 4) as u32;
+        (self.session.len(), tokens)
+    }
 }

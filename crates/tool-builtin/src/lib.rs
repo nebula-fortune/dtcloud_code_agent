@@ -5,6 +5,7 @@ mod apply_patch;
 mod auto_fix;
 mod bash;
 mod change_dir;
+mod code_review;
 mod edit_file;
 mod glob_tool;
 mod grep_tool;
@@ -37,6 +38,7 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(search_replace::SearchReplace),
         Arc::new(change_dir::ChangeDir),
         Arc::new(auto_fix::AutoFix),
+        Arc::new(code_review::CodeReview),
         Arc::new(use_skill::UseSkill),
         Arc::new(memory_tools::Remember),
         Arc::new(memory_tools::Recall),
@@ -55,7 +57,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
     }
 
     #[test]
@@ -73,6 +75,7 @@ mod tests {
         assert!(names.contains(&"search_replace"));
         assert!(names.contains(&"change_dir"));
         assert!(names.contains(&"auto_fix"));
+        assert!(names.contains(&"code_review"));
         assert!(names.contains(&"use_skill"));
         assert!(names.contains(&"todowrite"));
         assert!(names.contains(&"apply_patch"));
