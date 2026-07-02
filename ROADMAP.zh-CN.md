@@ -132,52 +132,29 @@
 
 ---
 
-## Phase 5：体验深化与遗留联调（🔵 进行中）
+## Phase 5：体验深化与遗留联调（✅ 已完成）
 
 Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可进一步打磨。本阶段聚焦"接线 + 流式 + 检索质量"。
 
-| # | 特性 | 现状 | 目标 |
-|---|------|------|------|
-| 5.1 | **serve SSE 流式输出** | `/api/chat` 阻塞整轮返回（agent 跑完才回 JSON） | 改为 SSE `text/event-stream`，逐 chunk 推送 text delta / 工具调用 / 完成 |
-| 5.2 | **`/bg` 接入 chat slash** | `BgManager` 已实现（16 槽位）但 chat 循环未调用 | chat 内 `/bg <prompt>`、`/bg list`、`/bg N`、`/bg drop N`，完成后回灌主对话 |
-| 5.3 | **memory BM25 检索** | `recall` 全量线性匹配 | 自建倒排索引 + BM25 评分，top-k 截断 |
-| 5.4 | **coordinato r planner+executor 联调** | `Coordinator` + `planner_model` 配置存在但未端到端跑通 | 真实两模型协作：planner 出计划 → executor 执行 → 验证 |
+| # | 特性 | 状态 | 落地 commit | 实现要点 |
+|---|------|------|------------|----------|
+| 5.1 | **serve SSE 流式输出** | ✅ 完成 | `ba6b97a` + `serve.rs:121` | `/api/chat/stream` 返回 `text/event-stream`，Agent 通过 `swap_chunk_sender` 注入 `mpsc::Sender<StreamEvent>`，事件类型 `text` / `tool_call` / `tool_result` / `done` / `error`；前端 HTML 内嵌 JS 解析 SSE；`/api/chat` 保留作非流式回退 |
+| 5.2 | **`/bg` 接入 chat slash** | ✅ 完成 | `crates/cli/src/commands/chat/handlers.rs:50` | chat 循环持有 `Arc<Mutex<BgManager>>` + `bg_tx`；`/bg <prompt>` / `/bg list` / `/bg drop N` 全部接通，help 文案已更新 |
+| 5.3 | **memory BM25 检索** | ✅ 完成（做法优于规划） | `crates/memory/src/lib.rs` | **直接用 SQLite FTS5**：`entries_fts` 虚拟表 + INSERT/UPDATE/DELETE 触发器同步，`MATCH ?1 AND ?2 ORDER BY rank LIMIT 5`。比自建倒排索引省事、准确度更高（FTS5 内置 BM25 评分），查询为空时回退到 `updated_at DESC LIMIT k` |
+| 5.4 | **coordinator planner+executor 联调** | ✅ 完成（含安全修复） | `crates/cli/src/commands/mod.rs:163` | `--planner` flag 接入 `Coordinator::with_gates`，planner + executor 双 session 互不污染 prefix cache；修复了之前 `--planner` 绕过 permission + sandbox 的安全 bug（planner 可读 `~/.ssh`，executor 可写 `/etc/passwd`），现统一 `build_permission_gate` + `build_sandbox` 覆盖两条路径 |
 
-**预估工时**：4-6 小时
+### Phase 5 期间同步落地的测试质量改进
 
-### 5.1 serve SSE 流式
+| commit | 内容 |
+|--------|------|
+| `bd71955` | resolve all clippy warnings |
+| `4b5fbc8` | test 覆盖扩到 304 个（tool-builtin / tool-codegraph / config） |
+| `d170b8b` | bug fixes + integration tests |
+| `ba6b97a` | cli lib target + `blast_radius` rust fixes + SSE data-no-space（`5.1` 的一部分） |
+| `53ecb2f` | env-var isolation in config tests + session_id 唯一性 + plugin MCP integration tests |
+| `747f431` | serialise env-mutating credentials tests（mutex + RAII guard 恢复 HOME） |
 
-当前 `chat_handler` 持锁 agent 跑完整轮再返 JSON，前端体验是"卡住→一次性出全部"。改 SSE：
-
-- 新增 `GET /api/chat/stream`（或 `POST` 返 `text/event-stream`），handler 内 `agent.run()` 期间把 chunk 经 mpsc 推给 SSE writer
-- Agent 需暴露 chunk 订阅接口（当前 chunk 直接 `eprint!` 到 stderr）。改造 Agent：可选注入 `tx: mpsc::Sender<Chunk>`，stream 时转发
-- 事件类型：`text` / `tool_call` / `tool_result` / `done` / `error`
-- 保留 `/api/chat`（非流式）作为兼容回退
-
-### 5.2 `/bg` chat 接入
-
-- chat 循环持有 `Arc<Mutex<BgManager>>` + `mpsc::UnboundedReceiver<(usize, BgStatus)>`
-- `/bg <prompt>` → `manager.spawn(prompt, agent_clone, tx)`，返回 slot id
-- `/bg list` → 打印各 slot 状态
-- `/bg N` → 等待 slot N 完成并打印结果（或非阻塞查询）
-- `/bg drop N` → `manager.drop(N)`
-- 后台 task 完成时经 mpsc 通知主循环，主循环在下次读输入前 flush 通知
-
-### 5.3 memory BM25
-
-- `MemoryStore` 维护倒排索引：`token → Vec<(memory_id, tf)>`
-- 写入时增量更新索引；查询时 BM25 评分 + top-k（默认 5）
-- IDF 按 `log((N - df + 0.5) / (df + 0.5) + 1)`
-- 保留全量回退：查询为空时返最近 k 条
-
-### 5.4 coordinator planner+executor
-
-- `Coordinator::run(prompt)`：
-  1. planner provider 跑一轮，产出结构化计划（步骤列表，每步是 prompt）
-  2. executor agent 按计划逐步执行，每步结果回灌 planner 校验
-  3. planner 判断完成或修正
-- 端到端冒烟：mock planner 返回固定计划，验证 executor 执行 + 回灌
-- CLI 加 `--planner` flag 启用 coordinator 路径
+测试总数从 M6 后的稳定基线增长到 361。
 
 ---
 
