@@ -101,8 +101,15 @@ impl Tool for Bash {
             dtcloud_code_core::error::CoreError::ToolError(format!("failed to run command: {e}"))
         })?;
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let raw_stdout = String::from_utf8_lossy(&output.stdout);
+        let raw_stderr = String::from_utf8_lossy(&output.stderr);
+
+        // Clean stdout/stderr before sending to the LLM (MiMo Token Efficient
+        // Mode): strip ANSI/progress noise, redact secrets, elide long lines.
+        // Never-worse gate keeps raw bytes if cleaning didn't shrink output.
+        // NB: only the inline LLM-facing text is cleaned — disk/TUI keep raw.
+        let stdout = crate::output_clean::clean_bash_output(&raw_stdout).0;
+        let stderr = crate::output_clean::clean_bash_output(&raw_stderr).0;
 
         let mut result = String::new();
         if !stdout.is_empty() {

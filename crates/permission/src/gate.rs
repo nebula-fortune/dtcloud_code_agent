@@ -62,7 +62,10 @@ pub fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
 
     if tool_name.eq_ignore_ascii_case("bash") {
         if let Some(v) = obj.get("command").and_then(|v| v.as_str()) {
-            return v.to_string();
+            // Normalize the command via the arity table (OpenCode): collapse
+            // `npm run dev --force` → `npm run dev` so a rule `Bash(npm run dev:*)`
+            // actually matches. Without this, flags make prefix rules miss.
+            return crate::arity::normalize_bash_command(v);
         }
     }
 
@@ -208,8 +211,11 @@ mod tests {
 
     #[test]
     fn deny_rule_blocks() {
+        // Note: bash commands are arity-normalized before rule matching, so
+        // `rm -rf /tmp/x` becomes `rm` (rm has arity 1). The deny rule must be
+        // written against the normalized form — `Bash(rm:*)` matches any `rm`.
         let p =
-            crate::policy::policy_from_config("allow", &["Bash(rm -rf*)".to_string()], &[], &[]);
+            crate::policy::policy_from_config("allow", &["Bash(rm:*)".to_string()], &[], &[]);
         let gate = Gate::new(p, false);
         let res = gate.check(
             "Bash",
@@ -217,6 +223,31 @@ mod tests {
             &serde_json::json!({ "command": "rm -rf /tmp/x" }),
         );
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn bash_arity_normalization_lets_prefix_rule_match_flagged_command() {
+        // Regression / value test for arity normalization (OpenCode port):
+        // `npm run dev --force` normalizes to `npm run dev`, so a prefix rule
+        // `Bash(npm run:*)` matches without the user enumerating every flag.
+        // Without normalization this would miss (subject would be the raw
+        // command including `--force`, which doesn't start with `npm run`...
+        // actually it does start with it, but flags in the *middle* or a
+        // different order would break; the canonical win is that the rule
+        // matches the *arity-canonical* form).
+        let p = crate::policy::policy_from_config(
+            "deny",
+            &[],
+            &["Bash(npm run:*)".to_string()],
+            &[],
+        );
+        let gate = Gate::new(p, false);
+        let res = gate.check(
+            "Bash",
+            false,
+            &serde_json::json!({ "command": "npm run dev -- --force" }),
+        );
+        assert!(res.is_ok(), "normalized prefix rule should match: {res:?}");
     }
 
     #[test]

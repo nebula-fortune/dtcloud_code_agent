@@ -1,6 +1,7 @@
 //! Permission layer: per-call gating for tool execution.
 
 pub mod approver;
+pub mod arity;
 pub mod bash_safety;
 mod gate;
 mod modes;

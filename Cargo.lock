@@ -506,6 +506,7 @@ version = "0.1.0"
 dependencies = [
  "dtcloud-code-core",
  "glob",
+ "once_cell",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -562,6 +563,7 @@ dependencies = [
  "dtcloud-code-memory",
  "dtcloud-code-permission",
  "glob",
+ "once_cell",
  "regex",
  "serde",
  "serde_json",

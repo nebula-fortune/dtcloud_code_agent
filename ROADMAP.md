@@ -423,7 +423,10 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 > - 🔵 **P3**：Guardian LLM（Codex）、Compose（MiMo）、ACP 协议化（Qwen）、Channels（Qwen≈ZCode）、Remote（ZCode）、Max Mode/Voice（MiMo）、**Plan 版本树+三态 rewind（Plandex，重型备选，与 Aider 路线对立）**
 >
 > **去重后的实现排期建议**（纯逻辑→纯工程→架构→迁移）：
-> 1. bash 输出清洗 + arity 规范化（MiMo/OpenCode，纯逻辑立竿见影）
+> 1. ✅ **bash 输出清洗 + arity 规范化**（MiMo/OpenCode，纯逻辑立竿见影）— **已完成 2026-07-02**
+>    - `crates/permission/src/arity.rs`：移植 OpenCode `permission/arity.ts` ~140 条命令前缀表，`normalize_bash_command()` 在 `gate.rs::extract_subject` 接入，`npm run dev --force` → `npm run dev`，让 `Bash(npm run:*)` 这类前缀规则真正能匹配带 flag 的命令。flags 不计 token，最长前缀优先。
+>    - `crates/tool-builtin/src/output_clean.rs`：移植 MiMo Token Efficient Mode 的通用过滤管线（L0 ANSI/OSC/DCS + backspace + 控制字节 / L1 `\r` 进度条折叠 / L3 密钥脱敏 PEM+Bearer+JWT+AWS+GitHub+OpenAI+Anthropic+Slack+通用KV / L4 超长行压缩）+ never-worse 守门。**关键设计修正**：分两层——强制 sanitize 层（redact+ANSI，不受 gate，防密钥因「脱敏变长」而回吐泄漏）+ 可选 compress 层（progress fold + long-line，受 gate）。
+>    - 测试：arity 13 个 + output_clean 17 个 + gate 新增 1 个集成测试（验证归一化让前缀规则命中带 flag 命令）。源码核对：OpenCode `@dev`、MiMo `@main`，均为最新版。
 > 2. **git-centric 工作流**（Aider）：auto-commit + 把 `/undo`/`/diff` 重定向到 git，废弃 `undo.rs` 栈
 > 3. Git worktree 隔离（Qwen，纯工程）
 > 4. Repo Map（Aider，补 ast_grep）

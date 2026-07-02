@@ -12,6 +12,7 @@ mod grep_tool;
 mod ls;
 mod memory_tools;
 mod move_file;
+mod output_clean;
 mod read_file;
 pub mod read_image;
 mod search_replace;
