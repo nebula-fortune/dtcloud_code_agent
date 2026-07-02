@@ -132,10 +132,7 @@ impl Memory {
 
     /// Recall a value by key.
     #[must_use]
-    pub fn recall(&self, key: &str) -> Option<&str> {
-        // We need to return a reference to something owned.
-        // Since we can't return a reference to db data without keeping the
-        // connection alive, we query into a cache.
+    pub fn recall(&self, key: &str) -> Option<String> {
         self.db
             .query_row(
                 "SELECT value FROM entries WHERE key = ?1",
@@ -143,16 +140,12 @@ impl Memory {
                 |row| row.get::<_, String>(0),
             )
             .ok()
-            .map(|s| {
-                let leaked: &str = Box::leak(s.into_boxed_str());
-                leaked
-            })
     }
 
     /// Search memory by query using FTS5 full-text search.
     /// Returns top-k results sorted by relevance (best first).
     #[must_use]
-    pub fn search(&self, query: &str) -> Vec<(&str, &str)> {
+    pub fn search(&self, query: &str) -> Vec<(String, String)> {
         const K: usize = 5;
 
         if query.trim().is_empty() {
@@ -189,28 +182,18 @@ impl Memory {
             Err(_) => return Vec::new(),
         };
 
-        let results: Vec<(String, String)> = stmt
-            .query_map(params![fts_query, K as i64], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|r| r.ok())
-            .collect();
-
-        results
-            .iter()
-            .map(|(k, v)| {
-                let key: &str = Box::leak(k.clone().into_boxed_str());
-                let val: &str = Box::leak(v.clone().into_boxed_str());
-                (key, val)
-            })
-            .collect()
+        stmt.query_map(params![fts_query, K as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.ok())
+        .collect()
     }
 
     /// Return the most recent k entries (by updated_at).
-    fn recent_k(&self, k: usize) -> Vec<(&str, &str)> {
+    fn recent_k(&self, k: usize) -> Vec<(String, String)> {
         let mut stmt = match self
             .db
             .prepare("SELECT key, value FROM entries ORDER BY updated_at DESC LIMIT ?1")
@@ -219,29 +202,19 @@ impl Memory {
             Err(_) => return Vec::new(),
         };
 
-        let results: Vec<(String, String)> = stmt
-            .query_map(params![k as i64], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|r| r.ok())
-            .collect();
-
-        results
-            .iter()
-            .map(|(k, v)| {
-                let key: &str = Box::leak(k.clone().into_boxed_str());
-                let val: &str = Box::leak(v.clone().into_boxed_str());
-                (key, val)
-            })
-            .collect()
+        stmt.query_map(params![k as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.ok())
+        .collect()
     }
 
     /// List all memory entries, sorted by key.
     #[must_use]
-    pub fn list(&self) -> Vec<(&str, &str)> {
+    pub fn list(&self) -> Vec<(String, String)> {
         let mut stmt = match self
             .db
             .prepare("SELECT key, value FROM entries ORDER BY key")
@@ -250,24 +223,14 @@ impl Memory {
             Err(_) => return Vec::new(),
         };
 
-        let results: Vec<(String, String)> = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|r| r.ok())
-            .collect();
-
-        results
-            .iter()
-            .map(|(k, v)| {
-                let key: &str = Box::leak(k.clone().into_boxed_str());
-                let val: &str = Box::leak(v.clone().into_boxed_str());
-                (key, val)
-            })
-            .collect()
+        stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.ok())
+        .collect()
     }
 }
 
@@ -314,7 +277,7 @@ mod tests {
         m.remember("rust", "Rust is a systems programming language");
         assert_eq!(
             m.recall("rust"),
-            Some("Rust is a systems programming language")
+            Some("Rust is a systems programming language".to_string())
         );
         assert_eq!(m.recall("nonexistent"), None);
     }
@@ -374,6 +337,6 @@ mod tests {
         let mut m = test_memory();
         m.remember("key", "original");
         m.remember("key", "updated");
-        assert_eq!(m.recall("key"), Some("updated"));
+        assert_eq!(m.recall("key"), Some("updated".to_string()));
     }
 }
