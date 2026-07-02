@@ -1,0 +1,95 @@
+//! Agent types: StreamEvent, PermissionGate, AgentConfig.
+
+//! Agent: the main loop that drives provider → tool calls → provider → ...
+
+use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_result};
+use crate::error::{CoreError, Result};
+use crate::message::Message;
+    pub(crate) use crate::provider::{Chunk, Provider, Request};
+    pub(crate) use crate::sandbox::FileSandbox;
+    pub(crate) use crate::session::Session;
+use crate::session_store;
+use crate::tool::Registry;
+use std::path::Path;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+
+/// Events emitted by the agent during a streaming run.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "type", content = "data")]
+pub enum StreamEvent {
+    /// A text delta from the model.
+    #[serde(rename = "text")]
+    TextDelta(String),
+    /// A tool call is starting.
+    #[serde(rename = "tool_call")]
+    ToolCall {
+        name: String,
+        id: String,
+        arguments: String,
+    },
+    /// A tool call finished.
+    #[serde(rename = "tool_result")]
+    ToolResult {
+        name: String,
+        id: String,
+        result: String,
+        success: bool,
+    },
+    /// The turn is complete.
+    #[serde(rename = "done")]
+    Done,
+    /// An error occurred.
+    #[serde(rename = "error")]
+    Error(String),
+}
+
+/// Callback for permission decisions. Returns Ok(()) if allowed, Err(reason) if denied.
+pub type PermissionGate =
+    Box<dyn Fn(&str, bool, &serde_json::Value) -> std::result::Result<(), String> + Send + Sync>;
+
+/// Agent configuration.
+#[derive(Debug, Clone)]
+pub struct AgentConfig {
+    /// Maximum tool-call rounds (0 = unlimited).
+    pub max_steps: u32,
+    /// System prompt prepended to every session.
+    pub system_prompt: String,
+    /// Session ID for persistence (empty = no persistence).
+    pub session_id: String,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            max_steps: 0,
+            system_prompt: String::from(
+                "You are a helpful coding assistant. Use the available tools to accomplish tasks.",
+            ),
+            session_id: String::new(),
+        }
+    }
+}
+
+
+/// The agent: drives the provider–tool loop.
+pub struct Agent {
+    pub(crate) provider: Arc<dyn Provider>,
+    pub(crate) tool_registry: Arc<Registry>,
+    pub(crate) config: AgentConfig,
+    pub(crate) session: Session,
+    pub(crate) cancel: CancellationToken,
+    pub(crate) permission_gate: Option<Arc<PermissionGate>>,
+    /// Optional file sandbox: gates every file-touching tool (read and write)
+    /// by path before dispatch. Injected via `with_sandbox`.
+    pub(crate) sandbox: Option<Arc<dyn FileSandbox>>,
+    pub(crate) total_prompt_tokens: u32,
+    pub(crate) total_completion_tokens: u32,
+    /// Optional channel to forward stream events (for SSE/web).
+    pub(crate) chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
+    /// Undo manager: snapshots files before write tools execute.
+    pub undo_manager: Option<std::sync::Arc<crate::undo::UndoManager>>,
+    /// Provider \& registry for spawning sub-agents (the `subagent` tool).
+    pub(crate) subagent_provider: Option<Arc<dyn Provider>>,
+    pub(crate) subagent_registry: Option<Arc<Registry>>,
+}

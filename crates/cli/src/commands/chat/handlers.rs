@@ -1,297 +1,9 @@
-//! Chat command: interactive multi-turn conversation.
-use crate::commands::editor::edit_with_external_editor;
-
-use std::io::{self, BufRead, Write};
-
-/// Run an interactive chat loop.
-pub async fn chat(
-    model_override: Option<&str>,
-    max_steps: Option<u32>,
-    yolo: bool,
-) -> anyhow::Result<()> {
-    // Load config.
-    let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
-
-    if config.providers.is_empty() {
-        anyhow::bail!(
-            "No providers configured. Run `dtcloud-code setup` first or create a dtcloud-code."
-        );
-    }
-
-    // Register the "openai" provider factory.
-    dtcloud_code_provider_openai::register();
-
-    // Instantiate the default provider.
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
-        std::sync::Arc::from(provider);
-
-    // Build tool registry with all built-ins + codegraph tools.
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins() {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-    let registry = std::sync::Arc::new(registry);
-
-    // Build permission gate.
-    let permission_gate = build_permission_gate(&config, yolo);
-
-    // Build agent config with session persistence and project instructions.
-    let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-        &super::default_system_prompt(),
-    );
-    let agent_config = dtcloud_code_core::agent::AgentConfig {
-        max_steps: max_steps.unwrap_or(config.agent.max_steps),
-        system_prompt,
-        session_id,
-    };
-
-    // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    if let Some(gate) = permission_gate {
-        agent = agent.with_permission_gate(gate);
-    }
-    agent = agent.with_sandbox(super::build_sandbox(&config));
-    // Wire subagent capability.
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    // Wire undo manager.
-    {
-        let sid = agent.session_id().to_string();
-        if !sid.is_empty() {
-            agent = agent.with_undo_manager(std::sync::Arc::new(
-                dtcloud_code_core::undo::UndoManager::new(&sid),
-            ));
-        }
-    }
-    let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
-        std::sync::Arc::new(tokio::sync::Mutex::new(agent));
-
-    // Wire up Ctrl-C (use a dedicated token; agent is behind the mutex now).
-    let cancel = tokio_util::sync::CancellationToken::new();
-    let cancel_clone = cancel.clone();
-    ctrlc::set_handler(move || {
-        cancel_clone.cancel();
-    })?;
-
-    // Background session manager + completion notifications.
-    let mut bg_manager = dtcloud_code_core::bg_session::BgManager::new();
-    let (bg_tx, mut bg_rx) =
-        tokio::sync::mpsc::unbounded_channel::<(usize, dtcloud_code_core::bg_session::BgStatus)>();
-
-    // Print welcome.
-    eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — AI 编码助手");
-    eprintln!("输入你的问题，按 Enter 发送。Ctrl-C 取消，Ctrl-D 退出。\n");
-
-    let stdin = io::stdin();
-    let mut stdin_lock = stdin.lock();
-
-    loop {
-        // Flush any completed background sessions before reading next input.
-        while let Ok((id, status)) = bg_rx.try_recv() {
-            bg_manager.update_status(id, status.clone());
-            match status {
-                dtcloud_code_core::bg_session::BgStatus::Done => {
-                    eprintln!("\n\x1b[1;36m[bg #{id} 完成]\x1b[0m");
-                }
-                dtcloud_code_core::bg_session::BgStatus::Error(e) => {
-                    eprintln!("\n\x1b[1;31m[bg #{id} 错误: {e}]\x1b[0m");
-                }
-                _ => {}
-            }
-        }
-
-        // Check if cancelled.
-        if cancel.is_cancelled() {
-            eprintln!("\n已取消。");
-            break;
-        }
-
-        // Print prompt.
-        eprint!("\x1b[1;32m❯\x1b[0m ");
-        io::stderr().flush()?;
-
-        // Read input.
-        let mut input = String::new();
-        match stdin_lock.read_line(&mut input) {
-            Ok(0) => {
-                // EOF (Ctrl-D).
-                eprintln!();
-                break;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                anyhow::bail!("read error: {e}");
-            }
-        }
-
-        let input = input.trim();
-        if input.is_empty() {
-            continue;
-        }
-
-        // Handle `\e` — external editor for long messages.
-        let input = if input == "\\e" || input.starts_with("\\e ") {
-            let initial = input.strip_prefix("\\e").unwrap_or("").trim();
-            match edit_with_external_editor(initial).await {
-                Ok(text) => text,
-                Err(e) => {
-                    eprintln!("\x1b[31m编辑器错误: {e}\x1b[0m");
-                    continue;
-                }
-            }
-        } else {
-            input.to_string()
-        };
-
-        // Handle slash commands.
-        if input.starts_with('/') {
-            match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {
-                SlashCommandResult::Continue => continue,
-                SlashCommandResult::Quit => break,
-            }
-        }
-
-        // Run agent.
-        let mut agent = agent.lock().await;
-        let result = agent.run(&input).await;
-        drop(agent);
-        match result {
-            Ok(()) => {}
-            Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-                eprintln!("\n\x1b[33m已取消。\x1b[0m");
-                break;
-            }
-            Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
-                eprintln!("\n\x1b[33m超过最大步数。\x1b[0m");
-            }
-            Err(e) => {
-                eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
-            }
-        }
-    }
-
-    Ok(())
-}
-
-pub async fn chat_tui(
-    model_override: Option<&str>,
-    max_steps: Option<u32>,
-    _yolo: bool,
-) -> anyhow::Result<()> {
-    // Load config (auto-configure from env if no config file).
-    let config = dtcloud_code_config::loader::load_or_auto(model_override);
-
-    if config.providers.is_empty() {
-        anyhow::bail!(
-            "No API key found.\n\
-             Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloud-code setup` to create a config file."
-        );
-    }
-
-    dtcloud_code_provider_openai::register();
-
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
-        std::sync::Arc::from(provider);
-
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins() {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-    let registry = std::sync::Arc::new(registry);
-
-    let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-        &super::default_system_prompt(),
-    );
-    let agent_config = dtcloud_code_core::agent::AgentConfig {
-        max_steps: max_steps.unwrap_or(config.agent.max_steps),
-        system_prompt,
-        session_id,
-    };
-
-    crate::tui::app::run_tui(
-        provider,
-        registry,
-        agent_config,
-        build_permission_gate(&config, _yolo),
-        super::build_sandbox(&config),
-    )
-    .await
-}
-
-/// Build a permission gate from config.
-/// `chat` is interactive: an `ask` policy prompts the user (with session-grant
-/// memoization). Previously Ask silently allowed, bypassing the policy entirely.
-fn build_permission_gate(
-    config: &dtcloud_code_config::Config,
-    yolo: bool,
-) -> Option<dtcloud_code_core::agent::PermissionGate> {
-    if yolo {
-        // YOLO mode: allow everything.
-        return None;
-    }
-    let policy = dtcloud_code_permission::policy_from_config(
-        &config.permissions.mode,
-        &config.permissions.deny,
-        &config.permissions.allow,
-        &config.permissions.ask,
-    );
-    Some(dtcloud_code_permission::Gate::new(policy, /* interactive */ true).into_permission_gate())
-}
-
-enum SlashCommandResult {
+pub enum SlashCommandResult {
     Continue,
     Quit,
 }
 
-async fn handle_slash_command(
+pub async fn handle_slash_command(
     input: &str,
     bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
     agent: &std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>,
@@ -391,7 +103,7 @@ async fn handle_slash_command(
 }
 
 /// Handle `/bg <prompt>` | `/bg list` | `/bg drop <N>`.
-async fn handle_bg_command(
+pub async fn handle_bg_command(
     input: &str,
     bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
     agent: &std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>,
@@ -443,7 +155,7 @@ async fn handle_bg_command(
 }
 
 /// Handle `/plugin install|list|remove <arg>`.
-async fn handle_plugin_command(input: &str) {
+pub async fn handle_plugin_command(input: &str) {
     // Split off the leading "/plugin", then tokenize the rest.
     let rest = input.trim().strip_prefix("/plugin").unwrap_or("").trim();
     let mut parts = rest.split_whitespace();
@@ -548,7 +260,7 @@ async fn handle_plugin_command(input: &str) {
 }
 
 /// Handle `/image <path>` — read an image and print metadata + base64 summary.
-fn handle_image_command(input: &str) {
+pub fn handle_image_command(input: &str) {
     let rest = input.trim().strip_prefix("/image").unwrap_or("").trim();
     if rest.is_empty() {
         eprintln!("\x1b[33m用法:\x1b[0m /image <图片路径>");
