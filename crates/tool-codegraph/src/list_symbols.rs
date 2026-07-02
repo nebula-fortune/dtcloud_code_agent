@@ -221,3 +221,128 @@ impl Tool for ListSymbols {
         Ok(result.join("\n"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_path(label: &str) -> std::path::PathBuf {
+        // Use a stable prefix + suffix + explicit extension so the file's
+        // extension (used by language detectors like .rs/.py) is preserved.
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-symlst-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        p
+    }
+
+    #[test]
+    fn detect_lang_known_extensions() {
+        assert_eq!(detect_lang("a.rs"), "rust");
+        assert_eq!(detect_lang("a.py"), "python");
+        assert_eq!(detect_lang("a.ts"), "typescript");
+        assert_eq!(detect_lang("a.tsx"), "typescript");
+        assert_eq!(detect_lang("a.js"), "javascript");
+        assert_eq!(detect_lang("a.go"), "go");
+        assert_eq!(detect_lang("a.java"), "java");
+        assert_eq!(detect_lang("a.c"), "c");
+        assert_eq!(detect_lang("a.h"), "c");
+        assert_eq!(detect_lang("a.cpp"), "cpp");
+        assert_eq!(detect_lang("a.hpp"), "cpp");
+    }
+
+    #[test]
+    fn detect_lang_unknown_defaults_to_unknown() {
+        assert_eq!(detect_lang("a.txt"), "unknown");
+        assert_eq!(detect_lang("a"), "unknown");
+        assert_eq!(detect_lang("a.rb"), "unknown");
+    }
+
+    #[test]
+    fn symbol_patterns_known_languages() {
+        assert!(symbol_patterns("rust").is_some());
+        assert!(symbol_patterns("python").is_some());
+        assert!(symbol_patterns("typescript").is_some());
+        assert!(symbol_patterns("javascript").is_some());
+        assert!(symbol_patterns("go").is_some());
+        assert!(symbol_patterns("java").is_some());
+        assert!(symbol_patterns("cpp").is_some());
+        assert!(symbol_patterns("c").is_some());
+    }
+
+    #[test]
+    fn symbol_patterns_unknown_returns_none() {
+        assert!(symbol_patterns("unknown").is_none());
+        assert!(symbol_patterns("ruby").is_none());
+        assert!(symbol_patterns("").is_none());
+    }
+
+    #[tokio::test]
+    async fn list_symbols_rust_finds_fn_struct_enum() {
+        let p = unique_tmp_path("sample").with_extension("rs");
+        std::fs::write(
+            &p,
+            "fn alpha() {}\n\
+             pub fn beta(x: i32) -> i32 { x }\n\
+             struct Foo { x: i32 }\n\
+             enum Color { Red, Blue }\n\
+             trait Greet { fn hi(&self); }\n",
+        )
+        .unwrap();
+        let out = ListSymbols
+            .execute(serde_json::json!({ "file_path": p.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert!(out.contains("alpha"), "got: {out}");
+        assert!(out.contains("beta"), "got: {out}");
+        assert!(out.contains("Foo"), "got: {out}");
+        assert!(out.contains("Color"), "got: {out}");
+        assert!(out.contains("Greet"), "got: {out}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn list_symbols_python_finds_def_and_class() {
+        let p = unique_tmp_path("sample").with_extension("py");
+        std::fs::write(
+            &p,
+            "def alpha(x):\n    return x\n\n\
+             class Widget:\n    pass\n",
+        )
+        .unwrap();
+        let out = ListSymbols
+            .execute(serde_json::json!({ "file_path": p.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert!(out.contains("alpha"));
+        assert!(out.contains("Widget"));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn list_symbols_unsupported_extension_returns_message() {
+        let p = unique_tmp_path("sample").with_extension("txt");
+        std::fs::write(&p, "hello world").unwrap();
+        let out = ListSymbols
+            .execute(serde_json::json!({ "file_path": p.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert!(out.contains("Unsupported language"), "got: {out}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn list_symbols_missing_file_errors() {
+        let err = ListSymbols
+            .execute(serde_json::json!({ "file_path": "/tmp/dtcloud-no-such-zzz.rs" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("failed to read"));
+    }
+}

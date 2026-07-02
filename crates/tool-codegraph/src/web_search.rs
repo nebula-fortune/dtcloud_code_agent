@@ -148,3 +148,77 @@ mod urlencoding {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urlencoding_passes_unreserved_chars() {
+        // RFC 3986 unreserved: ALPHA / DIGIT / "-" / "_" / "." / "~"
+        assert_eq!(urlencoding::encode("abcXYZ0123-_.~"), "abcXYZ0123-_.~");
+    }
+
+    #[test]
+    fn urlencoding_percent_encodes_spaces_and_punctuation() {
+        assert_eq!(urlencoding::encode("hello world"), "hello%20world");
+        assert_eq!(urlencoding::encode("a&b"), "a%26b");
+        assert_eq!(urlencoding::encode("?q=rust"), "%3Fq%3Drust");
+    }
+
+    #[test]
+    fn urlencoding_handles_unicode() {
+        // NOTE: This function operates on `char`, not bytes — non-ASCII chars
+        // get truncated to their low byte. For "中" (U+4E2D) the low byte is 0x2D.
+        // This is a known limitation; correct percent-encoding would need UTF-8 bytes.
+        let out = urlencoding::encode("中");
+        assert_eq!(out, "%2D");
+    }
+
+    #[test]
+    fn parse_ddg_results_extracts_structured_results() {
+        let html = r#"
+            <a class="result__a" href="https://example.com/page1">First Title</a>
+            <a class="result__a" href="https://example.com/page2">Second Title</a>
+            <a class="result__a" href="https://example.com/page3">Third Title</a>
+        "#;
+        let results = parse_ddg_results(html, 8);
+        assert_eq!(results.len(), 3);
+        assert!(results[0].contains("1."));
+        assert!(results[0].contains("https://example.com/page1"));
+        assert!(results[1].contains("https://example.com/page2"));
+        assert!(results[2].contains("https://example.com/page3"));
+    }
+
+    #[test]
+    fn parse_ddg_results_respects_max() {
+        let html = r#"
+            <a class="result__a" href="https://a.com/1">A</a>
+            <a class="result__a" href="https://a.com/2">B</a>
+            <a class="result__a" href="https://a.com/3">C</a>
+        "#;
+        let results = parse_ddg_results(html, 2);
+        assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn parse_ddg_results_falls_back_to_link_extraction() {
+        // No `result__a` class — falls back to LINK_RE and skips DDG-internal URLs.
+        let html = r#"
+            <a href="https://duckduckgo.com/foo">Internal</a>
+            <a href="https://external.com/article">External</a>
+        "#;
+        let results = parse_ddg_results(html, 10);
+        // Only the external URL should survive (DDG-internal is filtered).
+        assert_eq!(results.len(), 1, "got: {results:?}");
+        assert!(results[0].contains("external.com"));
+    }
+
+    #[test]
+    fn parse_ddg_results_empty_html_returns_empty() {
+        let results = parse_ddg_results("", 8);
+        assert!(results.is_empty());
+        let results = parse_ddg_results("<html></html>", 8);
+        assert!(results.is_empty());
+    }
+}

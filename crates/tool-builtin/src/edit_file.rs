@@ -87,3 +87,106 @@ impl Tool for EditFile {
         Ok(format!("Replaced {} occurrence(s) in {}", count, args.path))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_path(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-edit-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        p
+    }
+
+    #[tokio::test]
+    async fn edit_replaces_unique_string() {
+        let path = unique_tmp_path("unique.txt");
+        tokio::fs::write(&path, "hello world\nfoo bar\n")
+            .await
+            .unwrap();
+        let out = EditFile
+            .execute(serde_json::json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "world",
+                "new_string": "rust",
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Replaced 1 occurrence"), "got: {out}");
+        let got = tokio::fs::read_to_string(&path).await.unwrap();
+        assert_eq!(got, "hello rust\nfoo bar\n");
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn edit_ambiguous_match_without_replace_all_errors() {
+        let path = unique_tmp_path("ambig.txt");
+        tokio::fs::write(&path, "foo foo foo\n").await.unwrap();
+        let err = EditFile
+            .execute(serde_json::json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "foo",
+                "new_string": "bar",
+            }))
+            .await
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("found 3 times"), "got: {msg}");
+        // File must remain unchanged on error.
+        let got = tokio::fs::read_to_string(&path).await.unwrap();
+        assert_eq!(got, "foo foo foo\n");
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn edit_replace_all_replaces_every_occurrence() {
+        let path = unique_tmp_path("all.txt");
+        tokio::fs::write(&path, "foo foo foo\n").await.unwrap();
+        let out = EditFile
+            .execute(serde_json::json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "foo",
+                "new_string": "bar",
+                "replace_all": true,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Replaced 3 occurrence"), "got: {out}");
+        let got = tokio::fs::read_to_string(&path).await.unwrap();
+        assert_eq!(got, "bar bar bar\n");
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn edit_old_string_not_found_errors() {
+        let path = unique_tmp_path("missing.txt");
+        tokio::fs::write(&path, "hello\n").await.unwrap();
+        let err = EditFile
+            .execute(serde_json::json!({
+                "path": path.to_str().unwrap(),
+                "old_string": "absent",
+                "new_string": "x",
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("not found"));
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn edit_invalid_args_errors() {
+        let err = EditFile
+            .execute(serde_json::json!({ "path": "/tmp/x" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}

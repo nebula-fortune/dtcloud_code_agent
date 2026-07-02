@@ -93,7 +93,7 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
 
     for (key_var, default_model, base_url) in &env_vars {
         if let Ok(api_key) = std::env::var(key_var) {
-            if !api_key.is_empty() && api_key != "sk-your-key-here" {
+            if !api_key.is_empty() && api_key != "***" {
                 config.default_model = if let Some(m) = model_override {
                     m.to_string()
                 } else {
@@ -286,5 +286,212 @@ mod tests {
         let overlay = Config::default();
         merge_into(&mut base, overlay);
         assert_eq!(base.default_model, "base-model");
+    }
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-cfg-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn load_returns_defaults_when_no_files_exist() {
+        let path = unique_tmp_dir("empty").join("dtcloud-code.toml");
+        // Pass an explicit path that doesn't exist — load should ignore missing
+        // files and return defaults.
+        let cfg = load(Some(&path), None).unwrap();
+        assert_eq!(cfg.default_model, ""); // Config::default() has empty default_model
+        assert!(cfg.providers.is_empty());
+    }
+
+    #[test]
+    fn load_reads_project_config() {
+        let dir = unique_tmp_dir("project");
+        let path = dir.join("dtcloud-code.toml");
+        std::fs::write(
+            &path,
+            r#"
+default_model = "test-model"
+
+[[providers]]
+name = "p1"
+kind = "openai"
+base_url = "https://api.test"
+model = "m1"
+api_key_env = "TEST_KEY"
+"#,
+        )
+        .unwrap();
+        let cfg = load(Some(&path), None).unwrap();
+        assert_eq!(cfg.default_model, "test-model");
+        assert_eq!(cfg.providers.len(), 1);
+        assert_eq!(cfg.providers[0].name, "p1");
+        assert_eq!(cfg.providers[0].base_url, "https://api.test");
+    }
+
+    #[test]
+    fn load_model_override_wins_over_project_config() {
+        let dir = unique_tmp_dir("override");
+        let path = dir.join("dtcloud-code.toml");
+        std::fs::write(
+            &path,
+            r#"
+default_model = "from-file"
+
+[[providers]]
+name = "p1"
+kind = "openai"
+base_url = "https://api.test"
+model = "m1"
+"#,
+        )
+        .unwrap();
+        let cfg = load(Some(&path), Some("flag-model")).unwrap();
+        assert_eq!(cfg.default_model, "flag-model");
+    }
+
+    #[test]
+    fn load_returns_err_on_invalid_toml() {
+        let dir = unique_tmp_dir("invalid");
+        let path = dir.join("dtcloud-code.toml");
+        std::fs::write(&path, "this is not valid toml === !!!\n").unwrap();
+        let result = load(Some(&path), None);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn load_or_auto_picks_up_deepseek_env_var() {
+        use std::sync::Mutex;
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+        // Point HOME at an empty dir FIRST — `apply_to_env` runs at the start
+        // of load_or_auto, so any existing ~/.dtcloud-code/credentials must
+        // not be picked up.
+        let dir = unique_tmp_dir("auto-home");
+        let prev_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &dir);
+
+        // Snapshot & clear competing env vars so the test is deterministic.
+        let saved_deepseek = std::env::var("DEEPSEEK_API_KEY").ok();
+        let saved_openai = std::env::var("OPENAI_API_KEY").ok();
+        let saved_anthropic = std::env::var("ANTHROPIC_API_KEY").ok();
+        std::env::remove_var("OPENAI_API_KEY");
+        std::env::remove_var("ANTHROPIC_API_KEY");
+        std::env::set_var("DEEPSEEK_API_KEY", "sk-test-1234567890abcdef");
+
+        let result = load_or_auto(None);
+
+        // Restore env.
+        match saved_deepseek {
+            Some(v) => std::env::set_var("DEEPSEEK_API_KEY", v),
+            None => std::env::remove_var("DEEPSEEK_API_KEY"),
+        }
+        if let Some(v) = saved_openai {
+            std::env::set_var("OPENAI_API_KEY", v);
+        }
+        if let Some(v) = saved_anthropic {
+            std::env::set_var("ANTHROPIC_API_KEY", v);
+        }
+        match prev_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            !result.providers.is_empty(),
+            "expected auto-config from DEEPSEEK_API_KEY"
+        );
+        let p = &result.providers[0];
+        assert_eq!(p.kind, "openai");
+        assert_eq!(p.base_url, "https://api.deepseek.com");
+        assert_eq!(p.model, "deepseek-chat");
+        assert!(p.api_key.contains("sk-test"));
+        assert_eq!(result.default_model, p.name);
+    }
+
+    #[test]
+    fn load_or_auto_returns_empty_when_no_env_vars() {
+        use std::sync::Mutex;
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+        // Override HOME BEFORE load_or_auto so apply_to_env can't leak
+        // persisted credentials.
+        let dir = unique_tmp_dir("auto-empty");
+        let prev_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &dir);
+
+        let saved_deepseek = std::env::var("DEEPSEEK_API_KEY").ok();
+        let saved_openai = std::env::var("OPENAI_API_KEY").ok();
+        let saved_anthropic = std::env::var("ANTHROPIC_API_KEY").ok();
+        std::env::remove_var("DEEPSEEK_API_KEY");
+        std::env::remove_var("OPENAI_API_KEY");
+        std::env::remove_var("ANTHROPIC_API_KEY");
+
+        let result = load_or_auto(None);
+
+        // Restore.
+        if let Some(v) = saved_deepseek {
+            std::env::set_var("DEEPSEEK_API_KEY", v);
+        }
+        if let Some(v) = saved_openai {
+            std::env::set_var("OPENAI_API_KEY", v);
+        }
+        if let Some(v) = saved_anthropic {
+            std::env::set_var("ANTHROPIC_API_KEY", v);
+        }
+        match prev_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            result.providers.is_empty(),
+            "expected no providers when no env vars set"
+        );
+    }
+
+    #[test]
+    fn load_or_auto_skips_placeholder_env_value() {
+        use std::sync::Mutex;
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+        let dir = unique_tmp_dir("auto-placeholder");
+        let prev_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &dir);
+
+        let saved = std::env::var("DEEPSEEK_API_KEY").ok();
+        // The placeholder value "***" must NOT trigger auto-config.
+        std::env::set_var("DEEPSEEK_API_KEY", "***");
+
+        let result = load_or_auto(None);
+
+        match saved {
+            Some(v) => std::env::set_var("DEEPSEEK_API_KEY", v),
+            None => std::env::remove_var("DEEPSEEK_API_KEY"),
+        }
+        match prev_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            result.providers.is_empty(),
+            "placeholder value '***' must not auto-configure"
+        );
     }
 }

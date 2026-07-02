@@ -69,3 +69,71 @@ impl Tool for WriteFile {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_path(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-write-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        p
+    }
+
+    #[tokio::test]
+    async fn write_creates_file_and_parent_dirs() {
+        let path = unique_tmp_path("a/b/c.txt");
+        // Ensure parent doesn't exist.
+        let _ = tokio::fs::remove_dir_all(&path.parent().unwrap()).await;
+        let out = WriteFile
+            .execute(serde_json::json!({
+                "path": path.to_str().unwrap(),
+                "content": "hello world",
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Wrote 11 bytes"), "got: {out}");
+        let read_back = tokio::fs::read_to_string(&path).await.unwrap();
+        assert_eq!(read_back, "hello world");
+        let _ = tokio::fs::remove_dir_all(&path.parent().unwrap()).await;
+    }
+
+    #[tokio::test]
+    async fn write_overwrites_existing() {
+        let path = unique_tmp_path("overwrite.txt");
+        tokio::fs::write(&path, "first").await.unwrap();
+        WriteFile
+            .execute(serde_json::json!({
+                "path": path.to_str().unwrap(),
+                "content": "second",
+            }))
+            .await
+            .unwrap();
+        let got = tokio::fs::read_to_string(&path).await.unwrap();
+        assert_eq!(got, "second");
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn write_invalid_args_returns_tool_error() {
+        let err = WriteFile
+            .execute(serde_json::json!({ "path": "/tmp/x" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+
+    #[test]
+    fn metadata_smoke() {
+        assert_eq!(WriteFile.name(), "write_file");
+        assert!(!WriteFile.read_only());
+    }
+}

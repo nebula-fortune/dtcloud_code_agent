@@ -197,3 +197,93 @@ async fn scan_file(path: &Path, graph: &mut HashMap<String, Vec<String>>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-trchn-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn trace_chain_finds_shortest_path() {
+        let dir = unique_tmp_dir("short");
+        // main → alpha → target
+        std::fs::write(
+            dir.join("a.rs"),
+            "fn alpha() { target(); }\n\
+             fn target() {}\n\
+             fn main() { alpha(); }\n",
+        )
+        .unwrap();
+        let out = TraceChain
+            .execute(serde_json::json!({
+                "from": "main",
+                "to": "target",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Chain found"), "got: {out}");
+        assert!(out.contains("main"), "got: {out}");
+        assert!(out.contains("alpha"), "got: {out}");
+        assert!(out.contains("target"), "got: {out}");
+        // 2 hops: main → alpha → target.
+        assert!(out.contains("2 hops"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_chain_no_path_returns_message() {
+        let dir = unique_tmp_dir("nopath");
+        std::fs::write(dir.join("a.rs"), "fn alpha() {}\nfn beta() {}\n").unwrap();
+        let out = TraceChain
+            .execute(serde_json::json!({
+                "from": "alpha",
+                "to": "beta",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("No call chain"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_chain_from_equals_to_returns_zero_hops() {
+        let dir = unique_tmp_dir("self");
+        std::fs::write(dir.join("a.rs"), "fn alpha() { alpha(); }\n").unwrap();
+        let out = TraceChain
+            .execute(serde_json::json!({
+                "from": "alpha",
+                "to": "alpha",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Chain found"), "got: {out}");
+        assert!(out.contains("0 hops"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_chain_invalid_args_errors() {
+        let err = TraceChain
+            .execute(serde_json::json!({ "from": "a" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}

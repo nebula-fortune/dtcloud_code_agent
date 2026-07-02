@@ -140,3 +140,98 @@ async fn search_file(path: &Path, re: &Regex, context: usize, results: &mut Vec<
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-fr-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn find_references_finds_whole_word_matches_with_context() {
+        let dir = unique_tmp_dir("whole");
+        // Three lines, only line 2 contains `alpha` as a whole word.
+        // Line 3 contains `alpha_x` — must NOT be matched as a reference.
+        std::fs::write(
+            dir.join("a.rs"),
+            "fn alpha() {}\nfn beta() { alpha(); }\nfn gamma() { let alpha_x = 1; }\n",
+        )
+        .unwrap();
+        let out = FindReferences
+            .execute(serde_json::json!({
+                "symbol": "alpha",
+                "path": dir.to_str().unwrap(),
+                "context": 0,
+            }))
+            .await
+            .unwrap();
+        // Should match the def line and the call site.
+        assert!(out.contains("fn alpha()"), "got: {out}");
+        assert!(out.contains("alpha();"), "got: {out}");
+        // With context=0, surrounding lines (including `alpha_x`) MUST NOT
+        // appear — whole-word boundary is respected.
+        assert!(
+            !out.contains("alpha_x"),
+            "whole-word boundary broken: {out}"
+        );
+        // ">" marker on the matched line.
+        assert!(out.contains(">"), "expected '>' marker: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn find_references_no_match_returns_message() {
+        let dir = unique_tmp_dir("none");
+        std::fs::write(dir.join("a.rs"), "fn alpha() {}\n").unwrap();
+        let out = FindReferences
+            .execute(serde_json::json!({
+                "symbol": "no_such_symbol_zzz",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("No references found"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn find_references_skips_target_node_modules() {
+        let dir = unique_tmp_dir("skip");
+        std::fs::create_dir(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target/secret.rs"), "fn alpha() {}\n").unwrap();
+        std::fs::write(dir.join("visible.rs"), "fn alpha() {}\n").unwrap();
+        let out = FindReferences
+            .execute(serde_json::json!({
+                "symbol": "alpha",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        // Should find only the visible.rs reference.
+        assert!(out.contains("visible.rs"), "got: {out}");
+        assert!(!out.contains("secret.rs"), "must skip target/: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn find_references_invalid_args_errors() {
+        let err = FindReferences
+            .execute(serde_json::json!({ "wrong": "field" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}

@@ -69,3 +69,62 @@ impl Tool for Glob {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-glob-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn glob_matches_extension_under_base() {
+        let dir = unique_tmp_dir("ext");
+        std::fs::write(dir.join("a.rs"), "").unwrap();
+        std::fs::write(dir.join("b.rs"), "").unwrap();
+        std::fs::write(dir.join("c.txt"), "").unwrap();
+        let pattern = format!("{}/*.rs", dir.to_str().unwrap());
+        let out = Glob
+            .execute(serde_json::json!({ "pattern": pattern }))
+            .await
+            .unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2, "got: {out}");
+        assert!(out.contains("a.rs"));
+        assert!(out.contains("b.rs"));
+        assert!(!out.contains("c.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn glob_no_match_returns_no_files() {
+        let out = Glob
+            .execute(serde_json::json!({
+                "pattern": "/tmp/dtcloud-glob-definitely-no-match-zzzz/*.xyz"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "No files found");
+    }
+
+    #[tokio::test]
+    async fn glob_invalid_args_errors() {
+        let err = Glob
+            .execute(serde_json::json!({ "wrong": "field" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}

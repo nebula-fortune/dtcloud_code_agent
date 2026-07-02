@@ -98,7 +98,6 @@ impl Tool for TraceCallees {
     }
 }
 
-/// Build a forward call graph: symbol → what it calls.
 async fn build_forward_call_graph(dir: &Path) -> HashMap<String, Vec<String>> {
     let mut graph: HashMap<String, Vec<String>> = HashMap::new();
     scan_dir(dir, &mut graph).await;
@@ -206,4 +205,86 @@ fn extract_calls(line: &str) -> Vec<String> {
         }
     }
     calls
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-trcl-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn trace_callees_detect_fn_name() {
+        assert_eq!(detect_fn_name("fn alpha()"), Some("alpha".to_string()));
+        assert_eq!(detect_fn_name("async fn beta()"), Some("beta".to_string()));
+        assert_eq!(detect_fn_name("def gamma()"), Some("gamma".to_string()));
+    }
+
+    #[test]
+    fn trace_callees_extract_calls_dedupes_not_done() {
+        // extract_calls collects all matches (no dedup) — order matters.
+        let calls = extract_calls("foo(); foo();");
+        assert_eq!(calls, vec!["foo".to_string(), "foo".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn trace_callees_finds_called_symbols() {
+        let dir = unique_tmp_dir("callees");
+        // main → alpha → target
+        std::fs::write(
+            dir.join("a.rs"),
+            "fn alpha() { target(); }\n\
+             fn target() {}\n\
+             fn main() { alpha(); }\n",
+        )
+        .unwrap();
+        let out = TraceCallees
+            .execute(serde_json::json!({
+                "symbol": "main",
+                "path": dir.to_str().unwrap(),
+                "depth": 3,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("alpha"), "got: {out}");
+        assert!(out.contains("target"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_callees_no_callees_returns_message() {
+        let dir = unique_tmp_dir("none");
+        std::fs::write(dir.join("a.rs"), "fn leaf() {}\n").unwrap();
+        let out = TraceCallees
+            .execute(serde_json::json!({
+                "symbol": "leaf",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("No callees"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_callees_invalid_args_errors() {
+        let err = TraceCallees
+            .execute(serde_json::json!({ "wrong": "field" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
 }

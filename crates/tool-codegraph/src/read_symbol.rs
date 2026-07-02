@@ -112,3 +112,91 @@ impl Tool for ReadSymbol {
         Ok(result.join("\n"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_path(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-rdsym-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        p
+    }
+
+    #[tokio::test]
+    async fn read_symbol_braces_returns_block_with_line_numbers() {
+        let p = unique_tmp_path("sample.rs");
+        std::fs::write(
+            &p,
+            "fn alpha() {\n    let x = 1;\n    let y = 2;\n}\n\
+             fn beta() {\n    println!(\"hi\");\n}\n",
+        )
+        .unwrap();
+        let out = ReadSymbol
+            .execute(serde_json::json!({
+                "file_path": p.to_str().unwrap(),
+                "symbol_name": "alpha",
+            }))
+            .await
+            .unwrap();
+        // Should include the entire alpha block.
+        assert!(out.contains("fn alpha()"), "got: {out}");
+        assert!(out.contains("let x = 1;"), "got: {out}");
+        assert!(out.contains("let y = 2;"), "got: {out}");
+        // Should NOT include beta's body.
+        assert!(!out.contains("\"hi\""), "got: {out}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn read_symbol_no_braces_returns_single_line() {
+        // One-line declaration without braces.
+        let p = unique_tmp_path("line.py");
+        std::fs::write(&p, "x = 1\ny = 2\n").unwrap();
+        let out = ReadSymbol
+            .execute(serde_json::json!({
+                "file_path": p.to_str().unwrap(),
+                "symbol_name": "x",
+            }))
+            .await
+            .unwrap();
+        // Just returns the matching line (no braces).
+        assert!(out.contains("x = 1"), "got: {out}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn read_symbol_not_found_errors() {
+        let p = unique_tmp_path("empty.rs");
+        std::fs::write(&p, "fn alpha() {}\n").unwrap();
+        let err = ReadSymbol
+            .execute(serde_json::json!({
+                "file_path": p.to_str().unwrap(),
+                "symbol_name": "missing",
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("not found"), "got: {err}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn read_symbol_missing_file_errors() {
+        let err = ReadSymbol
+            .execute(serde_json::json!({
+                "file_path": "/tmp/dtcloud-rdsym-no-such-zzz.rs",
+                "symbol_name": "alpha",
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("failed to read"));
+    }
+}

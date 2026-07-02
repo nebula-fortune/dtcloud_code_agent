@@ -220,3 +220,150 @@ async fn process_file(
         let _ = tokio::fs::write(path, &new_content).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-sr-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn search_replace_literal_replaces_in_matching_files() {
+        let dir = unique_tmp_dir("literal");
+        std::fs::write(dir.join("a.txt"), "alpha beta\nalpha beta\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "alpha\n").unwrap();
+        std::fs::write(dir.join("c.md"), "alpha\n").unwrap();
+
+        let out = SearchReplace
+            .execute(serde_json::json!({
+                "search": "alpha",
+                "replace": "ALPHA",
+                "glob": "*.txt",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("Replaced 3 occurrences in 2 files"),
+            "got: {out}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "ALPHA beta\nALPHA beta\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("b.txt")).unwrap(),
+            "ALPHA\n"
+        );
+        // Glob filter excluded .md.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("c.md")).unwrap(),
+            "alpha\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn search_replace_regex_uses_capture_groups() {
+        let dir = unique_tmp_dir("regex");
+        std::fs::write(dir.join("a.txt"), "name=Alice\nname=Bob\n").unwrap();
+
+        let out = SearchReplace
+            .execute(serde_json::json!({
+                "search": r"name=(\w+)",
+                "replace": "user=$1",
+                "regex": true,
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Replaced 2 occurrences"), "got: {out}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "user=Alice\nuser=Bob\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn search_replace_dry_run_does_not_modify_files() {
+        let dir = unique_tmp_dir("dryrun");
+        std::fs::write(dir.join("a.txt"), "hello\n").unwrap();
+        let out = SearchReplace
+            .execute(serde_json::json!({
+                "search": "hello",
+                "replace": "world",
+                "dry_run": true,
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("dry run"), "got: {out}");
+        assert!(out.contains("Would replace 1 occurrence"), "got: {out}");
+        // File unchanged.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "hello\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn search_replace_no_match_returns_no_matches() {
+        let dir = unique_tmp_dir("none");
+        std::fs::write(dir.join("a.txt"), "alpha\n").unwrap();
+        let out = SearchReplace
+            .execute(serde_json::json!({
+                "search": "zzz-no-match",
+                "replace": "x",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "No matches found");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn search_replace_invalid_regex_errors() {
+        let dir = unique_tmp_dir("badregex");
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        let err = SearchReplace
+            .execute(serde_json::json!({
+                "search": "(unclosed",
+                "replace": "y",
+                "regex": true,
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid regex"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn search_replace_invalid_args_errors() {
+        let err = SearchReplace
+            .execute(serde_json::json!({ "search": "x" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}

@@ -180,3 +180,96 @@ async fn scan_dir_for_import(dir: &Path, target_name: &str, importers: &mut Vec<
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-fdeps-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn file_deps_reports_uses_and_importers_for_rust() {
+        let dir = unique_tmp_dir("rust");
+        std::fs::write(dir.join("helper.rs"), "pub fn x() {}\n").unwrap();
+        std::fs::write(
+            dir.join("main.rs"),
+            "use helper::x;\nmod helper;\nfn main() { x(); }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("other.rs"), "use helper::y;\n").unwrap();
+
+        let out = FileDeps
+            .execute(serde_json::json!({
+                "file": dir.join("helper.rs").to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Uses"), "got: {out}");
+        assert!(out.contains("Used by"), "got: {out}");
+        // main.rs imports helper, so should appear in "Used by".
+        assert!(out.contains("main.rs"), "got: {out}");
+        // other.rs also imports helper (substring match).
+        assert!(out.contains("other.rs"), "got: {out}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_deps_reports_none_for_orphan_file() {
+        let dir = unique_tmp_dir("orphan");
+        std::fs::write(dir.join("lonely.rs"), "fn x() {}\n").unwrap();
+
+        let out = FileDeps
+            .execute(serde_json::json!({
+                "file": dir.join("lonely.rs").to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("(none)"), "got: {out}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_deps_skips_target_node_modules() {
+        let dir = unique_tmp_dir("skip");
+        std::fs::write(dir.join("helper.rs"), "pub fn x() {}\n").unwrap();
+        std::fs::create_dir(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target/noise.rs"), "use helper;\n").unwrap();
+        std::fs::write(dir.join("visible.rs"), "use helper;\n").unwrap();
+
+        let out = FileDeps
+            .execute(serde_json::json!({
+                "file": dir.join("helper.rs").to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        // target/noise.rs must NOT appear in Used by (whole-word match includes 'helper' too).
+        assert!(!out.contains("noise.rs"), "must skip target/: {out}");
+        assert!(out.contains("visible.rs"), "got: {out}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_deps_invalid_args_errors() {
+        let err = FileDeps
+            .execute(serde_json::json!({ "wrong": "field" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}

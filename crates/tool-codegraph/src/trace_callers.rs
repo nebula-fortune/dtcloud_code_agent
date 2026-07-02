@@ -240,3 +240,152 @@ fn extract_calls(line: &str) -> Vec<String> {
     }
     calls
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-trc-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn detect_fn_name_rust_variants() {
+        assert_eq!(detect_fn_name("fn alpha()"), Some("alpha".to_string()));
+        assert_eq!(detect_fn_name("pub fn beta()"), Some("beta".to_string()));
+        assert_eq!(
+            detect_fn_name("async fn gamma()"),
+            Some("gamma".to_string())
+        );
+        assert_eq!(
+            detect_fn_name("pub async fn delta()"),
+            Some("delta".to_string())
+        );
+        assert_eq!(
+            detect_fn_name("fn epsilon<T>(x: T)"),
+            Some("epsilon".to_string())
+        );
+        // Not a function definition.
+        assert_eq!(detect_fn_name("let x = 1;"), None);
+    }
+
+    #[test]
+    fn detect_fn_name_python_and_go() {
+        assert_eq!(detect_fn_name("def hello()"), Some("hello".to_string()));
+        assert_eq!(detect_fn_name("func server()"), Some("server".to_string()));
+        // Go method receiver — must return None.
+        assert_eq!(detect_fn_name("func (s *Server) Start()"), None);
+    }
+
+    #[test]
+    fn extract_calls_skips_keywords() {
+        let calls = extract_calls("if x { foo(); } else { bar(); }");
+        assert!(calls.contains(&"foo".to_string()));
+        assert!(calls.contains(&"bar".to_string()));
+        assert!(!calls.contains(&"if".to_string()));
+        assert!(!calls.contains(&"else".to_string()));
+    }
+
+    #[test]
+    fn extract_calls_collects_function_calls() {
+        // CALL_RE matches identifiers followed by `(`. Inner args (followed by `,`)
+        // are NOT captured — only the callee.
+        let calls = extract_calls("let x = compute(a, b);");
+        assert_eq!(calls, vec!["compute".to_string()]);
+    }
+
+    #[test]
+    fn extract_calls_captures_multiple_calls_on_same_line() {
+        let calls = extract_calls("foo(1); bar(2);");
+        assert_eq!(calls, vec!["foo".to_string(), "bar".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn trace_callers_finds_call_chain() {
+        let dir = unique_tmp_dir("chain");
+        // main → alpha → target
+        std::fs::write(
+            dir.join("a.rs"),
+            "fn alpha() { target(); }\n\
+             fn target() {}\n\
+             fn main() { alpha(); }\n",
+        )
+        .unwrap();
+
+        let out = TraceCallers
+            .execute(serde_json::json!({
+                "symbol": "target",
+                "path": dir.to_str().unwrap(),
+                "depth": 3,
+            }))
+            .await
+            .unwrap();
+        // Should find: target (depth 0) → alpha (depth 1) → main (depth 2).
+        assert!(out.contains("alpha"), "got: {out}");
+        assert!(out.contains("main"), "got: {out}");
+        assert!(out.contains("depth 1"), "got: {out}");
+        assert!(out.contains("depth 2"), "got: {out}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_callers_no_callers_returns_message() {
+        let dir = unique_tmp_dir("none");
+        std::fs::write(dir.join("a.rs"), "fn lonely() {}\n").unwrap();
+        let out = TraceCallers
+            .execute(serde_json::json!({
+                "symbol": "lonely",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("No callers"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_callers_respects_depth_limit() {
+        let dir = unique_tmp_dir("depth");
+        std::fs::write(
+            dir.join("a.rs"),
+            "fn l1() { l2(); }\n\
+             fn l2() { l3(); }\n\
+             fn l3() { l4(); }\n\
+             fn l4() {}\n",
+        )
+        .unwrap();
+        // depth=1 → only l3 should appear (depth 1), not l2 or l1.
+        let out = TraceCallers
+            .execute(serde_json::json!({
+                "symbol": "l4",
+                "path": dir.to_str().unwrap(),
+                "depth": 1,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("l3"), "got: {out}");
+        assert!(!out.contains("depth 2"), "depth limit not respected: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trace_callers_invalid_args_errors() {
+        let err = TraceCallers
+            .execute(serde_json::json!({ "wrong": "field" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}

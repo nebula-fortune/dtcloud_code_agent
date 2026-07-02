@@ -118,3 +118,71 @@ fn html_to_markdown(html: &str) -> String {
     // Use html2text with wider width for markdown-like output.
     html2text::from_read(html.as_bytes(), 200)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn web_fetch_rejects_ftp_scheme() {
+        let err = WebFetch
+            .execute(serde_json::json!({ "url": "ftp://example.com/x" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Only http/https"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_rejects_file_scheme() {
+        let err = WebFetch
+            .execute(serde_json::json!({ "url": "file:///etc/passwd" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Only http/https"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_accepts_http_and_https_schemes() {
+        // Validation happens BEFORE the network call. Use an unreachable TLD
+        // that will fail at the network layer with a different error, not the
+        // URL validator. If the validator rejects, we'd get "Only http/https".
+        if let Err(e) = WebFetch
+            .execute(serde_json::json!({
+                "url": "http://this-host-should-not-exist-zzz.invalid/"
+            }))
+            .await
+        {
+            assert!(
+                !e.to_string().contains("Only http/https"),
+                "http rejected: {e}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn web_fetch_invalid_args_errors() {
+        let err = WebFetch
+            .execute(serde_json::json!({ "wrong": "field" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+
+    #[test]
+    fn html_to_text_removes_tags() {
+        let out = html_to_text("<p>Hello</p><b>World</b>");
+        assert!(out.contains("Hello"));
+        assert!(out.contains("World"));
+        assert!(!out.contains("<p>"));
+        assert!(!out.contains("<b>"));
+    }
+
+    #[test]
+    fn html_to_markdown_removes_tags() {
+        let out = html_to_markdown("<h1>Title</h1><p>Body</p>");
+        assert!(out.contains("Title"));
+        assert!(out.contains("Body"));
+        assert!(!out.contains("<h1>"));
+        assert!(!out.contains("<p>"));
+    }
+}

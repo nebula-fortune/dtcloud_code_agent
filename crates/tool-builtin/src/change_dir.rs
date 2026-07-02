@@ -65,3 +65,70 @@ impl Tool for ChangeDir {
         Ok(format!("Working directory changed to: {cwd}"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-cd-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn change_dir_to_existing_directory_succeeds() {
+        let dir = unique_tmp_dir("ok");
+        let original = std::env::current_dir().unwrap();
+
+        let out = ChangeDir
+            .execute(serde_json::json!({ "path": dir.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert!(out.contains("Working directory changed"), "got: {out}");
+        assert_eq!(std::env::current_dir().unwrap(), dir);
+
+        // Restore.
+        let _ = std::env::set_current_dir(&original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn change_dir_missing_path_errors() {
+        let err = ChangeDir
+            .execute(serde_json::json!({ "path": "/tmp/dtcloud-cd-no-such-zzz" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("does not exist"));
+    }
+
+    #[tokio::test]
+    async fn change_dir_file_path_errors() {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-cd-notdir-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&p, "").unwrap();
+
+        let err = ChangeDir
+            .execute(serde_json::json!({ "path": p.to_str().unwrap() }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("is not a directory"));
+        let _ = std::fs::remove_file(&p);
+    }
+}

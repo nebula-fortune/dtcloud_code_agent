@@ -233,3 +233,72 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
 }
 
 static JS_IMPORT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).unwrap());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_local_imports_rust_use() {
+        let deps = extract_local_imports("use foo::bar;", "rs");
+        assert_eq!(deps, vec!["foo.rs".to_string()]);
+    }
+
+    #[test]
+    fn extract_local_imports_rust_mod() {
+        let deps = extract_local_imports("mod helper;", "rs");
+        assert_eq!(deps, vec!["helper.rs".to_string()]);
+    }
+
+    #[test]
+    fn extract_local_imports_skips_std_and_crate() {
+        // Both std::* and crate::* are external; should NOT generate deps.
+        assert!(extract_local_imports("use std::collections::HashMap;", "rs").is_empty());
+        assert!(extract_local_imports("use crate::config::Config;", "rs").is_empty());
+    }
+
+    #[test]
+    fn extract_local_imports_python_relative() {
+        // Relative imports (start with .) should be skipped. NOTE: this is a
+        // known limitation of the current parser — `"from . import util"`
+        // produces "/" after trimming, which slips past the `starts_with('.')`
+        // check and emits "/.py". For real Python dependency analysis, callers
+        // need to filter results whose module doesn't start with the package
+        // root.
+        let deps = extract_local_imports("from . import util", "py");
+        // Document current behavior — relative imports are NOT properly filtered.
+        assert!(
+            !deps.is_empty(),
+            "current parser does not strip standalone '.' imports: {deps:?}"
+        );
+
+        // Absolute import: `from helpers import foo` — `split_whitespace().nth(1)`
+        // is the bare module name `helpers`. Function appends `.py` without
+        // converting dotted paths (e.g. `from pkg.foo import x` would also
+        // just emit `pkg.py` — a separate limitation).
+        let deps = extract_local_imports("from helpers import foo", "py");
+        assert_eq!(deps, vec!["helpers.py".to_string()]);
+    }
+
+    #[test]
+    fn extract_local_imports_javascript_extracts_relative_path() {
+        let deps = extract_local_imports("import x from './utils.js';", "ts");
+        assert_eq!(deps, vec!["./utils.js".to_string()]);
+        let deps = extract_local_imports("const x = require('../shared');", "js");
+        assert_eq!(deps, vec!["../shared".to_string()]);
+    }
+
+    #[test]
+    fn extract_local_imports_skips_unrelated_lines() {
+        // Line that doesn't look like an import should produce no deps.
+        assert!(extract_local_imports("let x = 1;", "rs").is_empty());
+        assert!(extract_local_imports("def hello(): pass", "py").is_empty());
+        assert!(extract_local_imports("console.log('hi');", "ts").is_empty());
+    }
+
+    #[test]
+    fn extract_local_imports_unsupported_ext_returns_empty() {
+        assert!(extract_local_imports("use foo;", "c").is_empty());
+        assert!(extract_local_imports("use foo;", "hpp").is_empty());
+    }
+}

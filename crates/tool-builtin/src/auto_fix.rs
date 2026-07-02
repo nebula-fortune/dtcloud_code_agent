@@ -139,3 +139,117 @@ fn parse_errors(output: &str) -> Vec<String> {
     }
     errors
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_errors_extracts_error_lines() {
+        let out = "Compiling foo\n\
+                   error[E0425]: cannot find value `x` in this scope\n\
+                     --> src/main.rs:5:9\n\
+                   error: aborting due to 1 previous error\n";
+        let errs = parse_errors(out);
+        assert!(errs.iter().any(|e| e.contains("E0425")), "got: {errs:?}");
+        assert!(errs.iter().any(|e| e.contains("aborting")), "got: {errs:?}");
+        assert!(!errs.iter().any(|e| e.contains("Compiling foo")));
+    }
+
+    #[test]
+    fn parse_errors_caps_at_20() {
+        let mut s = String::new();
+        for i in 0..50 {
+            s.push_str(&format!("error line {i}\n"));
+        }
+        let errs = parse_errors(&s);
+        assert!(errs.len() <= 20, "got {} errors", errs.len());
+    }
+
+    #[test]
+    fn parse_errors_truncates_long_lines_at_200() {
+        let long = "a".repeat(500);
+        let s = format!("error {long}\n");
+        let errs = parse_errors(&s);
+        assert_eq!(errs.len(), 1);
+        // Truncated with ellipsis.
+        assert!(errs[0].ends_with('…'), "got: {:?}", errs[0]);
+        assert!(errs[0].len() < 210);
+    }
+
+    #[test]
+    fn parse_errors_falls_back_to_first_lines_when_no_error_keyword() {
+        // No "error" keyword → empty regex matches → fallback path.
+        let out = "warning: unused variable\n\
+                   note: suggestions\n\
+                   help: try this\n";
+        let errs = parse_errors(out);
+        // The fallback inside parse_errors returns first 10 non-empty lines.
+        assert!(!errs.is_empty(), "expected fallback lines: {errs:?}");
+        assert!(errs.iter().any(|e| e.contains("warning")));
+    }
+
+    #[test]
+    fn fallback_parse_errors_finds_case_insensitive_error_lines() {
+        // Lines without "error" anywhere are filtered out — even if they
+        // contain substrings like "no error here".
+        let out = "ERROR upper\nwarning: clean line\nError mid\nok line\n";
+        let errs = fallback_parse_errors(out);
+        assert_eq!(errs.len(), 2);
+        assert!(errs[0].contains("ERROR upper"));
+        assert!(errs[1].contains("Error mid"));
+    }
+
+    #[tokio::test]
+    async fn auto_fix_succeeds_on_clean_command() {
+        // `true` always exits 0 with no output.
+        let out = AutoFix
+            .execute(serde_json::json!({
+                "check_command": "true",
+                "max_iterations": 2,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Check passed"), "got: {out}");
+    }
+
+    #[tokio::test]
+    async fn auto_fix_reports_errors_from_failing_command() {
+        let out = AutoFix
+            .execute(serde_json::json!({
+                "check_command": "echo 'error: simulated failure' >&2; exit 1",
+                "max_iterations": 1,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("Iteration 1"), "got: {out}");
+        assert!(out.contains("simulated failure"), "got: {out}");
+    }
+
+    #[tokio::test]
+    async fn auto_fix_stops_at_max_iterations() {
+        // Always fails, but max_iterations=1 → stops after one iteration.
+        let out = AutoFix
+            .execute(serde_json::json!({
+                "check_command": "echo 'error: keep failing' >&2; exit 1",
+                "max_iterations": 1,
+            }))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("Reached max iterations (1)") || out.contains("Iteration 1"),
+            "got: {out}"
+        );
+        // Must not loop forever.
+        assert!(out.lines().filter(|l| l.contains("Iteration")).count() <= 2);
+    }
+
+    #[tokio::test]
+    async fn auto_fix_invalid_args_errors() {
+        let err = AutoFix
+            .execute(serde_json::json!({ "max_iterations": "not-a-number" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid args"));
+    }
+}
