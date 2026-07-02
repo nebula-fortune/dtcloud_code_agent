@@ -427,7 +427,11 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 >    - `crates/permission/src/arity.rs`：移植 OpenCode `permission/arity.ts` ~140 条命令前缀表，`normalize_bash_command()` 在 `gate.rs::extract_subject` 接入，`npm run dev --force` → `npm run dev`，让 `Bash(npm run:*)` 这类前缀规则真正能匹配带 flag 的命令。flags 不计 token，最长前缀优先。
 >    - `crates/tool-builtin/src/output_clean.rs`：移植 MiMo Token Efficient Mode 的通用过滤管线（L0 ANSI/OSC/DCS + backspace + 控制字节 / L1 `\r` 进度条折叠 / L3 密钥脱敏 PEM+Bearer+JWT+AWS+GitHub+OpenAI+Anthropic+Slack+通用KV / L4 超长行压缩）+ never-worse 守门。**关键设计修正**：分两层——强制 sanitize 层（redact+ANSI，不受 gate，防密钥因「脱敏变长」而回吐泄漏）+ 可选 compress 层（progress fold + long-line，受 gate）。
 >    - 测试：arity 13 个 + output_clean 17 个 + gate 新增 1 个集成测试（验证归一化让前缀规则命中带 flag 命令）。源码核对：OpenCode `@dev`、MiMo `@main`，均为最新版。
-> 2. **git-centric 工作流**（Aider）：auto-commit + 把 `/undo`/`/diff` 重定向到 git，废弃 `undo.rs` 栈
+> 2. ✅ **git-centric 工作流**（Aider）：auto-commit + 把 `/undo`/`/diff` 重定向到 git，废弃 `undo.rs` 栈 — **已完成 2026-07-03**
+>    - 新增 `crates/core/src/git_workflow.rs`（`GitWorkflow`：`open`/`commit_auto`/`undo`/`diff`/`log`），通过系统 `git` 二进制执行（与 Aider 一致，零新依赖、与命令行行为完全一致）。每次写工具成功后在 `Agent::execute_tool` 末尾按工具触及的路径精准 `git add` + 自动提交，commit message 形如 `write_file: src/foo.rs`，body 带 Aider 式 `Co-Authored-By` 归属。仓库不存在则 `git init` + 配置本地 identity（`dtcloud-code` / `agent@dtcloud-code.local`，永不污染全局 config）。
+>    - **废弃** `crates/core/src/undo.rs`（自建文件级 undo/redo 快照栈，`MAX_SNAPSHOTS=50`、`~/.dtcloud-code/undo/<sid>/`、`VecDeque<(PathBuf, PathBuf)>` 双栈全删）；`Agent.undo_manager` 字段 → `git_workflow`，`with_undo_manager`/`set_undo_manager` → `with_git_workflow`/`set_git_workflow`。
+>    - 斜杠命令重定向：`/undo`=`git reset --hard HEAD^`（根提交特判：`update-ref -d HEAD` + 清空 index + 删除该提交引入的文件）、新增 `/diff`=`git diff --cached HEAD`（含未跟踪文件、diff 后自动 `reset` 不留 stage）、`/changes`=`git log`；**移除** `/redo`（git-reset 无原生 redo）。chat CLI 与 TUI 两处接线点同步更新；TUI 的 changes 面板（Ctrl+O）数据源由 `recent_changes` 改为 `wf.log(20)`。
+>    - 测试：`git_workflow` 7 个 unit test（open 初始化 / commit+undo 往返 / 重复提交报 Clean / diff 显示手改 / 空仓库 undo 返回 None / disabled 跳过 / log 截断 max），全过；cargo check --workspace + clippy（core+cli，--all-targets）零 warning。
 > 3. Git worktree 隔离（Qwen，纯工程）
 > 4. Repo Map（Aider，补 ast_grep）
 > 5. 运行时权限可变 + 编辑/命令双轴

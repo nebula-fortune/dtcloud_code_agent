@@ -38,7 +38,7 @@ impl Agent {
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
-            undo_manager: None,
+            git_workflow: None,
             subagent_provider: None,
             subagent_registry: None,
         }
@@ -55,15 +55,21 @@ impl Agent {
         self
     }
 
-    /// Attach an undo manager for file-snapshot before write tools.
-    pub fn with_undo_manager(mut self, mgr: std::sync::Arc<crate::undo::UndoManager>) -> Self {
-        self.undo_manager = Some(mgr);
+    /// Attach a git workflow driver for auto-commit + `/undo` / `/diff`.
+    pub fn with_git_workflow(
+        mut self,
+        wf: std::sync::Arc<crate::git_workflow::GitWorkflow>,
+    ) -> Self {
+        self.git_workflow = Some(wf);
         self
     }
 
-    /// Set or clear the undo manager in-place.
-    pub fn set_undo_manager(&mut self, mgr: Option<std::sync::Arc<crate::undo::UndoManager>>) {
-        self.undo_manager = mgr;
+    /// Set or clear the git workflow driver in-place.
+    pub fn set_git_workflow(
+        &mut self,
+        wf: Option<std::sync::Arc<crate::git_workflow::GitWorkflow>>,
+    ) {
+        self.git_workflow = wf;
     }
 
     /// Create an agent with a restored session.
@@ -89,7 +95,7 @@ impl Agent {
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
-            undo_manager: None,
+            git_workflow: None,
             subagent_provider: None,
             subagent_registry: None,
         }
@@ -425,27 +431,36 @@ impl Agent {
             return Err(CoreError::ToolError(format!("Permission denied: {reason}")));
         }
 
-        // Snapshot files before write tools execute (for undo/redo).
-        if !tool.read_only() {
-            if let Some(ref mgr) = self.undo_manager {
-                // Extract the file paths from the tool arguments.
-                let paths = extract_write_paths(tool.name(), &args);
-                for p in &paths {
-                    let _ = mgr.snapshot(tool.name(), p);
-                }
-            }
-        }
-
         // Sandbox: gate every file-touching tool by path before dispatch.
         // Read-only tools (read_file, ls, glob, grep, read_image, codegraph
         // inspection tools) are checked with `check_read`; mutating tools
         // (write_file, edit_file, move_file, search_replace) with `check_write`.
         self.check_sandbox(tool.read_only(), &args)?;
 
-        tokio::select! {
+        // Capture the paths this tool will mutate so we can auto-commit them
+        // *after* a successful execution (Aider route: git is the single
+        // source of truth, replacing the old pre-write snapshot stack).
+        let write_paths = if !tool.read_only() {
+            extract_write_paths(tool.name(), &args)
+        } else {
+            Vec::new()
+        };
+
+        let result = tokio::select! {
             result = tool.execute(args) => result,
-            () = self.cancel.cancelled() => Err(CoreError::Cancelled),
+            () = self.cancel.cancelled() => return Err(CoreError::Cancelled),
+        };
+
+        // On success of a mutating tool, hand the change to git. Failures here
+        // are best-effort: a missing `git` binary must never turn a successful
+        // edit into an error the model has to reason about.
+        if result.is_ok() && !write_paths.is_empty() {
+            if let Some(ref wf) = self.git_workflow {
+                let _ = wf.commit_auto(tool.name(), &write_paths, None);
+            }
         }
+
+        result
     }
 
     /// Execute the special "subagent" tool: spawn a child Agent with a role.

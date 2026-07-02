@@ -1,0 +1,469 @@
+//! Git-centric workflow: the only source of truth for file change history.
+//!
+//! Aider route: every write-tool call is auto-committed; `/undo` is
+//! `git reset --hard HEAD^`; `/diff` is `git diff`. The old in-process
+//! snapshot stack (`undo.rs`) is gone — git owns the state machine.
+//!
+//! All git access goes through the system `git` binary (same as Aider's
+//! `GitRepo`). We deliberately do **not** link `git2`/`gix`: it avoids a
+//! native-dep footprint and keeps behavior identical to what the user
+//! sees on the command line.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Outcome of an auto-commit attempt.
+#[derive(Debug, Clone)]
+pub enum CommitResult {
+    /// A commit was created.
+    Committed { sha: String, subject: String },
+    /// Nothing to commit (working tree clean).
+    Clean,
+    /// Git is unavailable or the repo is broken; auto-commit skipped silently.
+    Skipped(String),
+}
+
+/// A one-line entry in the auto-commit history.
+#[derive(Debug, Clone)]
+pub struct LogEntry {
+    /// Short SHA (7 chars).
+    pub sha: String,
+    /// Commit subject line.
+    pub subject: String,
+}
+
+/// Git workflow driver bound to a working directory.
+///
+/// Created once per session (see `Agent::with_git_workflow`) and reused
+/// for the lifetime of that agent. Thread-safe enough for our usage: the
+/// agent loop is single-threaded per turn, and the slash-command handlers
+/// run while the agent mutex is held.
+#[derive(Debug, Clone)]
+pub struct GitWorkflow {
+    cwd: PathBuf,
+    /// Whether auto-commit is on. Toggled by the user or disabled when the
+    /// repo is not in a state we can commit to (e.g. mid-merge).
+    auto_commit: bool,
+}
+
+impl GitWorkflow {
+    /// Open or initialize a git workflow rooted at `cwd`.
+    ///
+    /// If `cwd` is already inside a git work tree, the existing repo is
+    /// reused (we never re-init). If it is not, we run `git init` so the
+    /// Aider invariant holds — every session has a history source.
+    #[must_use]
+    pub fn open(cwd: &Path) -> Self {
+        let wf = Self {
+            cwd: cwd.to_path_buf(),
+            auto_commit: true,
+        };
+        wf.ensure_repo();
+        wf
+    }
+
+    /// Build a workflow that is *disabled* (no auto-commit, /undo //diff
+    /// report "git not configured"). Used when the caller explicitly wants
+    /// to opt out (e.g. a sub-agent with `session_id == ""`).
+    #[must_use]
+    pub fn disabled(cwd: &Path) -> Self {
+        Self {
+            cwd: cwd.to_path_buf(),
+            auto_commit: false,
+        }
+    }
+
+    /// Whether auto-commit is currently active.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.auto_commit
+    }
+
+    /// Idempotently make `cwd` a git work tree. Errors are swallowed: the
+    /// workflow just degrades to disabled if git is missing.
+    fn ensure_repo(&self) {
+        if !self.in_work_tree() {
+            // `git init` is quiet and never fatal to our flow.
+            let _ = self.git(&["init", "--quiet"]);
+            // An initial identity is required for commits to succeed in a
+            // fresh repo where the user hasn't configured git yet. We only
+            // set it locally (no global side effects).
+            let _ = self.git(&["config", "user.name", "dtcloud-code"]);
+            let _ = self.git(&["config", "user.email", "agent@dtcloud-code.local"]);
+        } else if !self.has_identity() {
+            // Existing repo, but no identity configured — patch locally.
+            let _ = self.git(&["config", "user.name", "dtcloud-code"]);
+            let _ = self.git(&["config", "user.email", "agent@dtcloud-code.local"]);
+        }
+    }
+
+    /// Stage and commit the given paths with a tool-attributed message.
+    ///
+    /// Called by `Agent::execute_tool` *after* a write tool succeeds. The
+    /// paths are the same set the old `UndoManager` snapshotted before
+    /// writes — now we add/commit them after. Empty `paths` is a no-op
+    /// `Clean` (e.g. `bash` that happened to touch no tracked file).
+    ///
+    /// Commit subject format mirrors Aider's convention:
+    /// `<tool>: <relative paths>`. The body carries the full Aider-style
+    /// co-authorship trailer.
+    pub fn commit_auto(&self, tool: &str, paths: &[PathBuf], summary: Option<&str>) -> CommitResult {
+        if !self.auto_commit {
+            return CommitResult::Skipped("auto-commit disabled".into());
+        }
+        if !self.in_work_tree() {
+            return CommitResult::Skipped("not a git work tree".into());
+        }
+
+        // Stage exactly the files the tool touched. This keeps the auto-commit
+        // surgical even when the user has unrelated WIP in the tree — Aider
+        // commits the whole tree, but per-path is safer when the agent and a
+        // human share a working directory.
+        let rel_paths = self.relativize_all(paths);
+        if rel_paths.is_empty() {
+            // Fall back to `git add -A` so e.g. a `bash` deletion still gets
+            // captured. If even that yields no changes, we report Clean.
+            if self.git(&["add", "-A"]).is_err() {
+                return CommitResult::Skipped("git add -A failed".into());
+            }
+        } else {
+            let mut add_args = vec!["add".to_string()];
+            for p in &rel_paths {
+                add_args.push(p.clone());
+            }
+            let add_refs: Vec<&str> = add_args.iter().map(String::as_str).collect();
+            // Best-effort stage; a missing path (e.g. already-deleted) should
+            // not abort the commit, so we ignore failures here and let the
+            // commit step decide.
+            let _ = self.git(&add_refs);
+        }
+
+        // Subject: "tool: file1, file2" or the model-provided summary.
+        let subject = match summary {
+            Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+            _ => {
+                let listed = rel_paths.join(", ");
+                if listed.is_empty() {
+                    format!("{tool}: changes")
+                } else {
+                    format!("{tool}: {listed}")
+                }
+            }
+        };
+
+        let body =
+            "\n\nAuto-committed by dtcloud-code agent.\n\n\
+             Co-Authored-By: dtcloud-code (agent) <agent@dtcloud-code.local>";
+        let message = format!("{subject}{body}");
+
+        // `--allow-empty` is intentionally NOT set: if the tool made no net
+        // change (idempotent edit), we want Clean, not a noise commit.
+        let out = self.git(&["commit", "-q", "-m", &message]);
+        let out = match out {
+            Ok(o) => o,
+            Err(e) => {
+                // `git commit` returns non-zero when there is nothing staged
+                // (code 1) — that is the Clean case, not an error.
+                let msg = e.to_string();
+                if msg.contains("nothing to commit")
+                    || msg.contains("no changes added")
+                    || msg.contains("nothing added")
+                {
+                    return CommitResult::Clean;
+                }
+                return CommitResult::Skipped(msg);
+            }
+        };
+
+        // `git commit` with `-q` is silent on success; capture the new SHA.
+        let sha = self
+            .rev_parse_short()
+            .unwrap_or_else(|| "HEAD".to_string());
+
+        let _ = &out; // out is the (empty) stdout buffer
+        CommitResult::Committed { sha, subject }
+    }
+
+    /// `/undo`: roll back the most recent auto-commit. Equivalent to
+    /// Aider's `/undo` which is `git reset --hard HEAD^`.
+    ///
+    /// Returns `None` if there is no prior commit to undo (already at the
+    /// root) or git failed. The returned string is a human description
+    /// naming the SHA + subject that was discarded.
+    pub fn undo(&self) -> Option<String> {
+        if !self.in_work_tree() {
+            return None;
+        }
+        // No HEAD = repo has no commits yet → nothing to undo.
+        if self.git(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
+            return None;
+        }
+        // Capture what we are about to drop for the user-facing message.
+        let head_subject = self.head_subject().unwrap_or_default();
+        let head_short = self.rev_parse_short().unwrap_or_else(|| "HEAD".into());
+
+        let has_parent = self
+            .git(&["rev-parse", "--verify", "--quiet", "HEAD^"])
+            .is_ok();
+
+        if has_parent {
+            // Common case: roll back one commit, restoring the parent's tree.
+            if self.git(&["reset", "--hard", "-q", "HEAD^"]).is_err() {
+                return None;
+            }
+        } else {
+            // Root commit: there is no parent to reset to. Drop the ref and
+            // remove the files this commit introduced so the worktree returns
+            // to its pre-commit (empty) state.
+            let files = self
+                .git(&["ls-tree", "-r", "--name-only", "HEAD"])
+                .unwrap_or_default();
+            let _ = self.git(&["update-ref", "-d", "HEAD"]);
+            let _ = self.git(&["read-tree", "--empty"]);
+            for line in files.lines() {
+                let _ = std::fs::remove_file(self.cwd.join(line));
+            }
+        }
+        Some(format!("Undid {head_short}: {head_subject}"))
+    }
+
+    /// `/diff`: working-tree diff vs HEAD. Returns the raw `git diff`
+    /// output (the Aider contract). After a successful auto-commit the
+    /// tree is clean so this is usually empty — it becomes interesting
+    /// when the user (or an external process) hand-edits a file between
+    /// agent turns, exactly the case Aider surfaces.
+    pub fn diff(&self) -> String {
+        if !self.in_work_tree() {
+            return "(not a git repository)\n".into();
+        }
+        // Also surface untracked files as additions, matching what a user
+        // expects from `/diff` (plain `git diff` hides untracked files).
+        self.git(&["add", "-A"]).ok();
+        let out = self.git(&["diff", "--cached", "HEAD"]).unwrap_or_default();
+        // Re-unstage so we don't surprise the user with a staged tree.
+        let _ = self.git(&["reset", "-q"]);
+        out
+    }
+
+    /// `/changes`: recent auto-commit history, newest first. Caps at
+    /// `max` entries so the TUI changes panel stays bounded.
+    pub fn log(&self, max: usize) -> Vec<LogEntry> {
+        if !self.in_work_tree() {
+            return Vec::new();
+        }
+        let n = max.max(1);
+        let out = self.git(&["log", "--format=%h%x09%s", &format!("-n{n}")]);
+        match out {
+            Ok(text) => text
+                .lines()
+                .filter_map(|line| {
+                    let mut it = line.splitn(2, '\t');
+                    let sha = it.next()?.to_string();
+                    let subject = it.next()?.to_string();
+                    Some(LogEntry { sha, subject })
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    // ----- internals -----
+
+    /// Run `git` in `cwd`, capturing combined stdout. Returns the stdout
+    /// string on success (exit 0) or an error message containing stderr
+    /// otherwise. Stderr is folded into the error so callers can pattern
+    /// match on it (e.g. "nothing to commit").
+    fn git(&self, args: &[&str]) -> Result<String, String> {
+        let out = Command::new("git")
+            .args(["-C"])
+            .arg(&self.cwd)
+            .args(args)
+            .output()
+            .map_err(|e| format!("git spawn failed: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let mut msg = String::new();
+            if !stderr.is_empty() {
+                msg.push_str(stderr.as_ref());
+            }
+            if !stdout.is_empty() {
+                if !msg.is_empty() {
+                    msg.push('\n');
+                }
+                msg.push_str(stdout.as_ref());
+            }
+            if msg.trim().is_empty() {
+                msg = format!("git {:?} failed (exit {:?})", args, out.status.code());
+            }
+            Err(msg)
+        }
+    }
+
+    fn in_work_tree(&self) -> bool {
+        self.git(&["rev-parse", "--is-inside-work-tree"])
+            .map(|s| s.trim() == "true")
+            .unwrap_or(false)
+    }
+
+    fn has_identity(&self) -> bool {
+        self.git(&["config", "user.name"]).is_ok()
+            && self.git(&["config", "user.email"]).is_ok()
+    }
+
+    fn rev_parse_short(&self) -> Option<String> {
+        self.git(&["rev-parse", "--short", "HEAD"])
+            .ok()
+            .map(|s| s.trim().to_string())
+    }
+
+    fn head_subject(&self) -> Option<String> {
+        self.git(&["log", "-1", "--format=%s"])
+            .ok()
+            .map(|s| s.trim().to_string())
+    }
+
+    /// Convert an absolute (or already-relative) path to one relative to
+    /// `cwd`, the form `git add` expects. Paths outside the repo or that
+    /// cannot be relativized are dropped.
+    fn relativize_all(&self, paths: &[PathBuf]) -> Vec<String> {
+        let mut out = Vec::with_capacity(paths.len());
+        for p in paths {
+            let s = p.to_string_lossy();
+            if s.is_empty() {
+                continue;
+            }
+            // If absolute, try to strip the cwd prefix; otherwise keep as-is.
+            let rel = if p.is_absolute() {
+                p.strip_prefix(&self.cwd)
+                    .map(|r| r.to_path_buf())
+                    .unwrap_or_else(|_| p.clone())
+            } else {
+                p.clone()
+            };
+            let r = rel.to_string_lossy().to_string();
+            if !r.is_empty() {
+                out.push(r);
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build an isolated repo in a fresh temp dir.
+    fn fresh_repo() -> (TempDir, GitWorkflow) {
+        let dir = std::env::temp_dir().join(format!(
+            "gitwf-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wf = GitWorkflow::open(&dir);
+        (TempDir(dir), wf)
+    }
+
+    // RAII temp dir so tests clean up.
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn open_initializes_repo() {
+        let (_d, wf) = fresh_repo();
+        assert!(wf.in_work_tree());
+        assert!(wf.is_enabled());
+    }
+
+    #[test]
+    fn commit_then_undo_roundtrip() {
+        let (_d, wf) = fresh_repo();
+        let file = _d.0.join("a.txt");
+        std::fs::write(&file, b"hello").unwrap();
+
+        match wf.commit_auto("write_file", std::slice::from_ref(&file), None) {
+            CommitResult::Committed { sha, .. } => assert!(!sha.is_empty()),
+            other => panic!("expected Committed, got {other:?}"),
+        }
+        // One commit on the log.
+        assert_eq!(wf.log(10).len(), 1);
+
+        // Undo rolls it back AND deletes the file's committed content.
+        let msg = wf.undo().expect("undo should succeed");
+        assert!(msg.contains("Undid"));
+        assert_eq!(wf.log(10).len(), 0);
+    }
+
+    #[test]
+    fn clean_commit_when_nothing_changed() {
+        let (_d, wf) = fresh_repo();
+        // Commit once to create HEAD.
+        let f = _d.0.join("x.txt");
+        std::fs::write(&f, b"v1").unwrap();
+        wf.commit_auto("write_file", std::slice::from_ref(&f), None);
+        // Re-commit the same content → Clean.
+        match wf.commit_auto("write_file", std::slice::from_ref(&f), None) {
+            CommitResult::Clean => {}
+            other => panic!("expected Clean, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn diff_shows_uncommitted_change() {
+        let (_d, wf) = fresh_repo();
+        let f = _d.0.join("d.txt");
+        std::fs::write(&f, b"one").unwrap();
+        wf.commit_auto("write_file", std::slice::from_ref(&f), None);
+        // Hand-edit after commit.
+        std::fs::write(&f, b"two").unwrap();
+        let diff = wf.diff();
+        assert!(diff.contains("+two"), "diff was: {diff}");
+        assert!(diff.contains("-one"));
+    }
+
+    #[test]
+    fn undo_at_root_returns_none() {
+        let (_d, wf) = fresh_repo();
+        assert!(wf.undo().is_none(), "undo at empty repo must be None");
+    }
+
+    #[test]
+    fn disabled_workflow_skips_commit() {
+        let dir = std::env::temp_dir().join("gitwf-disabled-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wf = GitWorkflow::disabled(&dir);
+        let f = dir.join("z.txt");
+        std::fs::write(&f, b"x").unwrap();
+        match wf.commit_auto("write_file", &[f], None) {
+            CommitResult::Skipped(_) => {}
+            other => panic!("expected Skipped, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_caps_to_max() {
+        let (_d, wf) = fresh_repo();
+        for i in 0..5 {
+            let f = _d.0.join(format!("f{i}.txt"));
+            std::fs::write(&f, format!("v{i}")).unwrap();
+            wf.commit_auto("write_file", &[f], None);
+        }
+        assert_eq!(wf.log(3).len(), 3, "log should be capped at max");
+        assert_eq!(wf.log(100).len(), 5);
+    }
+}

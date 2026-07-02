@@ -19,9 +19,9 @@ pub async fn handle_slash_command(
             eprintln!("  /help, /h                    — 显示帮助");
             eprintln!("  /quit, /q                    — 退出");
             eprintln!("  /clear                       — 清空对话历史");
-            eprintln!("  /undo                        — 撤销上一次写操作（快照回滚）");
-            eprintln!("  /redo                        — 重做上一次撤销");
-            eprintln!("  /changes                     — 查看本次会话的文件变更");
+            eprintln!("  /undo                        — 撤销上一次自动提交 (git reset)");
+            eprintln!("  /diff                        — 查看当前工作区与 HEAD 的差异 (git diff)");
+            eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
             eprintln!("  /cost                        — 显示累计 token 使用统计");
             eprintln!("  /compact                     — 手动触发上下文压缩");
             eprintln!("  /context                     — 显示当前上下文占用");
@@ -56,40 +56,43 @@ pub async fn handle_slash_command(
         }
         "/undo" => {
             let agent_lock = agent.lock().await;
-            let result = agent_lock.undo_manager.as_ref().and_then(|m| m.undo());
+            let result = agent_lock
+                .git_workflow
+                .as_ref()
+                .and_then(|wf| wf.undo());
             match result {
                 Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
-                None => eprintln!("\x1b[33m没有可撤销的操作。\x1b[0m"),
+                None => eprintln!("\x1b[33m没有可撤销的提交（已到仓库根）。\x1b[0m"),
             }
             SlashCommandResult::Continue
         }
-        "/redo" => {
+        "/diff" => {
             let agent_lock = agent.lock().await;
-            let result = agent_lock.undo_manager.as_ref().and_then(|m| m.redo());
-            match result {
-                Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
-                None => eprintln!("\x1b[33m没有可重做的操作。\x1b[0m"),
+            let diff = agent_lock
+                .git_workflow
+                .as_ref()
+                .map(|wf| wf.diff())
+                .unwrap_or_default();
+            if diff.trim().is_empty() {
+                eprintln!("\x1b[33m工作区与 HEAD 一致（无未提交差异）。\x1b[0m");
+            } else {
+                eprintln!("{diff}");
             }
             SlashCommandResult::Continue
         }
         "/changes" => {
             let agent_lock = agent.lock().await;
-            let changes = agent_lock
-                .undo_manager
+            let log = agent_lock
+                .git_workflow
                 .as_ref()
-                .map(|m| m.recent_changes(10))
+                .map(|wf| wf.log(10))
                 .unwrap_or_default();
-            if changes.is_empty() {
-                eprintln!("\x1b[33m本次会话没有文件变更。\x1b[0m");
+            if log.is_empty() {
+                eprintln!("\x1b[33m暂无自动提交历史。\x1b[0m");
             } else {
-                eprintln!("\x1b[1m最近文件变更:\x1b[0m");
-                for (i, c) in changes.iter().enumerate() {
-                    eprintln!(
-                        "  {}. \x1b[36m{}\x1b[0m (\x1b[33m{}\x1b[0m)",
-                        i + 1,
-                        c.file,
-                        c.tool
-                    );
+                eprintln!("\x1b[1m最近自动提交:\x1b[0m");
+                for e in &log {
+                    eprintln!("  \x1b[33m{}\x1b[0m {}", e.sha, e.subject);
                 }
             }
             SlashCommandResult::Continue

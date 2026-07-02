@@ -255,7 +255,6 @@ pub async fn run_tui(
 
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    let session_id = agent.session_id().to_string();
 
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
@@ -263,9 +262,10 @@ pub async fn run_tui(
     agent = agent.with_sandbox(sandbox);
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
 
-    if !session_id.is_empty() {
-        agent = agent.with_undo_manager(std::sync::Arc::new(
-            dtcloud_code_core::undo::UndoManager::new(&session_id),
+    {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        agent = agent.with_git_workflow(std::sync::Arc::new(
+            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
     }
 
@@ -307,19 +307,43 @@ pub async fn run_tui(
                         }
 
                         if user_input.starts_with('/')
-                            && matches!(user_input.as_str(), "/undo" | "/redo")
+                            && matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
                         {
                             let handled = match user_input.as_str() {
                                 "/undo" => agent
-                                    .undo_manager
+                                    .git_workflow
                                     .as_ref()
-                                    .and_then(|m| m.undo())
-                                    .unwrap_or_else(|| "Nothing to undo.".to_string()),
-                                "/redo" => agent
-                                    .undo_manager
-                                    .as_ref()
-                                    .and_then(|m| m.redo())
-                                    .unwrap_or_else(|| "Nothing to redo.".to_string()),
+                                    .and_then(|wf| wf.undo())
+                                    .unwrap_or_else(|| {
+                                        "Nothing to undo (already at repo root).".to_string()
+                                    }),
+                                "/diff" => {
+                                    let d = agent
+                                        .git_workflow
+                                        .as_ref()
+                                        .map(|wf| wf.diff())
+                                        .unwrap_or_default();
+                                    if d.trim().is_empty() {
+                                        "Working tree clean — no diff vs HEAD.".to_string()
+                                    } else {
+                                        d
+                                    }
+                                }
+                                "/changes" => {
+                                    let log = agent
+                                        .git_workflow
+                                        .as_ref()
+                                        .map(|wf| wf.log(20))
+                                        .unwrap_or_default();
+                                    if log.is_empty() {
+                                        "No auto-commits yet.".to_string()
+                                    } else {
+                                        log.iter()
+                                            .map(|e| format!("{} {}", e.sha, e.subject))
+                                            .collect::<Vec<_>>()
+                                            .join("\n")
+                                    }
+                                }
                                 _ => unreachable!(),
                             };
                             app.entries.push(ChatEntry::System(handled));
@@ -362,12 +386,12 @@ pub async fn run_tui(
                         }
 
                         app.recent_changes = agent
-                            .undo_manager
+                            .git_workflow
                             .as_ref()
-                            .map(|m| {
-                                m.recent_changes(20)
+                            .map(|wf| {
+                                wf.log(20)
                                     .iter()
-                                    .map(|c| format!("{} ({})", c.file, c.tool))
+                                    .map(|e| format!("{} {}", e.sha, e.subject))
                                     .collect()
                             })
                             .unwrap_or_default();

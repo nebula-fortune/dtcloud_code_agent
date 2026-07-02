@@ -7,6 +7,7 @@ pub mod bg_session;
 pub mod compaction;
 pub mod coordinator;
 pub mod error;
+pub mod git_workflow;
 
 pub mod message;
 pub mod plugin_install;
@@ -19,4 +20,3 @@ pub mod session_store;
 pub mod skills;
 pub mod slash_command;
 pub mod tool;
-pub mod undo;

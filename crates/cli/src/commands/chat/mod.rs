@@ -86,14 +86,12 @@ pub async fn chat(
     agent = agent.with_sandbox(super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()));
     // Wire subagent capability.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    // Wire undo manager.
+    // Wire git-centric workflow (auto-commit + /undo=git reset, /diff=git diff).
     {
-        let sid = agent.session_id().to_string();
-        if !sid.is_empty() {
-            agent = agent.with_undo_manager(std::sync::Arc::new(
-                dtcloud_code_core::undo::UndoManager::new(&sid),
-            ));
-        }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        agent = agent.with_git_workflow(std::sync::Arc::new(
+            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
+        ));
     }
     let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));

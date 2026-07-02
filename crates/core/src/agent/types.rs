@@ -81,8 +81,10 @@ pub struct Agent {
     pub(crate) total_completion_tokens: u32,
     /// Optional channel to forward stream events (for SSE/web).
     pub(crate) chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
-    /// Undo manager: snapshots files before write tools execute.
-    pub undo_manager: Option<std::sync::Arc<crate::undo::UndoManager>>,
+    /// Git workflow driver: auto-commits each write-tool call so that
+    /// `/undo` = `git reset`, `/diff` = `git diff`, and `/changes` =
+    /// `git log`. Replaces the old in-process snapshot stack (`undo.rs`).
+    pub git_workflow: Option<std::sync::Arc<crate::git_workflow::GitWorkflow>>,
     /// Provider \& registry for spawning sub-agents (the `subagent` tool).
     pub(crate) subagent_provider: Option<Arc<dyn Provider>>,
     pub(crate) subagent_registry: Option<Arc<Registry>>,
