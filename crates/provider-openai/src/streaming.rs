@@ -67,7 +67,14 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
                 continue;
             }
 
-            if let Some(data) = line.strip_prefix("data: ") {
+            // SSE spec: `data:` lines carry the event payload. The colon is required,
+            // but the space after it is optional — both `data: foo` and `data:foo`
+            // are valid per the spec. Try the space variant first (the common one
+            // from OpenAI/etc), then fall back to the no-space variant.
+            let data = line
+                .strip_prefix("data: ")
+                .or_else(|| line.strip_prefix("data:"));
+            if let Some(data) = data {
                 if data.trim() == "[DONE]" {
                     // Flush any remaining tool calls.
                     for (_, ptc) in tool_call_accum.drain() {

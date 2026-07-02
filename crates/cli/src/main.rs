@@ -97,7 +97,7 @@ enum Commands {
     /// Manage plugins (install/list/remove).
     Plugin {
         #[command(subcommand)]
-        action: PluginAction,
+        action: commands::plugin::PluginAction,
     },
     /// OAuth login (Authorization Code flow). Currently wires `AtomGit`.
     Login {
@@ -122,22 +122,6 @@ enum Commands {
     },
     /// Analyze project and generate .dtcloud-code.md with conventions.
     Init,
-}
-
-#[derive(clap::Subcommand)]
-pub enum PluginAction {
-    /// Clone a plugin repo into ~/.dtcloud-code/plugins/ and surface its skills/commands.
-    Install {
-        /// Git URL or local path to clone.
-        url: String,
-    },
-    /// List installed plugins.
-    List,
-    /// Remove an installed plugin.
-    Remove {
-        /// Plugin name.
-        name: String,
-    },
 }
 
 #[tokio::main]

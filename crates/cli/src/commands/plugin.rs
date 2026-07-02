@@ -1,6 +1,23 @@
 //! `dtcloud-code plugin install|list|remove` — manage plugins without booting the agent.
 
-use crate::PluginAction;
+use clap::Subcommand;
+
+/// Subcommands for `dtcloud-code plugin`.
+#[derive(Subcommand, Debug, Clone)]
+pub enum PluginAction {
+    /// Clone a plugin repo into ~/.dtcloud-code/plugins/ and surface its skills/commands.
+    Install {
+        /// Git URL or local path to clone.
+        url: String,
+    },
+    /// List installed plugins.
+    List,
+    /// Remove an installed plugin.
+    Remove {
+        /// Plugin name.
+        name: String,
+    },
+}
 
 /// Run a plugin subcommand.
 pub fn run(action: PluginAction) -> anyhow::Result<()> {

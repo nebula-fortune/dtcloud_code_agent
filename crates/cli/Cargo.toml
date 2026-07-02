@@ -9,6 +9,10 @@ rust-version.workspace = true
 name = "dtcloud-code"
 path = "src/main.rs"
 
+[lib]
+name = "dtcloud_code_cli"
+path = "src/lib.rs"
+
 [dependencies]
 dtcloud-code-core = { workspace = true }
 dtcloud-code-config = { workspace = true }

@@ -81,6 +81,12 @@ impl FilePicker {
     }
 }
 
+impl Default for FilePicker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,

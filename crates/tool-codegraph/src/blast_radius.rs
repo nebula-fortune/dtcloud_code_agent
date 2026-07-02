@@ -198,12 +198,23 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
             if trimmed.starts_with("use ") || trimmed.starts_with("mod ") {
                 // Heuristic: extract mod name, map to file.
                 if let Some(name) = trimmed.split_whitespace().nth(1) {
+                    // Strip trailing semicolon and the path tail after `::`.
                     let name = name.trim_end_matches(';').split("::").next().unwrap_or("");
-                    if !name.is_empty()
-                        && !name.starts_with('{')
-                        && !name.starts_with("std")
-                        && !name.starts_with("crate")
+                    // Skip prelude paths and braced import groups.
+                    if name.is_empty()
+                        || name.starts_with('{')
+                        || name == "self"
+                        || name == "super"
+                        || name == "crate"
+                        || name.starts_with("std")
                     {
+                        // skip
+                    } else if trimmed.starts_with("mod ") && trimmed.contains('{') {
+                        // `mod foo { ... }` — inline module, no external file.
+                        // A real parser would track multi-line brace spans;
+                        // this single-line check is the best simple heuristic.
+                    } else {
+                        // `use foo::bar;` or `mod foo;` — emit `foo.rs`.
                         deps.push(format!("{name}.rs"));
                     }
                 }
@@ -264,6 +275,36 @@ mod tests {
         // Both std::* and crate::* are external; should NOT generate deps.
         assert!(extract_local_imports("use std::collections::HashMap;", "rs").is_empty());
         assert!(extract_local_imports("use crate::config::Config;", "rs").is_empty());
+    }
+
+    #[test]
+    fn extract_local_imports_skips_self_and_super() {
+        // `use self::foo;` and `use super::foo;` reference the current or
+        // parent module — no external file dep. Previously these emitted
+        // bogus `self.rs` / `super.rs` deps.
+        assert!(extract_local_imports("use self::helper;", "rs").is_empty());
+        assert!(extract_local_imports("use super::parent_mod;", "rs").is_empty());
+    }
+
+    #[test]
+    fn extract_local_imports_rust_inline_module_has_no_file() {
+        // `mod foo { ... }` is an inline module — no external file dep.
+        // Previously this emitted a bogus `foo.rs`.
+        assert!(extract_local_imports("mod foo { /* inline */ }", "rs").is_empty());
+    }
+
+    #[test]
+    fn extract_local_imports_rust_braced_import_group() {
+        // `use {a, b};` is a globbed import group — first token is `{a,`,
+        // which starts with `{` and must be skipped.
+        assert!(extract_local_imports("use {foo, bar};", "rs").is_empty());
+    }
+
+    #[test]
+    fn extract_local_imports_rust_use_as_rename() {
+        // `use foo::Bar as Baz;` — the rename doesn't change the file dep.
+        let deps = extract_local_imports("use foo::Bar as Baz;", "rs");
+        assert_eq!(deps, vec!["foo.rs".to_string()]);
     }
 
     #[test]

@@ -70,6 +70,49 @@ async fn stream_text_deltas_are_emitted() {
 }
 
 #[tokio::test]
+async fn stream_data_line_without_space_is_accepted() {
+    // SSE spec: the space after `data:` is optional. Some OpenAI-compatible
+    // servers omit it (`data:foo` instead of `data: foo`). The parser must
+    // handle both.
+    let server = MockServer::start().await;
+
+    let sse_body = "data:{\"choices\":[{\"delta\":{\"content\":\"no-space\"}}]}\n\n\
+                    data: [DONE]\n\n";
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse_body),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = test_provider(server.uri());
+    let rx = provider
+        .stream(Request {
+            messages: vec![Message::user("x")],
+            tools: vec![],
+            model: None,
+        })
+        .await
+        .unwrap();
+
+    let mut text = String::new();
+    let mut stream = ReceiverStream::new(rx);
+    while let Some(c) = stream.next().await {
+        if let Ok(dtcloud_code_core::provider::Chunk::TextDelta(s)) = c {
+            text.push_str(&s);
+        }
+    }
+    assert_eq!(
+        text, "no-space",
+        "data:foo (no space) must parse the same as data: foo"
+    );
+}
+
+#[tokio::test]
 async fn stream_sends_bearer_auth_header() {
     let server = MockServer::start().await;
 
