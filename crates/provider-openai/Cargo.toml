@@ -16,3 +16,7 @@ futures = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 dtcloud-code-secrets = { workspace = true }
+
+[dev-dependencies]
+wiremock = "0.6"
+tokio-stream = { workspace = true }

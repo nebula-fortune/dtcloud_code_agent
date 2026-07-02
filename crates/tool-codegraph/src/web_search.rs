@@ -137,15 +137,20 @@ static LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"href="(https?://[^"]*)"
 
 mod urlencoding {
     pub fn encode(s: &str) -> String {
-        s.chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
-                    c.to_string()
-                } else {
-                    format!("%{:02X}", c as u8)
-                }
-            })
-            .collect()
+        // Percent-encode per RFC 3986 unreserved rules, operating on UTF-8
+        // bytes so multi-byte chars are encoded correctly. Previously this
+        // iterated by `char` and used `c as u8`, which truncated multi-byte
+        // chars to their low byte (e.g. "中" U+4E2D became "%2D").
+        let mut out = String::with_capacity(s.len() * 3);
+        for &b in s.as_bytes() {
+            let is_unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
+            if is_unreserved {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+        out
     }
 }
 
@@ -168,11 +173,26 @@ mod tests {
 
     #[test]
     fn urlencoding_handles_unicode() {
-        // NOTE: This function operates on `char`, not bytes — non-ASCII chars
-        // get truncated to their low byte. For "中" (U+4E2D) the low byte is 0x2D.
-        // This is a known limitation; correct percent-encoding would need UTF-8 bytes.
+        // Multi-byte UTF-8 chars must encode as their full UTF-8 byte sequence.
+        // Previously this was broken: iterating by `char` + `c as u8` truncated
+        // to the low byte (e.g. "中" U+4E2D → "%2D").
         let out = urlencoding::encode("中");
-        assert_eq!(out, "%2D");
+        // "中" is 3 UTF-8 bytes: E4 B8 AD.
+        assert_eq!(out, "%E4%B8%AD");
+    }
+
+    #[test]
+    fn urlencoding_mixed_ascii_and_unicode() {
+        // Mixed ASCII + CJK + spaces — every non-unreserved byte percent-encoded.
+        assert_eq!(
+            urlencoding::encode("hello 世界"),
+            "hello%20%E4%B8%96%E7%95%8C"
+        );
+    }
+
+    #[test]
+    fn urlencoding_empty_string() {
+        assert_eq!(urlencoding::encode(""), "");
     }
 
     #[test]

@@ -212,9 +212,18 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
         "py" => {
             if trimmed.starts_with("from ") || trimmed.starts_with("import ") {
                 if let Some(name) = trimmed.split_whitespace().nth(1) {
-                    let name = name.trim_end_matches('.').trim_end_matches(',');
-                    if !name.starts_with('.') && !name.contains('/') {
-                        deps.push(name.replace('.', "/") + ".py");
+                    // Capture the leading-dot count BEFORE trimming the
+                    // trailing period that often follows relative-import
+                    // segments (e.g. `from . import util` → name=".").
+                    // Relative imports must be skipped entirely — they refer
+                    // to the current package, not an external file.
+                    if name.starts_with('.') {
+                        // relative import — skip
+                    } else {
+                        let name = name.trim_end_matches('.').trim_end_matches(',');
+                        if !name.is_empty() && !name.contains('/') {
+                            deps.push(name.replace('.', "/") + ".py");
+                        }
                     }
                 }
             }
@@ -259,18 +268,13 @@ mod tests {
 
     #[test]
     fn extract_local_imports_python_relative() {
-        // Relative imports (start with .) should be skipped. NOTE: this is a
-        // known limitation of the current parser — `"from . import util"`
-        // produces "/" after trimming, which slips past the `starts_with('.')`
-        // check and emits "/.py". For real Python dependency analysis, callers
-        // need to filter results whose module doesn't start with the package
-        // root.
-        let deps = extract_local_imports("from . import util", "py");
-        // Document current behavior — relative imports are NOT properly filtered.
-        assert!(
-            !deps.is_empty(),
-            "current parser does not strip standalone '.' imports: {deps:?}"
-        );
+        // Relative imports must be skipped — they refer to the current package,
+        // not an external file. Previously `trim_end_matches('.')` on a bare
+        // "." produced "" which slipped past the starts_with('.') check and
+        // emitted a bogus dependency.
+        assert!(extract_local_imports("from . import util", "py").is_empty());
+        // Multi-dot relative (parent package) also skipped.
+        assert!(extract_local_imports("from .. import sibling", "py").is_empty());
 
         // Absolute import: `from helpers import foo` — `split_whitespace().nth(1)`
         // is the bare module name `helpers`. Function appends `.py` without
@@ -278,6 +282,22 @@ mod tests {
         // just emit `pkg.py` — a separate limitation).
         let deps = extract_local_imports("from helpers import foo", "py");
         assert_eq!(deps, vec!["helpers.py".to_string()]);
+    }
+
+    #[test]
+    fn extract_local_imports_python_relative_with_trailing_dot() {
+        // Edge: `from .foo import x` — single relative segment followed by name.
+        // The first token after `from` starts with `.` and must be skipped.
+        assert!(extract_local_imports("from .sibling import x", "py").is_empty());
+    }
+
+    #[test]
+    fn extract_local_imports_python_dotted_package_emits_one_dep() {
+        // `from pkg.mod import x` — `nth(1)` is `pkg.mod`. The function does
+        // convert the dotted path: `".".replace(".", "/")` → `"pkg/mod"`,
+        // then appends `.py`.
+        let deps = extract_local_imports("from pkg.mod import x", "py");
+        assert_eq!(deps, vec!["pkg/mod.py".to_string()]);
     }
 
     #[test]

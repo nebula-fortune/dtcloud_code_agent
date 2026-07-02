@@ -136,10 +136,12 @@ pub fn registered_kinds() -> Vec<String> {
     FACTORIES.read().unwrap().keys().cloned().collect()
 }
 
-#[cfg(test)]
-mod tests {
+/// Testing utilities for providers. **Not for production use.**
+#[allow(dead_code)]
+pub mod testing {
     use super::*;
-    use crate::error::CoreError;
+    use crate::error::Result;
+    use async_trait::async_trait;
 
     /// A mock provider for testing the registry.
     struct MockProvider {
@@ -169,6 +171,52 @@ mod tests {
             Ok(rx)
         }
     }
+}
+
+/// A mock provider for testing the registry.
+#[allow(dead_code)]
+pub struct MockProvider {
+    pub name: String,
+    pub model: String,
+}
+
+#[async_trait]
+impl Provider for MockProvider {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    async fn stream(
+        &self,
+        _request: Request,
+    ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>> {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let _ = tx
+            .send(Ok(Chunk::Usage {
+                prompt_tokens: 0,
+                completion_tokens: 0,
+            }))
+            .await;
+        Ok(rx)
+    }
+}
+
+impl MockProvider {
+    /// Construct a `MockProvider` with the given name and model.
+    pub fn new(name: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            model: model.into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::CoreError;
 
     #[test]
     fn test_registered_kinds_initially_empty() {

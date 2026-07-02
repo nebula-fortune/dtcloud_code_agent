@@ -37,3 +37,7 @@ crossterm = { workspace = true }
 pulldown-cmark = { workspace = true }
 unicode-width = { workspace = true }
 glob = "0.3"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
