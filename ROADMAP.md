@@ -163,18 +163,27 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 - [DeepSeek-DTCloud Code Agent](https://github.com/esengine/DeepSeek-DTCloud Code Agent) — Go 版，config/plugin-driven 架构参考
 - [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) — Rust 版，代码图谱/Skills/Session/多 Provider 参考
 
-## Phase 6：对标 OpenCode 体验深化（🔵 规划中）
+## Phase 6：对标 OpenCode 体验深化（🔵 6a 已完成，6b/6c 规划中）
 
 基于与 OpenCode 的差距分析，聚焦"体验核心 + 差异化 + 重投入"三梯队。
 
-### Phase 6a — 体验核心（~6h，P0）
+### Phase 6a — 体验核心（✅ 已完成）
 
-| # | 特性 | 实现要点 |
-|---|------|----------|
-| 6.1 | **Plan/Build 双模式 TUI 切换** | Tab 键切换：Plan 只读工具集 + 不写文件；Build 全工具。复用现有 permission_gate，运行时切换 |
-| 6.2 | **`@文件引用`** | TUI 输入 `@` 触发 fuzzy 文件搜索（复用 glob），选中插入消息上下文 |
-| 6.3 | **`todowrite` agent 工具** | 新工具：agent 自建任务清单（JSON 持久 `~/.dtcloud-code/todos/<session>.json`），多步任务跟踪 |
-| 6.4 | **`/undo` `/redo` 文件回滚** | 每次 edit/write 前 git stash 快照到 `~/.dtcloud-code/undo/<session>/`，`/undo` 回滚、`/redo` 重做 |
+| # | 特性 | 状态 | 落地 commit | 实现要点 |
+|---|------|------|------------|----------|
+| 6.1 | **Plan/Build 双模式 TUI 切换** | ✅ 完成 | `a2b50b1` | Tab 键切换；Plan 模式隐藏 4 个写工具（write_file / edit_file / move_file / bash），同时在 system prompt 注入 read-only 提示；Build 模式恢复完整 registry。生产代码层加 `Registry::excluding`、`Session::replace_system_message`、`Agent::set_tool_registry` / `set_system_prompt` 等 API。 |
+| 6.2 | **`@文件引用`** | ✅ 完成（含 2 个 bug 修复） | `b54eb84` | TUI 输入 `@` 触发 picker：fuzzy substring 匹配 `load_project_files()` 缓存的文件列表，↑↓ 选择、Enter/Tab 选中、Esc 取消、Backspace 退格。新增 `App::picker_anchor` 字段追踪 `@` 位置以正确 splice 文本。**bug 修复**：(1) `@` 字符原本未插入 input；(2) Enter/Esc 不清除 input 中的 `@<query>` 残留。配套 5 个 e2e test 覆盖完整状态机。 |
+| 6.3 | **`todowrite` agent 工具** | ✅ 完成（含 2 个 bug 修复） | `cd7829b` | tree 结构 id（T1、T1.1、T1.1.1），持久到 `~/.dtcloud-code/todos/<session>.json`，支持 add / list / complete / remove / subtask。**bug 修复**：(1) `remove` 用 `t.id.starts_with("1.")` 误删 id 数字前缀相同的 sibling（"10" / "11" / "100"）；(2) `next_child_id` 同样会误算，把 grandchild（"1.1.1"）算作 direct child。新增 `is_subtask_of`（严格前缀 + 点分隔）和 `is_direct_child_of`（仅 direct child）两个谓词；配套 10 个 unit test。 |
+| 6.4 | **`/undo` `/redo` 文件回滚** | ✅ 完成 | `crates/core/src/undo.rs` | 每次写操作前快照文件内容到内存 + 路径映射栈；`/undo` 还原上一个写操作、`/redo` 重新应用。配套 6 个原有 test 全过。chat 内 `/undo` / `/redo` / `/changes` slash 已接通。 |
+
+**Phase 6a 期间同步落地的质量改进:**
+
+| commit | 内容 |
+|--------|------|
+| `b54eb84` | 6.2 picker bug 修复 + 5 个 e2e test |
+| `cd7829b` | 6.3 todowrite 谓词修复 + 10 个 unit test |
+
+测试总数从 363 增长到 378（+15）。
 
 ### Phase 6b — 差异化（~5h，P1）
 
