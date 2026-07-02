@@ -460,6 +460,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtcloud-code-memory"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "tracing",
+]
+
+[[package]]
 name = "dtcloud-code-permission"
 version = "0.1.0"
 dependencies = [
@@ -517,6 +526,7 @@ dependencies = [
  "async-trait",
  "base64",
  "dtcloud-code-core",
+ "dtcloud-code-memory",
  "dtcloud-code-permission",
  "glob",
  "regex",
