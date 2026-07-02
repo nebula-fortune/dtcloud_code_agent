@@ -57,6 +57,22 @@ impl Registry {
         self.tools.values().collect()
     }
 
+    /// Build a new registry excluding any tool whose `name()` matches one of
+    /// `excluded`. Used by the TUI's Plan mode to hide write-capable tools
+    /// (write_file / edit_file / move_file / bash) from the agent's view, so
+    /// the model never sees them and cannot plan around them. The returned
+    /// registry shares the underlying `Arc<dyn Tool>` instances with `self`.
+    #[must_use]
+    pub fn excluding(&self, excluded: &[&str]) -> Self {
+        let mut out = Registry::new();
+        for tool in self.tools.values() {
+            if !excluded.iter().any(|n| *n == tool.name()) {
+                out.register(Arc::clone(tool));
+            }
+        }
+        out
+    }
+
     /// Build tool schemas for inclusion in a provider request.
     #[must_use]
     pub fn schemas(&self) -> Vec<crate::provider::ToolSchema> {
@@ -159,6 +175,19 @@ mod tests {
         r.register(Arc::new(TestTool));
         r.register(Arc::new(ReadOnlyTool));
         assert_eq!(r.list().len(), 2);
+    }
+
+    #[test]
+    fn test_registry_excluding() {
+        let mut r = Registry::new();
+        r.register(Arc::new(TestTool));
+        r.register(Arc::new(ReadOnlyTool));
+        let filtered = r.excluding(&["test_tool"]);
+        assert_eq!(filtered.len(), 1);
+        assert!(filtered.get("read_tool").is_some());
+        assert!(filtered.get("test_tool").is_none());
+        // Original unchanged.
+        assert_eq!(r.len(), 2);
     }
 
     #[test]

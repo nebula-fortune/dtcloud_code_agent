@@ -559,6 +559,24 @@ impl Agent {
         self.permission_gate = gate;
     }
 
+    /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build
+    /// mode switcher: in Plan mode the caller installs a registry with write
+    /// tools (write_file / edit_file / move_file / bash) filtered out, so the
+    /// model never sees them; in Build mode the full registry is restored.
+    pub fn set_tool_registry(&mut self, registry: Arc<Registry>) {
+        self.tool_registry = registry;
+    }
+
+    /// Swap the agent's system prompt at runtime. Replaces the leading system
+    /// message in-place (or inserts one if absent) so existing conversation
+    /// history is preserved. Used by Plan mode to inject a read-only
+    /// constraint notice.
+    pub fn set_system_prompt(&mut self, system_prompt: impl Into<String>) {
+        let prompt: String = system_prompt.into();
+        self.config.system_prompt = prompt.clone();
+        self.session.replace_system_message(prompt);
+    }
+
     /// Get a reference to the session.
     #[must_use]
     pub fn session(&self) -> &Session {

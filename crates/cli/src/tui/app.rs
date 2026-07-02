@@ -188,6 +188,19 @@ pub async fn run_tui(
     let (tx, mut rx) = mpsc::unbounded_channel();
     let _handle = event::spawn_event_loop(tx);
 
+    // Pre-compute the read-only tool registry and capture the base system prompt
+    // for Plan/Build mode switching. In Plan mode write-capable tools
+    // (write_file / edit_file / move_file / bash) are hidden from the agent's
+    // registry entirely so the model cannot even see them; in Build mode the
+    // full registry (the original `registry` Arc) is used.
+    let base_system_prompt = agent_config.system_prompt.clone();
+    let plan_registry = Arc::new(registry.excluding(&[
+        "write_file",
+        "edit_file",
+        "move_file",
+        "bash",
+    ]));
+
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     let session_id = agent.session_id().to_string();
@@ -263,14 +276,29 @@ pub async fn run_tui(
 
                         let _ = terminal.draw(|f| ui::render(f, &app))?;
 
+                        // Apply the current mode to the agent before running the turn:
+                        // Plan mode hides write tools from the registry and augments the
+                        // system prompt with a read-only constraint; Build mode restores
+                        // the full registry and the original system prompt.
                         let plan_mode = app.mode.denies_writes();
                         if plan_mode {
-                            app.entries.push(ChatEntry::System(
-                                "Plan mode: write tools will be denied.".to_string(),
+                            agent.set_tool_registry(Arc::clone(&plan_registry));
+                            agent.set_system_prompt(format!(
+                                "{base_system_prompt}\n\n\
+                                 NOTE: You are in PLAN mode — read-only. Write-capable tools \
+                                 (write_file, edit_file, move_file, bash) are not available. \
+                                 Do not attempt to create, modify, or delete files. Investigate \
+                                 using the read-only tools and report findings only."
                             ));
+                            app.entries.push(ChatEntry::System(
+                                "Plan mode: write tools hidden from the agent.".to_string(),
+                            ));
+                        } else {
+                            agent.set_tool_registry(Arc::clone(&registry));
+                            agent.set_system_prompt(base_system_prompt.clone());
                         }
 
-                        match run_agent_turn(&mut agent, &user_input, plan_mode).await {
+                        match run_agent_turn(&mut agent, &user_input).await {
                             Ok(turn_result) => {
                                 for entry in turn_result {
                                     app.entries.push(entry);
@@ -312,22 +340,9 @@ pub async fn run_tui(
 async fn run_agent_turn(
     agent: &mut dtcloud_code_core::agent::Agent,
     input: &str,
-    plan_mode: bool,
 ) -> anyhow::Result<Vec<ChatEntry>> {
-    if plan_mode {
-        use dtcloud_code_core::agent::PermissionGate;
-        use std::sync::Arc;
-        let plan_gate: PermissionGate = Box::new(
-            move |tool_name: &str, read_only: bool, _args: &serde_json::Value| {
-                if !read_only {
-                    return Err(format!("Plan mode: write tool '{tool_name}' is denied"));
-                }
-                Ok(())
-            },
-        );
-        agent.set_permission_gate(Some(Arc::new(plan_gate)));
-    }
-
+    // Mode-specific tool-registry and system-prompt are applied by the caller
+    // before invoking this function; here we just drive one agent turn.
     let result = agent.run(input).await;
     let mut entries = Vec::new();
 

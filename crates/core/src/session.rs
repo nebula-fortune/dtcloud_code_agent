@@ -22,6 +22,23 @@ impl Session {
         s
     }
 
+    /// Replace the leading system message in-place, or insert one if absent.
+    /// Used by the TUI's Plan/Build mode switcher to inject a mode-specific
+    /// read-only constraint into the agent's system prompt without losing the
+    /// rest of the conversation history.
+    pub fn replace_system_message(&mut self, system: impl Into<String>) {
+        let msg = Message::system(system);
+        if self
+            .messages
+            .first()
+            .is_some_and(|m| m.role == crate::message::Role::System)
+        {
+            self.messages[0] = msg;
+        } else {
+            self.messages.insert(0, msg);
+        }
+    }
+
     /// Add a message to the session.
     pub fn push(&mut self, msg: Message) {
         self.messages.push(msg);
@@ -85,6 +102,26 @@ mod tests {
         assert!(!s.is_empty());
         assert_eq!(s.len(), 1);
         assert_eq!(s.messages()[0].content, "hello");
+    }
+
+    #[test]
+    fn test_session_replace_system_message_existing() {
+        let mut s = Session::with_system("original");
+        s.push(Message::user("hi"));
+        s.replace_system_message("PLAN MODE");
+        assert_eq!(s.len(), 2); // system + user preserved
+        assert_eq!(s.messages()[0].content, "PLAN MODE");
+        assert_eq!(s.messages()[1].content, "hi");
+    }
+
+    #[test]
+    fn test_session_replace_system_message_absent() {
+        let mut s = Session::new();
+        s.push(Message::user("hi"));
+        s.replace_system_message("inserted");
+        assert_eq!(s.len(), 2);
+        assert_eq!(s.messages()[0].content, "inserted");
+        assert_eq!(s.messages()[1].content, "hi");
     }
 
     #[test]
