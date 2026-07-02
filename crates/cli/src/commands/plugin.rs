@@ -1,8 +1,8 @@
-//! `dtcloud-code plugin install|list|remove` — manage plugins without booting the agent.
+//! `dtcloudcode plugin install|list|remove` — manage plugins without booting the agent.
 
 use clap::Subcommand;
 
-/// Subcommands for `dtcloud-code plugin`.
+/// Subcommands for `dtcloudcode plugin`.
 #[derive(Subcommand, Debug, Clone)]
 pub enum PluginAction {
     /// Clone a plugin repo into ~/.dtcloud-code/plugins/ and surface its skills/commands.
@@ -31,7 +31,7 @@ pub fn run(action: PluginAction) -> anyhow::Result<()> {
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             if plugins.is_empty() {
                 println!("没有已安装的插件。");
-                println!("试试: dtcloud-code plugin install <git-url>");
+                println!("试试: dtcloudcode plugin install <git-url>");
                 return Ok(());
             }
             println!("已安装插件 ({}):", plugins.len());

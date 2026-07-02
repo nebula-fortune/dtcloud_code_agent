@@ -83,7 +83,7 @@ case ":$PATH:" in
         echo -e "${BLUE}==>${NC} ${INSTALL_DIR} is not in your PATH. Add it:"
         echo "  export PATH=\"\$PATH:${INSTALL_DIR}\""
         echo "  # 然后:"
-        echo "  dtcloud-code setup"
+        echo "  dtcloudcode setup"
         ;;
 esac
 

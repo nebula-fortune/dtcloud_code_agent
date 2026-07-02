@@ -32,41 +32,41 @@ make install
 
 # 方式三：手动构建
 cargo build --release
-cp target/release/dtcloud-code ~/.local/bin/
+cp target/release/dtcloudcode ~/.local/bin/
 ```
 
 ### 配置与运行
 
 ```bash
 # 初始化（创建 dtcloud-code.toml）
-dtcloud-code setup
+dtcloudcode setup
 
 # 设置 API Key
 export DEEPSEEK_API_KEY=sk-...
 
 # AtomCode 风格：直接传 prompt
-dtcloud-code "解释 main.rs 文件"
+dtcloudcode "解释 main.rs 文件"
 
 # 交互式聊天
-dtcloud-code --chat
+dtcloudcode --chat
 
 # Web 前端
-dtcloud-code serve
+dtcloudcode serve
 ```
 
 ## 命令
 
 | 命令 | 描述 |
 |---------|------|
-| `dtcloud-code setup` | 交互式安装向导（3 步：语言 + Provider + 确认） |
-| `dtcloud-code run "prompt"` | 一次性 prompt 执行 |
-| `dtcloud-code chat` | 交互式多轮对话（默认 TUI；`--simple` 为行界面） |
-| `dtcloud-code serve` | 本地 Web 前端（默认 http://127.0.0.1:8787；真实 agent 已接入） |
-| `dtcloud-code plugin install <git-url>` | 克隆插件仓库，加载 skills/commands/MCP |
-| `dtcloud-code plugin list` | 列出已安装插件（含 skills/cmds/mcp 标记） |
-| `dtcloud-code plugin remove <name>` | 移除已安装的插件 |
-| `dtcloud-code login [--issuer atomgit]` | OAuth 授权码登录（浏览器 + 回调 server） |
-| `dtcloud-code logout [--issuer atomgit]` | 删除已存储的 OAuth token |
+| `dtcloudcode setup` | 交互式安装向导（3 步：语言 + Provider + 确认） |
+| `dtcloudcode run "prompt"` | 一次性 prompt 执行 |
+| `dtcloudcode chat` | 交互式多轮对话（默认 TUI；`--simple` 为行界面） |
+| `dtcloudcode serve` | 本地 Web 前端（默认 http://127.0.0.1:8787；真实 agent 已接入） |
+| `dtcloudcode plugin install <git-url>` | 克隆插件仓库，加载 skills/commands/MCP |
+| `dtcloudcode plugin list` | 列出已安装插件（含 skills/cmds/mcp 标记） |
+| `dtcloudcode plugin remove <name>` | 移除已安装的插件 |
+| `dtcloudcode login [--issuer atomgit]` | OAuth 授权码登录（浏览器 + 回调 server） |
+| `dtcloudcode logout [--issuer atomgit]` | 删除已存储的 OAuth token |
 
 ## 配置
 

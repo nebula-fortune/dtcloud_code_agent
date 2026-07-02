@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "dtcloud-code"
+name = "dtcloudcode"
 path = "src/main.rs"
 
 [lib]

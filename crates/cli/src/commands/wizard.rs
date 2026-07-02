@@ -7,7 +7,7 @@ pub fn first_run_wizard() -> Result<(), String> {
     // Idempotency: if a config already exists in cwd, skip silently.
     let cwd_config = std::path::Path::new("dtcloud-code.toml");
     if cwd_config.exists() {
-        eprintln!("dtcloud-code already exists in this directory. Skipping setup.");
+        eprintln!("dtcloudcode config already exists in this directory. Skipping setup.");
         eprintln!("  Delete it first if you want to re-run the wizard.");
         return Ok(());
     }
@@ -143,7 +143,7 @@ allow = []
     let (written_path, is_user_level) = match std::fs::write("dtcloud-code.toml", &content) {
         Ok(()) => ("dtcloud-code.toml".to_string(), false),
         Err(e) => {
-            eprintln!("\n\x1b[33mCould not write dtcloud-code in current directory ({e}).\x1b[0m");
+            eprintln!("\n\x1b[33mCould not write dtcloud-code.toml in current directory ({e}).\x1b[0m");
             eprintln!("回退到用户级配置...");
             let home = std::env::var("HOME").map_err(|_| "$HOME is not set".to_string())?;
             let dir = format!("{home}/.dtcloud-code");
