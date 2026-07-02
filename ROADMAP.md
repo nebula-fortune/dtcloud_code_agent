@@ -206,3 +206,268 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 - [OpenCode](https://opencode.ai) — 体验对标参考（Plan/Build、@文件、LSP、子代理）
 - [D1Box Codex](https://gitee.com/d1box/codex) — 参考项目
+
+---
+
+## Phase 6a 增量交付（对话控制 + 只读审查）
+
+对标 AtomCode 的低成本 / 高 ROI 项，本轮已落地。内置工具数 19 → 20，slash 命令数 8 → 11。
+
+| # | 特性 | 状态 | 落地点 |
+|---|------|------|--------|
+| 6a.1 | **`/cost` `/compact` `/context` slash** | ✅ | `chat/handlers.rs` + 新增 `Agent::token_usage`(已有) / `compact_session` / `context_stats` + `compaction::default_archive_dir` |
+| 6a.2 | **`code_review` 工具** | ✅ | `tool-builtin/src/code_review.rs`（第 20 个内置工具，只读：收集 git diff + 注入三优先级审查框架 correctness>security>reliability） |
+
+测试：`tool-builtin code_review` 7/7、`core compaction` 6/6，clippy 零警告。
+
+---
+
+## 对标 AtomCode 剩余差距（待办，按优先级）
+
+### 🔴 P0 — 工具能力短板
+
+| 项 | 说明 | 归属 |
+|----|------|------|
+| `ast_grep` 工具 | AST 结构化代码搜索（比 regex 精准），定位调用形状 / 声明模式。集成 `tree-sitter` 或调 `ast-grep` 二进制 | `tool-codegraph` crate |
+| `open_file` 工具 | 在默认应用打开文件 / 目录（`xdg-open`/`open`/`wslview` 跨平台派发） | `tool-builtin` |
+
+### 🔴 分级安全模型（对标 Codex v3 源码核对 + ZCode）
+
+> **核对说明（2026-07-02）**：已直接读 `openai/codex` 源码核对（非凭文档/记忆）。结论：我们的三档×三档**只对齐了 CLI 入口 flag**，Codex 引擎层远比这复杂。下面分两层记账——已对齐项 vs 真实差距。
+
+#### ✅ 已对齐 CLI 入口（与 Codex 源码枚举一致）
+
+| 项 | Codex 源码出处 | 我们的实现 |
+|----|---------------|-----------|
+| `SandboxMode::{ReadOnly, WorkspaceWrite, DangerFullAccess}` | `utils/cli/src/sandbox_mode_cli_arg.rs` → `protocol::config_types::SandboxMode` | `permission/src/modes.rs`（变体名/kebab-case 完全一致）|
+| `--approval-mode {Untrusted, OnRequest, Never}` | `utils/cli/src/approval_mode_cli_arg.rs` → `AskForApproval::{UnlessTrusted, OnRequest, Never}` | `permission/src/modes.rs`（Codex 首变体叫 `UnlessTrusted`，语义=命令在受信集内才免问；我们叫 `Untrusted`，命名需对齐）|
+| `.git` 等受保护元数据 | `protocol/src/permissions.rs` `PROTECTED_METADATA_PATH_NAMES = [".git",".agents",".codex"]` | `sandbox.rs` `PROTECTED_BASENAMES = [".git",".hg",".svn",".dtcloud-code"]`（覆盖更广，但缺 `.agents`）|
+
+#### 🔴 真实差距（Codex 引擎层，我之前严重低估）
+
+| Codex 能力 | 源码 | 我们现状 | 优先级 |
+|-----------|------|---------|--------|
+| **`NetworkSandboxPolicy`（Restricted/Enabled）** — 独立的网络轴，按 host+协议拦截出站流量 | `permissions.rs` + `NetworkApprovalContext{host,protocol}` | **完全无**。我们的 sandbox 只管文件 | 🔴 P1 |
+| **`FileSystemSandboxPolicy`（per-path ACL）** — `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` + `default_read_only_subpaths_for_writable_root`，工作区内可设子路径只读 | `permissions.rs` | 扁平 `starts_with(workspace_root)`，工作区内子路径无法单独设只读 | 🟡 P2 |
+| **`GuardianAssessment`（LLM 审查器）** — 执行前由模型对命令评 `RiskLevel{Low,Medium,High,Critical}`，再决定 allow/deny | `approvals.rs` `GuardianAssessmentOutcome` | **完全无**。`bash_safety` 是 regex 黑名单 | 🔵 P3（需第二模型调用，成本高）|
+| **`ExecPolicyAmendment`（命令前缀策略引擎）** — `prefix_rule(..., decision="allow")` 真正的命令策略，独立于文件沙箱 | `approvals.rs` | `bash_safety` 仅正则黑名单 | 🟡 P2 |
+| **`PermissionProfile` + `EscalationPermissions`** — profile 可在 turn 中途**升级/替换** | `approvals.rs` `EscalationPermissions` | 模式启动时固定，无运行时升级 | 🔴 P0（与 ZCode 热切换同向）|
+| **`CollaborationMode` / `MultiAgentMode`** — 多代理协作原语 | `protocol/src/protocol.rs` imports | 无（我以为只在 ZCode，Codex v3 也有）| 🔵 P3 |
+| **`Untrusted` 命名对齐** — Codex 叫 `UnlessTrusted`（语义更准：受信集内才免问） | `approval_mode_cli_arg.rs` | 我们叫 `Untrusted` | 🟢 易修 |
+
+#### ZCode 补充（GLM-5.2 御用 ADE，对照同模型产品）
+
+| 项 | 说明 | 优先级 |
+|----|------|--------|
+| 编辑/命令双轴审批（Auto Edit = 编辑自动+命令仍问） | 当前 `ApprovalPolicy` 单轴 | 🔴 P0 |
+| 运行时 Shift+Tab 热切换 | 模式启动时固定 | 🔴 P0（与 Codex `EscalationPermissions` 同向）|
+| 双层 `AGENTS.md`（全局+工作区） | `project_instructions.rs` 仅读单文件 | 🟡 P1 |
+| Goal Mode（长任务 resume） | `coordinator.rs` 是单次雏形 | 🟡 P1 |
+
+> **修正前述论断**：上一轮我称"安全模型已落地"——**言过其实**。准确表述：我们只对齐了 Codex 的 CLI flag 枚举名，**引擎层（网络 ACL / per-path ACL / Guardian LLM 审查 / 命令策略引擎 / 运行时升级）全部缺失**。下一步最高 ROI 是 Codex 的 `EscalationPermissions` + ZCode 双轴（两者指向同一件事：运行时可变权限），其次是 `FileSystemSandboxPolicy` per-path ACL（比 Guardian LLM 成本低）。
+
+### 🟡 P1 — slash 命令体验
+
+| 项 | 说明 |
+|----|------|
+| `/model` | 运行时切换模型（需 reload provider + 保留 session） |
+| `/add-dir` | 添加额外工作目录（多 root + sandbox 同步） |
+| `/diff` | 查看 session 内文件 diff（依赖 6.5 变更追踪） |
+
+### 🟢 P2 — Phase 6b/6c 已规划项（沿用原 ROADMAP）
+
+- [ ] 6.5 文件变更追踪 + diff 可视化（TUI diff 面板）
+- [ ] 6.6 `AGENTS.md` 自动生成（init 命令扩展，已有 `init.rs` 基础）
+- [x] ~~6.7 外部编辑器集成~~ — **已实现**（`commands/editor.rs` + chat 内 `\e` 触发，见 `chat/mod.rs`）
+- [ ] 6.9 LSP 集成（`tower-lsp`，goToDefinition/findReferences）
+- [ ] 6.10 子代理系统（`@general`/`@explore`/`@scout` 并行 spawn）
+- [ ] 6.11 SQLite 持久化（迁移 JSONL → SQLite，已有 FTS5 基础可复用）
+
+### 🔵 ZCode 综合对照（GLM-5.2 御用 ADE，纳入长期视野）
+
+ZCode 是 Z.ai 为 GLM-5.2 打造的 Agentic Development Environment，与我们同一模型血统，设计参考价值最高。除上面已落地的安全模型外，下列为 ZCode 特有而我们仍缺失的设计点：
+
+| 能力 | ZCode | 我们现状 | 优先级 |
+|------|-------|---------|--------|
+| **双层项目指令** | 用户级 `~/.zcode/AGENTS.md` + 工作区 `AGENTS.md`，前者先注入后者为主 | `project_instructions.rs` 仅读单文件 `.dtcloud-code.md`（向上查找），不分层不读 AGENTS.md | 🟡 P1 — 成本低：扩成 "全局 `~/.dtcloud-code/AGENTS.md` + 工作区 `AGENTS.md`/`.dtcloud-code.md`" 双层合并 |
+| **Goal Mode（长任务）** | 持续规划→执行→验证，Git 分支上下文常驻同一任务 | 有 `coordinator.rs`（planner+executor 单次），无"持续 goal"会话状态 | 🟡 P1 — 可演进：Coordinator 已是雏形，需加"goal 描述 + checkpoint"持久化，支持跨多轮 resume |
+| **运行时执行模式热切换** | Shift+Tab 循环切换 5 档模式 | 启动时 `--sandbox`/`--ask-for-approval` 固定 | 🔴 P0（已记入上节安全模型） |
+| **编辑/命令双轴审批** | Auto Edit = 编辑自动 + 命令仍问 | 单轴 `ApprovalPolicy` | 🔴 P0（已记入上节安全模型） |
+| **Skill（`$` 触发）** | 可复用 prompt/工作流模板 | chat handlers 已有 skill 扫描雏形（`SKILL.md` / `skills/` 目录探测） | 🟢 P2 — 补全：实现 `use_skill` 加载 + `$name` 输入解析 |
+| **Bot Channel（跨设备续作）** | 微信/飞书/Telegram 推送与指令 | 无 | 🔵 P3 — 生态项，需 IM webhook 适配，与 CLI 核心正交 |
+| **Edit History（可视化回滚）** | Review 面板逐文件 accept/discard | 有 `undo.rs`（文件级 undo/redo 栈），无"diff 面板逐文件裁决"UI | 🟡 P1 — 与 6.5 diff 可视化合并推进 |
+| **Remote Workspace** | SSH/Docker/WSL 远程工作区 | 无 | 🔵 P3 — 与 6.11 SQLite 持久化正交，可后续 |
+| **多 Agent 并列** | 同工作区可选 ZCode/Claude/Codex/Gemini/OpenCode 多后端 | 单 provider 架构，`/model` 仅切模型不切 agent 框架 | 🔵 P3 — 需抽象 Agent trait，工作量大 |
+
+> **结论**：安全模型双轴+热切换（🔴 P0）、AGENTS.md 双层（🟡 P1）、Goal Mode 演进（🟡 P1）是与 ZCode 最有 ROI 的对照项。Bot Channel / Remote / 多 Agent 后端属生态扩展，P3 视野，不阻塞核心。
+
+### 🟢 OpenCode 综合对照（anomalyco/opencode，TS，164K stars，默认分支 dev）
+
+> **核对说明（2026-07-02）**：已直接读 `anomalyco/opencode` 源码（非凭文档/记忆）。源码出处：`packages/opencode/src/{permission,session,agent}/*.ts`。
+
+#### 权限模型（OpenCode 最值得抄的设计）
+
+OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑名单和我们的 family 化枚举都更灵活：
+
+| 机制 | 源码 | 我们现状 | 优先级 |
+|------|------|---------|--------|
+| **规则三元组 `{action, permission, pattern}`** — `action ∈ {allow, deny, ask}`，`permission` 通配匹配工具名，`pattern` 通配匹配 subject（路径/命令）| `permission/index.ts` `evaluate()` + `Wildcard.match` | 我们的 `Policy` 已有 `Rule{tool,specifier,decision}`，结构相近但匹配层是 glob，非 OpenCode 的双通配 | 🟢 现状可用，可后期统一通配语义 |
+| **bash 命令 arity 规范化** — `permission/arity.ts` 用一张 ~200 条的命令前缀表（`git`=2 → `git checkout main` 取前 2 token；`npm run`=3）把 `npm run dev --force` 归一成 `npm run dev` 再匹配规则。**长前缀优先**，flag 不计 token | `permission/arity.ts` `prefix()` | `bash_safety.rs` 是正则黑名单，无规范化；`extract_subject` 只取整条 `command`。结果：用户写 `Bash(npm run dev)` 想允许，但实际命令带 flag 就匹配不上 | 🔴 **P0 — 高 ROI**：纯逻辑改动无新依赖，规则表可直接移植 arity.ts，让 bash 规则真正可写 |
+| **Permission Service（Effect 异步）** — `ask/reply/list`，待审批请求挂 Deferred，用户回复后才 resolve/reject，支持 `always`（记入 `approved` 列表免再问）| `permission/index.ts` `Service` | `Gate` + `SessionGrants` 同构（ask→prompt，always→grant_tool），已对齐 | ✅ |
+| **agent 内嵌 Ruleset** — 每个 agent 自带 `permission: PermissionV1.Ruleset`，build=full-access / plan=read-only+ask-bash，Tab 键切换 agent 即切换权限集 | `agent/agent.ts` `Info.permission` | 单一全局 Policy，无 per-agent 权限 | 🟡 P1 — 与 ZCode 执行模式热切换同向 |
+
+#### 会话与指令
+
+| 机制 | 源码 | 我们现状 | 优先级 |
+|------|------|---------|--------|
+| **多层 AGENTS.md** — 全局 `~/.config/opencode/AGENTS.md` + 工作区 `AGENTS.md`，兼容 `CLAUDE.md`（`disableClaudeCodePrompt` flag 控制）+ 废弃 `CONTEXT.md` | `session/instruction.ts` `globalFiles` + `instructionFiles` | `project_instructions.rs` 仅读单文件 `.dtcloud-code.md` 向上查找，不分层不兼容 AGENTS.md/CLAUDE.md | 🟡 P1 — 与 ZCode 双层 AGENTS.md 同项，OpenCode 还提供 CLAUDE.md 兼容（迁移成本最低）|
+| **instruction 按消息懒加载** — `claims: Map<MessageID, Set<string>>` 记录每条 assistant 消息已附过哪些指令文件，read 工具触发 `resolve()` 时按需附，避免重复 | `instruction.ts` `extract()` + `resolve()` | 启动时一次性注入 system prompt，无懒加载 | 🔵 P2 |
+| **compaction 独立模块**（19KB `session/compaction.ts`）| `session/compaction.ts` | `core/src/compaction.rs` 已有，结构对齐 | ✅ |
+
+#### 架构哲学差异（非具体缺口，记录用）
+
+- **Effect-TS 全栈**：OpenCode 用 `effect` 库的 Layer/Service/Context 做依赖注入和并发，我们用 Rust trait + Arc。语言范式差异，非可移植项。
+- **Agent 即配置**：`agent.ts` 里 agent 是纯数据结构（prompt + permission + model + options），可 `generate()` 用模型动态生成新 agent。我们的 agent 是编译期类型。🔵 P3。
+- **Provider 无关**：README 明确"not coupled to any provider"，模型/供应商在 agent 级可选。我们单 provider，`/model` 仅切模型。与 ZCode 多后端同项。
+
+#### OpenCode 对照小结
+
+最高 ROI 是 **bash arity 规范化**（🔴 P0，纯逻辑无依赖，让规则真正可写）和 **多层 AGENTS.md + CLAUDE.md 兼容**（🟡 P1，迁移友好）。其余多与 Codex/ZCode 已记项重合（per-agent 权限≈执行模式热切换，provider 无关≈多后端）。
+
+---
+
+### 🟢 MiMo-Code 综合对照（XiaomiMiMo/MiMo-Code，TS，11.3K stars，OpenCode fork）
+
+> **核对说明（2026-07-02）**：已直接读 README + `docs/harness/MiMo Token Efficient Mode.md` + 仓库 tree。MiMo-Code 是 **OpenCode 的 fork**（`packages/app`、`.mimocode/` 配置结构与 OpenCode 一致），slogan "Where Models and Agents Co-Evolve"（模型与智能体协同进化）。底层架构（权限 arity / permission Service / Effect-TS）继承自 OpenCode，不重复记账，下表只列 **MiMo 独有的差异化设计**。
+
+#### MiMo 独有能力（OpenCode 没有的）
+
+| 机制 | 源码出处 | 我们现状 | 优先级 |
+|------|---------|---------|--------|
+| **Token Efficient Mode（bash 输出清洗管线）** — 通用正则管线过滤 bash stdout 噪音：ANSI/OSC/DCS 色码、`\r` 进度条折叠、**密钥脱敏**（Bearer/JWT/AWS AKIA/GitHub `gh[pousr]_`/OpenAI `sk-`/Anthropic `sk-ant-`/Slack `xox`/PEM 块）、超长行(>500 字符)压缩。**never-worse 守门**：清洗后若没变小则回吐原文。关键约束：**只清送 LLM 的 inline，落盘/TUI 保原始字节**。14 条现成正则可直接移植 | `docs/harness/MiMo Token Efficient Mode.md` + `packages/opencode/src/tool/bash_token_efficient.ts` | bash 工具直出，无清洗。LLM 吃满 ANSI 色码/进度条垃圾，浪费上下文；密钥可能泄露进对话历史 | 🔴 **P0 — 最高 ROI**：纯逻辑无依赖，正则现成，直接降 token 成本 + 防密钥泄漏 |
+| **Goal / Stop Condition（judge 模型验证停止）** — `/goal` 设停止条件；agent 想停时，**独立 judge 模型**评估会话判定条件是否真满足，防自主任务中的"乐观提前停止" | README "Goal / Stop Condition" | 无。agent 跑完 max_steps 或主动 stop 即结束，无外部校验 | 🟡 P1 — 自主长任务必备，需第二模型调用 |
+| **`/distill` 自动技能提炼** — 扫描近期重复手工工作流，把高置信度候选打包成可复用 skill / subagent / command | README "Dream & Distill" | chat handlers 有 skill 扫描雏形，无自动提炼 | 🟡 P1 — skill 体系成型后的自然延伸 |
+| **Compose Mode（spec-driven 全生命周期）** — 内建 skill 编排：plan→execute→code review→TDD→debug→verify→merge，从 spec 到交付 | README "Compose Mode" + `docs/compose/plans`、`docs/compose/reports` | `coordinator.rs` 是单次 plan+exec，无 spec→ship 全流程 | 🔵 P2 — 依赖 skill 体系先成型 |
+| **Max Mode（parallel best-of-N）** — 并行 N 路推理 + judge 选最优，`experimental.maxMode` 开启 | README | 无 | 🔵 P3 — N 倍推理成本，仅复杂决策值 |
+| **Voice Input** — sox/pulseaudio 采集，ASR 模型(`mimo-v2.5-asr`)转文字，control model 走 OpenAI 兼容接口 | README "Voice Input" | 无 | 🔵 P3 — 生态项 |
+| **多 agent 内建** — build（全权限）/ plan（只读+ask-bash）/ compose（spec 编排），继承 OpenCode 的 Tab 切换 + per-agent Ruleset | README "Multiple Agents" | 单 agent + coordinator | 同 OpenCode per-agent，🟡 P1 |
+
+#### MiMo 对照小结
+
+最高 ROI 是 **Token Efficient Mode**（🔴 P0）——这是"Co-Evolve"理念最具体落地：**模型为 agent 优化（清洗输出省 token + 防泄漏），agent 反哺模型（/distill 提炼工作流）**。14 条正则现成、纯逻辑、零依赖，且**安全侧收益（密钥脱敏）比成本侧收益（省 token）更重要**。其次 Goal/Stop judge（🟡 P1）和 /distill（🟡 P1）是自主任务的差异化点。Compose/Max/Voice 属生态，P2/P3。
+
+---
+
+### 🟢 Qwen-Code 综合对照（QwenLM/qwen-code，TS，25.7K stars，Qwen 官方终端 agent）
+
+> **核对说明（2026-07-02）**：已读仓库 tree。Qwen-Code 也是 **OpenCode fork**（`packages/cli`、`packages/acp-bridge`、`packages/channels` 同构），底层继承不重复记账。下表只列 **Qwen 独有差异化**，依据文件名证据（上下文吃紧未逐行读源码）。
+
+| 机制 | 证据（文件名） | 我们现状 | 优先级 |
+|------|--------------|---------|--------|
+| **ACP（Agent Client Protocol）桥** — 标准化协议让 agent 可作为服务被外部消费，含 `permissionMediator` 权限中介 | `packages/acp-bridge/src/{permission,permissionMediator,compactionEngine}.ts` | 无，agent 是进程内调用 | 🔵 P3 |
+| **Git worktree 隔离** — 每个 agent 任务用独立 worktree，改动**物理隔离**（失败可整体丢弃，不污染主分支） | `acpAgent.worktree.test.ts` | 无，改动直接落工作目录 | 🟡 **P1 高安全 ROI**：git 原生零依赖 |
+| **Channels（多 IM 渠道 + 会话路由）** — `GroupGate`/`SenderGate`/`SessionRouter` | `packages/channels/base/src/` | 无 | 🔵 P3 ≈ ZCode Bot Channel |
+| **subagents 扩展** | `subagents.test.ts` | `coordinator.rs` 单次 | 🟡 P1（同前述）|
+
+#### Qwen 对照小结
+
+最高 ROI 是 **Git worktree 隔离**（🟡 P1）——git 原生、零依赖、安全收益直接：agent 跑炸了 `git worktree remove` 一键回干净。唯一纯工程、无生态依赖的差异化项。
+
+> **关于 microsoft/edit**：本轮初判失误——它**不是 AI agent**，是微软重写的 EDIT.COM 终端编辑器（`gap_buffer`/`framebuffer`/`lsh`/`vt.rs`），无 agent/工具/权限组件。已剔除不记账。
+
+---
+
+### 🟢 Aider 综合对照（Aider-AI/aider，Python，47K stars，终端 agent 鼻祖）
+
+> **核对说明（2026-07-02）**：已直接读源码 `aider/repo.py`、`aider/repomap.py`、`aider/coders/editblock_func_coder.py`。Aider 与前面五家范式不同——它**不是 tool-use agent，是"编辑格式"agent**（模型直接吐 diff/whole-file，非调工具）。所以它的价值在**纯设计借鉴**，不在架构迁移。
+
+#### Aider 独有、补我们硬空白的设计
+
+| 机制 | 源码 | 我们现状 | 优先级 |
+|------|------|---------|--------|
+| **git-centric 工作流（auto-commit + 归属）** — 每次 edit/apply 后自动 `git commit`，commit message 由模型生成并**带 co-authorship 归属**（`attribute_author`/`attribute_co_authored_by`），`/undo` = `git reset`，`/diff` 天然就是 `git diff`。我们 ROADMAP 6.5 想做的"文件变更追踪"，Aider **根本不追踪——直接交给 git**，把状态机外包给版本库 | `repo.py` `GitRepo.commit()` + `set_git_env()` 临时设置 `GIT_AUTHOR_*` | `undo.rs` 自建文件级 undo/redo 栈，无 auto-commit，`/diff` 待办 | 🔴 **P0**：git 原生、零状态机。这直接让 ROADMAP 6.5（变更追踪）+ Qwen worktree + `/undo`+`/diff` 四项**一并解决**——用 git 当 single source of truth，废弃自建栈 |
+| **Repo Map（tree-sitter + PageRank ranked tags）** — 用 tree-sitter 解析全仓提取符号 tag（`Tag=rel_fname,fname,line,name,kind`），按**引用图的 PageRank**给 tag 排序，塞进 system prompt 让模型"看到"仓库结构。`map_tokens` 可配（默认 1024 token 预算），带 diskcache 缓存（`.aider.tags.cache`）。**这正是我们 P0 待办 `ast_grep` 的工程级实现** | `repomap.py` `get_ranked_tags_map()` + `get_tags()` + sqlite/diskcache | `ast_grep` 待办（P0），无 repo map，模型对仓库结构是盲的 | 🔴 **P0**：直接补 `ast_grep` 待办的设计思路。Rust 生态有 `tree-sitter` crate，PageRank 排序算法可移植 |
+| **编辑格式工厂（~15 种）** — `wholefile`/`editblock`/`udiff`/`patch`/`editblock_func`/`editor_diff_fenced`…每种一个 Coder 子类 + prompt。有工业级实测对比（whole 最稳但贵，diff 最省但易错）。**指导我们 `edit_file` 的 prompt 设计和"何时用 whole vs diff"的取舍** | `coders/{wholefile,editblock,udiff,patch,...}_coder.py` 各带 `_prompts.py` | 单一 `edit_file`（old→new 精确替换）+ `write_file`（整文件） | 🟡 P1 — 优化项，非缺口 |
+
+#### Aider 对照小结
+
+Aider 的价值是**范式提醒**：它把 git 当唯一状态源（auto-commit + `/undo`=`git reset` + `/diff`=`git diff`），省掉了我们 `undo.rs` 自建栈的全部复杂度——这是**架构层面的简化**，远比"加个 diff 面板"更深刻。Repo Map 则直接给了我们 P0 待办 `ast_grep` 的工程蓝图（tree-sitter + PageRank + 缓存）。这两项加起来，Aider 是六家里**填硬空白**最强的参考。
+
+---
+
+### 🟢 Plandex 综合对照（plandex-ai/plandex，Go，15.5K stars，长任务流式 agent）
+
+> **核对说明（2026-07-02）**：已直接读源码 `app/cli/lib/{rewind,apply}.go` + 仓库 tree。Plandex 与 Aider 走**相反路线**：plan 是第一公民，git 是 apply 的副产物（自建 plan 版本系统，而非外包给 git）。
+
+#### Plandex 独有、六家都没的设计
+
+| 机制 | 源码 | 我们现状 | 优先级 |
+|------|------|---------|--------|
+| **Plan 版本树 + 三态 rewind** — plan 像 git 一样有分支/提交；`rewind` 做**三态分析**（磁盘 / 当前 plan / 目标 plan）：计算 `RequiredChanges`（到达目标需改的文件）+ `Conflicts`（用户在 build 后手改过、会冲突的文件）。`PlanApply` 记录每次 apply 的 `PlanFileResultIds`，rewind 按 `CreatedAt` 时间戳倒序 undo。比 Aider 的 `git reset` 精细得多——能感知"模型改完、用户又手改"的冲突 | `cli/lib/rewind.go` `AnalyzeRewind` + `GetUndonePlanApplies` + `GetAffectedFilePaths` | `undo.rs` 文件级栈，无版本概念，无冲突检测 | 🔵 **P3**（注意：与我们已倾向的 Aider 路线**相反**——Aider 简化、外包给 git；Plandex 重型、自建。二选一，建议 Aider 路线，此处仅记录备选） |
+| **Build→Apply 提案生命周期（proposal-only）** — 模型改动先生成"plan files"（提案，不落盘），`build` 后 `apply` 才真正写文件。apply 前 `CheckOutdatedContext`（检测磁盘是否在 build 后被动过，动了就 abort）。带 `ApplyRollbackPlan` 失败回滚。比 read-only sandbox 更细的执行边界——**模型只产提案，提案经审核才落地** | `cli/lib/apply.go` `MustApplyPlan` + `_apply.sh` 执行脚本 + `autoCommit`/`noCommit`/`noExec` 开关 | agent 改动直接落盘，经 sandbox/permission gate，无"提案缓冲层" | 🟡 **P1**（可作 read-only 模式的进阶形态：read-only 产出 plan → 用户审 → apply 落盘）|
+| **plan branches** — `plandex branches`/`new-branch`/`delete-branch`，多个方案并行试错 | `cli/cmd/branches.go` | 无 | 🔵 P2（与 Qwen worktree 重合，Qwen 用 git 原生更轻）|
+
+#### Plandex 对照小结
+
+Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重型。它的价值是给了一个**与 Aider 对立的范式**让我们二选一：
+- **Aider 路线**（轻）：外包给 git，auto-commit + `/undo`=`git reset`，简单但无冲突感知
+- **Plandex 路线**（重）：自建 plan 版本树 + 三态 rewind，能感知"用户手改覆盖"冲突，但复杂度高
+
+**建议走 Aider 路线**（已在 P0 排期），Plandex 的三态冲突分析作为**未来若发现 Aider 路线不够用时的升级方向**记录，不立即采纳。Build→Apply 提案层（P1）倒是独立可取——read-only 模式天然产出"提案"，加个 apply 审核闸口成本不高。
+
+---
+
+> **七家对照汇总（Codex v3 / ZCode / OpenCode / MiMo-Code / Qwen-Code / Aider / Plandex）**：
+> - 🔴 **P0 最高 ROI**：bash 输出清洗（MiMo）、bash arity 规范化（OpenCode）、运行时权限可变+编辑/命令双轴（四家共识）、**git-centric 工作流（Aider，废弃自建 undo 栈）**、**Repo Map: tree-sitter+PageRank（Aider，补 ast_grep 待办）**、Git worktree 隔离（Qwen）
+> - 🟡 **P1 共识项**：多层 AGENTS.md+CLAUDE.md、per-path 文件 ACL（Codex）、网络沙箱（Codex）、Goal/Stop judge（MiMo）、/distill（MiMo）、subagents（OpenCode/Qwen）、编辑格式工厂（Aider）、**Build→Apply 提案层（Plandex，read-only 进阶）**
+> - 🔵 **P3**：Guardian LLM（Codex）、Compose（MiMo）、ACP 协议化（Qwen）、Channels（Qwen≈ZCode）、Remote（ZCode）、Max Mode/Voice（MiMo）、**Plan 版本树+三态 rewind（Plandex，重型备选，与 Aider 路线对立）**
+>
+> **去重后的实现排期建议**（纯逻辑→纯工程→架构→迁移）：
+> 1. bash 输出清洗 + arity 规范化（MiMo/OpenCode，纯逻辑立竿见影）
+> 2. **git-centric 工作流**（Aider）：auto-commit + 把 `/undo`/`/diff` 重定向到 git，废弃 `undo.rs` 栈
+> 3. Git worktree 隔离（Qwen，纯工程）
+> 4. Repo Map（Aider，补 ast_grep）
+> 5. 运行时权限可变 + 编辑/命令双轴
+> 6. 多层 AGENTS.md + CLAUDE.md 兼容
+>
+> 七家对照已全部落账，本轮未改代码。
+
+---
+
+### 🔄 持续同步约定（对标升级跟踪）
+
+**原则**：七家对标产品持续演进，本仓**同步对齐**，不一次性定格。建立以下跟踪机制：
+
+#### 跟踪节奏
+
+| 触发 | 动作 |
+|------|------|
+| 季度（或对标发大版本时） | 重读各仓 CHANGELOG / release notes，比对本文档已记账项，补增量差异 |
+| 用户报告"某产品新增 X" | 即时拉该仓源码核对，确认真伪后落账 |
+| 本仓实现某 P0/P1 项后 | 回头核对原对标仓是否已进一步演进，避免抄到旧版 |
+
+#### 七家仓库锚点（拉源码核对用）
+
+| 产品 | 仓库 | 默认分支 | 读源码首选通道 |
+|------|------|---------|--------------|
+| Codex v3 | `openai/codex` | `main` | `cdn.jsdelivr.net/gh/openai/codex@main/`（raw 直连慢）|
+| ZCode | Z.ai 闭源 SaaS | — | 官方文档 `zcode.z.ai/en/docs/*` |
+| OpenCode | `anomalyco/opencode` | **`dev`**（非 main）| jsDelivr `@dev` |
+| MiMo-Code | `XiaomiMiMo/MiMo-Code` | `main` | jsDelivr `@main` |
+| Qwen-Code | `QwenLM/qwen-code` | `main` | jsDelivr `@main` |
+| Aider | `Aider-AI/aider` | `main` | jsDelivr `@main` |
+| Plandex | `plandex-ai/plandex` | `main` | jsDelivr `@main` |
+
+> 注意：OpenCode 默认分支是 `dev` 不是 `main`（README 在 main 上 404），`sst/opencode` 旧路径已 301 重定向到 `anomalyco/opencode`。
+
+#### 已知演进方向（下次跟踪重点看）
+
+- **Codex**：Guardian LLM 审查、`MultiAgentMode` 是否落地到稳定版
+- **ZCode**：Bot Channel / Remote Workspace 是否开放、Compose skill 库扩充
+- **OpenCode**：bash arity 规则表是否扩充、per-agent Ruleset 是否支持运行时热切换
+- **MiMo**：Token Efficient Mode 正则表更新、/distill 自动化成熟度
+- **Qwen**：ACP 协议标准化进度、worktree 隔离是否成为默认
+- **Aider**：Repo Map 算法迭代、编辑格式新成员
+- **Plandex**：三态 rewind 是否简化、proposal-only 是否成为默认执行模式
+
+> 此约定长期有效，直到本仓功能全面对标或对标产品停更。
