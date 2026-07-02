@@ -5,6 +5,7 @@ pub mod stdio;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
 
 /// A transport for MCP JSON-RPC communication.
 #[async_trait]
@@ -72,6 +73,87 @@ fn resolve_var_spec(spec: &str) -> String {
     } else {
         std::env::var(spec).unwrap_or_default()
     }
+}
+
+/// Test-only mock transport. Holds a `Vec<(method, canned_response)>` of
+/// (method, response) pairs and replays them in order on each `call()`. If
+/// the queue is empty when `call()` is invoked, returns an error so tests
+/// catch unexpected traffic.
+///
+/// Use this from `tests/` integration tests to wire `McpClient` without
+/// spawning real stdio subprocesses or HTTP servers.
+pub struct MockTransport {
+    responses: Mutex<Vec<(String, Value)>>,
+    unknown_methods: Mutex<Vec<String>>,
+}
+
+impl MockTransport {
+    pub fn new() -> Self {
+        Self {
+            responses: Mutex::new(Vec::new()),
+            unknown_methods: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn enqueue(&self, method: &str, response: Value) {
+        self.responses
+            .lock()
+            .unwrap()
+            .push((method.to_string(), response));
+    }
+
+    pub fn mark_unknown(&self, method: &str) {
+        self.unknown_methods
+            .lock()
+            .unwrap()
+            .push(method.to_string());
+    }
+
+    pub fn pending(&self) -> usize {
+        self.responses.lock().unwrap().len()
+    }
+}
+
+impl Default for MockTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl Transport for MockTransport {
+    async fn call(&self, method: &str, _params: Value) -> Result<Value, String> {
+        if self
+            .unknown_methods
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m == method)
+        {
+            return Err(format!("method not found: {method}"));
+        }
+        let mut queue = self.responses.lock().unwrap();
+        let idx = queue
+            .iter()
+            .position(|(m, _)| m == method)
+            .ok_or_else(|| format!("no mock response queued for method: {method}"))?;
+        let (_, value) = queue.remove(idx);
+        Ok(value)
+    }
+
+    async fn notify(&self, _method: &str, _params: Value) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn close(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Convenience: wrap `MockTransport` in an `Arc` for `McpClient::new`.
+#[must_use]
+pub fn mock_transport() -> Arc<MockTransport> {
+    Arc::new(MockTransport::new())
 }
 
 #[cfg(test)]

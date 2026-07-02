@@ -1,0 +1,213 @@
+//! Integration tests for the MCP plugin layer.
+//!
+//! These exercise the public `McpClient` + `McpToolAdapter` API end-to-end
+//! against a `MockTransport` that doesn't require a real stdio subprocess
+//! or HTTP server. The `MockTransport` is the public helper in
+//! `transport::mod` — designed to be reused across plugin test files.
+
+use dtcloud_code_core::tool::Tool;
+use dtcloud_code_plugin::client::McpClient;
+use dtcloud_code_plugin::tool_adapter::McpToolAdapter;
+use dtcloud_code_plugin::transport::{mock_transport, MockTransport, Transport};
+use serde_json::json;
+use std::sync::Arc;
+
+fn build_initialized_client(server_name: &str) -> (McpClient, Arc<MockTransport>) {
+    let mock = mock_transport();
+    // `McpClient::initialize` calls `transport.call("initialize", _)` and then
+    // `transport.notify("notifications/initialized", _)`. Queue a response for
+    // the call; notify is a no-op on MockTransport.
+    mock.enqueue(
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "serverInfo": {"name": server_name, "version": "0.0.1"},
+        }),
+    );
+    let client = McpClient::new(server_name, mock.clone());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async { client.initialize().await.unwrap() });
+    (client, mock)
+}
+
+#[test]
+fn mock_transport_replays_queued_responses_in_order() {
+    let mock = MockTransport::new();
+    mock.enqueue("foo", json!({"v": 1}));
+    mock.enqueue("bar", json!({"v": 2}));
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let a: serde_json::Value = mock.call("foo", json!({})).await.unwrap();
+        let b: serde_json::Value = mock.call("bar", json!({})).await.unwrap();
+        assert_eq!(a, json!({"v": 1}));
+        assert_eq!(b, json!({"v": 2}));
+        assert_eq!(mock.pending(), 0, "all responses consumed");
+    });
+}
+
+#[test]
+fn mock_transport_returns_error_for_unqueued_method() {
+    let mock = MockTransport::new();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let result: Result<serde_json::Value, String> = mock.call("missing", json!({})).await;
+        let err = result.expect_err("expected error for unqueued method");
+        assert!(err.contains("no mock response queued"), "got: {err}");
+    });
+}
+
+#[test]
+fn mock_transport_marked_unknown_returns_error() {
+    let mock = MockTransport::new();
+    mock.enqueue("ok", json!({}));
+    mock.mark_unknown("forbidden");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        assert!(mock.call("ok", json!({})).await.is_ok());
+        let err = mock.call("forbidden", json!({})).await.unwrap_err();
+        assert!(err.contains("method not found"), "got: {err}");
+    });
+}
+
+#[test]
+fn tool_adapter_namespaces_server_and_tool_names() {
+    // The full_name field follows the mcp__<server>__<tool> convention with
+    // spaces in the server name replaced by underscores.
+    let mock = mock_transport();
+    let client = Arc::new(McpClient::new("my server", mock));
+    let adapter = McpToolAdapter::new(
+        "my server",
+        "list_things",
+        "List things",
+        json!({"type": "object"}),
+        true,
+        client,
+    );
+    assert_eq!(adapter.name(), "mcp__my_server__list_things");
+    assert_eq!(adapter.description(), "List things");
+    assert_eq!(adapter.schema(), json!({"type": "object"}));
+    assert!(adapter.read_only());
+}
+
+#[test]
+fn tool_adapter_handles_special_chars_in_server_name() {
+    // Server names with spaces get normalized to `_`. Other special chars
+    // (hyphens, dots) are NOT transformed — document the current behavior
+    // so we don't accidentally tighten the rule.
+    let mock = mock_transport();
+    let client = Arc::new(McpClient::new("server name with space", mock));
+    let adapter = McpToolAdapter::new(
+        "server name with space",
+        "tool",
+        "desc",
+        json!({}),
+        false,
+        client,
+    );
+    assert_eq!(adapter.name(), "mcp__server_name_with_space__tool");
+    assert!(!adapter.read_only());
+}
+
+#[test]
+fn tool_adapter_execute_delegates_to_client_call_tool() {
+    // End-to-end: McpToolAdapter::execute must call client.call_tool with
+    // a `tools/call` request and return the content text from the response.
+    let (client, mock) = build_initialized_client("test_server");
+    let client_arc = Arc::new(client);
+    let adapter = McpToolAdapter::new(
+        "test_server",
+        "search",
+        "Search the web",
+        json!({}),
+        false,
+        client_arc,
+    );
+
+    // Queue the call_tool response.
+    mock.enqueue(
+        "tools/call",
+        json!({
+            "content": [{"type": "text", "text": "found 3 results"}],
+        }),
+    );
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let result = rt.block_on(async { adapter.execute(json!({"query": "rust"})).await });
+    assert!(result.is_ok(), "got: {result:?}");
+    let text = result.unwrap();
+    assert!(text.contains("found 3 results"), "got: {text}");
+}
+
+#[test]
+fn tool_adapter_execute_wraps_client_errors_with_tool_name() {
+    // If client.call_tool fails, the adapter must surface an error
+    // mentioning the FULL namespaced tool name (so the agent log shows
+    // what failed).
+    let (client, _mock) = build_initialized_client("svc");
+    let client_arc = Arc::new(client);
+    let adapter = McpToolAdapter::new("svc", "do_thing", "", json!({}), false, client_arc);
+
+    // The transport has no queued `tools/call` response, so call_tool
+    // returns an error from the mock.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let err = rt
+        .block_on(async { adapter.execute(json!({})).await })
+        .expect_err("expected error when client fails");
+    assert!(err.to_string().contains("mcp__svc__do_thing"), "got: {err}");
+}
+
+#[test]
+fn tool_adapter_from_server_creates_one_per_tool() {
+    // `from_server` queries the client for the tool list and wraps each
+    // as an McpToolAdapter. Pre-queue a `tools/list` response and verify
+    // the resulting Vec has the right size and names.
+    let (client, mock) = build_initialized_client("server");
+    let client_arc = Arc::new(client);
+    mock.enqueue(
+        "tools/list",
+        json!({
+            "tools": [
+                {"name": "alpha", "description": "A", "inputSchema": {}, "annotations": {"readOnlyHint": true}},
+                {"name": "beta",  "description": "B", "inputSchema": {}, "annotations": {"readOnlyHint": false}},
+            ]
+        }),
+    );
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let adapters = rt
+        .block_on(async { McpToolAdapter::from_server(client_arc).await })
+        .unwrap();
+    assert_eq!(adapters.len(), 2);
+    let names: Vec<&str> = adapters.iter().map(|a| a.name()).collect();
+    assert!(names.contains(&"mcp__server__alpha"), "got: {names:?}");
+    assert!(names.contains(&"mcp__server__beta"), "got: {names:?}");
+    // read_only_hint is mapped through.
+    let alpha = adapters
+        .iter()
+        .find(|a| a.name() == "mcp__server__alpha")
+        .unwrap();
+    let beta = adapters
+        .iter()
+        .find(|a| a.name() == "mcp__server__beta")
+        .unwrap();
+    assert!(alpha.read_only());
+    assert!(!beta.read_only());
+}
+
+#[test]
+fn tool_adapter_from_server_propagates_list_error() {
+    // If tools/list fails, from_server must return an error (not panic).
+    let (client, _mock) = build_initialized_client("server");
+    // No queued `tools/list` response → transport returns error.
+    let client_arc = Arc::new(client);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let err = rt
+        .block_on(async { McpToolAdapter::from_server(client_arc).await })
+        .err()
+        .expect("expected error from list_tools failure");
+    assert!(
+        err.to_string().contains("MCP list_tools failed"),
+        "got: {err}"
+    );
+}

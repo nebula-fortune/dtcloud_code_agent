@@ -112,8 +112,17 @@ mod tests {
     #[test]
     fn parse_skips_blank_comments_and_bad_lines() {
         // Round-trip a couple of keys via the in-memory parser path used by
-        // load_all, by writing to a temp HOME.
-        let tmp = std::env::temp_dir().join(format!("dtcloud-cred-test-{}", std::process::id()));
+        // load_all, by writing to a temp HOME. The path is per-PID AND
+        // per-thread (using current nanos) so parallel test threads don't
+        // race on the same `~/.dtcloud-code/credentials` file.
+        let tmp = std::env::temp_dir().join(format!(
+            "dtcloud-cred-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::remove_dir_all(&tmp).ok();
         std::fs::create_dir_all(&tmp).unwrap();
         let prev_home = std::env::var("HOME").ok();

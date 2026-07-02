@@ -52,9 +52,14 @@ pub fn new_session_id() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = dur.as_secs();
-    let nanos = u64::from(dur.subsec_nanos());
+    let nanos = dur.subsec_nanos() as u64;
     let seq = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let suffix = (nanos ^ seq) & 0xFFFF_FFFF;
+    // Combine nanos and seq with a bit-mix to spread values across the
+    // 32-bit suffix space. XOR alone can collide when nanos and seq happen
+    // to match (e.g. nanos=100, seq=0 → 100; seq=100 → 0). The mix below
+    // is invertible so uniqueness is preserved modulo the suffix width.
+    let mixed = (nanos.wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ seq;
+    let suffix = mixed & 0xFFFF_FFFF;
     format!("{secs}-{suffix:08x}")
 }
 

@@ -238,6 +238,12 @@ allow = []
 
 #[cfg(test)]
 mod tests {
+
+    /// Shared mutex serializing the three `load_or_auto_*` tests, which
+    /// mutate process-wide env vars (`DEEPSEEK_API_KEY` etc.) and `HOME`.
+    /// The mutex MUST be shared — one per test would defeat its purpose.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     use super::*;
 
     #[test]
@@ -370,9 +376,7 @@ model = "m1"
 
     #[test]
     fn load_or_auto_picks_up_deepseek_env_var() {
-        use std::sync::Mutex;
-        static LOCK: Mutex<()> = Mutex::new(());
-        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
 
         // Point HOME at an empty dir FIRST — `apply_to_env` runs at the start
         // of load_or_auto, so any existing ~/.dtcloud-code/credentials must
@@ -422,22 +426,23 @@ model = "m1"
 
     #[test]
     fn load_or_auto_returns_empty_when_no_env_vars() {
-        use std::sync::Mutex;
-        static LOCK: Mutex<()> = Mutex::new(());
-        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
 
-        // Override HOME BEFORE load_or_auto so apply_to_env can't leak
-        // persisted credentials.
-        let dir = unique_tmp_dir("auto-empty");
-        let prev_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", &dir);
-
+        // Save ALL three env vars that `load_or_auto` inspects. They are
+        // process-global and `apply_to_env` populates them from the real
+        // ~/.dtcloud-code/credentials file (if present), so failing to save
+        // and restore any of them causes the next test to inherit leaked
+        // values.
         let saved_deepseek = std::env::var("DEEPSEEK_API_KEY").ok();
         let saved_openai = std::env::var("OPENAI_API_KEY").ok();
         let saved_anthropic = std::env::var("ANTHROPIC_API_KEY").ok();
         std::env::remove_var("DEEPSEEK_API_KEY");
         std::env::remove_var("OPENAI_API_KEY");
         std::env::remove_var("ANTHROPIC_API_KEY");
+
+        let dir = unique_tmp_dir("auto-empty");
+        let prev_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &dir);
 
         let result = load_or_auto(None);
 
@@ -465,23 +470,41 @@ model = "m1"
 
     #[test]
     fn load_or_auto_skips_placeholder_env_value() {
-        use std::sync::Mutex;
-        static LOCK: Mutex<()> = Mutex::new(());
-        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+        // Save all three env vars (see `load_or_auto_returns_empty_when_no_env_vars`
+        // for the rationale). The placeholder test sets only DEEPSEEK_API_KEY
+        // but `load_or_auto` checks all three, so a leaked value from
+        // `apply_to_env` (which reads ~/.dtcloud-code/credentials) would
+        // cause this test to spuriously pass auto-config.
+        let saved_deepseek = std::env::var("DEEPSEEK_API_KEY").ok();
+        let saved_openai = std::env::var("OPENAI_API_KEY").ok();
+        let saved_anthropic = std::env::var("ANTHROPIC_API_KEY").ok();
+        // Clear all three so `***` is the only thing in the env.
+        std::env::remove_var("DEEPSEEK_API_KEY");
+        std::env::remove_var("OPENAI_API_KEY");
+        std::env::remove_var("ANTHROPIC_API_KEY");
 
         let dir = unique_tmp_dir("auto-placeholder");
         let prev_home = std::env::var("HOME").ok();
         std::env::set_var("HOME", &dir);
 
-        let saved = std::env::var("DEEPSEEK_API_KEY").ok();
         // The placeholder value "***" must NOT trigger auto-config.
         std::env::set_var("DEEPSEEK_API_KEY", "***");
 
         let result = load_or_auto(None);
 
-        match saved {
+        match saved_deepseek {
             Some(v) => std::env::set_var("DEEPSEEK_API_KEY", v),
             None => std::env::remove_var("DEEPSEEK_API_KEY"),
+        }
+        match saved_openai {
+            Some(v) => std::env::set_var("OPENAI_API_KEY", v),
+            None => std::env::remove_var("OPENAI_API_KEY"),
+        }
+        match saved_anthropic {
+            Some(v) => std::env::set_var("ANTHROPIC_API_KEY", v),
+            None => std::env::remove_var("ANTHROPIC_API_KEY"),
         }
         match prev_home {
             Some(v) => std::env::set_var("HOME", v),
