@@ -26,6 +26,16 @@ struct Cli {
     #[arg(long, global = true)]
     yolo: bool,
 
+    /// Sandbox access preset: read-only | workspace-write | danger-full-access.
+    /// Default workspace-write. --yolo is shorthand for danger-full-access.
+    #[arg(long, global = true, value_parser = clap::builder::ValueParser::new(parse_sandbox))]
+    sandbox: Option<dtcloud_code_permission::SandboxMode>,
+
+    /// Approval policy: untrusted | on-request | never.
+    /// Default untrusted. --yolo implies never.
+    #[arg(long, global = true, value_parser = clap::builder::ValueParser::new(parse_approval))]
+    ask_for_approval: Option<dtcloud_code_permission::ApprovalPolicy>,
+
     /// Enable planner+executor two-model coordination.
     #[arg(long, global = true)]
     planner: bool,
@@ -136,8 +146,31 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
+    // Resolve the effective sandbox mode + approval policy. `--yolo` is a
+    // shorthand for `--sandbox danger-full-access --ask-for-approval never`
+    // (kept for backward compatibility, mirrors Codex's
+    // `--dangerously-bypass-approvals-and-sandbox`).
+    let sandbox_mode = cli
+        .sandbox
+        .unwrap_or_else(|| {
+            if cli.yolo {
+                dtcloud_code_permission::SandboxMode::DangerFullAccess
+            } else {
+                dtcloud_code_permission::SandboxMode::default()
+            }
+        });
+    let approval_policy = cli
+        .ask_for_approval
+        .unwrap_or_else(|| {
+            if cli.yolo {
+                dtcloud_code_permission::ApprovalPolicy::Never
+            } else {
+                dtcloud_code_permission::ApprovalPolicy::default()
+            }
+        });
+
     // If a positional prompt is given without a subcommand, treat as run.
-    // This enables the AtomCode-like `dtcloud-code "explain this"` workflow.
+    // This enables the AtomCode-like `dtcloudcode "explain this"` workflow.
     match cli.command {
         None => {
             if let Some(prompt) = cli.prompt {
@@ -147,6 +180,8 @@ async fn main() -> anyhow::Result<()> {
                     cli.max_steps,
                     cli.yolo,
                     cli.planner,
+                    sandbox_mode,
+                    approval_policy,
                 )
                 .await?;
             } else {
@@ -183,11 +218,13 @@ async fn main() -> anyhow::Result<()> {
                         max_steps.or(cli.max_steps),
                         yolo || cli.yolo,
                         planner || cli.planner,
+                        sandbox_mode,
+                        approval_policy,
                     )
                     .await?
                 }
                 None => {
-                    eprintln!("⚠  No prompt provided. Usage: dtcloud-code run \"<prompt>\"");
+                    eprintln!("⚠  No prompt provided. Usage: dtcloudcode run \"<prompt>\"");
                     std::process::exit(1);
                 }
             }
@@ -234,4 +271,16 @@ async fn main() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// clap value parser for `--sandbox` (delegates to `SandboxMode::from_str`).
+fn parse_sandbox(s: &str) -> Result<dtcloud_code_permission::SandboxMode, String> {
+    use std::str::FromStr;
+    dtcloud_code_permission::SandboxMode::from_str(s)
+}
+
+/// clap value parser for `--ask-for-approval` (delegates to `ApprovalPolicy::from_str`).
+fn parse_approval(s: &str) -> Result<dtcloud_code_permission::ApprovalPolicy, String> {
+    use std::str::FromStr;
+    dtcloud_code_permission::ApprovalPolicy::from_str(s)
 }

@@ -19,7 +19,7 @@ pub async fn chat(
 
     if config.providers.is_empty() {
         anyhow::bail!(
-            "No providers configured. Run `dtcloud-code setup` first or create a dtcloud-code."
+            "No providers configured. Run `dtcloudcode setup` first or create a dtcloud-code.toml."
         );
     }
 
@@ -59,8 +59,12 @@ pub async fn chat(
     }
     let registry = std::sync::Arc::new(registry);
 
-    // Build permission gate.
-    let permission_gate = build_permission_gate(&config, yolo);
+    // Build permission gate. Chat is interactive, so an `ask` policy prompts
+    // (with session-grant memoization). Defaults to Codex-style workspace-write
+    // + untrusted; --yolo still shortcuts to no gate.
+    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
+    let permission_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
@@ -79,7 +83,7 @@ pub async fn chat(
     if let Some(gate) = permission_gate {
         agent = agent.with_permission_gate(gate);
     }
-    agent = agent.with_sandbox(super::build_sandbox(&config));
+    agent = agent.with_sandbox(super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()));
     // Wire subagent capability.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     // Wire undo manager.
@@ -213,7 +217,7 @@ pub async fn chat_tui(
         anyhow::bail!(
             "No API key found.\n\
              Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloud-code setup` to create a config file."
+             run `dtcloudcode setup` to create a config file."
         );
     }
 
@@ -264,8 +268,8 @@ pub async fn chat_tui(
         provider,
         registry,
         agent_config,
-        build_permission_gate(&config, _yolo),
-        super::build_sandbox(&config),
+        super::build_permission_gate(&config, _yolo, dtcloud_code_permission::ApprovalPolicy::default(), dtcloud_code_permission::SandboxMode::default()),
+        super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
     )
     .await
 }
@@ -276,13 +280,19 @@ pub async fn chat_tui(
 fn build_permission_gate(
     config: &dtcloud_code_config::Config,
     yolo: bool,
+    approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    sandbox_mode: dtcloud_code_permission::SandboxMode,
 ) -> Option<dtcloud_code_core::agent::PermissionGate> {
-    if yolo {
-        // YOLO mode: allow everything.
+    // --yolo / danger-full-access + never: allow everything (no gate).
+    if yolo
+        || (matches!(sandbox_mode, dtcloud_code_permission::SandboxMode::DangerFullAccess)
+            && matches!(approval_policy, dtcloud_code_permission::ApprovalPolicy::Never))
+    {
         return None;
     }
+    let mode = approval_policy.legacy_mode();
     let policy = dtcloud_code_permission::policy_from_config(
-        &config.permissions.mode,
+        mode,
         &config.permissions.deny,
         &config.permissions.allow,
         &config.permissions.ask,

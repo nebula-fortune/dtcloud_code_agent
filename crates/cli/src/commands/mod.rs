@@ -40,7 +40,7 @@ pub fn ensure_providers_or_guide(
         anyhow::bail!(
             "No API key found.\n\
              Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloud-code setup` to create a config file."
+             run `dtcloudcode setup` to create a config file."
         );
     }
 
@@ -84,6 +84,8 @@ pub async fn run(
     max_steps: Option<u32>,
     yolo: bool,
     use_planner: bool,
+    sandbox_mode: dtcloud_code_permission::SandboxMode,
+    approval_policy: dtcloud_code_permission::ApprovalPolicy,
 ) -> anyhow::Result<()> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
@@ -127,7 +129,7 @@ pub async fn run(
     let registry = std::sync::Arc::new(registry);
 
     // Build permission gate.
-    let permission_gate = build_permission_gate(&config, yolo);
+    let permission_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
@@ -148,7 +150,7 @@ pub async fn run(
     // Wire the file sandbox from config (None only when no sandbox section is
     // configured, never in yolo — yolo skips the *permission* gate but the
     // sandbox still confines writes to the workspace).
-    agent = agent.with_sandbox(build_sandbox(&config));
+    agent = agent.with_sandbox(build_sandbox(&config, sandbox_mode));
     // Wire subagent capability for the `subagent` tool.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
 
@@ -182,8 +184,8 @@ pub async fn run(
         // which dropped both — so `--planner` silently bypassed the entire
         // security layer (planner could read ~/.ssh, executor could write
         // /etc/passwd).
-        let coord_gate = build_permission_gate(&config, yolo).map(std::sync::Arc::new);
-        let coord_sandbox = build_sandbox(&config);
+        let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode).map(std::sync::Arc::new);
+        let coord_sandbox = build_sandbox(&config, sandbox_mode);
         let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
             provider.clone(),
             provider,
@@ -220,12 +222,21 @@ pub async fn run(
 fn build_permission_gate(
     config: &dtcloud_code_config::Config,
     yolo: bool,
+    approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    sandbox_mode: dtcloud_code_permission::SandboxMode,
 ) -> Option<dtcloud_code_core::agent::PermissionGate> {
-    if yolo {
+    // --yolo / danger-full-access + never: skip the gate entirely (raw access).
+    if yolo
+        || (matches!(sandbox_mode, dtcloud_code_permission::SandboxMode::DangerFullAccess)
+            && matches!(approval_policy, dtcloud_code_permission::ApprovalPolicy::Never))
+    {
         return None;
     }
+    // Use the approval policy's legacy mode mapping; the policy layer still
+    // honours the explicit deny/allow/ask lists from config.
+    let mode = approval_policy.legacy_mode();
     let policy = dtcloud_code_permission::policy_from_config(
-        &config.permissions.mode,
+        mode,
         &config.permissions.deny,
         &config.permissions.allow,
         &config.permissions.ask,
@@ -233,25 +244,22 @@ fn build_permission_gate(
     Some(dtcloud_code_permission::Gate::new(policy, /* interactive */ false).into_permission_gate())
 }
 
-/// Build a file sandbox from the `[sandbox]` config section.
+/// Build a file sandbox from the `[sandbox]` config section + the active mode.
 ///
-/// Returns `None` only when no sandbox is configured at all (empty workspace
-/// root AND no allow/forbid lists). An empty `workspace_root` is meaningful: it
-/// means "confine to the current working directory", so we still build a
-/// sandbox in that case. This ensures the sandbox can never be silently
-/// bypassed just because the user left `workspace_root` blank.
+/// `read-only` mode still builds a sandbox (to keep the workspace root for
+/// path normalisation) but every write is blocked at check time. `danger-full-access`
+/// builds a sandbox that short-circuits to Ok on every write.
 pub fn build_sandbox(
     config: &dtcloud_code_config::Config,
+    mode: dtcloud_code_permission::SandboxMode,
 ) -> Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>> {
     let sb = &config.sandbox;
-    if sb.workspace_root.is_empty() && sb.allow_write.is_empty() && sb.forbid_read.is_empty() {
-        return None;
-    }
     let sandbox = dtcloud_code_permission::Sandbox::from_config(
         &sb.workspace_root,
         &sb.allow_write,
         &sb.forbid_read,
-    );
+    )
+    .with_mode(mode);
     Some(std::sync::Arc::new(sandbox))
 }
 

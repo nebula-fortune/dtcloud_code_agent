@@ -1,7 +1,23 @@
 //! Sandbox: file-write confinement and read restrictions.
+//!
+//! Implements the Codex-style [`SandboxMode`] presets on top of the existing
+//! workspace_root + allow_write + forbid_read primitives:
+//!
+//! - `ReadOnly`: every write is rejected, regardless of path.
+//! - `WorkspaceWrite` (default): writes inside the workspace root (+ extras)
+//!   are allowed; version-control metadata (`.git`, `.hg`, `.svn`) stays
+//!   read-only even inside the workspace to protect history.
+//! - `DangerFullAccess`: no confinement; the OS is the only limit.
 
+use crate::modes::SandboxMode;
 use dtcloud_code_core::sandbox::FileSandbox;
 use std::path::{Path, PathBuf};
+
+/// Directory base names that remain read-only under `WorkspaceWrite`, so a
+/// stray write/delete can't destroy version-control history. Codex's
+/// `PROTECTED_METADATA_PATH_NAMES` = [".git", ".agents", ".codex"]; we extend
+/// that to other VCS metadata (`.hg`, `.svn`) and our own config dir.
+const PROTECTED_BASENAMES: &[&str] = &[".git", ".hg", ".svn", ".dtcloud-code"];
 
 /// Sandbox configuration.
 #[derive(Debug, Clone)]
@@ -12,6 +28,8 @@ pub struct Sandbox {
     pub allow_write: Vec<PathBuf>,
     /// Directories the agent must not read or list.
     pub forbid_read: Vec<PathBuf>,
+    /// Coarse access preset. Defaults to `WorkspaceWrite`.
+    pub mode: SandboxMode,
 }
 
 impl Sandbox {
@@ -46,13 +64,47 @@ impl Sandbox {
                     p.canonicalize().unwrap_or_else(|_| normalize_lexical(&p))
                 })
                 .collect(),
+            mode: SandboxMode::default(),
         }
+    }
+
+    /// Builder: set the access preset.
+    #[must_use]
+    pub fn with_mode(mut self, mode: SandboxMode) -> Self {
+        self.mode = mode;
+        self
     }
 
     /// Check if a path is allowed for writing.
     /// Resolves symlinks and `..` to prevent escape.
     pub fn check_write(&self, path: &Path) -> Result<(), String> {
+        // DangerFullAccess: skip confinement entirely (OS is the only limit).
+        if matches!(self.mode, SandboxMode::DangerFullAccess) {
+            return Ok(());
+        }
+
         let resolved = self.resolve_path(path);
+
+        // ReadOnly: reject every write before path checks. The error mentions
+        // the preset so the model can surface a useful hint to the user.
+        if matches!(self.mode, SandboxMode::ReadOnly) {
+            return Err(format!(
+                "write to '{}' blocked by read-only sandbox (switch to --sandbox workspace-write to allow writes)",
+                path.display()
+            ));
+        }
+
+        // WorkspaceWrite: protect VCS / config metadata even inside the
+        // workspace. A path is protected if any ancestor component (or the
+        // leaf itself) is one of PROTECTED_BASENAMES. We check the lexical
+        // form BEFORE canonicalizing so a symlinked `.git` is still caught
+        // after `resolve_path` (which canonicalizes when the target exists).
+        if path_component_protected(&resolved) || path_component_protected(path) {
+            return Err(format!(
+                "write to '{}' blocked: version-control / config metadata is read-only under workspace-write",
+                path.display()
+            ));
+        }
 
         // Check workspace root.
         if resolved.starts_with(&self.workspace_root) {
@@ -94,6 +146,12 @@ impl Sandbox {
         Ok(())
     }
 
+    /// Current access preset.
+    #[must_use]
+    pub fn mode(&self) -> SandboxMode {
+        self.mode
+    }
+
     /// Resolve a path: canonicalize if exists, otherwise normalize lexically
     /// (collapsing `..`) against the workspace root. The previous version just
     /// `join`ed non-existent paths without resolving `..`, which let
@@ -114,6 +172,22 @@ impl Sandbox {
         };
         normalize_lexical(&joined)
     }
+}
+
+/// Whether any component of `path` (or the leaf itself) is a protected VCS /
+/// config metadata basename. Used to keep `.git/`, `.hg/`, `.svn/`,
+/// `.dtcloud-code/` read-only even under `WorkspaceWrite`.
+fn path_component_protected(path: &Path) -> bool {
+    for comp in path.components() {
+        if let std::path::Component::Normal(os) = comp {
+            if let Some(s) = os.to_str() {
+                if PROTECTED_BASENAMES.contains(&s) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Lexically normalize a path: resolve `.` and `..` segments without touching
@@ -157,6 +231,7 @@ impl Default for Sandbox {
             workspace_root: workspace_root.canonicalize().unwrap_or(workspace_root),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
+            mode: SandboxMode::default(),
         }
     }
 }
@@ -184,6 +259,7 @@ mod tests {
             workspace_root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
+            mode: SandboxMode::WorkspaceWrite,
         }
     }
 
@@ -231,6 +307,7 @@ mod tests {
             workspace_root: tmp.canonicalize().unwrap(),
             allow_write: Vec::new(),
             forbid_read: vec![secret.canonicalize().unwrap()],
+            mode: SandboxMode::WorkspaceWrite,
         };
         let res = sb.check_read(&secret.join("id_rsa"));
         assert!(res.is_err(), "forbid_read must block, got {res:?}");
@@ -247,5 +324,67 @@ mod tests {
         // starts_with(workspace) check — intended).
         let p = normalize_lexical(Path::new("/a/../../../etc"));
         assert_eq!(p, PathBuf::from("/../../etc"));
+    }
+
+    #[test]
+    fn read_only_mode_blocks_all_writes_even_in_workspace() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_ro");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::ReadOnly);
+        let res = sb.check_write(&tmp.join("any.rs"));
+        assert!(res.is_err(), "read-only must block in-workspace writes");
+        assert!(
+            res.unwrap_err().contains("read-only"),
+            "error should mention the preset"
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn danger_full_access_allows_outside_workspace() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_danger");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::DangerFullAccess);
+        // Even /etc/passwd is allowed at the sandbox layer (the OS still owns
+        // real enforcement; this is intentional for container/VM use).
+        assert!(sb.check_write(Path::new("/etc/passwd")).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn workspace_write_protects_dotgit_even_inside_workspace() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_git");
+        let git_dir = tmp.join(".git");
+        std::fs::create_dir_all(&git_dir).unwrap();
+        let sb = sandbox_in(&tmp); // default WorkspaceWrite
+        // A write inside .git/ must be rejected even though .git/ is inside
+        // the workspace root.
+        let res = sb.check_write(&git_dir.join("config"));
+        assert!(res.is_err(), ".git must be read-only: {res:?}");
+        assert!(
+            res.unwrap_err().contains("read-only"),
+            "error should explain the protection"
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn workspace_write_protects_nested_dotgit_path() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_git2");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sb = sandbox_in(&tmp);
+        // A non-existent path whose components include `.git`.
+        let res = sb.check_write(&tmp.join("subdir/.git/refs/heads/main"));
+        assert!(res.is_err(), "nested .git path must be blocked: {res:?}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn workspace_write_allows_normal_files() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_ok");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sb = sandbox_in(&tmp);
+        assert!(sb.check_write(&tmp.join("src/main.rs")).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
     }
 }

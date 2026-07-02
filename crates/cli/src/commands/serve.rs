@@ -67,24 +67,17 @@ pub async fn serve(
         session_id,
     };
 
-    // Build the agent. In yolo mode, no permission gate; otherwise the
-    // non-interactive web context denies `ask` decisions (there is no stdin to
-    // prompt against). Previously `ask` silently allowed, bypassing the policy.
+    // Build the agent. Approval/sandbox follow the Codex-style defaults
+    // (workspace-write + untrusted). In this non-interactive web context an
+    // `ask` decision DENIES (no stdin to prompt against).
+    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    if !yolo {
-        let policy = dtcloud_code_permission::policy_from_config(
-            &config.permissions.mode,
-            &config.permissions.deny,
-            &config.permissions.allow,
-            &config.permissions.ask,
-        );
-        agent = agent.with_permission_gate(
-            dtcloud_code_permission::Gate::new(policy, /* interactive */ false)
-                .into_permission_gate(),
-        );
+    if let Some(gate) = super::build_permission_gate(&config, yolo, approval_policy, sandbox_mode) {
+        agent = agent.with_permission_gate(gate);
     }
-    agent = agent.with_sandbox(super::build_sandbox(&config));
+    agent = agent.with_sandbox(super::build_sandbox(&config, sandbox_mode));
     // Wire subagent capability.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     let agent = Arc::new(Mutex::new(agent));
