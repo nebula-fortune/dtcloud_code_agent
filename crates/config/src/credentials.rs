@@ -108,13 +108,42 @@ fn restrict_dir(_path: &Path) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    // `HOME` and other env vars are process-global and `std::env::set_var`
+    // is `unsafe` in recent toolchains for that reason: a second test
+    // thread racing on env mutations produces UB-shaped flakiness (lost
+    // values, reads of stale/foreign HOME, etc.). Serialise every test in
+    // this module that touches env behind one mutex, and have a RAII
+    // guard restore HOME on drop so a panic mid-test cannot leave HOME
+    // pointing at a temp dir for every later test in the binary.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct HomeGuard(Option<String>);
+
+    impl HomeGuard {
+        fn install(new_home: &std::path::Path) -> Self {
+            let prev = std::env::var("HOME").ok();
+            std::env::set_var("HOME", new_home);
+            Self(prev)
+        }
+    }
+
+    impl Drop for HomeGuard {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
+            }
+        }
+    }
 
     #[test]
     fn parse_skips_blank_comments_and_bad_lines() {
-        // Round-trip a couple of keys via the in-memory parser path used by
-        // load_all, by writing to a temp HOME. The path is per-PID AND
-        // per-thread (using current nanos) so parallel test threads don't
-        // race on the same `~/.dtcloud-code/credentials` file.
+        let _env_lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        // Per-PID + per-nanos tmp path so the on-disk `credentials` file
+        // itself never collides between parallel test binaries.
         let tmp = std::env::temp_dir().join(format!(
             "dtcloud-cred-test-{}-{}",
             std::process::id(),
@@ -125,8 +154,7 @@ mod tests {
         ));
         std::fs::remove_dir_all(&tmp).ok();
         std::fs::create_dir_all(&tmp).unwrap();
-        let prev_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", &tmp);
+        let _home = HomeGuard::install(&tmp);
 
         set("DEEPSEEK_API_KEY", "sk-abc").unwrap();
         set("OPENAI_API_KEY", "sk-xyz").unwrap();
@@ -145,12 +173,14 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
 
-        std::env::set_var("HOME", prev_home.unwrap_or_default());
         std::fs::remove_dir_all(&tmp).ok();
+        // _home drops here -> HOME restored
     }
 
     #[test]
     fn apply_to_env_does_not_override_existing() {
+        let _env_lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
         std::env::set_var("DTCLOUD_TEST_APPLY_EXISTING", "from-env");
         // Cannot easily seed the file here, but the guard logic is:
         // existing env var wins. Verify by ensuring the env var stays.
