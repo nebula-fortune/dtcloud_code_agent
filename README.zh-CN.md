@@ -85,27 +85,35 @@ api_key_env = "DEEPSEEK_API_KEY"
 [tools]
 enabled = []                  # 留空/省略 = 全部内置工具
 bash_timeout_seconds = 120
+## 开发
 
-[permissions]
-mode  = "ask"                 # ask|allow|deny
-deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
-allow = []
+```bash
+just fmt         # 格式化所有代码（gitoxide, rustfmt）
+just clippy      # clippy 代码检查
+just test        # 运行所有测试
+just audit       # cargo-deny 依赖审计
+just spell       # codespell 拼写检查
+just machete     # 检测未使用依赖
+just check       # 全部检查（fmt + clippy + test）
+
+cargo build --release  # 发布二进制
 ```
 
-解析顺序：**命令行标志 > `./dtcloud-code.toml` > `~/.dtcloud-code/config.toml` > 内置默认值**。
-
-## 架构
+### 项目结构
 
 ```
 crates/
-├── core/                   # Provider/Tool trait, Session, Agent, Coordinator, Compaction, auth, memory, skills, plugin_install, bg_session
-├── config/                 # TOML 加载与解析
+├── cli/                    # main.rs，命令：setup/run/chat/serve/plugin/login/logout
+├── config/                # TOML 加载与解析
+├── core/                  # Agent、Coordinator、Provider/Tool trait、Session、Compaction、auth、bg_session
+│   └── src/agent/         # agent/mod.rs（impl）+ agent/types.rs（类型定义）
+├── memory/                 # 独立 Memory crate（session持久化、BM25检索）
+├── permission/            # 策略、门控、沙箱、审批器、Bash安全
+├── plugin/                 # MCP 客户端（stdio + streamable-http）
 ├── provider-openai/        # OpenAI 兼容流式实现（SSE）
-├── tool-builtin/           # 19 个内置工具
-├── tool-codegraph/         # 11 个代码智能工具
-├── permission/             # 策略、门控、沙箱、审批器、Bash 安全
-├── plugin/                 # MCP 客户端（stdio + streamable-http），ToolAdapter
-└── cli/                    # main.rs，子命令：setup/run/chat/serve/plugin/login/logout
+├── secrets/               # api_key 统一获取（配置直写 → 环境变量 → OS Keyring）
+├── tool-builtin/          # 19 个内置工具
+└── tool-codegraph/        # 11 个代码智能工具（tree-sitter）
 ```
 
 依赖方向（无环）：`cli → {core, plugin, config} → {tool, provider}`。

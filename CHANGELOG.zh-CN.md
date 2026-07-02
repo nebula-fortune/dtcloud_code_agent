@@ -2,6 +2,26 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [0.3.0] — 2026-07-02
+
+### 架构
+
+- **新增 crate `dtcloud-code-secrets`**：统一 `api_key` 获取链（配置直写 → 环境变量 → OS Keyring）。通过 `keyring` crate 支持 Linux libsecret / macOS Keychain / Windows Credential Manager，WASM 平台自动降级。
+- **新增 crate `dtcloud-code-memory`**：从 `core` 拆分为独立 crate，支持 session 持久化与 BM25 检索。
+- **`agent` 模块拆分**：拆分为 `agent/mod.rs`（impl，579行）+ `agent/types.rs`（类型定义）。
+- **`chat` 命令拆分**：拆分为 `commands/chat/mod.rs`（主函数）+ `commands/chat/handlers.rs`（斜杠命令处理器）。
+- **新增 `justfile`**：统一开发任务（`fmt`、`clippy`、`test`、`audit`、`spell`、`machete`、`check`）。
+
+### CI / 质量
+
+- **`cargo-deny`**：新增依赖审计，配置许可证白名单（MIT/Apache/BSD/ISC/Zlib/Unicode-3.0/CDLA-Permissive-2.0）。
+- **`cargo-machete`**：新增未使用依赖检测（`--with-metadata` 模式，无 false positive）。
+- **`codespell`**：新增拼写检查，忽略 `ratatui`/`serde` 误报。
+
+### Bug 修复
+
+- **provider merge 逻辑**：修复 `merge_into()` 对 `providers` 整体替换问题，改为按 name 匹配合并，`api_key` 配置直写现在正确生效。
+
 ## [0.2.0] — 2026-07-01
 
 ### 代码质量

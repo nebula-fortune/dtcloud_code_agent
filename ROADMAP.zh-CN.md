@@ -214,9 +214,45 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 |---|------|----------|
 | 6.9 | **LSP 集成** | 新 crate `dtcloud-code-lsp`：tower-lsp 客户端，goToDefinition/findReferences/hover/callHierarchy，自动检测项目语言启动对应 LSP |
 | 6.10 | **子代理系统** | `@general`/`@explore`/`@scout` 子代理，主代理可 spawn 并行子任务，结果回灌 |
-| 6.11 | **SQLite 持久化** | 迁移 JSONL → SQLite（session/消息/memory），结构化查询 + 索引 |
+### 6.11 | **SQLite 持久化** | 迁移 JSONL → SQLite（session/消息/memory），结构化查询 + 索引 |
 
 **Phase 6 总预估**：~23 小时，完成后对标 OpenCode 核心体验。
 
 - [OpenCode](https://opencode.ai) — 体验对标参考（Plan/Build、@文件、LSP、子代理）
 - [D1Box Codex](https://gitee.com/d1box/codex) — 参考项目
+
+---
+
+## Phase 7：参考 D1box Codex 优化工程实践（✅ 2026-07-02 完成）
+
+参考 [D1box Codex](https://gitee.com/d1box/codex) 实施以下工程改进：
+
+### 模块拆分（Codex <500 LOC 软规则 / <800 LOC 硬规则）
+
+| 模块 | 拆分前 | 拆分后 |
+|------|--------|--------|
+| `agent.rs` (657行) | `agent/mod.rs` (impl) + `agent/types.rs` (types) | 579+94 行 |
+| `chat.rs` (587行) | `chat/mod.rs` (主函数) + `chat/handlers.rs` (斜杠处理) | 300+299 行 |
+
+### 统一开发任务（`justfile`）
+
+```just
+fmt     := "cargo fmt --all && gitoxide fmt"
+clippy  := "cargo clippy --all-targets -- -D warnings"
+test    := "cargo test --workspace"
+audit   := "cargo deny check advisories licenses bans sources"
+spell   := "pip install codespell && codespell -S '*.lock' -L 'ratatui,serde'"
+machete := "cargo machete --with-metadata"
+check   := "fmt && clippy && test"
+```
+
+### 依赖审计
+
+- `cargo-deny`：许可证白名单 + 安全漏洞监控
+- `cargo-machete`：`--with-metadata` 模式，消除 false positive
+- `codespell`：拼写检查，ignore `ratatui`/`serde`
+
+### 架构演进
+
+- 新增 `dtcloud-code-secrets`：统一 secrets 获取（配置直写 → 环境变量 → OS Keyring）
+- 新增 `dtcloud-code-memory`：独立 Memory crate
