@@ -30,16 +30,28 @@ impl SkillRegistry {
         Self::default()
     }
 
+    /// Load skills from both a caller-supplied home directory (treated as
+    /// `~/.dtcloud-code/skills/`) and the current working directory
+    /// (treated as `./.dtcloud-code/skills/`).
+    ///
+    /// Exists so tests can pass a temp `HOME` and `cwd` instead of mutating
+    /// the process-global env (which is racy across parallel test binaries).
+    pub fn load_all_from(&mut self, home: &Path, cwd: &Path) {
+        let global_dir = home.join(".dtcloud-code").join("skills");
+        self.load_from_dir(&global_dir);
+        let project_dir = cwd.join(".dtcloud-code").join("skills");
+        self.load_from_dir(&project_dir);
+    }
+
     /// Load skills from both global and project directories.
     pub fn load_all(&mut self) {
         // Global: ~/.dtcloud-code/skills/
-        if let Ok(home) = std::env::var("HOME") {
-            let global_dir = PathBuf::from(home).join(".dtcloud-code").join("skills");
-            self.load_from_dir(&global_dir);
-        }
-        // Project: .dtcloud-code/skills/
-        let project_dir = PathBuf::from(".dtcloud-code").join("skills");
-        self.load_from_dir(&project_dir);
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        // Project: .dtcloud-code/skills/ (relative to cwd)
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        self.load_all_from(&home, &cwd);
     }
 
     /// Load skills from a directory of SKILL.md files.
