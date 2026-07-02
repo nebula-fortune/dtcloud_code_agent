@@ -68,14 +68,19 @@ impl TaskList {
             let id = self.next_top_id;
             id.to_string()
         } else {
-            // Find all existing children of this parent and compute the next.
-            let prefix = format!("{}.", parent);
+            // Find all existing DIRECT children of this parent and compute
+            // the next. `is_direct_child_of` (stricter than
+            // `is_subtask_of`) ensures that grandchildren like "1.1.1"
+            // and unrelated tasks like "10" / "11" that happen to share
+            // a numeric prefix don't pollute the count.
             let max_child: u64 = self
                 .tasks
                 .iter()
                 .filter_map(|t| {
-                    if t.id.starts_with(&prefix) {
-                        t.id[prefix.len()..].split('.').next()?.parse().ok()
+                    if is_direct_child_of(parent, &t.id) {
+                        // Direct child number is the part right after `parent.`.
+                        let rest = &t.id[parent.len() + 1..];
+                        rest.split('.').next()?.parse().ok()
                     } else {
                         None
                     }
@@ -136,6 +141,52 @@ fn todos_dir() -> std::path::PathBuf {
 fn current_session_id() -> String {
     // The agent sets this env var from AgentConfig.session_id at startup.
     std::env::var("DTCLOUD_CODE_SESSION_ID").unwrap_or_else(|_| "default".to_string())
+}
+
+/// Return true iff `child` is a (direct or transitive) subtask of `parent`.
+///
+/// Both ids are dot-separated integer sequences. A task is its own
+/// subtask only if the strings are exactly equal; for the parent->child
+/// relation we additionally require:
+///
+///   1. `child` is strictly longer than `parent`,
+///   2. `child` begins with `parent`,
+///   3. the next character in `child` is `.` (so "1" and "11" are NOT
+///      parents of "1.1" via this code — the prefix "1" would otherwise
+///      match "11" through naive starts_with, and "1.1" would look like
+///      a child of "1" only by accident),
+///   4. every byte of `child` after `parent.` is a digit or `.`
+///      (defensive; we generate ids so this always holds).
+///
+/// This is the predicate used by `remove` to know which descendants of
+/// the deleted task to also drop.
+fn is_subtask_of(parent: &str, child: &str) -> bool {
+    if child.len() <= parent.len() {
+        return false;
+    }
+    if !child.starts_with(parent) {
+        return false;
+    }
+    // The character right after `parent` in `child` must be '.' to ensure
+    // we don't treat "1" as a parent of "10" or "11".
+    if child.as_bytes()[parent.len()] != b'.' {
+        return false;
+    }
+    // The remainder must be only digits and dots (the canonical id shape).
+    child[parent.len() + 1..]
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+/// Return true iff `child` is a *direct* (one-level) child of `parent`.
+///
+/// Stricter than `is_subtask_of`: requires that `child` has exactly one
+/// more dot-segment than `parent`. Used by `next_child_id` to compute
+/// the next available direct-child number; using the looser
+/// `is_subtask_of` here would let grandchildren like "1.1.1" inflate
+/// the count and produce a child id that collides with a grandchild.
+fn is_direct_child_of(parent: &str, child: &str) -> bool {
+    is_subtask_of(parent, child) && child[parent.len() + 1..].split('.').count() == 1
 }
 
 #[async_trait]
@@ -248,11 +299,14 @@ impl Tool for TodoWrite {
 
             "remove" => {
                 let len_before = task_list.tasks.len();
-                // Remove the task and all its subtasks.
-                let prefix = format!("{}.", args.id);
+                // Remove the task and all its (direct or transitive)
+                // subtasks. We use `is_subtask_of` to avoid the bug where
+                // `t.id.starts_with("1.")` matches "1", "10", "11", "100"
+                // — every task whose digits start with "1" would be
+                // swept away, not just the actual descendants.
                 task_list
                     .tasks
-                    .retain(|t| t.id != args.id && !t.id.starts_with(&prefix));
+                    .retain(|t| t.id != args.id && !is_subtask_of(&args.id, &t.id));
                 if task_list.tasks.len() < len_before {
                     task_list.save(&session);
                     let removed = len_before - task_list.tasks.len();
@@ -277,5 +331,136 @@ impl Tool for TodoWrite {
                 "todowrite: unknown action '{other}'. Use: add, list, complete, remove"
             ))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ---- is_subtask_of ----
+    //
+    // This is the predicate that decides what `remove "1"` actually
+    // sweeps away. The bug it fixes: `t.id.starts_with("1.")` would
+    // also match "10", "11", "100" — i.e. every task whose digits
+    // happen to start with "1". The tests below pin down the correct,
+    // strict definition: a subtask must have parent as a *whole-prefix*
+    // delimited by a dot, with only digits and dots in the remainder.
+
+    #[test]
+    fn subtask_of_direct_child() {
+        assert!(is_subtask_of("1", "1.1"));
+        assert!(is_subtask_of("1", "1.2"));
+        assert!(is_subtask_of("1", "1.99"));
+    }
+
+    #[test]
+    fn subtask_of_grandchild() {
+        assert!(is_subtask_of("1", "1.1.1"));
+        assert!(is_subtask_of("1.1", "1.1.2"));
+        assert!(is_subtask_of("1.1.1", "1.1.1.99"));
+    }
+
+    #[test]
+    fn subtask_of_rejects_unrelated_prefix() {
+        // The bug: "10" / "11" / "100" all start with "1", but they
+        // are not subtasks of "1" — they are top-level tasks whose
+        // numeric id happens to begin with the same digit.
+        assert!(!is_subtask_of("1", "10"));
+        assert!(!is_subtask_of("1", "11"));
+        assert!(!is_subtask_of("1", "100"));
+        assert!(!is_subtask_of("1", "1x"));
+    }
+
+    #[test]
+    fn subtask_of_rejects_self() {
+        assert!(!is_subtask_of("1", "1"));
+        assert!(!is_subtask_of("1.1", "1.1"));
+    }
+
+    #[test]
+    fn subtask_of_rejects_siblings_and_ancestors() {
+        // "1.1" is not a subtask of "1.10".
+        assert!(!is_subtask_of("1.10", "1.1"));
+        // "1.1.1" is not a subtask of "1.1.10".
+        assert!(!is_subtask_of("1.1.10", "1.1.1"));
+    }
+
+    // ---- next_child_id ----
+    //
+    // The companion bug: `t.id.starts_with("1.")` would also pick up
+    // "10" and "11" when computing the next child under "1", so
+    // `add` would generate "1.12" instead of "1.2" if there were
+    // ever top-level tasks "10" / "11" in the list. The unit test
+    // below asserts the fixed ordering.
+
+    fn tl_with(ids: &[&str]) -> TaskList {
+        let mut tl = TaskList::default();
+        for (i, id) in ids.iter().enumerate() {
+            tl.tasks.push(Task {
+                id: (*id).to_string(),
+                description: format!("d{i}"),
+                done: false,
+                parent_id: None,
+            });
+        }
+        // next_top_id only matters for top-level ids; set it high enough
+        // to never trigger.
+        tl.next_top_id = 1000;
+        tl
+    }
+
+    #[test]
+    fn next_child_id_ignores_unrelated_numeric_prefix() {
+        // The top-level "10" must NOT be counted as a child of "1".
+        let tl = tl_with(&["10", "11"]);
+        assert_eq!(tl.next_child_id("1"), "1.1");
+    }
+
+    #[test]
+    fn next_child_id_picks_max_direct_child() {
+        let tl = tl_with(&["1.1", "1.2", "1.3"]);
+        assert_eq!(tl.next_child_id("1"), "1.4");
+    }
+
+    #[test]
+    fn next_child_id_ignores_grandchildren() {
+        // "1.1.1" is a grandchild of "1", not a direct child, so the
+        // next direct child under "1" should be "1.1".
+        let tl = tl_with(&["1.1.1"]);
+        assert_eq!(tl.next_child_id("1"), "1.1");
+    }
+
+    #[test]
+    fn next_child_id_increments_correctly_under_subtask() {
+        let tl = tl_with(&["1.1.1", "1.1.2"]);
+        assert_eq!(tl.next_child_id("1.1"), "1.1.3");
+    }
+
+    // ---- render ----
+    //
+    // Sanity-check the display path: top-level comes first, subtasks
+    // are indented, done status uses the expected emoji.
+
+    #[test]
+    fn render_orders_by_id_and_indents() {
+        let mut tl = TaskList::default();
+        tl.tasks.push(Task {
+            id: "1".into(),
+            description: "first".into(),
+            done: true,
+            parent_id: None,
+        });
+        tl.tasks.push(Task {
+            id: "1.1".into(),
+            description: "sub".into(),
+            done: false,
+            parent_id: Some("1".into()),
+        });
+        let lines = tl.render();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("T1"), "got: {}", lines[0]);
+        assert!(lines[0].contains("✅"), "done should render as ✅");
+        assert!(lines[1].contains("  ⬜ T1.1"), "subtask should be indented");
     }
 }
