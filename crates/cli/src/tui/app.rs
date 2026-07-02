@@ -40,13 +40,22 @@ impl App {
                     self.file_picker.refresh(&self.all_files);
                     return None;
                 }
+                // cursor_pos is a BYTE index (String's native unit); advance
+                // by the char's byte length so multibyte chars (中文/emoji)
+                // don't desync it and panic on the next insert/remove.
                 self.input.insert(self.cursor_pos, c);
-                self.cursor_pos += 1;
+                self.cursor_pos += c.len_utf8();
                 None
             }
             KeyCode::Backspace => {
                 if self.cursor_pos > 0 {
-                    self.cursor_pos -= 1;
+                    // Delete the whole char (1-4 bytes) before the cursor.
+                    let prev_len = self.input[..self.cursor_pos]
+                        .chars()
+                        .next_back()
+                        .map(|c| c.len_utf8())
+                        .unwrap_or(0);
+                    self.cursor_pos -= prev_len;
                     self.input.remove(self.cursor_pos);
                 }
                 None
@@ -59,13 +68,25 @@ impl App {
             }
             KeyCode::Left => {
                 if self.cursor_pos > 0 {
-                    self.cursor_pos -= 1;
+                    // Move back one char (not one byte).
+                    let prev_len = self.input[..self.cursor_pos]
+                        .chars()
+                        .next_back()
+                        .map(|c| c.len_utf8())
+                        .unwrap_or(0);
+                    self.cursor_pos -= prev_len;
                 }
                 None
             }
             KeyCode::Right => {
                 if self.cursor_pos < self.input.len() {
-                    self.cursor_pos += 1;
+                    // Move forward one char (not one byte).
+                    let next_len = self.input[self.cursor_pos..]
+                        .chars()
+                        .next()
+                        .map(|c| c.len_utf8())
+                        .unwrap_or(0);
+                    self.cursor_pos += next_len;
                 }
                 None
             }

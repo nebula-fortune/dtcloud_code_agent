@@ -34,64 +34,209 @@ pub fn render(f: &mut Frame, app: &App) {
 }
 
 fn render_chat(f: &mut Frame, app: &App, area: Rect) {
-    let items: Vec<ListItem> = app
-        .entries
-        .iter()
-        .map(|entry| match entry {
+    // Build the transcript as styled lines, then pre-wrap each line to the
+    // available width. We MUST NOT combine `skip(start)` (tail-anchoring) with
+    // `Paragraph::Wrap`: Wrap splits one logical line into many display rows,
+    // so a row-count-based skip underestimates visible height and content
+    // overflows the area, causing the redraw pile-up seen previously. Instead
+    // we wrap manually with Unicode-width awareness so logical == display rows.
+    let inner_width = area.width.saturating_sub(1) as usize; // 1-col left pad
+
+    let mut lines: Vec<Line> = Vec::new();
+
+    // Title line.
+    lines.push(Line::from(Span::styled(
+        " DTCloud Code Agent ",
+        Style::default()
+            .fg(Color::Magenta)
+            .add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(""));
+
+    for entry in &app.entries {
+        match entry {
             ChatEntry::User(msg) => {
-                let lines: Vec<Line> = msg
-                    .lines()
-                    .map(|l| {
-                        Line::from(Span::styled(
-                            format!("  {l}"),
-                            Style::default().fg(Color::Green),
-                        ))
-                    })
-                    .collect();
-                let mut all = vec![Line::from(Span::styled(
+                lines.push(Line::from(Span::styled(
                     "❯ 你",
                     Style::default()
                         .fg(Color::Green)
                         .add_modifier(Modifier::BOLD),
-                ))];
-                all.extend(lines);
-                ListItem::new(all)
+                )));
+                for l in msg.lines() {
+                    let raw = Line::from(Span::styled(
+                        format!("  {l}"),
+                        Style::default().fg(Color::Green),
+                    ));
+                    lines.extend(wrap_line(&raw, inner_width));
+                }
+                lines.push(Line::from(""));
             }
             ChatEntry::Assistant(msg) => {
-                let lines: Vec<Line> = msg
-                    .lines()
-                    .map(|l| {
-                        Line::from(Span::styled(
-                            format!("  {l}"),
-                            Style::default().fg(Color::Cyan),
-                        ))
-                    })
-                    .collect();
-                let mut all = vec![Line::from(Span::styled(
+                lines.push(Line::from(Span::styled(
                     "◆ 助手",
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
-                ))];
-                all.extend(lines);
-                ListItem::new(all)
+                )));
+                // Markdown rendering produces logical lines; wrap each to width.
+                for l in crate::tui::markdown::render(msg) {
+                    lines.extend(wrap_line(&l, inner_width));
+                }
+                lines.push(Line::from(""));
             }
-            ChatEntry::System(msg) => ListItem::new(Line::from(Span::styled(
-                format!("ℹ {msg}"),
-                Style::default().fg(Color::DarkGray),
-            ))),
-        })
-        .collect();
+            ChatEntry::System(msg) => {
+                let raw = Line::from(Span::styled(
+                    format!("ℹ {msg}"),
+                    Style::default().fg(Color::DarkGray),
+                ));
+                lines.extend(wrap_line(&raw, inner_width));
+            }
+        }
+    }
 
-    let chat = List::new(items).block(
-        Block::default().borders(Borders::NONE).title(Span::styled(
-            " DTCloud Code Agent ",
-            Style::default()
-                .fg(Color::Magenta)
-                .add_modifier(Modifier::BOLD),
-        )),
-    );
+    // Tail-anchor: now that logical == display rows, skip is exact.
+    let content_height = area.height.saturating_sub(1) as usize;
+    let total = lines.len();
+    let start = total.saturating_sub(content_height);
+    let visible: Vec<Line> = lines.into_iter().skip(start).collect();
+
+    let chat = Paragraph::new(visible);
     f.render_widget(chat, area);
+}
+
+/// Wrap a single styled `Line` into multiple lines no wider than `max_width`
+/// display cells. Uses `UnicodeWidthChar` so CJK (width 2) and emoji count
+/// correctly. Breaks only at span boundaries and on spaces; long unbreakable
+/// tokens are hard-split as a last resort.
+fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
+    use unicode_width::UnicodeWidthChar;
+
+    if max_width == 0 {
+        // Rebuild as 'static by cloning span contents into owned strings.
+        return vec![cells_to_line(
+            line.spans
+                .iter()
+                .flat_map(|s| s.content.chars().map(|c| (c, s.style)))
+                .collect(),
+        )];
+    }
+    // Flatten to (char, style) pairs.
+    let mut cells: Vec<(char, Style)> = Vec::new();
+    for span in &line.spans {
+        for ch in span.content.chars() {
+            cells.push((ch, span.style));
+        }
+    }
+
+    // First pass: split by existing whitespace into words, tracking each
+    // word's char+style sequence and its display width.
+    let mut words: Vec<(Vec<(char, Style)>, usize, bool)> = Vec::new(); // (cells, width, starts_with_space)
+    let mut cur: Vec<(char, Style)> = Vec::new();
+    let mut cur_w = 0usize;
+    let mut leading_space = false;
+    let mut in_space = false;
+    for (ch, st) in cells {
+        if ch.is_whitespace() {
+            if !cur.is_empty() {
+                words.push((std::mem::take(&mut cur), cur_w, leading_space));
+                cur_w = 0;
+                leading_space = false;
+            }
+            in_space = true;
+        } else {
+            if in_space {
+                // record that the next word had a preceding space
+                if words.is_empty() && cur.is_empty() {
+                    leading_space = true;
+                }
+                in_space = false;
+            }
+            let w = UnicodeWidthChar::width(ch).unwrap_or(0);
+            cur.push((ch, st));
+            cur_w += w;
+        }
+    }
+    if !cur.is_empty() {
+        words.push((cur, cur_w, leading_space));
+    }
+
+    // Greedy line fill.
+    let mut out: Vec<Line<'static>> = Vec::new();
+    let mut row: Vec<(char, Style)> = Vec::new();
+    let mut row_w = 0usize;
+
+    for (word_cells, word_w, had_space) in words {
+        // Hard-split a word that is itself wider than the line.
+        if word_w > max_width {
+            // flush current row first
+            if !row.is_empty() {
+                out.push(cells_to_line(std::mem::take(&mut row)));
+                row_w = 0;
+            }
+            let mut seg: Vec<(char, Style)> = Vec::new();
+            let mut seg_w = 0;
+            for (ch, st) in word_cells {
+                let w = UnicodeWidthChar::width(ch).unwrap_or(0);
+                if seg_w + w > max_width && !seg.is_empty() {
+                    out.push(cells_to_line(std::mem::take(&mut seg)));
+                    seg_w = 0;
+                }
+                seg.push((ch, st));
+                seg_w += w;
+            }
+            if !seg.is_empty() {
+                row = seg;
+                row_w = seg_w;
+            }
+            continue;
+        }
+
+        let need = if row.is_empty() { 0 } else { if had_space { 1 } else { 0 } } + word_w;
+        if row_w + need > max_width && !row.is_empty() {
+            out.push(cells_to_line(std::mem::take(&mut row)));
+            row_w = 0;
+            // start fresh with the word (drop its leading space at line start)
+        } else {
+            if !row.is_empty() && had_space {
+                row.push((' ', row.first().map(|(_, s)| *s).unwrap_or_default()));
+                row_w += 1;
+            }
+        }
+        // append word
+        for (ch, st) in word_cells {
+            row.push((ch, st));
+        }
+        row_w += word_w;
+    }
+    if !row.is_empty() {
+        out.push(cells_to_line(row));
+    }
+    if out.is_empty() {
+        out.push(Line::from(""));
+    }
+    out
+}
+
+fn cells_to_line(cells: Vec<(char, Style)>) -> Line<'static> {
+    // Coalesce consecutive cells with equal style into one Span for efficiency.
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut buf = String::new();
+    let mut cur_style: Option<Style> = None;
+    for (ch, st) in cells {
+        if cur_style.is_some() && cur_style != Some(st) {
+            if !buf.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut buf), cur_style.unwrap()));
+            }
+            cur_style = Some(st);
+        } else if cur_style.is_none() {
+            cur_style = Some(st);
+        }
+        buf.push(ch);
+    }
+    if !buf.is_empty() {
+        spans.push(Span::styled(buf, cur_style.unwrap_or_default()));
+    }
+    Line::from(spans)
 }
 
 fn render_input(f: &mut Frame, app: &App, area: Rect) {

@@ -159,7 +159,33 @@ allow = []
     if is_user_level {
         eprintln!("  (user-level config — applies to all projects without a local dtcloud-code)");
     }
-    eprintln!("  Set your API key: export {api_key_env}=sk-...");
-    eprintln!("  Then run: dtcloud-code chat");
+
+    // Step 4 (optional): persist the API key so the user doesn't have to
+    // `export` it every time. Mirrors the interactive key prompt: the key
+    // is stored in ~/.dtcloud-code/credentials (mode 0600), and a real
+    // env var still takes precedence. Skipping keeps the legacy behavior.
+    eprintln!();
+    eprint!("\x1b[1m现在输入 {api_key_env} 可保存（回车跳过，稍后用 export 或再跑 setup）:\x1b[0m ");
+    io::stderr().flush().map_err(|e| e.to_string())?;
+    let mut key = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut key)
+        .map_err(|e| e.to_string())?;
+    let key = key.trim();
+    if key.is_empty() {
+        eprintln!("已跳过。请手动设置: export {api_key_env}=sk-...");
+    } else {
+        match dtcloud_code_config::credentials::set(&api_key_env, key) {
+            Ok(()) => {
+                eprintln!("\x1b[32m✓ 已保存到 ~/.dtcloud-code/credentials（权限 0600）\x1b[0m");
+                eprintln!("  以后自动加载；如需修改可编辑该文件或用环境变量覆盖。");
+            }
+            Err(e) => {
+                eprintln!("\x1b[33m保存凭据失败 ({e})。请手动设置: export {api_key_env}=sk-...\x1b[0m");
+            }
+        }
+    }
+    eprintln!("  然后运行: dtcloud-code");
     Ok(())
 }

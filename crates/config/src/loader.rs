@@ -61,6 +61,11 @@ pub fn load(project_config: Option<&Path>, model_override: Option<&str>) -> Resu
 /// when no config file exists. This enables zero-config operation:
 /// `dtcloud-code "explain this"` works immediately if `DEEPSEEK_API_KEY` is set.
 pub fn load_or_auto(model_override: Option<&str>) -> Config {
+    // Apply persisted credentials (from ~/.dtcloud-code/credentials) to the
+    // current process BEFORE the env-var scan below, so a key saved by the
+    // interactive prompt or `setup` is picked up. Real env vars always win.
+    crate::credentials::apply_to_env();
+
     // Try the standard load chain first.
     if let Ok(cfg) = load(None, model_override) {
         if !cfg.providers.is_empty() {

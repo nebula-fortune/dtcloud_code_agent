@@ -18,6 +18,64 @@ pub async fn setup() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Load config; if no API key is configured, interactively guide the user
+/// through entering one when stdin is a TTY. Non-interactive contexts (piped
+/// stdin, scripts, CI) keep the original hard error so they fail loudly
+/// instead of blocking on a prompt that can never be answered.
+///
+/// The entered key is persisted to `~/.dtcloud-code/credentials` (mode 0600)
+/// and re-applied on every subsequent run, so the user only enters it once.
+/// A real `export DEEPSEEK_API_KEY=...` in the shell still takes precedence.
+pub fn ensure_providers_or_guide(
+    model_override: Option<&str>,
+) -> anyhow::Result<dtcloud_code_config::Config> {
+    let config = dtcloud_code_config::loader::load_or_auto(model_override);
+    if !config.providers.is_empty() {
+        return Ok(config);
+    }
+
+    // Non-interactive: keep the original hard error for scripts/pipes.
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!(
+            "No API key found.\n\
+             Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
+             run `dtcloud-code setup` to create a config file."
+        );
+    }
+
+    // Interactive: guide the user to input their key right now.
+    use std::io::{BufRead, Write};
+    eprintln!("\n\x1b[1m未检测到 API key。\x1b[0m");
+    eprintln!("  输入后将保存到 \x1b[36m~/.dtcloud-code/credentials\x1b[0m（权限 0600），以后自动加载。");
+    eprintln!("  如需修改，可直接编辑该文件或设置环境变量覆盖。\n");
+    eprint!("\x1b[1m请输入 DEEPSEEK_API_KEY (sk-...):\x1b[0m ");
+    std::io::stderr().flush().ok();
+
+    let mut key = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut key)
+        .map_err(|e| anyhow::anyhow!("读取输入失败: {e}"))?;
+    let key = key.trim();
+    if key.is_empty() {
+        anyhow::bail!("未输入 key，已取消。请设置 DEEPSEEK_API_KEY 后重试。");
+    }
+
+    // Persist to ~/.dtcloud-code/credentials so it survives across runs.
+    if let Err(e) = dtcloud_code_config::credentials::set("DEEPSEEK_API_KEY", key) {
+        eprintln!("\x1b[33m警告：保存凭据失败 ({e})，本次会话仍可继续。\x1b[0m");
+    }
+    // Also inject into the current process so load_or_auto picks it up now.
+    std::env::set_var("DEEPSEEK_API_KEY", key);
+
+    let config = dtcloud_code_config::loader::load_or_auto(model_override);
+    if config.providers.is_empty() {
+        anyhow::bail!("输入的 key 无效，配置仍未就绪。");
+    }
+    Ok(config)
+}
+
 pub async fn run(
     prompt: &str,
     model_override: Option<&str>,
@@ -25,16 +83,10 @@ pub async fn run(
     yolo: bool,
     use_planner: bool,
 ) -> anyhow::Result<()> {
-    // Load config (auto-configure from env if no config file).
-    let config = dtcloud_code_config::loader::load_or_auto(model_override);
-
-    if config.providers.is_empty() {
-        anyhow::bail!(
-            "No API key found.\n\
-             Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloud-code setup` to create a config file."
-        );
-    }
+    // Load config; if no API key is configured and we're on a TTY, guide the
+    // user through entering one instead of bailing. Non-interactive calls
+    // (pipes/scripts) still get the original hard error.
+    let config = ensure_providers_or_guide(model_override)?;
 
     // Register the "openai" provider factory.
     dtcloud_code_provider_openai::register();

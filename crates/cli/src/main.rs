@@ -9,7 +9,6 @@ use clap::Parser;
 #[command(name = "dtcloud-code")]
 #[command(about = "A DeepSeek-native AI coding agent for your terminal")]
 #[command(version)]
-#[command(arg_required_else_help = true)]
 struct Cli {
     /// Prompt to run directly (positional, like AtomCode).
     /// If provided without a subcommand, runs in one-shot mode.
@@ -31,11 +30,12 @@ struct Cli {
     #[arg(long, global = true)]
     planner: bool,
 
-    /// Start interactive chat (terminal UI). Default when no prompt.
+    /// Start interactive chat (terminal UI). Now the default with no prompt;
+    /// this flag is accepted for backward compatibility.
     #[arg(long, short, global = true)]
     chat: bool,
 
-    /// Use simple line-based UI instead of TUI (for --chat).
+    /// Use simple line-based UI instead of TUI.
     #[arg(long, global = true)]
     simple: bool,
 
@@ -158,14 +158,15 @@ async fn main() -> anyhow::Result<()> {
         None => {
             if let Some(prompt) = cli.prompt {
                 commands::run(&prompt, cli.model.as_deref(), cli.max_steps, cli.yolo, cli.planner).await?;
-            } else if cli.chat {
+            } else {
+                // No prompt and no subcommand: default to interactive chat
+                // (equivalent to `--chat`). `--chat` flag is accepted but now
+                // redundant; explicit setup is via the `setup` subcommand.
                 if cli.simple {
                     commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
                 } else {
                     commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
                 }
-            } else {
-                commands::setup().await?;
             }
         }
         Some(Commands::Run {

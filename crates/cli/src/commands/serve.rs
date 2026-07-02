@@ -18,16 +18,9 @@ pub async fn serve(
     max_steps: Option<u32>,
     yolo: bool,
 ) -> anyhow::Result<()> {
-    // Load config (auto-configure from env if no config file).
-    let config = dtcloud_code_config::loader::load_or_auto(model_override);
-
-    if config.providers.is_empty() {
-        anyhow::bail!(
-            "No API key found.\n\
-             Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloud-code setup` to create a config file."
-        );
-    }
+    // Load config; if no API key is configured and we're on a TTY, guide the
+    // user through entering one instead of bailing.
+    let config = crate::commands::ensure_providers_or_guide(model_override)?;
 
     // Register provider factory.
     dtcloud_code_provider_openai::register();
