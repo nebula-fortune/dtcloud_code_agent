@@ -5,6 +5,7 @@ use crate::error::{CoreError, Result};
 use crate::message::Message;
 use crate::provider::{Chunk, Provider, Request};
 use crate::sandbox::FileSandbox;
+use crate::network::NetworkSandbox;
 use crate::session::Session;
 use crate::session_store;
 use crate::tool::Registry;
@@ -35,6 +36,7 @@ impl Agent {
             cancel,
             permission_gate: None,
             sandbox: None,
+            network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
@@ -92,6 +94,7 @@ impl Agent {
             cancel,
             permission_gate: None,
             sandbox: None,
+            network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             chunk_tx: None,
@@ -124,6 +127,19 @@ impl Agent {
     #[must_use]
     pub fn with_sandbox(mut self, sandbox: Option<Arc<dyn FileSandbox>>) -> Self {
         self.sandbox = sandbox;
+        self
+    }
+
+    /// Set a network sandbox. When present, every tool that can open an
+    /// outbound connection (`web_fetch` / `web_search` via `url`, `bash` via
+    /// command sniffing) is checked before dispatch. `None` disables network
+    /// gating (back-compat: egress unrestricted, as before this axis existed).
+    #[must_use]
+    pub fn with_network_sandbox(
+        mut self,
+        sandbox: Option<Arc<dyn NetworkSandbox>>,
+    ) -> Self {
+        self.network_sandbox = sandbox;
         self
     }
 
@@ -191,6 +207,69 @@ impl Agent {
         } else {
             Ok(())
         }
+    }
+
+    /// Check the network sandbox for a tool call. Tools with a `url` argument
+    /// (`web_fetch`, `web_search`) are checked via `check_url`; the `bash` tool
+    /// is checked via `check_command` (sniffs the shell line for known egress
+    /// clients). Other tools pass through.
+    fn check_network(&self, tool_name: &str, args: &serde_json::Value) -> Result<()> {
+        let sandbox = match &self.network_sandbox {
+            Some(s) => s,
+            None => return Ok(()),
+        };
+
+        // `bash` / shell commands: sniff the whole command line.
+        if tool_name.eq_ignore_ascii_case("bash")
+            || tool_name.eq_ignore_ascii_case("shell")
+        {
+            if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
+                if let Err(reason) = sandbox.check_command(cmd) {
+                    return Err(CoreError::ToolError(format!(
+                        "Network sandbox denied command: {reason}"
+                    )));
+                }
+            }
+            return Ok(());
+        }
+
+        // URL-carrying tools: gather from known keys (`url`, plus the
+        // `web_fetch`/`web_search` shapes). Some tools use an array of URLs;
+        // handle both scalar and array.
+        const URL_KEYS: [&str; 2] = ["url", "urls"];
+        let obj = match args.as_object() {
+            Some(o) => o,
+            None => return Ok(()),
+        };
+
+        for key in URL_KEYS {
+            let value = match obj.get(key) {
+                Some(v) => v,
+                None => continue,
+            };
+            // Scalar string.
+            if let Some(s) = value.as_str() {
+                if let Err(reason) = sandbox.check_url(s) {
+                    return Err(CoreError::ToolError(format!(
+                        "Network sandbox denied {s}: {reason}"
+                    )));
+                }
+                continue;
+            }
+            // Array of strings.
+            if let Some(arr) = value.as_array() {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        if let Err(reason) = sandbox.check_url(s) {
+                            return Err(CoreError::ToolError(format!(
+                                "Network sandbox denied {s}: {reason}"
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Check the file sandbox for a tool call. Extracts every path-like
@@ -431,6 +510,11 @@ impl Agent {
             return Err(CoreError::ToolError(format!("Permission denied: {reason}")));
         }
 
+        // Network sandbox: gate every tool that can open an outbound
+        // connection (web_fetch / web_search via `url`, bash via command
+        // sniffing). Tools that don't touch the network pass through.
+        self.check_network(tool.name(), &args)?;
+
         // Sandbox: gate every file-touching tool by path before dispatch.
         // Read-only tools (read_file, ls, glob, grep, read_image, codegraph
         // inspection tools) are checked with `check_read`; mutating tools
@@ -513,6 +597,7 @@ impl Agent {
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);
         sub_agent = sub_agent.with_sandbox(self.sandbox.clone());
+        sub_agent = sub_agent.with_network_sandbox(self.network_sandbox.clone());
         if let Some(ref gate) = self.permission_gate {
             sub_agent = sub_agent.with_permission_gate_arc(Some(gate.clone()));
         }
@@ -579,6 +664,14 @@ impl Agent {
     /// hot-switch to rebuild the sandbox when the preset changes.
     pub fn set_sandbox(&mut self, sandbox: Option<Arc<dyn FileSandbox>>) {
         self.sandbox = sandbox;
+    }
+
+    /// Set or clear the network sandbox in-place (no ownership transfer).
+    /// Symmetric with `set_sandbox`; used by the runtime `/mode` hot-switch to
+    /// rebuild the network policy when the preset changes (e.g. `/mode plan`
+    /// disables egress).
+    pub fn set_network_sandbox(&mut self, sandbox: Option<Arc<dyn NetworkSandbox>>) {
+        self.network_sandbox = sandbox;
     }
 
     /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build

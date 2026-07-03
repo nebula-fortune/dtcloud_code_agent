@@ -34,6 +34,10 @@ pub struct Config {
     #[serde(default)]
     pub sandbox: SandboxConfig,
 
+    /// Network egress settings (independent of the file sandbox).
+    #[serde(default)]
+    pub network: NetworkConfig,
+
     /// Plugin (MCP server) entries.
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
@@ -179,6 +183,29 @@ pub struct SandboxConfig {
     /// for writing if it `starts_with` any entry here.
     #[serde(default)]
     pub read_only_paths: Vec<String>,
+}
+
+/// Network egress configuration (Codex `NetworkSandboxPolicy`). Mirrors the
+/// file-only `SandboxConfig` as an independent network axis.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    /// Coarse preset: "enabled" (default, all egress), "restricted"
+    /// (scheme + host allow-list), "disabled" (all egress blocked).
+    /// Empty = derive from the active sandbox mode (`read-only` → disabled,
+    /// otherwise enabled) so `/mode plan` disables egress without an
+    /// explicit `[network]` section.
+    #[serde(default)]
+    pub mode: String,
+    /// URL schemes the agent may use (empty = `["http", "https"]`).
+    #[serde(default)]
+    pub allowed_schemes: Vec<String>,
+    /// Glob patterns for permitted hosts (`["*.github.com", "crates.io"]`).
+    /// Empty = any host passes the scheme check.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+    /// Glob patterns for hosts always denied, even when otherwise allowed.
+    #[serde(default)]
+    pub denied_hosts: Vec<String>,
 }
 
 /// A plugin (MCP server) entry.

@@ -11,6 +11,7 @@ pub mod git_workflow;
 pub mod goal;
 
 pub mod message;
+pub mod network;
 pub mod plugin_install;
 pub mod project_instructions;
 pub mod provider;

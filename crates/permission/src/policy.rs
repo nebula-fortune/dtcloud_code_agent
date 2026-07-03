@@ -194,7 +194,7 @@ impl Rule {
 }
 
 /// Simple glob matching for permission rules.
-fn glob_match(pattern: &str, subject: &str) -> bool {
+pub(crate) fn glob_match(pattern: &str, subject: &str) -> bool {
     if let Ok(re) = glob::Pattern::new(pattern) {
         re.matches(subject)
     } else {

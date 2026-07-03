@@ -84,6 +84,7 @@ pub async fn chat(
         agent = agent.with_permission_gate(gate);
     }
     agent = agent.with_sandbox(super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()));
+    agent = agent.with_network_sandbox(super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()));
     // Wire subagent capability.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     // Wire git-centric workflow (auto-commit + /undo=git reset, /diff=git diff).
@@ -187,9 +188,11 @@ pub async fn chat(
                         preset.sandbox,
                     );
                     let sb = super::build_sandbox(&config, preset.sandbox);
+                    let net = super::build_network_sandbox(&config, preset.sandbox);
                     let mut a = agent.lock().await;
                     a.set_permission_gate(gate.map(std::sync::Arc::new));
                     a.set_sandbox(sb);
+                    a.set_network_sandbox(net);
                     drop(a);
                     eprintln!(
                         "\x1b[1;36m模式已切换 → {}\x1b[0m",
@@ -299,6 +302,7 @@ pub async fn chat_tui(
         agent_config,
         super::build_permission_gate(&config, _yolo, dtcloud_code_permission::ApprovalPolicy::default(), dtcloud_code_permission::SandboxMode::default()),
         super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
+        super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
         config,
         _yolo,
     )

@@ -8,6 +8,7 @@ use crate::agent::{Agent, AgentConfig, PermissionGate};
 use crate::error::{CoreError, Result};
 use crate::provider::Provider;
 use crate::sandbox::FileSandbox;
+use crate::network::NetworkSandbox;
 use crate::tool::Registry;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -31,12 +32,13 @@ pub struct Coordinator {
 impl Coordinator {
     /// Create a new coordinator.
     ///
-    /// The `permission_gate` and `sandbox` are applied to BOTH the planner and
-    /// the executor. Previously these were dropped here, so `--planner` mode
-    /// silently bypassed the entire permission/sandbox layer (the planner has
-    /// read tools that could read `~/.ssh`, and the executor could write
-    /// `/etc/passwd`). The sandbox especially must cover both: the planner
-    /// reads files (`check_read`) and the executor writes them (`check_write`).
+    /// The `permission_gate`, `sandbox` and `network_sandbox` are applied to
+    /// BOTH the planner and the executor. Previously these were dropped here,
+    /// so `--planner` mode silently bypassed the entire permission/sandbox
+    /// layer (the planner has read tools that could read `~/.ssh`, and the
+    /// executor could write `/etc/passwd`). The sandbox especially must cover
+    /// both: the planner reads files (`check_read`) and the executor writes
+    /// them (`check_write`).
     pub fn new(
         planner_provider: Arc<dyn Provider>,
         executor_provider: Arc<dyn Provider>,
@@ -52,11 +54,13 @@ impl Coordinator {
             config,
             None,
             None,
+            None,
         )
     }
 
-    /// Create a coordinator with a permission gate and/or file sandbox that
-    /// are shared by both the planner and executor agents.
+    /// Create a coordinator with a permission gate, file sandbox, and network
+    /// sandbox that are shared by both the planner and executor agents.
+    #[allow(clippy::too_many_arguments)]
     pub fn with_gates(
         planner_provider: Arc<dyn Provider>,
         executor_provider: Arc<dyn Provider>,
@@ -65,13 +69,16 @@ impl Coordinator {
         config: CoordinatorConfig,
         permission_gate: Option<Arc<PermissionGate>>,
         sandbox: Option<Arc<dyn FileSandbox>>,
+        network_sandbox: Option<Arc<dyn NetworkSandbox>>,
     ) -> Self {
         let planner = Agent::new(planner_provider, planner_tools, config.planner_config)
             .with_permission_gate_arc(permission_gate.clone())
-            .with_sandbox(sandbox.clone());
+            .with_sandbox(sandbox.clone())
+            .with_network_sandbox(network_sandbox.clone());
         let executor = Agent::new(executor_provider, executor_tools, config.executor_config)
             .with_permission_gate_arc(permission_gate)
-            .with_sandbox(sandbox);
+            .with_sandbox(sandbox)
+            .with_network_sandbox(network_sandbox);
         let cancel = CancellationToken::new();
 
         Self {

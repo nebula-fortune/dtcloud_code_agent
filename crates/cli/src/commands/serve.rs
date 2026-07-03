@@ -78,6 +78,7 @@ pub async fn serve(
         agent = agent.with_permission_gate(gate);
     }
     agent = agent.with_sandbox(super::build_sandbox(&config, sandbox_mode));
+    agent = agent.with_network_sandbox(super::build_network_sandbox(&config, sandbox_mode));
     // Wire subagent capability.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     let agent = Arc::new(Mutex::new(agent));

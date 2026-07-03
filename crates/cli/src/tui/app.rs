@@ -225,12 +225,14 @@ impl App {
 }
 
 /// Run the TUI chat loop.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_tui(
     provider: Arc<dyn dtcloud_code_core::provider::Provider>,
     registry: Arc<dtcloud_code_core::tool::Registry>,
     agent_config: dtcloud_code_core::agent::AgentConfig,
     permission_gate: Option<dtcloud_code_core::agent::PermissionGate>,
     sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>,
+    network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
     config: dtcloud_code_config::Config,
     yolo: bool,
 ) -> anyhow::Result<()> {
@@ -262,6 +264,7 @@ pub async fn run_tui(
         agent = agent.with_permission_gate(gate);
     }
     agent = agent.with_sandbox(sandbox);
+    agent = agent.with_network_sandbox(network_sandbox);
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
 
     {
@@ -319,8 +322,10 @@ pub async fn run_tui(
                                 Ok(Some(preset)) => {
                                     let gate = build_gate(&config, yolo, preset);
                                     let sb = build_sandbox(&config, preset.sandbox);
+                                    let net = build_network_sandbox(&config, preset.sandbox);
                                     agent.set_permission_gate(gate);
                                     agent.set_sandbox(sb);
+                                    agent.set_network_sandbox(net);
                                     app.entries.push(ChatEntry::System(format!(
                                         "模式已切换 → {}",
                                         preset.label()
@@ -556,4 +561,21 @@ fn build_sandbox(
     )
     .with_mode(mode);
     Some(std::sync::Arc::new(sandbox))
+}
+
+/// Build a network egress sandbox for the given preset (TUI /mode hot-switch).
+fn build_network_sandbox(
+    config: &dtcloud_code_config::Config,
+    sandbox_mode: dtcloud_code_permission::SandboxMode,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>> {
+    let nc = &config.network;
+    let default_mode = dtcloud_code_permission::NetworkMode::for_sandbox_mode(sandbox_mode);
+    let policy = dtcloud_code_permission::NetworkPolicy::from_config(
+        &nc.mode,
+        default_mode,
+        &nc.allowed_schemes,
+        &nc.allowed_hosts,
+        &nc.denied_hosts,
+    );
+    Some(std::sync::Arc::new(policy))
 }

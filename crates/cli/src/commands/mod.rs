@@ -153,6 +153,9 @@ pub async fn run(
     // configured, never in yolo — yolo skips the *permission* gate but the
     // sandbox still confines writes to the workspace).
     agent = agent.with_sandbox(build_sandbox(&config, sandbox_mode));
+    // Wire the network egress sandbox (independent axis: web_fetch / web_search
+    // / bash outbound clients). Default = Enabled (no-op pass-through).
+    agent = agent.with_network_sandbox(build_network_sandbox(&config, sandbox_mode));
     // Wire subagent capability for the `subagent` tool.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
 
@@ -190,6 +193,7 @@ pub async fn run(
         let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode)
             .map(std::sync::Arc::new);
         let coord_sandbox = build_sandbox(&config, sandbox_mode);
+        let coord_network = build_network_sandbox(&config, sandbox_mode);
         let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
             provider.clone(),
             provider,
@@ -198,6 +202,7 @@ pub async fn run(
             coord_config,
             coord_gate,
             coord_sandbox,
+            coord_network,
         );
         // Goal Mode: if a goal id was provided, run a goal turn instead of
         // a plain plan→exec. The prompt text is used as the goal
@@ -301,6 +306,29 @@ pub fn build_sandbox(
     )
     .with_mode(mode);
     Some(std::sync::Arc::new(sandbox))
+}
+
+/// Build a network egress sandbox from the `[network]` config section + the
+/// active file-sandbox mode. When `[network].mode` is empty, the network mode
+/// is derived from the file-sandbox mode (`read-only` → disabled, otherwise
+/// enabled) so `/mode plan` disables egress without an explicit `[network]`
+/// section. Returning `Some` always (a default `Enabled` policy is a no-op
+/// that preserves the pre-network-sandbox behavior), matching
+/// [`build_sandbox`]'s "always wire something" contract.
+pub fn build_network_sandbox(
+    config: &dtcloud_code_config::Config,
+    sandbox_mode: dtcloud_code_permission::SandboxMode,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>> {
+    let nc = &config.network;
+    let default_mode = dtcloud_code_permission::NetworkMode::for_sandbox_mode(sandbox_mode);
+    let policy = dtcloud_code_permission::NetworkPolicy::from_config(
+        &nc.mode,
+        default_mode,
+        &nc.allowed_schemes,
+        &nc.allowed_hosts,
+        &nc.denied_hosts,
+    );
+    Some(std::sync::Arc::new(policy))
 }
 
 pub fn default_system_prompt() -> String {

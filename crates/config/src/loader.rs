@@ -181,6 +181,13 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if !overlay.sandbox.workspace_root.is_empty() {
         base.sandbox = overlay.sandbox;
     }
+    if !overlay.network.mode.is_empty()
+        || !overlay.network.allowed_schemes.is_empty()
+        || !overlay.network.allowed_hosts.is_empty()
+        || !overlay.network.denied_hosts.is_empty()
+    {
+        base.network = overlay.network;
+    }
     if !overlay.plugins.is_empty() {
         base.plugins = overlay.plugins;
     }

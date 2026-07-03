@@ -4,6 +4,7 @@
 
 pub(crate) use crate::provider::Provider;
 pub(crate) use crate::sandbox::FileSandbox;
+pub(crate) use crate::network::NetworkSandbox;
 pub(crate) use crate::session::Session;
 use crate::tool::Registry;
 use std::sync::Arc;
@@ -77,6 +78,12 @@ pub struct Agent {
     /// Optional file sandbox: gates every file-touching tool (read and write)
     /// by path before dispatch. Injected via `with_sandbox`.
     pub(crate) sandbox: Option<Arc<dyn FileSandbox>>,
+    /// Optional network sandbox: gates every tool that opens an outbound
+    /// connection (`web_fetch` / `web_search` via `url`, `bash` via command
+    /// sniffing). Injected via `with_network_sandbox`. Mirrors Codex
+    /// `NetworkSandboxPolicy` — an independent network axis the file-only
+    /// `sandbox` field does not cover.
+    pub(crate) network_sandbox: Option<Arc<dyn NetworkSandbox>>,
     pub(crate) total_prompt_tokens: u32,
     pub(crate) total_completion_tokens: u32,
     /// Optional channel to forward stream events (for SSE/web).

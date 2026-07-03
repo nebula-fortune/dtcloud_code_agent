@@ -507,6 +507,7 @@ dependencies = [
  "dtcloud-code-core",
  "glob",
  "once_cell",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
