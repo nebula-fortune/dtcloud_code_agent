@@ -574,6 +574,13 @@ impl Agent {
         self.permission_gate = gate;
     }
 
+    /// Set or clear the file sandbox in-place (no ownership transfer).
+    /// Symmetric with `set_permission_gate`; used by the runtime `/mode`
+    /// hot-switch to rebuild the sandbox when the preset changes.
+    pub fn set_sandbox(&mut self, sandbox: Option<Arc<dyn FileSandbox>>) {
+        self.sandbox = sandbox;
+    }
+
     /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build
     /// mode switcher: in Plan mode the caller installs a registry with write
     /// tools (write_file / edit_file / move_file / bash) filtered out, so the

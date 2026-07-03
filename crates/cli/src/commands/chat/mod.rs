@@ -173,6 +173,37 @@ pub async fn chat(
             input.to_string()
         };
 
+        // Handle `/mode` — runtime hot-switch of sandbox+approval (no restart).
+        // Intercepted before the generic slash dispatcher because it needs the
+        // `config` + `build_*` helpers that live in this module.
+        if input == "/mode" || input.starts_with("/mode ") {
+            let args = input.strip_prefix("/mode").unwrap_or("").trim();
+            match dtcloud_code_permission::parse_mode_command(args) {
+                Ok(Some(preset)) => {
+                    let gate = build_permission_gate(
+                        &config,
+                        yolo,
+                        preset.approval,
+                        preset.sandbox,
+                    );
+                    let sb = super::build_sandbox(&config, preset.sandbox);
+                    let mut a = agent.lock().await;
+                    a.set_permission_gate(gate.map(std::sync::Arc::new));
+                    a.set_sandbox(sb);
+                    drop(a);
+                    eprintln!(
+                        "\x1b[1;36m模式已切换 → {}\x1b[0m",
+                        preset.label()
+                    );
+                }
+                Ok(None) => {
+                    eprintln!("{}", dtcloud_code_permission::ModePreset::help_text());
+                }
+                Err(msg) => eprintln!("\x1b[31m{msg}\x1b[0m"),
+            }
+            continue;
+        }
+
         // Handle slash commands.
         if input.starts_with('/') {
             match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {
@@ -268,6 +299,8 @@ pub async fn chat_tui(
         agent_config,
         super::build_permission_gate(&config, _yolo, dtcloud_code_permission::ApprovalPolicy::default(), dtcloud_code_permission::SandboxMode::default()),
         super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
+        config,
+        _yolo,
     )
     .await
 }

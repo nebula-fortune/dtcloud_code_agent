@@ -8,10 +8,8 @@
 //! is the trusted-repo "auto" preset; `--sandbox danger-full-access --ask-for-approval never`
 //! is the `--yolo` shortcut (aka `--dangerously-bypass-approvals-and-sandbox`).
 //!
-//! This mirrors OpenAI Codex CLI's `--sandbox` / `--ask-for-approval` model so
-//! users moving between the two tools share muscle memory, while remaining
-//! backward-compatible with the existing flat `[permissions]` + `[sandbox]`
-//! config (those still work as the underlying primitives).
+//! [`ModePreset`] bundles the two axes into named postures (`plan`/`build`/`auto`/`yolo`)
+//! so the `/mode` slash command can hot-switch at runtime without a process restart.
 
 use std::str::FromStr;
 
@@ -145,6 +143,118 @@ impl FromStr for ApprovalPolicy {
     }
 }
 
+/// A named preset combining a [`SandboxMode`] and [`ApprovalPolicy`], used by
+/// the `/mode` slash command for runtime hot-switching (no process restart).
+///
+/// Mirrors OpenCode/Codex per-agent Rulesets and ZCode's Shift+Tab preset
+/// cycle, expressed as named postures so the user can switch with muscle
+/// memory: `/mode plan`, `/mode build`, `/mode auto`, `/mode yolo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModePreset {
+    /// Stable kebab-case identifier the user types after `/mode`.
+    pub name: &'static str,
+    pub sandbox: SandboxMode,
+    pub approval: ApprovalPolicy,
+    /// One-line human description, shown in `/mode` help.
+    pub desc: &'static str,
+}
+
+impl ModePreset {
+    /// All built-in presets, in canonical cycle order (most-restrictive first),
+    /// as used by Shift+Tab and `/mode` with no argument.
+    #[must_use]
+    pub const fn all() -> &'static [ModePreset] {
+        &[
+            ModePreset {
+                name: "plan",
+                sandbox: SandboxMode::ReadOnly,
+                approval: ApprovalPolicy::Untrusted,
+                desc: "read-only + ask: safe review/exploration",
+            },
+            ModePreset {
+                name: "build",
+                sandbox: SandboxMode::WorkspaceWrite,
+                approval: ApprovalPolicy::OnRequest,
+                desc: "workspace-write + escalate-on-leave: trusted-repo default",
+            },
+            ModePreset {
+                name: "auto",
+                sandbox: SandboxMode::WorkspaceWrite,
+                approval: ApprovalPolicy::Never,
+                desc: "workspace-write + never ask: hands-off automation",
+            },
+            ModePreset {
+                name: "yolo",
+                sandbox: SandboxMode::DangerFullAccess,
+                approval: ApprovalPolicy::Never,
+                desc: "full access + never ask: isolated env only",
+            },
+        ]
+    }
+
+    /// Look up a preset by name (case-insensitive).
+    #[must_use]
+    pub fn by_name(name: &str) -> Option<Self> {
+        let n = name.trim().to_ascii_lowercase();
+        Self::all().iter().copied().find(|p| p.name == n)
+    }
+
+    /// Render the preset table for `/mode` (no args) help output.
+    /// Uses flat `push_str` concatenation — no nested `format!` — to keep the
+    /// rendering trivially auditable.
+    #[must_use]
+    pub fn help_text() -> String {
+        let mut s = String::from("Available modes (name -> sandbox + approval):\n");
+        for p in Self::all() {
+            s.push_str("  /mode ");
+            s.push_str(p.name);
+            s.push_str("  ->  ");
+            s.push_str(p.sandbox.as_str());
+            s.push_str(" + ");
+            s.push_str(p.approval.as_str());
+            s.push_str("   ");
+            s.push_str(p.desc);
+            s.push('\n');
+        }
+        s.push_str("\nSwitch with: /mode <name>   (example: /mode plan)");
+        s
+    }
+
+    /// Human label like "plan (read-only + untrusted)" for status display.
+    #[must_use]
+    pub fn label(&self) -> String {
+        let mut s = String::from(self.name);
+        s.push_str(" (");
+        s.push_str(self.sandbox.as_str());
+        s.push_str(" + ");
+        s.push_str(self.approval.as_str());
+        s.push(')');
+        s
+    }
+}
+
+/// Parse the argument portion of `/mode <args>` (everything after the `/mode`
+/// token, already trimmed). Returns:
+/// - `Ok(Some(preset))` — apply this preset
+/// - `Ok(None)` — no argument; caller should print `help_text()`
+/// - `Err(msg)` — unrecognized name; caller prints `msg`
+pub fn parse_mode_command(args: &str) -> Result<Option<ModePreset>, String> {
+    let args = args.trim();
+    if args.is_empty() {
+        return Ok(None);
+    }
+    match ModePreset::by_name(args) {
+        Some(p) => Ok(Some(p)),
+        None => {
+            let mut msg = String::from("unknown mode '");
+            msg.push_str(args);
+            msg.push_str("'.\n");
+            msg.push_str(&ModePreset::help_text());
+            Err(msg)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +327,65 @@ mod tests {
             let pol: ApprovalPolicy = p.parse().unwrap();
             let s = serde_json::to_string(&pol).unwrap();
             assert!(s.contains(&p.replace('-', "_")) || s.contains(p), "{s}");
+        }
+    }
+
+    #[test]
+    fn preset_all_has_four_in_order() {
+        let all = ModePreset::all();
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[0].name, "plan");
+        assert_eq!(all[1].name, "build");
+        assert_eq!(all[2].name, "auto");
+        assert_eq!(all[3].name, "yolo");
+        // plan is the most restrictive, yolo the least.
+        assert!(all[0].sandbox.is_read_only());
+        assert_eq!(all[3].sandbox, SandboxMode::DangerFullAccess);
+    }
+
+    #[test]
+    fn preset_by_name_case_insensitive() {
+        assert_eq!(ModePreset::by_name("plan").map(|p| p.name), Some("plan"));
+        assert_eq!(ModePreset::by_name("BUILD").map(|p| p.name), Some("build"));
+        assert_eq!(ModePreset::by_name("  Yolo  ").map(|p| p.name), Some("yolo"));
+        assert!(ModePreset::by_name("nonsense").is_none());
+    }
+
+    #[test]
+    fn parse_mode_command_empty_returns_none() {
+        assert_eq!(parse_mode_command("").unwrap(), None);
+        assert_eq!(parse_mode_command("   ").unwrap(), None);
+    }
+
+    #[test]
+    fn parse_mode_command_known_returns_preset() {
+        let p = parse_mode_command("auto").unwrap().unwrap();
+        assert_eq!(p.name, "auto");
+        assert_eq!(p.sandbox, SandboxMode::WorkspaceWrite);
+        assert_eq!(p.approval, ApprovalPolicy::Never);
+    }
+
+    #[test]
+    fn parse_mode_command_unknown_returns_helpful_error() {
+        let err = parse_mode_command("bogus").unwrap_err();
+        assert!(err.contains("unknown mode 'bogus'"));
+        assert!(err.contains("/mode plan"));
+    }
+
+    #[test]
+    fn preset_label_contains_axes() {
+        let p = ModePreset::by_name("build").unwrap();
+        let lbl = p.label();
+        assert!(lbl.contains("build"));
+        assert!(lbl.contains("workspace-write"));
+        assert!(lbl.contains("on-request"));
+    }
+
+    #[test]
+    fn help_text_lists_all_presets() {
+        let h = ModePreset::help_text();
+        for p in ModePreset::all() {
+            assert!(h.contains(p.name), "help_text missing {p:?}");
         }
     }
 }

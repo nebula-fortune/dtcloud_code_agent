@@ -449,8 +449,15 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 >    - **已知局限**（MVP 不处理）：同名方法（如每个 Tool impl 都有 `fn name()`）在跨文件 PageRank 下天然高分，对模型导航价值低。Aider 原算法固有行为，不属本轮 scope。
 >    - 测试：`repo_map` 11 个 unit test（5 语言提取 Rust/Python/JS/TS/Go + PageRank 空/单/排序 + render budget + classify + lang_for_ext + collect_sources 忽略目录），全过；codegraph crate 80 全过；workspace 282 全过；clippy（--all-targets）零 warning。端到端：对 /opt/DeepSeek-Rust 跑通（104 文件 / 10017 tag / 80 符号 ~1024 token 输出）。
 >    - **README/CHANGELOG 文案债**：三处文档称 list_symbols 是 "tree-sitter AST"——不实，实际是 regex。本轮未改 README/CHANGELOG（避免冲淡 commit），在本 ROADMAP "P0 工具能力短板" 节上方已标注纠正。
-> 5. 运行时权限可变 + 编辑/命令双轴
+> 5. 🔶 **运行时权限热切换**（ZCode/Codex 共识，子项 B 完成）：`/mode` slash 命令运行时切换 sandbox+approval 预设，无需重启 — **子项 B 已完成 2026-07-03**
+>    - 新增 `crates/permission/src/modes.rs` `ModePreset{name,sandbox,approval,desc}`（4 档：plan=read-only+untrusted / build=workspace-write+on-request / auto=workspace-write+never / yolo=full-access+never）+ `parse_mode_command()` 纯函数 + `help_text()` / `label()`。
+>    - 新增 `Agent::set_sandbox(&mut self, Option<Arc<dyn FileSandbox>>)`（与既有 `set_permission_gate` 对称；此前只有 move 语义的 `with_sandbox`，无法热切换）。
+>    - **两条路径接入**：chat REPL（`chat/mod.rs`，slash 分发前拦截 `/mode`，复用 module 内的 `build_permission_gate` + `super::build_sandbox`）+ TUI（`tui/app.rs`，主循环拦截，因 `commands::build_*` 私有而内联 `build_gate`/`build_sandbox` 辅助函数；`run_tui` 新增 `config + yolo` 参数）。两处共享同一个 `parse_mode_command` 纯函数保证语义一致。
+>    - **设计取舍**：用命名预设（plan/build/auto/yolo）而非裸 axis 值，对齐 ZCode Shift+Tab / OpenCode per-agent Ruleset 的肌肉记忆；预设从最严到最宽排序。未做 Shift+Tab 键绑定（TUI 已有 Tab=Plan/Build 切换，键位冲突，留给后续）。
+>    - **范围边界**：本档只做**热切换**（子项 B）。编辑/命令**双轴审批**（ZCode Auto Edit = 编辑自动+命令仍问）是子项 A，需改 `ApprovalPolicy` 枚举语义 + CLI flag + config schema，影响面大，单独立项。
+>    - 测试：permission crate 67→68（+7 个：preset 四档顺序 / by_name 大小写 / parse 空/已知/未知 / label / help_text），workspace 289 全过，clippy（permission+cli+core，--all-targets）零 warning。
 > 6. 多层 AGENTS.md + CLAUDE.md 兼容
+> 7. 运行时编辑/命令双轴审批（子项 A，需改 ApprovalPolicy 语义，单独立项）
 >
 > 七家对照已全部落账。第 4 档为本轮交付。
 

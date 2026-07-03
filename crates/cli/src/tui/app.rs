@@ -231,6 +231,8 @@ pub async fn run_tui(
     agent_config: dtcloud_code_core::agent::AgentConfig,
     permission_gate: Option<dtcloud_code_core::agent::PermissionGate>,
     sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>,
+    config: dtcloud_code_config::Config,
+    yolo: bool,
 ) -> anyhow::Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
@@ -304,6 +306,35 @@ pub async fn run_tui(
                     if let Some(user_input) = app.handle_key(key) {
                         if app.should_quit {
                             break;
+                        }
+
+                        // `/mode` — runtime hot-switch of sandbox+approval.
+                        // Handled before the generic slash block because (a) it
+                        // takes an argument and (b) it rebuilds Gate+Sandbox via
+                        // the permission crate directly (the build_* helpers in
+                        // commands/mod.rs are private).
+                        if user_input == "/mode" || user_input.starts_with("/mode ") {
+                            let args = user_input.strip_prefix("/mode").unwrap_or("").trim();
+                            match dtcloud_code_permission::parse_mode_command(args) {
+                                Ok(Some(preset)) => {
+                                    let gate = build_gate(&config, yolo, preset);
+                                    let sb = build_sandbox(&config, preset.sandbox);
+                                    agent.set_permission_gate(gate);
+                                    agent.set_sandbox(sb);
+                                    app.entries.push(ChatEntry::System(format!(
+                                        "模式已切换 → {}", preset.label()
+                                    )));
+                                }
+                                Ok(None) => {
+                                    app.entries.push(ChatEntry::System(
+                                        dtcloud_code_permission::ModePreset::help_text(),
+                                    ));
+                                }
+                                Err(msg) => {
+                                    app.entries.push(ChatEntry::System(msg));
+                                }
+                            }
+                            continue;
                         }
 
                         if user_input.starts_with('/')
@@ -475,4 +506,44 @@ fn try_paste_clipboard_image() -> Option<String> {
         }
     }
     None
+}
+
+/// Build a permission gate for the given preset (TUI /mode hot-switch).
+/// Mirrors `commands::build_permission_gate` but inline (that fn is private to
+/// the commands module). `--yolo` / yolo preset short-circuit to None (no gate).
+fn build_gate(
+    config: &dtcloud_code_config::Config,
+    yolo: bool,
+    preset: dtcloud_code_permission::ModePreset,
+) -> Option<std::sync::Arc<dtcloud_code_core::agent::PermissionGate>> {
+    if yolo
+        || (preset.sandbox == dtcloud_code_permission::SandboxMode::DangerFullAccess
+            && preset.approval == dtcloud_code_permission::ApprovalPolicy::Never)
+    {
+        return None;
+    }
+    let policy = dtcloud_code_permission::policy_from_config(
+        preset.approval.legacy_mode(),
+        &config.permissions.deny,
+        &config.permissions.allow,
+        &config.permissions.ask,
+    );
+    Some(std::sync::Arc::new(
+        dtcloud_code_permission::Gate::new(policy, true).into_permission_gate(),
+    ))
+}
+
+/// Build a file sandbox for the given preset (TUI /mode hot-switch).
+fn build_sandbox(
+    config: &dtcloud_code_config::Config,
+    mode: dtcloud_code_permission::SandboxMode,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>> {
+    let sb = &config.sandbox;
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(
+        &sb.workspace_root,
+        &sb.allow_write,
+        &sb.forbid_read,
+    )
+    .with_mode(mode);
+    Some(std::sync::Arc::new(sandbox))
 }
