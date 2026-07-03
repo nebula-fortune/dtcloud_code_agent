@@ -171,6 +171,14 @@ pub struct SandboxConfig {
     /// Directories the agent must not read.
     #[serde(default)]
     pub forbid_read: Vec<String>,
+    /// Subpaths forced read-only even when inside the writable workspace /
+    /// `allow_write` dirs (Codex `default_read_only_subpaths_for_writable_root`).
+    /// Use to protect lockfiles (`Cargo.lock`), build dirs (`target/`), vendored
+    /// code, etc. Entries are canonicalized/normalized the same way as
+    /// `allow_write`. Both files and directory prefixes match: a path is blocked
+    /// for writing if it `starts_with` any entry here.
+    #[serde(default)]
+    pub read_only_paths: Vec<String>,
 }
 
 /// A plugin (MCP server) entry.

@@ -28,6 +28,10 @@ pub struct Sandbox {
     pub allow_write: Vec<PathBuf>,
     /// Directories the agent must not read or list.
     pub forbid_read: Vec<PathBuf>,
+    /// Subpaths forced read-only even inside the writable workspace /
+    /// `allow_write` dirs (Codex `default_read_only_subpaths_for_writable_root`).
+    /// A write is rejected if the resolved path `starts_with` any entry here.
+    pub read_only_paths: Vec<PathBuf>,
     /// Coarse access preset. Defaults to `WorkspaceWrite`.
     pub mode: SandboxMode,
 }
@@ -39,6 +43,7 @@ impl Sandbox {
         workspace_root: &str,
         allow_write: &[String],
         forbid_read: &[String],
+        read_only_paths: &[String],
     ) -> Self {
         let workspace_root = if workspace_root.is_empty() {
             std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
@@ -46,24 +51,18 @@ impl Sandbox {
             PathBuf::from(workspace_root)
         };
 
+        let normalize = |s: &String| -> PathBuf {
+            let p = PathBuf::from(s);
+            p.canonicalize().unwrap_or_else(|_| normalize_lexical(&p))
+        };
+
         Self {
             workspace_root: workspace_root.canonicalize().unwrap_or(workspace_root),
             // Normalize entries that don't exist on disk so a relative `..`
-            // in an allow/forbid path can't defeat `starts_with`.
-            allow_write: allow_write
-                .iter()
-                .map(|s| {
-                    let p = PathBuf::from(s);
-                    p.canonicalize().unwrap_or_else(|_| normalize_lexical(&p))
-                })
-                .collect(),
-            forbid_read: forbid_read
-                .iter()
-                .map(|s| {
-                    let p = PathBuf::from(s);
-                    p.canonicalize().unwrap_or_else(|_| normalize_lexical(&p))
-                })
-                .collect(),
+            // in an allow/forbid/read-only path can't defeat `starts_with`.
+            allow_write: allow_write.iter().map(normalize).collect(),
+            forbid_read: forbid_read.iter().map(normalize).collect(),
+            read_only_paths: read_only_paths.iter().map(normalize).collect(),
             mode: SandboxMode::default(),
         }
     }
@@ -108,6 +107,15 @@ impl Sandbox {
 
         // Check workspace root.
         if resolved.starts_with(&self.workspace_root) {
+            // Per-path ACL (Codex default_read_only_subpaths_for_writable_root):
+            // even inside the writable workspace, named subpaths stay read-only.
+            if let Some(blocked) = self.match_read_only(&resolved) {
+                return Err(format!(
+                    "write to '{}' blocked: path is marked read-only via sandbox config ('{}')",
+                    path.display(),
+                    blocked.display()
+                ));
+            }
             return Ok(());
         }
 
@@ -115,6 +123,14 @@ impl Sandbox {
         for allowed in &self.allow_write {
             let allowed_resolved = allowed.canonicalize().unwrap_or_else(|_| allowed.clone());
             if resolved.starts_with(&allowed_resolved) {
+                // ACL applies inside allow_write dirs too.
+                if let Some(blocked) = self.match_read_only(&resolved) {
+                    return Err(format!(
+                        "write to '{}' blocked: path is marked read-only via sandbox config ('{}')",
+                        path.display(),
+                        blocked.display()
+                    ));
+                }
                 return Ok(());
             }
         }
@@ -124,6 +140,21 @@ impl Sandbox {
             path.display(),
             self.workspace_root.display()
         ))
+    }
+
+    /// Return the first `read_only_paths` entry that `resolved` falls under,
+    /// if any. Entries are canonicalized at construction; we also try
+    /// canonicalizing them lazily here so a path that didn't exist at sandbox
+    /// build time (and was therefore only lexically normalized) still matches
+    /// once it appears on disk.
+    fn match_read_only(&self, resolved: &Path) -> Option<PathBuf> {
+        for ro in &self.read_only_paths {
+            let ro_resolved = ro.canonicalize().unwrap_or_else(|_| ro.clone());
+            if resolved.starts_with(&ro_resolved) {
+                return Some(ro.clone());
+            }
+        }
+        None
     }
 
     /// Check if a path is allowed for reading.
@@ -231,6 +262,7 @@ impl Default for Sandbox {
             workspace_root: workspace_root.canonicalize().unwrap_or(workspace_root),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
+            read_only_paths: Vec::new(),
             mode: SandboxMode::default(),
         }
     }
@@ -259,6 +291,7 @@ mod tests {
             workspace_root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
+            read_only_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         }
     }
@@ -307,6 +340,7 @@ mod tests {
             workspace_root: tmp.canonicalize().unwrap(),
             allow_write: Vec::new(),
             forbid_read: vec![secret.canonicalize().unwrap()],
+            read_only_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         };
         let res = sb.check_read(&secret.join("id_rsa"));
@@ -385,6 +419,90 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let sb = sandbox_in(&tmp);
         assert!(sb.check_write(&tmp.join("src/main.rs")).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    // --- per-path ACL (Codex default_read_only_subpaths_for_writable_root) ---
+
+    #[test]
+    fn read_only_path_blocks_write_inside_workspace() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_acl_file");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let lockfile = tmp.join("Cargo.lock");
+        std::fs::write(&lockfile, "# lock").unwrap();
+        let sb = Sandbox {
+            workspace_root: tmp.canonicalize().unwrap(),
+            allow_write: Vec::new(),
+            forbid_read: Vec::new(),
+            read_only_paths: vec![lockfile.canonicalize().unwrap()],
+            mode: SandboxMode::WorkspaceWrite,
+        };
+        let res = sb.check_write(&lockfile);
+        assert!(res.is_err(), "Cargo.lock must be read-only: {res:?}");
+        assert!(res.unwrap_err().contains("read-only"));
+        // A sibling file is still writable.
+        assert!(sb.check_write(&tmp.join("src/main.rs")).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn read_only_dir_blocks_all_descendants() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_acl_dir");
+        let target = tmp.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let sb = Sandbox {
+            workspace_root: tmp.canonicalize().unwrap(),
+            allow_write: Vec::new(),
+            forbid_read: Vec::new(),
+            read_only_paths: vec![target.canonicalize().unwrap()],
+            mode: SandboxMode::WorkspaceWrite,
+        };
+        // A nested file under target/ must be blocked.
+        let res = sb.check_write(&target.join("debug/app"));
+        assert!(res.is_err(), "target/ subtree must be read-only: {res:?}");
+        // A file outside target/ is fine.
+        assert!(sb.check_write(&tmp.join("Cargo.toml")).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn read_only_path_via_from_config_normalizes() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_acl_cfg");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let rel = "vendor/dep.rs";
+        let abs = tmp.join(rel);
+        std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
+        std::fs::write(&abs, "").unwrap();
+        // Pass an absolute path; from_config canonicalizes it.
+        let sb = Sandbox::from_config(
+            tmp.to_str().unwrap(),
+            &[],
+            &[],
+            &[abs.to_string_lossy().to_string()],
+        )
+        .with_mode(SandboxMode::WorkspaceWrite);
+        let res = sb.check_write(&abs);
+        assert!(res.is_err(), "read_only_paths via config must block: {res:?}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn read_only_path_inside_allow_write_still_blocks() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_acl_extra");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let protected = tmp.join("do-not-touch");
+        std::fs::create_dir_all(&protected).unwrap();
+        // tmp is an extra allow_write dir (outside any workspace root) but
+        // protected/ is pinned read-only inside it.
+        let sb = Sandbox {
+            workspace_root: tmp.join("nonexistent-workspace"),
+            allow_write: vec![tmp.canonicalize().unwrap()],
+            forbid_read: Vec::new(),
+            read_only_paths: vec![protected.canonicalize().unwrap()],
+            mode: SandboxMode::WorkspaceWrite,
+        };
+        assert!(sb.check_write(&tmp.join("ok.txt")).is_ok());
+        assert!(sb.check_write(&protected.join("x")).is_err());
         std::fs::remove_dir_all(&tmp).ok();
     }
 }

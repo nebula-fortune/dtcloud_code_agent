@@ -263,6 +263,7 @@ pub fn build_sandbox(
         &sb.workspace_root,
         &sb.allow_write,
         &sb.forbid_read,
+        &sb.read_only_paths,
     )
     .with_mode(mode);
     Some(std::sync::Arc::new(sandbox))

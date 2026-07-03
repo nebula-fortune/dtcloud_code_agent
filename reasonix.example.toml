@@ -28,6 +28,8 @@ allow = []
 # sensitive directories. workspace_root empty = current working directory.
 # Add absolute dirs to forbid_read to block secrets (e.g. ~/.ssh, ~/.aws).
 [sandbox]
-workspace_root = ""           # empty = cwd; agents can't escape via ../..
-allow_write    = []           # extra write-allowed dirs (absolute paths)
-forbid_read    = []           # read-forbidden dirs, e.g. ["~/.ssh", "~/.aws"]
+workspace_root   = ""           # empty = cwd; agents can't escape via ../..
+allow_write      = []           # extra write-allowed dirs (absolute paths)
+forbid_read      = []           # read-forbidden dirs, e.g. ["~/.ssh", "~/.aws"]
+read_only_paths  = []           # subpaths forced read-only even inside the workspace,
+                               # e.g. ["Cargo.lock", "target/", "vendor/"]
