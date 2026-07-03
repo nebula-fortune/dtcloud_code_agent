@@ -43,6 +43,18 @@ struct Cli {
     #[arg(long, global = true)]
     planner: bool,
 
+    /// Start a resumable Goal Mode task. Use `--goal "objective"` to create a
+    /// new goal from the prompt, or `--resume <goal-id>` to continue an existing
+    /// one. Goals persist across turns/restarts in ~/.dtcloud-code/goals.db.
+    #[arg(long, global = true)]
+    goal: Option<String>,
+
+    /// Resume an existing goal by id (alias for `--goal <id>` with an existing
+    /// goal id; the prompt is ignored). List goal ids with `--goal list` or see
+    /// the goals created by prior `--goal` runs.
+    #[arg(long, global = true)]
+    resume: Option<String>,
+
     /// Run inside an isolated git worktree branched from HEAD. Writes land on
     /// a throwaway branch (`dtcloud/<id>`); the user's working tree and
     /// current branch are untouched. Requires an existing git repo.
@@ -89,6 +101,13 @@ enum Commands {
         /// Enable planner+executor two-model coordination.
         #[arg(long)]
         planner: bool,
+        /// Start a resumable Goal Mode task from this prompt (creates a new
+        /// goal). Pair with `--resume <id>` to continue an existing goal.
+        #[arg(long)]
+        goal: bool,
+        /// Resume an existing goal by id.
+        #[arg(long)]
+        resume: Option<String>,
     },
     /// Interactive multi-turn chat (terminal UI).
     Chat {
@@ -166,24 +185,20 @@ async fn main() -> anyhow::Result<()> {
     // shorthand for `--sandbox danger-full-access --ask-for-approval never`
     // (kept for backward compatibility, mirrors Codex's
     // `--dangerously-bypass-approvals-and-sandbox`).
-    let sandbox_mode = cli
-        .sandbox
-        .unwrap_or_else(|| {
-            if cli.yolo {
-                dtcloud_code_permission::SandboxMode::DangerFullAccess
-            } else {
-                dtcloud_code_permission::SandboxMode::default()
-            }
-        });
-    let approval_policy = cli
-        .ask_for_approval
-        .unwrap_or_else(|| {
-            if cli.yolo {
-                dtcloud_code_permission::ApprovalPolicy::Never
-            } else {
-                dtcloud_code_permission::ApprovalPolicy::default()
-            }
-        });
+    let sandbox_mode = cli.sandbox.unwrap_or_else(|| {
+        if cli.yolo {
+            dtcloud_code_permission::SandboxMode::DangerFullAccess
+        } else {
+            dtcloud_code_permission::SandboxMode::default()
+        }
+    });
+    let approval_policy = cli.ask_for_approval.unwrap_or_else(|| {
+        if cli.yolo {
+            dtcloud_code_permission::ApprovalPolicy::Never
+        } else {
+            dtcloud_code_permission::ApprovalPolicy::default()
+        }
+    });
 
     // Worktree isolation (Qwen pattern). Created before dispatch so all
     // downstream `current_dir()` lookups — git_workflow, sandbox workspace
@@ -192,8 +207,7 @@ async fn main() -> anyhow::Result<()> {
     // keeps the worktree+branch (default, so auto-commits survive) or removes
     // them (--worktree-discard).
     let _worktree_guard = if cli.worktree {
-        let cwd = std::env::current_dir()
-            .map_err(|e| anyhow::anyhow!("cannot read cwd: {e}"))?;
+        let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("cannot read cwd: {e}"))?;
         let branch = dtcloud_code_core::worktree::unique_branch_name();
         let mut wt = dtcloud_code_core::worktree::Worktree::create(&cwd, &branch)
             .map_err(|e| anyhow::anyhow!("worktree create failed: {e}"))?;
@@ -212,6 +226,41 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
+    // Resolve Goal Mode: --resume <id> takes priority; otherwise --goal may be
+    // "list" (print goals and exit) or "new"/<truthy> (start/resume a goal).
+    let goal_id: Option<String> = {
+        if let Some(id) = &cli.resume {
+            Some(id.clone())
+        } else if let Some(g) = &cli.goal {
+            match g.as_str() {
+                "list" => {
+                    let goals = dtcloud_code_core::goal::list_goals(None);
+                    if goals.is_empty() {
+                        eprintln!("No goals yet. Start one with: dtcloudcode --goal \"<objective>\" \"<first prompt>\"");
+                    } else {
+                        eprintln!("Goals (newest activity first):");
+                        for gi in &goals {
+                            eprintln!(
+                                "  {}  [{}]  ckpt={}  {:<60}",
+                                gi.id,
+                                gi.status.as_str(),
+                                gi.checkpoint_count,
+                                gi.description.chars().take(60).collect::<String>()
+                            );
+                        }
+                    }
+                    return Ok(());
+                }
+                // "new" or any other truthy string: treat as "create a goal from the prompt".
+                // We pass the literal string through; commands::run maps "new" → create_goal,
+                // and any other non-empty string is treated as an existing goal id to resume.
+                other => Some(other.to_string()),
+            }
+        } else {
+            None
+        }
+    };
+
     // If a positional prompt is given without a subcommand, treat as run.
     // This enables the AtomCode-like `dtcloudcode "explain this"` workflow.
     match cli.command {
@@ -225,6 +274,7 @@ async fn main() -> anyhow::Result<()> {
                     cli.planner,
                     sandbox_mode,
                     approval_policy,
+                    goal_id.clone(),
                 )
                 .await?;
             } else {
@@ -244,7 +294,17 @@ async fn main() -> anyhow::Result<()> {
             max_steps,
             yolo,
             planner,
+            goal,
+            resume,
         }) => {
+            // Subcommand-level --goal/--resume override the global flags.
+            let sub_goal_id: Option<String> = resume.clone().or_else(|| {
+                if goal {
+                    cli.goal.clone().or(Some("new".to_string()))
+                } else {
+                    goal_id.clone()
+                }
+            });
             let prompt = prompt.or_else(|| {
                 // If Run subcommand has no prompt, use the top-level positional.
                 if !cli.prompt.as_deref().unwrap_or("").is_empty() {
@@ -263,6 +323,7 @@ async fn main() -> anyhow::Result<()> {
                         planner || cli.planner,
                         sandbox_mode,
                         approval_policy,
+                        sub_goal_id.clone(),
                     )
                     .await?
                 }

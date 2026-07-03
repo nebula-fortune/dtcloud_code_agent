@@ -78,6 +78,7 @@ pub fn ensure_providers_or_guide(
     Ok(config)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     prompt: &str,
     model_override: Option<&str>,
@@ -86,6 +87,7 @@ pub async fn run(
     use_planner: bool,
     sandbox_mode: dtcloud_code_permission::SandboxMode,
     approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    goal_id: Option<String>,
 ) -> anyhow::Result<()> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
@@ -161,8 +163,9 @@ pub async fn run(
         cancel_clone.cancel();
     })?;
 
-    // Run via coordinator if --planner is set.
-    if use_planner {
+    // Run via coordinator if --planner is set OR a goal is active
+    // (Goal Mode requires the planner→executor split to persist checkpoints).
+    if use_planner || goal_id.is_some() {
         let planner_session = dtcloud_code_core::session_store::new_session_id();
         let planner_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: config.agent.planner_max_steps,
@@ -184,7 +187,8 @@ pub async fn run(
         // which dropped both — so `--planner` silently bypassed the entire
         // security layer (planner could read ~/.ssh, executor could write
         // /etc/passwd).
-        let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode).map(std::sync::Arc::new);
+        let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode)
+            .map(std::sync::Arc::new);
         let coord_sandbox = build_sandbox(&config, sandbox_mode);
         let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
             provider.clone(),
@@ -195,6 +199,28 @@ pub async fn run(
             coord_gate,
             coord_sandbox,
         );
+        // Goal Mode: if a goal id was provided, run a goal turn instead of
+        // a plain plan→exec. The prompt text is used as the goal
+        // description when creating a NEW goal (goal_id == "new"), or
+        // ignored when resuming an existing goal (goal_id is a real id).
+        if let Some(gid) = goal_id {
+            let real_id = if gid == "new" {
+                let id = dtcloud_code_core::goal::create_goal(prompt)
+                    .map_err(|e| anyhow::anyhow!("failed to create goal: {e}"))?;
+                eprintln!("🎯 created goal {id}");
+                id
+            } else {
+                gid
+            };
+            return match coord.run_goal(&real_id).await {
+                Ok(()) => Ok(()),
+                Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+                    eprintln!("\nCancelled.");
+                    Ok(())
+                }
+                Err(e) => Err(anyhow::anyhow!("goal coordinator error: {e}")),
+            };
+        }
         return match coord.run(prompt).await {
             Ok(()) => Ok(()),
             Err(dtcloud_code_core::error::CoreError::Cancelled) => {
@@ -227,8 +253,13 @@ fn build_permission_gate(
 ) -> Option<dtcloud_code_core::agent::PermissionGate> {
     // --yolo / danger-full-access + never: skip the gate entirely (raw access).
     if yolo
-        || (matches!(sandbox_mode, dtcloud_code_permission::SandboxMode::DangerFullAccess)
-            && matches!(approval_policy, dtcloud_code_permission::ApprovalPolicy::Never))
+        || (matches!(
+            sandbox_mode,
+            dtcloud_code_permission::SandboxMode::DangerFullAccess
+        ) && matches!(
+            approval_policy,
+            dtcloud_code_permission::ApprovalPolicy::Never
+        ))
     {
         return None;
     }
@@ -236,8 +267,11 @@ fn build_permission_gate(
     // edit auto + command ask), letting `[permissions].edit_mode` /
     // `.command_mode` config override either axis. The policy layer still
     // honours the explicit deny/allow/ask lists from config.
-    let (mode, edit_mode, bash_mode) =
-        dtcloud_code_permission::resolve_dual_modes(approval_policy, &config.permissions.edit_mode, &config.permissions.command_mode);
+    let (mode, edit_mode, bash_mode) = dtcloud_code_permission::resolve_dual_modes(
+        approval_policy,
+        &config.permissions.edit_mode,
+        &config.permissions.command_mode,
+    );
     let policy = dtcloud_code_permission::policy_from_config_dual(
         mode,
         edit_mode,

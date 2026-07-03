@@ -322,7 +322,8 @@ pub async fn run_tui(
                                     agent.set_permission_gate(gate);
                                     agent.set_sandbox(sb);
                                     app.entries.push(ChatEntry::System(format!(
-                                        "模式已切换 → {}", preset.label()
+                                        "模式已切换 → {}",
+                                        preset.label()
                                     )));
                                 }
                                 Ok(None) => {
@@ -523,8 +524,11 @@ fn build_gate(
         return None;
     }
     // Dual-axis breakdown (Tier 5A): edit auto + command ask for OnRequest.
-    let (mode, edit_mode, bash_mode) =
-        dtcloud_code_permission::resolve_dual_modes(preset.approval, &config.permissions.edit_mode, &config.permissions.command_mode);
+    let (mode, edit_mode, bash_mode) = dtcloud_code_permission::resolve_dual_modes(
+        preset.approval,
+        &config.permissions.edit_mode,
+        &config.permissions.command_mode,
+    );
     let policy = dtcloud_code_permission::policy_from_config_dual(
         mode,
         edit_mode,

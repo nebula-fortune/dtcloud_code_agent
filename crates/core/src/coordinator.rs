@@ -153,6 +153,99 @@ impl Coordinator {
 
         self.executor.run(&executor_prompt).await
     }
+
+    /// Run one planner→executor turn for a **resumable goal**.
+    ///
+    /// Loads the goal + all prior checkpoints, injects them into the planner so
+    /// it picks up where the previous turn stopped, executes the resulting plan,
+    /// then persists the executor's final summary as a new checkpoint. This is
+    /// the Codex/ZCode/MiMo "Goal Mode" primitive — the goal survives across
+    /// turns and process restarts via `crates/core/src/goal.rs`.
+    ///
+    /// Returns `Ok(())` on completion. The caller decides whether to mark the
+    /// goal `Done` (typically after asking the user or a stop-condition judge).
+    pub async fn run_goal(&mut self, goal_id: &str) -> Result<()> {
+        if self.cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+
+        let goal = crate::goal::load_goal(goal_id).ok_or_else(|| {
+            CoreError::ToolError(format!("goal '{goal_id}' not found in goal store"))
+        })?;
+        let checkpoints = crate::goal::load_checkpoints(goal_id)
+            .map_err(|e| CoreError::ToolError(format!("failed to load checkpoints: {e}")))?;
+        let goal_context = crate::goal::render_goal_context(&goal, &checkpoints);
+
+        let render = !self.executor.has_chunk_sender();
+        if render {
+            eprintln!("\n\x1b[1;35m◆ Goal: planning next step\x1b[0m");
+        }
+
+        // Phase 1: planner, primed with the goal + progress log.
+        let planner_prompt = format!(
+            "{goal_context}\n\n\
+             Based on the objective and the progress log above, decide the \
+             NEXT concrete steps to make toward the goal. Use read-only tools \
+             to inspect the current state. Do NOT redo completed work. Output \
+             a concise, actionable plan for the executor."
+        );
+        match self.planner.run(&planner_prompt).await {
+            Ok(()) => {}
+            Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
+            Err(e) => {
+                tracing::warn!(error = %e, "goal planner failed, falling back to direct execution");
+                return self.executor.run(&goal_context).await;
+            }
+        }
+
+        if self.cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+
+        let plan = self.last_assistant_content(&self.planner).unwrap_or_default();
+        if plan.is_empty() {
+            tracing::warn!("goal planner produced no output, falling back to direct execution");
+            return self.executor.run(&goal_context).await;
+        }
+
+        // Phase 2: executor, carrying the plan + goal context.
+        if render {
+            eprintln!("\n\x1b[1;35m◆ Goal: executing next step\x1b[0m");
+        }
+        let executor_prompt = format!(
+            "{goal_context}\n\n\
+             Plan for this turn:\n{plan}\n\n\
+             Carry out the plan. After finishing, end with a SHORT summary of \
+             what you accomplished this turn (the summary is persisted as the \
+             goal's progress checkpoint so the next turn can resume)."
+        );
+        let exec_result = self.executor.run(&executor_prompt).await;
+
+        // Persist a checkpoint from the executor's final assistant message,
+        // regardless of whether the turn errored — partial progress is still
+        // worth recording so a resume doesn't lose it.
+        if let Some(summary) = self.last_assistant_content(&self.executor) {
+            let trimmed = summary.trim();
+            if !trimmed.is_empty() {
+                if let Err(e) = crate::goal::append_checkpoint(goal_id, trimmed) {
+                    tracing::warn!(error = %e, "failed to persist goal checkpoint");
+                }
+            }
+        }
+
+        exec_result
+    }
+
+    /// Extract the last assistant message's text from an agent's session.
+    fn last_assistant_content(&self, agent: &Agent) -> Option<String> {
+        agent
+            .session()
+            .messages()
+            .iter()
+            .rev()
+            .find(|m| m.role == crate::message::Role::Assistant)
+            .map(|m| m.content.clone())
+    }
 }
 
 #[cfg(test)]

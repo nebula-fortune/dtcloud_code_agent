@@ -8,6 +8,7 @@ pub mod compaction;
 pub mod coordinator;
 pub mod error;
 pub mod git_workflow;
+pub mod goal;
 
 pub mod message;
 pub mod plugin_install;
