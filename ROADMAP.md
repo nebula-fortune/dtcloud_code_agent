@@ -228,8 +228,10 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | 项 | 说明 | 归属 |
 |----|------|------|
-| `ast_grep` 工具 | AST 结构化代码搜索（比 regex 精准），定位调用形状 / 声明模式。集成 `tree-sitter` 或调 `ast-grep` 二进制 | `tool-codegraph` crate |
+| ~~`ast_grep` 工具~~ | ✅ **已完成 2026-07-03**（第 4 档，Aider Repo Map 路线）— 见下方"七家对照排期"第 4 项。**未做成 ast-grep 二进制 wrapper，而是 Aider 原教旨的 `repo_map` 工具**：tree-sitter 真实 AST tag 提取 + 文件级引用图 + PageRank 排序 + token 预算渲染 + 进程级 mtime 缓存。补的是"模型看不到仓库结构"这个根问题，比 ast-grep 的"按 pattern 搜代码"价值更大。 | `tool-codegraph` crate |
 | `open_file` 工具 | 在默认应用打开文件 / 目录（`xdg-open`/`open`/`wslview` 跨平台派发） | `tool-builtin` |
+
+> **文档债纠正**：此前 README/ROADMAP/CHANGELOG 三处称 `list_symbols` 是 "tree-sitter AST" 实现——**不实**。实际 `list_symbols`/`trace_callers`/`trace_callees`/`blast_radius` 全是 regex/文本匹配，本仓此前**从未引入 tree-sitter**。第 4 档 `repo_map` 是首个真实 tree-sitter 使用点。README/CHANGELOG 文案将随后续档期统一修正，暂不动以免冲淡本轮 commit。
 
 ### 🔴 分级安全模型（对标 Codex v3 源码核对 + ZCode）
 
@@ -438,11 +440,19 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 >    - **接入**：`main.rs` 加 `--worktree` + `--worktree-discard` 两个 global flag，dispatch 前 `Worktree::create` + `set_current_dir(wt.path())`——所有下游 `current_dir()` 调用（git_workflow / sandbox workspace_root / project_instructions 向上查找 / skills 加载）自然落到 worktree，零处需改 agent 层。
 >    - **错误处理**：非 git 仓库 → `NotARepo`（与 `GitWorkflow` 的 auto-`git init` 不同，worktree 隔离必须有源仓库才有意义）；分支名冲突 → `BranchExists`（typed，让 caller 重试）；git 失败 → `Git{command,message}` 含 stderr。
 >    - 测试：`worktree` 7 个 unit test（create+isolation / 非仓库报错 / 重复分支报错 / keep-on-drop 保留 / discard-on-drop 清除 / kept_notice 含 merge+discard 食谱 / unique_branch_name 唯一）全过；cargo check --workspace + clippy（core+cli，--all-targets）零 warning；实跑 `dtcloudcode --worktree init` 与 `--worktree-discard` 端到端验证隔离（源仓库无 `.dtcloud-code.md` 泄漏）+ 保留 + 清除。核心测试套件 102 全过（95 原有 + 7 新增）。
-> 4. Repo Map（Aider，补 ast_grep）
+> 4. ✅ **Repo Map**（Aider，补 ast_grep）：`repo_map` 工具——tree-sitter 真 AST + PageRank + token 预算渲染 — **已完成 2026-07-03**
+>    - 新增 `crates/tool-codegraph/src/repo_map.rs`（725 行）：walk 仓库 → 每文件 tree-sitter + grammar 自带 `TAGS_QUERY` 提取 `Tag{rel_fname,line,name,kind,is_def}` → 文件级引用图（跨文件引用建边，同文件自引用不计）→ PageRank 幂迭代（damping=0.85，dangling mass 重分配，收敛阈值 1e-6）→ 按 PageRank 分数塞 `max_tokens`（默认 1024，~4 char/token）token 预算，按文件分组渲染 outline。
+>    - **新依赖**：`tree-sitter = "0.25"` + 5 个 grammar crate（`tree-sitter-rust = "0.24"` / `-python` / `-javascript` / `-typescript`（含 TSX 双导出）/ `-go` 均 `0.23`）+ `streaming-iterator`（0.25 的 `QueryMatches` 是 streaming iterator 非 `Iterator`）。每个 grammar 自带 `TAGS_QUERY`，capture 模式：`name`（符号名）+ `definition.{class,function,method,interface,module,macro}` + `reference.{call,implementation,...}`。
+>    - **缓存设计取舍**：用进程级 `RwLock<HashMap<PathBuf, CachedFile{mtime,tags}>>` 而非 sqlite（Aider 用 diskcache）。理由：agent 是单进程长生命周期，内存缓存命中率等同，零新依赖（不把 rusqlite 拖进 codegraph crate）、零磁盘状态需失效。昂贵步骤是 tree-sitter 解析；PageRank 每次调用都跑（~ms 级，无需缓存）。提交说明记录此取舍。
+>    - **工程坑修复**（4 个，均经探针 + 端到端验证暴露）：(1) `QueryMatches` 在 0.25 不是 Iterator，必须 `streaming_iterator::StreamingIterator::next()`；(2) `QueryCapture` 用 `index` + `capture_names()` 取名，无 `name` 字段；(3) `reference.*` 后缀与 `definition.*` 后缀不同（Rust 是 `definition.function` vs `reference.call`），`classify_capture` 需分别映射；(4) Rust TAGS_QUERY 对 impl 方法同时命中 `definition.function` + `definition.method`，需按 `(file,line,name)` 去重。
+>    - **可用性修复**（端到端对本仓跑出的问题）：(a) 文件级 PageRank 下 Rust 的 `#[cfg(test)] mod tests` 会因与业务符号同文件而虚高得分，排挤出真正核心符号——加 `is_test_module` 过滤；(b) 同文件内自引用不建边（跨文件才算结构依赖）。
+>    - **已知局限**（MVP 不处理）：同名方法（如每个 Tool impl 都有 `fn name()`）在跨文件 PageRank 下天然高分，对模型导航价值低。Aider 原算法固有行为，不属本轮 scope。
+>    - 测试：`repo_map` 11 个 unit test（5 语言提取 Rust/Python/JS/TS/Go + PageRank 空/单/排序 + render budget + classify + lang_for_ext + collect_sources 忽略目录），全过；codegraph crate 80 全过；workspace 282 全过；clippy（--all-targets）零 warning。端到端：对 /opt/DeepSeek-Rust 跑通（104 文件 / 10017 tag / 80 符号 ~1024 token 输出）。
+>    - **README/CHANGELOG 文案债**：三处文档称 list_symbols 是 "tree-sitter AST"——不实，实际是 regex。本轮未改 README/CHANGELOG（避免冲淡 commit），在本 ROADMAP "P0 工具能力短板" 节上方已标注纠正。
 > 5. 运行时权限可变 + 编辑/命令双轴
 > 6. 多层 AGENTS.md + CLAUDE.md 兼容
 >
-> 七家对照已全部落账，本轮未改代码。
+> 七家对照已全部落账。第 4 档为本轮交付。
 
 ---
 

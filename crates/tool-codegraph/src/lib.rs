@@ -1,6 +1,11 @@
 //! Code graph tools: `list_symbols`, `read_symbol`, `find_references`, `trace_callers`,
 //! `trace_callees`, `trace_chain`, `file_deps`, `blast_radius`, `web_search`, `web_fetch`,
-//! `lsp_query`.
+//! `lsp_query`, `repo_map`.
+//!
+//! Note on the AST split: `repo_map` is the **only** tool here built on real
+//! tree-sitter grammars (using each grammar's bundled `TAGS_QUERY`). The other
+//! symbol/call-graph tools (`list_symbols`, `trace_callers`, `trace_callees`,
+//! `blast_radius`) remain regex-based — `repo_map` does not migrate them.
 
 pub mod blast_radius;
 pub mod file_deps;
@@ -8,6 +13,7 @@ pub mod find_references;
 pub mod list_symbols;
 pub mod lsp_query;
 pub mod read_symbol;
+pub mod repo_map;
 pub mod trace_callees;
 pub mod trace_callers;
 pub mod trace_chain;
@@ -32,6 +38,7 @@ pub fn all_codegraph_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(web_search::WebSearch),
         Arc::new(web_fetch::WebFetch),
         Arc::new(lsp_query::LspQuery),
+        Arc::new(repo_map::RepoMap),
     ]
 }
 
@@ -42,7 +49,7 @@ mod tests {
     #[test]
     fn test_all_codegraph_tools_count() {
         let tools = all_codegraph_tools();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
     }
 
     #[test]
@@ -60,6 +67,7 @@ mod tests {
         assert!(names.contains(&"web_search"));
         assert!(names.contains(&"web_fetch"));
         assert!(names.contains(&"lsp_query"));
+        assert!(names.contains(&"repo_map"));
     }
 
     #[test]
