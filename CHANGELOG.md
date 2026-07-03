@@ -52,7 +52,7 @@ All notable changes to this project will be documented in this file.
 
 ### Phase 1 — Code Graph + Web Tools (P0)
 
-- **8 code-graph tools**: `list_symbols`, `read_symbol`, `find_references`, `trace_callers`, `trace_callees`, `trace_chain`, `file_deps`, `blast_radius` — tree-sitter AST parsing, call-graph BFS, impact analysis.
+- **8 code-graph tools**: `list_symbols`, `read_symbol`, `find_references`, `trace_callers`, `trace_callees`, `trace_chain`, `file_deps`, `blast_radius` — regex/text symbol matching, call-graph BFS, impact analysis. (Note: `repo_map`, added later, is the first real tree-sitter AST usage.)
 - **2 web tools**: `web_search` (SearXNG/DuckDuckGo), `web_fetch` (HTTP→Markdown).
 - New crate: `crates/tool-codegraph/`.
 

@@ -137,7 +137,7 @@ Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provi
 
 | Tool | Description | Read-only |
 |------|-------------|-----------|
-| `list_symbols` | List symbols in a file (tree-sitter AST) | ✅ |
+| `list_symbols` | List symbols in a file (regex/text matching; `repo_map` uses real tree-sitter AST) | ✅ |
 | `read_symbol` | Read a single symbol's full source | ✅ |
 | `find_references` | Find all references to a symbol | ✅ |
 | `trace_callers` | Reverse call graph BFS | ✅ |

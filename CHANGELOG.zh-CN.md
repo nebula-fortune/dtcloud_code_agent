@@ -72,7 +72,7 @@
 
 ### Phase 1 — 代码图谱 + Web 工具（P0）
 
-- **8 个代码图谱工具**：`list_symbols`、`read_symbol`、`find_references`、`trace_callers`、`trace_callees`、`trace_chain`、`file_deps`、`blast_radius` — tree-sitter AST 解析、调用图 BFS、影响分析。
+- **8 个代码图谱工具**：`list_symbols`、`read_symbol`、`find_references`、`trace_callers`、`trace_callees`、`trace_chain`、`file_deps`、`blast_radius` — 正则/文本符号匹配、调用图 BFS、影响分析。（注：`repo_map` 是后来首个真实 tree-sitter AST 使用点。）
 - **2 个 Web 工具**：`web_search`（SearXNG/DuckDuckGo）、`web_fetch`（HTTP→Markdown）。
 - 新增 crate：`crates/tool-codegraph/`。
 

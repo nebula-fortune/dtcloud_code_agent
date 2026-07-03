@@ -145,7 +145,7 @@ crates/
 
 | 工具 | 描述 | 只读 |
 |------|------|------|
-| `list_symbols` | 列出源文件中的符号（tree-sitter AST） | ✅ |
+| `list_symbols` | 列出源文件中的符号（正则/文本匹配；`repo_map` 使用真实 tree-sitter AST） | ✅ |
 | `read_symbol` | 读取单个符号的完整源码 | ✅ |
 | `find_references` | 查找符号的所有引用 | ✅ |
 | `trace_callers` | 反向调用图 BFS | ✅ |

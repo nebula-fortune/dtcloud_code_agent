@@ -249,7 +249,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | Codex 能力 | 源码 | 我们现状 | 优先级 |
 |-----------|------|---------|--------|
-| **`NetworkSandboxPolicy`（Restricted/Enabled）** — 独立的网络轴，按 host+协议拦截出站流量 | `permissions.rs` + `NetworkApprovalContext{host,protocol}` | **完全无**。我们的 sandbox 只管文件 | 🔴 P1 |
+| ✅ **`NetworkSandboxPolicy`（Restricted/Enabled）** — 独立的网络轴，按 host+协议拦截出站流量 | `permissions.rs` + `NetworkApprovalContext{host,protocol}` | **已完成 `ea62280`（2026-07-04）**。`permission/src/network.rs`：`NetworkSandbox` trait（core）+ `NetworkPolicy`（permission）双方法 `check_url`/`check_command`；`NetworkMode::{Enabled,Restricted,Disabled}`，Restricted 按 scheme allow-list + host glob allow/deny；bash 嗅探 curl/wget/ssh/scp/git clone/pip/npm/cargo 等；4 处接线 + `[network]` config；30 个 unit test | ✅ P1 |
 | **`FileSystemSandboxPolicy`（per-path ACL）** — `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` + `default_read_only_subpaths_for_writable_root`，工作区内可设子路径只读 | `permissions.rs` | 扁平 `starts_with(workspace_root)`，工作区内子路径无法单独设只读 | 🟡 P2 |
 | **`GuardianAssessment`（LLM 审查器）** — 执行前由模型对命令评 `RiskLevel{Low,Medium,High,Critical}`，再决定 allow/deny | `approvals.rs` `GuardianAssessmentOutcome` | **完全无**。`bash_safety` 是 regex 黑名单 | 🔵 P3（需第二模型调用，成本高）|
 | **`ExecPolicyAmendment`（命令前缀策略引擎）** — `prefix_rule(..., decision="allow")` 真正的命令策略，独立于文件沙箱 | `approvals.rs` | `bash_safety` 仅正则黑名单 | 🟡 P2 |
@@ -264,7 +264,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | ✅ 编辑/命令双轴审批（Auto Edit = 编辑自动+命令仍问） | 已完成 2026-07-03（第7档，见下排期） | 🔴 P0 |
 | 运行时 Shift+Tab 热切换 | 模式启动时固定 | 🔴 P0（与 Codex `EscalationPermissions` 同向）|
 | ✅ 双层 `AGENTS.md`（全局+工作区） | 已完成 2026-07-03（第6档，见下排期） | 🟡 P1 |
-| Goal Mode（长任务 resume） | `coordinator.rs` 是单次雏形 | 🟡 P1 |
+| ✅ Goal Mode（长任务 resume） | 已完成 `a0b497e`（2026-07-03）：goal+checkpoint 持久化，跨多轮 resume（**缺 Goal/Stop judge 模型验证，见下一档**） | ✅ P1 |
 
 > **修正前述论断**：上一轮我称"安全模型已落地"——**言过其实**。准确表述：我们只对齐了 Codex 的 CLI flag 枚举名，**引擎层（网络 ACL / per-path ACL / Guardian LLM 审查 / 命令策略引擎 / 运行时升级）全部缺失**。下一步最高 ROI 是 Codex 的 `EscalationPermissions` + ZCode 双轴（两者指向同一件事：运行时可变权限），其次是 `FileSystemSandboxPolicy` per-path ACL（比 Guardian LLM 成本低）。
 
