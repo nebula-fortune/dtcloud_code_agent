@@ -9,6 +9,6 @@ mod policy;
 pub mod sandbox;
 
 pub use gate::Gate;
-pub use modes::{parse_mode_command, ApprovalPolicy, ModePreset, SandboxMode};
-pub use policy::{policy_from_config, Decision, Policy, Rule};
+pub use modes::{parse_mode_command, resolve_dual_modes, ApprovalPolicy, ModePreset, SandboxMode};
+pub use policy::{policy_from_config, policy_from_config_dual, Decision, Policy, Rule};
 pub use sandbox::Sandbox;

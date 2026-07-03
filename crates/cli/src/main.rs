@@ -33,6 +33,9 @@ struct Cli {
 
     /// Approval policy: untrusted | on-request | never.
     /// Default untrusted. --yolo implies never.
+    /// `on-request` is the dual-axis "Auto Edit" preset: edits auto-apply,
+    /// bash commands still pause for approval (override either axis in
+    /// `[permissions].edit_mode` / `.command_mode`).
     #[arg(long, global = true, value_parser = clap::builder::ValueParser::new(parse_approval))]
     ask_for_approval: Option<dtcloud_code_permission::ApprovalPolicy>,
 

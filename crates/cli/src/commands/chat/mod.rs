@@ -321,9 +321,13 @@ fn build_permission_gate(
     {
         return None;
     }
-    let mode = approval_policy.legacy_mode();
-    let policy = dtcloud_code_permission::policy_from_config(
+    // Dual-axis breakdown (Tier 5A): edit auto + command ask for OnRequest.
+    let (mode, edit_mode, bash_mode) =
+        dtcloud_code_permission::resolve_dual_modes(approval_policy, &config.permissions.edit_mode, &config.permissions.command_mode);
+    let policy = dtcloud_code_permission::policy_from_config_dual(
         mode,
+        edit_mode,
+        bash_mode,
         &config.permissions.deny,
         &config.permissions.allow,
         &config.permissions.ask,

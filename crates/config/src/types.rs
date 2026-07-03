@@ -90,6 +90,15 @@ pub struct PermissionsConfig {
     /// Fallback mode: "ask", "allow", or "deny".
     #[serde(default = "default_permission_mode")]
     pub mode: String,
+    /// Dual-axis override for file-editing tools (Tier 5A / ZCode "Auto Edit"):
+    /// "allow"/"ask"/"deny". Empty = inherit `mode`. Lets the user keep edits
+    /// flowing while still gating bash via `command_mode`.
+    #[serde(default)]
+    pub edit_mode: String,
+    /// Dual-axis override for shell commands (Tier 5A): "allow"/"ask"/"deny".
+    /// Empty = inherit `mode`.
+    #[serde(default)]
+    pub command_mode: String,
     /// Always-denied rules.
     #[serde(default)]
     pub deny: Vec<String>,
@@ -109,6 +118,8 @@ impl Default for PermissionsConfig {
     fn default() -> Self {
         Self {
             mode: "ask".to_string(),
+            edit_mode: String::new(),
+            command_mode: String::new(),
             deny: Vec::new(),
             allow: Vec::new(),
             ask: Vec::new(),

@@ -232,11 +232,16 @@ fn build_permission_gate(
     {
         return None;
     }
-    // Use the approval policy's legacy mode mapping; the policy layer still
+    // Use the approval policy's dual-axis breakdown (Tier 5A: Auto Edit =
+    // edit auto + command ask), letting `[permissions].edit_mode` /
+    // `.command_mode` config override either axis. The policy layer still
     // honours the explicit deny/allow/ask lists from config.
-    let mode = approval_policy.legacy_mode();
-    let policy = dtcloud_code_permission::policy_from_config(
+    let (mode, edit_mode, bash_mode) =
+        dtcloud_code_permission::resolve_dual_modes(approval_policy, &config.permissions.edit_mode, &config.permissions.command_mode);
+    let policy = dtcloud_code_permission::policy_from_config_dual(
         mode,
+        edit_mode,
+        bash_mode,
         &config.permissions.deny,
         &config.permissions.allow,
         &config.permissions.ask,

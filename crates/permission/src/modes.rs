@@ -76,21 +76,27 @@ impl FromStr for SandboxMode {
 }
 
 /// When the agent must pause for human approval before running a tool.
+///
+/// This is a **dual-axis** enum as of Tier 5A (ZCode "Auto Edit" / Codex
+/// `EscalationPermissions`): `OnRequest` no longer means "ask before every
+/// write" — it means "auto-apply edits, still ask before bash". See
+/// [`ApprovalPolicy::dual_legacy_modes`] for the per-axis breakdown the gate
+/// consumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalPolicy {
     /// Treat the working directory as untrusted. Ask before any non-read-only
-    /// action; in non-interactive contexts (run/serve) this DENIES writes
-    /// rather than silently allowing them. Maps to the legacy `mode = "ask"`.
+    /// action (both edits and commands); in non-interactive contexts (run/serve)
+    /// this DENIES writes rather than silently allowing them. Maps to the
+    /// legacy `mode = "ask"`.
     #[default]
     Untrusted,
-    /// Auto-run within the sandbox boundary; only escalate (ask) when the
-    /// agent must leave it. Read-only tools always pass; write/bash tools pass
-    /// when they target the workspace and are blocked by policy otherwise.
-    /// Behaviourally maps to legacy `mode = "ask"` with read-only auto-allow
-    /// (which the Policy already implements), so this is the default for
-    /// trusted repos in interactive sessions.
+    /// **Auto Edit** (ZCode terminology): edits auto-apply within the sandbox
+    /// boundary, but bash/shell commands still pause for approval. This is the
+    /// trusted-repo default — destructive side effects (shell) stay gated while
+    /// file edits flow freely. The two axes are
+    /// `edit_mode = "allow"` + `bash_mode = "ask"` (see `dual_legacy_modes`).
     OnRequest,
     /// Never prompt. Every tool call the sandbox permits is allowed. This is
     /// the hands-off automation preset — pair it with `--sandbox read-only`
@@ -123,6 +129,22 @@ impl ApprovalPolicy {
             // the difference is whether the sandbox also confines writes.
             Self::Untrusted | Self::OnRequest => "ask",
             Self::Never => "allow",
+        }
+    }
+
+    /// The dual-axis breakdown the gate consumes: returns `(edit_mode, bash_mode)`
+    /// as legacy mode strings ("allow"/"ask"/"deny"). Either element may be
+    /// `None` to inherit the generic [`legacy_mode`] fallback (used by
+    /// `Untrusted` and `Never`, which keep a single axis).
+    ///
+    /// `OnRequest` is the only genuinely dual-axis variant: edit="allow"
+    /// (ZCode "Auto Edit"), bash="ask" (commands still pause).
+    #[must_use]
+    pub fn dual_legacy_modes(self) -> (Option<&'static str>, Option<&'static str>) {
+        match self {
+            Self::Untrusted => (None, None),
+            Self::OnRequest => (Some("allow"), Some("ask")),
+            Self::Never => (Some("allow"), Some("allow")),
         }
     }
 }
@@ -175,7 +197,7 @@ impl ModePreset {
                 name: "build",
                 sandbox: SandboxMode::WorkspaceWrite,
                 approval: ApprovalPolicy::OnRequest,
-                desc: "workspace-write + escalate-on-leave: trusted-repo default",
+                desc: "workspace-write + Auto Edit: edits apply, commands still ask",
             },
             ModePreset {
                 name: "auto",
@@ -255,6 +277,54 @@ pub fn parse_mode_command(args: &str) -> Result<Option<ModePreset>, String> {
     }
 }
 
+/// Resolve the effective per-axis mode strings for a given approval policy,
+/// letting explicit config overrides win over the policy's defaults.
+///
+/// Returns `(generic_mode, edit_mode, bash_mode)` as legacy mode strings
+/// (`"allow"`/`"ask"`/`"deny"`), ready to feed [`crate::policy_from_config_dual`].
+/// The `config_edit` / `config_bash` arguments are the raw `[permissions]`
+/// `edit_mode` / `command_mode` strings from config; a non-empty value overrides
+/// the policy's axis default (Tier 5A lets the user pin an axis independent of
+/// the `--ask-for-approval` preset).
+#[must_use]
+pub fn resolve_dual_modes(
+    approval: ApprovalPolicy,
+    config_edit: &str,
+    config_bash: &str,
+) -> (&'static str, Option<&'static str>, Option<&'static str>) {
+    let generic = approval.legacy_mode();
+    let (default_edit, default_bash) = approval.dual_legacy_modes();
+    let edit = if config_edit.trim().is_empty() {
+        default_edit
+    } else {
+        // Validate; fall back to the policy default on an unknown value so a
+        // typo can't accidentally widen permissions (fail-closed).
+        match config_edit.trim() {
+            "allow" | "ask" | "deny" => Some(static_mode(config_edit.trim())),
+            _ => default_edit,
+        }
+    };
+    let bash = if config_bash.trim().is_empty() {
+        default_bash
+    } else {
+        match config_bash.trim() {
+            "allow" | "ask" | "deny" => Some(static_mode(config_bash.trim())),
+            _ => default_bash,
+        }
+    };
+    (generic, edit, bash)
+}
+
+/// Map a validated mode string literal to its `&'static str`. Only call with
+/// one of "allow"/"ask"/"deny" (caller validates).
+fn static_mode(s: &str) -> &'static str {
+    match s {
+        "allow" => "allow",
+        "deny" => "deny",
+        _ => "ask",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +384,47 @@ mod tests {
         assert_eq!(ApprovalPolicy::Untrusted.legacy_mode(), "ask");
         assert_eq!(ApprovalPolicy::OnRequest.legacy_mode(), "ask");
         assert_eq!(ApprovalPolicy::Never.legacy_mode(), "allow");
+    }
+
+    #[test]
+    fn dual_legacy_modes_on_request_is_auto_edit() {
+        // Tier 5A: OnRequest = Auto Edit = edit auto + command ask.
+        let (edit, bash) = ApprovalPolicy::OnRequest.dual_legacy_modes();
+        assert_eq!(edit, Some("allow"));
+        assert_eq!(bash, Some("ask"));
+    }
+
+    #[test]
+    fn dual_legacy_modes_untrusted_and_never() {
+        // Untrusted: single axis (no override → inherits "ask" fallback).
+        let (edit, bash) = ApprovalPolicy::Untrusted.dual_legacy_modes();
+        assert_eq!(edit, None);
+        assert_eq!(bash, None);
+        // Never: single axis at "allow" (everything flows).
+        let (edit, bash) = ApprovalPolicy::Never.dual_legacy_modes();
+        assert_eq!(edit, Some("allow"));
+        assert_eq!(bash, Some("allow"));
+    }
+
+    #[test]
+    fn resolve_dual_modes_config_overrides_axis() {
+        // Config pins bash=deny → overrides the OnRequest default (ask).
+        let (gen, edit, bash) =
+            resolve_dual_modes(ApprovalPolicy::OnRequest, "", "deny");
+        assert_eq!(gen, "ask");
+        assert_eq!(edit, Some("allow")); // edit still auto (policy default)
+        assert_eq!(bash, Some("deny")); // bash pinned deny by config
+    }
+
+    #[test]
+    fn resolve_dual_modes_invalid_config_falls_back() {
+        // A typo in config must NOT widen perms — fall back to policy default.
+        // Never's default is allow for both; typo falls back to default.
+        let (_, _, bash) = resolve_dual_modes(ApprovalPolicy::Never, "alow", "permint");
+        assert_eq!(bash, Some("allow"));
+        // And an invalid edit value also falls back (Never default = allow).
+        let (_, edit, _) = resolve_dual_modes(ApprovalPolicy::Never, "xyz", "");
+        assert_eq!(edit, Some("allow"));
     }
 
     #[test]

@@ -92,8 +92,17 @@ impl FromStr for Rule {
 /// A permission policy built from config.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Policy {
-    /// Fallback mode when no rule matches.
+    /// Generic fallback mode when no rule matches and no axis override applies.
     pub mode: Decision,
+    /// Per-axis override for file-editing tools (family `edit`). When set,
+    /// this takes precedence over [`Policy::mode`] for edits. This is the
+    /// ZCode "Auto Edit" axis: edit auto + command still ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_mode: Option<Decision>,
+    /// Per-axis override for shell commands (family `bash`). When set, this
+    /// takes precedence over [`Policy::mode`] for bash calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bash_mode: Option<Decision>,
     /// Always-allowed rules.
     pub allow: Vec<Rule>,
     /// Ask-first rules.
@@ -104,7 +113,13 @@ pub struct Policy {
 
 impl Policy {
     /// Decide whether to allow/ask/deny a tool call.
-    /// Priority: deny > ask > allow > fallback.
+    /// Priority: deny > ask > allow > axis-fallback > mode-fallback.
+    ///
+    /// `tool_name` here is the *canonical family* (see `gate::canonical_family`):
+    /// `edit` for write/edit tools, `bash` for shell, `read` for read-only
+    /// tools, or a raw lowercased name otherwise. The per-axis overrides
+    /// (`edit_mode` / `bash_mode`) apply only to those two families; everything
+    /// else falls back to [`Policy::mode`].
     #[must_use]
     pub fn decide(&self, tool_name: &str, read_only: bool, subject: &str) -> Decision {
         // Check deny first (highest priority).
@@ -122,6 +137,20 @@ impl Policy {
         // Fallback: read-only tools default to Allow.
         if read_only {
             return Decision::Allow;
+        }
+        // Per-axis override (the ZCode/Codex dual axis): if the policy carries
+        // an explicit decision for this family, use it instead of the generic
+        // fallback mode. This is what lets `--ask-for-approval on-request`
+        // mean "auto-apply edits, still ask before bash".
+        let lower = tool_name.to_ascii_lowercase();
+        if lower == "edit" {
+            if let Some(d) = self.edit_mode {
+                return d;
+            }
+        } else if lower == "bash" {
+            if let Some(d) = self.bash_mode {
+                return d;
+            }
         }
         self.mode
     }
@@ -176,20 +205,54 @@ fn glob_match(pattern: &str, subject: &str) -> bool {
 /// Build a Policy from config strings.
 #[must_use]
 pub fn policy_from_config(mode: &str, deny: &[String], allow: &[String], ask: &[String]) -> Policy {
-    let mode = match mode {
-        "allow" => Decision::Allow,
-        "deny" => Decision::Deny,
-        _ => Decision::Ask,
-    };
+    let mode = decision_from_mode_str(mode);
 
     Policy {
         mode,
+        edit_mode: None,
+        bash_mode: None,
         allow: allow
             .iter()
             .filter_map(|s| Rule::from_str(s).ok())
             .collect(),
         ask: ask.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
         deny: deny.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
+    }
+}
+
+/// Build a dual-axis policy (Tier 5A): generic fallback `mode` plus optional
+/// per-family overrides for `edit` and `bash`. Either override may be `None`
+/// to inherit the generic mode. This is what `ApprovalPolicy::OnRequest`
+/// (ZCode "Auto Edit") maps onto: edit auto + command still ask.
+#[must_use]
+pub fn policy_from_config_dual(
+    mode: &str,
+    edit_mode: Option<&str>,
+    bash_mode: Option<&str>,
+    deny: &[String],
+    allow: &[String],
+    ask: &[String],
+) -> Policy {
+    Policy {
+        mode: decision_from_mode_str(mode),
+        edit_mode: edit_mode.map(decision_from_mode_str),
+        bash_mode: bash_mode.map(decision_from_mode_str),
+        allow: allow
+            .iter()
+            .filter_map(|s| Rule::from_str(s).ok())
+            .collect(),
+        ask: ask.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
+        deny: deny.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
+    }
+}
+
+/// Map a config mode string to a [`Decision`]. "allow"→Allow, "deny"→Deny,
+/// anything else (incl. "ask" and unknown)→Ask.
+fn decision_from_mode_str(mode: &str) -> Decision {
+    match mode {
+        "allow" => Decision::Allow,
+        "deny" => Decision::Deny,
+        _ => Decision::Ask,
     }
 }
 
@@ -304,6 +367,8 @@ mod tests {
         let deny_rule = Rule::from_str("Bash(rm:*)").expect("valid prefix rule");
         let policy = Policy {
             mode: Decision::Allow,
+            edit_mode: None,
+            bash_mode: None,
             allow: vec![],
             ask: vec![Rule::from_str("Bash(ls)").unwrap()],
             deny: vec![deny_rule],
@@ -317,6 +382,8 @@ mod tests {
     fn decide_read_only_fallback() {
         let policy = Policy {
             mode: Decision::Deny,
+            edit_mode: None,
+            bash_mode: None,
             allow: vec![],
             ask: vec![],
             deny: vec![],
@@ -344,5 +411,48 @@ mod tests {
         // Invalid glob pattern like "[invalid" falls back to exact match
         assert!(glob_match("[invalid", "[invalid"));
         assert!(!glob_match("[invalid", "something"));
+    }
+
+    #[test]
+    fn policy_from_config_single_axis_has_no_overrides() {
+        // The legacy single-axis ctor must not set axis overrides, otherwise
+        // upgrading existing call sites would silently change behaviour.
+        let p = policy_from_config("ask", &[], &[], &[]);
+        assert_eq!(p.mode, Decision::Ask);
+        assert!(p.edit_mode.is_none(), "single-axis ctor must leave edit_mode unset");
+        assert!(p.bash_mode.is_none(), "single-axis ctor must leave bash_mode unset");
+    }
+
+    #[test]
+    fn policy_from_config_dual_sets_axes() {
+        // Tier 5A: edit auto + command still ask (ZCode "Auto Edit").
+        let p = policy_from_config_dual("ask", Some("allow"), Some("ask"), &[], &[], &[]);
+        assert_eq!(p.mode, Decision::Ask);
+        assert_eq!(p.edit_mode, Some(Decision::Allow));
+        assert_eq!(p.bash_mode, Some(Decision::Ask));
+        // Edit tools fall through to the edit override, not the generic mode.
+        assert_eq!(p.decide("edit", false, ""), Decision::Allow);
+        // Bash falls through to the bash override.
+        assert_eq!(p.decide("bash", false, ""), Decision::Ask);
+    }
+
+    #[test]
+    fn dual_axis_override_only_affects_its_family() {
+        // edit=allow, bash unset → bash uses the generic mode (deny here).
+        let p = policy_from_config_dual("deny", Some("allow"), None, &[], &[], &[]);
+        assert_eq!(p.decide("edit", false, ""), Decision::Allow);
+        assert_eq!(p.decide("bash", false, ""), Decision::Deny);
+        // An unknown family always uses the generic mode regardless of axes.
+        assert_eq!(p.decide("webfetch", false, ""), Decision::Deny);
+    }
+
+    #[test]
+    fn dual_axis_deny_rule_still_overrides_axis_allow() {
+        // The deny list always wins, even over an edit=allow axis override.
+        let deny = vec!["Edit(secrets/**)".to_string()];
+        let p = policy_from_config_dual("ask", Some("allow"), None, &deny, &[], &[]);
+        assert_eq!(p.decide("edit", false, "secrets/key.pem"), Decision::Deny);
+        // An edit outside the deny path still auto-applies.
+        assert_eq!(p.decide("edit", false, "src/main.rs"), Decision::Allow);
     }
 }

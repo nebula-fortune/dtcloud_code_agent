@@ -28,7 +28,7 @@ fn canonical_family(tool_name: &str) -> String {
     // Writing / mutating file tools.
     if matches!(
         lower.as_str(),
-        "edit_file" | "write_file" | "move_file" | "search_replace"
+        "edit_file" | "write_file" | "move_file" | "search_replace" | "apply_patch"
     ) {
         return "edit".to_string();
     }

@@ -261,9 +261,9 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | 项 | 说明 | 优先级 |
 |----|------|--------|
-| 编辑/命令双轴审批（Auto Edit = 编辑自动+命令仍问） | 当前 `ApprovalPolicy` 单轴 | 🔴 P0 |
+| ✅ 编辑/命令双轴审批（Auto Edit = 编辑自动+命令仍问） | 已完成 2026-07-03（第7档，见下排期） | 🔴 P0 |
 | 运行时 Shift+Tab 热切换 | 模式启动时固定 | 🔴 P0（与 Codex `EscalationPermissions` 同向）|
-| 双层 `AGENTS.md`（全局+工作区） | `project_instructions.rs` 仅读单文件 | 🟡 P1 |
+| ✅ 双层 `AGENTS.md`（全局+工作区） | 已完成 2026-07-03（第6档，见下排期） | 🟡 P1 |
 | Goal Mode（长任务 resume） | `coordinator.rs` 是单次雏形 | 🟡 P1 |
 
 > **修正前述论断**：上一轮我称"安全模型已落地"——**言过其实**。准确表述：我们只对齐了 Codex 的 CLI flag 枚举名，**引擎层（网络 ACL / per-path ACL / Guardian LLM 审查 / 命令策略引擎 / 运行时升级）全部缺失**。下一步最高 ROI 是 Codex 的 `EscalationPermissions` + ZCode 双轴（两者指向同一件事：运行时可变权限），其次是 `FileSystemSandboxPolicy` per-path ACL（比 Guardian LLM 成本低）。
@@ -456,8 +456,18 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 >    - **设计取舍**：用命名预设（plan/build/auto/yolo）而非裸 axis 值，对齐 ZCode Shift+Tab / OpenCode per-agent Ruleset 的肌肉记忆；预设从最严到最宽排序。未做 Shift+Tab 键绑定（TUI 已有 Tab=Plan/Build 切换，键位冲突，留给后续）。
 >    - **范围边界**：本档只做**热切换**（子项 B）。编辑/命令**双轴审批**（ZCode Auto Edit = 编辑自动+命令仍问）是子项 A，需改 `ApprovalPolicy` 枚举语义 + CLI flag + config schema，影响面大，单独立项。
 >    - 测试：permission crate 67→68（+7 个：preset 四档顺序 / by_name 大小写 / parse 空/已知/未知 / label / help_text），workspace 289 全过，clippy（permission+cli+core，--all-targets）零 warning。
-> 6. 多层 AGENTS.md + CLAUDE.md 兼容
-> 7. 运行时编辑/命令双轴审批（子项 A，需改 ApprovalPolicy 语义，单独立项）
+> 6. ✅ **多层 AGENTS.md + CLAUDE.md 兼容**（ZCode/OpenCode 共识）：全局 `~/.dtcloud-code/AGENTS.md` + 工作区 `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md` 向上查找双层合并 — **已完成 2026-07-03**
+>    - 重写 `crates/core/src/project_instructions.rs`（37→322 行）：三层加载——`load_global_instructions()` 读 `~/.dtcloud-code/AGENTS.md`（用户级跨项目约定）；`load_workspace_instructions()` 从 cwd 向上查找，按 `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md` 优先级取**首个**命中（生态标准文件名优先于 legacy 名，与 OpenCode `instructionFiles` 行为一致，避免同名冲突）；`build_system_prompt()` 合并时 global 先注入、workspace 后注入（更具体者后读），按 body 精确去重（symlink `CLAUDE.md`→`AGENTS.md` 不双注入）。
+>    - **设计对齐**：对照 OpenCode `session/instruction.ts`（`globalFiles` + 工作区 `instructionFiles` + `CLAUDE.md` 兼容）与 ZCode「用户 `~/.zcode/AGENTS.md` + 工作区 `AGENTS.md`」双层。空文件/纯空白跳过。新增 `existing_workspace_files()`（诊断/`/context` 用）。
+>    - 测试：project_instructions 7 个 unit test（AGENTS 优先 CLAUDE+legacy / CLAUDE 兜底 / 向上查找 / global 从 ~/.dtcloud-code 读 / 合并顺序 global 先 workspace 后 / 精确去重 / 空文件跳过 + 无文件直返 base），全过；workspace 474 全过；clippy（--all-targets）零 warning。
+> 7. ✅ **运行时编辑/命令双轴审批**（ZCode Auto Edit / Codex EscalationPermissions，子项 A）：`ApprovalPolicy::OnRequest` 升级为真双轴（edit auto + command ask），`[permissions].edit_mode`/`.command_mode` 可 pin 任一轴 — **已完成 2026-07-03**
+>    - `crates/permission/src/policy.rs`：`Policy` 加 `edit_mode: Option<Decision>` / `bash_mode: Option<Decision>` 双轴 fallback（仅对 canonical family `edit`/`bash` 生效，未知 family 仍走通用 `mode`）；`decide()` 优先级 deny>ask>allow>read-only-auto>轴覆盖>通用 mode。新增 `policy_from_config_dual()` + `decision_from_mode_str()` 抽取；旧 `policy_from_config()` 保持单轴语义（axis 字段全 None，**不**静默改行为，旧调用点零回归）。
+>    - `crates/permission/src/modes.rs`：`ApprovalPolicy::OnRequest` 文档重写为 ZCode「Auto Edit」（edit=allow + bash=ask）；新增 `dual_legacy_modes() -> (Option, Option)` 暴露双轴 legacy 字符串；新增 `resolve_dual_modes(approval, config_edit, config_bash)` 把 `[permissions].edit_mode`/`.command_mode` 合并进轴默认值（config 非空则覆盖该轴，未知值 fail-closed 回退轴默认，绝不静默放宽）。`/mode build` 预设 desc 更新为「Auto Edit: edits apply, commands still ask」。
+>    - `crates/permission/src/gate.rs`：`canonical_family` 把 `apply_patch` 归入 `edit` 家族（与 edit_file/write_file/move_file/search_replace 一致，新补的写工具不被双轴漏掉）。
+>    - `crates/config/src/types.rs`：`PermissionsConfig` 加 `edit_mode: String` / `command_mode: String`（空=继承 mode）；`Default` 设空串。loader 的 `merge_into` 已整块替换 `permissions`，新字段天然随层覆盖，无需改。
+>    - **3 处接线点**（chat REPL `commands/mod.rs` + `chat/mod.rs` + TUI `tui/app.rs`）统一改用 `resolve_dual_modes` + `policy_from_config_dual`，删去三份重复的 `legacy_mode()` + `policy_from_config()`。CLI `--ask-for-approval` help 文案补双轴说明。
+>    - 测试：permission 75 个（policy +5：single-axis 无 override / dual 设轴 / 轴只影响本家族 / deny 规则仍压过轴 allow；modes +2：resolve 配置覆盖轴 / 非法值 fail-closed；gate 无改动测试仍过），workspace 474 全过，clippy（--all-targets）零 warning。
+>
 >
 > 七家对照已全部落账。第 4 档为本轮交付。
 
