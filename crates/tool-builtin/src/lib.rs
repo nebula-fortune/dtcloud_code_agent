@@ -1,5 +1,5 @@
 //! Built-in tools: `read_file`, `write_file`, `edit_file`, bash, ls, glob, grep, `move_file`,
-//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`.
+//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`, `open_file`.
 
 mod apply_patch;
 mod auto_fix;
@@ -12,6 +12,7 @@ mod grep_tool;
 mod ls;
 mod memory_tools;
 mod move_file;
+mod open_file;
 mod output_clean;
 mod read_file;
 pub mod read_image;
@@ -48,6 +49,7 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(todowrite::TodoWrite),
         Arc::new(apply_patch::ApplyPatch),
         Arc::new(subagent::Subagent),
+        Arc::new(open_file::OpenFile),
     ]
 }
 
@@ -58,7 +60,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
     }
 
     #[test]
@@ -82,6 +84,7 @@ mod tests {
         assert!(names.contains(&"apply_patch"));
         assert!(names.contains(&"subagent"));
         assert!(names.contains(&"read_image"));
+        assert!(names.contains(&"open_file"));
     }
 
     #[test]
