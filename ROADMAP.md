@@ -192,14 +192,14 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | 6.5 | **文件变更追踪 + diff 可视化** | session 内记录所有 edit/write/move，TUI 加 diff 面板（unified diff 渲染） |
 | 6.6 | **`AGENTS.md` 自动生成** | `dtcloud-code init` 命令：agent 分析项目结构（list_symbols + read 关键文件）生成 `.dtcloud-code.md` 约定文件 |
 | 6.7 | **外部编辑器集成** | chat 内 `\e` 或 `/editor` 触发 `$EDITOR` 写长消息，临时文件回读 |
-| 6.8 | **`apply_patch` 工具** | 新工具：应用 unified diff patch 文件，支持 hunk 定位 + 模糊匹配 |
+| ~~6.8 `apply_patch` 工具~~ | ✅ **已实现**：应用 unified diff patch，支持 hunk 定位 + 模糊匹配；归入 `edit` 家族受双轴审批约束。第 19 个内置工具。 |
 
 ### Phase 6c — 重投入（~12h，P2）
 
 | # | 特性 | 实现要点 |
 |---|------|----------|
 | 6.9 | **LSP 集成** | 新 crate `dtcloud-code-lsp`：tower-lsp 客户端，goToDefinition/findReferences/hover/callHierarchy，自动检测项目语言启动对应 LSP |
-| 6.10 | **子代理系统** | `@general`/`@explore`/`@scout` 子代理，主代理可 spawn 并行子任务，结果回灌 |
+| ~~6.10 子代理系统~~ | ✅ **已实现**：`subagent::Subagent` 工具，主代理 spawn 子任务（共享 sandbox/gate/registry），结果回灌。第 20 个内置工具。原 ROADMAP 描述的 `@general`/`@explore`/`@scout` 命名角色尚未区分，当前是通用单 agent spawn。 |
 | 6.11 | **SQLite 持久化** | 迁移 JSONL → SQLite（session/消息/memory），结构化查询 + 索引 |
 
 **Phase 6 总预估**：~23h，完成后对标 OpenCode 核心体验。
@@ -229,7 +229,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | 项 | 说明 | 归属 |
 |----|------|------|
 | ~~`ast_grep` 工具~~ | ✅ **已完成 2026-07-03**（第 4 档，Aider Repo Map 路线）— 见下方"七家对照排期"第 4 项。**未做成 ast-grep 二进制 wrapper，而是 Aider 原教旨的 `repo_map` 工具**：tree-sitter 真实 AST tag 提取 + 文件级引用图 + PageRank 排序 + token 预算渲染 + 进程级 mtime 缓存。补的是"模型看不到仓库结构"这个根问题，比 ast-grep 的"按 pattern 搜代码"价值更大。 | `tool-codegraph` crate |
-| `open_file` 工具 | 在默认应用打开文件 / 目录（`xdg-open`/`open`/`wslview` 跨平台派发） | `tool-builtin` |
+| ~~`open_file` 工具~~ | ✅ **已完成（commit `5a71bcb`）**：跨平台 `xdg-open`/`open`/`wslview` 派发，WSL 自动检测；detached spawn 不阻塞；6 个 unit test。第 21 个内置工具。 | `tool-builtin` |
 
 > **文档债纠正**：此前 README/ROADMAP/CHANGELOG 三处称 `list_symbols` 是 "tree-sitter AST" 实现——**不实**。实际 `list_symbols`/`trace_callers`/`trace_callees`/`blast_radius` 全是 regex/文本匹配，本仓此前**从未引入 tree-sitter**。第 4 档 `repo_map` 是首个真实 tree-sitter 使用点。README/CHANGELOG 文案将随后续档期统一修正，暂不动以免冲淡本轮 commit。
 
@@ -279,10 +279,10 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 ### 🟢 P2 — Phase 6b/6c 已规划项（沿用原 ROADMAP）
 
 - [ ] 6.5 文件变更追踪 + diff 可视化（TUI diff 面板）
-- [ ] 6.6 `AGENTS.md` 自动生成（init 命令扩展，已有 `init.rs` 基础）
+- [x] ~~6.6 `AGENTS.md` 自动生成~~ — **已实现（2026-07-04）**：`init` 重写为生成生态标准 `AGENTS.md`（被 `project_instructions.rs` 工作区层首选，与 Codex/Cursor/Cline/ZCode/OpenCode 互通）。深化静态分析：新增 Workspace Structure 段（解析 Cargo.toml `[workspace] members` / package.json `workspaces`，regex-free，多行+glob+子表过滤）+ Entry Points 段（按语言探测 src/main.rs / index.ts / main.py 等）。检测函数全部重构为纯函数（取 `&[String]`），磁盘 I/O 收敛到 `list_files` + `read_root_text` + `detect_entry_points`。补 Python/Go/Java/CMake 的 build/test/lint/style + node `.eslintrc.*` 多变体。legacy `.dtcloud-code.md` 共存时提示迁移（不删用户文件）。37 个 unit test（语言检测 6 / 命令检测 8 / 风格+保护 6 / Cargo members 6 / Node workspaces 3 / collect_quoted 2 / entry_points 3 / analyze 端到端 3）。
 - [x] ~~6.7 外部编辑器集成~~ — **已实现**（`commands/editor.rs` + chat 内 `\e` 触发，见 `chat/mod.rs`）
 - [ ] 6.9 LSP 集成（`tower-lsp`，goToDefinition/findReferences）
-- [ ] 6.10 子代理系统（`@general`/`@explore`/`@scout` 并行 spawn）
+- [x] ~~6.10 子代理系统~~ — **已实现**：`subagent::Subagent` 工具（第 20 个内置工具），主代理 spawn 子任务共享 sandbox/gate/registry，结果回灌
 - [ ] 6.11 SQLite 持久化（迁移 JSONL → SQLite，已有 FTS5 基础可复用）
 
 ### 🔵 ZCode 综合对照（GLM-5.2 御用 ADE，纳入长期视野）

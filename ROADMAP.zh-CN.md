@@ -190,16 +190,16 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | # | 特性 | 实现要点 |
 |---|------|----------|
 | 6.5 | **文件变更追踪 + diff 可视化** | session 内记录所有 edit/write/move，TUI 加 diff 面板（unified diff 渲染） |
-| 6.6 | **`AGENTS.md` 自动生成** | `dtcloud-code init` 命令：agent 分析项目结构（list_symbols + read 关键文件）生成 `.dtcloud-code.md` 约定文件 |
+| ✅ 6.6 | **`AGENTS.md` 自动生成** | **已实现（2026-07-04）**：`init` 重写为生成生态标准 `AGENTS.md`（被 `project_instructions.rs` 工作区层首选）。新增 Workspace Structure 段（Cargo.toml `[workspace] members` / package.json `workspaces`，regex-free，多行+glob+子表过滤）+ Entry Points 段。检测函数全部纯函数化便于单测，补 Python/Go/Java/CMake 命令。37 个 unit test |
 | 6.7 | **外部编辑器集成** | chat 内 `\e` 或 `/editor` 触发 `$EDITOR` 写长消息，临时文件回读 |
-| 6.8 | **`apply_patch` 工具** | 新工具：应用 unified diff patch 文件，支持 hunk 定位 + 模糊匹配 |
+| ~~6.8 `apply_patch` 工具~~ | ✅ **已实现**：应用 unified diff patch，支持 hunk 定位 + 模糊匹配；归入 `edit` 家族受双轴审批约束。第 19 个内置工具。 |
 
 ### Phase 6c — 重投入（~12 小时，P2）
 
 | # | 特性 | 实现要点 |
 |---|------|----------|
 | 6.9 | **LSP 集成** | 新 crate `dtcloud-code-lsp`：tower-lsp 客户端，goToDefinition/findReferences/hover/callHierarchy，自动检测项目语言启动对应 LSP |
-| 6.10 | **子代理系统** | `@general`/`@explore`/`@scout` 子代理，主代理可 spawn 并行子任务，结果回灌 |
+| ~~6.10 子代理系统~~ | ✅ **已实现**：`subagent::Subagent` 工具（第 20 个内置工具），主代理 spawn 子任务共享 sandbox/gate/registry，结果回灌 |
 ### 6.11 | **SQLite 持久化** | 迁移 JSONL → SQLite（session/消息/memory），结构化查询 + 索引 |
 
 **Phase 6 总预估**：~23 小时，完成后对标 OpenCode 核心体验。
