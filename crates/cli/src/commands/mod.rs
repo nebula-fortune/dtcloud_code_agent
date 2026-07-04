@@ -147,7 +147,7 @@ pub async fn run(
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
-        agent = agent.with_permission_gate(gate);
+        agent = agent.with_permission_gate_arc(Some(gate));
     }
     // Wire the file sandbox from config (None only when no sandbox section is
     // configured, never in yolo — yolo skips the *permission* gate but the
@@ -190,8 +190,7 @@ pub async fn run(
         // which dropped both — so `--planner` silently bypassed the entire
         // security layer (planner could read ~/.ssh, executor could write
         // /etc/passwd).
-        let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode)
-            .map(std::sync::Arc::new);
+        let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
         let coord_sandbox = build_sandbox(&config, sandbox_mode);
         let coord_network = build_network_sandbox(&config, sandbox_mode);
         // Goal/Stop judge (MiMo Goal/Stop Condition): if `[goal].judge_enabled`
@@ -269,7 +268,7 @@ fn build_permission_gate(
     yolo: bool,
     approval_policy: dtcloud_code_permission::ApprovalPolicy,
     sandbox_mode: dtcloud_code_permission::SandboxMode,
-) -> Option<dtcloud_code_core::agent::PermissionGate> {
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>> {
     // --yolo / danger-full-access + never: skip the gate entirely (raw access).
     if yolo
         || (matches!(
@@ -299,7 +298,10 @@ fn build_permission_gate(
         &config.permissions.allow,
         &config.permissions.ask,
     );
-    Some(dtcloud_code_permission::Gate::new(policy, /* interactive */ false).into_permission_gate())
+    // Non-interactive (run): no approver → Ask fails closed.
+    Some(std::sync::Arc::new(dtcloud_code_permission::Gate::new(
+        policy,
+    )))
 }
 
 /// Build a file sandbox from the `[sandbox]` config section + the active mode.

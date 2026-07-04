@@ -141,11 +141,13 @@ impl Tool for OpenFile {
                     args.file_path
                 ))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(CoreError::ToolError(format!(
-                "no opener binary found: '{program}' is not installed. \
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(CoreError::ToolError(format!(
+                    "no opener binary found: '{program}' is not installed. \
                  On Linux install `xdg-utils` (xdg-open) or `wslu` (wslview); \
                  macOS ships `open`; Windows ships `cmd`."
-            ))),
+                )))
+            }
             Err(e) => Err(CoreError::ToolError(format!(
                 "failed to spawn opener '{program}': {e}"
             ))),
@@ -248,11 +250,14 @@ mod tests {
             .execute(serde_json::json!({ "file_path": dir.to_str().unwrap() }))
             .await;
         // Either spawns a file manager, or reports missing opener — both fine.
-        assert!(res.is_ok() || res
-            .as_ref()
-            .unwrap_err()
-            .to_string()
-            .contains("no opener binary found"));
+        assert!(
+            res.is_ok()
+                || res
+                    .as_ref()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("no opener binary found")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

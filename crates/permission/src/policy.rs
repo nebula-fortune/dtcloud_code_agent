@@ -419,8 +419,14 @@ mod tests {
         // upgrading existing call sites would silently change behaviour.
         let p = policy_from_config("ask", &[], &[], &[]);
         assert_eq!(p.mode, Decision::Ask);
-        assert!(p.edit_mode.is_none(), "single-axis ctor must leave edit_mode unset");
-        assert!(p.bash_mode.is_none(), "single-axis ctor must leave bash_mode unset");
+        assert!(
+            p.edit_mode.is_none(),
+            "single-axis ctor must leave edit_mode unset"
+        );
+        assert!(
+            p.bash_mode.is_none(),
+            "single-axis ctor must leave bash_mode unset"
+        );
     }
 
     #[test]

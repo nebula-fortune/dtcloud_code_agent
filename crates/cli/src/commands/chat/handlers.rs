@@ -59,10 +59,7 @@ pub async fn handle_slash_command(
         }
         "/undo" => {
             let agent_lock = agent.lock().await;
-            let result = agent_lock
-                .git_workflow
-                .as_ref()
-                .and_then(|wf| wf.undo());
+            let result = agent_lock.git_workflow.as_ref().and_then(|wf| wf.undo());
             match result {
                 Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
                 None => eprintln!("\x1b[33m没有可撤销的提交（已到仓库根）。\x1b[0m"),

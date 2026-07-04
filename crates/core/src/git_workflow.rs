@@ -107,7 +107,12 @@ impl GitWorkflow {
     /// Commit subject format mirrors Aider's convention:
     /// `<tool>: <relative paths>`. The body carries the full Aider-style
     /// co-authorship trailer.
-    pub fn commit_auto(&self, tool: &str, paths: &[PathBuf], summary: Option<&str>) -> CommitResult {
+    pub fn commit_auto(
+        &self,
+        tool: &str,
+        paths: &[PathBuf],
+        summary: Option<&str>,
+    ) -> CommitResult {
         if !self.auto_commit {
             return CommitResult::Skipped("auto-commit disabled".into());
         }
@@ -151,8 +156,7 @@ impl GitWorkflow {
             }
         };
 
-        let body =
-            "\n\nAuto-committed by dtcloud-code agent.\n\n\
+        let body = "\n\nAuto-committed by dtcloud-code agent.\n\n\
              Co-Authored-By: dtcloud-code (agent) <agent@dtcloud-code.local>";
         let message = format!("{subject}{body}");
 
@@ -179,9 +183,7 @@ impl GitWorkflow {
         };
 
         // `git commit` with `-q` is silent on success; capture the new SHA.
-        let sha = self
-            .rev_parse_short()
-            .unwrap_or_else(|| "HEAD".to_string());
+        let sha = self.rev_parse_short().unwrap_or_else(|| "HEAD".to_string());
 
         let _ = &out; // out is the (empty) stdout buffer
         CommitResult::Committed { sha, subject }
@@ -198,7 +200,10 @@ impl GitWorkflow {
             return None;
         }
         // No HEAD = repo has no commits yet → nothing to undo.
-        if self.git(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
+        if self
+            .git(&["rev-parse", "--verify", "--quiet", "HEAD"])
+            .is_err()
+        {
             return None;
         }
         // Capture what we are about to drop for the user-facing message.
@@ -312,8 +317,7 @@ impl GitWorkflow {
     }
 
     fn has_identity(&self) -> bool {
-        self.git(&["config", "user.name"]).is_ok()
-            && self.git(&["config", "user.email"]).is_ok()
+        self.git(&["config", "user.name"]).is_ok() && self.git(&["config", "user.email"]).is_ok()
     }
 
     fn rev_parse_short(&self) -> Option<String> {

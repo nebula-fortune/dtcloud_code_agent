@@ -230,7 +230,6 @@ pub async fn run_tui(
     provider: Arc<dyn dtcloud_code_core::provider::Provider>,
     registry: Arc<dtcloud_code_core::tool::Registry>,
     agent_config: dtcloud_code_core::agent::AgentConfig,
-    permission_gate: Option<dtcloud_code_core::agent::PermissionGate>,
     sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>,
     network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
     config: dtcloud_code_config::Config,
@@ -257,7 +256,12 @@ pub async fn run_tui(
     refresh_git_branch(&mut app);
 
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let _handle = event::spawn_event_loop(tx);
+    // Shared pause flag: when the TUI approval modal is on screen it sets
+    // this so the event loop yields crossterm's single event source. One
+    // flag covers every gate the TUI builds (initial + /mode-switched) via
+    // the TuiApprover below.
+    let pause = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _handle = event::spawn_event_loop(tx, pause.clone());
 
     // Pre-compute the read-only tool registry and capture the base system prompt
     // for Plan/Build mode switching. In Plan mode write-capable tools
@@ -271,8 +275,16 @@ pub async fn run_tui(
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
 
-    if let Some(gate) = permission_gate {
-        agent = agent.with_permission_gate(gate);
+    // Build the initial permission gate with the TUI approver (modal-based,
+    // coordinates with the event loop via `pause`). The default preset is
+    // Build (workspace-write + OnRequest: edits auto, commands ask).
+    let initial_preset = if yolo {
+        dtcloud_code_permission::ModePreset::by_name("yolo").expect("yolo preset exists")
+    } else {
+        dtcloud_code_permission::ModePreset::by_name("build").expect("build preset exists")
+    };
+    if let Some(gate) = build_gate(&config, yolo, initial_preset, pause.clone()) {
+        agent = agent.with_permission_gate_arc(Some(gate));
     }
     agent = agent.with_sandbox(sandbox);
     agent = agent.with_network_sandbox(network_sandbox);
@@ -411,7 +423,7 @@ pub async fn run_tui(
                             match dtcloud_code_permission::parse_mode_command(args) {
                                 Ok(Some(preset)) => {
                                     current_sandbox_mode = preset.sandbox;
-                                    let gate = build_gate(&config, yolo, preset);
+                                    let gate = build_gate(&config, yolo, preset, pause.clone());
                                     let sb = crate::commands::build_sandbox_with_extras(
                                         &config,
                                         preset.sandbox,
@@ -707,11 +719,18 @@ fn refresh_git_branch(app: &mut App) {
 /// Build a permission gate for the given preset (TUI /mode hot-switch).
 /// Mirrors `commands::build_permission_gate` but inline (that fn is private to
 /// the commands module). `--yolo` / yolo preset short-circuit to None (no gate).
+///
+/// Unlike the chat/serve/run paths, the TUI injects a [`TuiApprover`] — the
+/// modal-based approver that coordinates with the event loop via `pause`.
+/// Without this, an `Ask` decision would call the legacy blocking
+/// `prompt_approval` and deadlock against ratatui's raw mode (the original
+/// bug: build mode's bash approval never appeared).
 fn build_gate(
     config: &dtcloud_code_config::Config,
     yolo: bool,
     preset: dtcloud_code_permission::ModePreset,
-) -> Option<std::sync::Arc<dtcloud_code_core::agent::PermissionGate>> {
+    pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>> {
     if yolo
         || (preset.sandbox == dtcloud_code_permission::SandboxMode::DangerFullAccess
             && preset.approval == dtcloud_code_permission::ApprovalPolicy::Never)
@@ -733,7 +752,12 @@ fn build_gate(
         &config.permissions.ask,
     );
     Some(std::sync::Arc::new(
-        dtcloud_code_permission::Gate::new(policy, true).into_permission_gate(),
+        dtcloud_code_permission::Gate::with_approver(
+            policy,
+            Some(std::sync::Arc::new(crate::tui::approver::TuiApprover::new(
+                pause,
+            ))),
+        ),
     ))
 }
 

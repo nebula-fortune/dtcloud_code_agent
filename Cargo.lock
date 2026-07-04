@@ -436,6 +436,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-stream",
+ "async-trait",
  "axum",
  "clap",
  "crossterm",
@@ -504,6 +505,7 @@ dependencies = [
 name = "dtcloud-code-permission"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "dtcloud-code-core",
  "glob",
  "once_cell",
@@ -511,6 +513,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+ "tokio",
  "tracing",
 ]
 

@@ -3,9 +3,9 @@
 use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_result};
 use crate::error::{CoreError, Result};
 use crate::message::Message;
+use crate::network::NetworkSandbox;
 use crate::provider::{Chunk, Provider, Request};
 use crate::sandbox::FileSandbox;
-use crate::network::NetworkSandbox;
 use crate::session::Session;
 use crate::session_store;
 use crate::tool::Registry;
@@ -108,8 +108,8 @@ impl Agent {
 
     /// Set a permission gate.
     #[must_use]
-    pub fn with_permission_gate(mut self, gate: PermissionGate) -> Self {
-        self.permission_gate = Some(Arc::new(gate));
+    pub fn with_permission_gate(mut self, gate: Arc<dyn PermissionGate>) -> Self {
+        self.permission_gate = Some(gate);
         self
     }
 
@@ -118,7 +118,7 @@ impl Agent {
     /// (e.g. the Coordinator applies the same gate to both planner and
     /// executor) — symmetric with `with_sandbox(Option<…>)`.
     #[must_use]
-    pub fn with_permission_gate_arc(mut self, gate: Option<Arc<PermissionGate>>) -> Self {
+    pub fn with_permission_gate_arc(mut self, gate: Option<Arc<dyn PermissionGate>>) -> Self {
         self.permission_gate = gate;
         self
     }
@@ -137,10 +137,7 @@ impl Agent {
     /// command sniffing) is checked before dispatch. `None` disables network
     /// gating (back-compat: egress unrestricted, as before this axis existed).
     #[must_use]
-    pub fn with_network_sandbox(
-        mut self,
-        sandbox: Option<Arc<dyn NetworkSandbox>>,
-    ) -> Self {
+    pub fn with_network_sandbox(mut self, sandbox: Option<Arc<dyn NetworkSandbox>>) -> Self {
         self.network_sandbox = sandbox;
         self
     }
@@ -198,14 +195,18 @@ impl Agent {
     }
 
     /// Check permission for a tool call.
-    fn check_permission(
+    //
+    // Async because interactive hosts (TUI) await a modal keypress inside
+    // `PermissionGate::check`. Returning `Pin<Box<dyn Future>>` via the
+    // `async_trait` macro keeps the call site a plain `.await`.
+    async fn check_permission(
         &self,
         tool_name: &str,
         read_only: bool,
         args: &serde_json::Value,
     ) -> std::result::Result<(), String> {
         if let Some(gate) = &self.permission_gate {
-            gate(tool_name, read_only, args)
+            gate.check(tool_name, read_only, args).await
         } else {
             Ok(())
         }
@@ -222,9 +223,7 @@ impl Agent {
         };
 
         // `bash` / shell commands: sniff the whole command line.
-        if tool_name.eq_ignore_ascii_case("bash")
-            || tool_name.eq_ignore_ascii_case("shell")
-        {
+        if tool_name.eq_ignore_ascii_case("bash") || tool_name.eq_ignore_ascii_case("shell") {
             if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
                 if let Err(reason) = sandbox.check_command(cmd) {
                     return Err(CoreError::ToolError(format!(
@@ -508,7 +507,10 @@ impl Agent {
             return self.execute_subagent(&args).await;
         }
 
-        if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
+        if let Err(reason) = self
+            .check_permission(tool.name(), tool.read_only(), &args)
+            .await
+        {
             return Err(CoreError::ToolError(format!("Permission denied: {reason}")));
         }
 
@@ -652,12 +654,12 @@ impl Agent {
 
     /// Get the current permission gate (if any), for temporary save/restore.
     #[must_use]
-    pub fn permission_gate_arc(&self) -> Option<Arc<PermissionGate>> {
+    pub fn permission_gate_arc(&self) -> Option<Arc<dyn PermissionGate>> {
         self.permission_gate.clone()
     }
 
     /// Set or clear the permission gate in-place (no ownership transfer).
-    pub fn set_permission_gate(&mut self, gate: Option<Arc<PermissionGate>>) {
+    pub fn set_permission_gate(&mut self, gate: Option<Arc<dyn PermissionGate>>) {
         self.permission_gate = gate;
     }
 

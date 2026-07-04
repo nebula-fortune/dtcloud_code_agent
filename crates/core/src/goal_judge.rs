@@ -60,10 +60,7 @@ pub async fn judge_goal_satisfied(
 ) -> Result<GoalJudgement> {
     let user_prompt = build_user_prompt(goal, checkpoints);
     let request = Request {
-        messages: vec![
-            Message::system(JUDGE_SYSTEM),
-            Message::user(user_prompt),
-        ],
+        messages: vec![Message::system(JUDGE_SYSTEM), Message::user(user_prompt)],
         tools: Vec::new(),
         model: None,
     };
@@ -95,9 +92,8 @@ fn build_user_prompt(goal: &Goal, checkpoints: &[Checkpoint]) -> String {
 fn parse_verdict(text: &str) -> Result<GoalJudgement> {
     let blob = extract_last_json_object(text)
         .ok_or_else(|| CoreError::ToolError(format!("judge returned no JSON object: {text}")))?;
-    let value: serde_json::Value = serde_json::from_str(blob).map_err(|e| {
-        CoreError::ToolError(format!("judge JSON parse failed: {e}; raw={blob}"))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(blob)
+        .map_err(|e| CoreError::ToolError(format!("judge JSON parse failed: {e}; raw={blob}")))?;
     let obj = value
         .as_object()
         .ok_or_else(|| CoreError::ToolError("judge JSON is not an object".into()))?;
@@ -175,7 +171,13 @@ mod tests {
     #[test]
     fn parse_clean_json_satisfied() {
         let j = parse_verdict(r#"{"satisfied": true, "reason": "all tests pass"}"#).unwrap();
-        assert_eq!(j, GoalJudgement { satisfied: true, reason: "all tests pass".into() });
+        assert_eq!(
+            j,
+            GoalJudgement {
+                satisfied: true,
+                reason: "all tests pass".into()
+            }
+        );
     }
 
     #[test]

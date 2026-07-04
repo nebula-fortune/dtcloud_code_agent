@@ -1,6 +1,7 @@
 //! TUI: terminal user interface for interactive chat using ratatui + crossterm.
 
 pub mod app;
+pub mod approver;
 pub mod event;
 pub mod markdown;
 pub mod state;

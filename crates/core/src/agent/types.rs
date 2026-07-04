@@ -2,9 +2,9 @@
 //!
 //! Agent: the main loop that drives provider → tool calls → provider → ...
 
+pub(crate) use crate::network::NetworkSandbox;
 pub(crate) use crate::provider::Provider;
 pub(crate) use crate::sandbox::FileSandbox;
-pub(crate) use crate::network::NetworkSandbox;
 pub(crate) use crate::session::Session;
 use crate::tool::Registry;
 use std::sync::Arc;
@@ -40,9 +40,28 @@ pub enum StreamEvent {
     Error(String),
 }
 
-/// Callback for permission decisions. Returns Ok(()) if allowed, Err(reason) if denied.
-pub type PermissionGate =
-    Box<dyn Fn(&str, bool, &serde_json::Value) -> std::result::Result<(), String> + Send + Sync>;
+/// Async permission gate: invoked before every tool call. Returns `Ok(())`
+/// if the call is permitted, `Err(reason)` to deny it.
+///
+/// This is an `async_trait` (not a sync `Box<dyn Fn>`) so that interactive
+/// hosts — chiefly the TUI — can render an approval modal and await the
+/// user's keypress without blocking the tokio runtime. Non-interactive hosts
+/// (serve / run / --simple) implement `check` to deny on `Ask` decisions,
+/// preserving the prior fail-closed behaviour.
+///
+/// Stored on the [`Agent`](crate::agent::Agent) as `Option<Arc<dyn PermissionGate>>`
+/// so a single shared gate can cover both planner and executor in the
+/// Coordinator and be hot-swapped by the TUI's `/mode` command.
+#[async_trait::async_trait]
+pub trait PermissionGate: Send + Sync {
+    /// Decide whether a tool call may proceed.
+    async fn check(
+        &self,
+        tool_name: &str,
+        read_only: bool,
+        args: &serde_json::Value,
+    ) -> std::result::Result<(), String>;
+}
 
 /// Agent configuration.
 #[derive(Debug, Clone)]
@@ -74,7 +93,7 @@ pub struct Agent {
     pub(crate) config: AgentConfig,
     pub(crate) session: Session,
     pub(crate) cancel: CancellationToken,
-    pub(crate) permission_gate: Option<Arc<PermissionGate>>,
+    pub(crate) permission_gate: Option<Arc<dyn PermissionGate>>,
     /// Optional file sandbox: gates every file-touching tool (read and write)
     /// by path before dispatch. Injected via `with_sandbox`.
     pub(crate) sandbox: Option<Arc<dyn FileSandbox>>,

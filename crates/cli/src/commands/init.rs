@@ -83,8 +83,7 @@ fn analyze_project(root: &Path) -> String {
         if let Some(toml) = read_root_text(root, "Cargo.toml") {
             let members = detect_workspace_members(&toml);
             if !members.is_empty() {
-                structure_lines
-                    .push("Workspace members (from `[workspace] members`):".to_string());
+                structure_lines.push("Workspace members (from `[workspace] members`):".to_string());
                 for m in &members {
                     structure_lines.push(format!("- `{m}`"));
                 }
@@ -225,9 +224,14 @@ fn detect_lint_cmd(lang: &str, files: &[String]) -> Option<&'static str> {
     if lang.contains("Rust") {
         Some("cargo clippy --workspace --all-targets")
     } else if lang.contains("TypeScript") || lang.contains("JavaScript") {
-        if ["eslintrc.js", "eslintrc.json", "eslintrc.cjs", "eslintrc.mjs"]
-            .iter()
-            .any(|n| files.iter().any(|f| f == n || f == &format!(".{n}")))
+        if [
+            "eslintrc.js",
+            "eslintrc.json",
+            "eslintrc.cjs",
+            "eslintrc.mjs",
+        ]
+        .iter()
+        .any(|n| files.iter().any(|f| f == n || f == &format!(".{n}")))
         {
             Some("npx eslint .")
         } else {
@@ -285,7 +289,12 @@ fn style_guide(lang: &str) -> &'static str {
 /// Protected lockfile / manifest files that actually exist at the root.
 fn protected_files(files: &[String], lang: &str) -> Vec<&'static str> {
     let candidates: &[&str] = if lang.contains("Rust") {
-        &["Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml"]
+        &[
+            "Cargo.lock",
+            "Cargo.toml",
+            "rust-toolchain",
+            "rust-toolchain.toml",
+        ]
     } else if lang.contains("TypeScript") || lang.contains("JavaScript") {
         &[
             "package-lock.json",
@@ -300,7 +309,11 @@ fn protected_files(files: &[String], lang: &str) -> Vec<&'static str> {
     } else {
         &[]
     };
-    candidates.iter().copied().filter(|c| has(files, c)).collect()
+    candidates
+        .iter()
+        .copied()
+        .filter(|c| has(files, c))
+        .collect()
 }
 
 // ---- Cargo / Node workspace member parsing (regex-free) -----------------
@@ -501,7 +514,10 @@ mod tests {
 
     #[test]
     fn language_rust() {
-        assert_eq!(detect_language(&v(&["Cargo.toml", "src"])), "Rust (Cargo workspace)");
+        assert_eq!(
+            detect_language(&v(&["Cargo.toml", "src"])),
+            "Rust (Cargo workspace)"
+        );
     }
 
     #[test]
@@ -539,7 +555,10 @@ mod tests {
 
     #[test]
     fn build_cmd_rust() {
-        assert_eq!(detect_build_cmd("Rust (Cargo workspace)", &v(&["Cargo.toml"])), "cargo build --workspace");
+        assert_eq!(
+            detect_build_cmd("Rust (Cargo workspace)", &v(&["Cargo.toml"])),
+            "cargo build --workspace"
+        );
     }
 
     #[test]
@@ -569,7 +588,10 @@ mod tests {
     #[test]
     fn test_cmd_node_vitest_preferred() {
         assert_eq!(
-            detect_test_cmd("TypeScript (Node.js)", &v(&["vitest.config.ts", "jest.config.js"])),
+            detect_test_cmd(
+                "TypeScript (Node.js)",
+                &v(&["vitest.config.ts", "jest.config.js"])
+            ),
             Some("npx vitest run")
         );
     }
@@ -669,7 +691,8 @@ mod tests {
     fn cargo_members_ignores_workspace_subtable() {
         // [workspace.dependencies] is a different table — members there is
         // not a real key, but ensure we don't accidentally collect it.
-        let toml = "[workspace]\nmembers = [\"crates/cli\"]\n\n[workspace.dependencies]\nfoo = \"1.0\"";
+        let toml =
+            "[workspace]\nmembers = [\"crates/cli\"]\n\n[workspace.dependencies]\nfoo = \"1.0\"";
         assert_eq!(detect_workspace_members(toml), v(&["crates/cli"]));
     }
 
@@ -684,7 +707,10 @@ mod tests {
     #[test]
     fn node_workspaces_parsed() {
         let pkg = r#"{"name":"x","workspaces":["packages/a","packages/b"]}"#;
-        assert_eq!(detect_node_workspaces(pkg), v(&["packages/a", "packages/b"]));
+        assert_eq!(
+            detect_node_workspaces(pkg),
+            v(&["packages/a", "packages/b"])
+        );
     }
 
     #[test]
@@ -780,7 +806,10 @@ mod tests {
         // Language.
         assert!(out.contains("Rust (Cargo workspace)"), "missing language");
         // Workspace members surfaced.
-        assert!(out.contains("crates/cli") && out.contains("crates/core"), "missing members");
+        assert!(
+            out.contains("crates/cli") && out.contains("crates/core"),
+            "missing members"
+        );
         // Entry point surfaced.
         assert!(out.contains("src/main.rs"), "missing entry point");
         // Build/test/lint commands present.

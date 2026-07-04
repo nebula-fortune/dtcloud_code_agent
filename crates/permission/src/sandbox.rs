@@ -421,8 +421,8 @@ mod tests {
         let git_dir = tmp.join(".git");
         std::fs::create_dir_all(&git_dir).unwrap();
         let sb = sandbox_in(&tmp); // default WorkspaceWrite
-        // A write inside .git/ must be rejected even though .git/ is inside
-        // the workspace root.
+                                   // A write inside .git/ must be rejected even though .git/ is inside
+                                   // the workspace root.
         let res = sb.check_write(&git_dir.join("config"));
         assert!(res.is_err(), ".git must be read-only: {res:?}");
         assert!(
@@ -512,7 +512,10 @@ mod tests {
         )
         .with_mode(SandboxMode::WorkspaceWrite);
         let res = sb.check_write(&abs);
-        assert!(res.is_err(), "read_only_paths via config must block: {res:?}");
+        assert!(
+            res.is_err(),
+            "read_only_paths via config must block: {res:?}"
+        );
         std::fs::remove_dir_all(&tmp).ok();
     }
 

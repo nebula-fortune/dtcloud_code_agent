@@ -7,9 +7,9 @@
 use crate::agent::{Agent, AgentConfig, PermissionGate};
 use crate::error::{CoreError, Result};
 use crate::goal_judge::{self, GoalJudgement};
+use crate::network::NetworkSandbox;
 use crate::provider::Provider;
 use crate::sandbox::FileSandbox;
-use crate::network::NetworkSandbox;
 use crate::tool::Registry;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -74,7 +74,7 @@ impl Coordinator {
         planner_tools: Arc<Registry>,
         executor_tools: Arc<Registry>,
         config: CoordinatorConfig,
-        permission_gate: Option<Arc<PermissionGate>>,
+        permission_gate: Option<Arc<dyn PermissionGate>>,
         sandbox: Option<Arc<dyn FileSandbox>>,
         network_sandbox: Option<Arc<dyn NetworkSandbox>>,
     ) -> Self {
@@ -228,7 +228,9 @@ impl Coordinator {
             return Err(CoreError::Cancelled);
         }
 
-        let plan = self.last_assistant_content(&self.planner).unwrap_or_default();
+        let plan = self
+            .last_assistant_content(&self.planner)
+            .unwrap_or_default();
         if plan.is_empty() {
             tracing::warn!("goal planner produced no output, falling back to direct execution");
             return self.executor.run(&goal_context).await;
@@ -270,21 +272,36 @@ impl Coordinator {
         if let Some(judge) = self.judge_provider.clone() {
             if new_checkpoint_summary.is_some() {
                 match Self::evaluate_goal(&judge, &goal).await {
-                    Ok(GoalJudgement { satisfied: true, reason }) => {
+                    Ok(GoalJudgement {
+                        satisfied: true,
+                        reason,
+                    }) => {
                         if render {
                             eprintln!(
                                 "\n\x1b[1;32m✓ Goal judged COMPLETE: {}\x1b[0m",
-                                if reason.is_empty() { "(no reason given)" } else { &reason }
+                                if reason.is_empty() {
+                                    "(no reason given)"
+                                } else {
+                                    &reason
+                                }
                             );
                         }
-                        let _ = crate::goal::set_goal_status(goal_id, crate::goal::GoalStatus::Done);
+                        let _ =
+                            crate::goal::set_goal_status(goal_id, crate::goal::GoalStatus::Done);
                         tracing::info!(goal_id, reason, "goal judged complete");
                     }
-                    Ok(GoalJudgement { satisfied: false, reason }) => {
+                    Ok(GoalJudgement {
+                        satisfied: false,
+                        reason,
+                    }) => {
                         if render {
                             eprintln!(
                                 "\n\x1b[1;33m⏳ Goal not yet complete: {}\x1b[0m",
-                                if reason.is_empty() { "(no reason given)" } else { &reason }
+                                if reason.is_empty() {
+                                    "(no reason given)"
+                                } else {
+                                    &reason
+                                }
                             );
                         }
                     }

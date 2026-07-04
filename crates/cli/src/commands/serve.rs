@@ -75,7 +75,7 @@ pub async fn serve(
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = super::build_permission_gate(&config, yolo, approval_policy, sandbox_mode) {
-        agent = agent.with_permission_gate(gate);
+        agent = agent.with_permission_gate_arc(Some(gate));
     }
     agent = agent.with_sandbox(super::build_sandbox(&config, sandbox_mode));
     agent = agent.with_network_sandbox(super::build_network_sandbox(&config, sandbox_mode));

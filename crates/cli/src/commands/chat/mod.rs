@@ -81,10 +81,16 @@ pub async fn chat(
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
-        agent = agent.with_permission_gate(gate);
+        agent = agent.with_permission_gate_arc(Some(gate));
     }
-    agent = agent.with_sandbox(super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()));
-    agent = agent.with_network_sandbox(super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()));
+    agent = agent.with_sandbox(super::build_sandbox(
+        &config,
+        dtcloud_code_permission::SandboxMode::default(),
+    ));
+    agent = agent.with_network_sandbox(super::build_network_sandbox(
+        &config,
+        dtcloud_code_permission::SandboxMode::default(),
+    ));
     // Wire subagent capability.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     // Wire git-centric workflow (auto-commit + /undo=git reset, /diff=git diff).
@@ -189,27 +195,16 @@ pub async fn chat(
             match dtcloud_code_permission::parse_mode_command(args) {
                 Ok(Some(preset)) => {
                     current_sandbox_mode = preset.sandbox;
-                    let gate = build_permission_gate(
-                        &config,
-                        yolo,
-                        preset.approval,
-                        preset.sandbox,
-                    );
-                    let sb = super::build_sandbox_with_extras(
-                        &config,
-                        preset.sandbox,
-                        &extra_dirs,
-                    );
+                    let gate =
+                        build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
+                    let sb = super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
                     let net = super::build_network_sandbox(&config, preset.sandbox);
                     let mut a = agent.lock().await;
-                    a.set_permission_gate(gate.map(std::sync::Arc::new));
+                    a.set_permission_gate(gate);
                     a.set_sandbox(sb);
                     a.set_network_sandbox(net);
                     drop(a);
-                    eprintln!(
-                        "\x1b[1;36m模式已切换 → {}\x1b[0m",
-                        preset.label()
-                    );
+                    eprintln!("\x1b[1;36m模式已切换 → {}\x1b[0m", preset.label());
                 }
                 Ok(None) => {
                     eprintln!("{}", dtcloud_code_permission::ModePreset::help_text());
@@ -299,10 +294,19 @@ pub async fn chat(
                 eprintln!("  用法: /model <name>  |  /model default  (恢复默认)");
             } else if args == "default" || args == "reset" {
                 agent.lock().await.set_model_override(None);
-                eprintln!("\x1b[1;36m模型已恢复为 provider 默认: {}\x1b[0m", provider.name());
+                eprintln!(
+                    "\x1b[1;36m模型已恢复为 provider 默认: {}\x1b[0m",
+                    provider.name()
+                );
             } else {
-                agent.lock().await.set_model_override(Some(args.to_string()));
-                eprintln!("\x1b[1;36m模型已切换 → \x1b[33m{args}\x1b[0m  (provider: {})", provider.name());
+                agent
+                    .lock()
+                    .await
+                    .set_model_override(Some(args.to_string()));
+                eprintln!(
+                    "\x1b[1;36m模型已切换 → \x1b[33m{args}\x1b[0m  (provider: {})",
+                    provider.name()
+                );
             }
             continue;
         }
@@ -400,7 +404,6 @@ pub async fn chat_tui(
         provider,
         registry,
         agent_config,
-        super::build_permission_gate(&config, _yolo, dtcloud_code_permission::ApprovalPolicy::default(), dtcloud_code_permission::SandboxMode::default()),
         super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
         super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
         config,
@@ -417,17 +420,25 @@ fn build_permission_gate(
     yolo: bool,
     approval_policy: dtcloud_code_permission::ApprovalPolicy,
     sandbox_mode: dtcloud_code_permission::SandboxMode,
-) -> Option<dtcloud_code_core::agent::PermissionGate> {
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>> {
     // --yolo / danger-full-access + never: allow everything (no gate).
     if yolo
-        || (matches!(sandbox_mode, dtcloud_code_permission::SandboxMode::DangerFullAccess)
-            && matches!(approval_policy, dtcloud_code_permission::ApprovalPolicy::Never))
+        || (matches!(
+            sandbox_mode,
+            dtcloud_code_permission::SandboxMode::DangerFullAccess
+        ) && matches!(
+            approval_policy,
+            dtcloud_code_permission::ApprovalPolicy::Never
+        ))
     {
         return None;
     }
     // Dual-axis breakdown (Tier 5A): edit auto + command ask for OnRequest.
-    let (mode, edit_mode, bash_mode) =
-        dtcloud_code_permission::resolve_dual_modes(approval_policy, &config.permissions.edit_mode, &config.permissions.command_mode);
+    let (mode, edit_mode, bash_mode) = dtcloud_code_permission::resolve_dual_modes(
+        approval_policy,
+        &config.permissions.edit_mode,
+        &config.permissions.command_mode,
+    );
     let policy = dtcloud_code_permission::policy_from_config_dual(
         mode,
         edit_mode,
@@ -436,5 +447,13 @@ fn build_permission_gate(
         &config.permissions.allow,
         &config.permissions.ask,
     );
-    Some(dtcloud_code_permission::Gate::new(policy, /* interactive */ true).into_permission_gate())
+    // Interactive: StdinApprover wraps the blocking TTY prompt in
+    // spawn_blocking so the tokio runtime is not stalled while we wait for
+    // the user's keypress.
+    Some(std::sync::Arc::new(
+        dtcloud_code_permission::Gate::with_approver(
+            policy,
+            Some(std::sync::Arc::new(dtcloud_code_permission::StdinApprover)),
+        ),
+    ))
 }

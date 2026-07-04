@@ -14,8 +14,7 @@
 use std::str::FromStr;
 
 /// Filesystem access level the agent operates under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxMode {
     /// Agent can read files but every write is blocked. Ideal for planning,
@@ -82,8 +81,7 @@ impl FromStr for SandboxMode {
 /// write" — it means "auto-apply edits, still ask before bash". See
 /// [`ApprovalPolicy::dual_legacy_modes`] for the per-axis breakdown the gate
 /// consumes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalPolicy {
     /// Treat the working directory as untrusted. Ask before any non-read-only
@@ -344,7 +342,10 @@ mod tests {
         assert_eq!("read-only".parse(), Ok(SandboxMode::ReadOnly));
         assert_eq!("readonly".parse(), Ok(SandboxMode::ReadOnly));
         assert_eq!("workspace-write".parse(), Ok(SandboxMode::WorkspaceWrite));
-        assert_eq!("danger-full-access".parse(), Ok(SandboxMode::DangerFullAccess));
+        assert_eq!(
+            "danger-full-access".parse(),
+            Ok(SandboxMode::DangerFullAccess)
+        );
     }
 
     #[test]
@@ -409,8 +410,7 @@ mod tests {
     #[test]
     fn resolve_dual_modes_config_overrides_axis() {
         // Config pins bash=deny → overrides the OnRequest default (ask).
-        let (gen, edit, bash) =
-            resolve_dual_modes(ApprovalPolicy::OnRequest, "", "deny");
+        let (gen, edit, bash) = resolve_dual_modes(ApprovalPolicy::OnRequest, "", "deny");
         assert_eq!(gen, "ask");
         assert_eq!(edit, Some("allow")); // edit still auto (policy default)
         assert_eq!(bash, Some("deny")); // bash pinned deny by config
@@ -458,7 +458,10 @@ mod tests {
     fn preset_by_name_case_insensitive() {
         assert_eq!(ModePreset::by_name("plan").map(|p| p.name), Some("plan"));
         assert_eq!(ModePreset::by_name("BUILD").map(|p| p.name), Some("build"));
-        assert_eq!(ModePreset::by_name("  Yolo  ").map(|p| p.name), Some("yolo"));
+        assert_eq!(
+            ModePreset::by_name("  Yolo  ").map(|p| p.name),
+            Some("yolo")
+        );
         assert!(ModePreset::by_name("nonsense").is_none());
     }
 

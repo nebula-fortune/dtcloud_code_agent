@@ -42,25 +42,74 @@ static ARITY: Lazy<HashMap<&'static str, usize>> = Lazy::new(|| {
     }
     // ---- arity 2 ----
     for k in [
-        "bazel", "brew", "bun", "cargo", "cdk", "cf", "cmake", "composer", "consul", "crictl",
-        "deno", "docker", "eksctl", "firebase", "flyctl", "git", "go", "gradle", "helm", "heroku",
-        "hugo", "ip", "kind", "kubectl", "kustomize", "make", "mc", "minikube", "mongosh", "mysql",
-        "mvn", "ng", "npm", "nvm", "nx", "openssl", "pip", "pipenv", "pnpm", "poetry", "podman",
-        "psql", "pulumi", "pyenv", "rake", "rbenv", "redis-cli", "rustup",
-        "serverless", "skaffold", "sls", "sst", "swift", "systemctl", "terraform", "tmux", "turbo",
-        "ufw", "vault", "vercel", "volta", "wp", "yarn",
+        "bazel",
+        "brew",
+        "bun",
+        "cargo",
+        "cdk",
+        "cf",
+        "cmake",
+        "composer",
+        "consul",
+        "crictl",
+        "deno",
+        "docker",
+        "eksctl",
+        "firebase",
+        "flyctl",
+        "git",
+        "go",
+        "gradle",
+        "helm",
+        "heroku",
+        "hugo",
+        "ip",
+        "kind",
+        "kubectl",
+        "kustomize",
+        "make",
+        "mc",
+        "minikube",
+        "mongosh",
+        "mysql",
+        "mvn",
+        "ng",
+        "npm",
+        "nvm",
+        "nx",
+        "openssl",
+        "pip",
+        "pipenv",
+        "pnpm",
+        "poetry",
+        "podman",
+        "psql",
+        "pulumi",
+        "pyenv",
+        "rake",
+        "rbenv",
+        "redis-cli",
+        "rustup",
+        "serverless",
+        "skaffold",
+        "sls",
+        "sst",
+        "swift",
+        "systemctl",
+        "terraform",
+        "tmux",
+        "turbo",
+        "ufw",
+        "vault",
+        "vercel",
+        "volta",
+        "wp",
+        "yarn",
     ] {
         m.insert(k, 2usize);
     }
     // ---- arity 3 ----
-    for k in [
-        "aws",
-        "az",
-        "doctl",
-        "gcloud",
-        "gh",
-        "sfdx",
-    ] {
+    for k in ["aws", "az", "doctl", "gcloud", "gh", "sfdx"] {
         m.insert(k, 3usize);
     }
     // ---- longer prefixes with arity 3 ----
@@ -139,10 +188,7 @@ pub fn normalize_bash_command(command: &str) -> String {
     }
 
     // Split on whitespace, drop flags, keep real tokens in order.
-    let tokens: Vec<&str> = trimmed
-        .split_whitespace()
-        .filter(|t| !is_flag(t))
-        .collect();
+    let tokens: Vec<&str> = trimmed.split_whitespace().filter(|t| !is_flag(t)).collect();
     if tokens.is_empty() {
         return String::new();
     }
@@ -184,13 +230,19 @@ mod tests {
     #[test]
     fn npm_two_token_arity() {
         assert_eq!(normalize_bash_command("npm install"), "npm install");
-        assert_eq!(normalize_bash_command("npm install --save-dev react"), "npm install");
+        assert_eq!(
+            normalize_bash_command("npm install --save-dev react"),
+            "npm install"
+        );
     }
 
     #[test]
     fn cargo_two_token_arity() {
         assert_eq!(normalize_bash_command("cargo build"), "cargo build");
-        assert_eq!(normalize_bash_command("cargo build --release"), "cargo build");
+        assert_eq!(
+            normalize_bash_command("cargo build --release"),
+            "cargo build"
+        );
     }
 
     #[test]
@@ -214,7 +266,10 @@ mod tests {
     #[test]
     fn unknown_command_falls_back_to_first_token() {
         assert_eq!(normalize_bash_command("python script.py arg1"), "python");
-        assert_eq!(normalize_bash_command("mycustomcmd --flag x"), "mycustomcmd");
+        assert_eq!(
+            normalize_bash_command("mycustomcmd --flag x"),
+            "mycustomcmd"
+        );
     }
 
     #[test]
@@ -230,7 +285,10 @@ mod tests {
 
     #[test]
     fn docker_compose_three_token_arity() {
-        assert_eq!(normalize_bash_command("docker compose up -d"), "docker compose up");
+        assert_eq!(
+            normalize_bash_command("docker compose up -d"),
+            "docker compose up"
+        );
     }
 
     #[test]

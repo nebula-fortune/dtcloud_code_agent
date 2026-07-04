@@ -224,7 +224,10 @@ mod tests {
 
         let _g = ScopedCwd::enter(&tmp, &home);
         let got = load_workspace_instructions().expect("should find CLAUDE.md");
-        assert!(got.contains("use CLAUDE"), "CLAUDE.md is next in precedence, got: {got}");
+        assert!(
+            got.contains("use CLAUDE"),
+            "CLAUDE.md is next in precedence, got: {got}"
+        );
         assert!(!got.contains("LEGACY"));
     }
 
@@ -253,7 +256,10 @@ mod tests {
         let home = std::env::temp_dir().join("dtcloud_pi_global_home");
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
-        write(&home.join(".dtcloud-code").join("AGENTS.md"), "global rules");
+        write(
+            &home.join(".dtcloud-code").join("AGENTS.md"),
+            "global rules",
+        );
 
         let _g = ScopedCwd::enter(&tmp, &home);
         let got = load_global_instructions().expect("should load global");

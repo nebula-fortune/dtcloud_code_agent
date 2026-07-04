@@ -95,8 +95,8 @@ fn with_db<F, T>(f: F) -> std::io::Result<T>
 where
     F: FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
 {
-    let conn = rusqlite::Connection::open(db_path())
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let conn =
+        rusqlite::Connection::open(db_path()).map_err(|e| std::io::Error::other(e.to_string()))?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS goals (
             id          TEXT PRIMARY KEY,
@@ -424,10 +424,7 @@ mod tests {
         append_checkpoint(&id, "first").unwrap();
         append_checkpoint(&id, "second").unwrap();
 
-        let info = list_goals(None)
-            .into_iter()
-            .find(|g| g.id == id)
-            .unwrap();
+        let info = list_goals(None).into_iter().find(|g| g.id == id).unwrap();
         assert_eq!(info.checkpoint_count, 2);
         assert!(!info.last_activity.is_empty());
     }
