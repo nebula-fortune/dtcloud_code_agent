@@ -250,12 +250,12 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | Codex 能力 | 源码 | 我们现状 | 优先级 |
 |-----------|------|---------|--------|
 | ✅ **`NetworkSandboxPolicy`（Restricted/Enabled）** — 独立的网络轴，按 host+协议拦截出站流量 | `permissions.rs` + `NetworkApprovalContext{host,protocol}` | **已完成 `ea62280`（2026-07-04）**。`permission/src/network.rs`：`NetworkSandbox` trait（core）+ `NetworkPolicy`（permission）双方法 `check_url`/`check_command`；`NetworkMode::{Enabled,Restricted,Disabled}`，Restricted 按 scheme allow-list + host glob allow/deny；bash 嗅探 curl/wget/ssh/scp/git clone/pip/npm/cargo 等；4 处接线 + `[network]` config；30 个 unit test | ✅ P1 |
-| **`FileSystemSandboxPolicy`（per-path ACL）** — `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` + `default_read_only_subpaths_for_writable_root`，工作区内可设子路径只读 | `permissions.rs` | 扁平 `starts_with(workspace_root)`，工作区内子路径无法单独设只读 | 🟡 P2 |
+| ✅ **`FileSystemSandboxPolicy`（per-path ACL）** — `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` + `default_read_only_subpaths_for_writable_root`，工作区内可设子路径只读 | `permissions.rs` | **部分对齐**：`Sandbox.read_only_paths`（Codex `default_read_only_subpaths_for_writable_root`）已实现；**Codex 元数据保护已对齐**（`PROTECTED_BASENAMES` 含 `.git`/`.hg`/`.svn`/`.agents`/`.codex`/`.dtcloud-code`，与 Codex `PROTECTED_METADATA_PATH_NAMES` 完全一致 + 扩展）；缺 Codex `FileSystemAccessMode::Deny` 显式拒绝态 + `WritableRoot` per-root ACL | 🟡 P2 |
 | **`GuardianAssessment`（LLM 审查器）** — 执行前由模型对命令评 `RiskLevel{Low,Medium,High,Critical}`，再决定 allow/deny | `approvals.rs` `GuardianAssessmentOutcome` | **完全无**。`bash_safety` 是 regex 黑名单 | 🔵 P3（需第二模型调用，成本高）|
 | **`ExecPolicyAmendment`（命令前缀策略引擎）** — `prefix_rule(..., decision="allow")` 真正的命令策略，独立于文件沙箱 | `approvals.rs` | `bash_safety` 仅正则黑名单 | 🟡 P2 |
 | **`PermissionProfile` + `EscalationPermissions`** — profile 可在 turn 中途**升级/替换** | `approvals.rs` `EscalationPermissions` | 模式启动时固定，无运行时升级 | 🔴 P0（与 ZCode 热切换同向）|
 | **`CollaborationMode` / `MultiAgentMode`** — 多代理协作原语 | `protocol/src/protocol.rs` imports | 无（我以为只在 ZCode，Codex v3 也有）| 🔵 P3 |
-| **`Untrusted` 命名对齐** — Codex 叫 `UnlessTrusted`（语义更准：受信集内才免问） | `approval_mode_cli_arg.rs` | 我们叫 `Untrusted` | 🟢 易修 |
+| ✅ **`Untrusted` 命名对齐** — Codex 叫 `UnlessTrusted`（语义更准：受信集内才免问） | `approval_mode_cli_arg.rs` | 我们叫 `Untrusted`（variant 名保留，未盲改：实现无受信集概念，纯改名会引入语义债）。已加 doc 对照说明（`modes.rs` Untrusted variant）：当 trusted-set / `ExecPolicyAmendment` 引擎落地后再重命名 `UnlessTrusted` | ✅ 易修（doc 已加，改名延后到 trusted-set 落地）|
 
 #### ZCode 补充（GLM-5.2 御用 ADE，对照同模型产品）
 

@@ -5,8 +5,9 @@
 //!
 //! - `ReadOnly`: every write is rejected, regardless of path.
 //! - `WorkspaceWrite` (default): writes inside the workspace root (+ extras)
-//!   are allowed; version-control metadata (`.git`, `.hg`, `.svn`) stays
-//!   read-only even inside the workspace to protect history.
+//!   are allowed; version-control + agent metadata (`.git`, `.hg`, `.svn`,
+//!   `.agents`, `.codex`, `.dtcloud-code`) stays read-only even inside the
+//!   workspace to protect history and peer-agent config.
 //! - `DangerFullAccess`: no confinement; the OS is the only limit.
 
 use crate::modes::SandboxMode;
@@ -15,9 +16,14 @@ use std::path::{Path, PathBuf};
 
 /// Directory base names that remain read-only under `WorkspaceWrite`, so a
 /// stray write/delete can't destroy version-control history. Codex's
-/// `PROTECTED_METADATA_PATH_NAMES` = [".git", ".agents", ".codex"]; we extend
-/// that to other VCS metadata (`.hg`, `.svn`) and our own config dir.
-const PROTECTED_BASENAMES: &[&str] = &[".git", ".hg", ".svn", ".dtcloud-code"];
+/// `PROTECTED_METADATA_PATH_NAMES` = [".git", ".agents", ".codex"]; we keep
+/// parity with that set and additionally extend to other VCS metadata
+/// (`.hg`, `.svn`) and our own config dir.
+const PROTECTED_BASENAMES: &[&str] = &[
+    ".git", ".hg", ".svn",          // VCS metadata (we extend beyond Codex)
+    ".agents", ".codex",            // Codex parity: peer agent config dirs
+    ".dtcloud-code",                // our own config dir
+];
 
 /// Sandbox configuration.
 #[derive(Debug, Clone)]
@@ -206,8 +212,8 @@ impl Sandbox {
 }
 
 /// Whether any component of `path` (or the leaf itself) is a protected VCS /
-/// config metadata basename. Used to keep `.git/`, `.hg/`, `.svn/`,
-/// `.dtcloud-code/` read-only even under `WorkspaceWrite`.
+/// agent-config metadata basename. Used to keep `.git/`, `.hg/`, `.svn/`,
+/// `.agents/`, `.codex/`, `.dtcloud-code/` read-only even under `WorkspaceWrite`.
 fn path_component_protected(path: &Path) -> bool {
     for comp in path.components() {
         if let std::path::Component::Normal(os) = comp {
@@ -440,6 +446,33 @@ mod tests {
         // A non-existent path whose components include `.git`.
         let res = sb.check_write(&tmp.join("subdir/.git/refs/heads/main"));
         assert!(res.is_err(), "nested .git path must be blocked: {res:?}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn workspace_write_protects_codex_peer_agent_metadata() {
+        // Codex parity: `.agents` and `.codex` are peer-agent config dirs and
+        // must stay read-only under WorkspaceWrite, exactly like `.git`.
+        let tmp = std::env::temp_dir().join("dtcloud_sb_codex");
+        for dir in [".agents", ".codex"] {
+            std::fs::create_dir_all(tmp.join(dir)).unwrap();
+        }
+        let sb = sandbox_in(&tmp);
+        for dir in [".agents", ".codex"] {
+            let res = sb.check_write(&tmp.join(dir).join("config.json"));
+            assert!(
+                res.is_err(),
+                "{dir} must be read-only under WorkspaceWrite: {res:?}"
+            );
+            assert!(
+                res.unwrap_err().contains("read-only"),
+                "{dir} protection error should explain read-only"
+            );
+        }
+        // Nested path whose components include `.agents` (even if it doesn't
+        // physically exist yet) is also blocked.
+        let res = sb.check_write(&tmp.join("subdir/.agents/prefs.json"));
+        assert!(res.is_err(), "nested .agents path must be blocked: {res:?}");
         std::fs::remove_dir_all(&tmp).ok();
     }
 

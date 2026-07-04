@@ -90,6 +90,15 @@ pub enum ApprovalPolicy {
     /// action (both edits and commands); in non-interactive contexts (run/serve)
     /// this DENIES writes rather than silently allowing them. Maps to the
     /// legacy `mode = "ask"`.
+    ///
+    /// **Codex naming note**: the equivalent variant in `openai/codex` is
+    /// `AskForApproval::UnlessTrusted` — the name there emphasises "the
+    /// trusted-set exempts commands from asking", which presumes a per-command
+    /// trusted registry we do not (yet) implement. We keep the name `Untrusted`
+    /// because our semantics are the simpler "ask on every non-read action"
+    /// with no trusted-set shortcut; renaming now would be misleading. When a
+    /// trusted-set / `ExecPolicyAmendment` engine lands (ROADMAP P2), this
+    /// variant should be renamed `UnlessTrusted` to match.
     #[default]
     Untrusted,
     /// **Auto Edit** (ZCode terminology): edits auto-apply within the sandbox
