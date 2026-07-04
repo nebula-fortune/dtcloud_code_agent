@@ -288,7 +288,7 @@ pub async fn run_tui(
                 Event::Key(key) => {
                     if key.modifiers.contains(KeyModifiers::CONTROL) {
                         match key.code {
-                            KeyCode::Char('c' | 'd') => {
+                            KeyCode::Char('d') => {
                                 app.should_quit = true;
                             }
                             KeyCode::Char('o') => {
