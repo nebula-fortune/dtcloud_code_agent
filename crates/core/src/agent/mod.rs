@@ -540,9 +540,22 @@ impl Agent {
         // On success of a mutating tool, hand the change to git. Failures here
         // are best-effort: a missing `git` binary must never turn a successful
         // edit into an error the model has to reason about.
+        //
+        // Commit summary: extract from the assistant message that preceded
+        // this tool_call (pushed at the top of the loop). Aider-style — the
+        // model's explanation becomes the commit subject, falling back to the
+        // "tool: paths" template in commit_auto when the assistant gave no
+        // usable prose.
         if result.is_ok() && !write_paths.is_empty() {
             if let Some(ref wf) = self.git_workflow {
-                let _ = wf.commit_auto(tool.name(), &write_paths, None);
+                let summary = self
+                    .session
+                    .messages()
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == crate::message::Role::Assistant)
+                    .map(|m| m.content.as_str());
+                let _ = wf.commit_auto(tool.name(), &write_paths, summary);
             }
         }
 

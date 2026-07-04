@@ -104,9 +104,12 @@ impl GitWorkflow {
     /// writes — now we add/commit them after. Empty `paths` is a no-op
     /// `Clean` (e.g. `bash` that happened to touch no tracked file).
     ///
-    /// Commit subject format mirrors Aider's convention:
-    /// `<tool>: <relative paths>`. The body carries the full Aider-style
-    /// co-authorship trailer.
+    /// Subject precedence (Aider-style, model-generated summary preferred):
+    ///   1. `summary` if non-empty after [`summarize_from`] extraction
+    ///      (the model's explanation of what the tool call did)
+    ///   2. `<tool>: <relative paths>` fallback (mechanical, always available)
+    ///
+    /// The body always carries the Aider-style co-authorship trailer.
     pub fn commit_auto(&self, tool: &str, paths: &[PathBuf], summary: Option<&str>) -> CommitResult {
         if !self.auto_commit {
             return CommitResult::Skipped("auto-commit disabled".into());
@@ -138,9 +141,12 @@ impl GitWorkflow {
             let _ = self.git(&add_refs);
         }
 
-        // Subject: "tool: file1, file2" or the model-provided summary.
-        let subject = match summary {
-            Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+        // Subject: prefer the model-generated summary (first sentence, capped);
+        // fall back to the mechanical "tool: file1, file2" template when the
+        // model gave no usable text (Aider does the same — summary is best
+        // effort, the fallback always exists).
+        let subject = match summary.map(summarize_from) {
+            Some(s) if !s.is_empty() => s,
             _ => {
                 let listed = rel_paths.join(", ");
                 if listed.is_empty() {
@@ -354,6 +360,72 @@ impl GitWorkflow {
     }
 }
 
+/// Extract a one-line commit subject from the model's free-form tool-call
+/// explanation (the assistant text preceding the tool_call). Mirrors Aider's
+/// heuristic: take the first sentence, trim it, collapse internal newlines,
+/// cap at 72 chars (git's conventional subject width). Returns empty string
+/// when there is nothing usable, so the caller falls back to the mechanical
+/// `tool: paths` template.
+///
+/// This is a free function (no `&self`) so it can be unit-tested in isolation
+/// and reused by callers that don't hold a `GitWorkflow`.
+#[must_use]
+pub fn summarize_from(model_text: &str) -> String {
+    // Take the first line, then the first sentence within it. The model often
+    // explains the edit across multiple sentences; the first is the "what".
+    let first_line = model_text.lines().next().unwrap_or("").trim();
+    if first_line.is_empty() {
+        return String::new();
+    }
+    // Find the first sentence terminator (. ! ?) and keep everything up to
+    // and including it. `split` would consume the terminator, dropping the
+    // punctuation that marks the sentence end — so we scan char indices
+    // instead. If there is no terminator, the whole (trimmed) line is the
+    // sentence; we append a period below to match the model's intent.
+    let first_sentence: String = match first_line
+        .char_indices()
+        .find(|(_, c)| matches!(c, '.' | '!' | '?'))
+    {
+        Some((idx, c)) => {
+            // Include the terminator + any chars of the same cluster (e.g.
+            // "!!!" or "?!"). Stops at the first non-terminator after.
+            let mut end = idx + c.len_utf8();
+            for (_, cc) in first_line[end..].char_indices() {
+                if matches!(cc, '.' | '!' | '?') {
+                    end += cc.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            first_line[..end].to_string()
+        }
+        None => first_line.to_string(),
+    };
+    let trimmed = first_sentence.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    // Append a period if the extracted sentence has no terminator of its own
+    // (i.e. the whole line had none). Sentences that already end in . ! ?
+    // are left verbatim.
+    let ends_with_punct = trimmed
+        .chars()
+        .next_back()
+        .is_some_and(|c| matches!(c, '.' | '!' | '?'));
+    let with_punct = if ends_with_punct {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.")
+    };
+    // Cap at 72 chars on a char boundary (avoid splitting multi-byte glyphs).
+    let cap = 72;
+    let mut out: String = with_punct.chars().take(cap).collect();
+    if with_punct.chars().count() > cap {
+        out.push('…');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,5 +537,90 @@ mod tests {
         }
         assert_eq!(wf.log(3).len(), 3, "log should be capped at max");
         assert_eq!(wf.log(100).len(), 5);
+    }
+
+    // ---- summarize_from unit tests (pure function, model text → subject) ----
+
+    #[test]
+    fn summarize_takes_first_sentence() {
+        assert_eq!(summarize_from("Add foo. Then bar."), "Add foo.");
+    }
+
+    #[test]
+    fn summarize_handles_no_trailing_punct() {
+        // No sentence terminator → keep whole (single) line + add period.
+        assert_eq!(summarize_from("Refactor the module"), "Refactor the module.");
+    }
+
+    #[test]
+    fn summarize_takes_first_line_only() {
+        // Multi-line model explanation: only the first line matters.
+        assert_eq!(
+            summarize_from("Fix bug in parser.\nThe bug was caused by …"),
+            "Fix bug in parser."
+        );
+    }
+
+    #[test]
+    fn summarize_empty_returns_empty() {
+        assert_eq!(summarize_from(""), "");
+        assert_eq!(summarize_from("   \n  "), "");
+    }
+
+    #[test]
+    fn summarize_caps_long_subject() {
+        let long = "X".repeat(200);
+        let out = summarize_from(&long);
+        // 72 chars + ellipsis, on a char boundary (ASCII here so trivial).
+        assert_eq!(out.chars().count(), 73);
+        assert!(out.ends_with('…'));
+    }
+
+    #[test]
+    fn summarize_preserves_multibyte_boundary() {
+        // 80 Chinese chars: the cap must not split a multi-byte glyph.
+        let s = "修".repeat(80);
+        let out = summarize_from(&s);
+        assert!(out.chars().count() <= 73, "got {} chars", out.chars().count());
+        // Each taken char is a whole 修, never a truncated byte sequence.
+        assert!(out.chars().all(|c| c == '修' || c == '…'), "got: {out}");
+    }
+
+    #[test]
+    fn summarize_exclamation_and_question_terminators() {
+        assert_eq!(summarize_from("Done! Next."), "Done!");
+        assert_eq!(summarize_from("Why? Because."), "Why?");
+    }
+
+    #[test]
+    fn commit_auto_uses_model_summary_when_present() {
+        let (_d, wf) = fresh_repo();
+        let f = _d.0.join("a.txt");
+        std::fs::write(&f, b"v1").unwrap();
+        match wf.commit_auto(
+            "edit_file",
+            std::slice::from_ref(&f),
+            Some("Rename foo to bar for clarity. More detail."),
+        ) {
+            CommitResult::Committed { subject, .. } => {
+                assert_eq!(subject, "Rename foo to bar for clarity.");
+            }
+            other => panic!("expected Committed, got {other:?}"),
+        }
+        // Verify the summary actually landed in the git log subject.
+        assert_eq!(wf.head_subject().as_deref(), Some("Rename foo to bar for clarity."));
+    }
+
+    #[test]
+    fn commit_auto_falls_back_when_summary_empty() {
+        let (_d, wf) = fresh_repo();
+        let f = _d.0.join("b.txt");
+        std::fs::write(&f, b"x").unwrap();
+        match wf.commit_auto("write_file", std::slice::from_ref(&f), Some("   ")) {
+            CommitResult::Committed { subject, .. } => {
+                assert!(subject.starts_with("write_file:"), "got: {subject}");
+            }
+            other => panic!("expected Committed, got {other:?}"),
+        }
     }
 }
