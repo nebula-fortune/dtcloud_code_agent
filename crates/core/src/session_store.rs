@@ -188,6 +188,44 @@ pub fn delete_session(id: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Path to the per-project "last session" pointer. A single JSON file maps
+/// canonicalized project roots → most-recent session id, so multiple projects
+/// don't clobber each other and `dtcode` launched in a given directory can
+/// always find the conversation that was last active there.
+fn last_session_path() -> PathBuf {
+    data_dir().join("last_session.json")
+}
+
+/// Record the most recent session for a project (typically the canonicalized
+/// cwd). Idempotent and cheap (one small JSON file); safe to call after every
+/// turn so the pointer tracks the active session even if the process is
+/// killed mid-conversation. The message history itself is already persisted
+/// in real time by [`append_message`] / `Agent::persist_message`; this file
+/// only holds the "which session was I in" pointer.
+pub fn save_last_session(project_key: &str, session_id: &str) -> std::io::Result<()> {
+    let path = last_session_path();
+    let mut map: std::collections::HashMap<String, String> = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    map.insert(project_key.to_string(), session_id.to_string());
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let bytes =
+        serde_json::to_vec_pretty(&map).map_err(|e| std::io::Error::other(e.to_string()))?;
+    std::fs::write(&path, bytes)
+}
+
+/// Look up the most recent session id for a project, if any. Returns `None`
+/// when there's no pointer file yet or this project has no recorded session.
+#[must_use]
+pub fn load_last_session(project_key: &str) -> Option<String> {
+    let bytes = std::fs::read(last_session_path()).ok()?;
+    let map: std::collections::HashMap<String, String> = serde_json::from_slice(&bytes).ok()?;
+    map.get(project_key).cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -390,7 +390,17 @@ pub async fn chat_tui(
     }
     let registry = std::sync::Arc::new(registry);
 
-    let session_id = dtcloud_code_core::session_store::new_session_id();
+    // Session resume: look up the most recent session for this project. If a
+    // pointer exists, reuse that id so the agent restores the prior
+    // conversation; otherwise mint a fresh one. The TUI loads the message
+    // history into the UI after `Agent::new` (see `run_tui`).
+    let project_key = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    let session_id = dtcloud_code_core::session_store::load_last_session(&project_key)
+        .unwrap_or_else(dtcloud_code_core::session_store::new_session_id);
     let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );

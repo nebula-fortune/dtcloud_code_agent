@@ -297,6 +297,41 @@ pub async fn run_tui(
         ));
     }
 
+    // Session resume: pull persisted messages back into the agent's in-memory
+    // session, then mirror them into the TUI transcript so the user sees the
+    // prior conversation on startup. Also persist the pointer so the NEXT
+    // launch finds this session even if the user does nothing.
+    let project_key = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    let _ = agent.restore_session();
+    let _ = dtcloud_code_core::session_store::save_last_session(&project_key, agent.session_id());
+    // Rebuild the transcript from the restored session so the chat history is
+    // visible immediately. Skip the system prompt and tool-result rows (they
+    // are machinery, not user-facing turns); assistant text is what matters.
+    for m in agent.session().messages() {
+        match m.role {
+            dtcloud_code_core::message::Role::User => {
+                if !m.content.trim().is_empty() {
+                    app.entries.push(ChatEntry::User(m.content.clone()));
+                }
+            }
+            dtcloud_code_core::message::Role::Assistant => {
+                if !m.content.trim().is_empty() {
+                    app.entries.push(ChatEntry::Assistant(m.content.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if !app.entries.is_empty() {
+        app.entries.push(ChatEntry::System(
+            "已恢复上次对话 (输入 /new 开启新会话)".to_string(),
+        ));
+    }
+
     // Runtime sandbox state (mirrors chat REPL): `/add-dir` appends writable
     // roots, `/mode` hot-switches the preset. Both interact — switching mode
     // must rebuild the sandbox with the accumulated extras.
@@ -411,6 +446,26 @@ pub async fn run_tui(
                     if let Some(user_input) = app.handle_key(key) {
                         if app.should_quit {
                             break;
+                        }
+
+                        // `/new` — abandon the current session and start a
+                        // fresh one. Mints a new session id, resets the
+                        // agent's in-memory + system prompt, clears the
+                        // transcript, and rewrites the project pointer so the
+                        // next launch resumes THIS new conversation instead
+                        // of the old one.
+                        if user_input == "/new" {
+                            let new_id = dtcloud_code_core::session_store::new_session_id();
+                            agent.set_session_id(new_id.clone());
+                            agent.clear_session();
+                            app.entries.clear();
+                            let _ = dtcloud_code_core::session_store::save_last_session(
+                                &project_key,
+                                &new_id,
+                            );
+                            app.entries
+                                .push(ChatEntry::System("已开启新会话".to_string()));
+                            continue;
                         }
 
                         // `/mode` — runtime hot-switch of sandbox+approval.

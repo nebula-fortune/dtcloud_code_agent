@@ -724,11 +724,59 @@ impl Agent {
         &self.config.session_id
     }
 
+    /// Set the session ID (used by `/new` to start a fresh persisted
+    /// conversation). Also re-exports the env var so tools that read
+    /// `DTCLOUD_CODE_SESSION_ID` (e.g. todowrite) pick up the new id.
+    pub fn set_session_id(&mut self, id: String) {
+        if !id.is_empty() {
+            std::env::set_var("DTCLOUD_CODE_SESSION_ID", &id);
+        }
+        self.config.session_id = id;
+    }
+
     /// Clear the session and re-add the system prompt.
     pub fn clear_session(&mut self) {
         let system_prompt = self.config.system_prompt.clone();
         self.session.clear();
         self.session.push(Message::system(&system_prompt));
+    }
+
+    /// Reload this agent's in-memory session from the persistent store.
+    ///
+    /// On a fresh `Agent::new`, the session holds only the system prompt —
+    /// even if `session_id` points at a session with thousands of messages
+    /// in `sessions.db`. This method pulls those messages back into memory so
+    /// the next `run()` resumes the conversation in-context instead of
+    /// starting blank. The system prompt is re-injected from `config` (the
+    /// persisted `system` role row is dropped) so a system-prompt change
+    /// between launches takes effect.
+    ///
+    /// Silently no-ops when `session_id` is empty or the store has no rows
+    /// for it (fresh session). Errors from the store are surfaced; callers
+    /// that want best-effort recovery can ignore the `Result`.
+    pub fn restore_session(&mut self) -> Result<()> {
+        if self.config.session_id.is_empty() {
+            return Ok(());
+        }
+        let id = self.config.session_id.clone();
+        let messages = crate::session_store::load_session(&id)
+            .map_err(|e| CoreError::ToolError(format!("session restore failed: {e}")))?;
+        if messages.is_empty() {
+            return Ok(());
+        }
+        self.session.clear();
+        self.session
+            .push(Message::system(&self.config.system_prompt));
+        // Skip any persisted `system` rows — replaced above — and re-add the
+        // rest in order. Tool results and assistant tool-call messages keep
+        // their tool_calls / tool_call_id fields, so the model sees a faithful
+        // reconstruction of the prior turn sequence.
+        for m in messages {
+            if m.role != crate::message::Role::System {
+                self.session.push(m);
+            }
+        }
+        Ok(())
     }
 
     /// Manually trigger context compaction. Returns the number of messages
