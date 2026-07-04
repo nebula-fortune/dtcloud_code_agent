@@ -185,27 +185,60 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 测试总数从 363 增长到 378（+15）。
 
-### Phase 6b — 差异化（~5 小时，P1）
+### Phase 6b — 差异化（✅ 已完成，原估 ~5 小时）
 
 | # | 特性 | 实现要点 |
 |---|------|----------|
-| 6.5 | **文件变更追踪 + diff 可视化** | session 内记录所有 edit/write/move，TUI 加 diff 面板（unified diff 渲染） |
+| ✅ 6.5 | **文件变更追踪 + diff 可视化** | **已实现**：commit `e499b6b`。session 内记录所有 edit/write/move，TUI 加 diff 面板（unified diff 渲染） |
 | ✅ 6.6 | **`AGENTS.md` 自动生成** | **已实现（2026-07-04）**：`init` 重写为生成生态标准 `AGENTS.md`（被 `project_instructions.rs` 工作区层首选）。新增 Workspace Structure 段（Cargo.toml `[workspace] members` / package.json `workspaces`，regex-free，多行+glob+子表过滤）+ Entry Points 段。检测函数全部纯函数化便于单测，补 Python/Go/Java/CMake 命令。37 个 unit test |
-| 6.7 | **外部编辑器集成** | chat 内 `\e` 或 `/editor` 触发 `$EDITOR` 写长消息，临时文件回读 |
-| ~~6.8 `apply_patch` 工具~~ | ✅ **已实现**：应用 unified diff patch，支持 hunk 定位 + 模糊匹配；归入 `edit` 家族受双轴审批约束。第 19 个内置工具。 |
+| ✅ 6.7 | **外部编辑器集成** | **已实现**：`crates/cli/src/commands/editor.rs`（$EDITOR / VISUAL / vi 三级回退 + `#` 注释行清理 + trim）；chat 内 `\e` / `\e <initial>` 接通（`chat/mod.rs:191-196`），临时文件回读 |
+| ✅ 6.8 | **`apply_patch` 工具** | **已实现**：应用 unified diff patch，支持 hunk 定位 + 模糊匹配；归入 `edit` 家族受双轴审批约束。第 19 个内置工具 |
 
-### Phase 6c — 重投入（~12 小时，P2）
+### Phase 6c — 重投入（✅ 已完成，原估 ~12 小时）
 
 | # | 特性 | 实现要点 |
 |---|------|----------|
-| 6.9 | **LSP 集成** | 新 crate `dtcloud-code-lsp`：tower-lsp 客户端，goToDefinition/findReferences/hover/callHierarchy，自动检测项目语言启动对应 LSP |
-| ~~6.10 子代理系统~~ | ✅ **已实现**：`subagent::Subagent` 工具（第 20 个内置工具），主代理 spawn 子任务共享 sandbox/gate/registry，结果回灌 |
-### 6.11 | **SQLite 持久化** | 迁移 JSONL → SQLite（session/消息/memory），结构化查询 + 索引 |
+| ✅ 6.9 | **LSP 集成** | **已实现**：commit `52c1ca2`。`crates/lsp/`（client/detect/protocol/transport），持久化 LSP 客户端，goToDefinition/findReferences/hover/callHierarchy，自动检测项目语言启动对应 LSP；`tool-codegraph/lsp_query.rs` 接入查询 |
+| ✅ 6.10 | **子代理系统** | **已实现**：`subagent::Subagent` 工具（第 20 个内置工具），主代理 spawn 子任务共享 sandbox/gate/registry，结果回灌 |
+| ✅ 6.11 | **SQLite 持久化** | **已实现**：commit `52c1ca2`。`session_store` 迁移 JSONL → SQLite，resume / archive 结构化查询 + 索引 |
 
 **Phase 6 总预估**：~23 小时，完成后对标 OpenCode 核心体验。
 
 - [OpenCode](https://opencode.ai) — 体验对标参考（Plan/Build、@文件、LSP、子代理）
 - [D1Box Codex](https://gitee.com/d1box/codex) — 参考项目
+
+---
+
+## Phase 8：生产化硬化与运行时增强（🔵 进行中）
+
+Phase 7 工程实践落地后，针对生产部署与多轮交互体验的增量增强。本阶段特性均已交付，按主题归档如下。
+
+### 8.1 运行时热配置（chat REPL + TUI 双通道）
+
+| 特性 | commit | 实现要点 |
+|------|--------|----------|
+| **`/add-dir <path>`** | `a3691dc` | 运行时多 root 沙箱：canonicalise + dedupe 后并入 `allow_write`，`build_sandbox_with_extras` 重建沙箱，热生效无需重启；`/mode` 切换时保留累积的 extras；chat 与 TUI 均接通，`permission/sandbox.rs` 有回归测试 |
+| **`/model [name]`** | `3ed80f5` `a0ff3cd` | 运行时模型热切换：`Agent::model_override` 注入 `Request.model`，provider 端点不变、不重建 handle、保留 session；`/model default` 恢复；chat 与 TUI 均接通 |
+
+### 8.2 协调器智能化
+
+| 特性 | commit | 实现要点 |
+|------|--------|----------|
+| **Goal Mode** | `a0b497e` | goal + checkpoint 持久化，跨多轮 resume，agent 围绕显式目标推进 |
+| **Goal/Stop judge** | `4f1cab8` | 独立模型验证 goal 是否完成（MiMo 🔴→✅ P1 修复），避免主模型自评偏差；`judge_enabled` + `judge_model` 配置项，空时复用 executor provider |
+
+### 8.3 权限与安全
+
+| 特性 | commit | 实现要点 |
+|------|--------|----------|
+| **网络沙箱** | `ea62280` `741a72e` | Codex `NetworkSandboxPolicy` 对齐，agent 持有 `network_sandbox` 字段，`set_network_sandbox` 运行时替换（🔴 P1） |
+| **Codex 元数据保护** | `008918c` | permission 元数据保护对齐 + Untrusted 命名 doc 对照 |
+
+### 8.4 TUI 体验对齐
+
+| 特性 | commit | 实现要点 |
+|------|--------|----------|
+| **TUI slash 补齐** | `b13dde5` | 与 chat REPL 对齐 9 个高频命令（/mode /model /add-dir /undo /diff /changes /cost /context /compact /clear /sessions /resume /drop） |
 
 ---
 
