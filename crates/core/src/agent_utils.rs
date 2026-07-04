@@ -2,13 +2,29 @@
 
 use serde_json;
 
+/// Return the largest byte index `<= max` that is a valid UTF-8 char boundary.
+/// Used to make `&s[..N]`-style truncation UTF-8 safe for multibyte content
+/// (中文/emoji). `str::floor_char_boundary` does exactly this but only since
+/// Rust 1.80; our MSRV is 1.75, so we reimplement it.
+fn floor_boundary(s: &str, max: usize) -> usize {
+    if max >= s.len() {
+        return s.len();
+    }
+    let mut i = max;
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 /// Pretty-print JSON arguments for display (truncated to 200 chars).
 #[must_use]
 pub fn format_args_pretty(args: &str) -> String {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(args) {
         let s = serde_json::to_string_pretty(&val).unwrap_or_else(|_| args.to_string());
         if s.len() > 200 {
-            format!("{}…", &s[..200])
+            let cut = floor_boundary(&s, 200);
+            format!("{}…", &s[..cut])
         } else {
             s
         }
@@ -21,7 +37,8 @@ pub fn format_args_pretty(args: &str) -> String {
 #[must_use]
 pub fn truncate_result(content: &str, max: usize) -> String {
     if content.len() > max {
-        format!("{}…\n  ({} bytes total)", &content[..max], content.len())
+        let cut = floor_boundary(content, max);
+        format!("{}…\n  ({} bytes total)", &content[..cut], content.len())
     } else {
         content.to_string()
     }
@@ -131,5 +148,48 @@ mod tests {
         let args = json!({"path": "file.txt"});
         let paths = extract_write_paths("unknown_tool", &args);
         assert!(paths.is_empty());
+    }
+
+    // --- UTF-8 truncation safety (regression: was panic on multibyte) ---
+
+    #[test]
+    fn truncate_result_keeps_full_multibyte_char() {
+        // "缓存" × 100 = 200 chars = 600 bytes. max=500 bytes must roll back
+        // to byte 498 (a char boundary) = 166 chars = 83 "缓存" pairs, and
+        // append the ellipsis + note. Must NOT panic.
+        let content: String = "缓存".repeat(100);
+        let out = truncate_result(&content, 500);
+        assert!(out.ends_with("bytes total)"));
+        assert!(out.contains('…'));
+        assert_eq!(out.matches("缓存").count(), 83);
+    }
+
+    #[test]
+    fn truncate_result_rolls_back_to_char_boundary() {
+        // 167 * 缓 (3 bytes each) = 501 bytes. Byte 500 lands inside the
+        // 167th 缓 (499..502). Must roll back to byte 498 (end of char 166),
+        // not panic.
+        let content: String = "缓".repeat(167); // 501 bytes
+        let out = truncate_result(&content, 500);
+        assert!(out.contains('…'));
+        // 166 chars kept (498 bytes), not 167.
+        assert_eq!(out.matches('缓').count(), 166);
+    }
+
+    #[test]
+    fn truncate_result_short_string_unchanged() {
+        let out = truncate_result("hello", 100);
+        assert_eq!(out, "hello");
+    }
+
+    #[test]
+    fn format_args_pretty_multibyte_no_panic() {
+        // JSON value with CJK content longer than 200 bytes — previously
+        // panicked when byte 200 fell inside a multibyte char.
+        let long: String = "测试".repeat(120); // 720 bytes
+        let args = format!("{{\"q\":\"{long}\"}}");
+        let out = format_args_pretty(&args);
+        assert!(out.contains('…'));
+        assert!(out.contains("\"q\""));
     }
 }
