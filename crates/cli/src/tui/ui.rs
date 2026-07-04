@@ -52,7 +52,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
 
     // Title line.
     lines.push(Line::from(Span::styled(
-        " DTCloud Code Agent ",
+        " DTCloud Code Agent — DeepSeek 原生 AI 编程助手 ",
         Style::default()
             .fg(Color::Magenta)
             .add_modifier(Modifier::BOLD),
@@ -303,7 +303,7 @@ fn render_file_picker(f: &mut Frame, app: &App) {
             )))]
         } else {
             vec![ListItem::new(Line::from(Span::styled(
-                "No matching files",
+                "无匹配文件",
                 Style::default().fg(Color::Red),
             )))]
         }
@@ -330,7 +330,7 @@ fn render_file_picker(f: &mut Frame, app: &App) {
         Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::Cyan))
-            .title(format!(" @ find files (query: {}) ", app.file_picker.query)),
+            .title(format!(" @ 查找文件 (查询: {}) ", app.file_picker.query)),
     );
     f.render_widget(list, popup);
 }
@@ -351,11 +351,11 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
 
     let (title, lines): (&'static str, Vec<Line<'static>>) = match app.changes_view {
         ChangesView::Diff => (
-            " Diff vs HEAD (Tab=Log · ↑↓/PgUp·PgDn/Home·End scroll · Esc close) ",
+            " 变更 Diff vs HEAD (Tab=日志 · ↑↓/PgUp·PgDn/Home·End 滚动 · Esc 关闭) ",
             render_diff_lines(&app.diff_text),
         ),
         ChangesView::Log => (
-            " Recent auto-commits (Tab=Diff · ↑↓ scroll · Esc close) ",
+            " 最近提交日志 (Tab=Diff · ↑↓ 滚动 · Esc 关闭) ",
             render_log_lines(&app.recent_changes),
         ),
     };
@@ -381,7 +381,7 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
 fn render_diff_lines(diff: &str) -> Vec<Line<'static>> {
     if diff.trim().is_empty() {
         return vec![Line::from(Span::styled(
-            "Working tree clean — no diff vs HEAD.",
+            "工作区干净 — 无与 HEAD 的差异",
             Style::default().fg(Color::DarkGray),
         ))];
     }
@@ -423,7 +423,7 @@ fn colorize_diff_line(line: &str) -> Line<'static> {
 fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
     if recent.is_empty() {
         return vec![Line::from(Span::styled(
-            "No file changes yet — edit files to see them here.",
+            "暂无文件变更 — 编辑文件后在此查看",
             Style::default().fg(Color::DarkGray),
         ))];
     }

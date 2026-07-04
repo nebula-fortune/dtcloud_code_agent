@@ -110,7 +110,7 @@ impl App {
                     Mode::Build => Mode::Plan,
                 };
                 self.entries
-                    .push(ChatEntry::System(format!("Switched to {} mode", self.mode)));
+                    .push(ChatEntry::System(format!("已切换到 {} 模式", self.mode)));
                 None
             }
             KeyCode::Esc => {
@@ -497,7 +497,7 @@ pub async fn run_tui(
                                     .as_ref()
                                     .and_then(|wf| wf.undo())
                                     .unwrap_or_else(|| {
-                                        "Nothing to undo (already at repo root).".to_string()
+                                        "无可回退（已在仓库根节点）".to_string()
                                     }),
                                 "/diff" => {
                                     let d = agent
