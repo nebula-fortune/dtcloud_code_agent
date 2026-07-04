@@ -511,6 +511,59 @@ pub async fn run_tui(
                             continue;
                         }
 
+                        // `/model [name]` — runtime per-request model override
+                        // (no restart, no provider rebuild). Mirrors the chat
+                        // REPL handler; the chosen model must be served by the
+                        // same endpoint, so we surface `provider_entry.models`
+                        // as the known-siblings menu.
+                        if user_input == "/model" || user_input.starts_with("/model ") {
+                            let args = user_input.strip_prefix("/model").unwrap_or("").trim();
+                            let provider_entry = config
+                                .providers
+                                .iter()
+                                .find(|p| p.name == config.default_model)
+                                .or_else(|| config.providers.first());
+                            if args.is_empty() {
+                                let current = agent.model_override().map(str::to_string);
+                                let default = provider.name();
+                                let mut msg = String::from("/models:");
+                                match current {
+                                    Some(m) => msg.push_str(&format!(
+                                        "\n  当前: {m}  (provider 默认: {default})"
+                                    )),
+                                    None => msg.push_str(&format!(
+                                        "\n  当前: {default}  (provider 默认)"
+                                    )),
+                                }
+                                match provider_entry {
+                                    Some(e) if !e.models.is_empty() => {
+                                        msg.push_str("\n  可选:");
+                                        for m in &e.models {
+                                            msg.push_str(&format!("\n    - {m}"));
+                                        }
+                                    }
+                                    _ => msg.push_str(
+                                        "\n  可选: (provider 未声明 models 列表;可手动 /model <name>)",
+                                    ),
+                                }
+                                msg.push_str("\n用法: /model <name>  |  /model default  (恢复默认)");
+                                app.entries.push(ChatEntry::System(msg));
+                            } else if args == "default" || args == "reset" {
+                                agent.set_model_override(None);
+                                app.entries.push(ChatEntry::System(format!(
+                                    "模型已恢复为 provider 默认: {}",
+                                    provider.name()
+                                )));
+                            } else {
+                                agent.set_model_override(Some(args.to_string()));
+                                app.entries.push(ChatEntry::System(format!(
+                                    "模型已切换 → {args}  (provider: {})",
+                                    provider.name()
+                                )));
+                            }
+                            continue;
+                        }
+
                         if user_input.starts_with('/')
                             && matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
                         {

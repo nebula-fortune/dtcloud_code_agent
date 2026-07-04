@@ -272,7 +272,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | 项 | 说明 |
 |----|------|
-| ✅ `/model` | **已完成（2026-07-04）**：`provider-openai::build_body` 尊重 `Request.model` override；`Agent::model_override` + `set_model_override` + agent 循环传递；chat REPL `/model [name]` slash 列 `provider_entry.models` 菜单 / `/model default` 恢复。无需重建 provider，热切换保留 session。2 个 provider-openai 测试。TUI 接线待补（已有 `/mode` 模式可参照） |
+| ✅ `/model` | **已完成（2026-07-04，含 TUI）**：`provider-openai::build_body` 尊重 `Request.model` override；`Agent::model_override` + `set_model_override` + agent 循环传递；chat REPL `/model [name]` slash 列 `provider_entry.models` 菜单 / `/model default` 恢复；TUI `/model` 同步接入（`tui/app.rs`，复用 config 中的 provider_entry + provider.name()）。无需重建 provider，热切换保留 session。2 个 provider-openai 测试 |
 | ✅ `/add-dir` | **已完成（`a3691dc`，2026-07-04）**：`/add-dir <path>` slash 运行时追加可写 root，sandbox `workspace_root` 热同步，无需重启。多 root 并存。 |
 | ✅ `/diff` | **已完成（2026-07-03，档 2 git-centric）**：`git_workflow::diff()` 后端就绪；chat REPL `/diff`（`handlers.rs:75`）+ TUI Ctrl+O 大尺寸面板（6.5）双路接入。 |
 
