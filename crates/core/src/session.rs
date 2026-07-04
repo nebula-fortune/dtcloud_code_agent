@@ -83,6 +83,30 @@ impl Session {
     pub fn from_messages(messages: Vec<Message>) -> Self {
         Self { messages }
     }
+
+    /// Replace the entire message vector. Used by `/resume` to load a prior
+    /// session's history from SQLite: the caller loads via
+    /// `session_store::load_session(id)` then installs it here. Preserves the
+    /// leading system message if the new history lacks one — agents always
+    /// expect a system message at index 0.
+    pub fn set_messages(&mut self, messages: Vec<Message>) {
+        let had_system = self.messages.first().is_some_and(|m| m.role == crate::message::Role::System);
+        let new_has_system = messages.first().is_some_and(|m| m.role == crate::message::Role::System);
+        if had_system && !new_has_system {
+            let sys = self.messages.remove(0);
+            let mut combined = Vec::with_capacity(messages.len() + 1);
+            combined.push(sys);
+            combined.extend(messages);
+            self.messages = combined;
+        } else {
+            self.messages = messages;
+        }
+    }
+
+    /// Append a batch of messages in order. Convenience over repeated `push`.
+    pub fn extend_from(&mut self, messages: impl IntoIterator<Item = Message>) {
+        self.messages.extend(messages);
+    }
 }
 
 #[cfg(test)]

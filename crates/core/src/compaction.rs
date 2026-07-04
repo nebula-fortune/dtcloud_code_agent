@@ -137,6 +137,20 @@ pub async fn compact(
     provider: &dyn Provider,
     config: &CompactionConfig,
 ) -> Result<u32> {
+    compact_with_session_id(session, provider, config, None).await
+}
+
+/// Same as [`compact`] but also records the `session_id` on archived messages
+/// so they can be looked up later via [`session_store::load_archived`]. When
+/// `session_id` is `None`, falls back to a legacy `.jsonl` archive file (the
+/// pre-6.11 behavior) for backward compatibility with callers that don't have
+/// a session id at hand.
+pub async fn compact_with_session_id(
+    session: &mut Session,
+    provider: &dyn Provider,
+    config: &CompactionConfig,
+    session_id: Option<&str>,
+) -> Result<u32> {
     if !config.enabled() {
         return Ok(0);
     }
@@ -182,7 +196,21 @@ pub async fn compact(
     }
 
     // Archive the folded messages.
-    archive_messages(&to_fold, &config.archive_dir).await?;
+    if let Some(sid) = session_id {
+        match crate::session_store::archive_messages_batch(sid, &to_fold) {
+            Ok(()) => {
+                tracing::debug!(session_id = %sid, "archived {} messages to SQLite", to_fold.len());
+            }
+            Err(e) => {
+                // SQLite archive is best-effort; fall back to .jsonl so compaction
+                // never fails just because the DB is unwritable.
+                tracing::warn!(error = %e, "SQLite archive failed, falling back to .jsonl");
+                archive_messages(&to_fold, &config.archive_dir).await?;
+            }
+        }
+    } else {
+        archive_messages(&to_fold, &config.archive_dir).await?;
+    }
 
     // Summarize the folded content.
     let summary = summarize(&to_fold, provider).await?;
@@ -264,7 +292,9 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
     }
 }
 
-/// Archive messages to a JSONL file.
+/// Archive messages to a JSONL file. Legacy fallback path; the primary
+/// archive target since 6.11 is the SQLite `archived_messages` table via
+/// [`crate::session_store::archive_messages_batch`].
 async fn archive_messages(messages: &[Message], archive_dir: &Path) -> Result<()> {
     tokio::fs::create_dir_all(archive_dir).await.map_err(|e| {
         crate::error::CoreError::ConfigError(format!("failed to create archive dir: {e}"))

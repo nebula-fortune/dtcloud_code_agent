@@ -12,6 +12,7 @@ pub async fn chat(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     yolo: bool,
+    resume: Option<&str>,
 ) -> anyhow::Result<()> {
     // Load config.
     let config = dtcloud_code_config::loader::load(None, model_override)
@@ -68,13 +69,14 @@ pub async fn chat(
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
+    let session_id = resume.map(|s| s.to_string()).unwrap_or(session_id);
     let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
-        session_id,
+        session_id: session_id.clone(),
     };
 
     // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
@@ -94,6 +96,20 @@ pub async fn chat(
             dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
     }
+    // Resume an existing session if requested: load its messages from SQLite
+    // into the agent's session. Falls back to a fresh session if the id has no
+    // stored messages (matches "fresh session" semantics).
+    let resumed_count = if resume.is_some() {
+        match agent.resume_from(&session_id) {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("\x1b[33m警告: 加载 session {session_id} 失败 ({e})，启动新会话。\x1b[0m");
+                0
+            }
+        }
+    } else {
+        0
+    };
     let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));
 
@@ -111,6 +127,10 @@ pub async fn chat(
 
     // Print welcome.
     eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — AI 编码助手");
+    eprintln!("\x1b[90msession: {session_id}\x1b[0m  (用 \x1b[36m--resume {session_id}\x1b[0m 或 \x1b[36m/resume {session_id}\x1b[0m 续作)");
+    if resumed_count > 0 {
+        eprintln!("\x1b[36m已恢复 session {session_id}（{resumed_count} 条历史消息）\x1b[0m");
+    }
     eprintln!("输入你的问题，按 Enter 发送。Ctrl-C 取消，Ctrl-D 退出。\n");
 
     // Runtime sandbox state: `/add-dir` appends writable roots, `/mode`
@@ -341,6 +361,7 @@ pub async fn chat_tui(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     _yolo: bool,
+    resume: Option<&str>,
 ) -> anyhow::Result<()> {
     // Load config (auto-configure from env if no config file).
     let config = dtcloud_code_config::loader::load_or_auto(model_override);
@@ -387,13 +408,14 @@ pub async fn chat_tui(
     let registry = std::sync::Arc::new(registry);
 
     let session_id = dtcloud_code_core::session_store::new_session_id();
+    let session_id = resume.map(|s| s.to_string()).unwrap_or(session_id);
     let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
-        session_id,
+        session_id: session_id.clone(),
     };
 
     crate::tui::app::run_tui(
@@ -405,6 +427,7 @@ pub async fn chat_tui(
         super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
         config,
         _yolo,
+        if resume.is_some() { Some(session_id) } else { None },
     )
     .await
 }

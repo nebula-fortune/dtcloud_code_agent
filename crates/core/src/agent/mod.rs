@@ -722,6 +722,26 @@ impl Agent {
         &self.config.session_id
     }
 
+    /// Resume a prior session: load its messages from SQLite and install them
+    /// as the active conversation history, switching the agent's `session_id`
+    /// so subsequent turns append to the same row group. Returns the number of
+    /// messages loaded. The leading system prompt is preserved (see
+    /// [`Session::set_messages`]).
+    ///
+    /// # Errors
+    /// Returns the underlying `io::Error` from `session_store::load_session`
+    /// (e.g. if the SQLite DB is unreadable). A nonexistent `id` is not an
+    /// error — it loads zero messages and the agent continues with just its
+    /// system prompt, matching the "fresh session" semantics.
+    pub fn resume_from(&mut self, id: &str) -> std::io::Result<usize> {
+        let messages = crate::session_store::load_session(id)?;
+        let n = messages.len();
+        self.config.session_id = id.to_string();
+        self.session.set_messages(messages);
+        tracing::info!(session_id = %id, loaded = n, "resumed session");
+        Ok(n)
+    }
+
     /// Clear the session and re-add the system prompt.
     pub fn clear_session(&mut self) {
         let system_prompt = self.config.system_prompt.clone();
@@ -741,7 +761,13 @@ impl Agent {
             max_summary_tokens: 512,
             keep_recent: 6,
         };
-        crate::compaction::compact(&mut self.session, &*self.provider, &config).await
+        crate::compaction::compact_with_session_id(
+            &mut self.session,
+            &*self.provider,
+            &config,
+            Some(&self.config.session_id),
+        )
+        .await
     }
 
     /// Approximate context usage for the `/context` slash command.

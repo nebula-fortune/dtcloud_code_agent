@@ -235,6 +235,7 @@ pub async fn run_tui(
     network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
     config: dtcloud_code_config::Config,
     yolo: bool,
+    resume: Option<String>,
 ) -> anyhow::Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
@@ -272,6 +273,28 @@ pub async fn run_tui(
         agent = agent.with_git_workflow(std::sync::Arc::new(
             dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
+    }
+
+    // Resume a prior session: load its messages from SQLite into the agent's
+    // session. A missing id loads zero messages (fresh-session semantics).
+    if let Some(id) = &resume {
+        match agent.resume_from(id) {
+            Ok(n) if n > 0 => {
+                app.entries.push(ChatEntry::System(format!(
+                    "已恢复 session {id}（{n} 条历史消息）"
+                )));
+            }
+            Ok(_) => {
+                app.entries.push(ChatEntry::System(format!(
+                    "session {id} 无历史消息，启动新会话"
+                )));
+            }
+            Err(e) => {
+                app.entries.push(ChatEntry::System(format!(
+                    "警告: 加载 session {id} 失败 ({e})"
+                )));
+            }
+        }
     }
 
     // Runtime sandbox state (mirrors chat REPL): `/add-dir` appends writable

@@ -123,6 +123,9 @@ enum Commands {
         /// Use simple line-based UI instead of TUI.
         #[arg(long)]
         simple: bool,
+        /// Resume an existing session by id (from `/sessions` or the startup banner).
+        #[arg(long)]
+        resume: Option<String>,
     },
     /// Start a local web frontend.
     Serve {
@@ -282,9 +285,9 @@ async fn main() -> anyhow::Result<()> {
                 // (equivalent to `--chat`). `--chat` flag is accepted but now
                 // redundant; explicit setup is via the `setup` subcommand.
                 if cli.simple {
-                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
+                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.resume.as_deref()).await?;
                 } else {
-                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
+                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.resume.as_deref()).await?;
                 }
             }
         }
@@ -338,14 +341,15 @@ async fn main() -> anyhow::Result<()> {
             max_steps,
             yolo,
             simple,
+            resume,
         }) => {
             let model = model.or_else(|| cli.model.clone());
             let max_steps = max_steps.or(cli.max_steps);
             let yolo = yolo || cli.yolo;
             if simple || cli.simple {
-                commands::chat::chat(model.as_deref(), max_steps, yolo).await?;
+                commands::chat::chat(model.as_deref(), max_steps, yolo, resume.as_deref()).await?;
             } else {
-                commands::chat::chat_tui(model.as_deref(), max_steps, yolo).await?;
+                commands::chat::chat_tui(model.as_deref(), max_steps, yolo, resume.as_deref()).await?;
             }
         }
         Some(Commands::Serve {

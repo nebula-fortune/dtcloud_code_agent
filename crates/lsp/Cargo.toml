@@ -1,0 +1,16 @@
+[package]
+name = "dtcloud-code-lsp"
+description = "Persistent, correctly-framed Language Server Protocol client for the LSP feature (ROADMAP 6.9)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dtcloud-code-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }

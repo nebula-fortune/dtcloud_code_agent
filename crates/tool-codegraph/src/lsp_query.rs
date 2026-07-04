@@ -1,80 +1,56 @@
-//! `lsp_query`: query Language Server Protocol for definition, hover, references.
+//! `lsp_query`: query a Language Server for code intelligence.
 //!
-//! Spawns an LSP server (e.g. rust-analyzer) over stdio JSON-RPC,
-//! sends the requested query, and returns the result as text.
+//! Spawns an LSP server (e.g. rust-analyzer) over stdio JSON-RPC, sends the
+//! requested query, and returns the result as text.
+//!
+//! ## Backend
+//!
+//! Since ROADMAP **6.9** this tool delegates to the dedicated
+//! [`dtcloud_code_lsp`](::dtcloud_code_lsp) crate, which provides:
+//!
+//! - Correct `Content-Length` framing (the old per-line parser here silently
+//!   truncated multi-line JSON bodies emitted by some servers).
+//! - Per-language project-root discovery (walks up for `Cargo.toml`,
+//!   `package.json`, `go.mod`, …) so the server indexes the right tree.
+//! - A richer query surface: 9 types instead of the original 3
+//!   (definition, typeDefinition, implementation, references, hover,
+//!   documentSymbol, workspaceSymbol, incomingCalls, outgoingCalls).
+//!
+//! The [`LspClient`] is cheap to clone and could in principle be kept warm
+//! across calls; today each tool invocation still boots a fresh server
+//! (matching the agent's request/response model), but the underlying crate is
+//! ready for session-level pooling when the agent gains a long-lived tool
+//! context.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::tool::Tool;
+use dtcloud_code_lsp::{symbol_kind_name, LspClient};
 use serde::Deserialize;
-use std::path::Path;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
-use tokio::sync::Mutex;
 
 pub struct LspQuery;
 
 #[derive(Deserialize)]
 struct Args {
-    /// File path to query.
-    file_path: String,
-    /// 1-based line number.
-    line: usize,
-    /// 1-based column number.
-    column: usize,
-    /// Query type: "definition", "hover", "references"
+    /// File path to query. Required for all queries except `workspaceSymbol`.
+    #[serde(default)]
+    file_path: Option<String>,
+    /// 1-based line number. Required for position-bearing queries.
+    #[serde(default)]
+    line: Option<usize>,
+    /// 1-based column number. Required for position-bearing queries.
+    #[serde(default)]
+    column: Option<usize>,
+    /// Query type. See [`Args::default_query`] for the default.
     #[serde(default = "default_query")]
     query: String,
+    /// Symbol-search query, only used for `workspaceSymbol`.
+    #[serde(default)]
+    symbol_query: Option<String>,
 }
 
 fn default_query() -> String {
     "definition".to_string()
-}
-
-/// LSP server info: command to spawn.
-struct LspServer {
-    command: &'static str,
-    args: &'static [&'static str],
-}
-
-fn detect_lsp(file_path: &str) -> Option<LspServer> {
-    let ext = Path::new(file_path).extension()?.to_str()?;
-    match ext {
-        "rs" => Some(LspServer {
-            command: "rust-analyzer",
-            args: &[],
-        }),
-        "ts" | "tsx" => Some(LspServer {
-            command: "typescript-language-server",
-            args: &["--stdio"],
-        }),
-        "js" | "jsx" => Some(LspServer {
-            command: "typescript-language-server",
-            args: &["--stdio"],
-        }),
-        "py" => Some(LspServer {
-            command: "pyright-langserver",
-            args: &["--stdio"],
-        }),
-        "go" => Some(LspServer {
-            command: "gopls",
-            args: &[],
-        }),
-        _ => None,
-    }
-}
-
-/// Minimal JSON-RPC message.
-fn make_request(id: u64, method: &str, params: serde_json::Value) -> Result<Vec<u8>> {
-    let msg = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "method": method,
-        "params": params,
-    });
-    let body = serde_json::to_string(&msg)
-        .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-    Ok(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes())
 }
 
 #[async_trait]
@@ -84,19 +60,34 @@ impl Tool for LspQuery {
     }
 
     fn description(&self) -> &'static str {
-        "Query a Language Server for code intelligence. Supports 'definition' (go-to-definition), 'hover' (documentation on hover), 'references' (find all references). Takes file_path (string), line (1-based), column (1-based), query (default: 'definition')."
+        "Query a Language Server for code intelligence. Query types: \
+         'definition' (go-to-definition), 'typeDefinition', 'implementation', \
+         'references' (find all references), 'hover' (type/doc on hover), \
+         'documentSymbol' (top-level symbols in a file), 'workspaceSymbol' \
+         (project-wide symbol search — requires symbol_query), \
+         'incomingCalls' (callers of symbol at cursor), 'outgoingCalls' \
+         (callees of symbol at cursor). \
+         Position-bearing queries take file_path + line (1-based) + column (1-based)."
     }
 
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
             "type": "object",
             "properties": {
-                "file_path": { "type": "string", "description": "Path to the source file" },
-                "line": { "type": "integer", "description": "1-based line number" },
-                "column": { "type": "integer", "description": "1-based column number" },
-                "query": { "type": "string", "enum": ["definition", "hover", "references"], "description": "Type of LSP query (default: definition)" }
-            },
-            "required": ["file_path", "line", "column"]
+                "file_path": { "type": "string", "description": "Path to the source file (required except for workspaceSymbol)" },
+                "line": { "type": "integer", "description": "1-based line number (required for position-bearing queries)" },
+                "column": { "type": "integer", "description": "1-based column number (required for position-bearing queries)" },
+                "query": {
+                    "type": "string",
+                    "enum": [
+                        "definition", "typeDefinition", "implementation",
+                        "references", "hover", "documentSymbol",
+                        "workspaceSymbol", "incomingCalls", "outgoingCalls"
+                    ],
+                    "description": "Type of LSP query (default: definition)"
+                },
+                "symbol_query": { "type": "string", "description": "Search string for workspaceSymbol queries" }
+            }
         })
     }
 
@@ -108,341 +99,285 @@ impl Tool for LspQuery {
         let args: Args = serde_json::from_value(args)
             .map_err(|e| CoreError::ToolError(format!("invalid args: {e}")))?;
 
-        let server = detect_lsp(&args.file_path).ok_or_else(|| {
-            CoreError::ToolError(format!(
-                "No LSP server available for: {}. Supported: .rs, .ts/.tsx, .js/.jsx, .py, .go",
-                args.file_path
-            ))
-        })?;
+        // workspaceSymbol doesn't need a file; everything else does.
+        let needs_file = args.query != "workspaceSymbol";
+        let needs_pos = matches!(
+            args.query.as_str(),
+            "definition"
+                | "typeDefinition"
+                | "implementation"
+                | "references"
+                | "hover"
+                | "incomingCalls"
+                | "outgoingCalls"
+        );
 
-        // Check if LSP server is installed.
-        let which = Command::new("which")
-            .arg(server.command)
-            .output()
-            .await
-            .map_err(|e| {
-                CoreError::ToolError(format!("Failed to check for '{}': {}", server.command, e))
-            })?;
-
-        if !which.status.success() {
-            return Err(CoreError::ToolError(format!(
-                "LSP server '{}' not found. Install it first:\n\
-                 - Rust: rustup component add rust-analyzer\n\
-                 - TypeScript: npm install -g typescript-language-server\n\
-                 - Python: pip install pyright\n\
-                 - Go: go install golang.org/x/tools/gopls@latest",
-                server.command
-            )));
-        }
-
-        // Spawn the LSP server process.
-        let mut child = Command::new(server.command)
-            .args(server.args)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| {
-                CoreError::ToolError(format!("Failed to spawn {}: {}", server.command, e))
-            })?;
-
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| CoreError::ToolError("LSP child process has no stdin".to_string()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| CoreError::ToolError("LSP child process has no stdout".to_string()))?;
-        let stdin = Mutex::new(stdin);
-        let reader = BufReader::new(stdout);
-        let mut lines = reader.lines();
-
-        // Helper to send a request and read the response.
-        async fn send_and_recv(
-            stdin: &Mutex<tokio::process::ChildStdin>,
-            lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-            request: Vec<u8>,
-        ) -> Result<serde_json::Value> {
-            {
-                let mut s = stdin.lock().await;
-                s.write_all(&request)
-                    .await
-                    .map_err(|e| CoreError::ToolError(format!("LSP write error: {e}")))?;
-                s.flush()
-                    .await
-                    .map_err(|e| CoreError::ToolError(format!("LSP flush error: {e}")))?;
-            }
-            // Read response headers (discard, LSP body is self-delimiting via lines()).
-            loop {
-                let line = lines
-                    .next_line()
-                    .await
-                    .map_err(|e| CoreError::ToolError(format!("LSP read error: {e}")))?;
-
-                match line {
-                    Some(l) if !l.trim().is_empty() => continue,
-                    _ => break,
-                }
-            }
-
-            let body_str = lines
-                .next_line()
-                .await
-                .map_err(|e| CoreError::ToolError(format!("LSP body read error: {e}")))?
-                .unwrap_or_default();
-
-            serde_json::from_str(&body_str)
-                .map_err(|e| CoreError::ToolError(format!("LSP JSON parse error: {e}")))
-        }
-
-        // 1. Initialize.
-        let root_uri = std::env::current_dir()
-            .map(|p| format!("file://{}", p.display()))
-            .unwrap_or_default();
-
-        let init_params = serde_json::json!({
-            "processId": null,
-            "rootUri": root_uri,
-            "capabilities": {}
-        });
-
-        let _init_resp = send_and_recv(
-            &stdin,
-            &mut lines,
-            make_request(1, "initialize", init_params)?,
-        )
-        .await?;
-
-        // 2. Initialized notification.
-        {
-            let notif = serde_json::json!({
-                "jsonrpc": "2.0",
-                "method": "initialized",
-                "params": {}
-            });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-            let mut s = stdin.lock().await;
-            let _ = s
-                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
-                .await;
-            let _ = s.flush().await;
-        }
-
-        // 3. didOpen notification.
-        let file_uri = format!("file://{}", args.file_path);
-        let language_id = Path::new(&args.file_path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
-
-        let file_content = tokio::fs::read_to_string(&args.file_path)
-            .await
-            .unwrap_or_default();
-
-        {
-            let open_params = serde_json::json!({
-                "textDocument": {
-                    "uri": file_uri,
-                    "languageId": language_id,
-                    "version": 1,
-                    "text": file_content,
-                }
-            });
-            let notif = serde_json::json!({
-                "jsonrpc": "2.0",
-                "method": "textDocument/didOpen",
-                "params": open_params,
-            });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-            let mut s = stdin.lock().await;
-            let _ = s
-                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
-                .await;
-            let _ = s.flush().await;
-        }
-
-        // 4. Send the actual query.
-        let pos = serde_json::json!({
-            "line": args.line.saturating_sub(1),
-            "character": args.column.saturating_sub(1),
-        });
-        let text_doc = serde_json::json!({ "uri": file_uri });
-
-        let (method, params) = match args.query.as_str() {
-            "definition" => (
-                "textDocument/definition",
-                serde_json::json!({ "textDocument": text_doc, "position": pos }),
-            ),
-            "hover" => (
-                "textDocument/hover",
-                serde_json::json!({ "textDocument": text_doc, "position": pos }),
-            ),
-            "references" => (
-                "textDocument/references",
-                serde_json::json!({ "textDocument": text_doc, "position": pos, "context": { "includeDeclaration": true } }),
-            ),
-            _ => return Ok("Unknown query type.".to_string()),
+        let file_path = if needs_file {
+            args.file_path
+                .clone()
+                .ok_or_else(|| CoreError::ToolError(format!(
+                    "query '{}' requires file_path", args.query
+                )))?
+        } else {
+            String::new()
         };
 
-        let response = send_and_recv(&stdin, &mut lines, make_request(2, method, params)?).await?;
-
-        // 5. Shutdown.
-        let _ = send_and_recv(
-            &stdin,
-            &mut lines,
-            make_request(3, "shutdown", serde_json::json!(null))?,
-        )
-        .await;
-
-        {
-            let notif = serde_json::json!({
-                "jsonrpc": "2.0",
-                "method": "exit",
-                "params": null
-            });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-            let mut s = stdin.lock().await;
-            let _ = s
-                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
-                .await;
-            let _ = s.flush().await;
+        if needs_pos {
+            let _line = args.line.ok_or_else(|| {
+                CoreError::ToolError(format!("query '{}' requires line", args.query))
+            })?;
+            let _col = args
+                .column
+                .ok_or_else(|| CoreError::ToolError(format!("query '{}' requires column", args.query)))?;
         }
 
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+        // Boot the LSP client for this file's language.
+        let client = if needs_file {
+            LspClient::start_for_file(&file_path).await?
+        } else {
+            // workspaceSymbol: we still need a server, but we have no file to
+            // pick one from. Try to detect from the cwd if it's a known project.
+            LspClient::start_for_file(&pick_anchor_file_from_cwd().await).await?
+        };
 
-        // Format the result.
-        let result = response.get("result");
-        match args.query.as_str() {
+        let out = match args.query.as_str() {
             "definition" => {
-                if let Some(locations) = result.and_then(|r| r.as_array()) {
-                    let mut lines_out = Vec::new();
-                    for loc in locations {
-                        let uri = loc.get("uri").and_then(|u| u.as_str()).unwrap_or("unknown");
-                        let range = loc.get("range").or_else(|| loc.get("targetRange"));
-                        if let Some(rng) = range {
-                            let start = &rng["start"];
-                            let line = start
-                                .get("line")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(0);
-                            let col = start
-                                .get("character")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(0);
-                            lines_out.push(format!("{}:{}:{}", uri, line + 1, col + 1));
-                        } else {
-                            lines_out.push(uri.to_string());
-                        }
-                    }
-                    if lines_out.is_empty() {
-                        Ok("No definition found.".to_string())
-                    } else {
-                        Ok(lines_out.join("\n"))
-                    }
-                } else if let Some(loc) = result.and_then(|r| r.as_object()) {
-                    let uri = loc.get("uri").and_then(|u| u.as_str()).unwrap_or("unknown");
-                    let range = loc.get("range").or_else(|| loc.get("targetRange"));
-                    if let Some(rng) = range {
-                        let start = &rng["start"];
-                        let line = start
-                            .get("line")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0)
-                            + 1;
-                        let col = start
-                            .get("character")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0)
-                            + 1;
-                        Ok(format!("{uri}:{line}:{col}"))
-                    } else {
-                        Ok(uri.to_string())
-                    }
+                let locs = client
+                    .definition(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .await?;
+                if locs.is_empty() {
+                    "No definition found.".to_string()
                 } else {
-                    Ok("No definition found.".to_string())
+                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
                 }
             }
-            "hover" => {
-                if let Some(contents) = result.and_then(|r| r.get("contents")) {
-                    let text = extract_hover_text(contents);
-                    Ok(text)
+            "typeDefinition" => {
+                let locs = client
+                    .type_definition(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .await?;
+                if locs.is_empty() {
+                    "No type definition found.".to_string()
                 } else {
-                    Ok("No hover information.".to_string())
+                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
+                }
+            }
+            "implementation" => {
+                let locs = client
+                    .implementation(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .await?;
+                if locs.is_empty() {
+                    "No implementations found.".to_string()
+                } else {
+                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
                 }
             }
             "references" => {
-                if let Some(locations) = result.and_then(|r| r.as_array()) {
-                    let mut lines_out = Vec::new();
-                    for loc in locations {
-                        let uri = loc.get("uri").and_then(|u| u.as_str()).unwrap_or("unknown");
-                        let range = loc.get("range");
-                        if let Some(rng) = range {
-                            let start = &rng["start"];
-                            let line = start
-                                .get("line")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(0)
-                                + 1;
-                            let col = start
-                                .get("character")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(0)
-                                + 1;
-                            lines_out.push(format!("{uri}:{line}:{col}"));
-                        } else {
-                            lines_out.push(uri.to_string());
-                        }
-                    }
-                    if lines_out.is_empty() {
-                        Ok("No references found.".to_string())
-                    } else {
-                        Ok(lines_out.join("\n"))
-                    }
+                let locs = client
+                    .references(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .await?;
+                if locs.is_empty() {
+                    "No references found.".to_string()
                 } else {
-                    Ok("No references found.".to_string())
+                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
                 }
             }
-            _ => Ok("Unknown query type.".to_string()),
+            "hover" => match client
+                .hover(&file_path, args.line.unwrap(), args.column.unwrap())
+                .await?
+            {
+                Some(text) => text,
+                None => "No hover information.".to_string(),
+            },
+            "documentSymbol" => {
+                let syms = client.document_symbols(&file_path).await?;
+                if syms.is_empty() {
+                    "No symbols in document.".to_string()
+                } else {
+                    let mut out = Vec::new();
+                    flatten_symbols(&syms, 0, &mut out);
+                    out.join("\n")
+                }
+            }
+            "workspaceSymbol" => {
+                let q = args.symbol_query.as_deref().unwrap_or("");
+                let syms = client.workspace_symbols(q).await?;
+                if syms.is_empty() {
+                    "No symbols matched.".to_string()
+                } else {
+                    syms.iter()
+                        .map(|s| {
+                            let kind = symbol_kind_name(s.kind);
+                            let loc = s
+                                .location
+                                .as_ref()
+                                .map(|l| format!("  {}", l.display()))
+                                .unwrap_or_default();
+                            let container = s
+                                .container_name
+                                .as_deref()
+                                .map(|c| format!("  in {c}"))
+                                .unwrap_or_default();
+                            format!("{kind:<10} {}{container}{loc}", s.name)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+            }
+            "incomingCalls" => {
+                let items = client
+                    .incoming_calls(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .await?;
+                if items.is_empty() {
+                    "No incoming calls.".to_string()
+                } else {
+                    items
+                        .iter()
+                        .map(|i| format!("call from  {}", i.display()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+            }
+            "outgoingCalls" => {
+                let items = client
+                    .outgoing_calls(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .await?;
+                if items.is_empty() {
+                    "No outgoing calls.".to_string()
+                } else {
+                    items
+                        .iter()
+                        .map(|i| format!("calls      {}", i.display()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+            }
+            other => {
+                return Err(CoreError::ToolError(format!(
+                    "unknown query type '{other}'. Supported: definition, typeDefinition, \
+                     implementation, references, hover, documentSymbol, workspaceSymbol, \
+                     incomingCalls, outgoingCalls"
+                )));
+            }
+        };
+
+        client.shutdown().await;
+        Ok(out)
+    }
+}
+
+/// Recursively flatten a `documentSymbol` tree into `(depth, kind, name, loc)` lines.
+fn flatten_symbols(syms: &[dtcloud_code_lsp::DocumentSymbol], depth: usize, out: &mut Vec<String>) {
+    for s in syms {
+        let kind = symbol_kind_name(s.kind);
+        let indent = "  ".repeat(depth);
+        let detail = s
+            .detail
+            .as_deref()
+            .filter(|d| !d.is_empty())
+            .map(|d| format!("  {d}"))
+            .unwrap_or_default();
+        out.push(format!("{indent}{kind:<10} {}{detail}", s.name));
+        if !s.children.is_empty() {
+            flatten_symbols(&s.children, depth + 1, out);
         }
     }
 }
 
-/// Extract readable text from an LSP hover response's `contents` field.
-fn extract_hover_text(contents: &serde_json::Value) -> String {
-    if let Some(text) = contents.as_str() {
-        return text.to_string();
-    }
-    if let Some(arr) = contents.as_array() {
-        let mut parts = Vec::new();
-        for item in arr {
-            if let Some(text) = item.as_str() {
-                parts.push(text.to_string());
-            } else if let Some(obj) = item.as_object() {
-                if let Some(lang) = obj.get("language").and_then(|v| v.as_str()) {
-                    if let Some(value) = obj.get("value").and_then(|v| v.as_str()) {
-                        parts.push(format!("```{lang}\n{value}\n```"));
+/// For `workspaceSymbol` we have no anchor file. Walk the cwd looking for the
+/// first source file whose extension we recognize, and use it to pick a server.
+/// Falls back to `"."` (which `start_for_file` will reject with a clear error
+/// listing supported extensions).
+async fn pick_anchor_file_from_cwd() -> String {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    pick_anchor_file_in_dir(&cwd)
+}
+
+/// Dir-parameterized core of [`pick_anchor_file_from_cwd`], extracted so the
+/// workspace-symbol fallback can be tested without mutating the process-global
+/// cwd (which would race with other parallel tests in the same binary).
+fn pick_anchor_file_in_dir(dir: &std::path::Path) -> String {
+    let extensions = [
+        "rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py", "pyi", "go",
+        "c", "h", "cc", "cpp", "cxx", "hpp", "hxx", "java", "cs", "rb",
+    ];
+    // Synchronous one-level-deep scan; the directory entry iterator is cheap
+    // and avoids holding a tokio task across the call.
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            if let Some(ext) = std::path::Path::new(&p)
+                .extension()
+                .and_then(|e| e.to_str())
+            {
+                if extensions.contains(&ext) {
+                    if let Some(s) = p.to_str() {
+                        return s.to_string();
                     }
-                } else if let Some(value) = obj.get("value").and_then(|v| v.as_str()) {
-                    parts.push(value.to_string());
                 }
             }
         }
-        if !parts.is_empty() {
-            return parts.join("\n\n");
-        }
     }
-    if let Some(obj) = contents.as_object() {
-        if let (Some(kind), Some(value)) = (
-            obj.get("kind").and_then(|v| v.as_str()),
-            obj.get("value").and_then(|v| v.as_str()),
-        ) {
-            return format!("```{kind}\n{value}\n```");
-        }
+    ".".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn workspace_symbol_fallback_picks_source_file_from_dir() {
+        // Use a temp dir with a known .rs file instead of mutating the
+        // process-global cwd (which would race with other parallel tests).
+        let tmp = std::env::temp_dir().join(format!("lsp-test-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("anchor.rs");
+        std::fs::write(&src, "// anchor").unwrap();
+        let picked = pick_anchor_file_in_dir(&tmp);
+        assert!(picked.ends_with("anchor.rs"), "got: {picked}");
+        std::fs::remove_dir_all(&tmp).ok();
     }
-    format!("{contents:?}")
+
+    #[test]
+    fn pick_anchor_file_in_empty_dir_falls_back_to_dot() {
+        let tmp = std::env::temp_dir().join(format!("lsp-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let picked = pick_anchor_file_in_dir(&tmp);
+        assert_eq!(picked, ".");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn flatten_symbols_nested() {
+        let child = dtcloud_code_lsp::DocumentSymbol {
+            name: "child".into(),
+            kind: 6,
+            range: None,
+            detail: None,
+            children: vec![],
+        };
+        let parent = dtcloud_code_lsp::DocumentSymbol {
+            name: "parent".into(),
+            kind: 12,
+            range: None,
+            detail: Some("() -> ()".into()),
+            children: vec![child],
+        };
+        let mut out = Vec::new();
+        flatten_symbols(&[parent], 0, &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(out[0].contains("Function"));
+        assert!(out[0].contains("parent"));
+        assert!(out[0].contains("() -> ()"));
+        assert!(out[1].starts_with("  "));
+        assert!(out[1].contains("Method"));
+        assert!(out[1].contains("child"));
+    }
+
+    #[test]
+    fn default_query_is_definition() {
+        assert_eq!(default_query(), "definition");
+    }
 }

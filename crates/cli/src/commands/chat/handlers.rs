@@ -22,6 +22,9 @@ pub async fn handle_slash_command(
             eprintln!("  /undo                        — 撤销上一次自动提交 (git reset)");
             eprintln!("  /diff                        — 查看当前工作区与 HEAD 的差异 (git diff)");
             eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
+            eprintln!("  /sessions                    — 列出所有保存的会话 (按 id 倒序)");
+            eprintln!("  /resume <id>                 — 恢复指定会话的历史消息到当前会话");
+            eprintln!("  /drop <id>                   — 删除指定会话的持久化记录");
             eprintln!("  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启");
             eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启)");
             eprintln!("  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)");
@@ -96,6 +99,60 @@ pub async fn handle_slash_command(
                 eprintln!("\x1b[1m最近自动提交:\x1b[0m");
                 for e in &log {
                     eprintln!("  \x1b[33m{}\x1b[0m {}", e.sha, e.subject);
+                }
+            }
+            SlashCommandResult::Continue
+        }
+        "/sessions" => {
+            let sessions = dtcloud_code_core::session_store::list_sessions();
+            if sessions.is_empty() {
+                eprintln!("\x1b[33m暂无保存的会话。\x1b[0m");
+            } else {
+                eprintln!("\x1b[1m保存的会话 ({} 个，最新在前):\x1b[0m", sessions.len());
+                for s in &sessions {
+                    eprintln!(
+                        "  \x1b[36m{}\x1b[0m  [{:>3} 条]  {}",
+                        s.id,
+                        s.message_count,
+                        if s.preview.is_empty() { "(无预览)" } else { &s.preview }
+                    );
+                }
+                eprintln!("\n用 \x1b[36m/resume <id>\x1b[0m 恢复某会话到当前对话。");
+            }
+            SlashCommandResult::Continue
+        }
+        s if s.starts_with("/resume") => {
+            let id = s.trim().strip_prefix("/resume").unwrap_or("").trim();
+            if id.is_empty() {
+                eprintln!("\x1b[33m用法:\x1b[0m /resume <session-id>  (用 /sessions 查看 id)");
+                return SlashCommandResult::Continue;
+            }
+            let mut agent_lock = agent.lock().await;
+            match agent_lock.resume_from(id) {
+                Ok(0) => {
+                    eprintln!("\x1b[33msession {id} 无历史消息（可能是新 id 或已删除）。\x1b[0m");
+                }
+                Ok(n) => {
+                    eprintln!("\x1b[36m已恢复 session {id}（{n} 条历史消息），后续对话追加到该 session。\x1b[0m");
+                }
+                Err(e) => {
+                    eprintln!("\x1b[31m加载 session {id} 失败:\x1b[0m {e}");
+                }
+            }
+            SlashCommandResult::Continue
+        }
+        s if s.starts_with("/drop") => {
+            let id = s.trim().strip_prefix("/drop").unwrap_or("").trim();
+            if id.is_empty() {
+                eprintln!("\x1b[33m用法:\x1b[0m /drop <session-id>");
+                return SlashCommandResult::Continue;
+            }
+            match dtcloud_code_core::session_store::delete_session(id) {
+                Ok(()) => {
+                    eprintln!("\x1b[36m已删除 session {id}。\x1b[0m");
+                }
+                Err(e) => {
+                    eprintln!("\x1b[31m删除 session {id} 失败:\x1b[0m {e}");
                 }
             }
             SlashCommandResult::Continue

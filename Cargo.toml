@@ -10,6 +10,7 @@ members = [
     "crates/tool-codegraph",
     "crates/permission",
     "crates/plugin",
+    "crates/lsp",
     "crates/cli",
     "examples/plugin-stdio-example",
 ]
@@ -53,6 +54,7 @@ dtcloud-code-tool-builtin = { path = "crates/tool-builtin" }
 dtcloud-code-tool-codegraph = { path = "crates/tool-codegraph" }
 dtcloud-code-permission = { path = "crates/permission" }
 dtcloud-code-plugin = { path = "crates/plugin" }
+dtcloud-code-lsp = { path = "crates/lsp" }
 
 [profile.dev]
 opt-level = 0

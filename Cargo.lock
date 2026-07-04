@@ -492,6 +492,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtcloud-code-lsp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dtcloud-code-core",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "dtcloud-code-memory"
 version = "0.1.0"
 dependencies = [
@@ -579,6 +592,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
+ "dtcloud-code-lsp",
  "html2text",
  "once_cell",
  "regex",
