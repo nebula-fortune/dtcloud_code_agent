@@ -168,6 +168,9 @@ impl GitWorkflow {
                 if msg.contains("nothing to commit")
                     || msg.contains("no changes added")
                     || msg.contains("nothing added")
+                    || msg.contains("无文件要提交")
+                    || msg.contains("没有文件要提交")
+                    || msg.contains("没有更改可提交")
                 {
                     return CommitResult::Clean;
                 }
