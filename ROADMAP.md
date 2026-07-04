@@ -272,7 +272,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | 项 | 说明 |
 |----|------|
-| `/model` | 运行时切换模型（需 reload provider + 保留 session） |
+| ✅ `/model` | **已完成（2026-07-04）**：`provider-openai::build_body` 尊重 `Request.model` override；`Agent::model_override` + `set_model_override` + agent 循环传递；chat REPL `/model [name]` slash 列 `provider_entry.models` 菜单 / `/model default` 恢复。无需重建 provider，热切换保留 session。2 个 provider-openai 测试。TUI 接线待补（已有 `/mode` 模式可参照） |
 | `/add-dir` | 添加额外工作目录（多 root + sandbox 同步） |
 | `/diff` | 查看 session 内文件 diff（依赖 6.5 变更追踪） |
 

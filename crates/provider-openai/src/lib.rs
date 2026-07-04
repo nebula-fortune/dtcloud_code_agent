@@ -59,8 +59,11 @@ impl OpenAiProvider {
             .map(|m| self.serialize_message(m))
             .collect();
 
+        // Honour per-request model override (used by `/model` runtime switch):
+        // empty/None falls back to the provider's configured default model.
+        let model = request.model.as_deref().unwrap_or(&self.model);
         let mut body = serde_json::json!({
-            "model": self.model,
+            "model": model,
             "messages": messages,
             "stream": stream,
         });
@@ -241,6 +244,32 @@ mod tests {
         let body = p.build_body(&req, true);
         assert!(body.get("tools").is_some());
         assert_eq!(body["tools"][0]["function"]["name"], "bash");
+    }
+
+    #[test]
+    fn test_build_body_honours_request_model_override() {
+        // `/model` runtime switch: Request.model overrides the provider's
+        // configured default model in the outgoing JSON body.
+        let p = test_provider();
+        let req = Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            model: Some("deepseek-reasoner".into()),
+        };
+        let body = p.build_body(&req, true);
+        assert_eq!(body["model"], "deepseek-reasoner");
+    }
+
+    #[test]
+    fn test_build_body_falls_back_to_provider_model_when_no_override() {
+        let p = test_provider();
+        let req = Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            model: None,
+        };
+        let body = p.build_body(&req, true);
+        assert_eq!(body["model"], "test-model");
     }
 
     #[test]

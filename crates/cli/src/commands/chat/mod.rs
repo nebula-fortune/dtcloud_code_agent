@@ -207,6 +207,41 @@ pub async fn chat(
             continue;
         }
 
+        // Handle `/model` — runtime per-request model override (no restart,
+        // no provider rebuild). The chosen model must be served by the same
+        // endpoint as the active provider; we list `provider_entry.models`
+        // as the menu of known siblings.
+        if input == "/model" || input.starts_with("/model ") {
+            let args = input.strip_prefix("/model").unwrap_or("").trim();
+            if args.is_empty() {
+                // No arg: show current + available models.
+                let current = agent.lock().await.model_override().map(str::to_string);
+                let default = provider.name();
+                eprintln!("\x1b[1;36m/models:\x1b[0m");
+                if let Some(m) = current {
+                    eprintln!("  当前: \x1b[33m{m}\x1b[0m  (provider 默认: {default})");
+                } else {
+                    eprintln!("  当前: \x1b[33m{default}\x1b[0m  (provider 默认)");
+                }
+                if provider_entry.models.is_empty() {
+                    eprintln!("  可选: (provider 未声明 models 列表;可手动 /model <name>)");
+                } else {
+                    eprintln!("  可选:");
+                    for m in &provider_entry.models {
+                        eprintln!("    - {m}");
+                    }
+                }
+                eprintln!("  用法: /model <name>  |  /model default  (恢复默认)");
+            } else if args == "default" || args == "reset" {
+                agent.lock().await.set_model_override(None);
+                eprintln!("\x1b[1;36m模型已恢复为 provider 默认: {}\x1b[0m", provider.name());
+            } else {
+                agent.lock().await.set_model_override(Some(args.to_string()));
+                eprintln!("\x1b[1;36m模型已切换 → \x1b[33m{args}\x1b[0m  (provider: {})", provider.name());
+            }
+            continue;
+        }
+
         // Handle slash commands.
         if input.starts_with('/') {
             match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {

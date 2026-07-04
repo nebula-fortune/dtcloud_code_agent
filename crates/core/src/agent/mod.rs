@@ -39,6 +39,7 @@ impl Agent {
             network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            model_override: None,
             chunk_tx: None,
             git_workflow: None,
             subagent_provider: None,
@@ -97,6 +98,7 @@ impl Agent {
             network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            model_override: None,
             chunk_tx: None,
             git_workflow: None,
             subagent_provider: None,
@@ -359,7 +361,7 @@ impl Agent {
             let request = Request {
                 messages: self.session.messages().to_vec(),
                 tools: self.tool_registry.schemas(),
-                model: None,
+                model: self.model_override.clone(),
             };
 
             let mut rx = self.provider.stream(request).await?;
@@ -672,6 +674,22 @@ impl Agent {
     /// disables egress).
     pub fn set_network_sandbox(&mut self, sandbox: Option<Arc<dyn NetworkSandbox>>) {
         self.network_sandbox = sandbox;
+    }
+
+    /// Get the current per-request model override (set via `/model`), or
+    /// `None` if the agent uses the provider's configured default.
+    #[must_use]
+    pub fn model_override(&self) -> Option<&str> {
+        self.model_override.as_deref()
+    }
+
+    /// Set or clear the per-request model override. Used by the `/model`
+    /// slash command to route requests to a different model on the same
+    /// provider endpoint WITHOUT rebuilding the provider handle. The model
+    /// string must be accepted by the provider's endpoint (same base_url +
+    /// api key). Pass `None` to revert to the provider default.
+    pub fn set_model_override(&mut self, model: Option<String>) {
+        self.model_override = model.filter(|m| !m.is_empty());
     }
 
     /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build

@@ -86,6 +86,13 @@ pub struct Agent {
     pub(crate) network_sandbox: Option<Arc<dyn NetworkSandbox>>,
     pub(crate) total_prompt_tokens: u32,
     pub(crate) total_completion_tokens: u32,
+    /// Optional per-request model override (the `/model` slash command).
+    /// When set, the agent populates `Request.model` with this value so the
+    /// provider routes to the chosen model WITHOUT rebuilding/reconnecting
+    /// the provider handle. Empty/None = use the provider's configured
+    /// default. Models must share the provider's endpoint (same base_url +
+    /// api key); switching endpoints still requires a provider rebuild.
+    pub(crate) model_override: Option<String>,
     /// Optional channel to forward stream events (for SSE/web).
     pub(crate) chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
     /// Git workflow driver: auto-commits each write-tool call so that
