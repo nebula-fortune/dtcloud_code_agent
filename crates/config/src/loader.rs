@@ -188,6 +188,9 @@ fn merge_into(base: &mut Config, overlay: Config) {
     {
         base.network = overlay.network;
     }
+    if overlay.goal.judge_enabled || !overlay.goal.judge_model.is_empty() {
+        base.goal = overlay.goal;
+    }
     if !overlay.plugins.is_empty() {
         base.plugins = overlay.plugins;
     }

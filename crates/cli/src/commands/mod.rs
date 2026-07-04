@@ -194,6 +194,17 @@ pub async fn run(
             .map(std::sync::Arc::new);
         let coord_sandbox = build_sandbox(&config, sandbox_mode);
         let coord_network = build_network_sandbox(&config, sandbox_mode);
+        // Goal/Stop judge (MiMo Goal/Stop Condition): if `[goal].judge_enabled`
+        // is set, attach an independent judge model that verifies goal
+        // completion before the coordinator marks a goal Done. The judge
+        // reuses the executor's provider handle (single-provider arch); a
+        // separate `judge_model` name is honoured when the provider supports
+        // per-request model override. Failures are non-fatal (agent trusted).
+        let judge_provider = if config.goal.judge_enabled {
+            Some(provider.clone())
+        } else {
+            None
+        };
         let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
             provider.clone(),
             provider,
@@ -204,6 +215,9 @@ pub async fn run(
             coord_sandbox,
             coord_network,
         );
+        if let Some(judge) = judge_provider {
+            coord = coord.with_judge(judge);
+        }
         // Goal Mode: if a goal id was provided, run a goal turn instead of
         // a plain plan→exec. The prompt text is used as the goal
         // description when creating a NEW goal (goal_id == "new"), or

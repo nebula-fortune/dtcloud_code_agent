@@ -38,6 +38,10 @@ pub struct Config {
     #[serde(default)]
     pub network: NetworkConfig,
 
+    /// Goal Mode settings (judge verification, etc.).
+    #[serde(default)]
+    pub goal: GoalConfig,
+
     /// Plugin (MCP server) entries.
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
@@ -208,6 +212,22 @@ pub struct NetworkConfig {
     pub denied_hosts: Vec<String>,
 }
 
+/// Goal Mode configuration (MiMo Goal/Stop Condition verification).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GoalConfig {
+    /// Enable the independent judge model that verifies goal completion
+    /// before marking a goal `Done` (guards against "optimistic early
+    /// stop"). `false` (default) = trust the agent's own stop signal, as
+    /// before this field existed.
+    #[serde(default)]
+    pub judge_enabled: bool,
+    /// Provider/model name to use as the judge (empty = reuse the executor's
+    /// provider, which is the cheapest path — a separate lighter model is
+    /// recommended in production to avoid doubling cost on the main model).
+    #[serde(default)]
+    pub judge_model: String,
+}
+
 /// A plugin (MCP server) entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginEntry {
@@ -246,4 +266,44 @@ fn default_plugin_type() -> String {
 #[must_use]
 pub fn resolve_api_key(api_key_env: &str) -> Option<String> {
     std::env::var(api_key_env).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goal_config_defaults_to_disabled() {
+        let g = GoalConfig::default();
+        assert!(!g.judge_enabled);
+        assert!(g.judge_model.is_empty());
+    }
+
+    #[test]
+    fn goal_config_parses_from_toml() {
+        let toml_text = r#"
+judge_enabled = true
+judge_model = "deepseek-chat"
+"#;
+        let g: GoalConfig = toml::from_str(toml_text).unwrap();
+        assert!(g.judge_enabled);
+        assert_eq!(g.judge_model, "deepseek-chat");
+    }
+
+    #[test]
+    fn goal_config_empty_toml_uses_defaults() {
+        let g: GoalConfig = toml::from_str("").unwrap();
+        assert!(!g.judge_enabled);
+        assert!(g.judge_model.is_empty());
+    }
+
+    #[test]
+    fn config_includes_goal_section() {
+        let toml_text = r#"
+[goal]
+judge_enabled = true
+"#;
+        let c: Config = toml::from_str(toml_text).unwrap();
+        assert!(c.goal.judge_enabled);
+    }
 }

@@ -6,6 +6,7 @@
 
 use crate::agent::{Agent, AgentConfig, PermissionGate};
 use crate::error::{CoreError, Result};
+use crate::goal_judge::{self, GoalJudgement};
 use crate::provider::Provider;
 use crate::sandbox::FileSandbox;
 use crate::network::NetworkSandbox;
@@ -27,6 +28,12 @@ pub struct Coordinator {
     planner: Agent,
     executor: Agent,
     cancel: CancellationToken,
+    /// Optional independent judge model for Goal/Stop verification
+    /// (MiMo Goal/Stop Condition). `None` = judge disabled; the agent's own
+    /// stop signal is trusted, as before this field existed. When set,
+    /// [`run_goal`](Self::run_goal) consults it after each checkpoint and
+    /// marks the goal `Done` only on an explicit `satisfied=true` verdict.
+    judge_provider: Option<Arc<dyn Provider>>,
 }
 
 impl Coordinator {
@@ -85,7 +92,19 @@ impl Coordinator {
             planner,
             executor,
             cancel,
+            judge_provider: None,
         }
+    }
+
+    /// Attach an independent judge model for Goal/Stop verification
+    /// (MiMo Goal/Stop Condition). After each `run_goal` turn the judge
+    /// evaluates the goal + checkpoint log; only an explicit
+    /// `satisfied=true` marks the goal `Done`. Judge failures are
+    /// non-fatal (the agent is trusted as fallback).
+    #[must_use]
+    pub fn with_judge(mut self, judge: Arc<dyn Provider>) -> Self {
+        self.judge_provider = Some(judge);
+        self
     }
 
     /// Get the cancellation token.
@@ -231,16 +250,68 @@ impl Coordinator {
         // Persist a checkpoint from the executor's final assistant message,
         // regardless of whether the turn errored — partial progress is still
         // worth recording so a resume doesn't lose it.
+        let mut new_checkpoint_summary: Option<String> = None;
         if let Some(summary) = self.last_assistant_content(&self.executor) {
             let trimmed = summary.trim();
             if !trimmed.is_empty() {
                 if let Err(e) = crate::goal::append_checkpoint(goal_id, trimmed) {
                     tracing::warn!(error = %e, "failed to persist goal checkpoint");
+                } else {
+                    new_checkpoint_summary = Some(trimmed.to_string());
+                }
+            }
+        }
+
+        // Goal/Stop judge (MiMo Goal/Stop Condition): if an independent judge
+        // is attached, ask it whether the objective is genuinely met. Only an
+        // explicit `satisfied=true` marks the goal Done; any judge failure is
+        // non-fatal and falls back to trusting the agent (never blocks a goal
+        // from progressing on a transient network/parse error).
+        if let Some(judge) = self.judge_provider.clone() {
+            if new_checkpoint_summary.is_some() {
+                match Self::evaluate_goal(&judge, &goal).await {
+                    Ok(GoalJudgement { satisfied: true, reason }) => {
+                        if render {
+                            eprintln!(
+                                "\n\x1b[1;32m✓ Goal judged COMPLETE: {}\x1b[0m",
+                                if reason.is_empty() { "(no reason given)" } else { &reason }
+                            );
+                        }
+                        let _ = crate::goal::set_goal_status(goal_id, crate::goal::GoalStatus::Done);
+                        tracing::info!(goal_id, reason, "goal judged complete");
+                    }
+                    Ok(GoalJudgement { satisfied: false, reason }) => {
+                        if render {
+                            eprintln!(
+                                "\n\x1b[1;33m⏳ Goal not yet complete: {}\x1b[0m",
+                                if reason.is_empty() { "(no reason given)" } else { &reason }
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        // Judge failed: log and surface, but do NOT abort the
+                        // turn (the executor's checkpoint is already saved).
+                        tracing::warn!(error = %e, "goal judge failed; trusting agent");
+                        if render {
+                            eprintln!("\n\x1b[1;33m⚠ Goal judge unavailable: {e}\x1b[0m");
+                        }
+                    }
                 }
             }
         }
 
         exec_result
+    }
+
+    /// Run the judge model against a goal's current state. Re-reads the
+    /// checkpoints from disk so the just-persisted one is included.
+    async fn evaluate_goal(
+        judge: &Arc<dyn Provider>,
+        goal: &crate::goal::Goal,
+    ) -> Result<GoalJudgement> {
+        let checkpoints = crate::goal::load_checkpoints(&goal.id)
+            .map_err(|e| CoreError::ToolError(format!("judge: load checkpoints: {e}")))?;
+        goal_judge::judge_goal_satisfied(judge, goal, &checkpoints).await
     }
 
     /// Extract the last assistant message's text from an agent's session.
