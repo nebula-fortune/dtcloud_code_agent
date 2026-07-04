@@ -332,6 +332,36 @@ mod tests {
     }
 
     #[test]
+    fn write_in_extra_allow_write_dir_allowed() {
+        // Regression for `/add-dir`: a writable dir OUTSIDE the workspace
+        // root appears in `allow_write`, so writes inside it must succeed.
+        // This is the primitive the multi-root workflow relies on.
+        let ws = std::env::temp_dir().join("dtcloud_sb_ws");
+        let extra = std::env::temp_dir().join("dtcloud_sb_extra");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        let sb = Sandbox {
+            workspace_root: ws.canonicalize().unwrap(),
+            allow_write: vec![extra.canonicalize().unwrap()],
+            forbid_read: Vec::new(),
+            read_only_paths: Vec::new(),
+            mode: SandboxMode::WorkspaceWrite,
+        };
+        // Inside the extra dir → allowed.
+        assert!(
+            sb.check_write(&extra.join("new.txt")).is_ok(),
+            "write inside allow_write dir must succeed"
+        );
+        // Outside both → rejected.
+        assert!(
+            sb.check_write(Path::new("/etc/passwd")).is_err(),
+            "write outside ws + allow_write must be rejected"
+        );
+        std::fs::remove_dir_all(&ws).ok();
+        std::fs::remove_dir_all(&extra).ok();
+    }
+
+    #[test]
     fn forbid_read_blocks_sensitive_dir() {
         let tmp = std::env::temp_dir().join("dtcloud_sb_read");
         let secret = tmp.join("secrets");

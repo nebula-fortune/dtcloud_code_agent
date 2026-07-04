@@ -274,6 +274,12 @@ pub async fn run_tui(
         ));
     }
 
+    // Runtime sandbox state (mirrors chat REPL): `/add-dir` appends writable
+    // roots, `/mode` hot-switches the preset. Both interact — switching mode
+    // must rebuild the sandbox with the accumulated extras.
+    let mut extra_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut current_sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+
     loop {
         terminal.draw(|f| ui::render(f, &app))?;
 
@@ -320,8 +326,13 @@ pub async fn run_tui(
                             let args = user_input.strip_prefix("/mode").unwrap_or("").trim();
                             match dtcloud_code_permission::parse_mode_command(args) {
                                 Ok(Some(preset)) => {
+                                    current_sandbox_mode = preset.sandbox;
                                     let gate = build_gate(&config, yolo, preset);
-                                    let sb = build_sandbox(&config, preset.sandbox);
+                                    let sb = crate::commands::build_sandbox_with_extras(
+                                        &config,
+                                        preset.sandbox,
+                                        &extra_dirs,
+                                    );
                                     let net = build_network_sandbox(&config, preset.sandbox);
                                     agent.set_permission_gate(gate);
                                     agent.set_sandbox(sb);
@@ -338,6 +349,67 @@ pub async fn run_tui(
                                 }
                                 Err(msg) => {
                                     app.entries.push(ChatEntry::System(msg));
+                                }
+                            }
+                            continue;
+                        }
+
+                        // `/add-dir <path>` — runtime add of a writable dir.
+                        // Mirrors the chat REPL handler; canonicalise + dedupe
+                        // + rebuild sandbox with current preset preserved.
+                        if user_input == "/add-dir" || user_input.starts_with("/add-dir ") {
+                            let args = user_input.strip_prefix("/add-dir").unwrap_or("").trim();
+                            if args.is_empty() {
+                                let mut msg = String::from("额外可写目录:");
+                                if extra_dirs.is_empty() {
+                                    msg.push_str("\n  (无)");
+                                } else {
+                                    for p in &extra_dirs {
+                                        msg.push_str(&format!("\n  - {}", p.display()));
+                                    }
+                                }
+                                msg.push_str("\n用法: /add-dir <path>");
+                                app.entries.push(ChatEntry::System(msg));
+                            } else {
+                                let candidate = std::path::PathBuf::from(args);
+                                if !candidate.exists() {
+                                    app.entries.push(ChatEntry::System(format!(
+                                        "路径不存在: {args}"
+                                    )));
+                                } else if !candidate.is_dir() {
+                                    app.entries.push(ChatEntry::System(format!(
+                                        "不是目录: {args}"
+                                    )));
+                                } else {
+                                    match candidate.canonicalize() {
+                                        Ok(canonical) => {
+                                            if extra_dirs.contains(&canonical) {
+                                                app.entries.push(ChatEntry::System(format!(
+                                                    "已在额外目录列表中: {}",
+                                                    canonical.display()
+                                                )));
+                                            } else {
+                                                extra_dirs.push(canonical.clone());
+                                                let sb =
+                                                    crate::commands::build_sandbox_with_extras(
+                                                        &config,
+                                                        current_sandbox_mode,
+                                                        &extra_dirs,
+                                                    );
+                                                agent.set_sandbox(sb);
+                                                app.entries.push(ChatEntry::System(format!(
+                                                    "已添加额外可写目录 → {} ({} 个额外目录)",
+                                                    canonical.display(),
+                                                    extra_dirs.len()
+                                                )));
+                                            }
+                                        }
+                                        Err(e) => {
+                                            app.entries.push(ChatEntry::System(format!(
+                                                "canonicalize 失败: {e}"
+                                            )));
+                                        }
+                                    }
                                 }
                             }
                             continue;
@@ -545,22 +617,6 @@ fn build_gate(
     Some(std::sync::Arc::new(
         dtcloud_code_permission::Gate::new(policy, true).into_permission_gate(),
     ))
-}
-
-/// Build a file sandbox for the given preset (TUI /mode hot-switch).
-fn build_sandbox(
-    config: &dtcloud_code_config::Config,
-    mode: dtcloud_code_permission::SandboxMode,
-) -> Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>> {
-    let sb = &config.sandbox;
-    let sandbox = dtcloud_code_permission::Sandbox::from_config(
-        &sb.workspace_root,
-        &sb.allow_write,
-        &sb.forbid_read,
-        &sb.read_only_paths,
-    )
-    .with_mode(mode);
-    Some(std::sync::Arc::new(sandbox))
 }
 
 /// Build a network egress sandbox for the given preset (TUI /mode hot-switch).

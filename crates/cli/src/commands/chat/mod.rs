@@ -113,6 +113,13 @@ pub async fn chat(
     eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — AI 编码助手");
     eprintln!("输入你的问题，按 Enter 发送。Ctrl-C 取消，Ctrl-D 退出。\n");
 
+    // Runtime sandbox state: `/add-dir` appends writable roots, `/mode`
+    // hot-switches the preset. The two interact: switching mode must rebuild
+    // the sandbox with the current preset *and* the accumulated extras, so we
+    // track both here and rebuild via `build_sandbox_with_extras`.
+    let mut extra_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut current_sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+
     let stdin = io::stdin();
     let mut stdin_lock = stdin.lock();
 
@@ -181,13 +188,18 @@ pub async fn chat(
             let args = input.strip_prefix("/mode").unwrap_or("").trim();
             match dtcloud_code_permission::parse_mode_command(args) {
                 Ok(Some(preset)) => {
+                    current_sandbox_mode = preset.sandbox;
                     let gate = build_permission_gate(
                         &config,
                         yolo,
                         preset.approval,
                         preset.sandbox,
                     );
-                    let sb = super::build_sandbox(&config, preset.sandbox);
+                    let sb = super::build_sandbox_with_extras(
+                        &config,
+                        preset.sandbox,
+                        &extra_dirs,
+                    );
                     let net = super::build_network_sandbox(&config, preset.sandbox);
                     let mut a = agent.lock().await;
                     a.set_permission_gate(gate.map(std::sync::Arc::new));
@@ -203,6 +215,59 @@ pub async fn chat(
                     eprintln!("{}", dtcloud_code_permission::ModePreset::help_text());
                 }
                 Err(msg) => eprintln!("\x1b[31m{msg}\x1b[0m"),
+            }
+            continue;
+        }
+
+        // Handle `/add-dir <path>` — runtime add of a writable directory to
+        // the sandbox (multi-root workflow). The path is canonicalised; the
+        // access preset is unchanged, so the existing mode is reused.
+        if input == "/add-dir" || input.starts_with("/add-dir ") {
+            let args = input.strip_prefix("/add-dir").unwrap_or("").trim();
+            if args.is_empty() {
+                eprintln!("\x1b[1;36m额外可写目录:\x1b[0m");
+                if extra_dirs.is_empty() {
+                    eprintln!("  (无)");
+                } else {
+                    for p in &extra_dirs {
+                        eprintln!("  - {}", p.display());
+                    }
+                }
+                eprintln!("  用法: /add-dir <path>  (canonicalise 后加入沙箱 allow_write)");
+            } else {
+                let candidate = std::path::PathBuf::from(args);
+                if !candidate.exists() {
+                    eprintln!("\x1b[31m路径不存在: {args}\x1b[0m");
+                } else if !candidate.is_dir() {
+                    eprintln!("\x1b[31m不是目录: {args}\x1b[0m");
+                } else {
+                    match candidate.canonicalize() {
+                        Ok(canonical) => {
+                            if extra_dirs.contains(&canonical) {
+                                eprintln!(
+                                    "\x1b[33m已在额外目录列表中: {}\x1b[0m",
+                                    canonical.display()
+                                );
+                            } else {
+                                extra_dirs.push(canonical.clone());
+                                let sb = super::build_sandbox_with_extras(
+                                    &config,
+                                    current_sandbox_mode,
+                                    &extra_dirs,
+                                );
+                                agent.lock().await.set_sandbox(sb);
+                                eprintln!(
+                                    "\x1b[1;36m已添加额外可写目录 → {}\x1b[0m  ({} 个额外目录)",
+                                    canonical.display(),
+                                    extra_dirs.len()
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("\x1b[31mcanonicalize 失败: {e}\x1b[0m");
+                        }
+                    }
+                }
             }
             continue;
         }

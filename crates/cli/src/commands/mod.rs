@@ -311,10 +311,40 @@ pub fn build_sandbox(
     config: &dtcloud_code_config::Config,
     mode: dtcloud_code_permission::SandboxMode,
 ) -> Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>> {
+    build_sandbox_with_extras(config, mode, &[])
+}
+
+/// Like [`build_sandbox`] but merges extra runtime-added writable
+/// directories into the sandbox's `allow_write` list. Used by the
+/// `/add-dir` slash command: each added dir is canonicalised and
+/// deduped against the config-provided `allow_write` before being
+/// passed in, so the resulting sandbox accepts writes to the workspace
+/// root, the config extras, and the runtime extras alike.
+///
+/// The same `mode` preset applies to all roots — `/add-dir` does not
+/// change the access preset, only the set of writable paths. A subsequent
+/// `/mode` switch must re-call this with the new mode + accumulated
+/// extras to preserve the added directories across preset changes.
+pub fn build_sandbox_with_extras(
+    config: &dtcloud_code_config::Config,
+    mode: dtcloud_code_permission::SandboxMode,
+    runtime_extras: &[std::path::PathBuf],
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>> {
     let sb = &config.sandbox;
+    // Combine config-level allow_write with runtime extras, as canonicalised
+    // strings. Sandbox::from_config normalises each entry (canonicalize-or-
+    // lexical-normalise), so feed it raw strings. Dedupe at the string level
+    // — the normaliser is idempotent on already-canonical absolute paths.
+    let mut combined: Vec<String> = sb.allow_write.clone();
+    for p in runtime_extras {
+        let s = p.display().to_string();
+        if !combined.iter().any(|c| c == &s) {
+            combined.push(s);
+        }
+    }
     let sandbox = dtcloud_code_permission::Sandbox::from_config(
         &sb.workspace_root,
-        &sb.allow_write,
+        &combined,
         &sb.forbid_read,
         &sb.read_only_paths,
     )
