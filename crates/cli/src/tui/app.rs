@@ -1,7 +1,7 @@
 //! TUI application: key handling, event loop, and agent integration.
 
 use crate::tui::event::{self, Event};
-use crate::tui::state::{App, ChatEntry, ChangesView, Mode};
+use crate::tui::state::{App, ChangesView, ChatEntry, Mode};
 use crate::tui::ui;
 use crossterm::{
     event::{KeyCode, KeyEvent, KeyModifiers},
@@ -457,13 +457,11 @@ pub async fn run_tui(
                             } else {
                                 let candidate = std::path::PathBuf::from(args);
                                 if !candidate.exists() {
-                                    app.entries.push(ChatEntry::System(format!(
-                                        "路径不存在: {args}"
-                                    )));
+                                    app.entries
+                                        .push(ChatEntry::System(format!("路径不存在: {args}")));
                                 } else if !candidate.is_dir() {
-                                    app.entries.push(ChatEntry::System(format!(
-                                        "不是目录: {args}"
-                                    )));
+                                    app.entries
+                                        .push(ChatEntry::System(format!("不是目录: {args}")));
                                 } else {
                                     match candidate.canonicalize() {
                                         Ok(canonical) => {
@@ -474,12 +472,11 @@ pub async fn run_tui(
                                                 )));
                                             } else {
                                                 extra_dirs.push(canonical.clone());
-                                                let sb =
-                                                    crate::commands::build_sandbox_with_extras(
-                                                        &config,
-                                                        current_sandbox_mode,
-                                                        &extra_dirs,
-                                                    );
+                                                let sb = crate::commands::build_sandbox_with_extras(
+                                                    &config,
+                                                    current_sandbox_mode,
+                                                    &extra_dirs,
+                                                );
                                                 agent.set_sandbox(sb);
                                                 app.entries.push(ChatEntry::System(format!(
                                                     "已添加额外可写目录 → {} ({} 个额外目录)",
@@ -507,9 +504,7 @@ pub async fn run_tui(
                                     .git_workflow
                                     .as_ref()
                                     .and_then(|wf| wf.undo())
-                                    .unwrap_or_else(|| {
-                                        "无可回退（已在仓库根节点）".to_string()
-                                    }),
+                                    .unwrap_or_else(|| "无可回退（已在仓库根节点）".to_string()),
                                 "/diff" => {
                                     let d = agent
                                         .git_workflow
@@ -629,9 +624,8 @@ async fn run_agent_turn(
     // assistant message after the turn, fetched from the session below);
     // their sole purpose is to suppress the stderr path. Restore the previous
     // sender afterward so we don't disturb any caller-managed state.
-    let (sink_tx, mut sink_rx) = tokio::sync::mpsc::unbounded_channel::<
-        dtcloud_code_core::agent::StreamEvent,
-    >();
+    let (sink_tx, mut sink_rx) =
+        tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
     let prev_sender = agent.swap_chunk_sender(Some(sink_tx));
     let result = agent.run(input).await;
     // Drain any queued events so the channel drops cleanly, then restore.

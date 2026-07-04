@@ -1,6 +1,6 @@
 //! TUI rendering.
 
-use crate::tui::state::{App, ChatEntry, ChangesView};
+use crate::tui::state::{App, ChangesView, ChatEntry};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -313,7 +313,9 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, area);
 
     let dim = Style::default().fg(Color::DarkGray);
-    let accent = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let accent = Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD);
     let mode_style = match app.mode {
         crate::tui::state::Mode::Plan => Style::default().fg(Color::Yellow),
         crate::tui::state::Mode::Build => Style::default().fg(Color::Green),
@@ -350,11 +352,11 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
 
     // Helper: push a segment if it fits; returns true if pushed.
     let try_push = |spans: &mut Vec<Span>,
-                        used: &mut usize,
-                        total_w: usize,
-                        sep_first: bool,
-                        content: &str,
-                        style: Style|
+                    used: &mut usize,
+                    total_w: usize,
+                    sep_first: bool,
+                    content: &str,
+                    style: Style|
      -> bool {
         let seg_w = UnicodeWidthStr::width(content) + if sep_first { sep_w } else { 0 };
         if *used + seg_w > total_w {
@@ -371,21 +373,56 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
     // Priority 1 (always): model name. Truncate to keep it on-screen.
     let model_cap = (area.width as usize).saturating_sub(8).max(8);
     let model = truncate_suffix(&app.model_name, model_cap);
-    try_push(&mut spans, &mut used, area.width as usize, false, &model, accent);
+    try_push(
+        &mut spans,
+        &mut used,
+        area.width as usize,
+        false,
+        &model,
+        accent,
+    );
 
     // Priority 2 (conditional, very high): YOLO badge.
     if app.yolo {
-        try_push(&mut spans, &mut used, area.width as usize, true, "⚠ YOLO", warn);
+        try_push(
+            &mut spans,
+            &mut used,
+            area.width as usize,
+            true,
+            "⚠ YOLO",
+            warn,
+        );
     }
 
     // Lower priorities, in display order: tokens, duration, branch, cwd, mode, hints.
     // (cwd truncated last to consume whatever remains.)
-    try_push(&mut spans, &mut used, area.width as usize, true, &tokens, dim);
+    try_push(
+        &mut spans,
+        &mut used,
+        area.width as usize,
+        true,
+        &tokens,
+        dim,
+    );
     if !duration.is_empty() {
-        try_push(&mut spans, &mut used, area.width as usize, true, &duration, dim);
+        try_push(
+            &mut spans,
+            &mut used,
+            area.width as usize,
+            true,
+            &duration,
+            dim,
+        );
     }
     if !branch.is_empty() {
-        try_push(&mut spans, &mut used, area.width as usize, true, &branch, dim);
+        try_push(
+            &mut spans,
+            &mut used,
+            area.width as usize,
+            true,
+            &branch,
+            dim,
+        );
     }
     // cwd gets the leftover budget; truncate from the left to keep the tail.
     let cwd_budget = (area.width as usize).saturating_sub(used + sep_w + 1);
@@ -395,7 +432,14 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
             try_push(&mut spans, &mut used, area.width as usize, true, &cwd, dim);
         }
     }
-    try_push(&mut spans, &mut used, area.width as usize, true, mode_label, mode_style);
+    try_push(
+        &mut spans,
+        &mut used,
+        area.width as usize,
+        true,
+        mode_label,
+        mode_style,
+    );
     try_push(&mut spans, &mut used, area.width as usize, true, hints, dim);
 
     spans.insert(0, Span::raw(" "));
@@ -563,14 +607,12 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
     let max_scroll = total.saturating_sub(inner_height);
     let scroll = app.diff_scroll.min(max_scroll) as u16;
 
-    let para = Paragraph::new(lines)
-        .scroll((0, scroll))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan))
-                .title(title),
-        );
+    let para = Paragraph::new(lines).scroll((0, scroll)).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(title),
+    );
     f.render_widget(para, panel);
 }
 
@@ -628,7 +670,11 @@ fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
         .iter()
         .enumerate()
         .map(|(i, change)| {
-            let color = if i % 2 == 0 { Color::Cyan } else { Color::White };
+            let color = if i % 2 == 0 {
+                Color::Cyan
+            } else {
+                Color::White
+            };
             Line::from(Span::styled(
                 format!("  {}. {}", i + 1, change),
                 Style::default().fg(color),
