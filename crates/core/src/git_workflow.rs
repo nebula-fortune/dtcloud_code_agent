@@ -377,29 +377,47 @@ pub fn summarize_from(model_text: &str) -> String {
     if first_line.is_empty() {
         return String::new();
     }
-    // Find the first sentence terminator (. ! ?) and keep everything up to
-    // and including it. `split` would consume the terminator, dropping the
-    // punctuation that marks the sentence end — so we scan char indices
-    // instead. If there is no terminator, the whole (trimmed) line is the
-    // sentence; we append a period below to match the model's intent.
-    let first_sentence: String = match first_line
-        .char_indices()
-        .find(|(_, c)| matches!(c, '.' | '!' | '?'))
-    {
-        Some((idx, c)) => {
-            // Include the terminator + any chars of the same cluster (e.g.
-            // "!!!" or "?!"). Stops at the first non-terminator after.
-            let mut end = idx + c.len_utf8();
-            for (_, cc) in first_line[end..].char_indices() {
-                if matches!(cc, '.' | '!' | '?') {
-                    end += cc.len_utf8();
-                } else {
+    // Find the first *real* sentence terminator. Not every `.`/`!`/`?` ends a
+    // sentence — the model's narration naturally contains file names
+    // (`hello.txt`), numbers (`3.14`), URLs (`example.com`), versions (`v1.2.3`).
+    // Heuristic (same family as Aider's): a terminator cluster is a boundary
+    // only when followed by whitespace or end-of-line. `split` would both
+    // consume the terminator AND treat every dot as a boundary, so we scan
+    // char-by-char instead. Known limitation (shared with Aider): genuine
+    // abbreviations like "Dr. Smith" still terminate — fixing that needs a
+    // dictionary and is out of scope for a commit-subject heuristic.
+    let first_sentence: String = {
+        let mut chars = first_line.char_indices().peekable();
+        let mut boundary_end: Option<usize> = None;
+        while let Some((idx, c)) = chars.next() {
+            if matches!(c, '.' | '!' | '?') {
+                // Consume any consecutive terminators (cluster: "!!!", "?!", "...").
+                let mut end = idx + c.len_utf8();
+                while let Some(&(_, cc)) = chars.peek() {
+                    if matches!(cc, '.' | '!' | '?') {
+                        end += cc.len_utf8();
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                // Boundary iff the cluster is followed by whitespace or EOL.
+                let after = first_line[end..].chars().next();
+                let is_boundary = match after {
+                    None => true,
+                    Some(ch) => ch.is_whitespace(),
+                };
+                if is_boundary {
+                    boundary_end = Some(end);
                     break;
                 }
+                // Otherwise (e.g. "hello.txt") keep scanning.
             }
-            first_line[..end].to_string()
         }
-        None => first_line.to_string(),
+        match boundary_end {
+            Some(end) => first_line[..end].to_string(),
+            None => first_line.to_string(),
+        }
     };
     let trimmed = first_sentence.trim();
     if trimmed.is_empty() {
@@ -590,6 +608,31 @@ mod tests {
     fn summarize_exclamation_and_question_terminators() {
         assert_eq!(summarize_from("Done! Next."), "Done!");
         assert_eq!(summarize_from("Why? Because."), "Why?");
+    }
+
+    #[test]
+    fn summarize_ignores_dots_inside_filenames_numbers_urls() {
+        // The model's narration naturally mentions the file it is editing,
+        // version numbers, URLs, etc. None of those dots end a sentence —
+        // so the first sentence must run to the real terminator.
+        // Regression for the e2e-discovered bug where "hello.txt" cut the
+        // subject at "hello.".
+        assert_eq!(
+            summarize_from("Create hello.txt with a greeting. More detail."),
+            "Create hello.txt with a greeting."
+        );
+        // Version-like.
+        assert_eq!(
+            summarize_from("Bump dep from 1.2.3 to 2.0.0. Done."),
+            "Bump dep from 1.2.3 to 2.0.0."
+        );
+        // URL-like.
+        assert_eq!(
+            summarize_from("Fetch example.com/path. Then parse."),
+            "Fetch example.com/path."
+        );
+        // No real terminator at all (all dots are internal) → whole line + period.
+        assert_eq!(summarize_from("Edit src/main.rs"), "Edit src/main.rs.");
     }
 
     #[test]
