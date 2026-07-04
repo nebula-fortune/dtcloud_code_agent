@@ -244,6 +244,8 @@ pub async fn run_tui(
 
     let mut app = App::new();
     app.load_project_files();
+    app.input.clear();
+    app.cursor_pos = 0;
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     let _handle = event::spawn_event_loop(tx);
