@@ -236,7 +236,7 @@ async fn main() -> anyhow::Result<()> {
                 "list" => {
                     let goals = dtcloud_code_core::goal::list_goals(None);
                     if goals.is_empty() {
-                        eprintln!("No goals yet. Start one with: dtcloudcode --goal \"<objective>\" \"<first prompt>\"");
+                        eprintln!("No goals yet. Start one with: dtcode --goal \"<objective>\" \"<first prompt>\"");
                     } else {
                         eprintln!("Goals (newest activity first):");
                         for gi in &goals {
@@ -262,7 +262,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // If a positional prompt is given without a subcommand, treat as run.
-    // This enables the AtomCode-like `dtcloudcode "explain this"` workflow.
+    // This enables the AtomCode-like `dtcode "explain this"` workflow.
     match cli.command {
         None => {
             if let Some(prompt) = cli.prompt {
@@ -328,7 +328,7 @@ async fn main() -> anyhow::Result<()> {
                     .await?
                 }
                 None => {
-                    eprintln!("⚠  No prompt provided. Usage: dtcloudcode run \"<prompt>\"");
+                    eprintln!("⚠  No prompt provided. Usage: dtcode run \"<prompt>\"");
                     std::process::exit(1);
                 }
             }

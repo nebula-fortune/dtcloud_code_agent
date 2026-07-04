@@ -32,41 +32,41 @@ make install
 
 # Option C: Manual build
 cargo build --release
-cp target/release/dtcloudcode ~/.local/bin/
+cp target/release/dtcode ~/.local/bin/
 ```
 
 ### Configure & Run
 
 ```bash
 # Setup (creates dtcloud-code.toml)
-dtcloudcode setup
+dtcode setup
 
 # Set your API key
 export DEEPSEEK_API_KEY=sk-...
 
 # AtomCode-style: just pass a prompt
-dtcloudcode "explain the main.rs file"
+dtcode "explain the main.rs file"
 
 # Interactive chat
-dtcloudcode --chat
+dtcode --chat
 
 # Web frontend
-dtcloudcode serve
+dtcode serve
 ```
 
 ## Commands
 
 | Command | Description |
 |---------|-------------|
-| `dtcloudcode setup` | Interactive setup wizard (3-step: language + provider + confirm) |
-| `dtcloudcode run "prompt"` | One-shot prompt execution |
-| `dtcloudcode chat` | Interactive multi-turn conversation (TUI by default; `--simple` for line UI) |
-| `dtcloudcode serve` | Local web frontend (default: http://127.0.0.1:8787; real agent wired) |
-| `dtcloudcode plugin install <git-url>` | Clone a plugin repo, surface skills/commands/MCP |
-| `dtcloudcode plugin list` | List installed plugins (with skills/cmds/mcp markers) |
-| `dtcloudcode plugin remove <name>` | Remove an installed plugin |
-| `dtcloudcode login [--issuer atomgit]` | OAuth Authorization Code login (browser + callback server) |
-| `dtcloudcode logout [--issuer atomgit]` | Drop a stored OAuth token |
+| `dtcode setup` | Interactive setup wizard (3-step: language + provider + confirm) |
+| `dtcode run "prompt"` | One-shot prompt execution |
+| `dtcode chat` | Interactive multi-turn conversation (TUI by default; `--simple` for line UI) |
+| `dtcode serve` | Local web frontend (default: http://127.0.0.1:8787; real agent wired) |
+| `dtcode plugin install <git-url>` | Clone a plugin repo, surface skills/commands/MCP |
+| `dtcode plugin list` | List installed plugins (with skills/cmds/mcp markers) |
+| `dtcode plugin remove <name>` | Remove an installed plugin |
+| `dtcode login [--issuer atomgit]` | OAuth Authorization Code login (browser + callback server) |
+| `dtcode logout [--issuer atomgit]` | Drop a stored OAuth token |
 
 ## Configuration
 

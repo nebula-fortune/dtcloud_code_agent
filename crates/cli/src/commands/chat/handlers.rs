@@ -229,7 +229,7 @@ pub async fn handle_plugin_command(input: &str) {
                     {
                         // Placeholder for future MCP config merge.
                     }
-                    eprintln!("\x1b[90mNote: restart `dtcloudcode chat` for new MCP servers to register.\x1b[0m");
+                    eprintln!("\x1b[90mNote: restart `dtcode chat` for new MCP servers to register.\x1b[0m");
                 }
                 Err(e) => {
                     eprintln!("\x1b[31mInstall failed:\x1b[0m {e}");

@@ -40,7 +40,7 @@ pub fn ensure_providers_or_guide(
         anyhow::bail!(
             "No API key found.\n\
              Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloudcode setup` to create a config file."
+             run `dtcode setup` to create a config file."
         );
     }
 

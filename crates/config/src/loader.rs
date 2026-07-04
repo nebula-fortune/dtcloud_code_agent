@@ -59,7 +59,7 @@ pub fn load(project_config: Option<&Path>, model_override: Option<&str>) -> Resu
 
 /// Load configuration, or auto-create a default from environment variables
 /// when no config file exists. This enables zero-config operation:
-/// `dtcloudcode "explain this"` works immediately if `DEEPSEEK_API_KEY` is set.
+/// `dtcode "explain this"` works immediately if `DEEPSEEK_API_KEY` is set.
 pub fn load_or_auto(model_override: Option<&str>) -> Config {
     // Apply persisted credentials (from ~/.dtcloud-code/credentials) to the
     // current process BEFORE the env-var scan below, so a key saved by the

@@ -1,4 +1,4 @@
-//! `dtcloudcode login` / `dtcloudcode logout` — `OAuth2` Authorization Code flow.
+//! `dtcode login` / `dtcode logout` — `OAuth2` Authorization Code flow.
 //!
 //! Flow:
 //! 1. Bind a local callback HTTP server on 127.0.0.1 (ephemeral port, or

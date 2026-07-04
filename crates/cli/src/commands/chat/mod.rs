@@ -19,7 +19,7 @@ pub async fn chat(
 
     if config.providers.is_empty() {
         anyhow::bail!(
-            "No providers configured. Run `dtcloudcode setup` first or create a dtcloud-code.toml."
+            "No providers configured. Run `dtcode setup` first or create a dtcloud-code.toml."
         );
     }
 
@@ -349,7 +349,7 @@ pub async fn chat_tui(
         anyhow::bail!(
             "No API key found.\n\
              Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloudcode setup` to create a config file."
+             run `dtcode setup` to create a config file."
         );
     }
 

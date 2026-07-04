@@ -7,7 +7,7 @@ pub fn first_run_wizard() -> Result<(), String> {
     // Idempotency: if a config already exists in cwd, skip silently.
     let cwd_config = std::path::Path::new("dtcloud-code.toml");
     if cwd_config.exists() {
-        eprintln!("dtcloudcode config already exists in this directory. Skipping setup.");
+        eprintln!("dtcode config already exists in this directory. Skipping setup.");
         eprintln!("  Delete it first if you want to re-run the wizard.");
         return Ok(());
     }
