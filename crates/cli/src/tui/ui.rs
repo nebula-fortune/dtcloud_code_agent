@@ -106,7 +106,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     let start = total.saturating_sub(content_height);
     let visible: Vec<Line> = lines.into_iter().skip(start).collect();
 
-    let chat = Paragraph::new(visible);
+    let chat = Paragraph::new(visible.clone());
     f.render_widget(chat, area);
 }
 
@@ -254,6 +254,9 @@ fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
 }
 
 fn render_input(f: &mut Frame, app: &App, area: Rect) {
+    // Clear the area first to prevent any residue from previous renders.
+    f.render_widget(Clear, area);
+
     let style = if app.input_focused {
         Style::default().fg(Color::White)
     } else {
