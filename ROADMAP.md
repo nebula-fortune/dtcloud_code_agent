@@ -61,14 +61,14 @@
 
 | 工具 | 功能 | 实现方式 | 依赖 |
 |------|------|----------|------|
-| `list_symbols` | 列出文件/目录中的符号（函数/类/常量） | `tree-sitter` 解析 AST | `tree-sitter` + 语言 grammar |
+| `list_symbols` | 列出文件/目录中的符号（函数/类/常量） | regex/文本匹配（**非 tree-sitter**；真实 tree-sitter 仅 `repo_map` 使用，见下方档 4） | 正则 + 语言规则 |
 | `read_symbol` | 读取单个符号的完整定义 | 基于 `list_symbols` 行范围切片 | 复用 `read_file` |
 | `find_references` | 查找符号的所有引用位置 | 全词匹配 + 上下文 | 复用 `grep` |
-| `trace_callers` | 反向调用图 BFS | 自建调用图索引 | 调用图索引 |
-| `trace_callees` | 正向调用图 BFS | 自建调用图索引 | 调用图索引 |
+| `trace_callers` | 反向调用图 BFS | regex/文本调用图（非 tree-sitter） | 复用 grep |
+| `trace_callees` | 正向调用图 BFS | regex/文本调用图（非 tree-sitter） | 复用 grep |
 | `trace_chain` | 两点间最短调用链 | 双向 BFS | 复用调用图 |
 | `file_deps` | 文件依赖图（import/use 分析） | 正则 + 语言规则 | 正则 |
-| `blast_radius` | 变更影响面分析 | `find_references` 传递闭包 | 复用 |
+| `blast_radius` | 变更影响面分析 | `find_references` 传递闭包（regex） | 复用 |
 | `web_search` | 网页搜索 | SearXNG / DuckDuckGo API | `reqwest` |
 | `web_fetch` | 抓取网页转 Markdown | HTTP GET + HTML→Markdown | `reqwest` + `html2text` |
 
