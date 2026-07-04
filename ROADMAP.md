@@ -189,7 +189,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | # | 特性 | 实现要点 |
 |---|------|----------|
-| 6.5 | **文件变更追踪 + diff 可视化** | session 内记录所有 edit/write/move，TUI 加 diff 面板（unified diff 渲染） |
+| 6.5 | **文件变更追踪 + diff 可视化** | ✅ 完成 | `crates/cli/src/tui/{state,ui,app}.rs` | 变更追踪后端早已是 git-centric（`git_workflow.rs`，auto-commit + `/undo`=`git reset`）。本档补 TUI 前端：Ctrl+O 打开大尺寸 diff 面板，unified diff 按 marker 着色（`diff --git`/`index ` 品红、`+++`/`---` 黄、`@@` 青、`+` 绿、`-` 红、`Only in `/`Binary files` 暗灰、context 灰）；Tab 切换 Diff ↔ Log 视图（切回 Diff 时重新拉 `git_workflow::diff()` 保持新鲜）；↑↓/PgUp/PgDn/Home/End 滚动，Esc/q 关闭。打开时刷新 diff 快照；面板打开期间导航键独占（不回灌 chat input）。新增 `ChangesView` 枚举 + `diff_text`/`diff_scroll` 字段，渲染器按行高 clamp scroll，无新依赖 |
 | 6.6 | **`AGENTS.md` 自动生成** | `dtcloud-code init` 命令：agent 分析项目结构（list_symbols + read 关键文件）生成 `.dtcloud-code.md` 约定文件 |
 | 6.7 | **外部编辑器集成** | chat 内 `\e` 或 `/editor` 触发 `$EDITOR` 写长消息，临时文件回读 |
 | ~~6.8 `apply_patch` 工具~~ | ✅ **已实现**：应用 unified diff patch，支持 hunk 定位 + 模糊匹配；归入 `edit` 家族受双轴审批约束。第 19 个内置工具。 |
@@ -278,7 +278,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 ### 🟢 P2 — Phase 6b/6c 已规划项（沿用原 ROADMAP）
 
-- [ ] 6.5 文件变更追踪 + diff 可视化（TUI diff 面板）
+- [x] ~~6.5 文件变更追踪 + diff 可视化（TUI diff 面板）~~ — **已实现（2026-07-04）**：变更追踪后端早已 git-centric（`git_workflow.rs` auto-commit + `/undo`=`git reset` + `/diff`），本档补 TUI 前端。Ctrl+O 打开 0.85×0.80 大尺寸面板，unified diff 按 marker 着色（品红/黄/青/绿/红/灰）；Tab 切 Diff↔Log（切回 Diff 重拉快照保鲜）；↑↓/PgUp/PgDn/Home/End 滚动（scroll 按行高 clamp），Esc/q 关闭；面板打开期间导航键独占不回灌 chat。`ChangesView` 枚举 + `diff_text`/`diff_scroll` 字段，无新依赖。cargo check + clippy（cli --all-targets）零 warning
 - [x] ~~6.6 `AGENTS.md` 自动生成~~ — **已实现（2026-07-04）**：`init` 重写为生成生态标准 `AGENTS.md`（被 `project_instructions.rs` 工作区层首选，与 Codex/Cursor/Cline/ZCode/OpenCode 互通）。深化静态分析：新增 Workspace Structure 段（解析 Cargo.toml `[workspace] members` / package.json `workspaces`，regex-free，多行+glob+子表过滤）+ Entry Points 段（按语言探测 src/main.rs / index.ts / main.py 等）。检测函数全部重构为纯函数（取 `&[String]`），磁盘 I/O 收敛到 `list_files` + `read_root_text` + `detect_entry_points`。补 Python/Go/Java/CMake 的 build/test/lint/style + node `.eslintrc.*` 多变体。legacy `.dtcloud-code.md` 共存时提示迁移（不删用户文件）。37 个 unit test（语言检测 6 / 命令检测 8 / 风格+保护 6 / Cargo members 6 / Node workspaces 3 / collect_quoted 2 / entry_points 3 / analyze 端到端 3）。
 - [x] ~~6.7 外部编辑器集成~~ — **已实现**（`commands/editor.rs` + chat 内 `\e` 触发，见 `chat/mod.rs`）
 - [ ] 6.9 LSP 集成（`tower-lsp`，goToDefinition/findReferences）

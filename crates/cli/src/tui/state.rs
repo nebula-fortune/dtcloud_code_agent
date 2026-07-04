@@ -37,6 +37,16 @@ impl std::fmt::Display for Mode {
     }
 }
 
+/// Which view the changes panel (Ctrl+O) shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChangesView {
+    /// Unified diff of working tree vs HEAD.
+    #[default]
+    Diff,
+    /// Recent auto-commit log.
+    Log,
+}
+
 /// File picker state for @ file references.
 #[derive(Debug, Clone)]
 pub struct FilePicker {
@@ -105,6 +115,12 @@ pub struct App {
     pub all_files: Vec<String>,
     /// Toggle for the changes panel (Ctrl+O).
     pub show_changes: bool,
+    /// Which view the changes panel shows.
+    pub changes_view: ChangesView,
+    /// Cached unified diff text (working tree vs HEAD), refreshed on open / Tab.
+    pub diff_text: String,
+    /// Vertical scroll offset within the changes panel.
+    pub diff_scroll: usize,
     /// Recent file changes (formatted strings, newest first).
     pub recent_changes: Vec<String>,
 }
@@ -130,6 +146,9 @@ impl App {
             picker_anchor: None,
             all_files: Vec::new(),
             show_changes: false,
+            changes_view: ChangesView::Diff,
+            diff_text: String::new(),
+            diff_scroll: 0,
             recent_changes: Vec::new(),
         }
     }

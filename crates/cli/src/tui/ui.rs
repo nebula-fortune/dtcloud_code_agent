@@ -1,6 +1,6 @@
 //! TUI rendering.
 
-use crate::tui::state::{App, ChatEntry};
+use crate::tui::state::{App, ChatEntry, ChangesView};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -338,42 +338,104 @@ fn render_file_picker(f: &mut Frame, app: &App) {
 /// Render a popup overlay with recent file changes.
 fn render_changes_panel(f: &mut Frame, app: &App) {
     let area = f.area();
-    let panel_width = (f32::from(area.width) * 0.55) as u16;
-    let panel_height = (f32::from(area.height) * 0.45).min(18.0) as u16;
+    let panel_width = (f32::from(area.width) * 0.85) as u16;
+    let panel_height = (f32::from(area.height) * 0.80).min(32.0) as u16;
     let panel_x = (area.width.saturating_sub(panel_width)) / 2;
     let panel_y = (area.height.saturating_sub(panel_height)) / 2;
-    let panel = Rect::new(panel_x, panel_y, panel_width.max(30), panel_height.max(5));
+    let panel = Rect::new(panel_x, panel_y, panel_width.max(40), panel_height.max(8));
 
     f.render_widget(Clear, panel);
 
-    let items: Vec<ListItem> = if app.recent_changes.is_empty() {
-        vec![ListItem::new(Line::from(Span::styled(
-            "No file changes yet — edit files to see them here.",
-            Style::default().fg(Color::DarkGray),
-        )))]
-    } else {
-        app.recent_changes
-            .iter()
-            .enumerate()
-            .map(|(i, change)| {
-                let color = if i % 2 == 0 {
-                    Color::Cyan
-                } else {
-                    Color::White
-                };
-                ListItem::new(Line::from(Span::styled(
-                    format!("  {}. {}", i + 1, change),
-                    Style::default().fg(color),
-                )))
-            })
-            .collect()
+    // Inner content height minus top+bottom borders.
+    let inner_height = panel.height.saturating_sub(2) as usize;
+
+    let (title, lines): (&'static str, Vec<Line<'static>>) = match app.changes_view {
+        ChangesView::Diff => (
+            " Diff vs HEAD (Tab=Log · ↑↓/PgUp·PgDn/Home·End scroll · Esc close) ",
+            render_diff_lines(&app.diff_text),
+        ),
+        ChangesView::Log => (
+            " Recent auto-commits (Tab=Diff · ↑↓ scroll · Esc close) ",
+            render_log_lines(&app.recent_changes),
+        ),
     };
 
-    let list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Cyan))
-            .title(" File Changes (Ctrl+O to close) "),
-    );
-    f.render_widget(list, panel);
+    // Clamp the requested scroll to the actually-scrollable range so that
+    // `End` and overshoot-from-repeated `Down` land exactly at the bottom.
+    let total = lines.len();
+    let max_scroll = total.saturating_sub(inner_height);
+    let scroll = app.diff_scroll.min(max_scroll) as u16;
+
+    let para = Paragraph::new(lines)
+        .scroll((0, scroll))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Cyan))
+                .title(title),
+        );
+    f.render_widget(para, panel);
+}
+
+/// Build styled lines for the unified-diff view.
+fn render_diff_lines(diff: &str) -> Vec<Line<'static>> {
+    if diff.trim().is_empty() {
+        return vec![Line::from(Span::styled(
+            "Working tree clean — no diff vs HEAD.",
+            Style::default().fg(Color::DarkGray),
+        ))];
+    }
+    diff.lines().map(colorize_diff_line).collect()
+}
+
+/// Colour a single unified-diff line by its leading marker.
+///   `diff --git` / `index ` → magenta bold (file header)
+///   `+++ `/`--- `           → yellow bold  (filename)
+///   `@@ `                    → cyan         (hunk header)
+///   `+`                      → green        (added)
+///   `-`                      → red          (removed)
+///   `Only in `/`Binary files`→ dark gray    (untracked / binary)
+///   else                     → gray         (context / meta)
+fn colorize_diff_line(line: &str) -> Line<'static> {
+    let style = if line.starts_with("diff --git") || line.starts_with("index ") {
+        Style::default()
+            .fg(Color::Magenta)
+            .add_modifier(Modifier::BOLD)
+    } else if line.starts_with("+++") || line.starts_with("---") {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else if line.starts_with("@@") {
+        Style::default().fg(Color::Cyan)
+    } else if line.starts_with('+') {
+        Style::default().fg(Color::Green)
+    } else if line.starts_with('-') {
+        Style::default().fg(Color::Red)
+    } else if line.starts_with("Only in ") || line.starts_with("Binary files") {
+        Style::default().fg(Color::DarkGray)
+    } else {
+        Style::default().fg(Color::Gray)
+    };
+    Line::from(Span::styled(line.to_string(), style))
+}
+
+/// Build styled lines for the recent-commits log view.
+fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
+    if recent.is_empty() {
+        return vec![Line::from(Span::styled(
+            "No file changes yet — edit files to see them here.",
+            Style::default().fg(Color::DarkGray),
+        ))];
+    }
+    recent
+        .iter()
+        .enumerate()
+        .map(|(i, change)| {
+            let color = if i % 2 == 0 { Color::Cyan } else { Color::White };
+            Line::from(Span::styled(
+                format!("  {}. {}", i + 1, change),
+                Style::default().fg(color),
+            ))
+        })
+        .collect()
 }

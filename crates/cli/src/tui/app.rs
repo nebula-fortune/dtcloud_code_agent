@@ -1,7 +1,7 @@
 //! TUI application: key handling, event loop, and agent integration.
 
 use crate::tui::event::{self, Event};
-use crate::tui::state::{App, ChatEntry, Mode};
+use crate::tui::state::{App, ChatEntry, ChangesView, Mode};
 use crate::tui::ui;
 use crossterm::{
     event::{KeyCode, KeyEvent, KeyModifiers},
@@ -292,7 +292,18 @@ pub async fn run_tui(
                                 app.should_quit = true;
                             }
                             KeyCode::Char('o') => {
-                                app.show_changes = !app.show_changes;
+                                let opening = !app.show_changes;
+                                app.show_changes = opening;
+                                if opening {
+                                    // Refresh the diff so the panel reflects the
+                                    // current working tree, not a stale snapshot.
+                                    app.diff_scroll = 0;
+                                    app.diff_text = agent
+                                        .git_workflow
+                                        .as_ref()
+                                        .map(|wf| wf.diff())
+                                        .unwrap_or_default();
+                                }
                             }
                             KeyCode::Char('v') => {
                                 if let Some(image_path) = try_paste_clipboard_image() {
@@ -310,6 +321,68 @@ pub async fn run_tui(
 
                     if app.should_quit {
                         break;
+                    }
+
+                    // While the changes panel is open, navigation keys drive
+                    // the panel (scroll / switch view / close) and are NOT
+                    // forwarded to the chat input or the agent turn.
+                    if app.show_changes {
+                        let panel_consumed = match key.code {
+                            KeyCode::Up => {
+                                app.diff_scroll = app.diff_scroll.saturating_sub(1);
+                                true
+                            }
+                            KeyCode::Down => {
+                                app.diff_scroll = app.diff_scroll.saturating_add(1);
+                                true
+                            }
+                            KeyCode::PageUp => {
+                                app.diff_scroll = app.diff_scroll.saturating_sub(10);
+                                true
+                            }
+                            KeyCode::PageDown => {
+                                app.diff_scroll = app.diff_scroll.saturating_add(10);
+                                true
+                            }
+                            KeyCode::Home => {
+                                app.diff_scroll = 0;
+                                true
+                            }
+                            KeyCode::End => {
+                                app.diff_scroll = app.diff_text.lines().count();
+                                true
+                            }
+                            KeyCode::Tab => {
+                                // Toggle Diff <-> Log. Re-fetch the diff when
+                                // entering Diff view so it stays fresh.
+                                app.changes_view = match app.changes_view {
+                                    ChangesView::Diff => ChangesView::Log,
+                                    ChangesView::Log => {
+                                        app.diff_text = agent
+                                            .git_workflow
+                                            .as_ref()
+                                            .map(|wf| wf.diff())
+                                            .unwrap_or_default();
+                                        ChangesView::Diff
+                                    }
+                                };
+                                app.diff_scroll = 0;
+                                true
+                            }
+                            KeyCode::Esc => {
+                                app.show_changes = false;
+                                true
+                            }
+                            KeyCode::Char('q') | KeyCode::Char('Q') => {
+                                app.show_changes = false;
+                                true
+                            }
+                            _ => false,
+                        };
+                        if panel_consumed {
+                            let _ = terminal.draw(|f| ui::render(f, &app))?;
+                            continue;
+                        }
                     }
 
                     if let Some(user_input) = app.handle_key(key) {
