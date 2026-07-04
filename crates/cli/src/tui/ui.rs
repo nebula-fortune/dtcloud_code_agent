@@ -52,7 +52,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
 
     // Title line.
     lines.push(Line::from(Span::styled(
-        " DTCloud Code Agent — DeepSeek 原生 AI 编程助手 ",
+        " DTCloud Code Agent — 数字孪生 AI 编程助手 ",
         Style::default()
             .fg(Color::Magenta)
             .add_modifier(Modifier::BOLD),
