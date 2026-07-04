@@ -608,6 +608,127 @@ pub async fn run_tui(
                             continue;
                         }
 
+                        // Read-only / no-arg meta slash commands mirrored from
+                        // the chat REPL. Each pushes a System entry and
+                        // continues without invoking the agent.
+                        match user_input.as_str() {
+                            "/cost" => {
+                                let (prompt, completion) = agent.token_usage();
+                                app.entries.push(ChatEntry::System(format!(
+                                    "累计 Token 使用:\n  输入 (prompt):     {prompt}\n  输出 (completion): {completion}\n  总计:              {}",
+                                    prompt + completion
+                                )));
+                                continue;
+                            }
+                            "/context" => {
+                                let (msgs, tokens) = agent.context_stats();
+                                app.entries.push(ChatEntry::System(format!(
+                                    "上下文占用:\n  消息数:   {msgs}\n  估算 token: {tokens} (按 ~4 字符/token 粗估)"
+                                )));
+                                continue;
+                            }
+                            "/compact" => {
+                                app.entries
+                                    .push(ChatEntry::System("正在压缩上下文...".to_string()));
+                                match agent.compact_session().await {
+                                    Ok(0) => app.entries.push(ChatEntry::System(
+                                        "没有可压缩的消息（消息太少或已是摘要）。".to_string(),
+                                    )),
+                                    Ok(folded) => {
+                                        let (msgs, tokens) = agent.context_stats();
+                                        app.entries.push(ChatEntry::System(format!(
+                                            "已压缩 {folded} 条消息。当前: {msgs} 消息 / ~{tokens} tokens"
+                                        )));
+                                    }
+                                    Err(e) => app
+                                        .entries
+                                        .push(ChatEntry::System(format!("压缩失败: {e}"))),
+                                }
+                                continue;
+                            }
+                            "/clear" => {
+                                agent.clear_session();
+                                app.entries.push(ChatEntry::System("对话已清除。".to_string()));
+                                continue;
+                            }
+                            "/sessions" => {
+                                let sessions =
+                                    dtcloud_code_core::session_store::list_sessions();
+                                let msg = if sessions.is_empty() {
+                                    "暂无保存的会话。".to_string()
+                                } else {
+                                    let mut s = format!(
+                                        "保存的会话 ({} 个，最新在前):\n",
+                                        sessions.len()
+                                    );
+                                    for sess in &sessions {
+                                        s.push_str(&format!(
+                                            "  {}  [{:>3} 条]  {}\n",
+                                            sess.id,
+                                            sess.message_count,
+                                            if sess.preview.is_empty() {
+                                                "(无预览)"
+                                            } else {
+                                                &sess.preview
+                                            }
+                                        ));
+                                    }
+                                    s.push_str("\n用 /resume <id> 恢复某会话到当前对话。");
+                                    s
+                                };
+                                app.entries.push(ChatEntry::System(msg));
+                                continue;
+                            }
+                            "/help" => {
+                                app.entries.push(ChatEntry::System(
+                                    "可用命令: /mode /model /add-dir /undo /diff /changes /cost /context /compact /clear /sessions /resume <id> /drop <id> /quit".to_string(),
+                                ));
+                                continue;
+                            }
+                            "/quit" | "/exit" | "/q" => {
+                                app.should_quit = true;
+                                continue;
+                            }
+                            _ => {}
+                        }
+
+                        // /resume <id> — hot-resume a session into the current agent.
+                        if let Some(id) = user_input
+                            .strip_prefix("/resume")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            match agent.resume_from(id) {
+                                Ok(0) => app.entries.push(ChatEntry::System(format!(
+                                    "session {id} 无历史消息（可能是新 id 或已删除）。"
+                                ))),
+                                Ok(n) => app.entries.push(ChatEntry::System(format!(
+                                    "已恢复 session {id}（{n} 条历史消息），后续对话追加到该 session。"
+                                ))),
+                                Err(e) => app
+                                    .entries
+                                    .push(ChatEntry::System(format!("加载 session {id} 失败: {e}"))),
+                            }
+                            continue;
+                        }
+
+                        // /drop <id> — delete a persisted session (+archived cascade).
+                        if let Some(id) = user_input
+                            .strip_prefix("/drop")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            match dtcloud_code_core::session_store::delete_session(id) {
+                                Ok(()) => app
+                                    .entries
+                                    .push(ChatEntry::System(format!("已删除 session {id}。"))),
+                                Err(e) => app
+                                    .entries
+                                    .push(ChatEntry::System(format!("删除 session {id} 失败: {e}"))),
+                            }
+                            continue;
+                        }
+
                         let _ = terminal.draw(|f| ui::render(f, &app))?;
 
                         // Apply the current mode to the agent before running the turn:
