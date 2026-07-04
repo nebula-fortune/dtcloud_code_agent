@@ -246,6 +246,15 @@ pub async fn run_tui(
     app.load_project_files();
     app.input.clear();
     app.cursor_pos = 0;
+    // Populate the status bar's dynamic fields: model name (from the
+    // provider trait) and the current working directory.
+    app.model_name = provider.model().to_string();
+    app.cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".to_string());
+    app.session_start = Some(std::time::Instant::now());
+    app.yolo = yolo;
+    refresh_git_branch(&mut app);
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     let _handle = event::spawn_event_loop(tx);
@@ -579,6 +588,13 @@ pub async fn run_tui(
                                     .collect()
                             })
                             .unwrap_or_default();
+
+                        // Refresh status-bar dynamic fields after the turn:
+                        // accumulated token usage + git branch (commits may
+                        // change branch via auto-commit workflow).
+                        let (p, c) = agent.token_usage();
+                        app.tokens_used = p.saturating_add(c);
+                        refresh_git_branch(&mut app);
                     }
                 }
                 Event::Resize(_, _) | Event::Mouse(_) => {}
@@ -603,7 +619,24 @@ async fn run_agent_turn(
 ) -> anyhow::Result<Vec<ChatEntry>> {
     // Mode-specific tool-registry and system-prompt are applied by the caller
     // before invoking this function; here we just drive one agent turn.
+    //
+    // Attach a SINK chunk sender so the agent treats this as a streaming
+    // context (serve/TUI): without one, the agent streams the model's text
+    // deltas via `eprint!` straight to stderr. Inside the alternate-screen
+    // TUI, stderr writes land on the same terminal surface and overwrite the
+    // rendered frame — the AI text then bleeds across both the chat area and
+    // the input box. We drain the events here (the TUI renders only the final
+    // assistant message after the turn, fetched from the session below);
+    // their sole purpose is to suppress the stderr path. Restore the previous
+    // sender afterward so we don't disturb any caller-managed state.
+    let (sink_tx, mut sink_rx) = tokio::sync::mpsc::unbounded_channel::<
+        dtcloud_code_core::agent::StreamEvent,
+    >();
+    let prev_sender = agent.swap_chunk_sender(Some(sink_tx));
     let result = agent.run(input).await;
+    // Drain any queued events so the channel drops cleanly, then restore.
+    while sink_rx.try_recv().is_ok() {}
+    agent.swap_chunk_sender(prev_sender);
     let mut entries = Vec::new();
 
     match result {
@@ -659,6 +692,22 @@ fn try_paste_clipboard_image() -> Option<String> {
         }
     }
     None
+}
+
+/// Refresh `app.git_branch` via `git rev-parse --abbrev-ref HEAD`.
+/// Cached shell-out (cheap; called at startup + after each turn). Empty when
+/// not in a git repo — mirrors Hermes' "workspace context" status field.
+fn refresh_git_branch(app: &mut App) {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output();
+    if let Ok(out) = out {
+        if out.status.success() {
+            app.git_branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return;
+        }
+    }
+    app.git_branch.clear();
 }
 
 /// Build a permission gate for the given preset (TUI /mode hot-switch).

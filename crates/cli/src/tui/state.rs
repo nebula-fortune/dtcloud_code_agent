@@ -123,6 +123,21 @@ pub struct App {
     pub diff_scroll: usize,
     /// Recent file changes (formatted strings, newest first).
     pub recent_changes: Vec<String>,
+    /// Model name for the status bar (provider.model() snapshot at startup).
+    pub model_name: String,
+    /// Current working directory display string for the status bar.
+    pub cwd: String,
+    /// Total tokens used this session (prompt + completion), refreshed before
+    /// each frame from `agent.token_usage()`. Mirrors Hermes' token counter.
+    pub tokens_used: u32,
+    /// Session start instant, for the elapsed-time field.
+    pub session_start: Option<std::time::Instant>,
+    /// Current git branch (empty when not a git repo). Cached; refreshed at
+    /// startup and after each turn (commits may change branch).
+    pub git_branch: String,
+    /// YOLO mode (auto-approve, no gate). Drives the conditional `⚠ YOLO`
+    /// badge — high priority so it stays visible even on narrow terminals.
+    pub yolo: bool,
 }
 
 impl Default for App {
@@ -148,6 +163,12 @@ impl App {
             diff_text: String::new(),
             diff_scroll: 0,
             recent_changes: Vec::new(),
+            model_name: String::new(),
+            cwd: String::new(),
+            tokens_used: 0,
+            session_start: None,
+            git_branch: String::new(),
+            yolo: false,
         }
     }
 

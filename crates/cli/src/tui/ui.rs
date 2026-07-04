@@ -8,6 +8,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
     Frame,
 };
+use unicode_width::UnicodeWidthStr;
 
 /// A single character together with its style, used as the unit for wrapping.
 type Cell = (char, Style);
@@ -22,11 +23,13 @@ pub fn render(f: &mut Frame, app: &App) {
         .constraints([
             Constraint::Min(3),    // chat area
             Constraint::Length(3), // input area
+            Constraint::Length(1), // status bar
         ])
         .split(f.area());
 
     render_chat(f, app, chunks[0]);
     render_input(f, app, chunks[1]);
+    render_status(f, app, chunks[2]);
 
     // File picker popup overlay.
     if app.file_picker.active {
@@ -277,13 +280,204 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(border_color))
-                .title(format!("{mode_label} (Tab=切换, Enter=发送, Esc=退出) ")),
+                .title(format!("{mode_label} (Tab=切换, Enter=发送, Ctrl+D=退出) ")),
         )
         .wrap(Wrap { trim: true });
     f.render_widget(input, area);
 
-    // Place cursor.
-    f.set_cursor_position((area.x + 1 + app.cursor_pos as u16, area.y + 1));
+    // Place cursor. `cursor_pos` is a BYTE offset (String's native unit, used
+    // for insert/remove in app.rs), but the terminal cursor moves by DISPLAY
+    // COLUMNS. For multibyte chars (中文/emoji) byte count > column count, so
+    // we must convert via the Unicode display width of the text before the
+    // cursor — otherwise the cursor drifts ahead of the typed text.
+    let cursor_pos = app.cursor_pos.min(app.input.len());
+    let prefix = &app.input[..cursor_pos];
+    let cursor_col = UnicodeWidthStr::width(prefix);
+    f.set_cursor_position((area.x + 1 + cursor_col as u16, area.y + 1));
+}
+
+/// Bottom status bar — Hermes-style.
+///
+/// Segments in priority order (each separated by ` │ `):
+///   ⚕ model │ 🔤 Ntok │ ⏱ duration │ ⎇ branch │ 📁 cwd │ [MODE] │ hints
+/// Conditional badge (highest priority, always shown if active): `⚠ YOLO`
+///
+/// Greedy packing by width: always show model + YOLO; add lower-priority
+/// segments left-to-right only while they still fit. This auto-adapts like
+/// Hermes' full/compact/minimal tiers without hard width cutoffs.
+///
+/// Not shown (data unavailable in this codebase): context-window percentage
+/// with fill bar (CompactionConfig.context_window is 0/unwired), and session
+/// cost (no pricing table). We surface raw token count and duration instead.
+fn render_status(f: &mut Frame, app: &App, area: Rect) {
+    f.render_widget(Clear, area);
+
+    let dim = Style::default().fg(Color::DarkGray);
+    let accent = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let mode_style = match app.mode {
+        crate::tui::state::Mode::Plan => Style::default().fg(Color::Yellow),
+        crate::tui::state::Mode::Build => Style::default().fg(Color::Green),
+    };
+    let warn = Style::default()
+        .fg(Color::Black)
+        .bg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
+
+    // Format dynamic segments.
+    let tokens = format!("🔤 {}", fmt_tokens(app.tokens_used));
+    let duration = app
+        .session_start
+        .map(|s| format!("⏱ {}", fmt_duration(s.elapsed())))
+        .unwrap_or_default();
+    let branch = if app.git_branch.is_empty() {
+        String::new()
+    } else {
+        format!("⎇ {}", app.git_branch)
+    };
+    let mode_label = match app.mode {
+        crate::tui::state::Mode::Plan => "[PLAN]",
+        crate::tui::state::Mode::Build => "[BUILD]",
+    };
+    let hints = "Ctrl+O 变更 · Ctrl+V 贴图 · Tab 切模式 · Ctrl+D 退出";
+
+    // Each candidate: (display-width if placed, span-builder). Width includes
+    // the ` │ ` separator that precedes everything after the first segment.
+    let sep = " │ ";
+    let sep_w = UnicodeWidthStr::width(sep);
+
+    let mut spans: Vec<Span> = Vec::new();
+    let mut used = 1usize; // leading pad
+
+    // Helper: push a segment if it fits; returns true if pushed.
+    let try_push = |spans: &mut Vec<Span>,
+                        used: &mut usize,
+                        total_w: usize,
+                        sep_first: bool,
+                        content: &str,
+                        style: Style|
+     -> bool {
+        let seg_w = UnicodeWidthStr::width(content) + if sep_first { sep_w } else { 0 };
+        if *used + seg_w > total_w {
+            return false;
+        }
+        if sep_first {
+            spans.push(Span::raw(sep));
+        }
+        spans.push(Span::styled(content.to_string(), style));
+        *used += seg_w;
+        true
+    };
+
+    // Priority 1 (always): model name. Truncate to keep it on-screen.
+    let model_cap = (area.width as usize).saturating_sub(8).max(8);
+    let model = truncate_suffix(&app.model_name, model_cap);
+    try_push(&mut spans, &mut used, area.width as usize, false, &model, accent);
+
+    // Priority 2 (conditional, very high): YOLO badge.
+    if app.yolo {
+        try_push(&mut spans, &mut used, area.width as usize, true, "⚠ YOLO", warn);
+    }
+
+    // Lower priorities, in display order: tokens, duration, branch, cwd, mode, hints.
+    // (cwd truncated last to consume whatever remains.)
+    try_push(&mut spans, &mut used, area.width as usize, true, &tokens, dim);
+    if !duration.is_empty() {
+        try_push(&mut spans, &mut used, area.width as usize, true, &duration, dim);
+    }
+    if !branch.is_empty() {
+        try_push(&mut spans, &mut used, area.width as usize, true, &branch, dim);
+    }
+    // cwd gets the leftover budget; truncate from the left to keep the tail.
+    let cwd_budget = (area.width as usize).saturating_sub(used + sep_w + 1);
+    if cwd_budget >= 4 {
+        let cwd = truncate_prefix(&app.cwd, cwd_budget);
+        if !cwd.is_empty() {
+            try_push(&mut spans, &mut used, area.width as usize, true, &cwd, dim);
+        }
+    }
+    try_push(&mut spans, &mut used, area.width as usize, true, mode_label, mode_style);
+    try_push(&mut spans, &mut used, area.width as usize, true, hints, dim);
+
+    spans.insert(0, Span::raw(" "));
+    let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Black));
+    f.render_widget(bar, area);
+}
+
+/// Compact token-count formatting: 1234 → "1.2K", 1234567 → "1.2M".
+fn fmt_tokens(n: u32) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Compact duration: 90s → "1m", 1h30m → "1h30m", <60s → "Ns".
+fn fmt_duration(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}h{}m", s / 3600, (s % 3600) / 60)
+    } else if s >= 60 {
+        format!("{}m", s / 60)
+    } else {
+        format!("{}s", s)
+    }
+}
+
+/// Truncate `s` to at most `max` display columns; if shorter, return as-is.
+/// On overflow, keep the head and add an ellipsis "…" at the end.
+fn truncate_suffix(s: &str, max: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    if max == 0 {
+        return String::new();
+    }
+    let full_w = UnicodeWidthStr::width(s);
+    if full_w <= max {
+        return s.to_string();
+    }
+    // Reserve 1 col for the ellipsis.
+    let budget = max.saturating_sub(1);
+    let mut out = String::new();
+    let mut w = 0usize;
+    for c in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if w + cw > budget {
+            break;
+        }
+        out.push(c);
+        w += cw;
+    }
+    out.push('…');
+    out
+}
+
+/// Truncate `s` from the LEFT (keep the tail / filename), prefixing "…".
+fn truncate_prefix(s: &str, max: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    if max == 0 {
+        return String::new();
+    }
+    let full_w = UnicodeWidthStr::width(s);
+    if full_w <= max {
+        return s.to_string();
+    }
+    let budget = max.saturating_sub(1);
+    let chars: Vec<char> = s.chars().collect();
+    let mut w = 0usize;
+    let mut start = chars.len();
+    for (i, c) in chars.iter().enumerate().rev() {
+        let cw = unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
+        if w + cw > budget {
+            break;
+        }
+        w += cw;
+        start = i;
+    }
+    let mut out = String::from("…");
+    out.extend(chars[start..].iter());
+    out
 }
 
 /// Render a popup overlay with file picker results.
