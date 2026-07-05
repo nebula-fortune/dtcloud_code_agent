@@ -348,7 +348,7 @@ OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑
 |------|---------|---------|--------|
 | **Token Efficient Mode（bash 输出清洗管线）** — 通用正则管线过滤 bash stdout 噪音：ANSI/OSC/DCS 色码、`\r` 进度条折叠、**密钥脱敏**（Bearer/JWT/AWS AKIA/GitHub `gh[pousr]_`/OpenAI `sk-`/Anthropic `sk-ant-`/Slack `xox`/PEM 块）、超长行(>500 字符)压缩。**never-worse 守门**：清洗后若没变小则回吐原文。关键约束：**只清送 LLM 的 inline，落盘/TUI 保原始字节**。14 条现成正则可直接移植 | `docs/harness/MiMo Token Efficient Mode.md` + `packages/opencode/src/tool/bash_token_efficient.ts` | bash 工具直出，无清洗。LLM 吃满 ANSI 色码/进度条垃圾，浪费上下文；密钥可能泄露进对话历史 | 🔴 **P0 — 最高 ROI**：纯逻辑无依赖，正则现成，直接降 token 成本 + 防密钥泄漏 |
 | **Goal / Stop Condition（judge 模型验证停止）** — `/goal` 设停止条件；agent 想停时，**独立 judge 模型**评估会话判定条件是否真满足，防自主任务中的"乐观提前停止" | README "Goal / Stop Condition" | **已完成（2026-07-04）**。`goal_judge.rs`（core）：`judge_goal_satisfied(provider, goal, checkpoints)` 调 `provider.complete` 请求严格 JSON `{satisfied,reason}`；lenient parser 容忍 code fence / leading prose / 字符串内大括号 / 多对象取最后一个，**字符串型 `satisfied` 或缺字段=硬错误**（防模型对冲）；`Coordinator::with_judge` + `run_goal` 末尾按 checkpoint 调 judge，satisfied=true 才标 Done；judge 失败非致命（fallback 信任 agent）；`[goal].judge_enabled` / `.judge_model` config，默认关闭保持旧行为；16 unit test | ✅ P1 |
-| **`/distill` 自动技能提炼** — 扫描近期重复手工工作流，把高置信度候选打包成可复用 skill / subagent / command | README "Dream & Distill" | chat handlers 有 skill 扫描雏形，无自动提炼 | 🟡 P1 — skill 体系成型后的自然延伸 |
+| **`/distill` 自动技能提炼** — 扫描近期重复手工工作流，把高置信度候选打包成可复用 skill / subagent / command | README "Dream & Distill" | **已完成（2026-07-05，阶段 10，manual 档）**。`core/src/distill.rs`：`distill_prompt() -> &'static str` 静态 prompt 文本（对标 MiMo `agent/prompt/distill.txt`，适配本仓 `sessions.db` schema + `.dtcloud-code/skills/<name>/SKILL.md` 落盘 + 本仓无 subagent 配置文件概念故只 skill/command 两种形式）；`distill_task(focus) -> String` 拼 task body（对标 MiMo `command[index.DISTILL].template`）；`cli/commands/chat/handlers.rs` `/distill [focus]` slash 路由（`bg_manager.spawn` 跑 task，system prompt + task body 拼注入）；5 个 unit test；workspace 715/715。**范围取舍**：只做 manual `/distill`（对标 MiMo `command/index.ts Default.DISTILL`），不做 auto-distill（MiMo `auto-dream.ts` cron-bridge 橹时档，需 cron 调度器 + `distill.auto`/`interval_days` config，留后续）；不做自定义 subagent 资产文件（本仓子代理是运行时 spawn 非配置文件） | ✅ P1 |
 | **Compose Mode（spec-driven 全生命周期）** — 内建 skill 编排：plan→execute→code review→TDD→debug→verify→merge，从 spec 到交付 | README "Compose Mode" + `docs/compose/plans`、`docs/compose/reports` | `coordinator.rs` 是单次 plan+exec，无 spec→ship 全流程 | 🔵 P2 — 依赖 skill 体系先成型 |
 | **Max Mode（parallel best-of-N）** — 并行 N 路推理 + judge 选最优，`experimental.maxMode` 开启 | README | 无 | 🔵 P3 — N 倍推理成本，仅复杂决策值 |
 | **Voice Input** — sox/pulseaudio 采集，ASR 模型(`mimo-v2.5-asr`)转文字，control model 走 OpenAI 兼容接口 | README "Voice Input" | 无 | 🔵 P3 — 生态项 |
@@ -356,7 +356,7 @@ OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑
 
 #### MiMo 对照小结
 
-最高 ROI 是 **Token Efficient Mode**（🔴 P0）——这是"Co-Evolve"理念最具体落地：**模型为 agent 优化（清洗输出省 token + 防泄漏），agent 反哺模型（/distill 提炼工作流）**。14 条正则现成、纯逻辑、零依赖，且**安全侧收益（密钥脱敏）比成本侧收益（省 token）更重要**。其次 Goal/Stop judge（🟡 P1）和 /distill（🟡 P1）是自主任务的差异化点。Compose/Max/Voice 属生态，P2/P3。
+最高 ROI 是 **Token Efficient Mode**（🔴 P0）——这是"Co-Evolve"理念最具体落地：**模型为 agent 优化（清洗输出省 token + 防泄漏），agent 反哺模型（/distill 提炼工作流）**。14 条正则现成、纯逻辑、零依赖，且**安全侧收益（密钥脱敏）比成本侧收益（省 token）更重要**。其次 Goal/Stop judge（✅ P1）和 /distill（✅ P1 manual，阶段 10）是自主任务的差异化点。Compose/Max/Voice 属生态，P2/P3。
 
 ---
 
@@ -421,7 +421,7 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 
 > **七家对照汇总（Codex v3 / ZCode / OpenCode / MiMo-Code / Qwen-Code / Aider / Plandex）**：
 > - 🔴 **P0 最高 ROI**：bash 输出清洗（MiMo）、bash arity 规范化（OpenCode）、运行时权限可变+编辑/命令双轴（四家共识）、**git-centric 工作流（Aider，废弃自建 undo 栈）**、**Repo Map: tree-sitter+PageRank（Aider，补 ast_grep 待办）**、Git worktree 隔离（Qwen）
-> - 🟡 **P1 共识项**：多层 AGENTS.md+CLAUDE.md、per-path 文件 ACL（Codex）、网络沙箱（Codex）、Goal/Stop judge（MiMo）、/distill（MiMo）、subagents（OpenCode/Qwen）、编辑格式工厂（Aider）、**Build→Apply 提案层（Plandex，read-only 进阶）**
+> - 🟡 **P1 共识项**：多层 AGENTS.md+CLAUDE.md、per-path 文件 ACL（Codex）、网络沙箱（Codex）、Goal/Stop judge（MiMo）、~~~~subagents（OpenCode/Qwen）~~已落地~~、编辑格式工厂（Aider，非缺口）、**Build→Apply 提案层（Plandex，read-only 进阶）**。**注**：/distill（MiMo）已 ✅ 落地（阶段 10 manual 档）移入此注，上排 P0 已含 git-centric/Repo Map/worktree
 > - 🔵 **P3**：Guardian LLM（Codex）、Compose（MiMo）、ACP 协议化（Qwen）、Channels（Qwen≈ZCode）、Remote（ZCode）、Max Mode/Voice（MiMo）、**Plan 版本树+三态 rewind（Plandex，重型备选，与 Aider 路线对立）**
 >
 > **去重后的实现排期建议**（纯逻辑→纯工程→架构→迁移）：
@@ -504,7 +504,7 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 - **Codex**：Guardian LLM 审查、`MultiAgentMode` 是否落地到稳定版
 - **ZCode**：Bot Channel / Remote Workspace 是否开放、Compose skill 库扩充
 - **OpenCode**：bash arity 规则表是否扩充、per-agent Ruleset 是否支持运行时热切换
-- **MiMo**：Token Efficient Mode 正则表更新、/distill 自动化成熟度
+- **MiMo**：Token Efficient Mode 正则表更新、/distill auto-distill（cron-bridge 橹档，manual 已 ✅ 阶段 10）成熟度
 - **Qwen**：ACP 协议标准化进度、worktree 隔离是否成为默认
 - **Aider**：Repo Map 算法迭代、编辑格式新成员
 - **Plandex**：三态 rewind 是否简化、proposal-only 是否成为默认执行模式

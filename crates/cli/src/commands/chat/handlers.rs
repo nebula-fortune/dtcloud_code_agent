@@ -28,6 +28,7 @@ pub async fn handle_slash_command(
             eprintln!("  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)");
             eprintln!("  /cost                        — 显示累计 token 使用统计");
             eprintln!("  /compact                     — 手动触发上下文压缩");
+            eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
             eprintln!("  /context                     — 显示当前上下文占用");
             eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
             eprintln!("  /bg <prompt>                 — 后台执行一个任务");
@@ -115,6 +116,29 @@ pub async fn handle_slash_command(
             eprintln!("\x1b[1;36m上下文占用:\x1b[0m");
             eprintln!("  消息数:   \x1b[33m{msgs}\x1b[0m");
             eprintln!("  估算 token: \x1b[33m{tokens}\x1b[0m (按 ~4 字符/token 粗估)");
+            SlashCommandResult::Continue
+        }
+        s if s == "/distill" || s.starts_with("/distill ") => {
+            // `/distill [focus]` — manual workflow packaging (对标 MiMo `/distill`).
+            // Spawn a background session carrying the distill system prompt + task
+            // body. The sub-agent uses bash (read-only SQLite on sessions.db) to
+            // discover repeated workflows and writes SKILL.md / command .md assets.
+            let focus = s.strip_prefix("/distill").unwrap_or("").trim();
+            if bg_manager.is_full() {
+                eprintln!("\x1b[31m后台会话已满（最多16个）。请先删除一个。\x1b[0m");
+                return SlashCommandResult::Continue;
+            }
+            // Compose the task: system prompt is injected via the agent's normal
+            // system-prompt channel, but bg sessions reuse the parent agent's
+            // system prompt. We prepend the distill prompt into the task body so
+            // the sub-agent sees it as the first instruction.
+            let task = format!(
+                "{}\n\n---\n\n{}",
+                dtcloud_code_core::distill::distill_prompt(),
+                dtcloud_code_core::distill::distill_task(focus),
+            );
+            let id = bg_manager.spawn(task, agent.clone(), bg_tx.clone());
+            eprintln!("\x1b[1;36m[distill bg #{id} spawned]\x1b[0m 回顾近期工作流并打包高置信度候选为 skill/command。用 /bg list 查进度。");
             SlashCommandResult::Continue
         }
         "/compact" => {
