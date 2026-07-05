@@ -76,6 +76,7 @@ pub async fn chat(
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,
+        max_subagent_depth: config.agent.max_subagent_depth,
     };
 
     // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
@@ -436,6 +437,7 @@ pub async fn chat_tui(
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,
+        max_subagent_depth: config.agent.max_subagent_depth,
     };
 
     crate::tui::app::run_tui(

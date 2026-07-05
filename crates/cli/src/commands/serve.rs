@@ -66,6 +66,7 @@ pub async fn serve(
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,
+        max_subagent_depth: config.agent.max_subagent_depth,
     };
 
     // Build the agent. Approval/sandbox follow the Codex-style defaults

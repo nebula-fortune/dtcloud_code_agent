@@ -72,6 +72,11 @@ pub struct AgentConfig {
     pub system_prompt: String,
     /// Session ID for persistence (empty = no persistence).
     pub session_id: String,
+    /// Maximum nesting depth for the `subagent` tool. 0 = subagent disabled;
+    /// 1 = single layer (sub-agent cannot spawn its own sub-agent); N>=2 =
+    /// nested up to N levels. The top-level agent runs at depth 0. Default 1
+    /// preserves the historical single-layer behaviour.
+    pub max_subagent_depth: u32,
 }
 
 impl Default for AgentConfig {
@@ -82,6 +87,7 @@ impl Default for AgentConfig {
                 "You are a helpful coding assistant. Use the available tools to accomplish tasks.",
             ),
             session_id: String::new(),
+            max_subagent_depth: 1,
         }
     }
 }
@@ -135,4 +141,10 @@ pub struct Agent {
     /// Provider \& registry for spawning sub-agents (the `subagent` tool).
     pub(crate) subagent_provider: Option<Arc<dyn Provider>>,
     pub(crate) subagent_registry: Option<Arc<Registry>>,
+    /// Current sub-agent nesting depth. The top-level agent runs at depth 0;
+    /// each `execute_subagent` spawn produces a child whose `subagent_depth`
+    /// is `parent.subagent_depth + 1`. Compared against
+    /// `config.max_subagent_depth` to bound recursion (qwen-style nested
+    /// sub-agents). Defaults to 0; only set on child agents.
+    pub(crate) subagent_depth: u32,
 }

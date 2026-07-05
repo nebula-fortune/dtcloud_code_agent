@@ -150,10 +150,22 @@ pub struct AgentConfig {
     /// Reasoning language: auto|zh|en.
     #[serde(default = "default_reasoning_language")]
     pub reasoning_language: String,
+    /// Maximum nesting depth for the `subagent` tool (qwen-style nested
+    /// sub-agents). 0 = subagent tool disabled; 1 = single layer (the
+    /// historical behaviour, a sub-agent cannot spawn its own sub-agent);
+    /// N>=2 = a sub-agent may spawn sub-agents up to N levels deep. The
+    /// top-level agent runs at depth 0, so `max_subagent_depth=2` allows
+    /// `agent → subagent → subagent` but blocks a third spawn.
+    #[serde(default = "default_max_subagent_depth")]
+    pub max_subagent_depth: u32,
 }
 
 fn default_reasoning_language() -> String {
     "auto".to_string()
+}
+
+fn default_max_subagent_depth() -> u32 {
+    1
 }
 
 impl Default for AgentConfig {
@@ -163,6 +175,7 @@ impl Default for AgentConfig {
             planner_model: None,
             planner_max_steps: 0,
             reasoning_language: "auto".to_string(),
+            max_subagent_depth: 1,
         }
     }
 }

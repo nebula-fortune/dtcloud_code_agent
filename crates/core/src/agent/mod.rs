@@ -48,6 +48,7 @@ impl Agent {
             git_workflow: None,
             subagent_provider: None,
             subagent_registry: None,
+            subagent_depth: 0,
         }
     }
 
@@ -111,6 +112,7 @@ impl Agent {
             git_workflow: None,
             subagent_provider: None,
             subagent_registry: None,
+            subagent_depth: 0,
         }
     }
 
@@ -592,6 +594,24 @@ impl Agent {
             ));
         }
 
+        // Depth guard (qwen-style nested sub-agents). The top-level agent is
+        // depth 0; a spawn is allowed only when the child's depth
+        // (self.subagent_depth + 1) <= max_subagent_depth. max_subagent_depth=0
+        // disables the tool entirely.
+        let max_depth = self.config.max_subagent_depth;
+        if max_depth == 0 {
+            return Err(CoreError::ToolError(
+                "subagent: disabled (max_subagent_depth=0)".to_string(),
+            ));
+        }
+        let child_depth = self.subagent_depth.saturating_add(1);
+        if child_depth > max_depth {
+            return Err(CoreError::ToolError(format!(
+                "subagent: nesting depth {child_depth} exceeds max_subagent_depth {max_depth} (current depth {})",
+                self.subagent_depth
+            )));
+        }
+
         let provider = self
             .subagent_provider
             .as_ref()
@@ -623,6 +643,11 @@ impl Agent {
             session_id: String::new(), // no persistence for sub-agents
             system_prompt: format!("{role_prompt}\n\n{context}\nTask: {task}"),
             max_steps: self.config.max_steps.min(10),
+            // Inherit the depth budget so a child can spawn its own children
+            // up to the same max. Without this, the child's default (1)
+            // would either over-restrict a deep stack or silently re-enable
+            // spawning when the parent intended to cap it.
+            max_subagent_depth: max_depth,
         };
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);
@@ -631,12 +656,31 @@ impl Agent {
         if let Some(ref gate) = self.permission_gate {
             sub_agent = sub_agent.with_permission_gate_arc(Some(gate.clone()));
         }
+        // Propagate the sub-agent capability so a child can itself spawn
+        // nested sub-agents (this is the fix for "subagent.rs 仅单层": the
+        // previous build omitted with_subagent_capability on the child, so
+        // a child's `subagent` tool call always errored with "no provider
+        // configured"). The child's depth is parent+1, checked above
+        // against max_subagent_depth before we ever reach this point.
+        sub_agent = sub_agent.with_subagent_capability(
+            self.subagent_provider.clone().ok_or_else(|| {
+                CoreError::ToolError(
+                    "subagent: no provider configured (call with_subagent_capability)".to_string(),
+                )
+            })?,
+            self.subagent_registry.clone().ok_or_else(|| {
+                CoreError::ToolError("subagent: no tool registry configured".to_string())
+            })?,
+        );
+        sub_agent.subagent_depth = child_depth;
 
         if bg {
             // Background: track via a simple spawned task.
             // Note: Agent::run is not Send, so we use spawn_blocking via a
             // channel. For now, indicate that background will run.
-            Ok(format!("[subagent:{role}] Background execution started"))
+            Ok(format!(
+                "[subagent:{role} depth={child_depth}] Background execution started"
+            ))
         } else {
             // Foreground execution.
             let result = Box::pin(sub_agent.run(task)).await;
@@ -649,9 +693,11 @@ impl Agent {
                         .find(|m| m.role == crate::message::Role::Assistant)
                         .map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
                     let (pt, ct) = sub_agent.token_usage();
-                    Ok(format!("[subagent:{role} tokens={pt}+{ct}]\n{reply}"))
+                    Ok(format!(
+                        "[subagent:{role} depth={child_depth} tokens={pt}+{ct}]\n{reply}"
+                    ))
                 }
-                Err(e) => Ok(format!("[subagent:{role} error] {e}")),
+                Err(e) => Ok(format!("[subagent:{role} depth={child_depth} error] {e}")),
             }
         }
     }
@@ -846,5 +892,118 @@ impl Agent {
         }
         let tokens = (chars / 4) as u32;
         (self.session.len(), tokens)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::MockProvider;
+    use crate::tool::Registry;
+
+    fn make_agent(max_subagent_depth: u32, current_depth: u32) -> Agent {
+        let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
+        let registry = Arc::new(Registry::new());
+        let config = AgentConfig {
+            max_steps: 1,
+            system_prompt: String::new(),
+            session_id: String::new(),
+            max_subagent_depth,
+        };
+        let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
+            Arc::new(MockProvider::new("mock", "mock-model")),
+            Arc::new(Registry::new()),
+        );
+        agent.subagent_depth = current_depth;
+        agent
+    }
+
+    /// `max_subagent_depth=0` disables the subagent tool entirely: even the
+    /// top-level agent (depth 0) cannot spawn. This is the "off switch" a
+    /// user gets by setting `[agent] max_subagent_depth = 0` in config.
+    #[tokio::test]
+    async fn subagent_depth_zero_disables_tool() {
+        let agent = make_agent(0, 0);
+        let args = serde_json::json!({"task": "do something"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_err(),
+            "max_subagent_depth=0 must reject every spawn, got {res:?}"
+        );
+        let msg = format!("{}", res.unwrap_err());
+        assert!(
+            msg.contains("disabled"),
+            "error should mention disabled, got: {msg}"
+        );
+    }
+
+    /// Top-level agent (depth 0) with `max_subagent_depth=1` may spawn a
+    /// child (child_depth=1 <= max=1). The child runs against MockProvider
+    /// which yields no tool calls, so the run terminates and we get a
+    /// success-shaped result rather than a depth rejection.
+    #[tokio::test]
+    async fn subagent_depth_one_allows_top_level_spawn() {
+        let agent = make_agent(1, 0);
+        let args = serde_json::json!({"task": "trivial"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_ok(),
+            "depth 0 → 1 must be allowed under max=1: {res:?}"
+        );
+        let out = res.unwrap();
+        assert!(
+            out.contains("depth=1"),
+            "result should report child depth=1, got: {out}"
+        );
+    }
+
+    /// A sub-agent already at depth 1 under `max_subagent_depth=1` cannot
+    /// spawn its own child (child_depth=2 > max=1). This is the historical
+    /// single-layer behaviour preserved by the default.
+    #[tokio::test]
+    async fn subagent_depth_one_blocks_nested_spawn() {
+        let agent = make_agent(1, 1);
+        let args = serde_json::json!({"task": "nested"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_err(),
+            "depth 1 → 2 must be rejected under max=1, got {res:?}"
+        );
+        let msg = format!("{}", res.unwrap_err());
+        assert!(
+            msg.contains("exceeds max_subagent_depth"),
+            "error should mention depth cap, got: {msg}"
+        );
+    }
+
+    /// `max_subagent_depth=2` allows one level of nesting: depth 1 may
+    /// spawn a depth-2 child. Verifies the new capability propagates the
+    /// full budget rather than re-clamping to the single-layer default.
+    #[tokio::test]
+    async fn subagent_depth_two_allows_nested_spawn() {
+        let agent = make_agent(2, 1);
+        let args = serde_json::json!({"task": "nested-ok"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_ok(),
+            "depth 1 → 2 must be allowed under max=2: {res:?}"
+        );
+        let out = res.unwrap();
+        assert!(
+            out.contains("depth=2"),
+            "result should report child depth=2, got: {out}"
+        );
+    }
+
+    /// Missing `task` is rejected before the depth check runs, regardless of
+    /// depth budget. Guards the existing required-field validation.
+    #[tokio::test]
+    async fn subagent_missing_task_rejected() {
+        let agent = make_agent(5, 0);
+        let args = serde_json::json!({"role": "scout"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(res.is_err(), "empty task must be rejected");
+        let msg = format!("{}", res.unwrap_err());
+        assert!(msg.contains("'task' field is required"));
     }
 }

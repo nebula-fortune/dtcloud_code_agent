@@ -56,7 +56,15 @@ cargo fmt                      # 提交前必跑
 
 ## 最近进度(2026-07-05)
 
-### 阶段 3:`/effort` reasoning 强度控制 ✅ 刚完成
+### 阶段 4:嵌套子代理 + depth 配置 ✅ 刚完成
+
+- **core `agent/types.rs`**:`AgentConfig` 加 `max_subagent_depth: u32`(默认 1,0=禁用,1=单层历史行为,N≥2=嵌套 N 层);`Agent` 加运行时 `subagent_depth` 字段(顶层=0,子代理=parent+1)
+- **core `agent/mod.rs`** `execute_subagent`:① 调用前做深度检查(`child_depth > max` 或 `max==0` 即拒);② **关键修复**:把 `with_subagent_capability` 传给子代理(此前遗漏,导致子代理无法再 spawn —— 即"仅单层"的根因);③ 子代理继承 `max_subagent_depth` 预算;④ 返回标识加 `depth=N` 便于调试
+- **config `types.rs`**:`AgentConfig` 加 `[agent] max_subagent_depth` 字段(serde default=1)
+- **CLI 4 处构造点** 接通 `config.agent.max_subagent_depth`:`commands/mod.rs`(主 agent + planner + executor)、`chat/mod.rs` ×2、`serve.rs`
+- **测试**:core 新增 5 个 `agent::tests`(禁用/单层允许/单层拒嵌套/双层允许嵌套/缺 task 拒绝),workspace 全量 657/657 全过;本档 crate clippy 0 warning(预存 tui/app.rs 3 warning 与本次无关)
+
+### 阶段 3:`/effort` reasoning 强度控制 ✅
 
 - **核心层** `core/src/provider.rs`:`Request` 加 `reasoning_effort: Option<ReasoningEffort>` + `ReasoningEffort` 枚举(Low/Medium/High,含 `parse()`/`as_str()`/`anthropic_budget()`)
 - **Agent** `agent/mod.rs` + `types.rs`:`reasoning_effort` 字段 + `set_reasoning_effort()`/`reasoning_effort()` + run loop 透传到 Request
@@ -96,13 +104,15 @@ cargo fmt                      # 提交前必跑
 | # | 项 | 工作量 | 价值 |
 |---|---|---|---|
 | 🔴 1 | **LSP 集成**(ROADMAP 6.9) | ~12h | `list_symbols`/`find_references` 当前是 regex,大库精度不足 |
-| 🔴 2 | **per-path 文件 ACL**(Codex) | ~4h | 工作区内子路径单独只读,保护 `.git`/`secrets/` |
+| 🟢 2 | ~~per-path 文件 ACL~~(Codex) | — | ✅ **已落地**(此前记账过时):`sandbox.rs` 的 `read_only_paths`+`forbid_read`+`allow_write` 三原语 + 13 测试 + config/CLI 三层全通 |
 | 🟡 3 | **SQLite 持久化**(6.11) | ~6h | JSONL → SQLite,memory 已有 FTS5 基础可复用 |
-| 🟡 4 | **嵌套子代理**(qwen 新,depth 配置) | ~2h | `subagent.rs` 仅单层 |
-| 🟡 5 | ~~`/effort` reasoning 控制~~ | ✅ 已完成(阶段 3) |
+| 🟡 4 | ~~嵌套子代理~~(qwen 新,depth 配置) | — | ✅ 已完成(阶段 4) |
+| 🟡 5 | ~~`/effort` reasoning 控制~~ | — | ✅ 已完成(阶段 3) |
 | 🟡 6 | **vision_model 自动选择**(mimo 新) | ~2h | 国产 VL 一等公民 |
 
-**小活优先**:#5 → #4 → #6(共 ~5h,3 个差异化点)。大活单立项:LSP / SQLite。
+**小活优先**:剩 #6(~2h)。大活单立项:LSP / SQLite。
+
+> **下次开窗口前先验证**:上轮发现「下一步候选」#2 per-path ACL 标为待办但实际已落地(记账过时)。开新窗口做对标/补全前,先 grep 验证目标项是否已存在,别又当待办重做。
 
 ---
 
@@ -143,7 +153,7 @@ cargo fmt                      # 提交前必跑
 ## 文档债(开新窗口优先修)
 
 ROADMAP.md 里以下项**标着 🔴/🟡 但实际已 ✅**,下次读 ROADMAP 时先把这些改对,别又当待办重做:
-- bash arity、Token Efficient Mode、多层 AGENTS.md、双轴审批、`/mode` 热切换、Goal Mode
+- bash arity、Token Efficient Mode、多层 AGENTS.md、双轴审批、`/mode` 热切换、Goal Mode、**per-path 文件 ACL**(`read_only_paths`/`forbid_read`/`allow_write` 三原语已全落地,见 sandbox.rs 13 测试)、**嵌套子代理**(阶段 4,`max_subagent_depth` 配置)
 - 另:`provider-claude` crate、`~/code-references/` 体系**尚未记入 ROADMAP**,需补
 
 ---
