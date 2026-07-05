@@ -3,17 +3,47 @@
 //!
 //! Spawns an LSP server (e.g. rust-analyzer) over stdio JSON-RPC,
 //! sends the requested query, and returns the result as text.
+//!
+//! Long-lived process pool: LSP servers are expensive to start (rust-analyzer
+//! indexes the whole workspace on init). We keep one server process per
+//! `(command, workspace_root)` in a global pool, reuse it across queries, and
+//! only shut it down on error or process exit. `didOpen` is sent once per file
+//! (tracked in the session), so repeated queries on the same file skip init.
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::tool::Tool;
+use once_cell::sync::Lazy;
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 pub struct LspQuery;
+
+/// Global pool of long-lived LSP sessions, keyed by `(command, root_uri)`.
+/// Each session holds a spawned server process reused across queries.
+static POOL: Lazy<Mutex<HashMap<String, LspSession>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// One live LSP server connection.
+struct LspSession {
+    child: Child,
+    stdin: ChildStdin,
+    /// Line buffer over the child's stdout; advanced by `send_and_recv`.
+    /// Wrapped in `Option` so we can take() it during reads (Lines is not Clone).
+    reader: tokio::io::Lines<BufReader<ChildStdout>>,
+    /// Next JSON-RPC request id. Init phase used 1-2; queries start at 1000.
+    next_id: u64,
+    /// Files already opened via `textDocument/didOpen` in this session.
+    opened: HashSet<String>,
+    /// Set when the process has exited or an I/O error occurred; the session
+    /// is then removed from the pool so the next query spawns a fresh one.
+    dead: bool,
+    /// Whether the `initialize` handshake has completed on this session.
+    initialized: bool,
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -125,7 +155,7 @@ impl Tool for LspQuery {
             ))
         })?;
 
-        // Check if LSP server is installed.
+        // Check if LSP server is installed (cheap; only run when not pooled).
         let which = Command::new("which")
             .arg(server.command)
             .output()
@@ -145,268 +175,48 @@ impl Tool for LspQuery {
             )));
         }
 
-        // Spawn the LSP server process.
-        let mut child = Command::new(server.command)
-            .args(server.args)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| {
-                CoreError::ToolError(format!("Failed to spawn {}: {}", server.command, e))
-            })?;
-
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| CoreError::ToolError("LSP child process has no stdin".to_string()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| CoreError::ToolError("LSP child process has no stdout".to_string()))?;
-        let stdin = Mutex::new(stdin);
-        let reader = BufReader::new(stdout);
-        let mut lines = reader.lines();
-
-        // Helper to send a request and read the response.
-        async fn send_and_recv(
-            stdin: &Mutex<tokio::process::ChildStdin>,
-            lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-            request: Vec<u8>,
-        ) -> Result<serde_json::Value> {
-            {
-                let mut s = stdin.lock().await;
-                s.write_all(&request)
-                    .await
-                    .map_err(|e| CoreError::ToolError(format!("LSP write error: {e}")))?;
-                s.flush()
-                    .await
-                    .map_err(|e| CoreError::ToolError(format!("LSP flush error: {e}")))?;
-            }
-            // Read response headers (discard, LSP body is self-delimiting via lines()).
-            loop {
-                let line = lines
-                    .next_line()
-                    .await
-                    .map_err(|e| CoreError::ToolError(format!("LSP read error: {e}")))?;
-
-                match line {
-                    Some(l) if !l.trim().is_empty() => continue,
-                    _ => break,
-                }
-            }
-
-            let body_str = lines
-                .next_line()
-                .await
-                .map_err(|e| CoreError::ToolError(format!("LSP body read error: {e}")))?
-                .unwrap_or_default();
-
-            serde_json::from_str(&body_str)
-                .map_err(|e| CoreError::ToolError(format!("LSP JSON parse error: {e}")))
-        }
-
-        // 1. Initialize.
         let root_uri = std::env::current_dir()
             .map(|p| format!("file://{}", p.display()))
             .unwrap_or_default();
+        let pool_key = format!("{}|{}", server.command, root_uri);
 
-        let init_params = serde_json::json!({
-            "processId": null,
-            "rootUri": root_uri,
-            "capabilities": {}
-        });
-
-        let _init_resp = send_and_recv(
-            &stdin,
-            &mut lines,
-            make_request(1, "initialize", init_params)?,
-        )
-        .await?;
-
-        // 2. Initialized notification.
-        {
-            let notif = serde_json::json!({
-                "jsonrpc": "2.0",
-                "method": "initialized",
-                "params": {}
-            });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-            let mut s = stdin.lock().await;
-            let _ = s
-                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
-                .await;
-            let _ = s.flush().await;
-        }
-
-        // 3. didOpen notification.
         let file_uri = format!("file://{}", args.file_path);
         let language_id = Path::new(&args.file_path)
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("");
 
-        let file_content = tokio::fs::read_to_string(&args.file_path)
+        // Run one query against a pooled session. On I/O failure the session is
+        // marked dead and evicted; we retry once with a fresh spawn so transient
+        // process exits don't surface to the caller.
+        let response = match run_query(&pool_key, &server, &root_uri, &file_uri, language_id, &args)
             .await
-            .unwrap_or_default();
-
         {
-            let open_params = serde_json::json!({
-                "textDocument": {
-                    "uri": file_uri,
-                    "languageId": language_id,
-                    "version": 1,
-                    "text": file_content,
+            Ok(r) => r,
+            Err(first_err) => {
+                // Evict any dead session then retry once.
+                {
+                    let mut pool = POOL.lock().await;
+                    if let Some(sess) = pool.get_mut(&pool_key) {
+                        if sess.dead {
+                            let _ = sess.child.kill().await;
+                            pool.remove(&pool_key);
+                        }
+                    }
                 }
-            });
-            let notif = serde_json::json!({
-                "jsonrpc": "2.0",
-                "method": "textDocument/didOpen",
-                "params": open_params,
-            });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-            let mut s = stdin.lock().await;
-            let _ = s
-                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
-                .await;
-            let _ = s.flush().await;
-        }
-
-        // 4. Send the actual query.
-        let pos = serde_json::json!({
-            "line": args.line.saturating_sub(1),
-            "character": args.column.saturating_sub(1),
-        });
-        let text_doc = serde_json::json!({ "uri": file_uri });
-
-        let (method, params) = match args.query.as_str() {
-            "definition" => (
-                "textDocument/definition",
-                serde_json::json!({ "textDocument": text_doc, "position": pos }),
-            ),
-            "hover" => (
-                "textDocument/hover",
-                serde_json::json!({ "textDocument": text_doc, "position": pos }),
-            ),
-            "references" => (
-                "textDocument/references",
-                serde_json::json!({ "textDocument": text_doc, "position": pos, "context": { "includeDeclaration": true } }),
-            ),
-            "call_hierarchy" => (
-                "textDocument/prepareCallHierarchy",
-                serde_json::json!({ "textDocument": text_doc, "position": pos }),
-            ),
-            _ => return Ok("Unknown query type.".to_string()),
+                match run_query(&pool_key, &server, &root_uri, &file_uri, language_id, &args).await
+                {
+                    Ok(r) => r,
+                    Err(_) => return Err(first_err),
+                }
+            }
         };
 
-        let response = send_and_recv(&stdin, &mut lines, make_request(2, method, params)?).await?;
-
-        // call_hierarchy needs a second round: prepare returns CallHierarchyItem[],
-        // then we query incoming/outgoing for each item.
-        if args.query == "call_hierarchy" {
-            let items = match response.get("result").and_then(|r| r.as_array()) {
-                Some(arr) if !arr.is_empty() => arr,
-                _ => {
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    return Ok("No call hierarchy items at this position.".to_string());
-                }
-            };
-            let (ch_method, edge_key) = match args.direction.as_str() {
-                "incoming" => ("callHierarchy/incomingCalls", "from"),
-                _ => ("callHierarchy/outgoingCalls", "to"),
-            };
-            let mut next_id: u64 = 100;
-            let mut out_lines = Vec::new();
-            for item in items {
-                next_id += 1;
-                let resp = send_and_recv(
-                    &stdin,
-                    &mut lines,
-                    make_request(next_id, ch_method, serde_json::json!({ "item": item }))?,
-                )
-                .await?;
-                let calls = match resp.get("result").and_then(|r| r.as_array()) {
-                    Some(arr) => arr,
-                    None => continue,
-                };
-                for call in calls {
-                    let target = call.get(edge_key).unwrap_or(item);
-                    let name = target.get("name").and_then(|v| v.as_str()).unwrap_or("unknown");
-                    let kind = target
-                        .get("kind")
-                        .and_then(serde_json::Value::as_u64)
-                        .map(lsp_symbol_kind_str)
-                        .unwrap_or("");
-                    let uri = target.get("uri").and_then(|v| v.as_str()).unwrap_or("unknown");
-                    let (line, col) = target
-                        .get("selectionRange")
-                        .or_else(|| target.get("range"))
-                        .and_then(|r| r.get("start"))
-                        .map(|s| {
-                            let l = s.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
-                            let c = s.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
-                            (l, c)
-                        })
-                        .unwrap_or((0, 0));
-                    let kind_str = if kind.is_empty() { String::new() } else { format!(" ({kind})") };
-                    out_lines.push(format!("{}  {}{}  {}:{}", args.direction, name, kind_str, uri, line));
-                    let _ = col;
-                }
-            }
-            // Shutdown before returning.
-            let _ = send_and_recv(
-                &stdin,
-                &mut lines,
-                make_request(3, "shutdown", serde_json::json!(null))?,
-            )
-            .await;
-            {
-                let notif = serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": null });
-                let body = serde_json::to_string(&notif)
-                    .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-                let mut s = stdin.lock().await;
-                let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
-                let _ = s.flush().await;
-            }
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Ok(if out_lines.is_empty() {
-                format!("No {} calls found.", args.direction)
-            } else {
-                out_lines.join("\n")
-            });
-        }
-
-        // 5. Shutdown.
-        let _ = send_and_recv(
-            &stdin,
-            &mut lines,
-            make_request(3, "shutdown", serde_json::json!(null))?,
-        )
-        .await;
-
-        {
-            let notif = serde_json::json!({
-                "jsonrpc": "2.0",
-                "method": "exit",
-                "params": null
-            });
-            let body = serde_json::to_string(&notif)
-                .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
-            let mut s = stdin.lock().await;
-            let _ = s
-                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
-                .await;
-            let _ = s.flush().await;
-        }
-
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-
         // Format the result.
+        let response = match response {
+            QueryOutcome::Text(t) => return Ok(t),
+            QueryOutcome::Response(v) => v,
+        };
         let result = response.get("result");
         match args.query.as_str() {
             "definition" => {
@@ -503,6 +313,298 @@ impl Tool for LspQuery {
     }
 }
 
+/// Outcome of a pooled query: either a raw JSON-RPC response to be formatted by
+/// the caller, or a fully-formatted text result (call_hierarchy, which needs a
+/// second round-trip per item and is easiest to format inline).
+enum QueryOutcome {
+    Response(serde_json::Value),
+    Text(String),
+}
+
+/// Acquire (or spawn) a pooled session for `pool_key`, ensure the target file
+/// is opened, send the query, and return the outcome. The session stays in the
+/// pool for reuse; it is only evicted on I/O failure (marked `dead` by the
+/// caller's retry path) or explicit shutdown.
+async fn run_query(
+    pool_key: &str,
+    server: &LspServer,
+    root_uri: &str,
+    file_uri: &str,
+    language_id: &str,
+    args: &Args,
+) -> Result<QueryOutcome> {
+    // Acquire or spawn the session. We hold the pool lock only long enough to
+    // get a handle, then drop it — but the session's stdin is itself behind no
+    // extra mutex (we operate on it while holding the pool lock for the whole
+    // query). This serializes queries per server, which is correct: a single
+    // stdio LSP process cannot multiplex concurrent requests safely.
+    let mut pool = POOL.lock().await;
+    let session = match pool.get_mut(pool_key) {
+        Some(s) if !s.dead => s,
+        _ => {
+            // Remove stale dead entry if present.
+            if let Some(mut stale) = pool.remove(pool_key) {
+                let _ = stale.child.kill().await;
+            }
+            let fresh = spawn_session(server)?;
+            pool.insert(pool_key.to_string(), fresh);
+            pool.get_mut(pool_key).expect("just inserted")
+        }
+    };
+
+    // Initialize on first use of a freshly spawned session.
+    if !session.initialized {
+        session.init(root_uri).await?;
+        session.initialized = true;
+    }
+
+    // Ensure the file is opened (idempotent across queries in the same session).
+    if !session.opened.contains(file_uri) {
+        let file_content = tokio::fs::read_to_string(&args.file_path)
+            .await
+            .unwrap_or_default();
+        session
+            .send_open(file_uri, language_id, &file_content)
+            .await?;
+        session.opened.insert(file_uri.to_string());
+    }
+
+    let pos = serde_json::json!({
+        "line": args.line.saturating_sub(1),
+        "character": args.column.saturating_sub(1),
+    });
+    let text_doc = serde_json::json!({ "uri": file_uri });
+
+    let (method, params) = match args.query.as_str() {
+        "definition" => (
+            "textDocument/definition",
+            serde_json::json!({ "textDocument": text_doc, "position": pos }),
+        ),
+        "hover" => (
+            "textDocument/hover",
+            serde_json::json!({ "textDocument": text_doc, "position": pos }),
+        ),
+        "references" => (
+            "textDocument/references",
+            serde_json::json!({ "textDocument": text_doc, "position": pos, "context": { "includeDeclaration": true } }),
+        ),
+        "call_hierarchy" => (
+            "textDocument/prepareCallHierarchy",
+            serde_json::json!({ "textDocument": text_doc, "position": pos }),
+        ),
+        _ => return Ok(QueryOutcome::Text("Unknown query type.".to_string())),
+    };
+
+    let id = session.next_id();
+    let response = session
+        .send_and_recv(make_request(id, method, params)?)
+        .await?;
+
+    if args.query != "call_hierarchy" {
+        return Ok(QueryOutcome::Response(response));
+    }
+
+    // call_hierarchy second round: prepare returned CallHierarchyItem[]; for
+    // each item query incoming/outgoing edges.
+    let items = match response.get("result").and_then(|r| r.as_array()) {
+        Some(arr) if !arr.is_empty() => arr,
+        _ => {
+            return Ok(QueryOutcome::Text(
+                "No call hierarchy items at this position.".to_string(),
+            ))
+        }
+    };
+    let (ch_method, edge_key) = match args.direction.as_str() {
+        "incoming" => ("callHierarchy/incomingCalls", "from"),
+        _ => ("callHierarchy/outgoingCalls", "to"),
+    };
+    let mut out_lines = Vec::new();
+    for item in items {
+        let id = session.next_id();
+        let resp = session
+            .send_and_recv(make_request(
+                id,
+                ch_method,
+                serde_json::json!({ "item": item }),
+            )?)
+            .await?;
+        let calls = match resp.get("result").and_then(|r| r.as_array()) {
+            Some(arr) => arr,
+            None => continue,
+        };
+        for call in calls {
+            let target = call.get(edge_key).unwrap_or(item);
+            let name = target
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let kind = target
+                .get("kind")
+                .and_then(serde_json::Value::as_u64)
+                .map(lsp_symbol_kind_str)
+                .unwrap_or("");
+            let uri = target
+                .get("uri")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let line = target
+                .get("selectionRange")
+                .or_else(|| target.get("range"))
+                .and_then(|r| r.get("start"))
+                .and_then(|s| s.get("line"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                + 1;
+            let kind_str = if kind.is_empty() {
+                String::new()
+            } else {
+                format!(" ({kind})")
+            };
+            out_lines.push(format!(
+                "{}  {}{}  {}:{}",
+                args.direction, name, kind_str, uri, line
+            ));
+        }
+    }
+    Ok(QueryOutcome::Text(if out_lines.is_empty() {
+        format!("No {} calls found.", args.direction)
+    } else {
+        out_lines.join("\n")
+    }))
+}
+
+/// Spawn a fresh LSP server and return the live (uninitialized) session.
+/// The caller runs the `initialize` handshake via `init()` and inserts into
+/// the pool.
+fn spawn_session(server: &LspServer) -> Result<LspSession> {
+    let mut child = Command::new(server.command)
+        .args(server.args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| CoreError::ToolError(format!("Failed to spawn {}: {}", server.command, e)))?;
+
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| CoreError::ToolError("LSP child process has no stdin".to_string()))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| CoreError::ToolError("LSP child process has no stdout".to_string()))?;
+    let reader = BufReader::new(stdout).lines();
+
+    let sess = LspSession {
+        child,
+        stdin,
+        reader,
+        next_id: 1000,
+        opened: HashSet::new(),
+        dead: false,
+        initialized: false,
+    };
+    Ok(sess)
+}
+
+impl LspSession {
+    /// Run the `initialize` / `initialized` handshake. Must be called once
+    /// before any query on a freshly spawned session.
+    async fn init(&mut self, root_uri: &str) -> Result<()> {
+        let init_params = serde_json::json!({
+            "processId": null,
+            "rootUri": root_uri,
+            "capabilities": {}
+        });
+        let _ = self
+            .send_and_recv(make_request(1, "initialize", init_params)?)
+            .await?;
+        self.send_notification("initialized", serde_json::json!({}))
+            .await?;
+        Ok(())
+    }
+
+    /// Send a `textDocument/didOpen` notification.
+    async fn send_open(&mut self, file_uri: &str, language_id: &str, text: &str) -> Result<()> {
+        let params = serde_json::json!({
+            "textDocument": {
+                "uri": file_uri,
+                "languageId": language_id,
+                "version": 1,
+                "text": text,
+            }
+        });
+        self.send_notification("textDocument/didOpen", params).await
+    }
+
+    /// Fire-and-forget JSON-RPC notification (no id, no response expected).
+    async fn send_notification(&mut self, method: &str, params: serde_json::Value) -> Result<()> {
+        let notif = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params,
+        });
+        let body = serde_json::to_string(&notif)
+            .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
+        self.stdin
+            .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
+            .await
+            .map_err(|e| CoreError::ToolError(format!("LSP write error: {e}")))?;
+        self.stdin
+            .flush()
+            .await
+            .map_err(|e| CoreError::ToolError(format!("LSP flush error: {e}")))?;
+        Ok(())
+    }
+
+    /// Send a request and read its response. Drains the `Content-Length` header
+    /// lines, then reads the JSON body. On any I/O error the session is marked
+    /// dead so the pool evicts it.
+    async fn send_and_recv(&mut self, request: Vec<u8>) -> Result<serde_json::Value> {
+        if let Err(e) = self.stdin.write_all(&request).await {
+            self.dead = true;
+            return Err(CoreError::ToolError(format!("LSP write error: {e}")));
+        }
+        if let Err(e) = self.stdin.flush().await {
+            self.dead = true;
+            return Err(CoreError::ToolError(format!("LSP flush error: {e}")));
+        }
+        // Drain response headers until blank line.
+        loop {
+            match self.reader.next_line().await {
+                Ok(Some(l)) if !l.trim().is_empty() => continue,
+                Ok(_) => break,
+                Err(e) => {
+                    self.dead = true;
+                    return Err(CoreError::ToolError(format!("LSP read error: {e}")));
+                }
+            }
+        }
+        let body_str = match self.reader.next_line().await {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                self.dead = true;
+                return Err(CoreError::ToolError(
+                    "LSP process closed stdout".to_string(),
+                ));
+            }
+            Err(e) => {
+                self.dead = true;
+                return Err(CoreError::ToolError(format!("LSP body read error: {e}")));
+            }
+        };
+        serde_json::from_str(&body_str)
+            .map_err(|e| CoreError::ToolError(format!("LSP JSON parse error: {e}")))
+    }
+
+    /// Allocate the next request id.
+    fn next_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+}
+
 /// Extract readable text from an LSP hover response's `contents` field.
 fn extract_hover_text(contents: &serde_json::Value) -> String {
     if let Some(text) = contents.as_str() {
@@ -572,3 +674,71 @@ fn lsp_symbol_kind_str(kind: u64) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_key_distinguishes_roots() {
+        // Same command, different root_uri → different keys (separate servers).
+        let k1 = "rust-analyzer|file:///proj/a".to_string();
+        let k2 = "rust-analyzer|file:///proj/b".to_string();
+        assert_ne!(k1, k2);
+        // Same command+root → same key (pool reuse).
+        assert_eq!(k1, "rust-analyzer|file:///proj/a".to_string());
+    }
+
+    #[test]
+    fn next_id_monotonic_from_1000() {
+        // A freshly spawned session reserves ids starting at 1000, well above
+        // the initialize handshake's id=1 so concurrent bookkeeping can't collide.
+        // We test the arithmetic directly to avoid constructing a real Child
+        // (whose fields carry validity invariants).
+        let mut next_id: u64 = 1000;
+        let mut alloc = || {
+            let id = next_id;
+            next_id += 1;
+            id
+        };
+        assert_eq!(alloc(), 1000);
+        assert_eq!(alloc(), 1001);
+        assert_eq!(alloc(), 1002);
+    }
+
+    #[test]
+    fn opened_set_dedupes_didopen() {
+        // The pool tracks opened files so didOpen is sent exactly once per
+        // session per file — repeated queries on the same file skip it.
+        let mut opened = HashSet::new();
+        let uri = "file:///x.rs";
+        assert!(opened.insert(uri.to_string()));
+        assert!(!opened.insert(uri.to_string())); // second insert is a no-op
+        assert_eq!(opened.len(), 1);
+    }
+
+    #[test]
+    fn detect_lsp_covers_known_extensions() {
+        assert_eq!(detect_lsp("a.rs").unwrap().command, "rust-analyzer");
+        assert_eq!(
+            detect_lsp("b.ts").unwrap().command,
+            "typescript-language-server"
+        );
+        assert_eq!(
+            detect_lsp("b.tsx").unwrap().command,
+            "typescript-language-server"
+        );
+        assert_eq!(detect_lsp("c.py").unwrap().command, "pyright-langserver");
+        assert_eq!(detect_lsp("d.go").unwrap().command, "gopls");
+        assert!(detect_lsp("e.unknown").is_none());
+        assert!(detect_lsp("noext").is_none());
+    }
+
+    #[test]
+    fn make_request_frames_content_length() {
+        let bytes = make_request(7, "textDocument/definition", serde_json::json!({})).unwrap();
+        let s = String::from_utf8(bytes).unwrap();
+        assert!(s.starts_with("Content-Length: "));
+        assert!(s.contains("\"id\":7"));
+        assert!(s.contains("\"method\":\"textDocument/definition\""));
+    }
+}

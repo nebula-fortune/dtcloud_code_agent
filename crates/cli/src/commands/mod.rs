@@ -439,6 +439,5 @@ pub fn build_vision_notice(
         Some(&active_ref),
     );
 
-    vision_capability_notice(active_is_vision, vision_model.as_ref())
-        .unwrap_or_default()
+    vision_capability_notice(active_is_vision, vision_model.as_ref()).unwrap_or_default()
 }

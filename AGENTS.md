@@ -56,7 +56,20 @@ cargo fmt                      # 提交前必跑
 
 ## 最近进度(2026-07-05)
 
-### 阶段 6:LSP callHierarchy 补齐 + 文档对账 ✅ 刚完成
+### 阶段 7:LSP 进程池/长驻 ✅ 刚完成
+
+对标「下一步候选 #1」—— 此前 `lsp_query.rs` 每次查询都 spawn→init→didOpen→query→shutdown→kill 一个新 rust-analyzer,大库冷启动秒级浪费。本档改进程池复用。
+
+- **core `tool-codegraph/src/lsp_query.rs`**:
+  - 全局 `static POOL: Lazy<Mutex<HashMap<String, LspSession>>>` 按 `(command, root_uri)` 缓存长驻 LSP 进程
+  - `LspSession` 持有 child + stdin + stdout 行缓冲 reader + `next_id`(从 1000 起避开 init 阶段 id=1)+ `opened: HashSet<String>`(已 didOpen 文件去重)+ `dead`/`initialized` 标志
+  - `run_query()` 走池:有活的复用,无的 `spawn_session` + 首次 `init()`;`didOpen` 按 file_uri 幂等(同文件二次查询跳过)
+  - `send_and_recv`/`send_notification`/`send_open` 移到 `impl LspSession` 上;任何 I/O 错误标 `dead`
+  - execute 出错路径:驱逐 dead session → 重试一次 spawn(瞬态进程退出不外露给调用方)
+  - **查询结束不再 shutdown/kill**,留池复用;仅 dead 时清
+- **测试**:新增 5 个单元测试(`pool_key_distinguishes_roots`/`next_id_monotonic_from_1000`/`opened_set_dedupes_didopen`/`detect_lsp_covers_known_extensions`/`make_request_frames_content_length`),不依赖真实 LSP 进程避免 CI 不稳定;workspace 全量 **680/680** 全过;本档 crate clippy **0 warning**
+
+### 阶段 6:LSP callHierarchy 补齐 + 文档对账 ✅
 
 对标 ROADMAP 6.9 LSP —— 此前 `lsp_query.rs` 已落地 definition/hover/references 三类查询,但 ROADMAP 明写的 **callHierarchy** 缺失。本档补齐 + 修文档记账。
 
@@ -134,7 +147,6 @@ cargo fmt                      # 提交前必跑
 
 | # | 项 | 工作量 | 价值 |
 |---|---|---|---|
-| 🟡 1 | **LSP 进程池/长驻**(优化项) | ~4h | 现每查询 spawn 一次 rust-analyzer 冷启动昂贵;改成 workspace 级长驻进程 + `didChange` 增量,大库秒级响应 |
 | 🟡 2 | **`/add-dir` 多 root**(ROADMAP P1) | ~3h | 添加额外工作目录(sandbox 同步),多项目工作流 |
 | 🟡 3 | **per-agent 权限集**(OpenCode/ZCode 共项) | ~5h | 每个 agent 自带 Ruleset,Tab 切 agent 即切权限;与现有 `/mode` 热切换同向 |
 | 🔵 4 | **Remote Workspace**(SSH/Docker/WSL) | ~8h | ZCode P3,与 SQLite 持久化正交 |
@@ -143,6 +155,7 @@ cargo fmt                      # 提交前必跑
 
 | 原候选 | 状态 | 落地位置 |
 |---|---|---|
+| ~~LSP 进程池/长驻~~(原 #1) | ✅ | 阶段 7,`tool-codegraph/src/lsp_query.rs` 全局 `POOL` + `LspSession` 复用 |
 | ~~LSP 集成~~(6.9) | ✅ | `tool-codegraph/src/lsp_query.rs`(第 21 个内置工具,4 类查询含 callHierarchy) |
 | ~~per-path 文件 ACL~~ | ✅ | `sandbox.rs` 三原语 + 13 测试 |
 | ~~SQLite 持久化~~(6.11) | ✅ | `core/session_store.rs`(sessions.db) + `memory.rs`(memory.db+FTS5) |

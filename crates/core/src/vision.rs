@@ -180,8 +180,12 @@ mod tests {
     #[test]
     fn explicit_pin_wins() {
         let providers = [p("glm-4v", "glm-4v")];
-        let r = resolve_vision_model(Some("claude/claude-sonnet-4"), &providers, Some("deepseek-chat"))
-            .expect("explicit pin resolves");
+        let r = resolve_vision_model(
+            Some("claude/claude-sonnet-4"),
+            &providers,
+            Some("deepseek-chat"),
+        )
+        .expect("explicit pin resolves");
         assert!(r.explicit);
         assert_eq!(r.reference, "claude/claude-sonnet-4");
     }
