@@ -2,10 +2,39 @@
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
+use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
+use std::sync::Arc;
 
-pub struct WriteFile;
+///档B remote workspace: when `remote` is `Some`, writes over SSH via
+/// `cat > path` with the content piped over the SSH channel's stdin (see
+/// `remote_fs::execute_ssh_stdin`). This avoids `scp` (zero new deps) and
+/// avoids embedding file content in the shell argv (which would break on
+/// large files / shell metachars / NULs). Parent dirs pre-created via
+/// `mkdir -p` in the same remote command.
+pub struct WriteFile {
+    remote: Option<Arc<RemoteTarget>>,
+}
+
+impl WriteFile {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { remote: None }
+    }
+
+    #[must_use]
+    pub fn with_remote(mut self, target: Arc<RemoteTarget>) -> Self {
+        self.remote = Some(target);
+        self
+    }
+}
+
+impl Default for WriteFile {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -43,6 +72,34 @@ impl Tool for WriteFile {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
+        let bytes = args.content.len();
+
+        //档B remote workspace: pipe content over SSH stdin to `cat > path`,
+        // with `mkdir -p parent` prepended so destination dirs exist. We use
+        // `execute_ssh_stdin` (not execute_ssh) so the content travels over
+        // the channel's stdin rather than the argv — safe for NULs, large
+        // files, and shell metachars without escaping contortions.
+        if let Some(remote) = &self.remote {
+            let parent = std::path::Path::new(&args.path)
+                .parent()
+                .and_then(|p| p.to_str())
+                .unwrap_or(".");
+            let cmd = format!(
+                "mkdir -p {} && cat > {}",
+                crate::remote_fs::shell_quote(parent),
+                crate::remote_fs::shell_quote(&args.path),
+            );
+            let out =
+                crate::remote_fs::execute_ssh_stdin(remote, &cmd, args.content.as_bytes()).await?;
+            if out.contains("[exit code:") && !out.contains("[exit code: 0]") {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "failed to write {}: {}",
+                    args.path, out
+                )));
+            }
+            return Ok(format!("Wrote {} bytes to {}", bytes, args.path));
+        }
+
         // Create parent directories.
         if let Some(parent) = std::path::Path::new(&args.path).parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| {
@@ -62,11 +119,7 @@ impl Tool for WriteFile {
                 ))
             })?;
 
-        Ok(format!(
-            "Wrote {} bytes to {}",
-            args.content.len(),
-            args.path
-        ))
+        Ok(format!("Wrote {} bytes to {}", bytes, args.path))
     }
 }
 
@@ -93,7 +146,7 @@ mod tests {
         let path = unique_tmp_path("a/b/c.txt");
         // Ensure parent doesn't exist.
         let _ = tokio::fs::remove_dir_all(&path.parent().unwrap()).await;
-        let out = WriteFile
+        let out = WriteFile::new()
             .execute(serde_json::json!({
                 "path": path.to_str().unwrap(),
                 "content": "hello world",
@@ -110,7 +163,7 @@ mod tests {
     async fn write_overwrites_existing() {
         let path = unique_tmp_path("overwrite.txt");
         tokio::fs::write(&path, "first").await.unwrap();
-        WriteFile
+        WriteFile::new()
             .execute(serde_json::json!({
                 "path": path.to_str().unwrap(),
                 "content": "second",
@@ -124,7 +177,7 @@ mod tests {
 
     #[tokio::test]
     async fn write_invalid_args_returns_tool_error() {
-        let err = WriteFile
+        let err = WriteFile::new()
             .execute(serde_json::json!({ "path": "/tmp/x" }))
             .await
             .unwrap_err();
@@ -133,7 +186,13 @@ mod tests {
 
     #[test]
     fn metadata_smoke() {
-        assert_eq!(WriteFile.name(), "write_file");
-        assert!(!WriteFile.read_only());
+        let tool = WriteFile::new();
+        assert_eq!(tool.name(), "write_file");
+        assert!(!tool.read_only());
+    }
+
+    #[test]
+    fn default_is_local_only() {
+        assert!(WriteFile::default().remote.is_none());
     }
 }

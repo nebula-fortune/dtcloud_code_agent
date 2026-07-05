@@ -1,11 +1,21 @@
 //! bash tool: run a shell command.
+//!
+//! 档A remote workspace: when a [`dtcloud_code_core::remote::RemoteTarget`] is
+//! attached via [`Bash::with_remote`], `execute` shells out to the system `ssh`
+//! client (`ssh -o BatchMode=yes <host> '<command>'`) instead of `bash -c`.
+//! Other built-ins still run locally — this is the intentional档A scope (full
+//! remote FileSystem is档B/C). The remote path skips `run_in_background` (ssh
+//! already detaches via the user's ControlMaster if configured; detached spawn
+//! over ssh is档B territory).
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
+use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
 use dtcloud_code_permission::bash_safety::check_dangerous_command;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Local handle counter for background commands (used to label log files).
 /// The real OS pid is returned to the caller; this only disambiguates log paths.
@@ -25,7 +35,34 @@ fn dirs_like_bg_dir() -> String {
     dir
 }
 
-pub struct Bash;
+/// bash tool. When `remote` is `Some`, commands route over SSH to the remote
+/// host (档A remote workspace); otherwise they run locally via `bash -c`.
+pub struct Bash {
+    remote: Option<Arc<RemoteTarget>>,
+}
+
+impl Bash {
+    /// Default local bash tool.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { remote: None }
+    }
+
+    /// Attach a remote target so subsequent `execute` calls route the command
+    /// over SSH to the remote host. Consumes an `Arc` clone of the target so
+    /// every `Bash` instance in a registry shares the same host.
+    #[must_use]
+    pub fn with_remote(mut self, target: Arc<RemoteTarget>) -> Self {
+        self.remote = Some(target);
+        self
+    }
+}
+
+impl Default for Bash {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -76,10 +113,52 @@ impl Tool for Bash {
         // (rm -rf /, dd to device, mkfs, fork bombs, …). This runs regardless
         // of permission policy, since policy is string-pattern based and the
         // dangerous-command heuristics catch aliases the policy may miss.
+        // Runs identically for local and remote — the remote host's filesystem
+        // is no less worth protecting than the local one.
         if let Some(reason) = check_dangerous_command(&args.command) {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
                 "Refused by bash safety check: {reason}. If this is a false positive, run the command manually."
             )));
+        }
+
+        // 档A remote workspace: route over SSH to the remote host. We reuse the
+        // system `ssh` client (no SSH library) so the user's `~/.ssh/config`
+        // aliases, ControlMaster multiplexing, and agent forwarding all work.
+        // BatchMode=yes refuses interactive prompts (no hung passphrase mid-run);
+        // ConnectTimeout=10 bounds the wait per call (a dead host surfaces
+        // quickly rather than stalling the agent loop).
+        if let Some(remote) = &self.remote {
+            // run_in_background over ssh is not supported in档A — detached spawn
+            // over ssh would need a remote log path and pid回传 (档B territory).
+            if args.run_in_background {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(
+                    "run_in_background is not supported over --remote (档A); drop the flag or wait synchronously".to_string(),
+                ));
+            }
+            let mut ssh = tokio::process::Command::new("ssh");
+            ssh.args(["-o", "BatchMode=yes"]);
+            ssh.args(["-o", "ConnectTimeout=10"]);
+            ssh.args(["-o", "StrictHostKeyChecking=accept-new"]);
+            if let Some(port) = remote.port() {
+                ssh.arg("-p").arg(port.to_string());
+            }
+            ssh.arg(remote.host_arg()).arg(&args.command);
+            let output = tokio::time::timeout(
+                std::time::Duration::from_secs(args.timeout_seconds),
+                ssh.output(),
+            )
+            .await
+            .map_err(|_| {
+                dtcloud_code_core::error::CoreError::ToolError(
+                    "remote command timed out".to_string(),
+                )
+            })?
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "failed to run remote command: {e}"
+                ))
+            })?;
+            return Ok(render_output(&output.stdout, &output.stderr, output.status));
         }
 
         if args.run_in_background {
@@ -101,37 +180,42 @@ impl Tool for Bash {
             dtcloud_code_core::error::CoreError::ToolError(format!("failed to run command: {e}"))
         })?;
 
-        let raw_stdout = String::from_utf8_lossy(&output.stdout);
-        let raw_stderr = String::from_utf8_lossy(&output.stderr);
-
-        // Clean stdout/stderr before sending to the LLM (MiMo Token Efficient
-        // Mode): strip ANSI/progress noise, redact secrets, elide long lines.
-        // Never-worse gate keeps raw bytes if cleaning didn't shrink output.
-        // NB: only the inline LLM-facing text is cleaned — disk/TUI keep raw.
-        let stdout = crate::output_clean::clean_bash_output(&raw_stdout).0;
-        let stderr = crate::output_clean::clean_bash_output(&raw_stderr).0;
-
-        let mut result = String::new();
-        if !stdout.is_empty() {
-            result.push_str(&stdout);
-        }
-        if !stderr.is_empty() {
-            if !result.is_empty() {
-                result.push('\n');
-            }
-            result.push_str("[stderr] ");
-            result.push_str(&stderr);
-        }
-
-        if !output.status.success() {
-            result.push_str(&format!(
-                "\n[exit code: {}]",
-                output.status.code().unwrap_or(-1)
-            ));
-        }
-
-        Ok(result)
+        Ok(render_output(&output.stdout, &output.stderr, output.status))
     }
+}
+
+/// Format the cleaned stdout + stderr + exit code into the LLM-facing string.
+/// Extracted from `execute` so the remote (ssh) and local (bash) paths render
+/// identically — both clean the output (Token Efficient Mode) and append the
+/// exit code on non-zero status.
+fn render_output(stdout: &[u8], stderr: &[u8], status: std::process::ExitStatus) -> String {
+    let raw_stdout = String::from_utf8_lossy(stdout);
+    let raw_stderr = String::from_utf8_lossy(stderr);
+
+    // Clean stdout/stderr before sending to the LLM (MiMo Token Efficient
+    // Mode): strip ANSI/progress noise, redact secrets, elide long lines.
+    // Never-worse gate keeps raw bytes if cleaning didn't shrink output.
+    // NB: only the inline LLM-facing text is cleaned — disk/TUI keep raw.
+    let stdout = crate::output_clean::clean_bash_output(&raw_stdout).0;
+    let stderr = crate::output_clean::clean_bash_output(&raw_stderr).0;
+
+    let mut result = String::new();
+    if !stdout.is_empty() {
+        result.push_str(&stdout);
+    }
+    if !stderr.is_empty() {
+        if !result.is_empty() {
+            result.push('\n');
+        }
+        result.push_str("[stderr] ");
+        result.push_str(&stderr);
+    }
+
+    if !status.success() {
+        result.push_str(&format!("\n[exit code: {}]", status.code().unwrap_or(-1)));
+    }
+
+    result
 }
 
 impl Bash {
@@ -207,7 +291,7 @@ mod tests {
 
     #[tokio::test]
     async fn bash_foreground_returns_stdout() {
-        let out = Bash
+        let out = Bash::new()
             .execute(serde_json::json!({ "command": "echo foreground-ok", "timeout_seconds": 5 }))
             .await
             .unwrap();
@@ -218,7 +302,7 @@ mod tests {
     async fn bash_background_writes_log_file() {
         // Use a marker string unique enough to detect.
         let marker = "dtcloud-code-bg-marker-9f3a";
-        let out = Bash
+        let out = Bash::new()
             .execute(serde_json::json!({
                 "command": format!("echo {}", marker),
                 "run_in_background": true,

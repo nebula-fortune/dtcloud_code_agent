@@ -26,7 +26,7 @@ mod tests {
     fn make_state() -> AppState {
         let provider = Arc::new(MockProvider::new("mock", "mock-model"));
         let mut registry = Registry::new();
-        for tool in all_builtins() {
+        for tool in all_builtins(None) {
             registry.register(tool);
         }
         let registry = Arc::new(registry);

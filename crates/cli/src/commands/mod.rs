@@ -122,8 +122,12 @@ pub async fn run(
         std::sync::Arc::from(provider);
 
     // Build tool registry with all built-ins + codegraph tools.
+    // 档A remote workspace: when --remote is active, the global target attaches
+    // to the Bash tool instance so its commands route over SSH. Other tools
+    // still operate locally (the intentional档A scope).
+    let remote = dtcloud_code_core::remote::active_target();
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins() {
+    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {

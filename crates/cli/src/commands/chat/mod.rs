@@ -52,7 +52,9 @@ pub async fn chat(
 
     // Build tool registry with all built-ins + codegraph tools.
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins() {
+    // 档A remote workspace: attach active --remote target to Bash (SSH routing).
+    let remote = dtcloud_code_core::remote::active_target();
+    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
@@ -417,7 +419,9 @@ pub async fn chat_tui(
         std::sync::Arc::from(provider);
 
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins() {
+    // 档A remote workspace: attach active --remote target to Bash (SSH routing).
+    let remote = dtcloud_code_core::remote::active_target();
+    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {

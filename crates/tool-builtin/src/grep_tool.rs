@@ -2,12 +2,41 @@
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
+use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
 use regex::Regex;
 use serde::Deserialize;
 use std::path::Path;
+use std::sync::Arc;
 
-pub struct Grep;
+///档B remote workspace: when `remote` is `Some`, searches over SSH
+/// (`ssh host 'grep -rnE pattern path')`) instead of walking locally. The
+/// remote `grep` is POSIX-baseline (always present on Linux targets), so we
+/// don't need `rg`/`ripgrep` installed远端 — `grep -E` accepts the same regex
+/// syntax the agent already writes. Context lines via `-B/-A/-C` mirror the
+/// local `context` field.
+pub struct Grep {
+    remote: Option<Arc<RemoteTarget>>,
+}
+
+impl Grep {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { remote: None }
+    }
+
+    #[must_use]
+    pub fn with_remote(mut self, target: Arc<RemoteTarget>) -> Self {
+        self.remote = Some(target);
+        self
+    }
+}
+
+impl Default for Grep {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -58,6 +87,32 @@ impl Tool for Grep {
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
+
+        //档B remote workspace: `grep -rnE` over SSH. `-r` walks recursively
+        // (matching the local search_dir walk), `-n` prints line numbers,
+        // `-E` accepts POSIX ERE (the same syntax the agent writes). Context
+        // via `-B/-A/-C`. We still validate the regex locally first (above)
+        // so an invalid pattern surfaces identically to the local path.
+        if let Some(remote) = &self.remote {
+            let ctx = args.context;
+            let cmd = format!(
+                "grep -rnE -B{ctx} -A{ctx} {} {}",
+                crate::remote_fs::shell_quote(&args.pattern),
+                crate::remote_fs::shell_quote(&base),
+            );
+            let out = crate::remote_fs::execute_ssh(remote, &cmd).await?;
+            // grep exits 1 on no matches (not an error), surfaced via render
+            // as "[exit code: 1]". Treat that as "No matches" for the agent.
+            if out.contains("[exit code: 1]") {
+                return Ok("No matches found".to_string());
+            }
+            return Ok(if out.trim().is_empty() {
+                "No matches found".to_string()
+            } else {
+                out
+            });
+        }
+
         let base_path = Path::new(&base);
 
         let mut results = Vec::new();
@@ -145,7 +200,7 @@ mod tests {
         let dir = unique_tmp_dir("hit");
         std::fs::write(dir.join("a.txt"), "alpha\nbeta hit-line\ngamma\n").unwrap();
 
-        let out = Grep
+        let out = Grep::new()
             .execute(serde_json::json!({
                 "pattern": "hit-line",
                 "path": dir.to_str().unwrap(),
@@ -167,7 +222,7 @@ mod tests {
     async fn grep_no_match_returns_no_matches() {
         let dir = unique_tmp_dir("none");
         std::fs::write(dir.join("a.txt"), "alpha\nbeta\n").unwrap();
-        let out = Grep
+        let out = Grep::new()
             .execute(serde_json::json!({
                 "pattern": "definitely-not-present-zzz",
                 "path": dir.to_str().unwrap(),
@@ -185,7 +240,7 @@ mod tests {
         // "needle" only inside target/ → must be skipped entirely.
         std::fs::write(dir.join("target/secret.rs"), "needle").unwrap();
         std::fs::write(dir.join("visible.rs"), "alpha beta\n").unwrap();
-        let out = Grep
+        let out = Grep::new()
             .execute(serde_json::json!({
                 "pattern": "needle",
                 "path": dir.to_str().unwrap(),
@@ -200,7 +255,7 @@ mod tests {
     async fn grep_invalid_regex_errors() {
         let dir = unique_tmp_dir("regex");
         std::fs::write(dir.join("a.txt"), "x").unwrap();
-        let err = Grep
+        let err = Grep::new()
             .execute(serde_json::json!({
                 "pattern": "(unclosed",
                 "path": dir.to_str().unwrap(),
@@ -213,10 +268,15 @@ mod tests {
 
     #[tokio::test]
     async fn grep_invalid_args_errors() {
-        let err = Grep
+        let err = Grep::new()
             .execute(serde_json::json!({ "wrong": "field" }))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid args"));
+    }
+
+    #[test]
+    fn default_is_local_only() {
+        assert!(Grep::default().remote.is_none());
     }
 }

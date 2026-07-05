@@ -68,6 +68,16 @@ struct Cli {
     #[arg(long, global = true)]
     worktree_discard: bool,
 
+    /// Run `bash` tool commands on a remote host over SSH instead of locally
+    /// (档A remote workspace). Format: `ssh://[user@]host[:port]`. Other tools
+    /// (read_file / write_file / edit_file / glob / grep / …) still operate
+    /// locally — full remote FileSystem is档B/C. Requires the system `ssh`
+    /// client on PATH; reuses the user's `~/.ssh/config` aliases and
+    /// ControlMaster multiplexing. The host is pinged once at startup to
+    /// surface connectivity errors early.
+    #[arg(long, global = true)]
+    remote: Option<String>,
+
     /// Start interactive chat (terminal UI). Now the default with no prompt;
     /// this flag is accepted for backward compatibility.
     #[arg(long, short, global = true)]
@@ -222,6 +232,33 @@ async fn main() -> anyhow::Result<()> {
             eprintln!("   (will be removed on exit — --worktree-discard)");
         }
         Some(wt)
+    } else {
+        None
+    };
+
+    // 档A remote workspace (--remote ssh://user@host[:port]): parse the URL
+    // and ping the host once so connectivity errors surface here, not buried
+    // in the first bash tool call. On success the target is installed
+    // process-global via `set_active` so the 4 `all_builtins` sites pick it up
+    // without threading an `Option<Arc<…>>` through 4 unrelated function
+    // signatures. The guard is held to end of process (Drop is a no-op: SSH
+    // leaves no local filesystem artefact to clean up).
+    //
+    // Ping failure is fatal for one-shot `run` (host dead = task can't run at
+    // all); we surface the typed error and bail. Interactive `chat` callers who
+    // want to retry after the host comes up can `--remote` again — 档A keeps
+    // this strict so the agent doesn't silently spin on a dead host.
+    let _remote_guard = if let Some(url) = cli.remote.as_deref() {
+        match dtcloud_code_core::remote::Remote::create(url) {
+            Ok(r) => {
+                eprintln!("{}", r.startup_notice());
+                dtcloud_code_core::remote::set_active(r.target());
+                Some(r)
+            }
+            Err(e) => {
+                return Err(anyhow::anyhow!("--remote setup failed: {e}"));
+            }
+        }
     } else {
         None
     };

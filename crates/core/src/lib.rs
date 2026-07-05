@@ -17,6 +17,7 @@ pub mod plugin_install;
 pub mod project_instructions;
 pub mod provider;
 pub mod provider_presets;
+pub mod remote;
 pub mod sandbox;
 pub mod session;
 pub mod session_store;
