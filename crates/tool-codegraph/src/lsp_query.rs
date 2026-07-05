@@ -1,4 +1,5 @@
-//! `lsp_query`: query Language Server Protocol for definition, hover, references.
+//! `lsp_query`: query Language Server Protocol for definition, hover, references,
+//! call hierarchy.
 //!
 //! Spawns an LSP server (e.g. rust-analyzer) over stdio JSON-RPC,
 //! sends the requested query, and returns the result as text.
@@ -22,13 +23,21 @@ struct Args {
     line: usize,
     /// 1-based column number.
     column: usize,
-    /// Query type: "definition", "hover", "references"
+    /// Query type: "definition", "hover", "references", "call_hierarchy".
     #[serde(default = "default_query")]
     query: String,
+    /// For call_hierarchy: "incoming" (who calls this) or "outgoing" (what this calls).
+    /// Default: "outgoing".
+    #[serde(default = "default_direction")]
+    direction: String,
 }
 
 fn default_query() -> String {
     "definition".to_string()
+}
+
+fn default_direction() -> String {
+    "outgoing".to_string()
 }
 
 /// LSP server info: command to spawn.
@@ -84,7 +93,7 @@ impl Tool for LspQuery {
     }
 
     fn description(&self) -> &'static str {
-        "Query a Language Server for code intelligence. Supports 'definition' (go-to-definition), 'hover' (documentation on hover), 'references' (find all references). Takes file_path (string), line (1-based), column (1-based), query (default: 'definition')."
+        "Query a Language Server for code intelligence. Supports 'definition' (go-to-definition), 'hover' (documentation on hover), 'references' (find all references), 'call_hierarchy' (incoming/outgoing call graph at a symbol). Takes file_path (string), line (1-based), column (1-based), query (default: 'definition'), direction ('incoming'|'outgoing', only used by call_hierarchy, default 'outgoing')."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -94,7 +103,8 @@ impl Tool for LspQuery {
                 "file_path": { "type": "string", "description": "Path to the source file" },
                 "line": { "type": "integer", "description": "1-based line number" },
                 "column": { "type": "integer", "description": "1-based column number" },
-                "query": { "type": "string", "enum": ["definition", "hover", "references"], "description": "Type of LSP query (default: definition)" }
+                "query": { "type": "string", "enum": ["definition", "hover", "references", "call_hierarchy"], "description": "Type of LSP query (default: definition)" },
+                "direction": { "type": "string", "enum": ["incoming", "outgoing"], "description": "For call_hierarchy: incoming (callers) or outgoing (callees). Default: outgoing" }
             },
             "required": ["file_path", "line", "column"]
         })
@@ -284,10 +294,91 @@ impl Tool for LspQuery {
                 "textDocument/references",
                 serde_json::json!({ "textDocument": text_doc, "position": pos, "context": { "includeDeclaration": true } }),
             ),
+            "call_hierarchy" => (
+                "textDocument/prepareCallHierarchy",
+                serde_json::json!({ "textDocument": text_doc, "position": pos }),
+            ),
             _ => return Ok("Unknown query type.".to_string()),
         };
 
         let response = send_and_recv(&stdin, &mut lines, make_request(2, method, params)?).await?;
+
+        // call_hierarchy needs a second round: prepare returns CallHierarchyItem[],
+        // then we query incoming/outgoing for each item.
+        if args.query == "call_hierarchy" {
+            let items = match response.get("result").and_then(|r| r.as_array()) {
+                Some(arr) if !arr.is_empty() => arr,
+                _ => {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Ok("No call hierarchy items at this position.".to_string());
+                }
+            };
+            let (ch_method, edge_key) = match args.direction.as_str() {
+                "incoming" => ("callHierarchy/incomingCalls", "from"),
+                _ => ("callHierarchy/outgoingCalls", "to"),
+            };
+            let mut next_id: u64 = 100;
+            let mut out_lines = Vec::new();
+            for item in items {
+                next_id += 1;
+                let resp = send_and_recv(
+                    &stdin,
+                    &mut lines,
+                    make_request(next_id, ch_method, serde_json::json!({ "item": item }))?,
+                )
+                .await?;
+                let calls = match resp.get("result").and_then(|r| r.as_array()) {
+                    Some(arr) => arr,
+                    None => continue,
+                };
+                for call in calls {
+                    let target = call.get(edge_key).unwrap_or(item);
+                    let name = target.get("name").and_then(|v| v.as_str()).unwrap_or("unknown");
+                    let kind = target
+                        .get("kind")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(lsp_symbol_kind_str)
+                        .unwrap_or("");
+                    let uri = target.get("uri").and_then(|v| v.as_str()).unwrap_or("unknown");
+                    let (line, col) = target
+                        .get("selectionRange")
+                        .or_else(|| target.get("range"))
+                        .and_then(|r| r.get("start"))
+                        .map(|s| {
+                            let l = s.get("line").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+                            let c = s.get("character").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+                            (l, c)
+                        })
+                        .unwrap_or((0, 0));
+                    let kind_str = if kind.is_empty() { String::new() } else { format!(" ({kind})") };
+                    out_lines.push(format!("{}  {}{}  {}:{}", args.direction, name, kind_str, uri, line));
+                    let _ = col;
+                }
+            }
+            // Shutdown before returning.
+            let _ = send_and_recv(
+                &stdin,
+                &mut lines,
+                make_request(3, "shutdown", serde_json::json!(null))?,
+            )
+            .await;
+            {
+                let notif = serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": null });
+                let body = serde_json::to_string(&notif)
+                    .map_err(|e| CoreError::ToolError(format!("LSP serialization error: {e}")))?;
+                let mut s = stdin.lock().await;
+                let _ = s.write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes()).await;
+                let _ = s.flush().await;
+            }
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Ok(if out_lines.is_empty() {
+                format!("No {} calls found.", args.direction)
+            } else {
+                out_lines.join("\n")
+            });
+        }
 
         // 5. Shutdown.
         let _ = send_and_recv(
@@ -446,3 +537,38 @@ fn extract_hover_text(contents: &serde_json::Value) -> String {
     }
     format!("{contents:?}")
 }
+
+/// Map an LSP `SymbolKind` integer to a short human-readable name.
+/// See LSP spec: `SymbolKind` enum (1=File … 26=Struct).
+fn lsp_symbol_kind_str(kind: u64) -> &'static str {
+    match kind {
+        1 => "File",
+        2 => "Module",
+        3 => "Namespace",
+        4 => "Package",
+        5 => "Class",
+        6 => "Method",
+        7 => "Property",
+        8 => "Field",
+        9 => "Constructor",
+        10 => "Enum",
+        11 => "Interface",
+        12 => "Function",
+        13 => "Variable",
+        14 => "Constant",
+        15 => "String",
+        16 => "Number",
+        17 => "Boolean",
+        18 => "Array",
+        19 => "Object",
+        20 => "Key",
+        21 => "Null",
+        22 => "EnumMember",
+        23 => "Struct",
+        24 => "Event",
+        25 => "Operator",
+        26 => "TypeParameter",
+        _ => "Unknown",
+    }
+}
+

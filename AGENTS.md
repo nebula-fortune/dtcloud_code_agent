@@ -56,7 +56,38 @@ cargo fmt                      # 提交前必跑
 
 ## 最近进度(2026-07-05)
 
-### 阶段 4:嵌套子代理 + depth 配置 ✅ 刚完成
+### 阶段 6:LSP callHierarchy 补齐 + 文档对账 ✅ 刚完成
+
+对标 ROADMAP 6.9 LSP —— 此前 `lsp_query.rs` 已落地 definition/hover/references 三类查询,但 ROADMAP 明写的 **callHierarchy** 缺失。本档补齐 + 修文档记账。
+
+- **core `tool-codegraph/src/lsp_query.rs`**:
+  - `Args` 加 `direction: String`(`incoming`/`outgoing`,serde default `outgoing`)+ `default_direction()` helper
+  - `query` enum 加 `"call_hierarchy"`,schema/description 同步
+  - dispatch 加 `call_hierarchy` 分支 → `textDocument/prepareCallHierarchy`
+  - **两阶段协议**:prepare 返回 `CallHierarchyItem[]` → 每个 item 作参数调 `callHierarchy/incomingCalls`(edge `from`,谁调用它)或 `callHierarchy/outgoingCalls`(edge `to`,它调用谁);request id 从 100 递增避免与初始化阶段冲突
+  - 输出每条边一行:`direction  name (kind)  uri:line`,解析 `selectionRange`(回退 `range`)
+  - **新增** `lsp_symbol_kind_str(u64)` —— LSP SymbolKind 枚举 1-26 全映射(File/Module/Class/Method/Function/Struct…)
+  - call_hierarchy 提前 return 前完整走 shutdown+exit+kill(不漏资源清理)
+- **文档对账**(用户重视文档同步):
+  - `ROADMAP.md`:6.9 LSP、6.11 SQLite 标 ✅(此前都标待办但实际已落地);Phase 6c 三项全 ✅
+  - 验证:`session_store.rs` 早已 rusqlite(`sessions.db` + sessions/messages 表),`memory.rs` 早已 SQLite+FTS5(`memory.db` + `entries_fts` BM25)—— ROADMAP 6.11 记账过时已修正
+- **验证**:cargo build -p tool-codegraph 通过
+
+### 阶段 5:vision_model 自动选择 ✅
+
+对标 mimo/OpenCode `vision_model` 体系 —— 国产 VL 一等公民。
+
+- **core `provider_presets.rs`**:`ProviderPreset` 加 `vision: bool`;新增 3 个国产 VL preset(`deepseek-vl2`/`glm-4v`/`qwen-vl-plus`),Claude preset 标 `vision: true`(Sonnet 原生多模态);新增 `list_vision_presets()`;preset 总数 9→12
+- **config `types.rs`**:`Config` 加 `vision_model: Option<String>`(显式覆盖,空=自动选)
+- **core `vision.rs`**(新建,317 行):
+  - `resolve_vision_model()` —— 显式优先 → 否则从 providers 按配置顺序选首个 vision-capable(优先国产 VL)→ 都没有则 `None`
+  - `is_vision_capable()` —— preset 表查表 + 名称启发式(`-vl`/`4v`/`vision`/`vl-plus`/`vl2`,兼容自部署 `myorg/qwen-vl-plus`)
+  - `vision_capability_notice()` —— 生成 `<vision-capability>` 注入文本(对标 mimo `session/system.ts`):当前模型非 vision 时,告知 agent「不能看图」+ 指示派发 vision 子代理(`subagent --model <ref>`)或 OCR 回退
+  - **短路优化**:当前模型已是 vision-capable → 直接返回 `None`,不发 notice(对标 mimo「active is vision → no notice」)
+- **CLI 4 处接入** `build_vision_notice()` helper(`commands/mod.rs`):`run` + `chat` ×2 + `serve`,在 `build_system_prompt` 后拼入 vision notice
+- **测试**:core `vision.rs` 15 个 + `provider_presets` 新增 2 个(vision flag / list_vision_presets),workspace 全量 **675/675** 全过;本档 crate clippy **0 warning**(预存 tui/app.rs 3 warning 与本次无关)
+
+### 阶段 4:嵌套子代理 + depth 配置 ✅
 
 - **core `agent/types.rs`**:`AgentConfig` 加 `max_subagent_depth: u32`(默认 1,0=禁用,1=单层历史行为,N≥2=嵌套 N 层);`Agent` 加运行时 `subagent_depth` 字段(顶层=0,子代理=parent+1)
 - **core `agent/mod.rs`** `execute_subagent`:① 调用前做深度检查(`child_depth > max` 或 `max==0` 即拒);② **关键修复**:把 `with_subagent_capability` 传给子代理(此前遗漏,导致子代理无法再 spawn —— 即"仅单层"的根因);③ 子代理继承 `max_subagent_depth` 预算;④ 返回标识加 `depth=N` 便于调试
@@ -103,16 +134,23 @@ cargo fmt                      # 提交前必跑
 
 | # | 项 | 工作量 | 价值 |
 |---|---|---|---|
-| 🔴 1 | **LSP 集成**(ROADMAP 6.9) | ~12h | `list_symbols`/`find_references` 当前是 regex,大库精度不足 |
-| 🟢 2 | ~~per-path 文件 ACL~~(Codex) | — | ✅ **已落地**(此前记账过时):`sandbox.rs` 的 `read_only_paths`+`forbid_read`+`allow_write` 三原语 + 13 测试 + config/CLI 三层全通 |
-| 🟡 3 | **SQLite 持久化**(6.11) | ~6h | JSONL → SQLite,memory 已有 FTS5 基础可复用 |
-| 🟡 4 | ~~嵌套子代理~~(qwen 新,depth 配置) | — | ✅ 已完成(阶段 4) |
-| 🟡 5 | ~~`/effort` reasoning 控制~~ | — | ✅ 已完成(阶段 3) |
-| 🟡 6 | **vision_model 自动选择**(mimo 新) | ~2h | 国产 VL 一等公民 |
+| 🟡 1 | **LSP 进程池/长驻**(优化项) | ~4h | 现每查询 spawn 一次 rust-analyzer 冷启动昂贵;改成 workspace 级长驻进程 + `didChange` 增量,大库秒级响应 |
+| 🟡 2 | **`/add-dir` 多 root**(ROADMAP P1) | ~3h | 添加额外工作目录(sandbox 同步),多项目工作流 |
+| 🟡 3 | **per-agent 权限集**(OpenCode/ZCode 共项) | ~5h | 每个 agent 自带 Ruleset,Tab 切 agent 即切权限;与现有 `/mode` 热切换同向 |
+| 🔵 4 | **Remote Workspace**(SSH/Docker/WSL) | ~8h | ZCode P3,与 SQLite 持久化正交 |
 
-**小活优先**:剩 #6(~2h)。大活单立项:LSP / SQLite。
+**已清完的活**(防重复劳动):
 
-> **下次开窗口前先验证**:上轮发现「下一步候选」#2 per-path ACL 标为待办但实际已落地(记账过时)。开新窗口做对标/补全前,先 grep 验证目标项是否已存在,别又当待办重做。
+| 原候选 | 状态 | 落地位置 |
+|---|---|---|
+| ~~LSP 集成~~(6.9) | ✅ | `tool-codegraph/src/lsp_query.rs`(第 21 个内置工具,4 类查询含 callHierarchy) |
+| ~~per-path 文件 ACL~~ | ✅ | `sandbox.rs` 三原语 + 13 测试 |
+| ~~SQLite 持久化~~(6.11) | ✅ | `core/session_store.rs`(sessions.db) + `memory.rs`(memory.db+FTS5) |
+| ~~嵌套子代理~~ | ✅ | 阶段 4,`max_subagent_depth` 配置 |
+| ~~`/effort` reasoning~~ | ✅ | 阶段 3 |
+| ~~vision_model 自动选择~~ | ✅ | 阶段 5,`core/vision.rs` + 3 个 VL preset |
+
+> **下次开窗口前先验证**:本表已对账至 2026-07-05,但 ROADMAP 历史记账多次过时。做新活前仍建议 grep 验证目标项是否已存在。
 
 ---
 
@@ -133,7 +171,7 @@ cargo fmt                      # 提交前必跑
 
 ### 测试
 
-- `cargo test --workspace` 全跑(当前 653 测试)
+- `cargo test --workspace` 全跑(当前 675 测试)
 - `cargo clippy --workspace --all-targets` 必须 0 warning 才算完成
 - 新 provider 用 `wiremock` 跑真实 SSE 路径集成测试(参考 `provider-openai/tests/sse_integration.rs`)
 
@@ -152,8 +190,8 @@ cargo fmt                      # 提交前必跑
 
 ## 文档债(开新窗口优先修)
 
-ROADMAP.md 里以下项**标着 🔴/🟡 但实际已 ✅**,下次读 ROADMAP 时先把这些改对,别又当待办重做:
-- bash arity、Token Efficient Mode、多层 AGENTS.md、双轴审批、`/mode` 热切换、Goal Mode、**per-path 文件 ACL**(`read_only_paths`/`forbid_read`/`allow_write` 三原语已全落地,见 sandbox.rs 13 测试)、**嵌套子代理**(阶段 4,`max_subagent_depth` 配置)
+ROADMAP.md 此前以下项**标着 🔴/🟡 但实际已 ✅**,2026-07-05 阶段 6 已对账修正:
+- bash arity、Token Efficient Mode、多层 AGENTS.md、双轴审批、`/mode` 热切换、Goal Mode、**per-path 文件 ACL**(`read_only_paths`/`forbid_read`/`allow_write` 三原语已全落地,见 sandbox.rs 13 测试)、**嵌套子代理**(阶段 4,`max_subagent_depth` 配置)、**vision_model 自动选择**(阶段 5,`core/vision.rs` + 3 个 VL preset)、**LSP 集成**(6.9,`tool-codegraph/lsp_query.rs`,4 类查询含 callHierarchy)、**SQLite 持久化**(6.11,`session_store.rs` + `memory.rs` 均 rusqlite)
 - 另:`provider-claude` crate、`~/code-references/` 体系**尚未记入 ROADMAP**,需补
 
 ---

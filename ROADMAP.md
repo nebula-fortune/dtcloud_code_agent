@@ -198,9 +198,9 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | # | 特性 | 实现要点 |
 |---|------|----------|
-| 6.9 | **LSP 集成** | 新 crate `dtcloud-code-lsp`：tower-lsp 客户端，goToDefinition/findReferences/hover/callHierarchy，自动检测项目语言启动对应 LSP |
+| 6.9 | ~~**LSP 集成**~~ ✅ **已实现** | `crates/tool-codegraph/src/lsp_query.rs`(448→行) | 手写 stdio JSON-RPC LSP 客户端(非 tower-lsp,功能等价零额外依赖)。`detect_lsp()` 按扩展名派发 rust-analyzer/typescript-language-server/pyright-langserver/gopls。支持 4 类查询:`definition`/`hover`/`references`/`call_hierarchy`(incoming+outgoing,两阶段 prepareCallHierarchy→incomingCalls/outgoingCalls,解析 `CallHierarchyItem[]` + `SymbolKind` 映射)。完整 Initialize→initialized→didOpen→query→shutdown→exit 生命周期。第 21 个内置工具,归入 codegraph 家族。`which` 预检 + 安装提示 |
 | ~~6.10 子代理系统~~ | ✅ **已实现**：`subagent::Subagent` 工具，主代理 spawn 子任务（共享 sandbox/gate/registry），结果回灌。第 20 个内置工具。原 ROADMAP 描述的 `@general`/`@explore`/`@scout` 命名角色尚未区分，当前是通用单 agent spawn。 |
-| 6.11 | **SQLite 持久化** | 迁移 JSONL → SQLite（session/消息/memory），结构化查询 + 索引 |
+| 6.11 | ~~**SQLite 持久化**~~ ✅ **已实现** | `crates/core/src/session_store.rs` + `memory.rs`(均 rusqlite `bundled`) | Session:`~/.dtcloud-code/sessions.db`,表 `sessions`(id/project/created/updated/preview)+`messages`(session_id/turn/role/content JSON),`with_db` 封装,`append_message`/`load_session`/`list_sessions`/`delete_session` 全套。Memory:`~/.dtcloud-code/memory.db` + FTS5 虚拟表 `entries_fts`(BM25 评分 + 触发器同步),`MATCH` 查询空时回退 `updated_at DESC`。JSONL 已废弃,`compaction.rs` archive 仍用 jsonl(冷数据归档,合理) |
 
 **Phase 6 总预估**：~23h，完成后对标 OpenCode 核心体验。
 
@@ -281,9 +281,9 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 - [x] ~~6.5 文件变更追踪 + diff 可视化（TUI diff 面板）~~ — **已实现（2026-07-04）**：变更追踪后端早已 git-centric（`git_workflow.rs` auto-commit + `/undo`=`git reset` + `/diff`），本档补 TUI 前端。Ctrl+O 打开 0.85×0.80 大尺寸面板，unified diff 按 marker 着色（品红/黄/青/绿/红/灰）；Tab 切 Diff↔Log（切回 Diff 重拉快照保鲜）；↑↓/PgUp/PgDn/Home/End 滚动（scroll 按行高 clamp），Esc/q 关闭；面板打开期间导航键独占不回灌 chat。`ChangesView` 枚举 + `diff_text`/`diff_scroll` 字段，无新依赖。cargo check + clippy（cli --all-targets）零 warning
 - [x] ~~6.6 `AGENTS.md` 自动生成~~ — **已实现（2026-07-04）**：`init` 重写为生成生态标准 `AGENTS.md`（被 `project_instructions.rs` 工作区层首选，与 Codex/Cursor/Cline/ZCode/OpenCode 互通）。深化静态分析：新增 Workspace Structure 段（解析 Cargo.toml `[workspace] members` / package.json `workspaces`，regex-free，多行+glob+子表过滤）+ Entry Points 段（按语言探测 src/main.rs / index.ts / main.py 等）。检测函数全部重构为纯函数（取 `&[String]`），磁盘 I/O 收敛到 `list_files` + `read_root_text` + `detect_entry_points`。补 Python/Go/Java/CMake 的 build/test/lint/style + node `.eslintrc.*` 多变体。legacy `.dtcloud-code.md` 共存时提示迁移（不删用户文件）。37 个 unit test（语言检测 6 / 命令检测 8 / 风格+保护 6 / Cargo members 6 / Node workspaces 3 / collect_quoted 2 / entry_points 3 / analyze 端到端 3）。
 - [x] ~~6.7 外部编辑器集成~~ — **已实现**（`commands/editor.rs` + chat 内 `\e` 触发，见 `chat/mod.rs`）
-- [ ] 6.9 LSP 集成（`tower-lsp`，goToDefinition/findReferences）
+- [x] ~~6.9 LSP 集成~~ — **已实现**：`tool-codegraph/src/lsp_query.rs`,手写 stdio JSON-RPC 客户端(非 tower-lsp),4 类查询 definition/hover/references/call_hierarchy(incoming+outgoing),`detect_lsp` 按扩展名派发 rust-analyzer/ts-langserver/pyright/gopls。第 21 个内置工具
 - [x] ~~6.10 子代理系统~~ — **已实现**：`subagent::Subagent` 工具（第 20 个内置工具），主代理 spawn 子任务共享 sandbox/gate/registry，结果回灌
-- [ ] 6.11 SQLite 持久化（迁移 JSONL → SQLite，已有 FTS5 基础可复用）
+- [x] ~~6.11 SQLite 持久化~~ — **已实现**：`core/session_store.rs`(sessions.db:sessions+messages 表) + `core/memory.rs`(memory.db + FTS5 BM25),均 rusqlite bundled;JSONL 仅 compaction archive 保留(冷数据)
 
 ### 🔵 ZCode 综合对照（GLM-5.2 御用 ADE，纳入长期视野）
 
