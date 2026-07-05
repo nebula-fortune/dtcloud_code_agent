@@ -53,6 +53,11 @@ pub struct Config {
     #[serde(default)]
     pub goal: GoalConfig,
 
+    /// Auto-distill settings (session-start trigger, 对标 MiMo
+    /// `auto-dream.ts`). Manual `/distill` is unaffected.
+    #[serde(default)]
+    pub distill: DistillConfig,
+
     /// Plugin (MCP server) entries.
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
@@ -252,6 +257,41 @@ pub struct GoalConfig {
     pub judge_model: String,
 }
 
+/// Auto-distill settings (对标 MiMo `auto-dream.ts` 的 `shouldAutoDistill`).
+///
+/// "Auto" here is **not** a cron scheduler — MiMo itself notes "mimocode has
+/// no built-in scheduler" (`distill.txt` Phase 5). The trigger is checked once
+/// at session start: if `auto` is on AND the last auto-distill session is older
+/// than `interval_days` AND the project has enough history to be worth
+/// consolidating, a background distill task is spawned. Otherwise skipped
+/// silently. Manual `/distill` is unaffected by these settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DistillConfig {
+    /// Enable the session-start auto-distill trigger. `false` (default) =
+    /// only manual `/distill` runs, as before this field existed.
+    #[serde(default)]
+    pub auto: bool,
+    /// Minimum days between two auto-distill runs (对标 MiMo
+    /// `DEFAULT_DISTILL_INTERVAL_DAYS = 30`). The first auto-run also
+    /// requires the project to be at least this old, so a fresh checkout
+    /// does not immediately burn a distill pass on near-empty history.
+    #[serde(default = "default_distill_interval_days")]
+    pub interval_days: u32,
+}
+
+fn default_distill_interval_days() -> u32 {
+    30
+}
+
+impl Default for DistillConfig {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            interval_days: default_distill_interval_days(),
+        }
+    }
+}
+
 /// A plugin (MCP server) entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginEntry {
@@ -329,5 +369,40 @@ judge_enabled = true
 "#;
         let c: Config = toml::from_str(toml_text).unwrap();
         assert!(c.goal.judge_enabled);
+    }
+
+    #[test]
+    fn distill_config_defaults_to_disabled() {
+        let d = DistillConfig::default();
+        assert!(!d.auto);
+        assert_eq!(d.interval_days, 30);
+    }
+
+    #[test]
+    fn distill_config_parses_from_toml() {
+        let toml_text = r#"
+auto = true
+interval_days = 7
+"#;
+        let d: DistillConfig = toml::from_str(toml_text).unwrap();
+        assert!(d.auto);
+        assert_eq!(d.interval_days, 7);
+    }
+
+    #[test]
+    fn distill_config_empty_toml_uses_defaults() {
+        let d: DistillConfig = toml::from_str("").unwrap();
+        assert!(!d.auto);
+        assert_eq!(d.interval_days, 30);
+    }
+
+    #[test]
+    fn config_includes_distill_section() {
+        let toml_text = r#"
+[distill]
+auto = true
+"#;
+        let c: Config = toml::from_str(toml_text).unwrap();
+        assert!(c.distill.auto);
     }
 }

@@ -226,6 +226,53 @@ pub fn load_last_session(project_key: &str) -> Option<String> {
     map.get(project_key).cloned()
 }
 
+/// Look up the `created_at` of the most recent session whose id starts with
+/// `id_prefix`, returned as seconds since the UNIX epoch. `None` if no such
+/// session exists yet. 对标 MiMo `auto-dream.ts` querying `MAX(time_created)
+/// WHERE title = 'Auto Distill'` — 本仓 `sessions` 表无 title 列,用 id
+/// 前缀标识 auto 跑(见 `distill::AUTO_DISTILL_ID_PREFIX`).
+///
+/// `created_at` 是 SQLite `datetime('now')` 格式(UTC `YYYY-MM-DD HH:MM:SS`),
+/// 我们用 `strftime('%s', created_at)` 转回 epoch 秒整返.
+#[must_use]
+pub fn last_session_epoch_for_prefix(id_prefix: &str) -> Option<i64> {
+    with_db(|conn| {
+        let epoch: Option<i64> = conn
+            .query_row(
+                "SELECT MAX(strftime('%s', created_at)) FROM sessions \
+                 WHERE id LIKE ?1 || '%'",
+                rusqlite::params![id_prefix],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        Ok(epoch)
+    })
+    .ok()
+    .flatten()
+}
+
+/// Look up the `created_at` of the earliest session ever recorded, as
+/// seconds since the UNIX epoch. `None` if the DB has no sessions. 对标
+/// MiMo `shouldAutoRun` "first time ever" branch —— 用项目最早会话作
+/// 项目起点判断是否值得首次 auto 跑.
+#[must_use]
+pub fn earliest_session_epoch() -> Option<i64> {
+    with_db(|conn| {
+        let epoch: Option<i64> = conn
+            .query_row(
+                "SELECT MIN(strftime('%s', created_at)) FROM sessions",
+                [],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        Ok(epoch)
+    })
+    .ok()
+    .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

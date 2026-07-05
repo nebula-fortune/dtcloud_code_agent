@@ -56,6 +56,23 @@ cargo fmt                      # 提交前必跑
 
 ## 最近进度(2026-07-05)
 
+### 阶段 11:auto-distill 会话启动触发 ✅ 刚完成
+
+候选表只剩档C(24-32h 重型 ROI 存疑)一行,按 AGENTS 自提示转挑参仓其他真未做项。grep 验证七家对照里所有 🔵 P3 项(Guardian LLM/Compose Mode/MultiAgent/exec-server 档C)本仓都真未做但全重型;**auto-distill cron**(阶段10 自标"留后续"项)工时最低且延续阶段10基础设施。读 MiMo 源码 `auto-dream.ts` + `dream.txt` + `distill.txt` 确认形状:**"auto"不是真 cron 调度器**——MiMo 自陈"mimocode has no built-in scheduler",所谓自动=会话启动时检查触发条件(上次同名 session 距今 ≥ interval_days 且项目足够老就 spawn),满足后台 spawn、不满足跳过。轻量纯逻辑无 cron 依赖。
+
+- **改** `core/src/distill.rs`(187→295 行):
+  - `AUTO_DISTILL_ID_PREFIX = "dt-autodistill-"` —— auto 跑专用 session id 前缀(本仓 `sessions` 表无 title 列,用 id 前缀标识对标 MiMo `AUTO_DISTILL_TITLE`)
+  - `AutoDistillDecision` 枚举(`Spawn`/`Skip(reason)`)—— 决策结果 + skip 原因给 caller 印日志(对标 MiMo `log.info("auto-distill skipped — ...")`)
+  - `auto_distill_should_run(auto, interval_days, last_run_age_days, earliest_session_age_days) -> AutoDistillDecision` —— **纯决策函数**(无 I/O/无时钟/无 config crate 依赖;core 是底层不能引用 config),caller 传基本类型。决策矩阵对标 MiMo `shouldAutoRun`:auto 关→skip;上次跑距今 ≥ interval→spawn;首次跑需项目年龄 ≥ interval(防空仓烧 spawn);空 DB→skip "nothing to distill";边界 age==interval→spawn(>=,非 "<")
+  - `auto_distill_task() -> String` —— 拼 task body(对标 MiMo `DISTILL_TASK` getter),reuse `distill_prompt` 作 system prompt + provenance 标"自动 distill 会话启动触发"区分 manual
+  - `auto_distill_session_id(time_tail) -> String` —— 拼 auto 跑 session id(caller 拼时间戳保证唯一)
+  - **8 个单元测试**(disabled 全跳/recent 距近 skip/old 距远 spawn/first-time 老项目 spawn/first-time 新项目 skip/空 DB skip/boundary 等于 spawn/task provenance/session id 前缀 disjoint)全过
+- **改** `core/src/session_store.rs`:加 `last_session_epoch_for_prefix(id_prefix) -> Option<i64>` + `earliest_session_epoch() -> Option<i64>`——查指定 id 前缀的最近 created_at 时间戳 + 全仓最早 session 时间戳,用 SQLite `strftime('%s', created_at)` 转回 epoch 秒(对标 MiMo 查 `MAX(time_created)` / `MIN(time_created)`)
+- **改** `config/src/types.rs`:加 `DistillConfig` 段(`auto: bool` 默认 false / `interval_days: u32` 默认 30 对标 MiMo `DEFAULT_DISTILL_INTERVAL_DAYS`)+ 接入 `Config.distill` 字段;`Default` impl;4 个单元测试(defaults/parses/empty_toml/includes_section)全过
+- **改** `cli/src/commands/chat/mod.rs`:会话入口 bg_manager 建后、欢迎语后、stdin 建前插触发逻辑——`config.distill.auto` 开才查;算 now_epoch + last_run_age + earliest_age;调 `auto_distill_should_run`;Spawn 且 bg 未满才 spawn(`auto_distill_task` 注 bg_manager);Skip 印 `[auto-distill skipped: <reason>]` 暗色;manual `/distill` 不受影响
+- **范围取舍**:本档只做**会话启动一次性检查**(对标 MiMo `shouldAutoDistill`),不做真 cron 调度器(MiMo 自陈无;需后台 daemon + timer,留后续);不做 dream(MiMo `dream.txt` 是 memory consolidation,本仓已有 `memory.rs` FTS5 + `bg_session`,与 distill 不同目的,留后续)
+- **验证**:cargo check --workspace 通过;cargo fmt 干净;cargo clippy 本次 3 crate(core+config+cli)零 warning(预存 tui/app.rs 3 warning 与本次无关);cargo test --workspace 全量全过 **727/727**(0 failed,原 715 → 727,新增 12 个单元测试:core distill 8 + config 4)
+
 ### 阶段 10:`/distill` workflow packaging ✅ 刚完成
 
 对标「下一步候选」——档C 重型(24-32h)跳了,转挑 ROADMAP P1 共识项里 ROI 最高的真未做项。先 grep 验证四项 P1 候选(subagents 已落地是 ROADMAP 唐记账过时、编辑格式工厂自标非缺口、Build→Apply 是 read-only 进阶形态需先有 read-only 成熟、**`/distill` 真未做且唯一真 P1 共识项**),再读 MiMo 源码(`agent/prompt/distill.txt` + `command/index.ts Default.DISTILL` + `auto-dream.ts`)确认形状:本质 agent-as-prompt,给 distill prompt → spawn 子 agent → 子 agent 用 bash + SQLite 查 trajectory DB → 落盘 skill/command。
@@ -210,12 +227,13 @@ cargo fmt                      # 提交前必跑
 |---|---|---|---|
 | 🔵 6 | **Remote Workspace 档C**(对标 Codex exec-server) | ~24-32h | Noise 协议+WebSocket 中继,独立 crate,远端 FileSystem+Process trait;产品级隔离,对标 `codex-rs/exec-server/` 40+ 文件 |
 
-> **下一项已对账至 2026-07-05**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地,「已清完的活」表已对账。剩档C 为后续阶段——档C 是重型方案(Noise+WebSocket 独立 crate),开做前需与用户确认范围。**档C ROI 不一定高**(档A+档B SSH 路径已够用),可考虑转挑参仓其他对标项(OpenCode Plan/Build、Aider 编辑格式工厂、Build→Apply 提案层等)。
+> **下一项已对账至 2026-07-05**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地、**auto-distill 会话启动触发**(阶段 11)已落地,「已清完的活」表已对账。剩档C 为后续阶段——档C 是重型方案(Noise+WebSocket 独立 crate),开做前需与用户确认范围。**档C ROI 不一定高**(档A+档B SSH 路径已够用),可考虑转挑参仓其他对标项(OpenCode Plan/Build、Aider 编辑格式工厂、Build→Apply 提案层、Guardian LLM 审查器、Compose Mode 等)。
 
 **已清完的活**(防重复劳动):
 
 | 原候选 | 状态 | 落地位置 |
 |---|---|---|
+| ~~auto-distill 会话启动触发~~(阶段10 自标"留后续") | ✅ | 阶段 11,`core/src/distill.rs`(`AUTO_DISTILL_ID_PREFIX`+`AutoDistillDecision`+`auto_distill_should_run` 纯决策函数+`auto_distill_task`+`auto_distill_session_id`,8 测试)+ `config/src/types.rs`(`DistillConfig` 段 4 测试)+ `session_store.rs`(`last_session_epoch_for_prefix`+`earliest_session_epoch`)+ `chat/mod.rs` 启动时一次性触发逻辑 |
 | ~~Remote Workspace 档B~~(原 #5 全 FileSystem proxy) | ✅ | 阶段 9,`tool-builtin/src/remote_fs.rs`(execute_ssh/execute_ssh_stdin/shell_quote)+ 7 个 FileSystem 工具挂 `Option<Arc<RemoteTarget>>` + `with_remote()` + `all_builtins` 扩 attach |
 | ~~Remote Workspace 档A~~(原 #4 轻量) | ✅ | 阶段 8,`core/src/remote.rs` + `tool-builtin/bash.rs` SSH 路由 + `main.rs --remote` flag |
 | ~~`/add-dir` 多 root~~(原 #2) | ✅ | chat REPL `commands/chat/mod.rs` + TUI `tui/app.rs` + helper `commands/mod.rs::build_sandbox_with_extras` 三处,canonicalise+dedupe+rebuild sandbox;`sandbox.rs::write_in_extra_allow_write_dir_allowed` 回归测试 |

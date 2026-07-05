@@ -129,6 +129,51 @@ pub async fn chat(
     eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — AI 编码助手");
     eprintln!("输入你的问题，按 Enter 发送。Ctrl-C 取消，Ctrl-D 退出。\n");
 
+    // Auto-distill trigger (对标 MiMo `auto-dream.ts` `shouldAutoDistill`).
+    // One-shot check at session start: if `[distill].auto` is on AND the last
+    // auto-distill run is older than `interval_days` ago AND the project has
+    // enough history, spawn a background distill task silently. This is NOT a
+    // cron scheduler — MiMo itself notes "no built-in scheduler"; the check
+    // runs once here, never on a timer. Manual `/distill` is unaffected.
+    if config.distill.auto {
+        let now_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let secs_per_day: i64 = 86400;
+        let last_run_age = dtcloud_code_core::session_store::last_session_epoch_for_prefix(
+            dtcloud_code_core::distill::AUTO_DISTILL_ID_PREFIX,
+        )
+        .map(|ep| {
+            let elapsed = now_epoch.saturating_sub(ep).max(0);
+            (elapsed / secs_per_day) as u32
+        });
+        let earliest_age = dtcloud_code_core::session_store::earliest_session_epoch().map(|ep| {
+            let elapsed = now_epoch.saturating_sub(ep).max(0);
+            (elapsed / secs_per_day) as u32
+        });
+        match dtcloud_code_core::distill::auto_distill_should_run(
+            config.distill.auto,
+            config.distill.interval_days,
+            last_run_age,
+            earliest_age,
+        ) {
+            dtcloud_code_core::distill::AutoDistillDecision::Spawn => {
+                if !bg_manager.is_full() {
+                    let task = dtcloud_code_core::distill::auto_distill_task();
+                    let id = bg_manager.spawn(task, agent.clone(), bg_tx.clone());
+                    eprintln!(
+                        "\x1b[1;36m[auto-distill bg #{id} spawned]\x1b[0m \x1b[2m(interval {}d, 后台回顾近期工作流并打包高置信度候选为 skill/command;用 /bg list 查进度,改 [distill].auto=false 可关)\x1b[0m",
+                        config.distill.interval_days
+                    );
+                }
+            }
+            dtcloud_code_core::distill::AutoDistillDecision::Skip(reason) => {
+                eprintln!("\x1b[2m[auto-distill skipped: {reason}]\x1b[0m");
+            }
+        }
+    }
+
     // Runtime sandbox state: `/add-dir` appends writable roots, `/mode`
     // hot-switches the preset. The two interact: switching mode must rebuild
     // the sandbox with the current preset *and* the accumulated extras, so we
