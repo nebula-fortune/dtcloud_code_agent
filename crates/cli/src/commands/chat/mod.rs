@@ -269,6 +269,103 @@ pub async fn chat(
             continue;
         }
 
+        // Handle `/plan [task]` — Plan/Build dual-agent (对标 OpenCode
+        // Plan/Build dual primary agents). `/plan <task>` 切到 plan mode
+        // (ReadOnly sandbox + plans-dir exception) 并把 plan_prompt 作系统
+        // 前缀注入该轮,agent 落盘 plan 到 `.dtcloud-code/plans/`;`/plan exit`
+        // 切到 build mode 开始执行。Intercepted here (not in handlers.rs) because
+        // it needs the same `config` + `build_*` helpers as `/mode`, and must
+        // mutate `current_sandbox_mode` so a subsequent `/add-dir` or `/mode`
+        // rebuild preserves the new preset.
+        if input == "/plan" || input.starts_with("/plan ") {
+            let args = input.strip_prefix("/plan").unwrap_or("").trim();
+            if args.is_empty() {
+                eprintln!("\x1b[1;36m/plan:\x1b[0m Plan/Build 双主代理 (对标 OpenCode)");
+                eprintln!("  /plan <task>    — 切到 plan mode,探查代码并落盘 plan 到 .dtcloud-code/plans/");
+                eprintln!("  /plan exit      — 切到 build mode (workspace-write + Auto Edit) 开始执行 plan");
+                eprintln!("  \x1b[2m(plan mode 下:只读探查 + 拒子代理 spawn + 只能写 .dtcloud-code/plans/*.md)\x1b[0m");
+                continue;
+            }
+            if args.eq_ignore_ascii_case("exit") || args.eq_ignore_ascii_case("done") {
+                // Switch to build mode (对标 OpenCode plan_exit tool's "switch
+                // to build agent" — here a slash, since ReadOnly can't call tools).
+                let preset = dtcloud_code_permission::ModePreset::by_name("build")
+                    .expect("build preset always exists");
+                current_sandbox_mode = preset.sandbox;
+                let gate = build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
+                let sb = super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
+                let net = super::build_network_sandbox(&config, preset.sandbox);
+                let mut a = agent.lock().await;
+                a.set_permission_gate(gate);
+                a.set_sandbox(sb);
+                a.set_network_sandbox(net);
+                drop(a);
+                eprintln!(
+                    "\x1b[1;36m已切到 build mode → {}  开始执行 plan。用 /mode plan 回切。\x1b[0m",
+                    preset.label()
+                );
+                continue;
+            }
+            // `/plan <task>` — enter plan mode, then run the agent with the
+            // plan system prompt prepended so it surveys + 落盘 the plan file.
+            let preset = dtcloud_code_permission::ModePreset::by_name("plan")
+                .expect("plan preset always exists");
+            current_sandbox_mode = preset.sandbox;
+            let gate = build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
+            let sb = super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
+            let net = super::build_network_sandbox(&config, preset.sandbox);
+            {
+                let mut a = agent.lock().await;
+                a.set_permission_gate(gate);
+                a.set_sandbox(sb);
+                a.set_network_sandbox(net);
+            }
+            eprintln!(
+                "\x1b[1;36m已切到 plan mode → {}  探查 + 落盘 plan...\x1b[0m",
+                preset.label()
+            );
+            // Compose the run: plan_prompt as the system-level instruction
+            // prefix, then the user's task. The agent runs one turn under the
+            // ReadOnly sandbox (+ plans-dir write exception), 落盘 the plan,
+            // and tells the user to `/plan exit` when done.
+            let now_epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let plan_file = dtcloud_code_core::plan::plan_path(&cwd, args, now_epoch);
+            let plan_hint = format!(
+                "把最终 plan 写到这个文件(用 write_file 工具;plan mode 下该路径可写):\n  {}\n\
+                 plan 文件格式见 system 指令。写完 plan 后告诉用户用 `/plan exit` 切到 build mode 开始执行。\n\n\
+                 ## 用户任务\n{}",
+                plan_file.display(),
+                args,
+            );
+            let run_input = format!(
+                "{}\n\n---\n\n{}",
+                dtcloud_code_core::plan::plan_prompt(),
+                plan_hint,
+            );
+            let mut a = agent.lock().await;
+            let result = a.run(&run_input).await;
+            drop(a);
+            match result {
+                Ok(()) => {
+                    eprintln!("{}", dtcloud_code_core::plan::plan_exit_notice(&plan_file));
+                }
+                Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+                    eprintln!("\n\x1b[33m已取消。\x1b[0m");
+                }
+                Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
+                    eprintln!("\n\x1b[33m超过最大步数。plan 可能未完整落盘。\x1b[0m");
+                }
+                Err(e) => {
+                    eprintln!("\n\x1b[31mplan 错误:\x1b[0m {e}");
+                }
+            }
+            continue;
+        }
+
         // Handle `/add-dir <path>` — runtime add of a writable directory to
         // the sandbox (multi-root workflow). The path is canonicalised; the
         // access preset is unchanged, so the existing mode is reused.

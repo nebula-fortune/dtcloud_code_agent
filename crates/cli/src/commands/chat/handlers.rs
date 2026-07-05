@@ -23,6 +23,7 @@ pub async fn handle_slash_command(
             eprintln!("  /diff                        — 查看当前工作区与 HEAD 的差异 (git diff)");
             eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
             eprintln!("  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启");
+            eprintln!("  /plan [task]                — Plan/Build 双主代理 (对标 OpenCode)：/plan <task> 落盘 plan；/plan exit 切 build 执行");
             eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启)");
             eprintln!("  /effort [level]              — 查看/切换 reasoning 强度 (low/medium/high，DeepSeek-R1/o-series/GLM/Anthropic 热生效)");
             eprintln!("  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)");

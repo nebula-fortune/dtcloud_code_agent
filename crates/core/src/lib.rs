@@ -14,6 +14,7 @@ pub mod goal_judge;
 
 pub mod message;
 pub mod network;
+pub mod plan;
 pub mod plugin_install;
 pub mod project_instructions;
 pub mod provider;

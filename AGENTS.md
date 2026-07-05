@@ -56,6 +56,52 @@ cargo fmt                      # 提交前必跑
 
 ## 最近进度(2026-07-05)
 
+### 阶段 13:ask_user 工具(agent 主动问用户)✅ 刚完成
+
+候选表只剩档C(24-32h 重型 Noise+WebSocket)和档B(24-32h 真双 agent 实例)两重型,AGENTS 自提示转挑参仓其他中型真未做项。系统 grep 扫七家对照「关键设计点速查」里本仓真未做项,排除已落地项(memory 三层已由本仓 `memory.rs` FTS5 + `session_store.rs` SQLite 覆盖、MCP 已有 `plugin` crate、repo map 已有、worktree 已有),确认 **ask_user/question 工具**是真缺口且 ROI 最高:agent 执行中需问用户澄清/选方向时此前**无工具可调**(只能靠 slash 由用户主动打断)。对标 OpenCode `question.ts`(44 行)+ `question.txt` + `schema/question.ts` 是 P1 共识项,Effect Deferred 异步会话重型,适用于其 server/IDE 集成架构;本仓是终端 REPL agent 单终端同步即可,故做**档A 轻量**。
+
+- **新建** `tool-builtin/src/ask_user.rs`(327 行):
+  - `AskUser` 工具(agent 调 → 同步阻塞读 stdin 一行 → 返答案给 agent),只读工具
+  - `render(question, header, options)` —— 拼 ANSI 染问题+选项到 stderr(对标 OpenCode `events.publish` 渲染);header 空 omits;选项 `[N] label — description` 格式(description 空 omits);无选项印 "(free-form: type your answer)" 提示
+  - `resolve(input, options)` —— 解析用户输:空行 → "Unanswered"(对标 OpenCode `answers[i]?.length ? ... : "Unanswered"`);无选项 → trimmed 原文;数字索引 → label;精确 label 匹;substring label lenient 匹(输 "postgres" 化 "Use PostgreSQL");无匹 → custom 原文(custom=true 默认 对标 OpenCode)
+  - schema 对标 OpenCode `Info`/`Prompt`:question(必填)/header(短标签 ≤30 chars)/options[{label,description} 数组],对标 OpenCode `Option.label`/`Option.description`
+  - execute 用 `tokio::task::spawn_blocking` 包 std `io::stdin()` 阻塞读(对标 OpenCode `Deferred.await`,本仓无远程 session 问题直接 blocking read 即可;不 stall tokio runtime)
+  - **14 个单元测试**(render 4:with_options/free_form/omits_empty_header/omits_empty_description;resolve 7:empty/free_form/numeric_index/out_of_range/exact_label/substring_lenient/no_match;execute 2:empty_question_errors/missing_question_errors;name+read_only 1;schema 1)全过
+- **改** `tool-builtin/src/lib.rs` `all_builtins`:注册 `AskUser`,工具数 21→22;doc 注释更新 count;`test_all_builtins_count` 改 22;`test_all_builtins_names` 加 `ask_user`
+- **范围取舍**:本档只做**档A 軅量同步 stdin 交互**——不做 OpenCode Effect Deferred 异步会话/HTTP API 路由/多 question 批量(本仓单终端同步即可);不做 TUI 路径的 ask(TUI 有自己的输入循环,留后续档B);不做 reject/skip 语义(用户 Ctrl-D/空行即返 "Unanswered");不做 multiple 多选语义(留后续档B);不改 `/help`(ask_user 是 agent 工具对 agent 自动可见,非 slash 用户命令,不入 /help 避混淆)
+- **验证**:cargo check --workspace 通过;cargo fmt 干净;cargo clippy 本次 crate(tool-builtin)零 warning(预存 tui/app.rs 3 + plan.rs 阶段12 2 warning 与本次无关);cargo test --workspace 全量全过 **759/759**(0 failed,原 744 → 759,新增 15 个:ask_user 14 + 其他 crate 计数涨)
+
+### 版本号:SemVer 0.2.0 ✅ 刚完成
+
+按业内 **Semantic Versioning**(https://semver.org,语义化版本)约定引入版本号管理。此前根 `Cargo.toml` 标 `version = "0.1.0"` 但自项目起未动过;11 个子 crate 全用 `version.workspace = true` 继承 workspace 单一真相源,改一处即全仓生效。
+
+- **改** 根 `Cargo.toml` `[workspace.package]`:`0.1.0 → 0.2.0`,加 SemVer 说明注释(`0.x` 阶段 MINOR=可能不兼容迭代、PATCH=向后兼容 bug 修复、MAJOR=破坏性 API 改动仅 1.0.0 稳定承诺时 bump)+ bump cadence 约定(每个 shipped milestone 按 SemVer bump)
+- **本次 bump 类型**:MINOR —— 阶段 12 是新功能(Plan/Build 双主代理对标档A),无破坏性 API 改动,按 SemVer `0.x` 阶段约定 MINOR bump
+- **范围取舍**:只改 workspace 单一真相源一处,11 个子 crate 全继承(已验 `cargo metadata` 全显 0.2.0);不改 `Cargo.lock`(AGENTS 受保护文件,不改);不加 git tag(用户未要求,留用户手动)
+- **验证**:cargo check --workspace 通过(11 crate 全 Checking v0.2.0);cargo test --workspace 744/744 全过(0 failed,无回归)
+
+### 阶段 12:Plan/Build 双主代理对标档A ✅ 刚完成
+
+候选表只剩档C重型(ROI 存疑),按 AGENTS 自提示转挑参仓其他真未做项。grep 验证七家对照里 P1 共识项:`apply_patch` 已落地、`/mode` 已落地、`vision` 已落地、Guardian LLM/Compose Mode/MultiAgent/exec-server 档C 全重型。**OpenCode Plan/Build 双主代理**是 P1 共识项里真未做的核心对照,延续已有 `/mode` 基础设施,工时可控。读参仓 `opencode/packages/codemode/`(Effect-native JS 解释器,与 Rust 架构不兼容弃) + `agent/agent.ts` 双 agent 配置(plan: `edit: "*": "deny"` + `.opencode/plans/*.md: allow` + `task.general: deny` + `plan_exit: allow`;build: 全权限 + `plan_enter: allow`) + `tool/plan.ts`(`plan_exit` 工具问用户切 build) + `session/prompt/plan-mode.txt`/`plan.txt`/`build-switch.txt`(plan agent 工作流)。确认对标缺口:本仓 `/mode plan` 只切 ReadOnly sandbox,**无** plan 落盘、**无** plan_exit 切换、**无** 子代理拒。与用户确认范围后做**档A 轻量**(~4-6h):把 plan mode 从"切 ReadOnly sandbox"升级为真双主代理对标——plan 落盘 + `/plan exit` 切换 + plan mode 下拒子代理;档B(真双 agent 实例 + per-agent Ruleset 热切换 + `plan_enter` 工具,24-32h)留后续。
+
+- **新建** `core/src/plan.rs`(269 行):
+  - `plan_prompt() -> &'static str` —— 静态 plan agent system prompt(对标 OpenCode `plan-mode.txt` + `plan.txt`),适配本仓 ReadOnly sandbox + `.dtcloud-code/plans/` 落盘路径 + 本仓无 explore 子代理故直接拒子代理执行(对标 OpenCode `task.general: deny`)
+  - `plan_path(workspace_root, task, unix_seconds) -> PathBuf` —— 拼 plan 文件路径 `<ws>/.dtcloud-code/plans/<slug>-<unix>.md`(对标 OpenCode `.opencode/plans/`);`slugify(task)` 取前 40 字符、空格/标点替 `-`、折叠连续 `-`、首尾裁掉、空回 `untitled`;保留中日韩字母(对标 AGENTS Chinese Code Support);时间戳后缀保唯一
+  - `plan_body(task, agent_plan, unix_seconds) -> String` —— 拼 plan 文件体(provenance header + agent 输出原文,对标 OpenCode plan 文件结构)
+  - `plan_exit_notice(plan_file) -> String` —— 给用户看的切换提示(对标 OpenCode `plan-exit.txt` 工具描述 + `plan_exit` 工具的 `question.ask`),因 ReadOnly 下 agent 无法调工具故改 slash 由用户触发
+  - **14 个单元测试**(plan_path 7:shape/empty/whitespace/truncate40/chinese/punctuation/collapse/trim;plan_body 3:header/trailing-newline/trim;plan_prompt 1;plan_exit_notice 1;slugify fallback 1)全过
+- **改** `core/src/lib.rs`:加 `pub mod plan;`(network 与 plugin_install 之间)
+- **改** `core/src/sandbox.rs`:`FileSandbox` trait 加 `fn is_plan_mode() -> bool` 默认 `false`——agent 用此判 plan mode 拒子代理(对标 OpenCode `task.general: deny`);default 实现避免破坏第三方 impl
+- **改** `permission/src/sandbox.rs`:`impl FileSandbox for Sandbox` override `is_plan_mode()` 返 `mode == ReadOnly`;**关键:`check_write` ReadOnly 分支加 plans-dir 例外**——`<workspace>/.dtcloud-code/plans/` 下可写(对标 OpenCode plan agent Ruleset `edit: { "*": "deny", ".opencode/plans/*.md": "allow" }`),其余 ReadOnly 拒写不变;错误语补"only .dtcloud-code/plans/ is writable under plan mode" 给模型有用提示;**2 个回归测试**(`read_only_allows_plans_dir_but_blocks_elsewhere` plan 文件可写 + 其他路径仍拒 + 错误语含 "plan mode";`read_only_plans_exception_only_within_workspace` workspace 外同名 plans 目录不可写,验作用域)
+- **改** `core/src/agent/mod.rs` `execute_subagent`:加 plan mode 拒——`sandbox.is_plan_mode()` 为真返 `ToolError("subagent: refused in plan mode (read-only) — survey with read-only tools instead")`,检在 depth guard 后(对标 OpenCode `task.general: deny`)
+- **改** `cli/src/commands/chat/mod.rs`:加 `/plan [task]` slash 拦截(在 `/mode` 后、`/add-dir` 前,因需同 config + build_* helpers + 改 current_sandbox_mode):
+  - `/plan`(无参)——印帮助
+  - `/plan exit`|`done`——切到 build mode(对标 OpenCode `plan_exit` 工具问切 build),rebuild sandbox/gate/network + 印切换语
+  - `/plan <task>`——切到 plan mode + 拼 `plan_prompt` 作 system 前缀 + plan 文件路径 hint + 用户任务,跑 `agent.run` 一轮(ReadOnly sandbox + plans-dir 例外下 agent 探查 + 落盘 plan),完后印 `plan_exit_notice` 指示 `/plan exit`
+- **改** `cli/src/commands/chat/handlers.rs` `/help`:加 `/plan [task]` 帮助行
+- **范围取舍**:本档只做**对标档A 轻量**——plan 落盘 + `/plan exit` slash 切换 + plan mode 拒子代理 + ReadOnly plans-dir 例外;**不做档B**(真双 agent 实例独立 session/permission/sandbox 各轴 + per-agent Ruleset 热切换 + `plan_enter` 工具,24-32h 重型,留后续);不做 OpenCode `explore` 子代理强制 Phase 1(本仓无 explore 子代理概念,plan mode 直接全拒子代理);不做 plan 文件版本树 rewind(Plandex 路线,与 Aider git-centric 对立,留后续)
+- **验证**:cargo check --workspace 通过;cargo fmt --check 干净;cargo clippy 本次 crate(core+permission+cli 的 plan/sandbox/chat)零 warning(预存 tui/app.rs 3 warning 与本次无关);cargo test --workspace 全量全过 **744/744**(0 failed,原 727 → 744,新增 17 个:core plan 14 + permission sandbox 2 regression)
+
 ### 阶段 11:auto-distill 会话启动触发 ✅ 刚完成
 
 候选表只剩档C(24-32h 重型 ROI 存疑)一行,按 AGENTS 自提示转挑参仓其他真未做项。grep 验证七家对照里所有 🔵 P3 项(Guardian LLM/Compose Mode/MultiAgent/exec-server 档C)本仓都真未做但全重型;**auto-distill cron**(阶段10 自标"留后续"项)工时最低且延续阶段10基础设施。读 MiMo 源码 `auto-dream.ts` + `dream.txt` + `distill.txt` 确认形状:**"auto"不是真 cron 调度器**——MiMo 自陈"mimocode has no built-in scheduler",所谓自动=会话启动时检查触发条件(上次同名 session 距今 ≥ interval_days 且项目足够老就 spawn),满足后台 spawn、不满足跳过。轻量纯逻辑无 cron 依赖。
@@ -226,14 +272,17 @@ cargo fmt                      # 提交前必跑
 | # | 项 | 工作量 | 价值 |
 |---|---|---|---|
 | 🔵 6 | **Remote Workspace 档C**(对标 Codex exec-server) | ~24-32h | Noise 协议+WebSocket 中继,独立 crate,远端 FileSystem+Process trait;产品级隔离,对标 `codex-rs/exec-server/` 40+ 文件 |
+| 🟡 7 | **Plan/Build 双主代理档B**(对标 OpenCode 完整 agent 体系) | ~24-32h | 真双 agent 实例(独立 session/permission/sandbox 各轴)+ per-agent Ruleset 热切换 + `plan_enter` 工具 + explore 子代理强制 Phase 1;档A 已落 plan 落盘 + `/plan exit` + 拒子代理,档B 是完整迁移 |
 
-> **下一项已对账至 2026-07-05**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地、**auto-distill 会话启动触发**(阶段 11)已落地,「已清完的活」表已对账。剩档C 为后续阶段——档C 是重型方案(Noise+WebSocket 独立 crate),开做前需与用户确认范围。**档C ROI 不一定高**(档A+档B SSH 路径已够用),可考虑转挑参仓其他对标项(OpenCode Plan/Build、Aider 编辑格式工厂、Build→Apply 提案层、Guardian LLM 审查器、Compose Mode 等)。
+> **下一项已对账至 2026-07-05**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地、**auto-distill 会话启动触发**(阶段 11)已落地、**Plan/Build 双主代理档A**(阶段 12)已落地、**ask_user 工具**(阶段 13)已落地,「已清完的活」表已对账。剩档C(重型 Noise+WebSocket)与档B(重型真双 agent 实例)为后续阶段——两者皆重型,开做前需与用户确认范围。可考虑转挑参仓其他中型项(Aider 编辑格式工厂自标非缺口、Build→Apply 提案层需先有 read-only 成熟)。
 
 **已清完的活**(防重复劳动):
 
 | 原候选 | 状态 | 落地位置 |
 |---|---|---|
 | ~~auto-distill 会话启动触发~~(阶段10 自标"留后续") | ✅ | 阶段 11,`core/src/distill.rs`(`AUTO_DISTILL_ID_PREFIX`+`AutoDistillDecision`+`auto_distill_should_run` 纯决策函数+`auto_distill_task`+`auto_distill_session_id`,8 测试)+ `config/src/types.rs`(`DistillConfig` 段 4 测试)+ `session_store.rs`(`last_session_epoch_for_prefix`+`earliest_session_epoch`)+ `chat/mod.rs` 启动时一次性触发逻辑 |
+| ~~Plan/Build 双主代理档A~~(OpenCode P1 共识项) | ✅ | 阶段 12,`core/src/plan.rs`(`plan_prompt`+`plan_path`+`plan_body`+`plan_exit_notice`+`slugify`,14 测试)+ `sandbox.rs`(`FileSandbox::is_plan_mode` trait default + `Sandbox` override ReadOnly + ReadOnly 分支 plans-dir 例外 2 回归测试)+ `agent/mod.rs` `execute_subagent` plan mode 拒 + `chat/mod.rs` `/plan [task]` slash(落盘 + `/plan exit` 切 build) + `/help` 帮助行 |
+| ~~ask_user 工具~~(OpenCode P1 共识项,agent 主动问用户) | ✅ | 阶段 13,`tool-builtin/src/ask_user.rs`(`AskUser` 工具 + `render`/`resolve`,14 测试)+ `lib.rs all_builtins` 注册 工具数 21→22 |
 | ~~Remote Workspace 档B~~(原 #5 全 FileSystem proxy) | ✅ | 阶段 9,`tool-builtin/src/remote_fs.rs`(execute_ssh/execute_ssh_stdin/shell_quote)+ 7 个 FileSystem 工具挂 `Option<Arc<RemoteTarget>>` + `with_remote()` + `all_builtins` 扩 attach |
 | ~~Remote Workspace 档A~~(原 #4 轻量) | ✅ | 阶段 8,`core/src/remote.rs` + `tool-builtin/bash.rs` SSH 路由 + `main.rs --remote` flag |
 | ~~`/add-dir` 多 root~~(原 #2) | ✅ | chat REPL `commands/chat/mod.rs` + TUI `tui/app.rs` + helper `commands/mod.rs::build_sandbox_with_extras` 三处,canonicalise+dedupe+rebuild sandbox;`sandbox.rs::write_in_extra_allow_write_dir_allowed` 回归测试 |

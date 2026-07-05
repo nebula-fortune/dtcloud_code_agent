@@ -21,4 +21,12 @@ pub trait FileSandbox: Send + Sync {
 
     /// Check whether a path may be read.
     fn check_read(&self, path: &Path) -> std::result::Result<(), String>;
+
+    /// Whether this sandbox is in plan (read-only) mode — the agent uses this
+    /// to refuse sub-agent spawns under plan mode (对标 OpenCode `task.general:
+    /// deny` in plan agent's Ruleset). Default `false`; the concrete `Sandbox`
+    /// overrides it when `mode == ReadOnly`.
+    fn is_plan_mode(&self) -> bool {
+        false
+    }
 }

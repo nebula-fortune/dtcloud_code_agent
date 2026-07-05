@@ -17,7 +17,15 @@ members = [
 
 [workspace.package]
 edition = "2021"
-version = "0.1.0"
+# Semantic Versioning (https://semver.org). Workspace-wide single source of
+# truth — every member crate inherits via `version.workspace = true`.
+# 0.x stage: MINOR = possibly-incompatible iteration (no compat guarantees
+# between 0.x.y and 0.(x+1).0), PATCH = backward-compatible bug fix.
+# Bump cadence: each shipped milestone bumps per SemVer rules below.
+#   - MINOR: backward-compatible new feature (default for our per-stage work)
+#   - PATCH: backward-compatible bug fix
+#   - MAJOR: breaking API change (only on first stable 1.0.0 release commitment)
+version = "0.2.0"
 rust-version = "1.75"
 license = "MIT"
 repository = "https://github.com/nebula/DeepSeek-Rust"

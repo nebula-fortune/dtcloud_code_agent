@@ -86,9 +86,19 @@ impl Sandbox {
 
         // ReadOnly: reject every write before path checks. The error mentions
         // the preset so the model can surface a useful hint to the user.
+        // EXCEPTION: the plan directory `<workspace>/.dtcloud-code/plans/` is
+        // writable under ReadOnly (对标 OpenCode plan agent's Ruleset
+        // `edit: { "*": "deny", ".opencode/plans/*.md": "allow" }`). This is
+        // the plan agent's落盘 path — `/plan` writes the plan file there so the
+        // user can review/approve before switching to build mode.
         if matches!(self.mode, SandboxMode::ReadOnly) {
+            let plans_dir = self.workspace_root.join(".dtcloud-code").join("plans");
+            let plans_resolved = plans_dir.canonicalize().unwrap_or(plans_dir);
+            if resolved.starts_with(&plans_resolved) {
+                return Ok(());
+            }
             return Err(format!(
-                "write to '{}' blocked by read-only sandbox (switch to --sandbox workspace-write to allow writes)",
+                "write to '{}' blocked by read-only sandbox (switch to --sandbox workspace-write to allow writes; only .dtcloud-code/plans/ is writable under plan mode)",
                 path.display()
             ));
         }
@@ -280,6 +290,12 @@ impl FileSandbox for Sandbox {
     fn check_read(&self, path: &Path) -> std::result::Result<(), String> {
         Sandbox::check_read(self, path)
     }
+
+    /// Plan mode = ReadOnly sandbox (对标 OpenCode plan agent's read-only Ruleset).
+    /// The agent checks this to refuse sub-agent spawns under plan mode.
+    fn is_plan_mode(&self) -> bool {
+        matches!(self.mode, SandboxMode::ReadOnly)
+    }
 }
 
 #[cfg(test)]
@@ -402,6 +418,59 @@ mod tests {
             "error should mention the preset"
         );
         std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// Regression for `/plan` plan-dir exception (对标 OpenCode plan agent's
+    /// `.opencode/plans/*.md: allow` under `edit: "*": "deny"`). ReadOnly sandbox
+    /// must allow writes to `<workspace>/.dtcloud-code/plans/` so the plan agent
+    /// can落盘 its plan, while still blocking every other write.
+    #[test]
+    fn read_only_allows_plans_dir_but_blocks_elsewhere() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_plan");
+        std::fs::create_dir_all(&tmp).unwrap();
+        // Pre-create the plans dir so canonicalize resolves (the exception
+        // canonicalizes lazily; a non-existent dir still matches lexically via
+        // the unwrap_or fallback, but creating it exercises the canonical path).
+        std::fs::create_dir_all(tmp.join(".dtcloud-code").join("plans")).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::ReadOnly);
+
+        // Write to the plans dir is allowed.
+        let plan_file = tmp.join(".dtcloud-code").join("plans").join("fix-bug-1.md");
+        assert!(
+            sb.check_write(&plan_file).is_ok(),
+            "plan dir writes must be allowed under ReadOnly"
+        );
+
+        // Every other write is still blocked.
+        let elsewhere = tmp.join("src.rs");
+        let res = sb.check_write(&elsewhere);
+        let err = res.unwrap_err();
+        assert!(
+            err.contains("plan mode"),
+            "error should hint plan mode, got: {err}"
+        );
+
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn read_only_plans_exception_only_within_workspace() {
+        // A plans dir OUTSIDE the workspace must not be writable even though
+        // it's named `.dtcloud-code/plans` — the exception is scoped to the
+        // workspace root, matching OpenCode's relative-path Ruleset.
+        let tmp = std::env::temp_dir().join("dtcloud_sb_plan_scope");
+        let other = std::env::temp_dir().join("dtcloud_sb_plan_other");
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::create_dir_all(other.join(".dtcloud-code").join("plans")).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::ReadOnly);
+        let outside_plan = other.join(".dtcloud-code").join("plans").join("x.md");
+        let res = sb.check_write(&outside_plan);
+        assert!(
+            res.is_err(),
+            "plans dir outside workspace must not be writable"
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+        std::fs::remove_dir_all(&other).ok();
     }
 
     #[test]
