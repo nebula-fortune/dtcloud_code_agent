@@ -269,6 +269,59 @@ pub async fn chat(
             continue;
         }
 
+        // Handle `/agent` — runtime hot-switch of agent identity (对标 OpenCode
+        // per-agent Ruleset + prompt + model). 切整套 identity(ruleset + system
+        // prompt + model override),而非 `/mode` 只切三轴。Intercepted here
+        // (not in handlers.rs) like `/mode` because it needs the same `config`
+        // + `build_*` helpers, and must mutate `current_sandbox_mode` so a
+        // subsequent `/add-dir` or `/mode` rebuild preserves the new preset.
+        //
+        // 档B 重型第一档:plan/build 两 native identity 切换。general/explore/
+        // compaction 是 hidden(system-invoked),不进 `/agent` 菜单。切 identity
+        // 会覆盖当前 system prompt + model override + 三轴,切回 build 用 build
+        // 的 default prompt(不保留原 prompt——简化取舍,档B 后续档做 prompt 层叠)。
+        if input == "/agent" || input.starts_with("/agent ") {
+            let args = input.strip_prefix("/agent").unwrap_or("").trim();
+            match dtcloud_code_permission::parse_agent_command(args) {
+                Ok(Some(identity)) => {
+                    current_sandbox_mode = identity.preset.sandbox;
+                    let gate = build_permission_gate(
+                        &config,
+                        yolo,
+                        identity.preset.approval,
+                        identity.preset.sandbox,
+                    );
+                    let sb = super::build_sandbox_with_extras(
+                        &config,
+                        identity.preset.sandbox,
+                        &extra_dirs,
+                    );
+                    let net = super::build_network_sandbox(&config, identity.preset.sandbox);
+                    let mut a = agent.lock().await;
+                    a.set_permission_gate(gate);
+                    a.set_sandbox(sb);
+                    a.set_network_sandbox(net);
+                    // Per-agent system prompt override (对标参仓 `Info.prompt`).
+                    // None = 保留 caller 给的 prompt(不动),Some = 替换。
+                    if let Some(prompt) = identity.system_prompt {
+                        a.set_system_prompt(prompt);
+                    }
+                    // Per-agent model override (对标参仓 `Info.model`).
+                    a.set_model_override(identity.model_override.map(String::from));
+                    drop(a);
+                    eprintln!(
+                        "\x1b[1;36magent 已切换 → {}\x1b[0m  ({})",
+                        identity.name, identity.description
+                    );
+                }
+                Ok(None) => {
+                    eprintln!("{}", dtcloud_code_permission::AgentIdentity::help_text());
+                }
+                Err(msg) => eprintln!("\x1b[31m{msg}\x1b[0m"),
+            }
+            continue;
+        }
+
         // Handle `/plan [task]` — Plan/Build dual-agent (对标 OpenCode
         // Plan/Build dual primary agents). `/plan <task>` 切到 plan mode
         // (ReadOnly sandbox + plans-dir exception) 并把 plan_prompt 作系统

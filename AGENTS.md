@@ -54,7 +54,26 @@ cargo fmt                      # 提交前必跑
 
 ---
 
-## 最近进度(2026-07-05)
+## 最近进度(2026-07-06)
+
+### 阶段 17:Plan/Build 档B 重型第一档(per-agent identity)✅ 刚完成
+
+候选表只剩档C(重型 ROI 存疑)+档B 重型(真双 agent 实例 ROI 存疑)两行,皆重型且 ROI 存疑,AGENTS 明写「开做前需与用户确认范围」。用户拍板做档B 重型。先 `update.sh` 拉最新参仓(7 仓都近 2026-07-04/05 变更不大),再读参仓 OpenCode `agent/agent.ts`(453 行)+ `subagent-permissions.ts` + `schema/v1/permission.ts` 真形状核:agent 是纯数据结构 `Info{ name, mode, permission: Ruleset, model, prompt, options, steps }`,6 个 native agent(build/plan/general/explore/compaction/title),per-agent 一切独立( Ruleset+model+prompt+options+steps)。本仓现状对照:`Agent` 已持独立三轴(`permission_gate`/`sandbox`/`network_sandbox`)+`AgentConfig`(prompt/model)+`/mode` 四档预设已落地,真缺的是 **per-agent identity 绑定**——切 agent 即切整套 ruleset+prompt+model,而非零散切三轴。与用户确认范围后做**第一档軚量**(~8-12h):identity 数据载体 + native 预设库 + `/agent` slash 切换。后续档(真双实例并存可热切换 + per-agent model 隔离的真 provider 重建 + agent 即配置的真文件加载)留档B 后续档。
+
+- **新建** `permission/src/identity.rs`(388 行):
+  - `AgentMode` 枚举(`Primary`/`Subagent`,对标参仓 `mode: "primary"|"subagent"|"all"`)+ `as_str()`
+  - `AgentIdentity` 结构(name/mode/description/system_prompt/model_override/preset: ModePreset/hidden)——纯数据无 I/O,对标参仓 `Info`。`system_prompt` 为 `None` 保留 caller prompt(对标 `Schema.optional`);`model_override` 为 `None` 用 provider 默认;`preset` 复用本仓 `permission::ModePreset` 四档覆盖三轴(工程级取舍,参仓细 Ruleset 已在 `policy::Policy` 落地);`hidden` 标系统调用不进菜单(对标 `Info.hidden`)
+  - `natives() -> &'static [AgentIdentity]` —— 5 个 native 预设对标参仓 6 个: `build`(WorkspaceWrite+OnRequest primary 全权限)、`plan`(ReadOnly+Untrusted primary 含 `PLAN_PROMPT` + plans-dir 例外 + explore 放行)、`general`(Subagent WorkspaceWrite+Never)、`explore`(Subagent ReadOnly+Untrusted 含 `EXPLORE_PROMPT`)、`compaction`(hidden primary 全 deny)。不做 `title`(参仓是给 session 起 title 的 hidden agent,本仓无此概念)
+  - `by_name(name) -> Option<&'static AgentIdentity>` —— 大小写无关 + trim,hidden 可按名查(系统调用)但不进 `/agent` 菜单。生命周期:`natives()` 返 `&'static`,迭代 `find` 直接得 `&'static`,无需 copied
+  - `natives_visible() -> &'static [AgentIdentity]` —— hidden 过滤后供 `/agent` 菜单用,返 `&natives()[..2]`(build/plan 在前,hidden 在后依赖静态切片顺序)
+  - `label()` / `help_text()` —— 人类可读标签 + `/agent` 帮助表
+  - `parse_agent_command(args) -> Result<Option<&'static AgentIdentity>, String>` —— 对标 `parse_mode_command` 模式:空返 None(caller 印 help)、已知返 identity、未知返 Err(列可用名)、hidden 返 Err(标 system-only)
+  - **14 个单元测试**(natives 4:build/plan primary + general/explore subagent + compaction hidden + visible 排 hidden;by_name 1 大小写+trim+hidden 可查;label 1;help_text 1;parse 4:empty/known/unknown/hidden;agent_mode 1;plan/explore prompt 2)全过
+- **改** `permission/src/lib.rs`:加 `pub mod identity;` + `pub use identity::{parse_agent_command, AgentIdentity, AgentMode};` + `pub const PLAN_PROMPT: &str` + `pub const EXPLORE_PROMPT: &str`。两个 prompt 常量是 `core::plan::plan_prompt()` 的静态副本——**因 `permission` 不能引 `core`**(依赖方向 `permission` → `core` 反向),permission crate 的副本是绑到 identity 预设的 canon,两份手动同步。`EXPLORE_PROMPT` 是新写(参仓 `prompt/explore.txt` 对标,适配本仓 read-only 工具清单 + 子代理约束)
+- **改** `cli/src/commands/chat/mod.rs`:在 `/mode` slash 后加 `/agent [name]` slash 拦截(因要同 `config` + `build_*` helpers + 改 `current_sandbox_mode`)——切 identity 即切整套:`set_permission_gate` + `set_sandbox` + `set_network_sandbox`(复用 `build_*` factory 按 identity.preset 构造)+ `set_system_prompt`(identity 有 prompt 才覆盖,None 保留)+ `set_model_override`(None 清);印切换语含 name+description
+- **改** `cli/src/commands/chat/handlers.rs` `/help`:加 `/agent [name]` 帮助行(在 `/mode` 后 `/plan` 前)
+- **范围取舍**:本档只做**第一档軚量**——identity 数据载体 + native 预设库 + `/agent` slash 切换整套 ruleset+prompt+model;**不做档B 后续档**:真双 agent 实例并存可热切换(Coordinator 当前共享三轴是有意的安全覆盖——planner read-only 探查 + executor 真执行,共享三轴保 planner 不绕权限读 `~/.ssh`、executor 不绕写 `/etc/passwd`,改独立三轴需保这个安全覆盖,留后续档);per-agent model 隔离的真 provider 重建(用 `model_override` 字段足矣);agent 即配置的真文件加载(参仓从 `.opencode/agent/*.md` 加载,本档代码内嵌);per-agent tool options(参仓 `Info.options`);prompt 层叠保留(切 identity 后切回不保留原 prompt,简化取舍)
+- **验证**:cargo check --workspace 通过;cargo fmt 干净;cargo clippy 本档 crate(permission)零 warning,cli 本档代码零新 warning(预存 tui/app.rs 3 warning 与本次无关);cargo test --workspace 全量全过 **0 failed**(原 769 → 783,新增 14 个 identity 测试)
 
 ### 阶段 16:LSP diagnostic 查询类型 ✅ 刚完成
 
@@ -323,9 +342,9 @@ cargo fmt                      # 提交前必跑
 | # | 项 | 工作量 | 价值 |
 |---|---|---|---|
 | 🔵 6 | **Remote Workspace 档C**(对标 Codex exec-server) | ~40-60h |参仓 `codex-rs/exec-server/` 真实形状 13000+ 行(Noise+protobuf+WebSocket+pty+sandbox helper+Agent Identity JWT+environment registry),档A+B 已用 SSH 覆盖等价能力,真差异是公网中继多 environment 注册(Codex 云服务需求,非本仓终端 REPL 需求),ROI 存疑 |
-| 🟡 8 | **Plan/Build 双主代理档B 重型**(真双 agent 实例完整迁移) | ~24-32h | 真双 agent 实例独立 session/permission/sandbox 各轴 + per-agent Ruleset 热切换完整化 + OpenCode Effect-native 多 Tab IDE 形态,本仓单终端 REPL 落地场景存疑(档B 軅量已落 `plan_exit` 工具 + explore 放行,重型是 OpenCode 完整 agent 体系迁移) |
+| 🟡 8 | **Plan/Build 双主代理档B 重型**(真双 agent 实例完整迁移) | ~24-32h | 真双 agent 实例独立 session/permission/sandbox 各轴 + per-agent Ruleset 热切换完整化 + OpenCode Effect-native 多 Tab IDE 形态,本仓单终端 REPL 落地场景存疑。**阶段 17 第一档已落**(`permission/src/identity.rs` AgentIdentity + 5 native 预设 + `/agent` slash 切整套 ruleset+prompt+model,14 测试),后续档(真双实例并存可热切换 + per-agent model 隔离的真 provider 重建 + agent 即配置的真文件加载)留档B 后续档 |
 
-> **下一项已对账至 2026-07-05**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地、**auto-distill 会话启动触发**(阶段 11)已落地、**Plan/Build 双主代理档A**(阶段 12)已落地、**ask_user 工具**(阶段 13)已落地、**Plan/Build 双主代理档B 軅量**(阶段 14,`plan_exit` 工具 + explore 子代理放行)已落地、**Edit History 逐文件裁决**(阶段 15,`discard_file`+`changed_files`+TUI Files 视图+`/discard` slash)已落地、**LSP diagnostic 查询类型**(阶段 16,`textDocument/diagnostic` pull-based 协议接入 lsp_query,10 测试)已落地,「已清完的活」表已对账。剩档C(重型 Noise+WebSocket,ROI 存疑)与档B 重型(真双 agent 实例,本仓单终端 REPL 落地场景存疑)为后续阶段——两者皆重型且 ROI 存疑,开做前需与用户确认范围。ROADMAP 七家对照表 P0/P1 共识项全扫已对账真未做项为零,真未做且非档B/C territory 的只剩 🔵P3 生态项(Guardian LLM/Compose/ACP/Channels/Max Mode/Voice/Plan 版本树 rewind)ROI 低且重型;AtomCode 28 工具对照本仓 23 工具的漏项已扫(file_history/result_store/parallel_edit 与现有架构路线对立 ROI 存疑,diagnostic 已落)。
+> **下一项已对账至 2026-07-06**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地、**auto-distill 会话启动触发**(阶段 11)已落地、**Plan/Build 双主代理档A**(阶段 12)已落地、**ask_user 工具**(阶段 13)已落地、**Plan/Build 双主代理档B 軅量**(阶段 14)已落地、**Edit History 逐文件裁决**(阶段 15)已落地、**LSP diagnostic 查询类型**(阶段 16)已落地、**Plan/Build 档B 重型第一档**(阶段 17,`permission/src/identity.rs` AgentIdentity + 5 native 预设 + `/agent` slash 切整套 ruleset+prompt+model,14 测试)已落地,「已清完的活」表已对账。剩档C(重型 Noise+WebSocket,ROI 存疑)与档B 重型后续档(真双实例并存可热切换 + per-agent model 隔离的真 provider 重建 + agent 即配置的真文件加载,本仓单终端 REPL 落地场景存疑)为后续阶段——两者皆重型且 ROI 存疑,开做前需与用户确认范围。ROADMAP 七家对照表 P0/P1 共识项全扫已对账真未做项为零,真未做且非档B/C territory 的只剩 🔵P3 生态项(Guardian LLM/Compose/ACP/Channels/Max Mode/Voice/Plan 版本树 rewind)ROI 低且重型;AtomCode 28 工具对照本仓 23 工具的漏项已扫(file_history/result_store/parallel_edit 与现有架构路线对立 ROI 存疑,diagnostic 已落)。
 
 **已清完的活**(防重复劳动):
 
@@ -337,6 +356,7 @@ cargo fmt                      # 提交前必跑
 | ~~Plan/Build 双主代理档B 軅量~~(OpenCode P1 共识项,档A 的真工具化补缺) | ✅ | 阶段 14,`tool-builtin/src/plan_exit.rs`(`PlanExit` 工具对标 OpenCode `tool/plan.ts`,`render`/`resolve`,10 测试)+ `lib.rs all_builtins` 注册 工具数 22→23 + `sandbox.rs` `FileSandbox::allow_subagent_role` trait default + `Sandbox` override ReadOnly 放行 explore + `agent/mod.rs` `execute_subagent` 档A 全拒改档B 只拒非 explore role + `plan.rs` 文档段+`plan_prompt` 静态文本更新 + permission sandbox 2 回归测试 |
 | ~~Edit History 逐文件裁决~~(ZCode P1,与 6.5 diff 可视化合并推进) | ✅ | 阶段 15,`core/src/git_workflow.rs`(`discard_file`+`changed_files`+`relativize_one` helper,7 测试)+ `cli/src/tui/state.rs`(`ChangesView::Files` 三态+`files_list`/`files_selected`/`files_pending_msg` 字段)+ `cli/src/tui/ui.rs`(`render_files_lines`)+ `cli/src/tui/app.rs`(`refresh_changes_view`+`discard_selected_file` helper+Tab 三态循环+↑↓ 选中+`d`/`a` 裁决键+`/discard` slash)+ `cli/src/commands/chat/handlers.rs` `/discard [path]` slash+`/help` 帮助行 |
 | ~~LSP diagnostic 查询类型~~(AtomCode 28 工具对照漏项,延续 LSP 基础设施) | ✅ | 阶段 16,`tool-codegraph/src/lsp_query.rs`(`Args`+`severity` 字段+`default_severity`+schema/description 加 `diagnostic` enum+`init` client capability 申报 `textDocument.diagnostic`+`run_query` dispatch 加 `diagnostic` 分支+`format_diagnostic_report` helper pull-based 协议格式化,10 测试) |
+| ~~Plan/Build 档B 重型第一档~~(per-agent identity,OpenCode P1 共识项收尾) | ✅ | 阶段 17,`permission/src/identity.rs`(`AgentMode`+`AgentIdentity`+5 native 预设 build/plan/general/explore/compaction+`by_name`/`natives_visible`/`label`/`help_text`+`parse_agent_command`,14 测试)+ `permission/src/lib.rs`(`pub mod identity`+`PLAN_PROMPT`/`EXPLORE_PROMPT` 静态常量因 permission 不能引 core)+ `cli/src/commands/chat/mod.rs` `/agent [name]` slash 切整套 ruleset+prompt+model + `handlers.rs` `/help` 帮助行 |
 | ~~Remote Workspace 档B~~(原 #5 全 FileSystem proxy) | ✅ | 阶段 9,`tool-builtin/src/remote_fs.rs`(execute_ssh/execute_ssh_stdin/shell_quote)+ 7 个 FileSystem 工具挂 `Option<Arc<RemoteTarget>>` + `with_remote()` + `all_builtins` 扩 attach |
 | ~~Remote Workspace 档A~~(原 #4 轻量) | ✅ | 阶段 8,`core/src/remote.rs` + `tool-builtin/bash.rs` SSH 路由 + `main.rs --remote` flag |
 | ~~`/add-dir` 多 root~~(原 #2) | ✅ | chat REPL `commands/chat/mod.rs` + TUI `tui/app.rs` + helper `commands/mod.rs::build_sandbox_with_extras` 三处,canonicalise+dedupe+rebuild sandbox;`sandbox.rs::write_in_extra_allow_write_dir_allowed` 回归测试 |
