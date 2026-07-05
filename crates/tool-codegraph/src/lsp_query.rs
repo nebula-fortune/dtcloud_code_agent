@@ -1,5 +1,5 @@
 //! `lsp_query`: query Language Server Protocol for definition, hover, references,
-//! call hierarchy.
+//! call hierarchy, diagnostics.
 //!
 //! Spawns an LSP server (e.g. rust-analyzer) over stdio JSON-RPC,
 //! sends the requested query, and returns the result as text.
@@ -60,6 +60,10 @@ struct Args {
     /// Default: "outgoing".
     #[serde(default = "default_direction")]
     direction: String,
+    /// For diagnostic: filter level — "error", "warning", "all".
+    /// Default: "error".
+    #[serde(default = "default_severity")]
+    severity: String,
 }
 
 fn default_query() -> String {
@@ -68,6 +72,10 @@ fn default_query() -> String {
 
 fn default_direction() -> String {
     "outgoing".to_string()
+}
+
+fn default_severity() -> String {
+    "error".to_string()
 }
 
 /// LSP server info: command to spawn.
@@ -123,7 +131,7 @@ impl Tool for LspQuery {
     }
 
     fn description(&self) -> &'static str {
-        "Query a Language Server for code intelligence. Supports 'definition' (go-to-definition), 'hover' (documentation on hover), 'references' (find all references), 'call_hierarchy' (incoming/outgoing call graph at a symbol). Takes file_path (string), line (1-based), column (1-based), query (default: 'definition'), direction ('incoming'|'outgoing', only used by call_hierarchy, default 'outgoing')."
+        "Query a Language Server for code intelligence. Supports 'definition' (go-to-definition), 'hover' (documentation on hover), 'references' (find all references), 'call_hierarchy' (incoming/outgoing call graph at a symbol), 'diagnostic' (real-time compiler/linter diagnostics — type errors, missing imports — without a full build; line/column ignored, severity filter 'error'|'warning'|'all' default 'error'). Takes file_path (string), line (1-based), column (1-based), query (default: 'definition'), direction ('incoming'|'outgoing', only used by call_hierarchy, default 'outgoing'), severity ('error'|'warning'|'all', only used by diagnostic, default 'error')."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -133,8 +141,9 @@ impl Tool for LspQuery {
                 "file_path": { "type": "string", "description": "Path to the source file" },
                 "line": { "type": "integer", "description": "1-based line number" },
                 "column": { "type": "integer", "description": "1-based column number" },
-                "query": { "type": "string", "enum": ["definition", "hover", "references", "call_hierarchy"], "description": "Type of LSP query (default: definition)" },
-                "direction": { "type": "string", "enum": ["incoming", "outgoing"], "description": "For call_hierarchy: incoming (callers) or outgoing (callees). Default: outgoing" }
+                "query": { "type": "string", "enum": ["definition", "hover", "references", "call_hierarchy", "diagnostic"], "description": "Type of LSP query (default: definition)" },
+                "direction": { "type": "string", "enum": ["incoming", "outgoing"], "description": "For call_hierarchy: incoming (callers) or outgoing (callees). Default: outgoing" },
+                "severity": { "type": "string", "enum": ["error", "warning", "all"], "description": "For diagnostic: filter level. Default: error" }
             },
             "required": ["file_path", "line", "column"]
         })
@@ -308,9 +317,124 @@ impl Tool for LspQuery {
                     Ok("No references found.".to_string())
                 }
             }
+            "diagnostic" => format_diagnostic_report(result, &args.severity),
             _ => Ok("Unknown query type.".to_string()),
         }
     }
+}
+
+/// Format the `textDocument/diagnostic` pull response (LSP 3.17).
+/// Response shape: `{ kind: "full", items: [Diagnostic, ...] }` where each
+/// `Diagnostic` = `{ range, severity, code, source, message }` (severity:
+/// 1=Error, 2=Warning, 3=Info, 4=Hint). Apply the severity filter, sort by
+/// severity (errors first) then line, and render one line per diagnostic.
+fn format_diagnostic_report(
+    result: Option<&serde_json::Value>,
+    severity_filter: &str,
+) -> Result<String> {
+    let items = match result
+        .and_then(|r| r.get("items"))
+        .and_then(|i| i.as_array())
+    {
+        Some(arr) => arr,
+        None => return Ok("No diagnostics found.".to_string()),
+    };
+
+    // Map (severity int, line) → ordering key, then filter.
+    let severity_rank = |sev: u64| match sev {
+        1 => 0, // Error
+        2 => 1, // Warning
+        3 => 2, // Info
+        4 => 3, // Hint
+        _ => 4,
+    };
+    let passes_filter = |sev: u64| match severity_filter {
+        "error" => sev == 1,
+        "warning" => sev == 1 || sev == 2,
+        _ => true, // "all"
+    };
+
+    let mut diags: Vec<(u64, u64, serde_json::Value)> = Vec::new();
+    for item in items {
+        let sev = item
+            .get("severity")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1);
+        if !passes_filter(sev) {
+            continue;
+        }
+        let line = item
+            .get("range")
+            .and_then(|r| r.get("start"))
+            .and_then(|s| s.get("line"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        diags.push((severity_rank(sev), line, item.clone()));
+    }
+
+    if diags.is_empty() {
+        return Ok(format!(
+            "No diagnostics found (filter: {}).",
+            severity_filter
+        ));
+    }
+
+    diags.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let severity_label = |sev: u64| match sev {
+        1 => "ERROR",
+        2 => "WARN",
+        3 => "INFO",
+        4 => "HINT",
+        _ => "?",
+    };
+
+    let mut lines_out = Vec::new();
+    for (_, _, item) in diags {
+        let sev = item
+            .get("severity")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1);
+        let line = item
+            .get("range")
+            .and_then(|r| r.get("start"))
+            .and_then(|s| s.get("line"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            + 1;
+        let col = item
+            .get("range")
+            .and_then(|r| r.get("start"))
+            .and_then(|s| s.get("character"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            + 1;
+        let source = item.get("source").and_then(|v| v.as_str()).unwrap_or("");
+        let code = item.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        let message = item.get("message").and_then(|v| v.as_str()).unwrap_or("");
+        let label = severity_label(sev);
+        let src = if source.is_empty() && code.is_empty() {
+            String::new()
+        } else if code.is_empty() {
+            format!(" {}", source)
+        } else {
+            format!(" {} {}", source, code)
+        };
+        // Build the diagnostic line: `line:col [LABEL] source code message`.
+        // Use explicit positional indices to avoid placeholder-count confusion.
+        lines_out.push(format!(
+            "{0}:{1} [{2}]{3} {4}",
+            line, col, label, src, message
+        ));
+    }
+
+    let count = lines_out.len();
+    Ok(format!(
+        "Found {} diagnostic{}:\n\n{}",
+        count,
+        if count == 1 { "" } else { "s" },
+        lines_out.join("\n")
+    ))
 }
 
 /// Outcome of a pooled query: either a raw JSON-RPC response to be formatted by
@@ -391,6 +515,10 @@ async fn run_query(
         "call_hierarchy" => (
             "textDocument/prepareCallHierarchy",
             serde_json::json!({ "textDocument": text_doc, "position": pos }),
+        ),
+        "diagnostic" => (
+            "textDocument/diagnostic",
+            serde_json::json!({ "textDocument": text_doc }),
         ),
         _ => return Ok(QueryOutcome::Text("Unknown query type.".to_string())),
     };
@@ -514,7 +642,13 @@ impl LspSession {
         let init_params = serde_json::json!({
             "processId": null,
             "rootUri": root_uri,
-            "capabilities": {}
+            "capabilities": {
+                "textDocument": {
+                    "diagnostic": {
+                        "dynamicRegistration": false
+                    }
+                }
+            }
         });
         let _ = self
             .send_and_recv(make_request(1, "initialize", init_params)?)
@@ -740,5 +874,158 @@ mod tests {
         assert!(s.starts_with("Content-Length: "));
         assert!(s.contains("\"id\":7"));
         assert!(s.contains("\"method\":\"textDocument/definition\""));
+    }
+
+    // ---- diagnostic formatting tests (format_diagnostic_report) ----
+
+    fn diag_item(
+        sev: u64,
+        line: u64,
+        col: u64,
+        source: &str,
+        code: &str,
+        msg: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "range": { "start": { "line": line, "character": col }, "end": { "line": line, "character": col } },
+            "severity": sev,
+            "source": source,
+            "code": code,
+            "message": msg
+        })
+    }
+
+    #[test]
+    fn diagnostic_report_empty_items_returns_none_message() {
+        let resp = serde_json::json!({ "kind": "full", "items": [] });
+        let out = format_diagnostic_report(Some(&resp), "all").unwrap();
+        assert!(out.starts_with("No diagnostics found"));
+    }
+
+    #[test]
+    fn diagnostic_report_missing_items_returns_none_message() {
+        // Server returned a response with no `items` field (older protocol).
+        let resp = serde_json::json!({});
+        let out = format_diagnostic_report(Some(&resp), "all").unwrap();
+        assert_eq!(out, "No diagnostics found.");
+    }
+
+    #[test]
+    fn diagnostic_report_error_filter_drops_warning_info_hint() {
+        let resp = serde_json::json!({
+            "kind": "full",
+            "items": [
+                diag_item(1, 5, 1, "rustc", "E0308", "type mismatch"),
+                diag_item(2, 12, 3, "rustc", "", "unused import"),
+                diag_item(3, 1, 0, "ra", "", "info note"),
+                diag_item(4, 1, 0, "ra", "", "hint")
+            ]
+        });
+        let out = format_diagnostic_report(Some(&resp), "error").unwrap();
+        // Only the Error row remains. line=5 (0-based) → 6, col=1 (0-based) → 2.
+        assert!(out.contains("6:2 [ERROR] rustc E0308 type mismatch"));
+        assert!(!out.contains("WARN"));
+        assert!(!out.contains("INFO"));
+        assert!(!out.contains("HINT"));
+        assert!(out.contains("Found 1 diagnostic:"));
+    }
+
+    #[test]
+    fn diagnostic_report_warning_filter_keeps_error_and_warning() {
+        let resp = serde_json::json!({
+            "kind": "full",
+            "items": [
+                diag_item(1, 5, 1, "rustc", "E0308", "type mismatch"),
+                diag_item(2, 12, 3, "rustc", "", "unused import"),
+                diag_item(3, 1, 0, "ra", "", "info note")
+            ]
+        });
+        let out = format_diagnostic_report(Some(&resp), "warning").unwrap();
+        assert!(out.contains("[ERROR]"));
+        assert!(out.contains("[WARN]"));
+        assert!(!out.contains("[INFO]"));
+        assert!(out.contains("Found 2 diagnostics:"));
+    }
+
+    #[test]
+    fn diagnostic_report_all_filter_keeps_everything() {
+        let resp = serde_json::json!({
+            "kind": "full",
+            "items": [
+                diag_item(1, 5, 1, "rustc", "E0308", "type mismatch"),
+                diag_item(4, 1, 0, "ra", "", "hint")
+            ]
+        });
+        let out = format_diagnostic_report(Some(&resp), "all").unwrap();
+        assert!(out.contains("[ERROR]"));
+        assert!(out.contains("[HINT]"));
+        assert!(out.contains("Found 2 diagnostics:"));
+    }
+
+    #[test]
+    fn diagnostic_report_sorts_by_severity_then_line() {
+        // Unsorted input: Warning at line 1, Error at line 50, Error at line 3.
+        let resp = serde_json::json!({
+            "kind": "full",
+            "items": [
+                diag_item(2, 0, 0, "", "", "w"),
+                diag_item(1, 49, 0, "", "", "e50"),
+                diag_item(1, 2, 0, "", "", "e3")
+            ]
+        });
+        let out = format_diagnostic_report(Some(&resp), "all").unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        // Skip the 2-line header ("Found N diagnostics:\n\n").
+        let body: Vec<&str> = lines
+            .iter()
+            .skip_while(|l| !l.contains("["))
+            .copied()
+            .collect();
+        assert_eq!(body.len(), 3);
+        // Errors first (sorted by line: e3 then e50), then warning.
+        assert!(body[0].contains("e3"));
+        assert!(body[1].contains("e50"));
+        assert!(body[2].contains("w"));
+    }
+
+    #[test]
+    fn diagnostic_report_empty_source_and_code_omit_them() {
+        let resp = serde_json::json!({
+            "kind": "full",
+            "items": [diag_item(1, 4, 0, "", "", "type mismatch")]
+        });
+        let out = format_diagnostic_report(Some(&resp), "all").unwrap();
+        // No `src/code` block wedged between label and message.
+        assert!(out.contains("[ERROR] type mismatch"));
+        assert!(!out.contains("rustc"));
+    }
+
+    #[test]
+    fn diagnostic_report_source_only_no_code() {
+        let resp = serde_json::json!({
+            "kind": "full",
+            "items": [diag_item(1, 4, 0, "rustc", "", "msg")]
+        });
+        let out = format_diagnostic_report(Some(&resp), "all").unwrap();
+        // Source present, code empty → " rustc" only (no trailing empty code).
+        assert!(out.contains("[ERROR] rustc msg"));
+        assert!(!out.contains("rustc  msg"));
+    }
+
+    #[test]
+    fn diagnostic_report_unknown_severity_passes_all_filter() {
+        let resp = serde_json::json!({
+            "kind": "full",
+            "items": [diag_item(99, 0, 0, "", "", "weird")]
+        });
+        let out = format_diagnostic_report(Some(&resp), "all").unwrap();
+        // Unknown severity (99) renders "?" label; passes "all" filter.
+        assert!(out.contains("[?]"));
+        assert!(out.contains("weird"));
+    }
+
+    #[test]
+    fn default_severity_is_error() {
+        assert_eq!(default_severity(), "error");
     }
 }

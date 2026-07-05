@@ -8,7 +8,7 @@
 ## 项目身份
 
 - **名**:DeepSeek-Rust(仓库名)/ dtcloud-code(产品名,二进制叫 `dtcode`)
-- **形**:Rust Cargo workspace,11 crate,~28000 行 + 653 测试
+- **形**:Rust Cargo workspace,11 crate,~28000 行 + 759 测试
 - **魂**:对标七家 AI Coding Agent 的终端 agent。模型血统 DeepSeek/GLM(Claude/OpenAI/Ollama 兼容)
 - **Roadmap 主文件**:`ROADMAP.md`(七家对照 + Phase 1-6c,**记账可能过时,见下「文档债」**)
 
@@ -16,7 +16,7 @@
 
 ```
 cargo build --workspace        # 全量编译
-cargo test --workspace         # 全量测试(当前 715)
+cargo test --workspace         # 全量测试(当前 769)
 cargo clippy --workspace --all-targets   # 必须 0 warning 才算完成
 cargo fmt                      # 提交前必跑
 ```
@@ -55,6 +55,22 @@ cargo fmt                      # 提交前必跑
 ---
 
 ## 最近进度(2026-07-05)
+
+### 阶段 16:LSP diagnostic 查询类型 ✅ 刚完成
+
+候选表只剩档C(重型 ROI 存疑)+档B 重型(真双 agent 实例 ROI 存疑)两行,皆重型且 ROI 存疑,AGENTS 明写「开做前需与用户确认范围」。用户拍板选项 C:跳过两重型,重扫七家对照找新中型真未做项。先 `update.sh` 拉最新参仓(opencode/mimo/qwen 都 2026-07-05 近期变更不大),再扫 AtomCode 28 工具对照本仓 23 工具的真未做项——web_search/web_fetch 已落地(tool-codegraph),剩 **diagnostics**/**file_history**/**result_store**/**parallel_edit** 四中型真未做项。读参仓 AtomCode 真形状逐项判 ROI:file_history(非 git 文件快照)与本仓 git-centric 路线对立(本仓有 auto-commit+/undo=git reset+/discard_file 阶段15 已覆盖回滚,AtomCode 无 git 故需此);result_store(工具输出磁盘缓存)与本仓 Token Efficient Mode(output_clean.rs 阶段0已落)路线对立,真差异是跨 message 持轻量 ref 但单会话内存够用;parallel_edit(fork 子代理多文件并行)与本仓单终端 REPL 架构存疑(subagent 已可 spawn 阶段4嵌套+阶段14explore 放行,真差异是 active-dispatch 多文件并行+contract 注入+build-marker probe,单终端多文件并行场景存疑);**diagnostics** ROI 最高且最契合现有基础设施——本仓 LSP 已集(lsp_query.rs 4 类查询含 callHierarchy 阶段6/7),agent edit 后无需全量 build 即可问 LSP 查类型错误/缺 import 真补能力。挑 diagnostics——延续 LSP 基础设施,工时可控,与现有路线不对立。
+
+- **参仓 AtomCode diagnostics 真形状**:用 push model——监听 `textDocument/publishDiagnostics` notification 缓存(`lsp/client.rs` `diagnostics_cache` RwLock),工具查缓存。本仓 LSP 是纯 stdio request/response 模式**不监听 notification**,接 AtomCode 路线需改 LSP session 加 notification 监听 + 缓存机制是重型改动。
+- **本仓架构取舍**:改用 **LSP 3.17 pull-based `textDocument/diagnostic` request/response 协议**(rust-analyzer/gopls/typescript-language-server 全支持,web 搜验证),与本仓 stdio request/response 架构契合——只需在 dispatch 加 `diagnostic` 分支 + init handshake 加 client capability 申报,**无需改 notification 监听机制**(本仓不监听 notification,pull model 正好)。rust-analyzer 的 native diagnostics 是 push model(cargo check on save),pull model 返回的是即时 IDE 诊断(类型/缺 import 等)——这正是 agent edit 后想查的目标,足够补能力。
+- **改** `tool-codegraph/src/lsp_query.rs`:
+  - `Args` 加 `severity: String` 字段(`#[serde(default = "default_severity")]`,默认 `"error"`)+ `default_severity()` helper
+  - schema/description 加 `diagnostic` enum + `severity` 字段(`error`/`warning`/`all`);description 明写 diagnostic 用途「real-time compiler/linter diagnostics — type errors, missing imports — without a full build;line/column ignored, severity filter」
+  - `init()` handshake 加 client capability 申报 `textDocument.diagnostic`(`{"dynamicRegistration": false}`),让 server 知 client 支持 pull model
+  - `run_query` dispatch 加 `"diagnostic"` 分支 → `("textDocument/diagnostic", { "textDocument": text_doc })`(不需 position,与 definition/hover/references 不同)
+  - execute 输出格式化分支调新 `format_diagnostic_report(result, severity_filter)` helper —— pull response shape `{ kind: "full", items: [Diagnostic, ...] }`,每个 Diagnostic = `{ range, severity, code, source, message }`(severity: 1=Error, 2=Warning, 3=Info, 4=Hint);按 severity_rank + line 排序(errors 先,then warnings,then info,then hints,then unknown);severity filter `error`(只 1)/`warning`(1+2)/`all`(全保);输出格式 `{line}:{col} [{LABEL}] {source} {code} {message}`(1-based 渲染 line/col;source/code 空 omit);用显式 positional `{0}:{1} [{2}]{3} {4}` 避免 format 占位计数歧义(clippy 踩坑:`{}:{}:{} [{}]{} {}` cargo 数 6 占位含 `[{}]` 内的,参只有 5 报错)
+  - **10 个单元测试**(format_diagnostic_report 9:empty_items/missing_items/error_filter_drops_warning_info_hint/warning_filter_keeps_error_and_warning/all_filter_keeps_everything/sorts_by_severity_then_line/empty_source_and_code_omit_them/source_only_no_code/unknown_severity_passes_all_filter;default_severity 1)全过
+- **范围取舍**:本档只做 **diagnostic 查询类型接入 lsp_query**(对标 AtomCode diagnostics 工具的軚量),**不做**参仓 AtomCode diagnostics 的 push model notification 缓存机制(与本仓 stdio request/response 架构对立需重型改动);**不做** `workspace/diagnostic`(全仓诊断,本仓单文件场景已足);**不做** diagnostic 的 `identifier` 多流管理(过细);**不做**参仓 approval_with_context 的 per-path ACL(本仓 LSP 是只读工具无需审批,read_only=true);**不做** file_history/result_store/parallel_edit(与 git-centric/Token Efficient/单终端架构路线对立,ROI 存疑)
+- **验证**:cargo check -p dtcloud-code-tool-codegraph 通过;cargo fmt 干净;cargo clippy 本次 crate 零 warning;cargo test -p dtcloud-code-tool-codegraph lsp_query 15 测试全过(新增 10 diagnostic + 原有 5);cargo test --workspace 全量全过 **0 failed**(30 个 test result 全 ok,无回归;原 759 → 769,新增 10 个 lsp diagnostic 测试)
 
 ### 阶段 15:Edit History 逐文件裁决(对标 ZCode)✅ 刚完成
 
@@ -309,7 +325,7 @@ cargo fmt                      # 提交前必跑
 | 🔵 6 | **Remote Workspace 档C**(对标 Codex exec-server) | ~40-60h |参仓 `codex-rs/exec-server/` 真实形状 13000+ 行(Noise+protobuf+WebSocket+pty+sandbox helper+Agent Identity JWT+environment registry),档A+B 已用 SSH 覆盖等价能力,真差异是公网中继多 environment 注册(Codex 云服务需求,非本仓终端 REPL 需求),ROI 存疑 |
 | 🟡 8 | **Plan/Build 双主代理档B 重型**(真双 agent 实例完整迁移) | ~24-32h | 真双 agent 实例独立 session/permission/sandbox 各轴 + per-agent Ruleset 热切换完整化 + OpenCode Effect-native 多 Tab IDE 形态,本仓单终端 REPL 落地场景存疑(档B 軅量已落 `plan_exit` 工具 + explore 放行,重型是 OpenCode 完整 agent 体系迁移) |
 
-> **下一项已对账至 2026-07-05**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地、**auto-distill 会话启动触发**(阶段 11)已落地、**Plan/Build 双主代理档A**(阶段 12)已落地、**ask_user 工具**(阶段 13)已落地、**Plan/Build 双主代理档B 軅量**(阶段 14,`plan_exit` 工具 + explore 子代理放行)已落地、**Edit History 逐文件裁决**(阶段 15,`discard_file`+`changed_files`+TUI Files 视图+`/discard` slash)已落地,「已清完的活」表已对账。剩档C(重型 Noise+WebSocket,ROI 存疑)与档B 重型(真双 agent 实例,本仓单终端 REPL 落地场景存疑)为后续阶段——两者皆重型且 ROI 存疑,开做前需与用户确认范围。ROADMAP 七家对照表 P0/P1 共识项全扫已对账真未做项为零,真未做且非档B/C territory 的只剩 🔵P3 生态项(Guardian LLM/Compose/ACP/Channels/Max Mode/Voice/Plan 版本树 rewind)ROI 低且重型。
+> **下一项已对账至 2026-07-05**:候选 #5 档B 已落地、`/distill`(阶段 10)已落地、**auto-distill 会话启动触发**(阶段 11)已落地、**Plan/Build 双主代理档A**(阶段 12)已落地、**ask_user 工具**(阶段 13)已落地、**Plan/Build 双主代理档B 軅量**(阶段 14,`plan_exit` 工具 + explore 子代理放行)已落地、**Edit History 逐文件裁决**(阶段 15,`discard_file`+`changed_files`+TUI Files 视图+`/discard` slash)已落地、**LSP diagnostic 查询类型**(阶段 16,`textDocument/diagnostic` pull-based 协议接入 lsp_query,10 测试)已落地,「已清完的活」表已对账。剩档C(重型 Noise+WebSocket,ROI 存疑)与档B 重型(真双 agent 实例,本仓单终端 REPL 落地场景存疑)为后续阶段——两者皆重型且 ROI 存疑,开做前需与用户确认范围。ROADMAP 七家对照表 P0/P1 共识项全扫已对账真未做项为零,真未做且非档B/C territory 的只剩 🔵P3 生态项(Guardian LLM/Compose/ACP/Channels/Max Mode/Voice/Plan 版本树 rewind)ROI 低且重型;AtomCode 28 工具对照本仓 23 工具的漏项已扫(file_history/result_store/parallel_edit 与现有架构路线对立 ROI 存疑,diagnostic 已落)。
 
 **已清完的活**(防重复劳动):
 
@@ -320,6 +336,7 @@ cargo fmt                      # 提交前必跑
 | ~~ask_user 工具~~(OpenCode P1 共识项,agent 主动问用户) | ✅ | 阶段 13,`tool-builtin/src/ask_user.rs`(`AskUser` 工具 + `render`/`resolve`,14 测试)+ `lib.rs all_builtins` 注册 工具数 21→22 |
 | ~~Plan/Build 双主代理档B 軅量~~(OpenCode P1 共识项,档A 的真工具化补缺) | ✅ | 阶段 14,`tool-builtin/src/plan_exit.rs`(`PlanExit` 工具对标 OpenCode `tool/plan.ts`,`render`/`resolve`,10 测试)+ `lib.rs all_builtins` 注册 工具数 22→23 + `sandbox.rs` `FileSandbox::allow_subagent_role` trait default + `Sandbox` override ReadOnly 放行 explore + `agent/mod.rs` `execute_subagent` 档A 全拒改档B 只拒非 explore role + `plan.rs` 文档段+`plan_prompt` 静态文本更新 + permission sandbox 2 回归测试 |
 | ~~Edit History 逐文件裁决~~(ZCode P1,与 6.5 diff 可视化合并推进) | ✅ | 阶段 15,`core/src/git_workflow.rs`(`discard_file`+`changed_files`+`relativize_one` helper,7 测试)+ `cli/src/tui/state.rs`(`ChangesView::Files` 三态+`files_list`/`files_selected`/`files_pending_msg` 字段)+ `cli/src/tui/ui.rs`(`render_files_lines`)+ `cli/src/tui/app.rs`(`refresh_changes_view`+`discard_selected_file` helper+Tab 三态循环+↑↓ 选中+`d`/`a` 裁决键+`/discard` slash)+ `cli/src/commands/chat/handlers.rs` `/discard [path]` slash+`/help` 帮助行 |
+| ~~LSP diagnostic 查询类型~~(AtomCode 28 工具对照漏项,延续 LSP 基础设施) | ✅ | 阶段 16,`tool-codegraph/src/lsp_query.rs`(`Args`+`severity` 字段+`default_severity`+schema/description 加 `diagnostic` enum+`init` client capability 申报 `textDocument.diagnostic`+`run_query` dispatch 加 `diagnostic` 分支+`format_diagnostic_report` helper pull-based 协议格式化,10 测试) |
 | ~~Remote Workspace 档B~~(原 #5 全 FileSystem proxy) | ✅ | 阶段 9,`tool-builtin/src/remote_fs.rs`(execute_ssh/execute_ssh_stdin/shell_quote)+ 7 个 FileSystem 工具挂 `Option<Arc<RemoteTarget>>` + `with_remote()` + `all_builtins` 扩 attach |
 | ~~Remote Workspace 档A~~(原 #4 轻量) | ✅ | 阶段 8,`core/src/remote.rs` + `tool-builtin/bash.rs` SSH 路由 + `main.rs --remote` flag |
 | ~~`/add-dir` 多 root~~(原 #2) | ✅ | chat REPL `commands/chat/mod.rs` + TUI `tui/app.rs` + helper `commands/mod.rs::build_sandbox_with_extras` 三处,canonicalise+dedupe+rebuild sandbox;`sandbox.rs::write_in_extra_allow_write_dir_allowed` 回归测试 |
