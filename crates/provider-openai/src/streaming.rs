@@ -127,6 +127,7 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
                             .send(Ok(Chunk::Usage {
                                 prompt_tokens: usage.prompt_tokens,
                                 completion_tokens: usage.completion_tokens,
+                                cached_tokens: usage.prompt_cache_hit_tokens,
                             }))
                             .await;
                     }
@@ -182,4 +183,8 @@ struct SseFunctionDelta {
 struct SseUsage {
     prompt_tokens: u32,
     completion_tokens: u32,
+    /// DeepSeek-specific: prompt tokens served from the KV cache.
+    /// Absent on plain OpenAI; defaults to 0.
+    #[serde(default)]
+    prompt_cache_hit_tokens: u32,
 }

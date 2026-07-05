@@ -42,6 +42,13 @@ pub fn render(f: &mut Frame, app: &App) {
     }
 }
 
+/// The chat area rect given the full terminal area. Mirrors the vertical
+/// layout in `render` (Min chat, 3 input, 1 status).
+#[allow(dead_code)]
+pub fn chat_area(full: Rect) -> Rect {
+    Rect::new(full.x, full.y, full.width, full.height.saturating_sub(4))
+}
+
 fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     // Build the transcript as styled lines, then pre-wrap each line to the
     // available width. We MUST NOT combine `skip(start)` (tail-anchoring) with
@@ -64,14 +71,9 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
 
     for entry in &app.entries {
         match entry {
-            ChatEntry::User(msg) => {
-                lines.push(Line::from(Span::styled(
-                    "❯ 你",
-                    Style::default()
-                        .fg(Color::Green)
-                        .add_modifier(Modifier::BOLD),
-                )));
-                for l in msg.lines() {
+            ChatEntry::User { content, ts } => {
+                lines.push(message_header("你", ts, Color::Green, inner_width));
+                for l in content.lines() {
                     let raw = Line::from(Span::styled(
                         format!("  {l}"),
                         Style::default().fg(Color::Green),
@@ -80,15 +82,10 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 }
                 lines.push(Line::from(""));
             }
-            ChatEntry::Assistant(msg) => {
-                lines.push(Line::from(Span::styled(
-                    "◆ 助手",
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                )));
+            ChatEntry::Assistant { content, ts } => {
+                lines.push(message_header("助手", ts, Color::Cyan, inner_width));
                 // Markdown rendering produces logical lines; wrap each to width.
-                for l in crate::tui::markdown::render(msg) {
+                for l in crate::tui::markdown::render(content) {
                     lines.extend(wrap_line(&l, inner_width));
                 }
                 lines.push(Line::from(""));
@@ -100,13 +97,35 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 ));
                 lines.extend(wrap_line(&raw, inner_width));
             }
+            ChatEntry::Summary {
+                rounds,
+                tools,
+                duration,
+                tokens,
+                cached_pct,
+            } => {
+                lines.push(render_summary_line(
+                    *rounds,
+                    *tools,
+                    *duration,
+                    *tokens,
+                    *cached_pct,
+                    inner_width,
+                ));
+                lines.push(Line::from(""));
+            }
         }
     }
 
-    // Tail-anchor: now that logical == display rows, skip is exact.
+    // Tail-anchor with a user-controlled scroll offset: `chat_scroll = 0`
+    // shows the most recent lines (the tail); increasing it pulls older
+    // content into view. Clamped to the scrollable range so overshoot lands
+    // exactly at the top.
     let content_height = area.height.saturating_sub(1) as usize;
     let total = lines.len();
-    let start = total.saturating_sub(content_height);
+    let max_scroll = total.saturating_sub(content_height);
+    let effective = app.chat_scroll.min(max_scroll);
+    let start = max_scroll.saturating_sub(effective);
     let visible: Vec<Line> = lines.into_iter().skip(start).collect();
 
     let chat = Paragraph::new(visible.clone());
@@ -340,7 +359,7 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
         crate::tui::state::Mode::Plan => "[PLAN]",
         crate::tui::state::Mode::Build => "[BUILD]",
     };
-    let hints = "Ctrl+O 变更 · Ctrl+V 贴图 · Tab 切模式 · Ctrl+D 退出";
+    let hints = "Ctrl+O 变更 · Shift+选择/Ctrl+Shift+C 复制 · Ctrl+D 退出";
 
     // Each candidate: (display-width if placed, span-builder). Width includes
     // the ` │ ` separator that precedes everything after the first segment.
@@ -447,6 +466,24 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(bar, area);
 }
 
+/// Message header: bold role glyph + name, a dim timestamp, then a thin
+/// fill-rule of `─` extending to the right margin. Example at width 60:
+///   ❯ 你  22:39 ───────────────────────────────────────────
+/// The glyph color tracks the role (green=user, cyan=assistant).
+fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'static> {
+    let glyph = if color == Color::Green { "❯" } else { "◆" };
+    let label = format!(" {glyph} {name}  {ts} ");
+    let label_w = UnicodeWidthStr::width(label.as_str());
+    let rule = width.saturating_sub(label_w);
+    Line::from(vec![
+        Span::styled(
+            label,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("─".repeat(rule), Style::default().fg(Color::DarkGray)),
+    ])
+}
+
 /// Compact token-count formatting: 1234 → "1.2K", 1234567 → "1.2M".
 fn fmt_tokens(n: u32) -> String {
     if n >= 1_000_000 {
@@ -468,6 +505,58 @@ fn fmt_duration(d: std::time::Duration) -> String {
     } else {
         format!("{}s", s)
     }
+}
+
+/// Precise duration for the summary line: 356s → "5m56s", 90s → "1m30s",
+/// 45s → "45s". Always shows seconds, shows minutes only when ≥ 60s.
+fn fmt_duration_precise(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s >= 60 {
+        format!("{}m{}s", s / 60, s % 60)
+    } else {
+        format!("{}s", s)
+    }
+}
+
+/// Token count with 2 decimals for the summary line: 27550 → "27.55K".
+fn fmt_tokens_precise(n: u32) -> String {
+    if n >= 1_000_000 {
+        format!("{:.2}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.2}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Centered dashed rule with the summary text in the middle:
+///   ─── ✓ Done · 9 轮 · 22 工具 · 5m56s · 27.55K tokens · 86% cached ───
+fn render_summary_line(
+    rounds: u32,
+    tools: u32,
+    duration: std::time::Duration,
+    tokens: u32,
+    cached_pct: u8,
+    width: usize,
+) -> Line<'static> {
+    let body = format!(
+        " ✓ Done · {} 轮 · {} 工具 · {} · {} tokens · {}% cached ",
+        rounds,
+        tools,
+        fmt_duration_precise(duration),
+        fmt_tokens_precise(tokens),
+        cached_pct,
+    );
+    let body_w = UnicodeWidthStr::width(body.as_str());
+    let avail = width.saturating_sub(body_w);
+    let left = avail / 2;
+    let right = avail.saturating_sub(left);
+    let style = Style::default().fg(Color::DarkGray);
+    Line::from(vec![
+        Span::styled("─".repeat(left), style),
+        Span::styled(body, Style::default().fg(Color::Green)),
+        Span::styled("─".repeat(right), style),
+    ])
 }
 
 /// Truncate `s` to at most `max` display columns; if shorter, return as-is.

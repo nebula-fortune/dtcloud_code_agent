@@ -1,13 +1,55 @@
 //! TUI state: application state, chat entries, mode, and file picker.
 
+use chrono::Local;
 use std::path::Path;
+
+/// A wall-clock timestamp (local time) captured when a message is created,
+/// formatted as "HH:MM" for display in the message header.
+fn now_ts() -> String {
+    Local::now().format("%H:%M").to_string()
+}
 
 /// A chat entry in the transcript.
 #[derive(Debug, Clone)]
 pub enum ChatEntry {
-    User(String),
-    Assistant(String),
+    User {
+        content: String,
+        ts: String,
+    },
+    Assistant {
+        content: String,
+        ts: String,
+    },
     System(String),
+    /// Post-turn summary line (the "✓ Done · N 轮 · …" footer). Rendered as a
+    /// single centered dashed rule, never wrapped.
+    Summary {
+        rounds: u32,
+        tools: u32,
+        duration: std::time::Duration,
+        tokens: u32,
+        cached_pct: u8,
+    },
+}
+
+impl ChatEntry {
+    /// Convenience constructor: a user message stamped with the current time.
+    pub fn user(content: impl Into<String>) -> Self {
+        Self::User {
+            content: content.into(),
+            ts: now_ts(),
+        }
+    }
+
+    /// Convenience constructor: an assistant message stamped with the current
+    /// time. Accepts the content string (the caller has already fetched the
+    /// final assistant text from the session).
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self::Assistant {
+            content: content.into(),
+            ts: now_ts(),
+        }
+    }
 }
 
 /// Agent mode: Plan (read-only) or Build (full tools).
@@ -103,6 +145,9 @@ pub struct App {
     pub input: String,
     pub cursor_pos: usize,
     pub input_focused: bool,
+    /// Vertical scroll offset of the chat transcript (0 = tail / newest).
+    /// Increases as the user scrolls up through history (mouse wheel / PgUp).
+    pub chat_scroll: usize,
     pub should_quit: bool,
     pub mode: Mode,
     pub file_picker: FilePicker,
@@ -153,6 +198,7 @@ impl App {
             input: String::new(),
             cursor_pos: 0,
             input_focused: true,
+            chat_scroll: 0,
             should_quit: false,
             mode: Mode::Build,
             file_picker: FilePicker::new(),

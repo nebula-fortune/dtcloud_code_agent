@@ -24,6 +24,7 @@ pub async fn serve(
 
     // Register provider factory.
     dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
 
     // Instantiate provider.
     let provider_entry = config

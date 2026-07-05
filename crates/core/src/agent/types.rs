@@ -105,6 +105,14 @@ pub struct Agent {
     pub(crate) network_sandbox: Option<Arc<dyn NetworkSandbox>>,
     pub(crate) total_prompt_tokens: u32,
     pub(crate) total_completion_tokens: u32,
+    /// Prompt tokens served from the provider's prompt cache (DeepSeek
+    /// `prompt_cache_hit_tokens`), accumulated across all rounds. Used for
+    /// the "X% cached" stat in the post-turn summary line.
+    pub(crate) total_cached_tokens: u32,
+    /// Number of LLM rounds run across all turns (one provider stream per).
+    pub(crate) total_rounds: u32,
+    /// Number of tool calls executed across all turns.
+    pub(crate) total_tool_calls: u32,
     /// Optional per-request model override (the `/model` slash command).
     /// When set, the agent populates `Request.model` with this value so the
     /// provider routes to the chosen model WITHOUT rebuilding/reconnecting
@@ -112,6 +120,12 @@ pub struct Agent {
     /// default. Models must share the provider's endpoint (same base_url +
     /// api key); switching endpoints still requires a provider rebuild.
     pub(crate) model_override: Option<String>,
+    /// Optional per-request reasoning effort (the `/effort` slash command).
+    /// When set, the agent populates `Request.reasoning_effort` so the
+    /// provider translates it to the appropriate field for that vendor
+    /// (`reasoning_effort` for OpenAI-compatible, `thinking.budget_tokens`
+    /// for Anthropic). `None` = provider default behaviour.
+    pub(crate) reasoning_effort: Option<crate::provider::ReasoningEffort>,
     /// Optional channel to forward stream events (for SSE/web).
     pub(crate) chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
     /// Git workflow driver: auto-commits each write-tool call so that

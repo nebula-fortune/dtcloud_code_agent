@@ -55,6 +55,7 @@ async fn stream_text_deltas_are_emitted() {
             messages: vec![Message::user("hi")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         })
         .await
         .unwrap();
@@ -95,6 +96,7 @@ async fn stream_data_line_without_space_is_accepted() {
             messages: vec![Message::user("x")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         })
         .await
         .unwrap();
@@ -144,6 +146,7 @@ async fn stream_sends_bearer_auth_header() {
             messages: vec![Message::user("x")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         })
         .await
         .unwrap();
@@ -181,6 +184,7 @@ async fn stream_401_returns_provider_error() {
             messages: vec![Message::user("x")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         })
         .await;
     let err = result.expect_err("expected error for 401");
@@ -205,6 +209,7 @@ async fn stream_500_returns_provider_error() {
             messages: vec![Message::user("x")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         })
         .await;
     let err = result.expect_err("expected error for 500");
@@ -243,6 +248,7 @@ async fn stream_accumulates_tool_call_deltas() {
                 parameters: serde_json::json!({}),
             }],
             model: None,
+            reasoning_effort: None,
         })
         .await
         .unwrap();
@@ -280,6 +286,7 @@ async fn stream_empty_done_only_closes_channel_cleanly() {
             messages: vec![Message::user("x")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         })
         .await
         .unwrap();

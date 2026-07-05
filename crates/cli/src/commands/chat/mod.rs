@@ -25,6 +25,7 @@ pub async fn chat(
 
     // Register the "openai" provider factory.
     dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
 
     // Instantiate the default provider.
     let provider_entry = config
@@ -311,6 +312,32 @@ pub async fn chat(
             continue;
         }
 
+        // Handle `/effort` — runtime per-request reasoning-effort hint (no
+        // restart). Translated per provider: OpenAI-compatible →
+        // `reasoning_effort` field; Anthropic → `thinking.budget_tokens`.
+        if input == "/effort" || input.starts_with("/effort ") {
+            let args = input.strip_prefix("/effort").unwrap_or("").trim();
+            if args.is_empty() {
+                let current = agent.lock().await.reasoning_effort();
+                eprintln!("\x1b[1;36m/effort (reasoning 强度):\x1b[0m");
+                match current {
+                    Some(e) => eprintln!("  当前: \x1b[33m{}\x1b[0m", e.as_str()),
+                    None => eprintln!("  当前: \x1b[33m(provider 默认)\x1b[0m"),
+                }
+                eprintln!("  可选: low / medium / high");
+                eprintln!("  用法: /effort <level>  |  /effort default  (恢复默认)");
+            } else if args == "default" || args == "reset" {
+                agent.lock().await.set_reasoning_effort(None);
+                eprintln!("\x1b[1;36mreasoning effort 已恢复为 provider 默认\x1b[0m");
+            } else if let Some(e) = dtcloud_code_core::provider::ReasoningEffort::parse(args) {
+                agent.lock().await.set_reasoning_effort(Some(e));
+                eprintln!("\x1b[1;36mreasoning effort → \x1b[33m{}\x1b[0m", e.as_str());
+            } else {
+                eprintln!("\x1b[31m未知 effort: {args}\x1b[0m  可选: low / medium / high");
+            }
+            continue;
+        }
+
         // Handle slash commands.
         if input.starts_with('/') {
             match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {
@@ -358,6 +385,7 @@ pub async fn chat_tui(
     }
 
     dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
 
     let provider_entry = config
         .providers

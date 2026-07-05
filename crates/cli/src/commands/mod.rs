@@ -96,6 +96,7 @@ pub async fn run(
 
     // Register the "openai" provider factory.
     dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
 
     // Instantiate the default provider.
     let provider_entry = config

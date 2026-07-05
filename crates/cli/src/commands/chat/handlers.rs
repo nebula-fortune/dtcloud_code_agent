@@ -24,6 +24,7 @@ pub async fn handle_slash_command(
             eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
             eprintln!("  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启");
             eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启)");
+            eprintln!("  /effort [level]              — 查看/切换 reasoning 强度 (low/medium/high，DeepSeek-R1/o-series/GLM/Anthropic 热生效)");
             eprintln!("  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)");
             eprintln!("  /cost                        — 显示累计 token 使用统计");
             eprintln!("  /compact                     — 手动触发上下文压缩");

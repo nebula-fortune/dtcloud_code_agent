@@ -59,17 +59,23 @@ pub fn get_preset(name: &str) -> Option<ProviderPreset> {
             api_key_env: "DASHSCOPE_API_KEY".to_string(),
         }),
         "claude" => Some(ProviderPreset {
-            kind: "openai".to_string(),
+            // Anthropic Messages API is NOT OpenAI-compatible: different auth
+            // header (x-api-key), top-level `system` field, `input_schema`
+            // tools, and typed SSE events. Needs the dedicated "claude" kind.
+            kind: "claude".to_string(),
             base_url: "https://api.anthropic.com/v1".to_string(),
             model: "claude-sonnet-4-20250514".to_string(),
             api_key: String::new(),
             api_key_env: "ANTHROPIC_API_KEY".to_string(),
         }),
         "ollama" => Some(ProviderPreset {
+            // Ollama exposes an OpenAI-compatible /v1/chat/completions endpoint,
+            // so it reuses the "openai" kind. It ignores the API key, but our
+            // secrets chain errors on empty keys — pin a dummy value.
             kind: "openai".to_string(),
             base_url: "http://localhost:11434/v1".to_string(),
             model: "llama3".to_string(),
-            api_key: String::new(),
+            api_key: "ollama".to_string(),
             api_key_env: "OLLAMA_API_KEY".to_string(),
         }),
         "siliconflow" => Some(ProviderPreset {
@@ -119,22 +125,45 @@ mod tests {
 
     #[test]
     fn test_get_known_presets() {
-        let presets = [
+        let openai_kind = [
             "deepseek-chat",
             "deepseek-reasoner",
             "glm-4",
             "glm-4-flash",
             "qwen-turbo",
             "qwen-plus",
-            "claude",
             "ollama",
             "siliconflow",
         ];
-        for name in &presets {
+        for name in &openai_kind {
             let preset = get_preset(name);
             assert!(preset.is_some(), "preset '{name}' should exist");
-            assert_eq!(preset.unwrap().kind, "openai");
+            assert_eq!(preset.unwrap().kind, "openai", "preset '{name}' kind");
         }
+        // Claude uses the dedicated Messages-API provider, not the OpenAI kind.
+        let claude = get_preset("claude").expect("claude preset exists");
+        assert_eq!(claude.kind, "claude");
+    }
+
+    #[test]
+    fn test_ollama_preset_has_dummy_key() {
+        // Ollama ignores the API key, but our secrets chain errors on empty
+        // keys — the preset must pin a non-empty placeholder.
+        let ollama = get_preset("ollama").expect("ollama preset exists");
+        assert!(
+            !ollama.api_key.is_empty(),
+            "ollama preset needs a dummy key"
+        );
+    }
+
+    #[test]
+    fn test_claude_preset_targets_messages_api() {
+        let claude = get_preset("claude").expect("claude preset exists");
+        assert_eq!(claude.kind, "claude");
+        assert!(
+            claude.base_url.contains("anthropic.com"),
+            "claude preset should point at Anthropic"
+        );
     }
 
     #[test]

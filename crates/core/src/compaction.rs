@@ -249,6 +249,7 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
         messages: vec![Message::user(&prompt)],
         tools: Vec::new(),
         model: None,
+        reasoning_effort: None,
     };
 
     let response = provider.complete(request).await?;

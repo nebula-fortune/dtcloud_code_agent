@@ -153,9 +153,12 @@ pub fn render(md: &str) -> Vec<Line<'static>> {
                 current.push(Span::styled(t.into_string(), style.compose(fg)));
             }
             Event::Code(c) => {
+                // Inline code: bright yellow text on a dark background so it
+                // reads as a distinct "chip" inline with the prose, matching
+                // how rendered markdown highlights `` `code` `` spans.
                 current.push(Span::styled(
                     c.into_string(),
-                    Style::default().fg(Color::Yellow),
+                    Style::default().fg(Color::Yellow).bg(Color::Black),
                 ));
             }
             Event::SoftBreak | Event::HardBreak => {
@@ -245,20 +248,26 @@ fn flush_code_block(out: &mut Vec<Line<'static>>, lang: &str, code: &str) {
         return;
     }
     let bar = Style::default().fg(Color::DarkGray);
-    let code_style = Style::default().fg(Color::White);
+    // Slightly dimmer than White so code reads as "secondary content" relative
+    // to the assistant's prose (which is the primary message).
+    let code_style = Style::default().fg(Color::Gray);
     let tag = if lang.is_empty() {
         String::new()
     } else {
         format!(" {lang} ")
     };
-    out.push(Line::from(Span::styled(format!("┌─{tag}"), bar)));
+    out.push(Line::from(vec![
+        Span::styled("╭─", bar),
+        Span::styled(tag, Style::default().fg(Color::Yellow)),
+        Span::styled("─", bar),
+    ]));
     for l in code.trim_end_matches('\n').split('\n') {
         out.push(Line::from(vec![
             Span::styled("│ ", bar),
             Span::styled(l.to_string(), code_style),
         ]));
     }
-    out.push(Line::from(Span::styled("└─", bar)));
+    out.push(Line::from(Span::styled("╰─", bar)));
 }
 
 #[cfg(test)]
@@ -283,9 +292,9 @@ mod tests {
             .iter()
             .flat_map(|l| l.spans.iter().map(|s| s.content.to_string()))
             .collect();
-        assert!(joined.contains("┌─"));
+        assert!(joined.contains("╭─"));
         assert!(joined.contains("fn main() {}"));
-        assert!(joined.contains("└─"));
+        assert!(joined.contains("╰─"));
     }
 
     #[test]

@@ -5,6 +5,7 @@ members = [
     "crates/memory",
     "crates/config",
     "crates/provider-openai",
+    "crates/provider-claude",
     "crates/secrets",
     "crates/tool-builtin",
     "crates/tool-codegraph",
@@ -48,6 +49,7 @@ dtcloud-code-core = { path = "crates/core" }
 dtcloud-code-memory = { path = "crates/memory" }
 dtcloud-code-config = { path = "crates/config" }
 dtcloud-code-provider-openai = { path = "crates/provider-openai" }
+dtcloud-code-provider-claude = { path = "crates/provider-claude" }
 dtcloud-code-secrets = { path = "crates/secrets" }
 dtcloud-code-tool-builtin = { path = "crates/tool-builtin" }
 dtcloud-code-tool-codegraph = { path = "crates/tool-codegraph" }

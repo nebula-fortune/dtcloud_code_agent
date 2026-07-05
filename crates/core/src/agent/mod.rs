@@ -39,7 +39,11 @@ impl Agent {
             network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            total_cached_tokens: 0,
+            total_rounds: 0,
+            total_tool_calls: 0,
             model_override: None,
+            reasoning_effort: None,
             chunk_tx: None,
             git_workflow: None,
             subagent_provider: None,
@@ -98,7 +102,11 @@ impl Agent {
             network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            total_cached_tokens: 0,
+            total_rounds: 0,
+            total_tool_calls: 0,
             model_override: None,
+            reasoning_effort: None,
             chunk_tx: None,
             git_workflow: None,
             subagent_provider: None,
@@ -192,6 +200,19 @@ impl Agent {
     #[must_use]
     pub fn token_usage(&self) -> (u32, u32) {
         (self.total_prompt_tokens, self.total_completion_tokens)
+    }
+
+    /// Session-wide statistics for the post-turn summary line:
+    /// (rounds, tool_calls, prompt_tokens, completion_tokens, cached_tokens).
+    #[must_use]
+    pub fn session_stats(&self) -> (u32, u32, u32, u32, u32) {
+        (
+            self.total_rounds,
+            self.total_tool_calls,
+            self.total_prompt_tokens,
+            self.total_completion_tokens,
+            self.total_cached_tokens,
+        )
     }
 
     /// Check permission for a tool call.
@@ -361,11 +382,14 @@ impl Agent {
                 messages: self.session.messages().to_vec(),
                 tools: self.tool_registry.schemas(),
                 model: self.model_override.clone(),
+                reasoning_effort: self.reasoning_effort,
             };
 
             let mut rx = self.provider.stream(request).await?;
             let mut text = String::new();
             let mut tool_calls = Vec::new();
+            // Each provider stream is one LLM round.
+            self.total_rounds = self.total_rounds.saturating_add(1);
 
             loop {
                 tokio::select! {
@@ -392,9 +416,10 @@ impl Agent {
                                     });
                                     tool_calls.push(tc);
                                 }
-                                Chunk::Usage { prompt_tokens, completion_tokens } => {
+                                Chunk::Usage { prompt_tokens, completion_tokens, cached_tokens } => {
                                     self.total_prompt_tokens += prompt_tokens;
                                     self.total_completion_tokens += completion_tokens;
+                                    self.total_cached_tokens += cached_tokens;
                                 }
                             },
                             None => break,
@@ -431,6 +456,7 @@ impl Agent {
                 if self.cancel.is_cancelled() {
                     return Err(CoreError::Cancelled);
                 }
+                self.total_tool_calls = self.total_tool_calls.saturating_add(1);
 
                 if render {
                     eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
@@ -692,6 +718,18 @@ impl Agent {
     /// api key). Pass `None` to revert to the provider default.
     pub fn set_model_override(&mut self, model: Option<String>) {
         self.model_override = model.filter(|m| !m.is_empty());
+    }
+
+    /// Get the current reasoning-effort hint (set via `/effort`), or `None`.
+    #[must_use]
+    pub fn reasoning_effort(&self) -> Option<crate::provider::ReasoningEffort> {
+        self.reasoning_effort
+    }
+
+    /// Set or clear the per-request reasoning-effort hint. Used by the
+    /// `/effort` slash command. `None` reverts to the provider default.
+    pub fn set_reasoning_effort(&mut self, effort: Option<crate::provider::ReasoningEffort>) {
+        self.reasoning_effort = effort;
     }
 
     /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build

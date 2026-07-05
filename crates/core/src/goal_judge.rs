@@ -63,6 +63,7 @@ pub async fn judge_goal_satisfied(
         messages: vec![Message::system(JUDGE_SYSTEM), Message::user(user_prompt)],
         tools: Vec::new(),
         model: None,
+        reasoning_effort: None,
     };
     let resp = provider.complete(request).await?;
     parse_verdict(&resp.text)

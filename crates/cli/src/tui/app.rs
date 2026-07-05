@@ -24,7 +24,7 @@ impl App {
             KeyCode::Enter => {
                 let input = self.input.trim().to_string();
                 if !input.is_empty() {
-                    self.entries.push(ChatEntry::User(input.clone()));
+                    self.entries.push(ChatEntry::user(input.clone()));
                     self.input.clear();
                     self.cursor_pos = 0;
                     return Some(input);
@@ -315,12 +315,12 @@ pub async fn run_tui(
         match m.role {
             dtcloud_code_core::message::Role::User => {
                 if !m.content.trim().is_empty() {
-                    app.entries.push(ChatEntry::User(m.content.clone()));
+                    app.entries.push(ChatEntry::user(m.content.clone()));
                 }
             }
             dtcloud_code_core::message::Role::Assistant => {
                 if !m.content.trim().is_empty() {
-                    app.entries.push(ChatEntry::Assistant(m.content.clone()));
+                    app.entries.push(ChatEntry::assistant(m.content.clone()));
                 }
             }
             _ => {}
@@ -444,6 +444,10 @@ pub async fn run_tui(
                     }
 
                     if let Some(user_input) = app.handle_key(key) {
+                        // New turn: snap the transcript back to the tail so
+                        // fresh output is visible rather than staying parked
+                        // at a historical scroll offset.
+                        app.chat_scroll = 0;
                         if app.should_quit {
                             break;
                         }
@@ -629,6 +633,11 @@ pub async fn run_tui(
                             agent.set_system_prompt(base_system_prompt.clone());
                         }
 
+                        // Snapshot stats before the turn so we can compute
+                        // per-turn deltas (rounds / tools / tokens / cache).
+                        let (r0, t0, p0, c0, cache0) = agent.session_stats();
+                        let turn_start = std::time::Instant::now();
+
                         match run_agent_turn(&mut agent, &user_input).await {
                             Ok(turn_result) => {
                                 for entry in turn_result {
@@ -639,6 +648,30 @@ pub async fn run_tui(
                                 app.entries.push(ChatEntry::System(format!("Error: {e}")));
                             }
                         }
+
+                        // Post-turn summary line: deltas of rounds / tools /
+                        // tokens / cache over this turn, plus elapsed time.
+                        let (r1, t1, p1, c1, cache1) = agent.session_stats();
+                        let prompt = r1.saturating_sub(r0);
+                        let cache_hit = cache1.saturating_sub(cache0);
+                        // Cache percentage = cached prompt tokens ÷ total prompt
+                        // tokens billed this turn. DeepSeek bills the uncached
+                        // portion at 0.1× but the hit ratio is what users
+                        // recognize; report the raw hit share.
+                        let cached_pct = if prompt > 0 {
+                            (cache_hit as u32 * 100 / prompt).min(100) as u8
+                        } else {
+                            0
+                        };
+                        let turn_tokens = p1.saturating_sub(p0) + c1.saturating_sub(c0);
+                        let turn_tools = t1.saturating_sub(t0);
+                        app.entries.push(ChatEntry::Summary {
+                            rounds: prompt,
+                            tools: turn_tools,
+                            duration: turn_start.elapsed(),
+                            tokens: turn_tokens,
+                            cached_pct,
+                        });
 
                         app.recent_changes = agent
                             .git_workflow
@@ -659,7 +692,15 @@ pub async fn run_tui(
                         refresh_git_branch(&mut app);
                     }
                 }
-                Event::Resize(_, _) | Event::Mouse(_) => {}
+                Event::Mouse(_) => {
+                    // AtomCode model: mouse (wheel / drag-select / right-click)
+                    // is deferred to the terminal's NATIVE behavior. We do NOT
+                    // enable mouse capture, so crossterm never delivers real
+                    // mouse events here — this arm is a defensive no-op kept
+                    // only so the match stays exhaustive if Event::Mouse is
+                    // ever synthesized. See retained.rs:617-648 in atomcode.
+                }
+                Event::Resize(_, _) => {}
             }
         }
 
@@ -709,7 +750,7 @@ async fn run_agent_turn(
                 .rev()
                 .find(|m| m.role == dtcloud_code_core::message::Role::Assistant)
             {
-                entries.push(ChatEntry::Assistant(msg.content.clone()));
+                entries.push(ChatEntry::assistant(msg.content.clone()));
             }
         }
         Err(dtcloud_code_core::error::CoreError::Cancelled) => {
