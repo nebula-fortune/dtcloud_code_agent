@@ -10,6 +10,17 @@ pub struct Config {
     #[serde(default)]
     pub default_model: String,
 
+    /// Vision-capable model reference for image tasks (provider name or
+    /// `provider/model`). Mirrors mimo/OpenCode `vision_model`. If unset, the
+    /// agent auto-selects the first vision-capable provider configured (in-house
+    /// /国产 VL preferred, e.g. glm-4v / qwen-vl-plus / deepseek-vl2 / claude).
+    /// When the active model is NOT vision-capable and a vision model resolves,
+    /// the system prompt injects a `<vision-capability>` notice telling the
+    /// agent it cannot see images and must dispatch a vision subagent for any
+    /// image task.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+
     /// UI language (empty = auto-detect).
     #[serde(default)]
     pub language: Option<String>,

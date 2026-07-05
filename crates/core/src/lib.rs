@@ -23,4 +23,5 @@ pub mod session_store;
 pub mod skills;
 pub mod slash_command;
 pub mod tool;
+pub mod vision;
 pub mod worktree;

@@ -69,9 +69,15 @@ pub async fn chat(
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+    let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
+    // Inject the vision-capability notice (mimo `system.ts` parity).
+    let vision_notice = super::build_vision_notice(&config, provider_entry);
+    if !vision_notice.is_empty() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&vision_notice);
+    }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
@@ -430,9 +436,15 @@ pub async fn chat_tui(
         .unwrap_or_else(|| ".".to_string());
     let session_id = dtcloud_code_core::session_store::load_last_session(&project_key)
         .unwrap_or_else(dtcloud_code_core::session_store::new_session_id);
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+    let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
+    // Inject the vision-capability notice (mimo `system.ts` parity).
+    let vision_notice = super::build_vision_notice(&config, provider_entry);
+    if !vision_notice.is_empty() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&vision_notice);
+    }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
