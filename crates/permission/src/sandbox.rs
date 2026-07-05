@@ -296,6 +296,15 @@ impl FileSandbox for Sandbox {
     fn is_plan_mode(&self) -> bool {
         matches!(self.mode, SandboxMode::ReadOnly)
     }
+
+    ///档B 軅量:plan mode 下放行只读 `explore` 子代理对标 OpenCode Phase 1
+    /// (explore subagent surveys the codebase read-only),其余 role 仍拒
+    /// 对标 OpenCode `task.general: deny` 但保留 explore 例外。
+    fn allow_subagent_role(&self, role: &str) -> bool {
+        // Only ReadOnly (plan mode) permits explore; other modes don't gate
+        // sub-agents via this hook (they gate via the depth budget instead).
+        matches!(self.mode, SandboxMode::ReadOnly) && role.eq_ignore_ascii_case("explore")
+    }
 }
 
 #[cfg(test)]
@@ -471,6 +480,60 @@ mod tests {
         );
         std::fs::remove_dir_all(&tmp).ok();
         std::fs::remove_dir_all(&other).ok();
+    }
+
+    ///档B 軅量 regression:plan mode (ReadOnly) 放行只读 `explore` 子代理对标
+    /// OpenCode plan-mode workflow Phase 1,其余 role 仍拒对标 `task.general: deny`。
+    ///档A 全拒子代理过严,档B 放行 explore 解锁 Phase 1 探查。
+    #[test]
+    fn read_only_allows_explore_subagent_but_blocks_other_roles() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_plan_explore");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::ReadOnly);
+        // explore role 放行对标 OpenCode Phase 1
+        assert!(
+            sb.allow_subagent_role("explore"),
+            "ReadOnly must allow 'explore' subagent (档B Phase 1)"
+        );
+        // 大小写无关
+        assert!(
+            sb.allow_subagent_role("EXPLORE"),
+            "allow_subagent_role is case-insensitive"
+        );
+        // 其余 role 仍拒对标 OpenCode `task.general: deny`
+        assert!(
+            !sb.allow_subagent_role("general"),
+            "ReadOnly must deny 'general' subagent"
+        );
+        assert!(
+            !sb.allow_subagent_role("scout"),
+            "ReadOnly must deny 'scout' subagent"
+        );
+        assert!(
+            !sb.allow_subagent_role("reviewer"),
+            "ReadOnly must deny 'reviewer' subagent"
+        );
+        assert!(!sb.allow_subagent_role(""), "empty role must be denied");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    ///档B regression:非 ReadOnly mode 不放行任何子代理 role(走 depth budget 而非此 hook)。
+    #[test]
+    fn non_read_only_modes_dont_allow_subagent_role() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_no_explore");
+        std::fs::create_dir_all(&tmp).unwrap();
+        for mode in [SandboxMode::WorkspaceWrite, SandboxMode::DangerFullAccess] {
+            let sb = sandbox_in(&tmp).with_mode(mode);
+            assert!(
+                !sb.allow_subagent_role("explore"),
+                "{mode:?} must not allow explore via this hook (depth budget governs)"
+            );
+            assert!(
+                !sb.allow_subagent_role("general"),
+                "{mode:?} must not allow general via this hook"
+            );
+        }
+        std::fs::remove_dir_all(&tmp).ok();
     }
 
     #[test]

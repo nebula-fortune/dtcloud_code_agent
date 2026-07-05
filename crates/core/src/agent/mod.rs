@@ -604,17 +604,18 @@ impl Agent {
                 "subagent: disabled (max_subagent_depth=0)".to_string(),
             ));
         }
-        // Plan mode refusal (对标 OpenCode `task.general: deny` in plan agent's
-        // Ruleset): a read-only plan sandbox forbids spawning sub-agents — the
-        // plan agent must survey the code itself with read-only tools. This is
-        // checked AFTER the depth guard so the user-visible error still names
+        //档B 軅量:plan mode 拒子代理改为只放行只读 `explore` role(对标 OpenCode
+        // plan-mode workflow Phase 1,which forces the explore subagent to survey
+        // the codebase read-only),其余 role 仍拒对标 OpenCode `task.general: deny`。
+        //档A 此处全拒子代理过严,档B 放行 explore 解锁 Phase 1 探查。
+        // Checked AFTER the depth guard so the user-visible error still names
         // plan mode when they explicitly disabled subagents via config.
         if let Some(ref sb) = self.sandbox {
-            if sb.is_plan_mode() {
-                return Err(CoreError::ToolError(
-                    "subagent: refused in plan mode (read-only) — survey with read-only tools instead"
-                        .to_string(),
-                ));
+            if sb.is_plan_mode() && !sb.allow_subagent_role(role) {
+                return Err(CoreError::ToolError(format!(
+                    "subagent: role '{role}' refused in plan mode (read-only) — \
+                     only 'explore' surveys are allowed; use read-only tools instead"
+                )));
             }
         }
         let child_depth = self.subagent_depth.saturating_add(1);

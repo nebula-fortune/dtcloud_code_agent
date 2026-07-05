@@ -1,5 +1,5 @@
 //! Built-in tools: `read_file`, `write_file`, `edit_file`, bash, ls, glob, grep, `move_file`,
-//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`, `open_file`.
+//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`, `open_file`, `plan_exit`.
 
 mod apply_patch;
 mod ask_user;
@@ -15,6 +15,7 @@ mod memory_tools;
 mod move_file;
 mod open_file;
 mod output_clean;
+mod plan_exit;
 mod read_file;
 pub mod read_image;
 mod remote_fs;
@@ -39,7 +40,7 @@ use std::sync::Arc;
 /// cwd / `search_replace` multi-file walk / `auto_fix` / `code_review` /
 /// `use_skill` / `memory_*` / `todowrite` / `apply_patch` / `subagent`)
 /// intentionally stay local — they're either not FileSystem operations or
-/// too heavy for one-shot SSH (留档C). Tool count: 22 (`ask_user` added 档A).
+/// too heavy for one-shot SSH (留档C). Tool count: 23 (`plan_exit` added 档B).
 #[must_use]
 pub fn all_builtins(remote: Option<Arc<RemoteTarget>>) -> Vec<Arc<dyn Tool>> {
     //档B file tools: attach the remote target when given so they route over SSH.
@@ -99,6 +100,7 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>) -> Vec<Arc<dyn Tool>> {
         Arc::new(subagent::Subagent),
         Arc::new(open_file::OpenFile),
         Arc::new(ask_user::AskUser),
+        Arc::new(plan_exit::PlanExit),
     ]
 }
 
@@ -109,7 +111,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins(None);
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 23);
     }
 
     #[test]
@@ -135,6 +137,7 @@ mod tests {
         assert!(names.contains(&"read_image"));
         assert!(names.contains(&"open_file"));
         assert!(names.contains(&"ask_user"));
+        assert!(names.contains(&"plan_exit"));
     }
 
     #[test]

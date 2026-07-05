@@ -29,4 +29,16 @@ pub trait FileSandbox: Send + Sync {
     fn is_plan_mode(&self) -> bool {
         false
     }
+
+    /// Whether a sub-agent of the given role may be spawned under this sandbox.
+    /// 对标 OpenCode plan-mode workflow Phase 1,which **forces** the `explore`
+    /// subagent to survey the codebase read-only,while still denying other
+    /// roles (`general`/`scout`/`reviewer`) that touch files.档A 全拒子代理过严,
+    ///档B 放行只读 explore role对标 OpenCode Phase 1,其余 role 仍拒。
+    ///
+    /// Default `false` (no sub-agent under plan mode);the concrete `Sandbox`
+    /// overrides it when `mode == ReadOnly` to permit `"explore"` only.
+    fn allow_subagent_role(&self, _role: &str) -> bool {
+        false
+    }
 }

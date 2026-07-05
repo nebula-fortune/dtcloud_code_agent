@@ -2,15 +2,26 @@
 //!
 //! OpenCode 把 agent 分成两个 primary 实例:`plan`(read-only + 只能写 `.opencode/plans/*.md`
 //! + `plan_exit` 工具问用户切到 build)和 `build`(全权限 + `plan_enter` 工具)。本仓的
-//! `/mode plan` 只切 ReadOnly sandbox,**不**落盘 plan、**不**问切换、**不**拒子代理执行。
-//! 本档把 plan mode 从"切 ReadOnly sandbox"升级为真双主代理对标档A(轻量):
+//!   `/mode plan` 只切 ReadOnly sandbox,**不**落盘 plan、**不**问切换、**不**拒子代理执行。
+//!   本档把 plan mode 从"切 ReadOnly sandbox"升级为真双主代理对标档A(轻量):
 //!
 //! - plan 落盘到 `.dtcloud-code/plans/<task>.md`(对标 `.opencode/plans/`,项目级)
 //! - `plan_exit` 工具问用户切 build,确认后下轮 user input 自动切 build mode
 //! - plan mode 下拒子代理执行(对标 OpenCode `task.general: deny`)
 //!
-//! 不做档B(重型):真双 agent 实例(独立 session/permission/sandbox 各轴 + per-agent Ruleset
-//! 热切换 + `plan_enter` 工具),那是 OpenCode 的完整 agent 体系迁移,工时 24-32h,留后续。
+//! 不做档B 重型(真双 agent 实例独立 session/permission/sandbox 各轴 + per-agent
+//!   Ruleset 热切换完整化,24-32h,本仓单终端 REPL 非多 Tab IDE 落地场景存疑,留后续)。
+//!  档B 軅量已落地(本档后续补充):
+//!
+//! - `explore` 子代理在 plan mode 放行(对标 OpenCode plan-mode workflow Phase 1,
+//!   forces the explore subagent to survey the codebase read-only),其余 role 仍拒
+//!   对标 OpenCode `task.general: deny`。档A 全拒子代理过严,档B 放行 explore 解锁
+//!   Phase 1 探查。落地:`FileSandbox::allow_subagent_role` trait + `Sandbox` override
+//!   + `execute_subagent` 改拒条件。
+//! - `plan_exit` 工具(`tool-builtin/src/plan_exit.rs`):对标 OpenCode `tool/plan.ts`,
+//!   只读工具,agent 末调问用户切 build mode,复用 ask_user 的 render/resolve stdin 模式。
+//!   档A 走 slash `/plan exit` 因 ReadOnly 下 agent 无法调写工具,但 plan_exit 是只读
+//!   工具可调,档B 真工具化让 agent 主动问切而非等用户触发 slash。
 
 use std::path::{Path, PathBuf};
 
@@ -18,15 +29,16 @@ use std::path::{Path, PathBuf};
 /// `plan.txt`,适配本仓 ReadOnly sandbox + `.dtcloud-code/plans/` 落盘路径。
 ///
 /// Key adaptations from OpenCode:
-/// - OpenCode 用 `plan_exit` 工具问切换;本仓 ReadOnly sandbox 下 agent 无法 spawn 工具,
-///   故改用 slash `/plan exit` 由用户触发(对标 OpenCode `plan_exit` 工具的"问用户切 build"
-///   语义,但走 slash 而非工具调用,因 ReadOnly 下工具调用受限).
+/// -档B 軅量:plan mode 放行只读 `explore` 子代理对标 OpenCode Phase 1 (forces the
+///   explore subagent to survey the codebase read-only),其余 role 仍拒对标 OpenCode
+///   `task.general: deny`。档A 全拒子代理过严,档B 放行 explore 解锁 Phase 1 探查。
+/// -档B 軅量:`plan_exit` 工具(`tool-builtin/src/plan_exit.rs`)对标 OpenCode `tool/plan.ts`,
+///   只读工具 agent 末调问用户切 build mode。档A 走 slash `/plan exit` 因 ReadOnly 下 agent
+///   无法调写工具,但 plan_exit 是只读工具可调,档B 真工具化让 agent 主动问切。
 /// - 落盘路径 `.dtcloud-code/plans/<task>.md`(项目级,对标 `.opencode/plans/`).
-/// - 本仓无 `explore` 子代理概念(OpenCode Phase 1 强制 explore subagent),plan mode 下
-///   直接拒子代理执行(对标 OpenCode `task.general: deny`),agent 自己用 read-only 工具查.
 pub fn plan_prompt() -> &'static str {
     "# Plan Mode — Read-Only Planning\n\n\
-     你当前在 plan mode(只读规划阶段)。**严禁**任何文件修改、命令执行、子代理 spawn。\n\
+     你当前在 plan mode(只读规划阶段)。**严禁**任何文件修改、命令执行。\n\
      只能用 read-only 工具(read_file / ls / glob / grep / list_symbols / read_symbol /\n\
      find_references / trace_*)探查代码,理解用户请求,设计实现方案。\n\n\
      ## Plan 落盘\n\n\
@@ -40,15 +52,15 @@ pub fn plan_prompt() -> &'static str {
      ## 验证\n<如何端到端测试改动>\n\
      ```\n\n\
      ## 工作流\n\n\
-     1. 探查:用 read-only 工具理解请求与代码\n\
+     1. 探查:用 read-only 工具理解请求与代码;可 spawn `explore` 子代理并行探查\n\
      2. 澄清:如有歧义,直接在回复里问用户\n\
      3. 设计:写出实现方案\n\
      4. 落盘:把 plan 写到 `.dtcloud-code/plans/<task>.md`\n\
-     5. 完成:告诉用户 plan 已落盘,用 `/plan exit` 切到 build mode 开始执行\n\n\
+     5. 完成:调 `plan_exit` 工具问用户切到 build mode 开始执行(或告诉用户用 `/plan exit`)\n\n\
      ## 约束\n\n\
      - **绝不**修改任何文件(除了 `.dtcloud-code/plans/*.md`)\n\
      - **绝不**执行 bash 命令(ReadOnly sandbox 已拦)\n\
-     - **绝不**spawn 子代理(plan mode 下被拒)\n\
+     - **绝不**spawn 非 explore 子代理(plan mode 下只放行只读 explore role,其余被拒)\n\
      - plan 要 concise 但够 execute:含要改的文件路径 + 验证步骤\n\
      - 不要在 plan 里写所有备选方案,只写推荐方案"
 }
