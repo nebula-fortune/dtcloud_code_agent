@@ -85,6 +85,10 @@ pub enum ChangesView {
     /// Unified diff of working tree vs HEAD.
     #[default]
     Diff,
+    /// Per-file list (Edit History): each changed file one row, select with
+    /// ↑↓, `d` discards the selected file's changes (restore to HEAD / delete
+    /// untracked), `a` accepts (no-op, just clears highlight). Tab cycles.
+    Files,
     /// Recent auto-commit log.
     Log,
 }
@@ -166,6 +170,16 @@ pub struct App {
     pub diff_text: String,
     /// Vertical scroll offset within the changes panel.
     pub diff_scroll: usize,
+    /// Per-file change list for the Files view (Edit History). Populated when
+    /// entering the Files view (`git diff --name-only` + untracked). Each entry
+    /// is one path relative to the repo root.
+    pub files_list: Vec<String>,
+    /// Which row of `files_list` is highlighted (↑↓).Clamped against the list
+    /// length when rendered so stale indices never overflow.
+    pub files_selected: usize,
+    /// Pending discard operation message from the Files view (`d` key), shown
+    /// once in the chat transcript then cleared. Empty = no pending op.
+    pub files_pending_msg: String,
     /// Recent file changes (formatted strings, newest first).
     pub recent_changes: Vec<String>,
     /// Model name for the status bar (provider.model() snapshot at startup).
@@ -208,6 +222,9 @@ impl App {
             changes_view: ChangesView::Diff,
             diff_text: String::new(),
             diff_scroll: 0,
+            files_list: Vec::new(),
+            files_selected: 0,
+            files_pending_msg: String::new(),
             recent_changes: Vec::new(),
             model_name: String::new(),
             cwd: String::new(),

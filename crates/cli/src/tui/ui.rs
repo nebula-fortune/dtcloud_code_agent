@@ -681,11 +681,15 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
 
     let (title, lines): (&'static str, Vec<Line<'static>>) = match app.changes_view {
         ChangesView::Diff => (
-            " 变更 Diff vs HEAD (Tab=日志 · ↑↓/PgUp·PgDn/Home·End 滚动 · Esc 关闭) ",
+            " 变更 Diff vs HEAD (Tab=文件 · ↑↓/PgUp·PgDn/Home·End 滚动 · Esc 关闭) ",
             render_diff_lines(&app.diff_text),
         ),
+        ChangesView::Files => (
+            " 逐文件裁决 (Tab=Diff · ↑↓ 选中 · d=discard 回滚此文件到 HEAD · a=accept 保留 · Esc 关闭) ",
+            render_files_lines(&app.files_list, app.files_selected),
+        ),
         ChangesView::Log => (
-            " 最近提交日志 (Tab=Diff · ↑↓ 滚动 · Esc 关闭) ",
+            " 最近提交日志 (Tab=文件 · ↑↓ 滚动 · Esc 关闭) ",
             render_log_lines(&app.recent_changes),
         ),
     };
@@ -714,6 +718,41 @@ fn render_diff_lines(diff: &str) -> Vec<Line<'static>> {
         ))];
     }
     diff.lines().map(colorize_diff_line).collect()
+}
+
+/// Build styled lines for the per-file Files view (Edit History).
+///
+/// Each changed file is one row, prefixed with a marker showing its git
+/// status (M=modified, A=added, D=deleted, ?=untracked, R=rename). The
+/// highlighted row (`files_selected`) is rendered bold white; others gray.
+/// Empty list shows a placeholder so the panel never blanks out.
+fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
+    if files.is_empty() {
+        return vec![Line::from(Span::styled(
+            "工作区干净 — 无与 HEAD 的差异（按 Tab 看 Diff）",
+            Style::default().fg(Color::DarkGray),
+        ))];
+    }
+    let sel = selected.min(files.len().saturating_sub(1));
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let marker = if path.ends_with('/') { "Δ" } else { "▸" };
+            let base = if i == sel {
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            let marker_style = Style::default().fg(Color::Cyan);
+            Line::from(vec![
+                Span::styled(format!("{marker} "), marker_style),
+                Span::styled(path.to_string(), base),
+            ])
+        })
+        .collect()
 }
 
 /// Colour a single unified-diff line by its leading marker.

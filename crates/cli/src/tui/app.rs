@@ -353,14 +353,11 @@ pub async fn run_tui(
                                 let opening = !app.show_changes;
                                 app.show_changes = opening;
                                 if opening {
-                                    // Refresh the diff so the panel reflects the
-                                    // current working tree, not a stale snapshot.
+                                    // Refresh whichever view is active so the
+                                    // panel reflects the current working tree,
+                                    // not a stale snapshot.
                                     app.diff_scroll = 0;
-                                    app.diff_text = agent
-                                        .git_workflow
-                                        .as_ref()
-                                        .map(|wf| wf.diff())
-                                        .unwrap_or_default();
+                                    refresh_changes_view(&mut app, &agent);
                                 }
                             }
                             KeyCode::Char('v') => {
@@ -387,11 +384,22 @@ pub async fn run_tui(
                     if app.show_changes {
                         let panel_consumed = match key.code {
                             KeyCode::Up => {
-                                app.diff_scroll = app.diff_scroll.saturating_sub(1);
+                                if app.changes_view == ChangesView::Files {
+                                    app.files_selected = app.files_selected.saturating_sub(1);
+                                } else {
+                                    app.diff_scroll = app.diff_scroll.saturating_sub(1);
+                                }
                                 true
                             }
                             KeyCode::Down => {
-                                app.diff_scroll = app.diff_scroll.saturating_add(1);
+                                if app.changes_view == ChangesView::Files {
+                                    let max = app.files_list.len().saturating_sub(1);
+                                    if app.files_selected < max {
+                                        app.files_selected += 1;
+                                    }
+                                } else {
+                                    app.diff_scroll = app.diff_scroll.saturating_add(1);
+                                }
                                 true
                             }
                             KeyCode::PageUp => {
@@ -403,28 +411,55 @@ pub async fn run_tui(
                                 true
                             }
                             KeyCode::Home => {
-                                app.diff_scroll = 0;
+                                if app.changes_view == ChangesView::Files {
+                                    app.files_selected = 0;
+                                } else {
+                                    app.diff_scroll = 0;
+                                }
                                 true
                             }
                             KeyCode::End => {
-                                app.diff_scroll = app.diff_text.lines().count();
+                                if app.changes_view == ChangesView::Files {
+                                    app.files_selected = app.files_list.len().saturating_sub(1);
+                                } else {
+                                    app.diff_scroll = app.diff_text.lines().count();
+                                }
                                 true
                             }
                             KeyCode::Tab => {
-                                // Toggle Diff <-> Log. Re-fetch the diff when
-                                // entering Diff view so it stays fresh.
+                                // Cycle Diff → Files → Log → Diff. Refresh the
+                                // incoming view's data so it stays fresh.
                                 app.changes_view = match app.changes_view {
-                                    ChangesView::Diff => ChangesView::Log,
-                                    ChangesView::Log => {
-                                        app.diff_text = agent
-                                            .git_workflow
-                                            .as_ref()
-                                            .map(|wf| wf.diff())
-                                            .unwrap_or_default();
-                                        ChangesView::Diff
-                                    }
+                                    ChangesView::Diff => ChangesView::Files,
+                                    ChangesView::Files => ChangesView::Log,
+                                    ChangesView::Log => ChangesView::Diff,
                                 };
                                 app.diff_scroll = 0;
+                                app.files_selected = 0;
+                                refresh_changes_view(&mut app, &agent);
+                                true
+                            }
+                            // `d` discards the highlighted file's changes in the
+                            // Files view (Edit History per-file裁决). Tracked files
+                            // restore to HEAD; untracked files are deleted. We do
+                            // NOT touch the file in Diff/Log views — `d` there is
+                            // inert so users don't lose work by mispressing while
+                            // scrolling.
+                            KeyCode::Char('d') if app.changes_view == ChangesView::Files => {
+                                discard_selected_file(&mut app, &agent);
+                                true
+                            }
+                            // `a` accepts the highlighted file (no-op, just clears
+                            // the highlight by leaving the list — the file is
+                            // kept as-is). Mirrors ZCode's accept/discard pair
+                            // so users have a symmetric key binding.
+                            KeyCode::Char('a') if app.changes_view == ChangesView::Files => {
+                                // No-op: accept means "keep". We just move the
+                                // selection down so the user can裁决 the next file.
+                                let max = app.files_list.len().saturating_sub(1);
+                                if app.files_selected < max {
+                                    app.files_selected += 1;
+                                }
                                 true
                             }
                             KeyCode::Esc => {
@@ -568,7 +603,11 @@ pub async fn run_tui(
                         }
 
                         if user_input.starts_with('/')
-                            && matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
+                            && matches!(
+                                user_input.as_str(),
+                                "/undo" | "/diff" | "/changes" | "/discard"
+                            )
+                            || user_input.starts_with("/discard ")
                         {
                             let handled = match user_input.as_str() {
                                 "/undo" => agent
@@ -601,6 +640,37 @@ pub async fn run_tui(
                                             .map(|e| format!("{} {}", e.sha, e.subject))
                                             .collect::<Vec<_>>()
                                             .join("\n")
+                                    }
+                                }
+                                // `/discard` (no arg): list changed files so the
+                                // user can pick one. `/discard <path>`: per-file
+                                // revert to HEAD (Edit History 档A).
+                                s if s == "/discard" || s.starts_with("/discard ") => {
+                                    let arg = s.strip_prefix("/discard").unwrap_or("").trim();
+                                    let wf_opt = agent.git_workflow.as_ref();
+                                    if arg.is_empty() {
+                                        let list =
+                                            wf_opt.map(|wf| wf.changed_files()).unwrap_or_default();
+                                        if list.is_empty() {
+                                            "工作区与 HEAD 一致（无文件可 discard）。".to_string()
+                                        } else {
+                                            let mut out =
+                                String::from("当前与 HEAD 有差异的文件（/discard <path> 回滚单文件）:");
+                                            for p in &list {
+                                                out.push_str("\n  ");
+                                                out.push_str(p);
+                                            }
+                                            out
+                                        }
+                                    } else {
+                                        let path = std::path::PathBuf::from(arg);
+                                        match wf_opt {
+                                            Some(wf) => match wf.discard_file(&path) {
+                                                Ok(msg) => msg,
+                                                Err(e) => format!("[discard failed: {e}]"),
+                                            },
+                                            None => "git workflow 未配置.".to_string(),
+                                        }
                                     }
                                 }
                                 _ => unreachable!(),
@@ -794,6 +864,86 @@ fn try_paste_clipboard_image() -> Option<String> {
         }
     }
     None
+}
+
+/// Refresh the data backing whichever `ChangesView` is active. Called on
+/// Ctrl+O open and on every Tab switch so the panel never shows a stale
+/// snapshot. Diff view re-fetches `git diff`; Files view re-fetches the
+/// changed-file list; Log view needs no refresh (recent_changes is updated
+/// after each agent turn already).
+fn refresh_changes_view(app: &mut App, agent: &dtcloud_code_core::agent::Agent) {
+    match app.changes_view {
+        ChangesView::Diff => {
+            app.diff_text = agent
+                .git_workflow
+                .as_ref()
+                .map(|wf| wf.diff())
+                .unwrap_or_default();
+        }
+        ChangesView::Files => {
+            app.files_list = agent
+                .git_workflow
+                .as_ref()
+                .map(|wf| wf.changed_files())
+                .unwrap_or_default();
+            // Clamp the selection to the new list so ↑↓ never overflows.
+            let max = app.files_list.len().saturating_sub(1);
+            if app.files_selected > max {
+                app.files_selected = max;
+            }
+        }
+        ChangesView::Log => {
+            // recent_changes is refreshed after each agent turn (see run_tui);
+            // no per-open fetch needed.
+        }
+    }
+}
+
+/// Discard the file highlighted in the Files view (`d` key). Calls
+/// `GitWorkflow::discard_file` for the selected path and surfaces the result
+/// to the chat transcript via `files_pending_msg` (so the user sees what
+/// happened even though the panel stays open). After discard, refreshes the
+/// file list and clamps the selection so the next ↑↓ is sane.
+fn discard_selected_file(app: &mut App, agent: &dtcloud_code_core::agent::Agent) {
+    if app.files_list.is_empty() {
+        return;
+    }
+    let sel = app
+        .files_selected
+        .min(app.files_list.len().saturating_sub(1));
+    let rel = app.files_list[sel].clone();
+    // Build an absolute path so `discard_file`'s external-path guard works
+    // (relative paths are kept as-is, which is fine inside the repo, but
+    // absolute is unambiguous).
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let abs = std::path::PathBuf::from(&rel);
+    let abs = if abs.is_absolute() {
+        abs
+    } else {
+        cwd.join(&rel)
+    };
+    let result = match agent.git_workflow.as_ref() {
+        Some(wf) => wf.discard_file(&abs),
+        None => Err("git workflow not configured".into()),
+    };
+    app.files_pending_msg = match result {
+        Ok(msg) => format!("[discard] {msg}"),
+        Err(e) => format!("[discard failed: {e}]"),
+    };
+    // Surface in the chat transcript so the user has a record after Esc.
+    app.entries
+        .push(ChatEntry::System(app.files_pending_msg.clone()));
+    app.files_pending_msg.clear();
+    // Refresh the file list (the discarded file should be gone) and clamp.
+    app.files_list = agent
+        .git_workflow
+        .as_ref()
+        .map(|wf| wf.changed_files())
+        .unwrap_or_default();
+    let max = app.files_list.len().saturating_sub(1);
+    if app.files_selected > max {
+        app.files_selected = max;
+    }
 }
 
 /// Refresh `app.git_branch` via `git rev-parse --abbrev-ref HEAD`.

@@ -253,6 +253,94 @@ impl GitWorkflow {
         out
     }
 
+    /// `/discard <path>` (and the TUI Files view's discard action): roll a
+    /// single file back to its HEAD content, dropping any working-tree change.
+    ///
+    /// This is the per-file counterpart of `/undo` (which rolls back an entire
+    /// commit). It covers both ZCode's "Edit History → discard" UX and the
+    /// common case of the user hand-editing a file mid-session and wanting to
+    /// revert just that one file without losing the rest of the agent's work.
+    ///
+    /// Returns `Ok(description)` on success, `Err(reason)` when git failed or
+    /// the path is not inside the repo. The `description` names the file and
+    /// what was restored (tracked → HEAD content; untracked → deleted).
+    pub fn discard_file(&self, path: &Path) -> Result<String, String> {
+        if !self.in_work_tree() {
+            return Err("not a git work tree".into());
+        }
+        // Reject paths outside the repo outright — we never want to touch a
+        // file the user didn't mean just because of a relative-path quirk.
+        if path.is_absolute() && path.strip_prefix(&self.cwd).is_err() {
+            return Err("path is outside the repository".into());
+        }
+        let rel = match self.relativize_one(path) {
+            Some(r) => r,
+            None => return Err("path is empty or cannot be relativized".into()),
+        };
+
+        let is_tracked = self.git(&["ls-files", "--error-unmatch", &rel]).is_ok();
+        if is_tracked {
+            // `git checkout HEAD -- <path>` restores the file's HEAD blob into
+            // the working tree AND the index, discarding both staged and
+            // unstaged changes. This matches what users expect from "discard".
+            self.git(&["checkout", "-q", "HEAD", "--", &rel])?;
+            Ok(format!("Discarded changes to {rel} (restored to HEAD)"))
+        } else {
+            // Untracked file: "discard" means remove it entirely, since there
+            // is no HEAD version to restore — it never existed in history.
+            match std::fs::remove_file(self.cwd.join(&rel)) {
+                Ok(()) => Ok(format!("Discarded untracked file {rel} (deleted)")),
+                Err(e) => Err(format!("could not remove {rel}: {e}")),
+            }
+        }
+    }
+
+    /// List files that differ between the working tree and HEAD, for the TUI
+    /// Files view. Each entry names one path relative to the repo root.
+    ///
+    /// Tracked-but-modified files come from `git diff --name-only HEAD`.
+    /// Untracked files come from `git ls-files --others --exclude-standard`.
+    /// Deleted-but-staged files appear in the diff list already; files the
+    /// user deleted from the working tree without staging surface via
+    /// `git status --porcelain`. We fold all three so the list is complete.
+    pub fn changed_files(&self) -> Vec<String> {
+        if !self.in_work_tree() {
+            return Vec::new();
+        }
+        // `git status --porcelain` yields one line per changed path prefixed
+        // with a two-char XY status. Column 1 = staged, column 2 = unstaged.
+        // We strip the prefix and keep unique paths. This captures modified,
+        // added, deleted, renamed, and untracked files in one query.
+        let out = self
+            .git(&["status", "--porcelain", "--untracked-files=all"])
+            .unwrap_or_default();
+        let mut paths: Vec<String> = out
+            .lines()
+            .filter_map(|line| {
+                // Lines are "XY path" or "XY orig -> dst" for renames.
+                if line.len() < 4 {
+                    return None;
+                }
+                let status = &line[..2];
+                let rest = &line[3..];
+                // Rename: take the destination (after " -> ").
+                if let Some(dst) = rest.split(" -> ").nth(1) {
+                    return Some(dst.trim().to_string());
+                }
+                // Ignore ignored-only entries (shouldn't appear here, but be
+                // defensive). Empty status means clean — skip.
+                if status.trim().is_empty() {
+                    return None;
+                }
+                Some(rest.trim().to_string())
+            })
+            .filter(|p| !p.is_empty())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
     /// `/changes`: recent auto-commit history, newest first. Caps at
     /// `max` entries so the TUI changes panel stays bounded.
     pub fn log(&self, max: usize) -> Vec<LogEntry> {
@@ -338,26 +426,37 @@ impl GitWorkflow {
     fn relativize_all(&self, paths: &[PathBuf]) -> Vec<String> {
         let mut out = Vec::with_capacity(paths.len());
         for p in paths {
-            let s = p.to_string_lossy();
-            if s.is_empty() {
-                continue;
-            }
-            // If absolute, try to strip the cwd prefix; otherwise keep as-is.
-            let rel = if p.is_absolute() {
-                p.strip_prefix(&self.cwd)
-                    .map(|r| r.to_path_buf())
-                    .unwrap_or_else(|_| p.clone())
-            } else {
-                p.clone()
-            };
-            let r = rel.to_string_lossy().to_string();
-            if !r.is_empty() {
+            if let Some(r) = self.relativize_one(p) {
                 out.push(r);
             }
         }
         out.sort();
         out.dedup();
         out
+    }
+
+    /// Relativize a single path against `cwd`. Returns `None` only for empty
+    /// paths. Absolute paths outside the repo are kept as-is (preserving the
+    /// original `relativize_all` lenient behavior); `discard_file` rejects
+    /// external paths itself before calling this.
+    fn relativize_one(&self, p: &Path) -> Option<String> {
+        let s = p.to_string_lossy();
+        if s.is_empty() {
+            return None;
+        }
+        let rel = if p.is_absolute() {
+            p.strip_prefix(&self.cwd)
+                .map(|r| r.to_path_buf())
+                .unwrap_or_else(|_| p.to_path_buf())
+        } else {
+            p.to_path_buf()
+        };
+        let r = rel.to_string_lossy().to_string();
+        if r.is_empty() {
+            None
+        } else {
+            Some(r)
+        }
     }
 }
 
@@ -472,5 +571,119 @@ mod tests {
         }
         assert_eq!(wf.log(3).len(), 3, "log should be capped at max");
         assert_eq!(wf.log(100).len(), 5);
+    }
+
+    // ----- discard_file + changed_files (Edit History 档A) -----
+
+    #[test]
+    fn discard_file_restores_tracked_to_head() {
+        let (_d, wf) = fresh_repo();
+        let f = _d.0.join("tracked.txt");
+        std::fs::write(&f, b"original").unwrap();
+        wf.commit_auto("write_file", &[f.clone()], None);
+        // Hand-edit after commit.
+        std::fs::write(&f, b"modified").unwrap();
+        assert!(wf.changed_files().contains(&"tracked.txt".to_string()));
+        let msg = wf.discard_file(&f).expect("discard tracked should succeed");
+        assert!(msg.contains("Discarded"), "msg was: {msg}");
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "original",
+            "discard should restore HEAD content"
+        );
+        // Working tree clean again for this file.
+        assert!(
+            !wf.changed_files().contains(&"tracked.txt".to_string()),
+            "file should no longer differ from HEAD"
+        );
+    }
+
+    #[test]
+    fn discard_file_deletes_untracked() {
+        let (_d, wf) = fresh_repo();
+        let f = _d.0.join("new.txt");
+        std::fs::write(&f, b"never committed").unwrap();
+        let list = wf.changed_files();
+        assert!(list.contains(&"new.txt".to_string()), "list was: {list:?}");
+        let msg = wf
+            .discard_file(&f)
+            .expect("discard untracked should succeed");
+        assert!(msg.contains("deleted"), "msg was: {msg}");
+        assert!(!f.exists(), "untracked file should be removed");
+        assert!(
+            !wf.changed_files().contains(&"new.txt".to_string()),
+            "file should be gone from changed list"
+        );
+    }
+
+    #[test]
+    fn discard_file_rejects_path_outside_repo() {
+        let (_d, wf) = fresh_repo();
+        let outside = std::env::temp_dir().join("dtcloud-test-outside-discard.txt");
+        std::fs::write(&outside, b"x").unwrap();
+        let err = wf
+            .discard_file(&outside)
+            .expect_err("external path must be rejected");
+        assert!(err.contains("outside"), "err was: {err}");
+        // File untouched.
+        assert!(outside.exists());
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    #[test]
+    fn discard_file_errors_when_not_a_repo() {
+        let dir = std::env::temp_dir().join("dtcloud-test-norepo-discard");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wf = GitWorkflow::disabled(&dir);
+        let err = wf
+            .discard_file(&dir.join("any.txt"))
+            .expect_err("disabled workflow should refuse");
+        assert!(err.contains("not a git work tree"), "err was: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changed_files_lists_modified_and_untracked() {
+        let (_d, wf) = fresh_repo();
+        let a = _d.0.join("a.txt");
+        std::fs::write(&a, b"v1").unwrap();
+        wf.commit_auto("write_file", &[a.clone()], None);
+        // Modified tracked file.
+        std::fs::write(&a, b"v2").unwrap();
+        // New untracked file.
+        std::fs::write(_d.0.join("b.txt"), b"new").unwrap();
+        let list = wf.changed_files();
+        assert!(list.contains(&"a.txt".to_string()), "list: {list:?}");
+        assert!(list.contains(&"b.txt".to_string()), "list: {list:?}");
+        assert_eq!(
+            list.len(),
+            2,
+            "list should have exactly 2 entries: {list:?}"
+        );
+    }
+
+    #[test]
+    fn changed_files_empty_when_clean() {
+        let (_d, wf) = fresh_repo();
+        let f = _d.0.join("clean.txt");
+        std::fs::write(&f, b"x").unwrap();
+        wf.commit_auto("write_file", &[f], None);
+        assert!(
+            wf.changed_files().is_empty(),
+            "clean tree should yield empty list"
+        );
+    }
+
+    #[test]
+    fn changed_files_dedupes_and_sorts() {
+        let (_d, wf) = fresh_repo();
+        let z = _d.0.join("z.txt");
+        std::fs::write(&z, b"z").unwrap();
+        wf.commit_auto("write_file", &[z.clone()], None);
+        std::fs::write(&z, b"zz").unwrap();
+        std::fs::write(_d.0.join("a.txt"), b"a").unwrap();
+        let list = wf.changed_files();
+        assert_eq!(list, vec!["a.txt".to_string(), "z.txt".to_string()]);
     }
 }

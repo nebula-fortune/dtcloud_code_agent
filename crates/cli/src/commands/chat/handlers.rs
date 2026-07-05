@@ -22,6 +22,7 @@ pub async fn handle_slash_command(
             eprintln!("  /undo                        — 撤销上一次自动提交 (git reset)");
             eprintln!("  /diff                        — 查看当前工作区与 HEAD 的差异 (git diff)");
             eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
+            eprintln!("  /discard [path]              — 逐文件裁决 (Edit History):无参列出与 HEAD 有差异的文件; /discard <path> 回滚单文件到 HEAD (git checkout)");
             eprintln!("  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启");
             eprintln!("  /plan [task]                — Plan/Build 双主代理 (对标 OpenCode)：/plan <task> 落盘 plan；/plan exit 切 build 执行");
             eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启)");
@@ -97,6 +98,35 @@ pub async fn handle_slash_command(
                 for e in &log {
                     eprintln!("  \x1b[33m{}\x1b[0m {}", e.sha, e.subject);
                 }
+            }
+            SlashCommandResult::Continue
+        }
+        s if s == "/discard" || s.starts_with("/discard ") => {
+            // `/discard <path>` — per-file revert to HEAD (Edit History 档A).
+            // Without an arg, list the changed files so the user can pick.
+            let arg = s.strip_prefix("/discard").unwrap_or("").trim();
+            let agent_lock = agent.lock().await;
+            let wf = agent_lock.git_workflow.as_ref();
+            if arg.is_empty() {
+                let list = wf.map(|wf| wf.changed_files()).unwrap_or_default();
+                if list.is_empty() {
+                    eprintln!("\x1b[33m工作区与 HEAD 一致（无文件可 discard）。\x1b[0m");
+                } else {
+                    eprintln!("\x1b[1m当前与 HEAD 有差异的文件:\x1b[0m");
+                    for p in &list {
+                        eprintln!("  \x1b[36m{p}\x1b[0m");
+                    }
+                    eprintln!("\x1b[90m用法: /discard <path> 回滚单文件到 HEAD\x1b[0m");
+                }
+                return SlashCommandResult::Continue;
+            }
+            let path = std::path::PathBuf::from(arg);
+            match wf {
+                Some(wf) => match wf.discard_file(&path) {
+                    Ok(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
+                    Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
+                },
+                None => eprintln!("\x1b[31mgit workflow 未配置。\x1b[0m"),
             }
             SlashCommandResult::Continue
         }
