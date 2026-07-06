@@ -181,6 +181,16 @@ pub async fn chat(
     let mut extra_dirs: Vec<std::path::PathBuf> = Vec::new();
     let mut current_sandbox_mode = dtcloud_code_permission::SandboxMode::default();
 
+    // Load custom agent identities from `.dtcloud-code/agents/*.md` (对标
+    // OpenCode `packages/core/src/config/plugin/agent.ts` 的 `.opencode/agent/*.md`
+    // 加载)。用户在 `.dtcloud-code/agents/<name>.md` 放 YAML frontmatter
+    // (mode/description/preset/model/provider/hidden) + markdown body 作 system
+    // prompt,真「用户自定义 native agent」能力。加载来的 owned identity 与
+    // 静态 `AgentIdentity::natives()` 互补:`/agent <name>` 先查静态 natives,
+    // 未命中再查 owned 加载表。无目录或空 = 无自定义 agent,不影响 natives。
+    let cwd_for_agents = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let custom_agents = dtcloud_code_permission::load_agents_from_dir(&cwd_for_agents);
+
     let stdin = io::stdin();
     let mut stdin_lock = stdin.lock();
 
@@ -368,9 +378,49 @@ pub async fn chat(
                     );
                 }
                 Ok(None) => {
-                    eprintln!("{}", dtcloud_code_permission::AgentIdentity::help_text());
+                    // 空 args = 印帮助(含 natives + 自定义 agent)。
+                    eprintln!("{}", build_agent_help(&custom_agents));
                 }
-                Err(msg) => eprintln!("\x1b[31m{msg}\x1b[0m"),
+                Err(_) => {
+                    // 静态 natives 未命中:查 owned 加载表(`.dtcloud-code/agents/*.md`)。
+                    // 对标参仓 documents.info.agents 查 id 后 draft.update。
+                    match dtcloud_code_permission::find_owned(&custom_agents, args) {
+                        Some(ident) if !ident.hidden => {
+                            apply_owned_identity(
+                                ident,
+                                &config,
+                                yolo,
+                                &extra_dirs,
+                                &agent,
+                                &mut current_sandbox_mode,
+                            )
+                            .await;
+                        }
+                        Some(ident) => {
+                            // hidden 自定义 agent = system-only,不可 `/agent` 切。
+                            eprintln!(
+                                "\x1b[31magent '{}' is system-only (hidden), not switchable\x1b[0m",
+                                ident.name
+                            );
+                        }
+                        None => {
+                            // 静态 + owned 都未命中:印可用清单 + 错误。
+                            let mut available =
+                                dtcloud_code_permission::AgentIdentity::natives_visible()
+                                    .iter()
+                                    .map(|a| a.name.to_string())
+                                    .collect::<Vec<_>>();
+                            for a in dtcloud_code_permission::visible_owned(&custom_agents) {
+                                available.push(a.name.clone());
+                            }
+                            eprintln!(
+                                "\x1b[31munknown agent '{}': available agents are {}\x1b[0m",
+                                args,
+                                available.join(", ")
+                            );
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -714,6 +764,122 @@ pub async fn chat_tui(
         _yolo,
     )
     .await
+}
+
+/// Build the `/agent` help text listing both static natives and custom agents
+/// loaded from `.dtcloud-code/agents/*.md` (对标 OpenCode `discover` + `draft.list`).
+/// Static natives first (build/plan),then custom visible agents(用户扩展)。
+fn build_agent_help(custom: &[dtcloud_code_permission::OwnedAgentIdentity]) -> String {
+    let mut s = String::from("Available agents (name → mode + sandbox + approval):\n");
+    for a in dtcloud_code_permission::AgentIdentity::natives_visible() {
+        s.push_str("  /agent ");
+        s.push_str(a.name);
+        s.push_str("  →  ");
+        s.push_str(a.mode.as_str());
+        s.push_str(" + ");
+        s.push_str(a.preset.sandbox.as_str());
+        s.push_str(" + ");
+        s.push_str(a.preset.approval.as_str());
+        s.push_str("   ");
+        s.push_str(a.description);
+        s.push('\n');
+    }
+    // Custom agents from `.dtcloud-code/agents/*.md`(hidden 不进菜单)。
+    for a in dtcloud_code_permission::visible_owned(custom) {
+        s.push_str("  /agent ");
+        s.push_str(&a.name);
+        s.push_str("  →  ");
+        s.push_str(a.mode.as_str());
+        s.push_str(" + ");
+        s.push_str(a.preset.sandbox.as_str());
+        s.push_str(" + ");
+        s.push_str(a.preset.approval.as_str());
+        s.push_str("   ");
+        if a.description.is_empty() {
+            s.push_str("(custom agent)");
+        } else {
+            s.push_str(&a.description);
+        }
+        s.push_str("  \x1b[2m(custom)\x1b[0m\n");
+    }
+    s.push_str("\nSwitch with: /agent <name>   (example: /agent plan)");
+    s
+}
+
+/// Apply an owned custom agent identity to the running agent — hot-switch
+/// the three axes + system prompt + model override + provider isolation.
+/// 对标静态 `AgentIdentity` 的 apply 路径但走 owned 字段(String 非 &'static)。
+/// 对标参仓 `draft.update(agentID, (agent) => { ... })` 的热替换。
+async fn apply_owned_identity(
+    ident: &dtcloud_code_permission::OwnedAgentIdentity,
+    config: &dtcloud_code_config::Config,
+    yolo: bool,
+    extra_dirs: &[std::path::PathBuf],
+    agent: &std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>,
+    current_sandbox_mode: &mut dtcloud_code_permission::SandboxMode,
+) {
+    *current_sandbox_mode = ident.preset.sandbox;
+    let gate = build_permission_gate(config, yolo, ident.preset.approval, ident.preset.sandbox);
+    let sb = super::build_sandbox_with_extras(config, ident.preset.sandbox, extra_dirs);
+    let net = super::build_network_sandbox(config, ident.preset.sandbox);
+    let mut a = agent.lock().await;
+    a.set_permission_gate(gate);
+    a.set_sandbox(sb);
+    a.set_network_sandbox(net);
+    // Per-agent system prompt override = markdown body of the agent file.
+    if let Some(prompt) = &ident.system_prompt {
+        a.set_system_prompt(prompt);
+    }
+    // Per-agent model override.
+    a.set_model_override(ident.model_override.clone());
+    // Per-agent provider isolation(档B 后续档):按 ident.provider 名查 config
+    // provider entry 重建真 provider 实例。未命中或 None 跳过(用当前 provider)。
+    if let Some(prov_name) = &ident.provider {
+        let new_cfg = config
+            .providers
+            .iter()
+            .find(|p| p.name == *prov_name)
+            .map(|p| dtcloud_code_core::provider::ProviderConfig {
+                name: p.name.clone(),
+                kind: p.kind.clone(),
+                base_url: p.base_url.clone(),
+                model: p.model.clone(),
+                api_key: p.api_key.clone(),
+                api_key_env: p.api_key_env.clone(),
+                extra: p.extra.clone(),
+            });
+        match new_cfg {
+            Some(cfg) => match dtcloud_code_core::provider::new_provider(cfg) {
+                Ok(new_prov) => {
+                    let new_prov: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
+                        std::sync::Arc::from(new_prov);
+                    a.set_provider(new_prov);
+                    // set_provider 已清 model_override,需重设。
+                    a.set_model_override(ident.model_override.clone());
+                }
+                Err(e) => {
+                    eprintln!(
+                        "\x1b[31magent 切换失败: provider '{}' 初始化失败: {e}\x1b[0m",
+                        prov_name
+                    );
+                    return;
+                }
+            },
+            None => {
+                eprintln!(
+                    "\x1b[33m警告: identity '{}' 的 provider '{}' 未在 config 中找到,保留当前 provider\x1b[0m",
+                    ident.name, prov_name
+                );
+            }
+        }
+    }
+    drop(a);
+    let desc = if ident.description.is_empty() {
+        "custom agent"
+    } else {
+        &ident.description
+    };
+    eprintln!("\x1b[1;36magent 已切换 → {}\x1b[0m  ({})", ident.name, desc);
 }
 
 /// Build a permission gate from config.

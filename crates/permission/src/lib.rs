@@ -5,6 +5,7 @@ pub mod arity;
 pub mod bash_safety;
 mod gate;
 pub mod identity;
+pub mod identity_file;
 mod modes;
 pub mod network;
 mod policy;
@@ -13,6 +14,10 @@ pub mod sandbox;
 pub use approver::{Approval, Approver, StdinApprover};
 pub use gate::{gate_arc, Gate};
 pub use identity::{parse_agent_command, AgentIdentity, AgentMode};
+pub use identity_file::{
+    find_owned, load_agents_from_dir, parse_identity_file, visible_owned, IdentityFileError,
+    OwnedAgentIdentity,
+};
 pub use modes::{parse_mode_command, resolve_dual_modes, ApprovalPolicy, ModePreset, SandboxMode};
 pub use network::{NetworkMode, NetworkPolicy};
 pub use policy::{policy_from_config, policy_from_config_dual, Decision, Policy, Rule};
