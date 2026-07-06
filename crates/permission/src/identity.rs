@@ -27,7 +27,14 @@
 //! apply 的真工厂(sandbox/gate/network 三轴构造)在 `cli` 层因要引 `config`,
 //! 此处只提供 `apply_identity` 把已构造好的三轴 + prompt + model 注入 `Agent`。
 //! 不做 agent 即配置的真文件加载(参仓从 `.opencode/agent/*.md` 加载,本档代码内嵌)。
-//! 不做 per-agent model 隔离的真 provider 重建(用 `model_override` 字段足矣)。
+//!
+//! **档B 后续档(per-agent provider 隔离)**已落:`AgentIdentity.provider` 字段
+//! (对标参仓 `Info.model: {providerID}` 的 providerID 部分)指向 config 里某个
+//! provider entry 名,切 identity 即按名重建真 provider 实例(切 kind=切 crate 路由,
+//! 如 DeepSeek→Claude 需真换 provider-openai↔provider-claude)。`None` = 不重建,
+//! 用 caller 当前 provider(对标参仓 `Info.model` optional 语义)。`model_override`
+//! 仍保留作同 provider 内的轻量模型切换(不重建 provider,参仓 `modelID` 部分)。
+//! 不做 agent 即配置真文件加载(参仓从 `.opencode/agent/*.md` 加载,本档代码内嵌)。
 
 use crate::modes::{ApprovalPolicy, ModePreset, SandboxMode};
 
@@ -73,9 +80,15 @@ pub struct AgentIdentity {
     /// 对标参仓 `Info.prompt: Schema.optional(Schema.String)`。
     pub system_prompt: Option<&'static str>,
     /// Per-agent model override。`None` = provider 默认。
-    /// 对标参仓 `Info.model: Schema.optional({modelID, providerID})`。
-    /// 本仓用 `model_override: Option<String>` 不绑 provider(不重建 provider)。
+    /// 对标参仓 `Info.model: Schema.optional({modelID, providerID})` 的 `modelID` 部分。
+    /// 轻量切换:同 provider 内改 model 字符串,不重建 provider 实例(同 base_url+api_key)。
     pub model_override: Option<&'static str>,
+    /// Per-agent provider name,指向 caller 的 config 里某个 provider entry 名。
+    /// `None` = 不重建 provider,用 caller 当前 provider 实例(对标参仓 optional 语义)。
+    /// `Some("claude")` = 切 identity 时按名查 config provider entry 重建真 provider
+    /// 实例(切 kind=切 crate 路由,如 OpenAI↔Claude 需真换 provider),真隔离能力。
+    /// 对标参仓 `Info.model: Schema.optional({modelID, providerID})` 的 `providerID` 部分。
+    pub provider: Option<&'static str>,
     /// Three-axis preset (sandbox + approval),对标参仓 `Info.permission: Ruleset`。
     /// 本仓用 `ModePreset` 四档覆盖,而非细 Ruleset(工程级取舍)。
     pub preset: ModePreset,
@@ -101,6 +114,7 @@ impl AgentIdentity {
                 description: "The default agent. Executes tools based on configured permissions.",
                 system_prompt: None,
                 model_override: None,
+                provider: None,
                 preset: ModePreset {
                     name: "build",
                     sandbox: SandboxMode::WorkspaceWrite,
@@ -121,6 +135,7 @@ impl AgentIdentity {
                     "Plan mode. Read-only exploration, writes only to .dtcloud-code/plans/.",
                 system_prompt: Some(crate::PLAN_PROMPT),
                 model_override: None,
+                provider: None,
                 preset: ModePreset {
                     name: "plan",
                     sandbox: SandboxMode::ReadOnly,
@@ -137,6 +152,7 @@ impl AgentIdentity {
                 description: "General-purpose subagent for multi-step tasks.",
                 system_prompt: None,
                 model_override: None,
+                provider: None,
                 preset: ModePreset {
                     name: "auto",
                     sandbox: SandboxMode::WorkspaceWrite,
@@ -154,6 +170,7 @@ impl AgentIdentity {
                 description: "Fast read-only subagent specialized for exploring codebases.",
                 system_prompt: Some(crate::EXPLORE_PROMPT),
                 model_override: None,
+                provider: None,
                 preset: ModePreset {
                     name: "plan",
                     sandbox: SandboxMode::ReadOnly,
@@ -170,6 +187,7 @@ impl AgentIdentity {
                 description: "Context compaction agent (system-invoked, hidden).",
                 system_prompt: None,
                 model_override: None,
+                provider: None,
                 preset: ModePreset {
                     name: "plan",
                     sandbox: SandboxMode::ReadOnly,
@@ -422,5 +440,47 @@ mod tests {
         let explore = AgentIdentity::by_name("explore").unwrap();
         let p = explore.system_prompt.expect("explore has prompt");
         assert!(!p.is_empty(), "explore prompt non-empty");
+    }
+
+    /// 档B 后续档:所有 native 预设默认 `provider: None`(不重建 provider)。
+    /// 真隔离能力由 caller 在 `/agent` slash 时按 `identity.provider` 重建,
+    /// 预设本身不绑死 provider 名(用户 config 决定哪个 provider 叫什么名)。
+    #[test]
+    fn natives_default_provider_is_none() {
+        for a in AgentIdentity::natives() {
+            assert!(
+                a.provider.is_none(),
+                "native agent '{}' should default provider=None (caller decides rebuild)",
+                a.name
+            );
+        }
+    }
+
+    /// `provider` 字段存在且可设(非 None 时指向 caller config 的 provider entry 名)。
+    /// 验字段是对标参仓 `Info.model.providerID` 的载体,切 identity 即切真 provider。
+    #[test]
+    fn provider_field_is_optional_static_str() {
+        // 构一个带 provider 的 identity 验字段可达(非 native,纯测字段形状)。
+        let custom = AgentIdentity {
+            name: "claude-only",
+            mode: AgentMode::Primary,
+            description: "test identity with provider pin",
+            system_prompt: None,
+            model_override: None,
+            provider: Some("claude"),
+            preset: ModePreset {
+                name: "build",
+                sandbox: SandboxMode::WorkspaceWrite,
+                approval: ApprovalPolicy::OnRequest,
+                desc: "",
+            },
+            hidden: false,
+        };
+        assert_eq!(custom.provider, Some("claude"), "provider pin settable");
+        assert_eq!(
+            AgentIdentity::by_name("build").unwrap().provider,
+            None,
+            "native build defaults None"
+        );
     }
 }

@@ -780,6 +780,27 @@ impl Agent {
         self.model_override = model.filter(|m| !m.is_empty());
     }
 
+    /// Swap the active provider at runtime. Used by the `/agent` slash
+    /// command's per-agent provider isolation (对标 OpenCode `Info.model.providerID`):
+    /// switching identity may pin a different provider entry (e.g.
+    /// DeepSeek→Claude requires a real provider rebuild because the crate
+    /// route differs — `provider-openai` vs `provider-claude`). The caller
+    /// builds the new `Arc<dyn Provider>` from config via `new_provider`
+    /// and hands it here; the next `run` round will stream from it.
+    /// `model_override` is reset to `None` on swap (the new provider has
+    /// its own configured default model; a stale override from the prior
+    /// provider would be meaningless or rejected by the new endpoint).
+    pub fn set_provider(&mut self, provider: Arc<dyn Provider>) {
+        self.provider = provider;
+        self.model_override = None;
+    }
+
+    /// Get the active provider handle (for diagnostics or subagent spawn).
+    #[must_use]
+    pub fn provider(&self) -> &Arc<dyn Provider> {
+        &self.provider
+    }
+
     /// Get the current reasoning-effort hint (set via `/effort`), or `None`.
     #[must_use]
     pub fn reasoning_effort(&self) -> Option<crate::provider::ReasoningEffort> {

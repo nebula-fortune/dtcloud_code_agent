@@ -308,6 +308,59 @@ pub async fn chat(
                     }
                     // Per-agent model override (对标参仓 `Info.model`).
                     a.set_model_override(identity.model_override.map(String::from));
+                    // Per-agent provider isolation (档B 后续档,对标参仓
+                    // `Info.model.providerID`):切 identity 可能需换真 provider
+                    // 实例(切 kind=切 crate 路由,如 DeepSeek→Claude 需真换
+                    // provider-openai↔provider-claude)。`identity.provider` 命中
+                    // config 的 provider entry 名才重建,未命中或为 None 跳过(用
+                    // 当前 provider)。重建后 model_override 自动清(set_provider 已清)。
+                    if let Some(prov_name) = identity.provider {
+                        let new_cfg =
+                            config
+                                .providers
+                                .iter()
+                                .find(|p| p.name == prov_name)
+                                .map(|p| dtcloud_code_core::provider::ProviderConfig {
+                                    name: p.name.clone(),
+                                    kind: p.kind.clone(),
+                                    base_url: p.base_url.clone(),
+                                    model: p.model.clone(),
+                                    api_key: p.api_key.clone(),
+                                    api_key_env: p.api_key_env.clone(),
+                                    extra: p.extra.clone(),
+                                });
+                        match new_cfg {
+                            Some(cfg) => {
+                                match dtcloud_code_core::provider::new_provider(cfg) {
+                                    Ok(new_prov) => {
+                                        let new_prov: std::sync::Arc<
+                                            dyn dtcloud_code_core::provider::Provider,
+                                        > = std::sync::Arc::from(new_prov);
+                                        a.set_provider(new_prov);
+                                        // model_override 已被 set_provider 清,
+                                        // 若 identity 同时给了 model_override
+                                        // (同 provider 内的轻量切)需重设。
+                                        a.set_model_override(
+                                            identity.model_override.map(String::from),
+                                        );
+                                    }
+                                    Err(e) => {
+                                        eprintln!(
+                                            "\x1b[31magent 切换失败: provider '{}' 初始化失败: {e}\x1b[0m",
+                                            prov_name
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
+                            None => {
+                                eprintln!(
+                                    "\x1b[33m警告: identity '{}' 的 provider '{}' 未在 config 中找到,保留当前 provider\x1b[0m",
+                                    identity.name, prov_name
+                                );
+                            }
+                        }
+                    }
                     drop(a);
                     eprintln!(
                         "\x1b[1;36magent 已切换 → {}\x1b[0m  ({})",
