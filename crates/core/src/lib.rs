@@ -12,6 +12,7 @@ pub mod git_workflow;
 pub mod goal;
 pub mod goal_judge;
 pub mod hook;
+pub mod loop_guard;
 
 pub mod message;
 pub mod network;

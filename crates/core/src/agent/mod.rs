@@ -49,6 +49,7 @@ impl Agent {
             subagent_provider: None,
             subagent_registry: None,
             subagent_depth: 0,
+            loop_guard: crate::loop_guard::LoopGuardState::default(),
         }
     }
 
@@ -113,6 +114,7 @@ impl Agent {
             subagent_provider: None,
             subagent_registry: None,
             subagent_depth: 0,
+            loop_guard: crate::loop_guard::LoopGuardState::default(),
         }
     }
 
@@ -369,6 +371,9 @@ impl Agent {
         let user_msg = Message::user(input);
         self.persist_message(&user_msg).await;
         self.session.push(user_msg);
+        // Per-user-message boundary: clear the cross-batch loop guard window
+        // so repeats from the prior turn don't bleed into this one.
+        self.loop_guard.clear();
         let mut step = 0u32;
 
         loop {
@@ -467,7 +472,43 @@ impl Agent {
                     }
                 }
 
-                let result = self.execute_tool(tc).await;
+                // Cross-batch loop guard: before dispatch, decide whether this
+                // `(name, args)` pair has already been repeated with no progress.
+                // A `Block` decision short-circuits execution and returns a
+                // synthetic ToolResult body explaining to the model why this
+                // attempt was blocked — the model sees the block reason and can
+                // choose a different approach on its next round.
+                let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
+                    crate::loop_guard::LoopGuardDecision::Block(reason) => {
+                        if render {
+                            eprintln!(
+                                "  \x1b[33m⊗ loop guard\x1b[0m {}",
+                                truncate_result(&reason, 500)
+                            );
+                        }
+                        self.emit(StreamEvent::ToolResult {
+                            name: tc.name.clone(),
+                            id: tc.id.clone(),
+                            result: truncate_result(&reason, 2000).clone(),
+                            success: false,
+                        });
+                        let msg = Message {
+                            role: crate::message::Role::Tool,
+                            content: reason.clone(),
+                            tool_calls: Vec::new(),
+                            tool_call_id: Some(tc.id.clone()),
+                            is_error: Some(true),
+                        };
+                        self.persist_message(&msg).await;
+                        self.session.push(msg);
+                        // Record the blocked attempt so the next identical call
+                        // still sees it in the window (matches the Allow path).
+                        self.loop_guard
+                            .record(&tc.name, &tc.arguments, &reason, false);
+                        continue;
+                    }
+                    crate::loop_guard::LoopGuardDecision::Allow => self.execute_tool(tc).await,
+                };
                 match &result {
                     Ok(content) => {
                         if render {
@@ -488,6 +529,8 @@ impl Agent {
                         };
                         self.persist_message(&msg).await;
                         self.session.push(msg);
+                        self.loop_guard
+                            .record(&tc.name, &tc.arguments, content, true);
                     }
                     Err(e) => {
                         if render {
@@ -508,6 +551,12 @@ impl Agent {
                         };
                         self.persist_message(&msg).await;
                         self.session.push(msg);
+                        self.loop_guard.record(
+                            &tc.name,
+                            &tc.arguments,
+                            &format!("Tool error: {e}"),
+                            false,
+                        );
                     }
                 }
             }

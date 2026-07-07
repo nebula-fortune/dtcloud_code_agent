@@ -147,4 +147,10 @@ pub struct Agent {
     /// `config.max_subagent_depth` to bound recursion (qwen-style nested
     /// sub-agents). Defaults to 0; only set on child agents.
     pub(crate) subagent_depth: u32,
+    /// Cross-batch tool-call loop guard window. Detects a model emitting the
+    /// same `(tool, arguments)` pair across many sequential LLM batches with
+    /// no progress between them — the stuck-agent spam pattern. Cleared at
+    /// every user-message boundary by `run` so repeats from one turn don't
+    /// bleed into the next.
+    pub(crate) loop_guard: crate::loop_guard::LoopGuardState,
 }
