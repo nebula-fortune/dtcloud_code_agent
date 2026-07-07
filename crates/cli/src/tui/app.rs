@@ -602,6 +602,96 @@ pub async fn run_tui(
                             continue;
                         }
 
+                        // Handle `/skill` — list and invoke skills (对标参仓 skill 菜单 UI).
+                        if user_input == "/skill" || user_input.starts_with("/skill ") {
+                            let args = user_input.strip_prefix("/skill").unwrap_or("").trim();
+                            let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+                            registry.load_all();
+                            if args.is_empty() {
+                                let skills = registry.user_invocable();
+                                if skills.is_empty() {
+                                    app.entries.push(ChatEntry::System(
+                                        "No skills installed.".to_string(),
+                                    ));
+                                } else {
+                                    let mut msg =
+                                        String::from("\x1b[1;36mAvailable skills:\x1b[0m");
+                                    for s in &skills {
+                                        let hint =
+                                            s.argument_hint.as_deref().unwrap_or("");
+                                        let hint_fmt = if hint.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(" \x1b[33m[{hint}]\x1b[0m")
+                                        };
+                                        msg.push_str(&format!(
+                                            "\n  \x1b[1;33m/skill {}\x1b[0m{}  —  {}",
+                                            s.name, hint_fmt, s.description
+                                        ));
+                                    }
+                                    msg.push_str(
+                                        "\n\x1b[90m  Usage: /skill <name> [arguments]\x1b[0m",
+                                    );
+                                    app.entries.push(ChatEntry::System(msg));
+                                }
+                                continue;
+                            }
+                            // Parse name and optional arguments.
+                            let (name, skill_args) = match args.find(' ') {
+                                Some(pos) => (&args[..pos], args[pos + 1..].trim()),
+                                None => (args, ""),
+                            };
+                            match registry.resolve(name, skill_args) {
+                                Some(resolved) => {
+                                    let desc = registry
+                                        .get(name)
+                                        .map(|s| s.description.as_str())
+                                        .unwrap_or("");
+                                    app.entries.push(ChatEntry::System(format!(
+                                        "\x1b[1;36mRunning skill: {}\x1b[0m  {}",
+                                        name, desc
+                                    )));
+                                    // Run the resolved template through the agent.
+                                    match run_agent_turn(&mut agent, &resolved).await {
+                                        Ok(turn_result) => {
+                                            for entry in turn_result {
+                                                app.entries.push(entry);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            app.entries.push(ChatEntry::System(format!(
+                                                "Error: {e}"
+                                            )));
+                                        }
+                                    }
+                                    // Refresh git branch after the turn.
+                                    refresh_git_branch(&mut app);
+                                }
+                                None => {
+                                    let available: Vec<String> = registry
+                                        .list()
+                                        .iter()
+                                        .map(|s| {
+                                            format!("  {} — {}", s.name, s.description)
+                                        })
+                                        .collect();
+                                    if available.is_empty() {
+                                        app.entries.push(ChatEntry::System(format!(
+                                            "skill '{}' not found. No skills loaded.",
+                                            name
+                                        )));
+                                    } else {
+                                        app.entries.push(ChatEntry::System(format!(
+                                            "skill '{}' not found. Available:\n{}",
+                                            name,
+                                            available.join("\n")
+                                        )));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+
                         if user_input.starts_with('/')
                             && matches!(
                                 user_input.as_str(),

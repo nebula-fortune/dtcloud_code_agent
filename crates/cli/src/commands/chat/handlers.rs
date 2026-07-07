@@ -32,6 +32,7 @@ pub async fn handle_slash_command(
             eprintln!("  /cost                        — 显示累计 token 使用统计");
             eprintln!("  /compact                     — 手动触发上下文压缩");
             eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
+            eprintln!("  /skill [name] [args]         — 列出/调用 skill 模板（从 ~/.dtcloud-code/skills/ 和 ./.dtcloud-code/skills/ 加载，对标参仓 skill 菜单 UI）");
             eprintln!("  /context                     — 显示当前上下文占用");
             eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
             eprintln!("  /bg <prompt>                 — 后台执行一个任务");

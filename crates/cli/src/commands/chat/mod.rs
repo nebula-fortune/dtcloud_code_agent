@@ -645,6 +645,93 @@ pub async fn chat(
             continue;
         }
 
+        // Handle `/skill` — list and invoke skills (对标参仓 skill 菜单 UI).
+        // Loaded on-the-fly from ~/.dtcloud-code/skills/ and ./.dtcloud-code/skills/.
+        if input == "/skill" || input.starts_with("/skill ") {
+            let args = input.strip_prefix("/skill").unwrap_or("").trim();
+            let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+            registry.load_all();
+            if args.is_empty() {
+                // List all user-invocable skills.
+                let skills = registry.user_invocable();
+                if skills.is_empty() {
+                    eprintln!("\x1b[33mNo skills installed.\x1b[0m");
+                    eprintln!("\x1b[90m  Install skills in ~/.dtcloud-code/skills/<name>/SKILL.md or ./.dtcloud-code/skills/<name>/SKILL.md\x1b[0m");
+                } else {
+                    eprintln!("\x1b[1;36mAvailable skills:\x1b[0m");
+                    for s in &skills {
+                        let hint = s.argument_hint.as_deref().unwrap_or("");
+                        let hint_fmt = if hint.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" \x1b[33m[{hint}]\x1b[0m")
+                        };
+                        eprintln!(
+                            "  \x1b[1;33m/skill {}\x1b[0m{}  —  {}",
+                            s.name, hint_fmt, s.description
+                        );
+                    }
+                    eprintln!("\x1b[90m  Usage: /skill <name> [arguments]\x1b[0m");
+                }
+                continue;
+            }
+            // Parse name and optional arguments.
+            let (name, skill_args) = match args.find(' ') {
+                Some(pos) => (&args[..pos], args[pos + 1..].trim()),
+                None => (args, ""),
+            };
+            match registry.resolve(name, skill_args) {
+                Some(resolved) => {
+                    let desc = registry
+                        .get(name)
+                        .map(|s| s.description.as_str())
+                        .unwrap_or("");
+                    eprintln!(
+                        "\x1b[1;36mRunning skill: {}\x1b[0m  {}",
+                        name, desc
+                    );
+                    // The resolved template becomes the user's prompt — run it
+                    // through the agent as if the user typed it directly.
+                    let mut a = agent.lock().await;
+                    let result = a.run(&resolved).await;
+                    drop(a);
+                    match result {
+                        Ok(()) => {}
+                        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+                            eprintln!("\n\x1b[33m已取消。\x1b[0m");
+                            break;
+                        }
+                        Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
+                            eprintln!("\n\x1b[33m超过最大步数。\x1b[0m");
+                        }
+                        Err(e) => {
+                            eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
+                        }
+                    }
+                }
+                None => {
+                    let available: Vec<String> = registry
+                        .list()
+                        .iter()
+                        .map(|s| format!("  {} — {}", s.name, s.description))
+                        .collect();
+                    if available.is_empty() {
+                        eprintln!(
+                            "\x1b[31mskill '{}' not found. No skills loaded.\x1b[0m",
+                            name
+                        );
+                    } else {
+                        eprintln!(
+                            "\x1b[31mskill '{}' not found. Available:\x1b[0m\n{}",
+                            name,
+                            available.join("\n")
+                        );
+                    }
+                }
+            }
+            continue;
+        }
+
         // Handle slash commands.
         if input.starts_with('/') {
             match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {
