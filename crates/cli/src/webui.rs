@@ -111,6 +111,37 @@ pub fn consume_token() {
     *WEBUI_TOKEN.lock().unwrap() = None;
 }
 
+// ---------------------------------------------------------------------------
+// Current turn cancellation (for the SSE streaming chat handler)
+// ---------------------------------------------------------------------------
+
+/// Handle for the currently-running agent turn, if any.
+/// Set by the SSE handler when it spawns the agent task, cleared when the
+/// turn completes or is cancelled. `/api/chat/cancel` triggers abort on this.
+static CURRENT_TURN: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+
+/// Record a new turn handle, aborting any previously-running turn.
+pub fn set_current_turn(handle: tokio::task::JoinHandle<()>) {
+    let mut guard = CURRENT_TURN.lock().unwrap();
+    // Abort any previous turn first.
+    if let Some(old) = guard.take() {
+        old.abort();
+    }
+    *guard = Some(handle);
+}
+
+/// Clear the current turn handle (called when the turn completes).
+pub fn clear_current_turn() {
+    CURRENT_TURN.lock().unwrap().take();
+}
+
+/// Abort the currently-running agent turn, if any.
+pub fn abort_current_turn() {
+    if let Some(handle) = CURRENT_TURN.lock().unwrap().take() {
+        handle.abort();
+    }
+}
+
 /// Extract the raw token string from request headers.
 ///
 /// Checks (in order):

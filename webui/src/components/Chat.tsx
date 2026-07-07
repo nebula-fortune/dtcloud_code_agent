@@ -21,6 +21,9 @@ export function Chat() {
   }, []);
 
   const stop = useCallback(() => {
+    // Cancel on the server side.
+    fetch('/api/chat/cancel', { method: 'POST' }).catch(() => {});
+    // Cancel the client-side stream.
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;

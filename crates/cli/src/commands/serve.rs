@@ -128,6 +128,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/health", get(health))
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
+        .route("/api/chat/cancel", post(cancel_handler))
         .route("/api/tools", get(tools_handler))
         // Webui root: token handoff + auth check + serve page
         .route("/", get(crate::webui::webui_root))
@@ -259,15 +260,17 @@ async fn chat_stream_handler(
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
 
     let agent = state.agent.clone();
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let mut agent = agent.lock().await;
         let _prev_tx = agent.swap_chunk_sender(Some(tx));
         let result = agent.run(&message).await;
         agent.swap_chunk_sender(None);
+        crate::webui::clear_current_turn();
         if let Err(e) = result {
             eprintln!("\x1b[31mSSE agent error:\x1b[0m {e}");
         }
     });
+    crate::webui::set_current_turn(handle);
 
     let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
         Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
@@ -292,6 +295,13 @@ async fn chat_stream_handler(
         }));
 
     axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
+}
+
+/// Cancel the currently-running agent turn, if any.
+async fn cancel_handler() -> axum::Json<serde_json::Value> {
+    use crate::webui;
+    webui::abort_current_turn();
+    axum::Json(serde_json::json!({ "status": "cancelled" }))
 }
 
 pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
