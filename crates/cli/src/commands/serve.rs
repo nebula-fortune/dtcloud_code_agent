@@ -115,25 +115,25 @@ pub async fn serve(
 }
 
 /// Build the Axum application.
+///
+/// API routes are registered first (no auth needed). The webui routes (`/` and
+/// catch-all fallback) check the one-time auth token when one has been set
+/// (TUI `/webui` mode). When no token is set (standalone `dtcode serve` mode),
+/// the webui routes serve directly without auth — both paths use the same
+/// `build_app` function.
 pub fn build_app(state: AppState) -> axum::Router {
     use axum::routing::{get, post};
 
     axum::Router::new()
-        .route("/", get(root))
         .route("/api/health", get(health))
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/tools", get(tools_handler))
-        // Catch-all: serve the embedded webui SPA (or inline HTML fallback).
-        // API routes registered above take priority; any other path (JS/CSS
-        // bundles, SPA routes like /settings) falls through to the webui
-        // handler, which serves `index.html` for SPA routing.
-        .fallback(crate::webui::serve_webui)
+        // Webui root: token handoff + auth check + serve page
+        .route("/", get(crate::webui::webui_root))
+        // Catch-all: auth-gated SPA asset serving
+        .fallback(get(crate::webui::webui_assets))
         .with_state(state)
-}
-
-async fn root() -> axum::response::Html<&'static str> {
-    axum::response::Html(INDEX_HTML)
 }
 
 async fn health() -> axum::Json<serde_json::Value> {

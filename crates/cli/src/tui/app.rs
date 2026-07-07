@@ -816,6 +816,9 @@ pub async fn run_tui(
                             });
                             *WEBUI_HANDLE.lock().unwrap() = Some(handle);
                             let url = format!("http://127.0.0.1:{actual_port}/?token={token}");
+                            // Open the browser (best-effort; fails silently in
+                            // headless / SSH environments).
+                            webui::open_browser(&url);
                             app.entries.push(ChatEntry::System(format!(
                                 "\x1b[1;36mwebui server started\x1b[0m  \x1b[33m{url}\x1b[0m"
                             )));
