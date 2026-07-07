@@ -61,6 +61,12 @@ pub struct Config {
     /// Plugin (MCP server) entries.
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
+
+    /// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
+    /// 档A 軚量只接 `hooks` 列表;参仓另有 `webhooks`/`async_webhooks` 段(关联
+    /// webhook/async_batcher 重型执行器)留档B 后续重型。
+    #[serde(default)]
+    pub hooks: HooksConfig,
 }
 
 /// A provider entry in config.
@@ -326,6 +332,49 @@ fn default_plugin_type() -> String {
     "stdio".to_string()
 }
 
+/// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
+///
+/// 档A 軚量只接 `hooks` 列表(对标参仓 `HooksConfig.hooks`);参仓另有
+/// `webhooks` / `async_webhooks` 段(关联 webhook / async_batcher 重型执行器)
+/// 留档B 后续重型。本段镜像 `core::hook::HooksConfig` 但独立定义在 config crate
+/// ——config 不依赖 core(依赖方向 core → config 反向),两份手动同步。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HooksConfig {
+    /// 启用的钩子列表(对标参仓 `HooksConfig.hooks`).
+    #[serde(default)]
+    pub hooks: Vec<HookConfig>,
+}
+
+/// A single hook definition from the user's configuration.
+///
+/// 对标参仓 AtomCode `hook::HookConfig`. `plugin_root` 字段(参仓有,关联
+/// plugin crate)留档B 后续重型——本档軚量不接 plugin install dir 关联。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookConfig {
+    /// Lifecycle event that triggers this hook. Snake-case name(对标参仓 serde rename):
+    /// `pre_tool_use` / `post_tool_use` / `session_start` / `session_end` /
+    /// `notification` / `user_prompt_submit`.
+    pub event: String,
+    /// Optional glob pattern to match against tool names. Only meaningful
+    /// for `pre_tool_use` and `post_tool_use` events. Supported patterns:
+    /// - empty / unset — matches everything (no filter)
+    /// - `"*"` — matches everything (explicit wildcard)
+    /// - `"foo"` — exact match
+    /// - `"foo_*"` — prefix wildcard
+    #[serde(default)]
+    pub matcher: Option<String>,
+    /// Shell command to execute when the hook fires.
+    pub command: String,
+    /// Maximum time (in milliseconds) the hook command may run before being
+    /// killed. 对标参仓 `default_timeout_ms` = 10_000.
+    #[serde(default = "default_hook_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_hook_timeout_ms() -> u64 {
+    10_000
+}
+
 /// Resolve the API key from the environment variable named in `api_key_env`.
 #[must_use]
 pub fn resolve_api_key(api_key_env: &str) -> Option<String> {
@@ -404,5 +453,57 @@ auto = true
 "#;
         let c: Config = toml::from_str(toml_text).unwrap();
         assert!(c.distill.auto);
+    }
+
+    // ── HooksConfig 段(对标参仓 AtomCode hook/config_loader) ──────
+
+    #[test]
+    fn hooks_config_defaults_to_empty() {
+        let h = HooksConfig::default();
+        assert!(h.hooks.is_empty());
+    }
+
+    #[test]
+    fn hooks_config_parses_from_toml() {
+        let toml_text = r#"
+[[hooks]]
+event = "pre_tool_use"
+matcher = "bash"
+command = "echo pre"
+timeout_ms = 5000
+
+[[hooks]]
+event = "session_start"
+command = "echo hi"
+"#;
+        let h: HooksConfig = toml::from_str(toml_text).unwrap();
+        assert_eq!(h.hooks.len(), 2);
+        assert_eq!(h.hooks[0].event, "pre_tool_use");
+        assert_eq!(h.hooks[0].matcher.as_deref(), Some("bash"));
+        assert_eq!(h.hooks[0].command, "echo pre");
+        assert_eq!(h.hooks[0].timeout_ms, 5000);
+        assert_eq!(h.hooks[1].event, "session_start");
+        assert!(h.hooks[1].matcher.is_none());
+        assert_eq!(h.hooks[1].timeout_ms, 10_000); // default
+    }
+
+    #[test]
+    fn hooks_config_empty_toml_uses_defaults() {
+        let h: HooksConfig = toml::from_str("").unwrap();
+        assert!(h.hooks.is_empty());
+    }
+
+    #[test]
+    fn config_includes_hooks_section() {
+        let toml_text = r#"
+[hooks]
+[[hooks.hooks]]
+event = "session_end"
+command = "echo bye"
+"#;
+        let c: Config = toml::from_str(toml_text).unwrap();
+        assert_eq!(c.hooks.hooks.len(), 1);
+        assert_eq!(c.hooks.hooks[0].event, "session_end");
+        assert_eq!(c.hooks.hooks[0].command, "echo bye");
     }
 }

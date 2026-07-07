@@ -11,6 +11,7 @@ pub mod error;
 pub mod git_workflow;
 pub mod goal;
 pub mod goal_judge;
+pub mod hook;
 
 pub mod message;
 pub mod network;
