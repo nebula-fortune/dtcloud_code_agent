@@ -187,7 +187,12 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(resp.status(), StatusCode::OK);
+        // NOTE: unknown routes now return 200 (the webui SPA fallback serves
+        // index.html for client-side routing), not 404. The fallback was added
+        // with the `/webui` feature. If the embedded SPA dist is missing, the
+        // fallback is the inline INDEX_HTML. Either way, a non-API path should
+        // get a web page, not an error.
     }
 
     #[tokio::test]

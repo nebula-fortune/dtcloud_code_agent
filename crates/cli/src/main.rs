@@ -2,6 +2,7 @@
 
 mod commands;
 mod tui;
+mod webui;
 
 use clap::Parser;
 

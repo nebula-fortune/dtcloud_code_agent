@@ -124,6 +124,11 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/tools", get(tools_handler))
+        // Catch-all: serve the embedded webui SPA (or inline HTML fallback).
+        // API routes registered above take priority; any other path (JS/CSS
+        // bundles, SPA routes like /settings) falls through to the webui
+        // handler, which serves `index.html` for SPA routing.
+        .fallback(crate::webui::serve_webui)
         .with_state(state)
 }
 
@@ -289,7 +294,7 @@ async fn chat_stream_handler(
     axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
 }
 
-static INDEX_HTML: &str = r#"<!DOCTYPE html>
+pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">

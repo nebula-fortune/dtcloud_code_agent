@@ -3,14 +3,16 @@
 use crate::tui::event::{self, Event};
 use crate::tui::state::{App, ChangesView, ChatEntry, Mode};
 use crate::tui::ui;
+use crate::webui;
 use crossterm::{
     event::{KeyCode, KeyEvent, KeyModifiers},
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::prelude::*;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 impl App {
     /// Handle a key event. Returns `Some(input)` when the user submits a message.
@@ -226,6 +228,10 @@ impl App {
 
 /// Run the TUI chat loop.
 #[allow(clippy::too_many_arguments)]
+/// Global handle for the in-process webui server task.
+/// Set by `/webui`, cleared by `/webui stop`.
+static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
 pub async fn run_tui(
     provider: Arc<dyn dtcloud_code_core::provider::Provider>,
     registry: Arc<dtcloud_code_core::tool::Registry>,
@@ -271,6 +277,9 @@ pub async fn run_tui(
     let base_system_prompt = agent_config.system_prompt.clone();
     let plan_registry =
         Arc::new(registry.excluding(&["write_file", "edit_file", "move_file", "bash"]));
+    // Save values before agent_config is consumed by Agent::new below.
+    let webui_max_steps = agent_config.max_steps;
+    let webui_max_subagent_depth = agent_config.max_subagent_depth;
 
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
@@ -689,6 +698,130 @@ pub async fn run_tui(
                                     }
                                 }
                             }
+                            continue;
+                        }
+
+                        // Handle `/webui` — start/stop the in-process webui
+                        // server (对标参仓 AtomCode `/webui`)。Starts a
+                        // background axum task sharing the same provider and
+                        // registry as the TUI agent, with a one-time auth token.
+                        if user_input == "/webui" || user_input.starts_with("/webui ") {
+                            let args = user_input.strip_prefix("/webui").unwrap_or("").trim();
+                            if args.eq_ignore_ascii_case("stop")
+                                || args.eq_ignore_ascii_case("off")
+                            {
+                                // Stop the running webui server.
+                                let mut handle = WEBUI_HANDLE.lock().unwrap();
+                                if let Some(h) = handle.take() {
+                                    h.abort();
+                                    webui::clear_token();
+                                    app.entries.push(ChatEntry::System(
+                                        "webui server stopped.".to_string(),
+                                    ));
+                                } else {
+                                    app.entries.push(ChatEntry::System(
+                                        "No webui server running.".to_string(),
+                                    ));
+                                }
+                                continue;
+                            }
+
+                            // Check if already running.
+                            {
+                                let handle = WEBUI_HANDLE.lock().unwrap();
+                                if handle.is_some() {
+                                    app.entries.push(ChatEntry::System(
+                                        "\x1b[33mwebui server is already running. Use /webui stop to stop it first.\x1b[0m".to_string(),
+                                    ));
+                                    continue;
+                                }
+                            }
+
+                            // Start the webui server.
+                            let token = webui::generate_token();
+                            let state = {
+                                // Build a fresh agent for the webui (separate
+                                // session from the TUI agent).
+                                let webui_session_id =
+                                    dtcloud_code_core::session_store::new_session_id();
+                                let webui_agent_config =
+                                    dtcloud_code_core::agent::AgentConfig {
+                                        max_steps: webui_max_steps,
+                                        system_prompt: base_system_prompt.clone(),
+                                        session_id: webui_session_id,
+                                        max_subagent_depth: webui_max_subagent_depth,
+                                    };
+                                let mut webui_agent =
+                                    dtcloud_code_core::agent::Agent::new(
+                                        provider.clone(),
+                                        registry.clone(),
+                                        webui_agent_config,
+                                    );
+                                // Apply the same permission/sandbox setup.
+                                let initial_preset = if yolo {
+                                    dtcloud_code_permission::ModePreset::by_name("yolo")
+                                        .expect("yolo preset exists")
+                                } else {
+                                    dtcloud_code_permission::ModePreset::by_name("build")
+                                        .expect("build preset exists")
+                                };
+                                if let Some(gate) = build_gate(
+                                    &config,
+                                    yolo,
+                                    initial_preset,
+                                    pause.clone(),
+                                ) {
+                                    webui_agent =
+                                        webui_agent.with_permission_gate_arc(Some(gate));
+                                }
+                                let sb = crate::commands::build_sandbox(
+                                    &config,
+                                    dtcloud_code_permission::SandboxMode::default(),
+                                );
+                                let net = crate::commands::build_network_sandbox(
+                                    &config,
+                                    dtcloud_code_permission::SandboxMode::default(),
+                                );
+                                webui_agent = webui_agent.with_sandbox(sb);
+                                webui_agent = webui_agent.with_network_sandbox(net);
+                                webui_agent = webui_agent
+                                    .with_subagent_capability(provider.clone(), registry.clone());
+                                let agent_arc = Arc::new(tokio::sync::Mutex::new(webui_agent));
+                                crate::commands::serve::AppState {
+                                    agent: agent_arc,
+                                    registry: registry.clone(),
+                                }
+                            };
+
+                            let router = crate::commands::serve::build_app(state);
+                            // Use a default webui port (different from serve's 8787).
+                            let bind_addr: std::net::SocketAddr = "127.0.0.1:18787"
+                                .parse()
+                                .expect("static addr");
+                            let listener = match tokio::net::TcpListener::bind(bind_addr).await {
+                                Ok(l) => l,
+                                Err(e) => {
+                                    webui::clear_token();
+                                    app.entries.push(ChatEntry::System(format!(
+                                        "\x1b[31mFailed to start webui server: {e}\x1b[0m"
+                                    )));
+                                    continue;
+                                }
+                            };
+                            let actual_port = listener.local_addr().unwrap().port();
+                            let handle = tokio::spawn(async move {
+                                if let Err(e) = axum::serve(listener, router).await {
+                                    eprintln!("webui server error: {e}");
+                                }
+                            });
+                            *WEBUI_HANDLE.lock().unwrap() = Some(handle);
+                            let url = format!("http://127.0.0.1:{actual_port}/?token={token}");
+                            app.entries.push(ChatEntry::System(format!(
+                                "\x1b[1;36mwebui server started\x1b[0m  \x1b[33m{url}\x1b[0m"
+                            )));
+                            app.entries.push(ChatEntry::System(
+                                "Use /webui stop to stop the server.".to_string(),
+                            ));
                             continue;
                         }
 
