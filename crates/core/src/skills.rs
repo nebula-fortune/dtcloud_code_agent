@@ -9,17 +9,25 @@
 //! 6. `` !`command` ``       → preprocess: run shell command, insert trimmed stdout
 
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A skill definition loaded from a SKILL.md file.
+///
+/// Frontmatter multi-field protocol (軚量对标参仓 `atomcode-core/src/skill.rs`):
+/// `disable_model_invocation` / `user_invocable` / `argument_hint` /
+/// `allowed_tools` are parsed from YAML frontmatter and stored verbatim.
+/// Per-skill tool ACL enforcement is 档B 后续重型 (this档A only parses +
+/// stores; wiring `allowed_tools` into the permission gate is a heavy agent
+/// run loop change left for later).
 #[derive(Debug, Clone, Deserialize)]
 pub struct Skill {
-    /// Skill name (from frontmatter or filename).
+    /// Skill name (from frontmatter or filename), normalized lowercase +
+    /// `/`→`-`, possibly namespaced as `foo:bar`.
     #[serde(default)]
     pub name: String,
-    /// Human-readable description.
+    /// Human-readable description (frontmatter > first paragraph of template).
     #[serde(default)]
     pub description: String,
     /// The prompt template body (after frontmatter).
@@ -29,16 +37,42 @@ pub struct Skill {
     /// Defaults to "." for skills parsed from raw content without a real file.
     #[serde(default = "default_skill_dir")]
     pub skill_dir: PathBuf,
+    /// If true, hidden from the model's context — user must invoke manually
+    /// via `/name`. Defaults false (model may auto-invoke).
+    #[serde(default)]
+    pub disable_model_invocation: bool,
+    /// If false, hidden from the `/` menu — model can still invoke
+    /// automatically. Defaults true (user-invocable).
+    #[serde(default = "default_user_invocable")]
+    pub user_invocable: bool,
+    /// Autocomplete hint shown next to the skill name, e.g. "[issue-number]".
+    #[serde(default)]
+    pub argument_hint: Option<String>,
+    /// Tools auto-approved when this skill is active (space or comma
+    /// delimited in frontmatter). Parsed + stored only; enforcement is
+    /// 档B 后续重型.
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
 }
 
 fn default_skill_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
+fn default_user_invocable() -> bool {
+    true
+}
+
 /// Registry of loaded skills.
+///
+/// `BTreeMap` (not `HashMap`) so iteration order is deterministic (sorted by
+/// name). The skill list is injected into the system prompt; a stable order
+/// keeps the prompt prefix byte-identical across process launches, which is
+/// required for provider-side prompt-prefix caching to hit (对标参仓
+/// `skill_iteration_is_deterministic_sorted_order`).
 #[derive(Debug, Default)]
 pub struct SkillRegistry {
-    skills: HashMap<String, Skill>,
+    skills: BTreeMap<String, Skill>,
 }
 
 impl SkillRegistry {
@@ -49,15 +83,18 @@ impl SkillRegistry {
 
     /// Load skills from both a caller-supplied home directory (treated as
     /// `~/.dtcloud-code/skills/`) and the current working directory
-    /// (treated as `./.dtcloud-code/skills/`).
+    /// (treated as `./.dtcloud-code/skills/`). Loose skills share the
+    /// synthetic `skills:` namespace so they're visually distinguishable
+    /// from built-in slash commands (对标参仓 `LOOSE_NS`).
     ///
     /// Exists so tests can pass a temp `HOME` and `cwd` instead of mutating
     /// the process-global env (which is racy across parallel test binaries).
     pub fn load_all_from(&mut self, home: &Path, cwd: &Path) {
+        const LOOSE_NS: Option<&str> = Some("skills");
         let global_dir = home.join(".dtcloud-code").join("skills");
-        self.load_from_dir(&global_dir);
+        self.load_from_dir(&global_dir, LOOSE_NS);
         let project_dir = cwd.join(".dtcloud-code").join("skills");
-        self.load_from_dir(&project_dir);
+        self.load_from_dir(&project_dir, LOOSE_NS);
     }
 
     /// Load skills from both global and project directories.
@@ -71,8 +108,12 @@ impl SkillRegistry {
         self.load_all_from(&home, &cwd);
     }
 
-    /// Load skills from a directory of SKILL.md files.
-    pub fn load_from_dir(&mut self, dir: &Path) {
+    /// Load skills from a directory of SKILL.md files, applying a namespace
+    /// prefix (`namespace:base`) to each registered name. `namespace = None`
+    /// means loose (no prefix). Namespaced skills are addressable as
+    /// `foo:bar` from callers; the bare `bar` fallback in `get` resolves
+    /// ambiguously when more than one namespace holds `bar`.
+    pub fn load_from_dir(&mut self, dir: &Path, namespace: Option<&str>) {
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
             Err(_) => return,
@@ -84,7 +125,7 @@ impl SkillRegistry {
                 // Check for SKILL.md inside.
                 let skill_file = path.join("SKILL.md");
                 if skill_file.exists() {
-                    if let Some(skill) = Self::parse_skill_file(&skill_file) {
+                    if let Some(skill) = Self::parse_skill_file(&skill_file, namespace) {
                         self.skills.insert(skill.name.clone(), skill);
                     }
                 }
@@ -93,7 +134,7 @@ impl SkillRegistry {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("md"))
             {
-                if let Some(skill) = Self::parse_skill_file(&path) {
+                if let Some(skill) = Self::parse_skill_file(&path, namespace) {
                     self.skills.insert(skill.name.clone(), skill);
                 }
             }
@@ -101,9 +142,12 @@ impl SkillRegistry {
     }
 
     /// Parse a SKILL.md file with optional YAML frontmatter.
-    fn parse_skill_file(path: &Path) -> Option<Skill> {
+    /// Rejects malformed skill names (invalid chars, length, consecutive
+    /// delimiters) by returning `None` —对标参仓 `validate_skill_name` gate.
+    fn parse_skill_file(path: &Path, namespace: Option<&str>) -> Option<Skill> {
         let content = std::fs::read_to_string(path).ok()?;
         let name_from_file = path.file_stem()?.to_str()?.to_string();
+        validate_skill_name(&name_from_file).ok()?;
         let skill_dir = path
             .parent()
             .map(|p| p.to_path_buf())
@@ -112,22 +156,25 @@ impl SkillRegistry {
             &content,
             &name_from_file,
             &skill_dir,
+            namespace,
         ))
     }
 
     /// Parse skill content (with optional YAML frontmatter) into a Skill struct.
     /// Public for testing — separate parsing from IO.
-    /// Records `skill_dir = "."` (caller supplied no real file).
+    /// Records `skill_dir = "."` (caller supplied no real file), namespace = None.
     #[cfg(test)]
     pub(crate) fn parse_skill_content(content: &str, name_from_file: &str) -> Skill {
-        Self::parse_skill_content_with_dir(content, name_from_file, Path::new("."))
+        Self::parse_skill_content_with_dir(content, name_from_file, Path::new("."), None)
     }
 
-    /// Parse skill content with an explicit skill_dir (for `${CLAUDE_SKILL_DIR}`).
+    /// Parse skill content with an explicit skill_dir (for `${CLAUDE_SKILL_DIR}`)
+    /// and an optional namespace prefix applied to the registered name.
     pub(crate) fn parse_skill_content_with_dir(
         content: &str,
         name_from_file: &str,
         skill_dir: &Path,
+        namespace: Option<&str>,
     ) -> Skill {
         let skill_dir = skill_dir.to_path_buf();
         // Check for YAML frontmatter (between --- delimiters).
@@ -136,50 +183,103 @@ impl SkillRegistry {
                 let frontmatter = &stripped[..end];
                 let body = stripped[end + 3..].trim().to_string();
 
-                // Parse frontmatter as simple key: value.
+                // Parse frontmatter as simple key: value (对标参仓 `parse_frontmatter`).
                 let mut name = name_from_file.to_string();
                 let mut description = String::new();
+                let mut disable_model_invocation = false;
+                let mut user_invocable = true;
+                let mut argument_hint: Option<String> = None;
+                let mut allowed_tools: Vec<String> = Vec::new();
 
                 for line in frontmatter.lines() {
                     let line = line.trim();
                     if let Some(rest) = line.strip_prefix("name:") {
-                        name = rest.trim().trim_matches('"').to_string();
+                        let v = rest.trim().trim_matches('"').trim_matches('\'');
+                        if !v.is_empty() {
+                            name = v.to_string();
+                        }
                     } else if let Some(rest) = line.strip_prefix("description:") {
-                        description = rest.trim().trim_matches('"').to_string();
+                        description = rest.trim().trim_matches('"').trim_matches('\'').to_string();
+                    } else if let Some(rest) = line.strip_prefix("disable-model-invocation:") {
+                        disable_model_invocation = rest.trim() == "true";
+                    } else if let Some(rest) = line.strip_prefix("user-invocable:") {
+                        user_invocable = rest.trim() != "false";
+                    } else if let Some(rest) = line.strip_prefix("argument-hint:") {
+                        let v = rest.trim().trim_matches('"').trim_matches('\'');
+                        if !v.is_empty() {
+                            argument_hint = Some(v.to_string());
+                        }
+                    } else if let Some(rest) = line.strip_prefix("allowed-tools:") {
+                        // AgentSkills spec: space-delimited; also accept comma for CC compat.
+                        allowed_tools = rest
+                            .split([' ', ','])
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
                     }
                 }
 
+                let description = if description.is_empty() {
+                    first_paragraph(&body)
+                } else {
+                    description
+                };
+
                 return Skill {
-                    name,
+                    name: make_name(&name, namespace),
                     description,
                     template: body,
                     skill_dir,
+                    disable_model_invocation,
+                    user_invocable,
+                    argument_hint,
+                    allowed_tools,
                 };
             }
         }
 
-        // No frontmatter — use first line as description.
-        let mut lines = content.lines();
-        let description = lines
-            .next()
-            .unwrap_or("")
-            .trim_start_matches('#')
-            .trim()
-            .to_string();
+        // No frontmatter — use first paragraph as description.
+        let description = first_paragraph(content);
         let template = content.to_string();
 
         Skill {
-            name: name_from_file.to_string(),
+            name: make_name(name_from_file, namespace),
             description,
             template,
             skill_dir,
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
         }
     }
 
-    /// Look up a skill by name.
+    /// Look up a skill by name. Normalizes the input (lowercase + `/`→`-`)
+    /// so callers can pass names in any case. Falls back to a unique
+    /// `*:name` suffix match when the exact name misses AND the request is
+    /// unqualified (对标参仓 `get`). Returns `None` when more than one
+    /// namespace would match the bare name — silent-pick-the-first would
+    /// mask real ambiguity.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Skill> {
-        self.skills.get(name)
+        let normalized = normalize_skill_name(name);
+        if let Some(s) = self.skills.get(&normalized) {
+            return Some(s);
+        }
+        // Only run the fallback when the request is unqualified. A
+        // qualified-but-missing lookup (`foo:bar` typo'd as `foo:baz`)
+        // should fail loudly, not silently rebind to some other namespace.
+        if normalized.contains(':') {
+            return None;
+        }
+        let suffix = format!(":{}", normalized);
+        let mut hits = self.skills.iter().filter(|(k, _)| k.ends_with(&suffix));
+        let first = hits.next()?;
+        if hits.next().is_some() {
+            // Ambiguous — the bare name maps to multiple namespaces. Refuse.
+            return None;
+        }
+        Some(first.1)
     }
 
     /// Resolve a skill with arguments using the full expansion protocol
@@ -189,9 +289,10 @@ impl SkillRegistry {
     /// Versus legacy `resolve_legacy`: this supports `$ARGUMENTS[N]` positional,
     /// `$N` shorthand, `${CLAUDE_SESSION_ID}`, `${CLAUDE_SKILL_DIR}`, and
     /// `` !`cmd` `` shell pre-injection in addition to plain `$ARGUMENTS`.
+    /// Lookup goes through `get` (normalize + namespace suffix fallback).
     #[must_use]
     pub fn resolve(&self, name: &str, arguments: &str) -> Option<String> {
-        let skill = self.skills.get(name)?;
+        let skill = self.get(name)?;
         let session_id = std::env::var("DTCLOUD_CODE_SESSION_ID").unwrap_or_default();
         Some(expand_template(
             &skill.template,
@@ -201,12 +302,100 @@ impl SkillRegistry {
         ))
     }
 
-    /// List all skills.
+    /// List all skills (sorted by name — `BTreeMap` gives deterministic order).
     #[must_use]
     pub fn list(&self) -> Vec<&Skill> {
-        let mut skills: Vec<_> = self.skills.values().collect();
-        skills.sort_by_key(|s| s.name.clone());
-        skills
+        self.skills.values().collect()
+    }
+
+    /// Skills visible in the `/` menu (user-invocable).
+    #[must_use]
+    pub fn user_invocable(&self) -> Vec<&Skill> {
+        self.skills.values().filter(|s| s.user_invocable).collect()
+    }
+
+    /// Skills that the model may invoke automatically.
+    #[must_use]
+    pub fn invocable_by_llm(&self) -> Vec<&Skill> {
+        self.skills
+            .values()
+            .filter(|s| !s.disable_model_invocation)
+            .collect()
+    }
+}
+
+/// Extract a description from the first non-empty paragraph of the template
+/// that isn't a markdown heading, used as a fallback when `description` is
+/// absent in frontmatter (对标参仓 `first_paragraph`).
+fn first_paragraph(template: &str) -> String {
+    template
+        .lines()
+        .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Name normalization + namespace helpers (对标参仓 `validate_skill_name` /
+// `normalize_skill_name` / `make_name`)
+// ---------------------------------------------------------------------------
+
+/// Validate a skill name: 1-64 chars, only letters/digits/hyphens/underscores/
+/// slashes, no leading/trailing slash or hyphen, no `//` or `--`.
+fn validate_skill_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 64 {
+        return Err(format!("skill name '{}' must be 1-64 characters", name));
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '-' || c == '_' || c == '/')
+    {
+        return Err(format!(
+            "skill name '{}' must contain only letters, digits, hyphens, slashes, and underscores",
+            name
+        ));
+    }
+    if name.starts_with('/') || name.ends_with('/') {
+        return Err(format!(
+            "skill name '{}' must not start or end with a slash",
+            name
+        ));
+    }
+    if name.contains("//") {
+        return Err(format!(
+            "skill name '{}' must not contain consecutive slashes",
+            name
+        ));
+    }
+    if name.starts_with('-') || name.ends_with('-') {
+        return Err(format!(
+            "skill name '{}' must not start or end with a hyphen",
+            name
+        ));
+    }
+    if name.contains("--") {
+        return Err(format!(
+            "skill name '{}' must not contain consecutive hyphens",
+            name
+        ));
+    }
+    Ok(())
+}
+
+/// Normalize a skill name for internal storage: lowercase all letters and
+/// replace `/` with `-` so names are filesystem-safe and don't collide with
+/// the namespace separator `:` (对标参仓 `normalize_skill_name`).
+fn normalize_skill_name(name: &str) -> String {
+    name.to_ascii_lowercase().replace('/', "-")
+}
+
+/// Build the registered key: `namespace:base` when namespaced, else just
+/// the normalized base. The namespace is lowercased; the base is normalized.
+fn make_name(base: &str, namespace: Option<&str>) -> String {
+    match namespace {
+        Some(ns) => format!("{}:{}", ns.to_ascii_lowercase(), normalize_skill_name(base)),
+        None => normalize_skill_name(base),
     }
 }
 
@@ -349,7 +538,8 @@ mod tests {
         let content = "# My Skill\n\nJust a plain template";
         let skill = SkillRegistry::parse_skill_content(content, "my-skill");
         assert_eq!(skill.name, "my-skill");
-        assert_eq!(skill.description, "My Skill");
+        // first_paragraph skips the heading line, returns the first body paragraph.
+        assert_eq!(skill.description, "Just a plain template");
         assert_eq!(skill.template, content);
     }
 
@@ -382,6 +572,10 @@ mod tests {
             description: "desc".into(),
             template: "Do: $ARGUMENTS".into(),
             skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
         };
         reg.skills.insert("test".into(), skill);
         // resolve() reads DTCLOUD_CODE_SESSION_ID — ensure deterministic state.
@@ -538,7 +732,317 @@ mod tests {
             "---\nname: x\ndescription: y\n---\nbody",
             "file",
             Path::new("/custom/dir"),
+            None,
         );
         assert_eq!(skill.skill_dir, PathBuf::from("/custom/dir"));
+    }
+
+    // --- frontmatter multi-field tests (阶段 23: 对标参仓 frontmatter 字段) ---
+
+    #[test]
+    fn test_frontmatter_disable_model_invocation() {
+        let content = "---\nname: gated\ndisable-model-invocation: true\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert!(skill.disable_model_invocation);
+        // default is false
+        let plain = SkillRegistry::parse_skill_content("---\nname: open\n---\nbody", "file");
+        assert!(!plain.disable_model_invocation);
+    }
+
+    #[test]
+    fn test_frontmatter_user_invocable_false() {
+        let content = "---\nname: hidden\nuser-invocable: false\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert!(!skill.user_invocable);
+        // default is true
+        let plain = SkillRegistry::parse_skill_content("---\nname: shown\n---\nbody", "file");
+        assert!(plain.user_invocable);
+    }
+
+    #[test]
+    fn test_frontmatter_argument_hint() {
+        let content = "---\nname: ticket\nargument-hint: [issue-number]\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert_eq!(skill.argument_hint.as_deref(), Some("[issue-number]"));
+        // empty hint → None
+        let empty = SkillRegistry::parse_skill_content(
+            "---\nname: ticket\nargument-hint: \"\"\n---\nbody",
+            "file",
+        );
+        assert!(empty.argument_hint.is_none());
+        // absent → None
+        let plain = SkillRegistry::parse_skill_content("---\nname: x\n---\nbody", "file");
+        assert!(plain.argument_hint.is_none());
+    }
+
+    #[test]
+    fn test_frontmatter_allowed_tools_space_delimited() {
+        let content = "---\nname: gated\nallowed-tools: bash read_file edit_file\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert_eq!(skill.allowed_tools, vec!["bash", "read_file", "edit_file"]);
+    }
+
+    #[test]
+    fn test_frontmatter_allowed_tools_comma_delimited() {
+        // CC compat: comma also accepted as delimiter.
+        let content = "---\nname: gated\nallowed-tools: bash, read_file, edit_file\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert_eq!(skill.allowed_tools, vec!["bash", "read_file", "edit_file"]);
+    }
+
+    #[test]
+    fn test_frontmatter_allowed_tools_mixed_delimiters() {
+        let content = "---\nname: gated\nallowed-tools: bash, read_file edit_file\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert_eq!(skill.allowed_tools, vec!["bash", "read_file", "edit_file"]);
+    }
+
+    #[test]
+    fn test_frontmatter_allowed_tools_empty() {
+        let content = "---\nname: gated\nallowed-tools: \n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert!(skill.allowed_tools.is_empty());
+    }
+
+    #[test]
+    fn test_frontmatter_description_fallback_to_first_paragraph() {
+        // No description in frontmatter → first paragraph of body (non-heading).
+        let content = "---\nname: x\n---\n# Heading\n\nFirst real paragraph.\n\nMore.";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert_eq!(skill.description, "First real paragraph.");
+    }
+
+    #[test]
+    fn test_frontmatter_all_fields_full() {
+        let content = "---\nname: \"ticket\"\ndescription: \"Handle a ticket\"\ndisable-model-invocation: true\nuser-invocable: false\nargument-hint: \"[issue]\"\nallowed-tools: bash, read_file\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content(content, "file");
+        assert_eq!(skill.name, "ticket");
+        assert_eq!(skill.description, "Handle a ticket");
+        assert!(skill.disable_model_invocation);
+        assert!(!skill.user_invocable);
+        assert_eq!(skill.argument_hint.as_deref(), Some("[issue]"));
+        assert_eq!(skill.allowed_tools, vec!["bash", "read_file"]);
+    }
+
+    // --- namespace tests (阶段 23: 对标参仓 namespace `foo:bar`) ---
+
+    #[test]
+    fn test_make_namespaced() {
+        assert_eq!(make_name("bar", Some("foo")), "foo:bar");
+        assert_eq!(make_name("Bar", Some("Foo")), "foo:bar"); // both lowercased
+        assert_eq!(make_name("a/b", Some("foo")), "foo:a-b"); // base normalized
+        assert_eq!(make_name("bar", None), "bar");
+        assert_eq!(make_name("Bar", None), "bar"); // base normalized lowercase
+        assert_eq!(make_name("a/b", None), "a-b");
+    }
+
+    #[test]
+    fn test_normalize_skill_name() {
+        assert_eq!(normalize_skill_name("UPPER"), "upper");
+        assert_eq!(normalize_skill_name("a/b"), "a-b");
+        assert_eq!(normalize_skill_name("a/b/c"), "a-b-c");
+        // namespace separator ':' is preserved (not '/')
+        assert_eq!(normalize_skill_name("foo:bar"), "foo:bar");
+    }
+
+    #[test]
+    fn test_validate_skill_name_accepts_valid() {
+        assert!(validate_skill_name("ok").is_ok());
+        assert!(validate_skill_name("ok-name").is_ok());
+        assert!(validate_skill_name("ok_name").is_ok());
+        assert!(validate_skill_name("a/b").is_ok());
+        assert!(validate_skill_name(&"x".repeat(64)).is_ok());
+    }
+
+    #[test]
+    fn test_validate_skill_name_rejects_invalid() {
+        assert!(validate_skill_name("").is_err());
+        assert!(validate_skill_name(&"x".repeat(65)).is_err());
+        assert!(validate_skill_name("/leading").is_err());
+        assert!(validate_skill_name("trailing/").is_err());
+        assert!(validate_skill_name("a//b").is_err());
+        assert!(validate_skill_name("-leading").is_err());
+        assert!(validate_skill_name("trailing-").is_err());
+        assert!(validate_skill_name("a--b").is_err());
+        assert!(validate_skill_name("bad space").is_err());
+    }
+
+    #[test]
+    fn test_parse_skill_with_namespace_applies_prefix() {
+        let content = "---\nname: bar\ndescription: ns skill\n---\nbody";
+        let skill = SkillRegistry::parse_skill_content_with_dir(
+            content,
+            "file",
+            Path::new("."),
+            Some("foo"),
+        );
+        assert_eq!(skill.name, "foo:bar");
+        assert_eq!(skill.description, "ns skill");
+    }
+
+    #[test]
+    fn test_parse_skill_namespace_lowercased() {
+        let skill = SkillRegistry::parse_skill_content_with_dir(
+            "---\nname: bar\n---\nbody",
+            "file",
+            Path::new("."),
+            Some("UPPER"),
+        );
+        assert_eq!(skill.name, "upper:bar");
+    }
+
+    #[test]
+    fn test_parse_skill_no_namespace_no_prefix() {
+        let skill = SkillRegistry::parse_skill_content_with_dir(
+            "---\nname: bar\n---\nbody",
+            "file",
+            Path::new("."),
+            None,
+        );
+        assert_eq!(skill.name, "bar");
+    }
+
+    // --- registry filter + get normalize/fallback tests (阶段 23) ---
+
+    #[test]
+    fn test_get_normalizes_lookup_case_and_slash() {
+        let mut reg = SkillRegistry::new();
+        let skill = Skill {
+            name: "foo-bar".into(),
+            description: "".into(),
+            template: "x".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills.insert("foo-bar".into(), skill);
+        assert!(reg.get("FOO-BAR").is_some());
+        assert!(reg.get("foo/bar").is_some()); // '/' normalized to '-'
+        assert!(reg.get("foo:bar").is_none()); // unqualified miss, no suffix fallback matches
+    }
+
+    #[test]
+    fn test_get_suffix_fallback_resolves_bare_name() {
+        let mut reg = SkillRegistry::new();
+        let make = |ns: &str, base: &str| Skill {
+            name: format!("{}:{}", ns, base),
+            description: "".into(),
+            template: "x".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills
+            .insert("plugin:bar".into(), make("plugin", "bar"));
+        // bare "bar" resolves to the unique suffix match
+        assert_eq!(reg.get("bar").map(|s| s.name.as_str()), Some("plugin:bar"));
+    }
+
+    #[test]
+    fn test_get_suffix_fallback_ambiguous_returns_none() {
+        let mut reg = SkillRegistry::new();
+        let make = |ns: &str, base: &str| Skill {
+            name: format!("{}:{}", ns, base),
+            description: "".into(),
+            template: "x".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills.insert("a:bar".into(), make("a", "bar"));
+        reg.skills.insert("b:bar".into(), make("b", "bar"));
+        // bare "bar" matches two namespaces → ambiguous → refuse
+        assert!(reg.get("bar").is_none());
+    }
+
+    #[test]
+    fn test_get_qualified_miss_does_not_fallback() {
+        let mut reg = SkillRegistry::new();
+        let skill = Skill {
+            name: "plugin:bar".into(),
+            description: "".into(),
+            template: "x".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills.insert("plugin:bar".into(), skill);
+        // qualified miss (wrong namespace) fails loudly, no rebind
+        assert!(reg.get("other:bar").is_none());
+    }
+
+    #[test]
+    fn test_user_invocable_filter() {
+        let mut reg = SkillRegistry::new();
+        let make = |name: &str, uv: bool| Skill {
+            name: name.into(),
+            description: "".into(),
+            template: "x".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: uv,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills.insert("shown".into(), make("shown", true));
+        reg.skills.insert("hidden".into(), make("hidden", false));
+        let names: Vec<_> = reg
+            .user_invocable()
+            .into_iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["shown"]);
+    }
+
+    #[test]
+    fn test_invocable_by_llm_filter() {
+        let mut reg = SkillRegistry::new();
+        let make = |name: &str, dmi: bool| Skill {
+            name: name.into(),
+            description: "".into(),
+            template: "x".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: dmi,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills.insert("auto".into(), make("auto", false));
+        reg.skills.insert("gated".into(), make("gated", true));
+        let names: Vec<_> = reg
+            .invocable_by_llm()
+            .into_iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["auto"]);
+    }
+
+    #[test]
+    fn test_list_is_deterministic_sorted_order() {
+        // BTreeMap gives sorted-by-key order; list() should reflect that.
+        let mut reg = SkillRegistry::new();
+        let make = |name: &str| Skill {
+            name: name.into(),
+            description: "".into(),
+            template: "x".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills.insert("zebra".into(), make("zebra"));
+        reg.skills.insert("alpha".into(), make("alpha"));
+        reg.skills.insert("mid".into(), make("mid"));
+        let names: Vec<_> = reg.list().into_iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "mid", "zebra"]);
     }
 }
