@@ -8,6 +8,73 @@ use crate::provider::{Chunk, Provider, Request};
 use crate::sandbox::FileSandbox;
 use crate::session::Session;
 use crate::session_store;
+
+/// Canonical tool family name used for permission / ACL matching.
+///
+/// Maps every concrete tool name onto a small set of user-facing family names
+/// (`edit` / `read` / `bash`) so that skill `allowed-tools` entries like
+/// `edit` or `read` cover all concrete variants (`edit_file`, `write_file`,
+/// `read_file`, `glob`, …). Mirrors `permission::gate::canonical_family` —
+/// `core` cannot depend on `permission` (依赖方向 permission → core 反向),
+/// so the two copies are kept manually in sync.
+fn canonical_family(tool_name: &str) -> String {
+    let lower = tool_name.to_ascii_lowercase();
+    // Writing / mutating file tools.
+    if matches!(
+        lower.as_str(),
+        "edit_file" | "write_file" | "move_file" | "search_replace" | "apply_patch"
+    ) {
+        return "edit".to_string();
+    }
+    // Read-only file inspection.
+    if matches!(
+        lower.as_str(),
+        "read_file" | "read_image" | "ls" | "glob" | "grep"
+    ) {
+        return "read".to_string();
+    }
+    // Shell.
+    if matches!(lower.as_str(), "bash") {
+        return "bash".to_string();
+    }
+    // Otherwise: surface the raw name lowercased so users can still target a
+    // specific tool (e.g. `web_fetch`), just without case sensitivity.
+    lower
+}
+
+/// Extract the `<!--skill-acl:tool1,tool2-->` trailer a `use_skill` tool
+/// result appends when the skill has non-empty `allowed_tools`. Returns
+/// `(clean_content, Some(allowed_tools))` when the trailer is present,
+/// `(content unchanged, None)` when it isn't. The trailer is stripped from
+/// the content the model sees so the marker doesn't leak into the prompt.
+fn extract_skill_acl(content: &str) -> (String, Option<Vec<String>>) {
+    const MARKER: &str = "<!--skill-acl:";
+    let start = content.rfind(MARKER);
+    let Some(start) = start else {
+        return (content.to_string(), None);
+    };
+    let after_open = start + MARKER.len();
+    let Some(rel_end) = content[after_open..].find("-->") else {
+        // Unclosed marker — leave content untouched, no ACL.
+        return (content.to_string(), None);
+    };
+    let end = after_open + rel_end;
+    let tools_str = &content[after_open..end];
+    let tools: Vec<String> = tools_str
+        .split([' ', ','])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    // Build clean content: everything before the marker + everything after
+    // `-->`, trimming the single `\n` that `use_skill` inserts before the
+    // trailer so we don't leave a dangling blank line.
+    let before = content[..start].trim_end_matches('\n');
+    let after = &content[end + 3..];
+    let mut clean = String::with_capacity(before.len() + after.len());
+    clean.push_str(before);
+    clean.push_str(after);
+    (clean, Some(tools))
+}
 use crate::tool::Registry;
 use std::path::Path;
 use std::sync::Arc;
@@ -50,6 +117,7 @@ impl Agent {
             subagent_registry: None,
             subagent_depth: 0,
             loop_guard: crate::loop_guard::LoopGuardState::default(),
+            active_skill_acl: None,
         }
     }
 
@@ -115,6 +183,7 @@ impl Agent {
             subagent_registry: None,
             subagent_depth: 0,
             loop_guard: crate::loop_guard::LoopGuardState::default(),
+            active_skill_acl: None,
         }
     }
 
@@ -374,6 +443,10 @@ impl Agent {
         // Per-user-message boundary: clear the cross-batch loop guard window
         // so repeats from the prior turn don't bleed into this one.
         self.loop_guard.clear();
+        // Per-skill tool ACL is also per-turn: clear so the prior turn's
+        // active skill whitelist doesn't bleed into this one (对标参仓 turn
+        // runner `allowed_tools` being per-turn, not session-global).
+        self.active_skill_acl = None;
         let mut step = 0u32;
 
         loop {
@@ -507,17 +580,79 @@ impl Agent {
                             .record(&tc.name, &tc.arguments, &reason, false);
                         continue;
                     }
-                    crate::loop_guard::LoopGuardDecision::Allow => self.execute_tool(tc).await,
+                    crate::loop_guard::LoopGuardDecision::Allow => {
+                        // Per-skill tool ACL: when a skill is active for this
+                        // turn, only tools whose canonical family is in the
+                        // whitelist may run (对标参仓 turn/runner.rs
+                        // `allowed_tools` filter). Deny with a synthetic
+                        // ToolResult so the model sees which tool was blocked
+                        // and can pick a different approach.
+                        if let Some(acl) = &self.active_skill_acl {
+                            let family = canonical_family(&tc.name);
+                            if !acl.iter().any(|allowed| {
+                                allowed.eq_ignore_ascii_case(&family)
+                                    || allowed.eq_ignore_ascii_case(&tc.name)
+                            }) {
+                                let reason = format!(
+                                    "tool '{}' is not in the active skill's allowed-tools whitelist (allowed: {})",
+                                    tc.name,
+                                    acl.join(", ")
+                                );
+                                if render {
+                                    eprintln!(
+                                        "  \x1b[33m⊗ skill-acl\x1b[0m {}",
+                                        truncate_result(&reason, 500)
+                                    );
+                                }
+                                self.emit(StreamEvent::ToolResult {
+                                    name: tc.name.clone(),
+                                    id: tc.id.clone(),
+                                    result: truncate_result(&reason, 2000).clone(),
+                                    success: false,
+                                });
+                                let msg = Message {
+                                    role: crate::message::Role::Tool,
+                                    content: reason.clone(),
+                                    tool_calls: Vec::new(),
+                                    tool_call_id: Some(tc.id.clone()),
+                                    is_error: Some(true),
+                                };
+                                self.persist_message(&msg).await;
+                                self.session.push(msg);
+                                self.loop_guard
+                                    .record(&tc.name, &tc.arguments, &reason, false);
+                                continue;
+                            }
+                        }
+                        self.execute_tool(tc).await
+                    }
                 };
                 match &result {
                     Ok(content) => {
+                        // `use_skill` returns a <!--skill-acl:...--> trailer
+                        // when the skill has non-empty allowed_tools. Scan +
+                        // strip it, activating the per-skill tool ACL for the
+                        // rest of this turn (对标参仓 turn/runner.rs
+                        // `allowed_tools` filter). Only `use_skill` produces
+                        // this trailer, so the scan is gated on the tool name
+                        // to avoid treating user-authored content containing
+                        // the marker by accident.
+                        let content: String = if tc.name == "use_skill" {
+                            let (clean, acl) = extract_skill_acl(content);
+                            if let Some(tools) = acl {
+                                self.active_skill_acl = Some(tools);
+                            }
+                            clean
+                        } else {
+                            content.clone()
+                        };
                         if render {
-                            eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(content, 500));
+                            eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&content, 500));
                         }
                         self.emit(StreamEvent::ToolResult {
                             name: tc.name.clone(),
                             id: tc.id.clone(),
-                            result: truncate_result(content, 2000).clone(),
+                            result: truncate_result(&content, 2000).clone(),
                             success: true,
                         });
                         let msg = Message {
@@ -530,7 +665,7 @@ impl Agent {
                         self.persist_message(&msg).await;
                         self.session.push(msg);
                         self.loop_guard
-                            .record(&tc.name, &tc.arguments, content, true);
+                            .record(&tc.name, &tc.arguments, &content, true);
                     }
                     Err(e) => {
                         if render {
@@ -862,6 +997,28 @@ impl Agent {
         self.reasoning_effort = effort;
     }
 
+    /// Activate a per-skill tool ACL whitelist for the current turn. `None`
+    /// clears it (all tools permitted). The run loop sets this from the
+    /// `use_skill` tool's `<!--skill-acl:...-->` trailer and enforces it
+    /// before every `execute_tool` dispatch (对标参仓 `turn/runner.rs`
+    /// `allowed_tools` filter). Cleared at every user-message boundary.
+    pub fn set_active_skill_acl(&mut self, acl: Option<Vec<String>>) {
+        self.active_skill_acl = acl;
+    }
+
+    /// Clear the active per-skill tool ACL. Equivalent to
+    /// `set_active_skill_acl(None)`.
+    pub fn clear_active_skill_acl(&mut self) {
+        self.active_skill_acl = None;
+    }
+
+    /// The active per-skill tool ACL whitelist, or `None` when no skill ACL
+    /// is active for this turn.
+    #[must_use]
+    pub fn active_skill_acl(&self) -> Option<&Vec<String>> {
+        self.active_skill_acl.as_ref()
+    }
+
     /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build
     /// mode switcher: in Plan mode the caller installs a registry with write
     /// tools (write_file / edit_file / move_file / bash) filtered out, so the
@@ -1089,5 +1246,88 @@ mod tests {
         assert!(res.is_err(), "empty task must be rejected");
         let msg = format!("{}", res.unwrap_err());
         assert!(msg.contains("'task' field is required"));
+    }
+
+    // --- per-skill tool ACL tests (阶段 24: 对标参仓 turn/runner.rs allowed_tools) ---
+
+    #[test]
+    fn test_canonical_family_edit_variants() {
+        assert_eq!(canonical_family("edit_file"), "edit");
+        assert_eq!(canonical_family("WRITE_FILE"), "edit");
+        assert_eq!(canonical_family("move_file"), "edit");
+        assert_eq!(canonical_family("search_replace"), "edit");
+        assert_eq!(canonical_family("apply_patch"), "edit");
+    }
+
+    #[test]
+    fn test_canonical_family_read_variants() {
+        assert_eq!(canonical_family("read_file"), "read");
+        assert_eq!(canonical_family("read_image"), "read");
+        assert_eq!(canonical_family("ls"), "read");
+        assert_eq!(canonical_family("glob"), "read");
+        assert_eq!(canonical_family("grep"), "read");
+    }
+
+    #[test]
+    fn test_canonical_family_bash_and_passthrough() {
+        assert_eq!(canonical_family("bash"), "bash");
+        // Unknown tools pass through lowercased so users can still target them.
+        assert_eq!(canonical_family("web_fetch"), "web_fetch");
+        assert_eq!(canonical_family("UseSkill"), "useskill"); // lowercase only, no _ inserted
+    }
+
+    #[test]
+    fn test_extract_skill_acl_present() {
+        let (clean, acl) = extract_skill_acl("Do something.\n<!--skill-acl:bash,read_file-->");
+        assert_eq!(clean, "Do something.");
+        assert_eq!(acl, Some(vec!["bash".to_string(), "read_file".to_string()]));
+    }
+
+    #[test]
+    fn test_extract_skill_acl_absent() {
+        let (clean, acl) = extract_skill_acl("Just a normal tool result.");
+        assert_eq!(clean, "Just a normal tool result.");
+        assert!(acl.is_none());
+    }
+
+    #[test]
+    fn test_extract_skill_acl_unclosed_leaves_untouched() {
+        let (clean, acl) = extract_skill_acl("Oops: <!--skill-acl:bash,read");
+        assert_eq!(clean, "Oops: <!--skill-acl:bash,read");
+        assert!(acl.is_none());
+    }
+
+    #[test]
+    fn test_extract_skill_acl_handles_spaces_and_commas() {
+        // Mixed delimiters (对标 use_skill.rs emit 的 join(",") 但 lenient 解析).
+        let (clean, acl) = extract_skill_acl("body\n<!--skill-acl:bash, read_file edit_file-->");
+        assert_eq!(clean, "body");
+        assert_eq!(
+            acl,
+            Some(vec![
+                "bash".to_string(),
+                "read_file".to_string(),
+                "edit_file".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn test_extract_skill_acl_trims_trailing_newline() {
+        // The single `\n` use_skill inserts before the trailer is trimmed so
+        // we don't leave a dangling blank line in the model-visible content.
+        let (clean, acl) = extract_skill_acl("body\n\n<!--skill-acl:bash-->");
+        assert_eq!(clean, "body");
+        assert_eq!(acl, Some(vec!["bash".to_string()]));
+    }
+
+    #[test]
+    fn test_set_and_clear_active_skill_acl() {
+        let mut agent = make_agent(1, 0);
+        assert!(agent.active_skill_acl().is_none());
+        agent.set_active_skill_acl(Some(vec!["bash".to_string()]));
+        assert_eq!(agent.active_skill_acl(), Some(&vec!["bash".to_string()]));
+        agent.clear_active_skill_acl();
+        assert!(agent.active_skill_acl().is_none());
     }
 }

@@ -44,8 +44,27 @@ impl Tool for UseSkill {
         let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
         registry.load_all();
 
-        if let Some(prompt) = registry.resolve(&args.name, &args.arguments) {
-            Ok(prompt)
+        if let Some(skill) = registry.get(&args.name) {
+            // Expand the template for the model, then append a structured
+            // <!--skill-acl:...--> trailer carrying the skill's allowed_tools.
+            // The agent run loop scans the returned content for this trailer
+            // (only `use_skill` produces it), activates the per-skill tool ACL
+            // for the rest of the turn, and strips the trailer before the
+            // model sees the content. Empty allowed_tools → no trailer (the
+            // default no-skill-acl state means "all tools permitted" 对标参仓
+            // turn/runner.rs `allowed_tools = None` semantics).
+            let prompt = registry
+                .resolve(&args.name, &args.arguments)
+                .unwrap_or_default();
+            if skill.allowed_tools.is_empty() {
+                Ok(prompt)
+            } else {
+                Ok(format!(
+                    "{}\n<!--skill-acl:{}-->",
+                    prompt,
+                    skill.allowed_tools.join(",")
+                ))
+            }
         } else {
             let available: Vec<String> = registry
                 .list()

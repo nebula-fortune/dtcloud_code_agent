@@ -153,4 +153,11 @@ pub struct Agent {
     /// every user-message boundary by `run` so repeats from one turn don't
     /// bleed into the next.
     pub(crate) loop_guard: crate::loop_guard::LoopGuardState,
+    /// Per-skill tool ACL whitelist active for the current turn. `None` = no
+    /// skill ACL active (all tools permitted per the normal permission gate).
+    /// `Some(vec)` = only tools whose canonical family is in `vec` may run
+    /// (对标参仓 `turn/runner.rs` `allowed_tools` filter). Set by the run loop
+    /// when `use_skill` returns a `<!--skill-acl:...-->` trailer; cleared at
+    /// every user-message boundary so the ACL doesn't bleed into the next turn.
+    pub(crate) active_skill_acl: Option<Vec<String>>,
 }
