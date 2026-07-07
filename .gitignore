@@ -15,3 +15,7 @@ Thumbs.db
 # Env
 .env
 dtcloud-code.toml
+
+# WebUI frontend
+webui/node_modules/
+webui/dist/
