@@ -150,6 +150,21 @@ enum Commands {
         #[arg(long)]
         yolo: bool,
     },
+    /// Start a local web frontend with one-time token auth + browser open.
+    Webui {
+        /// Bind address (default: 127.0.0.1:18787).
+        #[arg(long, short, default_value = "127.0.0.1:18787")]
+        addr: String,
+        /// Model override.
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// YOLO mode: skip permission prompts.
+        #[arg(long)]
+        yolo: bool,
+    },
     /// Manage plugins (install/list/remove).
     Plugin {
         #[command(subcommand)]
@@ -394,6 +409,20 @@ async fn main() -> anyhow::Result<()> {
         }) => {
             commands::serve::serve(
                 &addr,
+                model.as_deref().or(cli.model.as_deref()),
+                max_steps.or(cli.max_steps),
+                yolo || cli.yolo,
+            )
+            .await?
+        }
+        Some(Commands::Webui {
+            addr,
+            model,
+            max_steps,
+            yolo,
+        }) => {
+            commands::webui_cmd::webui(
+                Some(&addr),
                 model.as_deref().or(cli.model.as_deref()),
                 max_steps.or(cli.max_steps),
                 yolo || cli.yolo,

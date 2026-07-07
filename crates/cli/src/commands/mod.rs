@@ -8,6 +8,7 @@ pub mod plugin;
 pub mod run;
 pub mod serve;
 pub mod setup;
+pub mod webui_cmd;
 pub mod wizard;
 
 pub async fn setup() -> anyhow::Result<()> {
