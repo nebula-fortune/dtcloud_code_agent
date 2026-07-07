@@ -16,11 +16,16 @@ export type StreamEvent =
   | { type: 'error'; data: string };
 
 /// Send a message and stream back events via SSE.
-export async function* streamChat(message: string): AsyncGenerator<StreamEvent> {
+/// Pass `signal` from an AbortController to cancel the request.
+export async function* streamChat(
+  message: string,
+  signal?: AbortSignal,
+): AsyncGenerator<StreamEvent> {
   const response = await fetch('/api/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message }),
+    signal,
   });
 
   if (!response.ok) {
