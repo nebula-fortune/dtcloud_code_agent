@@ -169,4 +169,16 @@ pub struct Agent {
     /// when `use_skill` returns a `<!--skill-acl:...-->` trailer; cleared at
     /// every user-message boundary so the ACL doesn't bleed into the next turn.
     pub(crate) active_skill_acl: Option<Vec<String>>,
+    /// Files edited by write-tools during the current turn (edit_file /
+    /// write_file / apply_patch / search_replace). Tracked so the run loop can
+    /// decide whether the model should verify its changes before declaring
+    /// success — mirrors the reference agent `files_edited_this_turn` field.
+    /// Cleared at every user-message boundary so edits from one turn don't
+    /// bleed into the next.
+    pub(crate) files_edited_this_turn: Vec<String>,
+    /// Whether a verify prompt has already been injected this turn. Prevents
+    /// re-injecting the same nudge on every subsequent LLM round (对标参仓
+    /// `discipline_state.verify_injected`). Cleared at every user-message
+    /// boundary.
+    pub(crate) verify_injected: bool,
 }

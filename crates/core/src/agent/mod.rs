@@ -118,6 +118,8 @@ impl Agent {
             subagent_depth: 0,
             loop_guard: crate::loop_guard::LoopGuardState::default(),
             active_skill_acl: None,
+            files_edited_this_turn: Vec::new(),
+            verify_injected: false,
         }
     }
 
@@ -184,6 +186,8 @@ impl Agent {
             subagent_depth: 0,
             loop_guard: crate::loop_guard::LoopGuardState::default(),
             active_skill_acl: None,
+            files_edited_this_turn: Vec::new(),
+            verify_injected: false,
         }
     }
 
@@ -447,6 +451,12 @@ impl Agent {
         // active skill whitelist doesn't bleed into this one (对标参仓 turn
         // runner `allowed_tools` being per-turn, not session-global).
         self.active_skill_acl = None;
+        // Per-turn edited-files tracker and verify-injected flag: clear so
+        // edits / verify nudges from the prior turn don't bleed into this one
+        // (对标参仓 `files_edited_this_turn` / `verify_injected` clear at
+        // turn boundary).
+        self.files_edited_this_turn.clear();
+        self.verify_injected = false;
         let mut step = 0u32;
 
         loop {
@@ -528,6 +538,18 @@ impl Agent {
             }
 
             if tool_calls.is_empty() {
+                // Turn-end verify nudge: if the model edited files this turn
+                // but never ran a successful bash/build command afterwards, ask
+                // it to verify its work before declaring success. Mirrors the
+                // reference agent `should_verify` + `inject_verify_prompt`
+                // invariant — prevents the "edit then immediately stop" pattern
+                // that leaves type errors / missing imports uncaught. The nudge
+                // is injected as a user message so the model sees it and runs
+                // another LLM round to act on it; we only inject once per turn.
+                if self.should_verify(step) {
+                    self.inject_verify_prompt();
+                    continue;
+                }
                 let msg = Message::assistant(&text);
                 self.persist_message(&msg).await;
                 self.session.push(msg);
@@ -659,6 +681,22 @@ impl Agent {
                         } else {
                             content.clone()
                         };
+                        // Track edited files for the turn-end verify nudge:
+                        // write-tools that touched a path get recorded so
+                        // `should_verify` can decide whether the model should
+                        // run a build/check before declaring success (对标参仓
+                        // `files_edited_this_turn`).
+                        let args_value: serde_json::Value = if tc.arguments.is_empty() {
+                            serde_json::Value::Object(serde_json::Map::new())
+                        } else {
+                            serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
+                        };
+                        for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
+                            let s = path.to_string_lossy().to_string();
+                            if !self.files_edited_this_turn.contains(&s) {
+                                self.files_edited_this_turn.push(s);
+                            }
+                        }
                         if render {
                             eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&content, 500));
                         }
@@ -1032,6 +1070,104 @@ impl Agent {
         self.active_skill_acl.as_ref()
     }
 
+    /// Whether the model should verify its changes before this turn ends.
+    /// Returns `true` when: edits were made this turn AND no successful
+    /// bash/build command was run AFTER the last edit AND we haven't already
+    /// injected a verify prompt this turn AND we're not within 2 steps of the
+    /// cap. Mirrors the reference agent `should_verify` invariant — catches
+    /// the "edit then immediately stop" pattern that leaves type errors /
+    /// missing imports uncaught.
+    ///
+    /// The last-tool probe walks the session messages in reverse: the most
+    /// recent `Tool` message reveals whether the last tool succeeded (a
+    /// successful bash → already verified), and the most recent `Assistant`
+    /// message with `tool_calls` reveals the last tool name. We stop at the
+    /// most recent `User` message so probes from prior turns don't bleed in.
+    pub(crate) fn should_verify(&self, step: u32) -> bool {
+        if self.files_edited_this_turn.is_empty() {
+            return false;
+        }
+        if self.verify_injected {
+            return false;
+        }
+        // Don't waste the last 2 steps on a verify nudge — leave room for
+        // the model to act on the nudge and still emit a final answer.
+        if self.config.max_steps > 0 && step >= self.config.max_steps.saturating_sub(2) {
+            return false;
+        }
+
+        let mut last_tool_name = String::new();
+        let mut last_result_success = true;
+        for msg in self.session.messages().iter().rev() {
+            // Tool message: capture success of the most recent tool result.
+            if msg.role == crate::message::Role::Tool && last_tool_name.is_empty() {
+                last_result_success = !msg.is_error.unwrap_or(false);
+                // Treat build failures as "needs verify" even if the tool
+                // returned without an error flag — bash running `cargo build`
+                // exits 0 on success but the model may have ignored the output.
+                let out = msg.content.to_lowercase();
+                if out.contains("build failed")
+                    || out.contains("error[")
+                    || out.contains("error:")
+                    || out.contains("failed")
+                {
+                    last_result_success = false;
+                }
+            }
+            // Assistant message with tool_calls: reveals the last tool name.
+            if msg.role == crate::message::Role::Assistant && !msg.tool_calls.is_empty() {
+                if let Some(last_tc) = msg.tool_calls.last() {
+                    if last_tool_name.is_empty() {
+                        last_tool_name = last_tc.name.clone();
+                    }
+                    // A successful bash → already verified. A failed bash or
+                    // any non-bash tool → hasn't verified yet.
+                    return last_tool_name != "bash" || !last_result_success;
+                }
+            }
+            // Stop at the most recent User message — prior turn probes end here.
+            if msg.role == crate::message::Role::User {
+                break;
+            }
+        }
+        false
+    }
+
+    /// Inject a verification prompt into the session as a user message,
+    /// nudging the model to check its work before declaring success. The
+    /// prompt is tech-stack neutral (no npm/cargo/mvn named) and explicitly
+    /// forbids long-running processes — mirrors the reference agent invariant
+    /// that "dev server" wording once caused models to run `npm run dev` for
+    /// verification and block for 140-168s.
+    pub(crate) fn inject_verify_prompt(&mut self) {
+        let files = self.files_edited_this_turn.join(", ");
+        let verify_msg = format!(
+            "[SYSTEM: You edited {}. Before finishing, verify your changes work. \
+             Run the project's build/check/compile command to catch errors. \
+             Do NOT start any long-running process that does not exit on its own. \
+             If you find errors, fix them now.]",
+            files
+        );
+        let msg = Message::user(&verify_msg);
+        // We don't persist the synthetic verify nudge to the session store —
+        // it is a transient steering message, not part of the durable
+        // conversation history (对标参仓 treating discipline nudges as
+        // ephemeral). The session itself sees it for the next LLM round only.
+        self.session.push(msg);
+        self.verify_injected = true;
+    }
+
+    /// Files edited during the current turn (tracked for the turn-end verify
+    /// nudge). Cleared at every user-message boundary.
+    pub fn files_edited_this_turn(&self) -> &[String] {
+        &self.files_edited_this_turn
+    }
+
+    /// Whether a verify prompt has already been injected this turn.
+    pub fn verify_injected(&self) -> bool {
+        self.verify_injected
+    }
+
     /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build
     /// mode switcher: in Plan mode the caller installs a registry with write
     /// tools (write_file / edit_file / move_file / bash) filtered out, so the
@@ -1152,6 +1288,7 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::message::ToolCall;
     use crate::provider::MockProvider;
     use crate::tool::Registry;
 
@@ -1360,5 +1497,247 @@ mod tests {
         let ev = StreamEvent::TextDelta("hi".to_string());
         let json = serde_json::to_string(&ev).unwrap();
         assert_eq!(json, r#"{"type":"text","data":"hi"}"#);
+    }
+
+    // ── Turn-end verify nudge tests (对标参仓 agent/verify.rs) ──
+
+    /// Helper: build an agent with a session pre-populated with the given
+    /// messages (in order), plus a marker of edited files. Mirrors the run
+    /// loop's state after a turn that touched some files.
+    fn make_agent_with_turn(messages: Vec<Message>, edited: Vec<String>) -> Agent {
+        let mut agent = make_agent(1, 0);
+        // Disable the step cap so should_verify's near-limit guard doesn't
+        // fire under the test's small step values.
+        agent.config.max_steps = 0;
+        for msg in messages {
+            agent.session.push(msg);
+        }
+        agent.files_edited_this_turn = edited;
+        agent
+    }
+
+    /// No edits this turn → nothing to verify.
+    #[test]
+    fn verify_no_edits_returns_false() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("do something"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"ls"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "ok", false),
+            ],
+            Vec::new(),
+        );
+        assert!(!agent.should_verify(1), "no edits → no verify needed");
+    }
+
+    /// Edit made, then a successful bash afterwards → already verified.
+    #[test]
+    fn verify_successful_bash_after_edit_returns_false() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("fix the bug"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "edited", false),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "2".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"cargo check"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("2", "all good", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(
+            !agent.should_verify(1),
+            "successful bash after edit → already verified"
+        );
+    }
+
+    /// Edit made, then a FAILED bash afterwards → needs verify/fix.
+    #[test]
+    fn verify_failed_bash_after_edit_returns_true() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("fix the bug"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "edited", false),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "2".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"cargo check"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("2", "error: type mismatch", true),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(
+            agent.should_verify(1),
+            "failed bash after edit → needs verify/fix"
+        );
+    }
+
+    /// Edit made, last tool was edit_file (not bash) → hasn't verified.
+    #[test]
+    fn verify_last_tool_is_edit_returns_true() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("refactor"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "edited", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(agent.should_verify(1), "edit without bash → needs verify");
+    }
+
+    /// Bash output containing "build failed" keywords → treated as failure.
+    #[test]
+    fn verify_bash_with_build_failed_keyword_returns_true() {
+        // Assistant tool_calls message precedes the tool result (as the run
+        // loop emits); the reverse walk finds the last tool name from the
+        // assistant message and success from the tool result that follows it.
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("add feature"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"cargo build"}"#.into(),
+                    }],
+                ),
+                // Tool exited 0 but output contains "build failed" — model
+                // may have ignored the output. Treat as needs-verify.
+                Message::tool_result("1", "error: build failed", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(
+            agent.should_verify(1),
+            "bash output with build failed keyword → needs verify"
+        );
+    }
+
+    /// Already injected a verify prompt this turn → don't re-inject.
+    #[test]
+    fn verify_already_injected_returns_false() {
+        let mut agent = make_agent_with_turn(
+            vec![
+                Message::user("do"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "ok", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        agent.verify_injected = true;
+        assert!(
+            !agent.should_verify(1),
+            "already injected → don't re-inject"
+        );
+    }
+
+    /// Near step limit (within 2 of cap) → don't waste steps on verify.
+    #[test]
+    fn verify_near_step_limit_returns_false() {
+        let mut agent = make_agent(1, 0);
+        agent.config.max_steps = 10;
+        agent.files_edited_this_turn = vec!["x.rs".to_string()];
+        // Push an assistant+tool pair so the reverse walk finds a last tool
+        // (edit_file) and the near-limit guard is the only thing gating.
+        agent.session.push(Message::assistant_with_tool_calls(
+            "",
+            vec![ToolCall {
+                id: "1".into(),
+                name: "edit_file".into(),
+                arguments: r#"{"path":"x.rs"}"#.into(),
+            }],
+        ));
+        agent.session.push(Message::tool_result("1", "ok", false));
+        // step=8, max=10 → 8 >= 10-2=8 → near cap, skip verify
+        assert!(!agent.should_verify(8), "step 8 with max 10 → near cap");
+        // step=7 → 7 < 8 → ok to verify
+        assert!(agent.should_verify(7), "step 7 with max 10 → ok to verify");
+    }
+
+    /// inject_verify_prompt pushes a user message and sets the flag.
+    #[test]
+    fn inject_verify_prompt_pushes_message_and_sets_flag() {
+        let mut agent = make_agent_with_turn(
+            vec![Message::user("do")],
+            vec!["x.rs".to_string(), "y.rs".to_string()],
+        );
+        assert!(!agent.verify_injected());
+        let before = agent.session.messages().len();
+        agent.inject_verify_prompt();
+        let after = agent.session.messages().len();
+        assert_eq!(after, before + 1, "one user message pushed");
+        assert!(agent.verify_injected(), "flag set after inject");
+        // The pushed message mentions both edited files.
+        let pushed = &agent.session.messages()[after - 1];
+        assert_eq!(pushed.role, crate::message::Role::User);
+        assert!(pushed.content.contains("x.rs"), "mentions x.rs");
+        assert!(pushed.content.contains("y.rs"), "mentions y.rs");
+        // Tech-stack neutral: no npm/cargo/mvn named.
+        assert!(
+            pushed.content.contains("build/check/compile"),
+            "neutral wording"
+        );
+        // Forbids long-running processes.
+        assert!(
+            pushed.content.contains("long-running"),
+            "forbids long-running"
+        );
+    }
+
+    /// files_edited_this_turn getter exposes the tracker.
+    #[test]
+    fn files_edited_this_turn_getter_exposes_tracker() {
+        let agent = make_agent_with_turn(
+            vec![Message::user("do")],
+            vec!["a.rs".to_string(), "b.rs".to_string()],
+        );
+        assert_eq!(agent.files_edited_this_turn(), &["a.rs", "b.rs"]);
     }
 }
