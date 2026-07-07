@@ -100,6 +100,17 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
                             }
                         }
 
+                        // Reasoning/thinking content delta — DeepSeek-R1 /
+                        // GLM-zhipu / Qwen-thinking / Moonshot Kimi K2-thinking
+                        // all emit this side-channel alongside `content`.
+                        // Forward to the agent loop so UIs can surface it in
+                        // verbose mode; discarded by `complete`.
+                        if let Some(reasoning) = &choice.delta.reasoning_content {
+                            if !reasoning.is_empty() {
+                                let _ = tx.send(Ok(Chunk::ReasoningDelta(reasoning.clone()))).await;
+                            }
+                        }
+
                         // Tool call deltas — accumulate by index.
                         if let Some(tool_calls) = &choice.delta.tool_calls {
                             for tc_delta in tool_calls {
@@ -163,6 +174,13 @@ struct SseChoice {
 #[derive(Debug, Deserialize)]
 struct SseDelta {
     content: Option<String>,
+    /// Reasoning/thinking content emitted by thinking models
+    /// (DeepSeek-R1 / GLM-zhipu / Qwen-thinking / Moonshot Kimi
+    /// K2-thinking). A side-channel separate from `content`; we
+    /// forward it as `Chunk::ReasoningDelta` for callers that want
+    /// to display it. Absent on plain (non-thinking) models.
+    #[serde(default)]
+    reasoning_content: Option<String>,
     tool_calls: Option<Vec<SseToolCallDelta>>,
 }
 
@@ -187,4 +205,50 @@ struct SseUsage {
     /// Absent on plain OpenAI; defaults to 0.
     #[serde(default)]
     prompt_cache_hit_tokens: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_reasoning_content_delta() {
+        // DeepSeek-R1 / GLM-zhipu / Qwen-thinking emit `reasoning_content`
+        // alongside `content` in the SSE delta. Must parse the field so the
+        // streaming loop can forward it as `Chunk::ReasoningDelta`.
+        let chunk: SseChunk = serde_json::from_str(
+            r#"{"choices":[{"delta":{"content":"answer","reasoning_content":"thinking..."}}]}"#,
+        )
+        .unwrap();
+        let delta = &chunk.choices[0].delta;
+        assert_eq!(delta.content.as_deref(), Some("answer"));
+        assert_eq!(delta.reasoning_content.as_deref(), Some("thinking..."));
+    }
+
+    #[test]
+    fn reasoning_content_defaults_when_absent() {
+        // Plain (non-thinking) models omit `reasoning_content` — serde default
+        // keeps it `None` so the streaming loop's `if let Some(reasoning)` guard
+        // skips emit cleanly without tripping a missing-field parse error.
+        let chunk: SseChunk =
+            serde_json::from_str(r#"{"choices":[{"delta":{"content":"hi"}}]}"#).unwrap();
+        let delta = &chunk.choices[0].delta;
+        assert_eq!(delta.reasoning_content, None);
+    }
+
+    #[test]
+    fn reasoning_content_alongside_tool_calls() {
+        // Thinking models can interleave reasoning with tool-call deltas in
+        // the same SSE chunk; both must parse independently.
+        let chunk: SseChunk = serde_json::from_str(
+            r#"{"choices":[{"index":0,"delta":{"reasoning_content":"plan: call ls","tool_calls":[{"index":0,"id":"call_1","function":{"name":"ls","arguments":"{\"path\":\".\"}"}}]}}]}"#,
+        )
+        .unwrap();
+        let delta = &chunk.choices[0].delta;
+        assert_eq!(delta.reasoning_content.as_deref(), Some("plan: call ls"));
+        let tc = &delta.tool_calls.as_ref().unwrap()[0];
+        assert_eq!(tc.index, 0);
+        assert_eq!(tc.id.as_deref(), Some("call_1"));
+        assert_eq!(tc.function.as_ref().unwrap().name.as_deref(), Some("ls"));
+    }
 }

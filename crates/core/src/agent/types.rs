@@ -17,6 +17,15 @@ pub enum StreamEvent {
     /// A text delta from the model.
     #[serde(rename = "text")]
     TextDelta(String),
+    /// A reasoning/thinking content delta from the model, emitted
+    /// separately from [`StreamEvent::TextDelta`] by thinking models
+    /// (DeepSeek-R1 / GLM-zhipu / Qwen-thinking / Anthropic Claude
+    /// `thinking` block). UIs may optionally surface this in verbose
+    /// mode. The agent loop does NOT fold it into the assistant
+    /// `text` field persisted to the session — it is a side-channel
+    /// for diagnostics only. Mirrors `Chunk::ReasoningDelta`.
+    #[serde(rename = "reasoning")]
+    ReasoningDelta(String),
     /// A tool call is starting.
     #[serde(rename = "tool_call")]
     ToolCall {

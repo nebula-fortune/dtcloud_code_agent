@@ -13,6 +13,13 @@ use std::sync::RwLock;
 pub enum Chunk {
     /// A text delta from the model.
     TextDelta(String),
+    /// A reasoning/thinking content delta from the model — emitted
+    /// separately from the final response by thinking models
+    /// (DeepSeek-R1 / GLM-zhipu / Qwen-thinking / Anthropic Claude
+    /// `thinking` block). UIs may optionally surface this in verbose
+    /// mode; the agent loop does NOT fold it into the assistant
+    /// `text` field. Mirrors `StreamEvent::ReasoningDelta`.
+    ReasoningDelta(String),
     /// A complete tool call (accumulated from deltas).
     ToolCall(ToolCall),
     /// Usage stats at the end of the stream.
@@ -136,6 +143,10 @@ pub trait Provider: Send + Sync {
         while let Some(chunk) = rx.recv().await {
             match chunk? {
                 Chunk::TextDelta(delta) => text.push_str(&delta),
+                // `complete` is a one-shot accumulation — reasoning content is a
+                // diagnostics side-channel not part of the assistant response, so
+                // discard it here (callers wanting reasoning use `stream`).
+                Chunk::ReasoningDelta(_) => {}
                 Chunk::ToolCall(tc) => tool_calls.push(tc),
                 Chunk::Usage {
                     prompt_tokens,

@@ -268,6 +268,12 @@ async fn chat_stream_handler(
         Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
             let (event_type, data) = match &event {
                 dtcloud_code_core::agent::StreamEvent::TextDelta(delta) => ("text", delta.clone()),
+                // Reasoning content forwarded as a separate SSE event type so
+                // clients can surface it in verbose mode or discard it. Not
+                // folded into `text` — it is a diagnostics side-channel.
+                dtcloud_code_core::agent::StreamEvent::ReasoningDelta(delta) => {
+                    ("reasoning", delta.clone())
+                }
                 dtcloud_code_core::agent::StreamEvent::ToolCall { name, id, arguments } => {
                     ("tool_call", serde_json::json!({"name": name, "id": id, "arguments": arguments}).to_string())
                 }

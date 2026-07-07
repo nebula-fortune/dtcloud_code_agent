@@ -488,6 +488,19 @@ impl Agent {
                                     text.push_str(&delta);
                                     self.emit(StreamEvent::TextDelta(delta));
                                 }
+                                // Reasoning content is a side-channel — thinking models
+                                // (DeepSeek-R1 / GLM / Qwen-thinking / Claude `thinking`)
+                                // emit it separately from the final response. We surface it
+                                // via `StreamEvent::ReasoningDelta` for callers that want to
+                                // display it (TUI verbose mode), but we do NOT fold it into
+                                // the assistant `text` field persisted to the session, and
+                                // we do NOT print it to stderr (it would pollute one-shot
+                                // output with internal scratch reasoning).
+                                Chunk::ReasoningDelta(delta) => {
+                                    if !delta.is_empty() {
+                                        self.emit(StreamEvent::ReasoningDelta(delta));
+                                    }
+                                }
                                 Chunk::ToolCall(tc) => {
                                     self.emit(StreamEvent::ToolCall {
                                         name: tc.name.clone(),
@@ -1329,5 +1342,23 @@ mod tests {
         assert_eq!(agent.active_skill_acl(), Some(&vec!["bash".to_string()]));
         agent.clear_active_skill_acl();
         assert!(agent.active_skill_acl().is_none());
+    }
+
+    #[test]
+    fn test_stream_event_reasoning_delta_serializes() {
+        // `ReasoningDelta` must serialize under the `reasoning` tag so SSE
+        // clients (serve) and TUIs can route it distinctly from `text`.
+        let ev = StreamEvent::ReasoningDelta("let me consider".to_string());
+        let json = serde_json::to_string(&ev).unwrap();
+        assert_eq!(json, r#"{"type":"reasoning","data":"let me consider"}"#);
+    }
+
+    #[test]
+    fn test_stream_event_text_delta_serializes_unchanged() {
+        // Regression: adding `ReasoningDelta` must not perturb the existing
+        // `TextDelta` wire shape — clients key off the `text` tag.
+        let ev = StreamEvent::TextDelta("hi".to_string());
+        let json = serde_json::to_string(&ev).unwrap();
+        assert_eq!(json, r#"{"type":"text","data":"hi"}"#);
     }
 }

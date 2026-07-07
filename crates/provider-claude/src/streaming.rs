@@ -2,9 +2,11 @@
 //!
 //! Anthropic emits typed events rather than OpenAI-style `choices[].delta`:
 //! - `message_start` — opens the response, carries `usage.input_tokens`.
-//! - `content_block_start` — opens a block at `index` (`text` or `tool_use`).
-//! - `content_block_delta` — incremental payload: `text_delta` (text) or
-//!   `input_json_delta` (partial JSON for a `tool_use`).
+//! - `content_block_start` — opens a block at `index` (`text`, `tool_use`,
+//!   or `thinking` when the request enabled the thinking budget).
+//! - `content_block_delta` — incremental payload: `text_delta` (text),
+//!   `input_json_delta` (partial JSON for a `tool_use`), or
+//!   `thinking_delta` (partial reasoning text from a `thinking` block).
 //! - `content_block_stop` — closes a block; for `tool_use` we flush the
 //!   accumulated `ToolCall`.
 //! - `message_delta` — carries `usage.output_tokens`.
@@ -103,6 +105,21 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
                                 }
                                 if entry.kind.is_empty() {
                                     entry.kind = "text".to_string();
+                                }
+                            }
+                            // Partial reasoning text from a `thinking` block
+                            // (Anthropic's extended-thinking mechanism, gated
+                            // by the `thinking: {type: "enabled", budget_tokens}`
+                            // request field). Forward as `Chunk::ReasoningDelta`
+                            // so callers can surface it in verbose mode.
+                            "thinking_delta" => {
+                                if !delta.thinking.is_empty() {
+                                    let _ = tx
+                                        .send(Ok(Chunk::ReasoningDelta(delta.thinking.clone())))
+                                        .await;
+                                }
+                                if entry.kind.is_empty() {
+                                    entry.kind = "thinking".to_string();
                                 }
                             }
                             "input_json_delta" => {
@@ -209,6 +226,11 @@ struct Delta {
     type_: String,
     #[serde(default)]
     text: String,
+    /// Partial reasoning text from a `thinking` block
+    /// (`thinking_delta` event type). Present only when the request
+    /// enabled thinking via `thinking: {type: "enabled", budget_tokens}`.
+    #[serde(default)]
+    thinking: String,
     #[serde(default)]
     partial_json: String,
 }
@@ -286,5 +308,51 @@ mod tests {
             serde_json::from_str(r#"{"type":"message_start","message":{}}"#).unwrap();
         let usage = ev.message.unwrap().usage;
         assert_eq!(usage.input_tokens, 0);
+    }
+
+    #[test]
+    fn parses_thinking_delta_event() {
+        // Anthropic emits `thinking_delta` (partial reasoning text) when
+        // the request enabled the thinking budget. Must parse the `thinking`
+        // field without error so the streaming loop can forward it as
+        // `Chunk::ReasoningDelta`.
+        let ev: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"let me consider"}}"#,
+        )
+        .unwrap();
+        let delta = ev.delta.unwrap();
+        assert_eq!(delta.type_, "thinking_delta");
+        assert_eq!(delta.thinking, "let me consider");
+        // thinking_delta carries no `text` / `partial_json` — defaults empty.
+        assert_eq!(delta.text, "");
+        assert_eq!(delta.partial_json, "");
+    }
+
+    #[test]
+    fn parses_thinking_block_start() {
+        // A `thinking` block opens with `content_block_start` carrying
+        // `type: "thinking"`. The streaming loop keys blocks by index and
+        // records `kind` so the stop handler can recognise it (thinking
+        // blocks flush no ToolCall).
+        let ev: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}"#,
+        )
+        .unwrap();
+        let block = ev.content_block.unwrap();
+        assert_eq!(block.type_, "thinking");
+        assert_eq!(block.id, None);
+        assert_eq!(block.name, None);
+    }
+
+    #[test]
+    fn delta_thinking_defaults_when_absent() {
+        // Non-thinking events must not trip the `thinking` field — serde
+        // default keeps it empty so the streaming loop's `!delta.thinking.is_empty()`
+        // guard skips emit cleanly.
+        let ev: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}"#,
+        )
+        .unwrap();
+        assert_eq!(ev.delta.unwrap().thinking, "");
     }
 }
