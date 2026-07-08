@@ -310,27 +310,19 @@ async fn chat_stream_handler(
     });
     crate::webui::set_current_turn(handle);
 
-    let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
-        Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
-            let (event_type, data) = match &event {
-                dtcloud_code_core::agent::StreamEvent::TextDelta(delta) => ("text", delta.clone()),
-                // Reasoning content forwarded as a separate SSE event type so
-                // clients can surface it in verbose mode or discard it. Not
-                // folded into `text` — it is a diagnostics side-channel.
-                dtcloud_code_core::agent::StreamEvent::ReasoningDelta(delta) => {
-                    ("reasoning", delta.clone())
-                }
-                dtcloud_code_core::agent::StreamEvent::ToolCall { name, id, arguments } => {
-                    ("tool_call", serde_json::json!({"name": name, "id": id, "arguments": arguments}).to_string())
-                }
-                dtcloud_code_core::agent::StreamEvent::ToolResult { name, id, result, success } => {
-                    ("tool_result", serde_json::json!({"name": name, "id": id, "result": result, "success": success}).to_string())
-                }
-                dtcloud_code_core::agent::StreamEvent::Done => ("done", String::new()),
-                dtcloud_code_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
-            };
-            Ok(axum::response::sse::Event::default().event(event_type).data(data))
-        }));
+    let stream: std::pin::Pin<
+        Box<
+            dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>
+                + Send,
+        >,
+    > = Box::pin(
+        tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
+            let (event_type, data) = stream_event_to_sse(&event);
+            Ok(axum::response::sse::Event::default()
+                .event(event_type)
+                .data(data))
+        }),
+    );
 
     axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
 }
@@ -340,6 +332,41 @@ async fn cancel_handler() -> axum::Json<serde_json::Value> {
     use crate::webui;
     webui::abort_current_turn();
     axum::Json(serde_json::json!({ "status": "cancelled" }))
+}
+
+/// Convert a `StreamEvent` to an SSE (event_type, data) pair.
+///
+/// Pure function — no I/O, no HTTP dependencies — making it easy to
+/// unit-test the exact wire format that Web UI clients receive.
+pub fn stream_event_to_sse(
+    event: &dtcloud_code_core::agent::StreamEvent,
+) -> (&'static str, String) {
+    match event {
+        dtcloud_code_core::agent::StreamEvent::TextDelta(delta) => ("text", delta.clone()),
+        dtcloud_code_core::agent::StreamEvent::ReasoningDelta(delta) => {
+            ("reasoning", delta.clone())
+        }
+        dtcloud_code_core::agent::StreamEvent::ToolCall {
+            name,
+            id,
+            arguments,
+        } => (
+            "tool_call",
+            serde_json::json!({"name": name, "id": id, "arguments": arguments}).to_string(),
+        ),
+        dtcloud_code_core::agent::StreamEvent::ToolResult {
+            name,
+            id,
+            result,
+            success,
+        } => (
+            "tool_result",
+            serde_json::json!({"name": name, "id": id, "result": result, "success": success})
+                .to_string(),
+        ),
+        dtcloud_code_core::agent::StreamEvent::Done => ("done", String::new()),
+        dtcloud_code_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
+    }
 }
 
 pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
@@ -437,3 +464,115 @@ input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
 </script>
 </body>
 </html>"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dtcloud_code_core::agent::StreamEvent;
+
+    fn sse(event: &StreamEvent) -> (String, String) {
+        let (ty, data) = stream_event_to_sse(event);
+        (ty.to_string(), data)
+    }
+
+    #[test]
+    fn text_delta() {
+        let e = StreamEvent::TextDelta("hello".into());
+        assert_eq!(sse(&e), ("text".to_string(), "hello".to_string()));
+    }
+
+    #[test]
+    fn text_delta_empty() {
+        let e = StreamEvent::TextDelta(String::new());
+        assert_eq!(sse(&e), ("text".to_string(), String::new()));
+    }
+
+    #[test]
+    fn reasoning_delta() {
+        let e = StreamEvent::ReasoningDelta("thinking...".into());
+        assert_eq!(
+            sse(&e),
+            ("reasoning".to_string(), "thinking...".to_string())
+        );
+    }
+
+    #[test]
+    fn tool_call_serializes_json() {
+        let e = StreamEvent::ToolCall {
+            name: "bash".into(),
+            id: "tc1".into(),
+            arguments: r#"{"cmd":"ls"}"#.into(),
+        };
+        let (ty, data) = sse(&e);
+        assert_eq!(ty, "tool_call");
+        let v: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(v["name"], "bash");
+        assert_eq!(v["id"], "tc1");
+        assert_eq!(v["arguments"], r#"{"cmd":"ls"}"#);
+    }
+
+    #[test]
+    fn tool_result_serializes_json() {
+        let e = StreamEvent::ToolResult {
+            name: "read_file".into(),
+            id: "tr1".into(),
+            result: "file content".into(),
+            success: true,
+        };
+        let (ty, data) = sse(&e);
+        assert_eq!(ty, "tool_result");
+        let v: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(v["name"], "read_file");
+        assert_eq!(v["id"], "tr1");
+        assert_eq!(v["result"], "file content");
+        assert_eq!(v["success"], true);
+    }
+
+    #[test]
+    fn tool_result_failure() {
+        let e = StreamEvent::ToolResult {
+            name: "bash".into(),
+            id: "tr2".into(),
+            result: "command not found".into(),
+            success: false,
+        };
+        let (_ty, data) = sse(&e);
+        let v: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(v["success"], false);
+    }
+
+    #[test]
+    fn done_event() {
+        let e = StreamEvent::Done;
+        assert_eq!(sse(&e), ("done".to_string(), String::new()));
+    }
+
+    #[test]
+    fn error_event() {
+        let e = StreamEvent::Error("something went wrong".into());
+        assert_eq!(
+            sse(&e),
+            ("error".to_string(), "something went wrong".to_string())
+        );
+    }
+
+    #[test]
+    fn error_empty_string() {
+        let e = StreamEvent::Error(String::new());
+        assert_eq!(sse(&e), ("error".to_string(), String::new()));
+    }
+
+    #[test]
+    fn tool_call_empty_fields() {
+        let e = StreamEvent::ToolCall {
+            name: String::new(),
+            id: String::new(),
+            arguments: String::new(),
+        };
+        let (ty, data) = sse(&e);
+        assert_eq!(ty, "tool_call");
+        let v: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(v["name"], "");
+        assert_eq!(v["arguments"], "");
+    }
+}
