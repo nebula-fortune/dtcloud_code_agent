@@ -129,6 +129,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/chat/cancel", post(cancel_handler))
+        .route("/api/chat/history", get(history_handler))
         .route("/api/tools", get(tools_handler))
         // Webui root: token handoff + auth check + serve page
         .route("/", get(crate::webui::webui_root))
@@ -220,6 +221,38 @@ async fn chat_handler(
             "error": format!("{}", e)
         })),
     }
+}
+
+/// Chat history handler: return the current session's message history.
+async fn history_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let agent = state.agent.lock().await;
+    let session = agent.session();
+    let messages: Vec<serde_json::Value> = session
+        .messages()
+        .iter()
+        .filter(|m| {
+            // Skip system and tool messages — user-facing only.
+            matches!(m.role, dtcloud_code_core::message::Role::User | dtcloud_code_core::message::Role::Assistant)
+        })
+        .map(|m| {
+            serde_json::json!({
+                "role": match m.role {
+                    dtcloud_code_core::message::Role::User => "user",
+                    dtcloud_code_core::message::Role::Assistant => "assistant",
+                    _ => "system",
+                },
+                "content": m.content,
+            })
+        })
+        .collect();
+    let session_id = agent.session_id().to_string();
+    drop(agent);
+    axum::Json(serde_json::json!({
+        "session_id": session_id,
+        "messages": messages,
+    }))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.

@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback } from 'preact/hooks';
-import { streamChat, type Message } from '../api';
+import { useState, useRef, useCallback, useEffect } from 'preact/hooks';
+import { streamChat, fetchHistory, type Message } from '../api';
 import { MessageBubble } from './Message';
 import { InputArea } from './InputArea';
 
@@ -40,6 +40,18 @@ export function Chat() {
     setCurrentAssistant('');
     setToolAnnotations([]);
   }, [currentAssistant]);
+
+  // Load session history on mount.
+  useEffect(() => {
+    fetchHistory().then(history => {
+      if (history.length > 0) {
+        // Set msgId base to avoid colliding with history IDs.
+        msgId.current = history.length;
+        setMessages(history);
+        scrollToBottom();
+      }
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = useCallback(async (text: string) => {
     if (streaming || !text.trim()) return;

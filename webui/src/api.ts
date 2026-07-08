@@ -7,6 +7,38 @@ export interface Message {
   id: string;
 }
 
+/// A message from the server's session history.
+interface HistoryMessage {
+  role: string;
+  content: string;
+}
+
+/// Fetch the current session's message history.
+export async function fetchHistory(): Promise<Message[]> {
+  try {
+    const res = await fetch('/api/chat/history');
+    if (!res.ok) return [];
+    const data = await res.json();
+    const messages: Message[] = [];
+    let id = 0;
+    for (const msg of (data.messages || []) as HistoryMessage[]) {
+      const role = msg.role === 'user' || msg.role === 'assistant' ? msg.role : 'tool';
+      if (msg.content.trim()) {
+        messages.push({ role, content: msg.content, id: `h-${++id}` });
+      }
+    }
+    return messages;
+  } catch {
+    return [];
+  }
+}
+
+export interface Message {
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  id: string;
+}
+
 export type StreamEvent =
   | { type: 'text'; data: string }
   | { type: 'reasoning'; data: string }
