@@ -169,27 +169,27 @@ mod tests {
     #[test]
     fn event_from_str_snake_case() {
         assert_eq!(
-            HookEvent::from_str("pre_tool_use"),
+            HookEvent::parse("pre_tool_use"),
             Some(HookEvent::PreToolUse)
         );
         assert_eq!(
-            HookEvent::from_str("  Pre_Tool_Use  "),
+            HookEvent::parse("  Pre_Tool_Use  "),
             Some(HookEvent::PreToolUse)
         );
         assert_eq!(
-            HookEvent::from_str("post-tool-use"),
+            HookEvent::parse("post-tool-use"),
             Some(HookEvent::PostToolUse)
         );
         assert_eq!(
-            HookEvent::from_str("USERPROMPTSUBMIT"),
+            HookEvent::parse("USERPROMPTSUBMIT"),
             Some(HookEvent::UserPromptSubmit)
         );
     }
 
     #[test]
     fn event_from_str_unknown_returns_none() {
-        assert!(HookEvent::from_str("unknown").is_none());
-        assert!(HookEvent::from_str("").is_none());
+        assert!(HookEvent::parse("unknown").is_none());
+        assert!(HookEvent::parse("").is_none());
     }
 
     #[test]
