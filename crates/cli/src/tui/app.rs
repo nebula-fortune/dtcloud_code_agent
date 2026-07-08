@@ -367,6 +367,7 @@ pub async fn run_tui(
                                 }
                             }
                             KeyCode::Char('v') => {
+                                // 先尝试粘贴图片（截屏等二进制内容）
                                 if let Some(image_path) = try_paste_clipboard_image() {
                                     app.entries.push(ChatEntry::System(format!(
                                         "[image pasted: {image_path}]"
@@ -374,6 +375,16 @@ pub async fn run_tui(
                                     app.input =
                                         format!("read_image {{\"path\": \"{image_path}\"}}");
                                     app.cursor_pos = app.input.len();
+                                } else {
+                                    // 文本粘贴: 从系统剪贴板读入, 保留所有空格/缩进
+                                    let text = paste_text_from_clipboard();
+                                    if let Some(text) = text {
+                                        let trimmed = text.trim_end_matches('\n');
+                                        for ch in trimmed.chars() {
+                                            app.input.insert(app.cursor_pos, ch);
+                                            app.cursor_pos += ch.len_utf8();
+                                        }
+                                    }
                                 }
                             }
                             _ => {}
