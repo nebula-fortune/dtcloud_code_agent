@@ -8,7 +8,7 @@
 ## 项目身份
 
 - **名**:DeepSeek-Rust(仓库名)/ dtcloud-code(产品名,二进制叫 `dtcode`)
-- **形**:Rust Cargo workspace,11 crate,~28000 行 + 759 测试
+- **形**:Rust Cargo workspace,11 crate,~28000 行 + 987 测试
 - **魂**:对标七家 AI Coding Agent 的终端 agent。模型血统 DeepSeek/GLM(Claude/OpenAI/Ollama 兼容)
 - **Roadmap 主文件**:`ROADMAP.md`(七家对照 + Phase 1-6c,**记账可能过时,见下「文档债」**)
 
