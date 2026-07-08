@@ -12,6 +12,7 @@ pub mod git_workflow;
 pub mod goal;
 pub mod goal_judge;
 pub mod hook;
+pub mod json_repair;
 pub mod loop_guard;
 
 pub mod message;
@@ -26,6 +27,7 @@ pub mod runaway;
 pub mod sandbox;
 pub mod session;
 pub mod session_store;
+pub mod session_title;
 pub mod skills;
 pub mod slash_command;
 pub mod tool;

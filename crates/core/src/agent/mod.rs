@@ -910,7 +910,11 @@ impl Agent {
         let args: serde_json::Value = if tc.arguments.is_empty() {
             serde_json::Value::Object(serde_json::Map::new())
         } else {
-            serde_json::from_str(&tc.arguments)?
+            // Repair common JSON issues (trailing commas, single quotes,
+            // unquoted keys, Python literals, markdown fences) before
+            // parsing — LLMs frequently emit malformed tool-call args.
+            let repaired = crate::json_repair::repair_tool_args(&tc.name, &tc.arguments);
+            serde_json::from_str(&repaired)?
         };
 
         // Special handling for the "subagent" tool: spawn a child agent.

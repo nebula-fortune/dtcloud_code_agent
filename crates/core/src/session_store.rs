@@ -43,6 +43,15 @@ where
         );
         CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);",
     )?;
+    // Schema migration: add `title` and `ai_named` columns for AI-generated
+    // session titles (phase 30 session_title). SQLite ignores redundant
+    // ADD COLUMN when the column already exists, but throws on re-add; we
+    // swallow the error as the pragmatic "IF NOT EXISTS" equivalent.
+    conn.execute_batch(
+        "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT '';
+         ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0;",
+    )
+    .ok();
     f(&conn).map_err(std::convert::Into::into)
 }
 
@@ -149,6 +158,11 @@ pub struct SessionInfo {
     pub id: String,
     pub message_count: usize,
     pub preview: String,
+    /// AI-generated title, if any. Empty string = not yet titled.
+    pub title: String,
+    /// Whether this session has already been AI-named (prevents re-naming
+    /// on reconnect/resume).
+    pub ai_named: bool,
 }
 
 /// List all saved sessions (newest first).
@@ -156,10 +170,12 @@ pub struct SessionInfo {
 pub fn list_sessions() -> Vec<SessionInfo> {
     with_db(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, cnt, preview FROM (
+            "SELECT id, cnt, preview, title, ai_named FROM (
                 SELECT s.id,
                        (SELECT COUNT(*) FROM sessions WHERE id = s.id) AS cnt,
-                       COALESCE((SELECT content FROM sessions WHERE id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1), '') AS preview
+                       COALESCE((SELECT content FROM sessions WHERE id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1), '') AS preview,
+                       COALESCE((SELECT title FROM sessions WHERE id = s.id LIMIT 1), '') AS title,
+                       COALESCE((SELECT ai_named FROM sessions WHERE id = s.id LIMIT 1), 0) AS ai_named
                 FROM (SELECT DISTINCT id FROM sessions) s
             ) ORDER BY id DESC",
         )?;
@@ -168,10 +184,14 @@ pub fn list_sessions() -> Vec<SessionInfo> {
                 let id: String = row.get(0)?;
                 let cnt: i64 = row.get(1)?;
                 let preview: String = row.get(2)?;
+                let title: String = row.get(3)?;
+                let ai_named: i32 = row.get(4)?;
                 Ok(SessionInfo {
                     id,
                     message_count: cnt as usize,
                     preview: preview.chars().take(80).collect(),
+                    title,
+                    ai_named: ai_named != 0,
                 })
             })?
             .collect::<rusqlite::Result<Vec<SessionInfo>>>()
@@ -179,6 +199,19 @@ pub fn list_sessions() -> Vec<SessionInfo> {
         Ok(sessions)
     })
     .unwrap_or_default()
+}
+
+/// Set the AI-generated title for a session. Idempotent.
+pub fn set_session_title(id: &str, title: &str) -> std::io::Result<()> {
+    with_db(|conn| {
+        conn.execute(
+            "UPDATE sessions SET title = ?1, ai_named = 1 WHERE id = ?2",
+            rusqlite::params![title, id],
+        )?;
+        Ok(())
+    })
+    .map_err(|e: Box<dyn std::error::Error>| std::io::Error::other(e.to_string()))?;
+    Ok(())
 }
 
 /// Delete a session.
