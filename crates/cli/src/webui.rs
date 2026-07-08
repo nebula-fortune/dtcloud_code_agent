@@ -212,18 +212,9 @@ pub async fn webui_root(
     if let Some(token_str) = query.get("token") {
         if is_valid_token(token_str) {
             // Set HttpOnly cookie and redirect to clean URL.
-            let cookie = format!(
-                "{WEBUI_COOKIE}={token_str}; HttpOnly; SameSite=Lax; Path=/"
-            );
+            let cookie = format!("{WEBUI_COOKIE}={token_str}; HttpOnly; SameSite=Lax; Path=/");
             consume_token();
-            return (
-                [(
-                    header::SET_COOKIE,
-                    cookie.as_str(),
-                )],
-                Redirect::to("/"),
-            )
-                .into_response();
+            return ([(header::SET_COOKIE, cookie.as_str())], Redirect::to("/")).into_response();
         }
         // Invalid token — still redirect to / so the URL bar is clean.
         return Redirect::to("/").into_response();
@@ -245,10 +236,7 @@ pub async fn webui_root(
 
 /// Catch-all handler: serves webui assets (JS/CSS/images) for authenticated
 /// requests, or returns 401 for unauthenticated ones.
-pub async fn webui_assets(
-    headers: HeaderMap,
-    uri: Uri,
-) -> Response {
+pub async fn webui_assets(headers: HeaderMap, uri: Uri) -> Response {
     // Standalone mode: serve without auth.
     if !auth_required() {
         return serve_html_or_assets(uri.path()).await;
@@ -281,9 +269,7 @@ async fn serve_html_or_assets(path: &str) -> Response {
         None => {
             // SPA fallback: serve index.html for client-side routing.
             match WebuiAssets::get("index.html") {
-                Some(index) => {
-                    ([(header::CONTENT_TYPE, "text/html")], index.data).into_response()
-                }
+                Some(index) => ([(header::CONTENT_TYPE, "text/html")], index.data).into_response(),
                 None => {
                     // No SPA built — fall back to the inline HTML.
                     let html = crate::commands::serve::INDEX_HTML;

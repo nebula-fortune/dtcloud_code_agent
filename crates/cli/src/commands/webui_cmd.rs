@@ -65,6 +65,7 @@ pub async fn webui(
         system_prompt,
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
     };
 
     let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
@@ -77,8 +78,10 @@ pub async fn webui(
         agent = agent.with_permission_gate_arc(Some(gate));
     }
     agent = agent.with_sandbox(crate::commands::build_sandbox(&config, sandbox_mode));
-    agent =
-        agent.with_network_sandbox(crate::commands::build_network_sandbox(&config, sandbox_mode));
+    agent = agent.with_network_sandbox(crate::commands::build_network_sandbox(
+        &config,
+        sandbox_mode,
+    ));
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     let agent = Arc::new(tokio::sync::Mutex::new(agent));
 

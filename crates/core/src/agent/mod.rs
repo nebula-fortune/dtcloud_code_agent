@@ -746,6 +746,33 @@ impl Agent {
                     }
                 }
             }
+            // Per-turn tool-output truncation: cap each result by its tool's
+            // rules (read_file exempt, bash universal caps, web_fetch 150-line)
+            // + enforce a per-turn budget so multi-read turns show the model
+            // consistent fragments rather than different truncated slices each
+            // re-read (对标参仓 `ctx/truncate::post_process_tool_results`). The
+            // swap is atomic — we replace the whole session message vec with the
+            // truncated version so the next LLM round sees uniform caps applied.
+            // `context_window` 0 = use the 32K defensive floor (truncation still
+            // protects long sessions when the provider hasn't reported a window).
+            {
+                let ctx_window = if self.config.context_window == 0 {
+                    32_000
+                } else {
+                    self.config.context_window as usize
+                };
+                // current_tool_name: fallback for orphaned results with no
+                // paired ATC in the vec (defensive — shouldn't happen in the
+                // run loop but truncate must not panic on it).
+                let current_tool_name = tool_calls.last().map(|tc| tc.name.as_str()).unwrap_or("");
+                let truncated = crate::truncate::post_process_tool_results(
+                    self.session.messages(),
+                    tool_calls.len(),
+                    current_tool_name,
+                    ctx_window,
+                );
+                *self.session.messages_mut() = truncated;
+            }
             if render {
                 eprintln!();
             }
@@ -897,6 +924,9 @@ impl Agent {
             // would either over-restrict a deep stack or silently re-enable
             // spawning when the parent intended to cap it.
             max_subagent_depth: max_depth,
+            // Inherit the parent's context window so sub-agent tool output is
+            // truncated under the same budget as the parent (对标 parent clamp).
+            context_window: self.config.context_window,
         };
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);
@@ -1300,6 +1330,7 @@ mod tests {
             system_prompt: String::new(),
             session_id: String::new(),
             max_subagent_depth,
+            context_window: 0,
         };
         let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
             Arc::new(MockProvider::new("mock", "mock-model")),

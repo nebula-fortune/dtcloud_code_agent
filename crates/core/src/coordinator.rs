@@ -355,12 +355,14 @@ mod tests {
                 system_prompt: "plan".into(),
                 session_id: "s1".into(),
                 max_subagent_depth: 1,
+                context_window: 0,
             },
             executor_config: AgentConfig {
                 max_steps: 10,
                 system_prompt: "exec".into(),
                 session_id: "s2".into(),
                 max_subagent_depth: 1,
+                context_window: 0,
             },
         };
         let debug = format!("{cfg:?}");
@@ -421,12 +423,14 @@ mod tests {
                 system_prompt: "p".into(),
                 session_id: "p".into(),
                 max_subagent_depth: 1,
+                context_window: 0,
             },
             executor_config: AgentConfig {
                 max_steps: 1,
                 system_prompt: "e".into(),
                 session_id: "e".into(),
                 max_subagent_depth: 1,
+                context_window: 0,
             },
         };
 

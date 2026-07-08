@@ -156,6 +156,7 @@ pub async fn run(
         system_prompt,
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
     };
 
     // Create agent.
@@ -190,6 +191,7 @@ pub async fn run(
             system_prompt: default_system_prompt(),
             session_id: planner_session,
             max_subagent_depth: config.agent.max_subagent_depth,
+            context_window: config.agent.context_window,
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
         let executor_config = dtcloud_code_core::agent::AgentConfig {
@@ -197,6 +199,7 @@ pub async fn run(
             system_prompt: default_system_prompt(),
             session_id: executor_session,
             max_subagent_depth: config.agent.max_subagent_depth,
+            context_window: config.agent.context_window,
         };
         let coord_config = dtcloud_code_core::coordinator::CoordinatorConfig {
             planner_config,

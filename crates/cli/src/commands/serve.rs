@@ -75,6 +75,7 @@ pub async fn serve(
         system_prompt,
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
     };
 
     // Build the agent. Approval/sandbox follow the Codex-style defaults
@@ -234,7 +235,11 @@ async fn history_handler(
         .iter()
         .filter(|m| {
             // Skip system and tool messages — user-facing only.
-            matches!(m.role, dtcloud_code_core::message::Role::User | dtcloud_code_core::message::Role::Assistant)
+            matches!(
+                m.role,
+                dtcloud_code_core::message::Role::User
+                    | dtcloud_code_core::message::Role::Assistant
+            )
         })
         .map(|m| {
             serde_json::json!({

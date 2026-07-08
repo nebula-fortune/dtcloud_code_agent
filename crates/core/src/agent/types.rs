@@ -86,6 +86,13 @@ pub struct AgentConfig {
     /// nested up to N levels. The top-level agent runs at depth 0. Default 1
     /// preserves the historical single-layer behaviour.
     pub max_subagent_depth: u32,
+    /// Effective token budget for the active provider (0 = use a 32K defensive
+    /// floor). Drives tool-output truncation in `truncate::post_process_tool_results`
+    /// — the universal char ceiling is `(ctx/8).min(32K).max(8K)` and the per-turn
+    /// budget is `(ctx/4).min(64K).max(4K)`. 0 falls back to 32K so truncation
+    /// still protects long sessions when the provider hasn't reported a window
+    /// (对标参仓 `DefaultCtx::ctx_window` clamp, mirrors `ProviderConfig.context_window`).
+    pub context_window: u32,
 }
 
 impl Default for AgentConfig {
@@ -97,6 +104,7 @@ impl Default for AgentConfig {
             ),
             session_id: String::new(),
             max_subagent_depth: 1,
+            context_window: 0,
         }
     }
 }

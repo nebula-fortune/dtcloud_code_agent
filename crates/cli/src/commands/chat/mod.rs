@@ -85,6 +85,7 @@ pub async fn chat(
         system_prompt,
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
     };
 
     // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
@@ -686,10 +687,7 @@ pub async fn chat(
                         .get(name)
                         .map(|s| s.description.as_str())
                         .unwrap_or("");
-                    eprintln!(
-                        "\x1b[1;36mRunning skill: {}\x1b[0m  {}",
-                        name, desc
-                    );
+                    eprintln!("\x1b[1;36mRunning skill: {}\x1b[0m  {}", name, desc);
                     // The resolved template becomes the user's prompt — run it
                     // through the agent as if the user typed it directly.
                     let mut a = agent.lock().await;
@@ -839,6 +837,7 @@ pub async fn chat_tui(
         system_prompt,
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
     };
 
     crate::tui::app::run_tui(

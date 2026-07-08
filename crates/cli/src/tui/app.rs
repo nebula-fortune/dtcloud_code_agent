@@ -280,6 +280,7 @@ pub async fn run_tui(
     // Save values before agent_config is consumed by Agent::new below.
     let webui_max_steps = agent_config.max_steps;
     let webui_max_subagent_depth = agent_config.max_subagent_depth;
+    let webui_context_window = agent_config.context_window;
 
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
@@ -626,8 +627,7 @@ pub async fn run_tui(
                                     let mut msg =
                                         String::from("\x1b[1;36mAvailable skills:\x1b[0m");
                                     for s in &skills {
-                                        let hint =
-                                            s.argument_hint.as_deref().unwrap_or("");
+                                        let hint = s.argument_hint.as_deref().unwrap_or("");
                                         let hint_fmt = if hint.is_empty() {
                                             String::new()
                                         } else {
@@ -668,9 +668,8 @@ pub async fn run_tui(
                                             }
                                         }
                                         Err(e) => {
-                                            app.entries.push(ChatEntry::System(format!(
-                                                "Error: {e}"
-                                            )));
+                                            app.entries
+                                                .push(ChatEntry::System(format!("Error: {e}")));
                                         }
                                     }
                                     // Refresh git branch after the turn.
@@ -680,9 +679,7 @@ pub async fn run_tui(
                                     let available: Vec<String> = registry
                                         .list()
                                         .iter()
-                                        .map(|s| {
-                                            format!("  {} — {}", s.name, s.description)
-                                        })
+                                        .map(|s| format!("  {} — {}", s.name, s.description))
                                         .collect();
                                     if available.is_empty() {
                                         app.entries.push(ChatEntry::System(format!(
@@ -707,8 +704,7 @@ pub async fn run_tui(
                         // registry as the TUI agent, with a one-time auth token.
                         if user_input == "/webui" || user_input.starts_with("/webui ") {
                             let args = user_input.strip_prefix("/webui").unwrap_or("").trim();
-                            if args.eq_ignore_ascii_case("stop")
-                                || args.eq_ignore_ascii_case("off")
+                            if args.eq_ignore_ascii_case("stop") || args.eq_ignore_ascii_case("off")
                             {
                                 // Stop the running webui server.
                                 let mut handle = WEBUI_HANDLE.lock().unwrap();
@@ -744,19 +740,18 @@ pub async fn run_tui(
                                 // session from the TUI agent).
                                 let webui_session_id =
                                     dtcloud_code_core::session_store::new_session_id();
-                                let webui_agent_config =
-                                    dtcloud_code_core::agent::AgentConfig {
-                                        max_steps: webui_max_steps,
-                                        system_prompt: base_system_prompt.clone(),
-                                        session_id: webui_session_id,
-                                        max_subagent_depth: webui_max_subagent_depth,
-                                    };
-                                let mut webui_agent =
-                                    dtcloud_code_core::agent::Agent::new(
-                                        provider.clone(),
-                                        registry.clone(),
-                                        webui_agent_config,
-                                    );
+                                let webui_agent_config = dtcloud_code_core::agent::AgentConfig {
+                                    max_steps: webui_max_steps,
+                                    system_prompt: base_system_prompt.clone(),
+                                    session_id: webui_session_id,
+                                    max_subagent_depth: webui_max_subagent_depth,
+                                    context_window: webui_context_window,
+                                };
+                                let mut webui_agent = dtcloud_code_core::agent::Agent::new(
+                                    provider.clone(),
+                                    registry.clone(),
+                                    webui_agent_config,
+                                );
                                 // Apply the same permission/sandbox setup.
                                 let initial_preset = if yolo {
                                     dtcloud_code_permission::ModePreset::by_name("yolo")
@@ -765,14 +760,10 @@ pub async fn run_tui(
                                     dtcloud_code_permission::ModePreset::by_name("build")
                                         .expect("build preset exists")
                                 };
-                                if let Some(gate) = build_gate(
-                                    &config,
-                                    yolo,
-                                    initial_preset,
-                                    pause.clone(),
-                                ) {
-                                    webui_agent =
-                                        webui_agent.with_permission_gate_arc(Some(gate));
+                                if let Some(gate) =
+                                    build_gate(&config, yolo, initial_preset, pause.clone())
+                                {
+                                    webui_agent = webui_agent.with_permission_gate_arc(Some(gate));
                                 }
                                 let sb = crate::commands::build_sandbox(
                                     &config,
@@ -795,9 +786,8 @@ pub async fn run_tui(
 
                             let router = crate::commands::serve::build_app(state);
                             // Use a default webui port (different from serve's 8787).
-                            let bind_addr: std::net::SocketAddr = "127.0.0.1:18787"
-                                .parse()
-                                .expect("static addr");
+                            let bind_addr: std::net::SocketAddr =
+                                "127.0.0.1:18787".parse().expect("static addr");
                             let listener = match tokio::net::TcpListener::bind(bind_addr).await {
                                 Ok(l) => l,
                                 Err(e) => {
