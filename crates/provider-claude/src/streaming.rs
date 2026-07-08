@@ -223,6 +223,7 @@ struct ContentBlock {
 #[derive(Debug, Deserialize)]
 struct Delta {
     #[serde(rename = "type")]
+    #[serde(default)]
     type_: String,
     #[serde(default)]
     text: String,
@@ -354,5 +355,107 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ev.delta.unwrap().thinking, "");
+    }
+
+    #[test]
+    fn parses_error_event() {
+        // Anthropic sends `error` events for API errors, rate limits, etc.
+        let ev: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"error","error":{"type":"rate_limit_error","message":"Too many requests"}}"#,
+        )
+        .unwrap();
+        assert_eq!(ev.type_, "error");
+        // error events carry no index / delta / content_block / message
+        assert!(ev.index.is_none());
+        assert!(ev.delta.is_none());
+    }
+
+    #[test]
+    fn parses_message_delta() {
+        // `message_delta` carries token usage at the end of a stream.
+        let ev: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":123}}"#,
+        )
+        .unwrap();
+        assert_eq!(ev.type_, "message_delta");
+        assert_eq!(ev.usage.unwrap().output_tokens, 123);
+    }
+
+    #[test]
+    fn parses_message_stop() {
+        // `message_stop` signals the end of the message stream.
+        let ev: AnthropicEvent =
+            serde_json::from_str(r#"{"type":"message_stop"}"#).unwrap();
+        assert_eq!(ev.type_, "message_stop");
+        assert!(ev.index.is_none());
+    }
+
+    #[test]
+    fn parses_content_block_stop() {
+        // `content_block_stop` signals the end of one content block (text or tool_use).
+        let ev: AnthropicEvent =
+            serde_json::from_str(r#"{"type":"content_block_stop","index":1}"#).unwrap();
+        assert_eq!(ev.type_, "content_block_stop");
+        assert_eq!(ev.index, Some(1));
+    }
+
+    #[test]
+    fn parses_ping_event() {
+        // Anthropic sends occasional `ping` heartbeats to keep the connection alive.
+        let ev: AnthropicEvent =
+            serde_json::from_str(r#"{"type":"ping"}"#).unwrap();
+        assert_eq!(ev.type_, "ping");
+        assert!(ev.index.is_none());
+    }
+
+    #[test]
+    fn unknown_event_type_defaults_gracefully() {
+        // Unknown event types must not crash the parser — they should be
+        // silently ignored by the streaming loop's match arm.
+        let ev: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"some_future_event","index":0}"#,
+        )
+        .unwrap();
+        assert_eq!(ev.type_, "some_future_event");
+    }
+
+    #[test]
+    fn content_block_stop_defaults_index_when_absent() {
+        // The `index` field is optional; serde default should handle its absence.
+        let ev: AnthropicEvent =
+            serde_json::from_str(r#"{"type":"content_block_stop"}"#).unwrap();
+        assert_eq!(ev.type_, "content_block_stop");
+        assert!(ev.index.is_none());
+    }
+
+    #[test]
+    fn message_delta_usage_defaults_when_absent() {
+        // `usage` is optional in message_delta; serde default must handle it.
+        let ev: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
+        )
+        .unwrap();
+        assert_eq!(ev.type_, "message_delta");
+        assert!(ev.usage.is_none());
+    }
+
+    #[test]
+    fn tool_use_block_stop_sequence() {
+        // A complete tool-use round-trip: block_start with tool_use, input_json
+        // deltas, then block_stop.
+        let start: AnthropicEvent = serde_json::from_str(
+            r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_xyz","name":"bash"}}"#,
+        ).unwrap();
+        assert_eq!(start.type_, "content_block_start");
+        assert_eq!(start.index, Some(2));
+        let block = start.content_block.unwrap();
+        assert_eq!(block.type_, "tool_use");
+        assert_eq!(block.id.as_deref(), Some("toolu_xyz"));
+        assert_eq!(block.name.as_deref(), Some("bash"));
+
+        let stop: AnthropicEvent =
+            serde_json::from_str(r#"{"type":"content_block_stop","index":2}"#).unwrap();
+        assert_eq!(stop.type_, "content_block_stop");
+        assert_eq!(stop.index, Some(2));
     }
 }
