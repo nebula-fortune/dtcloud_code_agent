@@ -323,14 +323,10 @@ pub async fn run_tui(
     // are machinery, not user-facing turns); assistant text is what matters.
     for m in agent.session().messages() {
         match m.role {
-            dtcloud_code_core::message::Role::User
-                if !m.content.trim().is_empty() =>
-            {
+            dtcloud_code_core::message::Role::User if !m.content.trim().is_empty() => {
                 app.entries.push(ChatEntry::user(m.content.clone()));
             }
-            dtcloud_code_core::message::Role::Assistant
-                if !m.content.trim().is_empty() =>
-            {
+            dtcloud_code_core::message::Role::Assistant if !m.content.trim().is_empty() => {
                 app.entries.push(ChatEntry::assistant(m.content.clone()));
             }
             _ => {}
@@ -895,6 +891,57 @@ pub async fn run_tui(
                             continue;
                         }
 
+                        // Generic slash commands not yet handled above.
+                        if user_input.starts_with('/') && user_input != "/new" && !user_input.starts_with("/mode ") && user_input != "/mode" && !user_input.starts_with("/add-dir ") && user_input != "/add-dir" && !user_input.starts_with("/skill ") && user_input != "/skill" && !user_input.starts_with("/webui ") && user_input != "/webui" && !user_input.starts_with("/discard ") && user_input != "/discard" && !matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
+                        {
+                            let result = match user_input.as_str() {
+                                "/help" | "/h" => {
+                                    let mut msg = String::from("\x1b[1m斜杠命令:\x1b[0m\n");
+                                    msg.push_str("  /help, /h        — 显示帮助\n");
+                                    msg.push_str("  /new              — 新会话\n");
+                                    msg.push_str("  /clear            — 清空对话历史\n");
+                                    msg.push_str("  /undo             — 撤销上一次自动提交\n");
+                                    msg.push_str("  /diff             — 查看工作区差异\n");
+                                    msg.push_str("  /changes          — 查看自动提交历史\n");
+                                    msg.push_str("  /discard [path]   — 逐文件回滚\n");
+                                    msg.push_str("  /mode [name]      — 切换执行模式 (plan/build/auto/yolo)\n");
+                                    msg.push_str("  /agent [name]     — 切换 agent identity\n");
+                                    msg.push_str("  /plan [task]      — Plan/Build 双主代理\n");
+                                    msg.push_str("  /model [name]     — 切换模型\n");
+                                    msg.push_str("  /effort [level]   — 切换 reasoning 强度\n");
+                                    msg.push_str("  /add-dir [path]   — 添加额外可写目录\n");
+                                    msg.push_str("  /cost             — 显示 token 统计\n");
+                                    msg.push_str("  /compact          — 手动上下文压缩\n");
+                                    msg.push_str("  /distill [focus]  — 后台打包 skill\n");
+                                    msg.push_str("  /skill [name] [args] — 调用 skill 模板\n");
+                                    msg.push_str("  /webui            — 启动 web UI\n");
+                                    msg.push_str("  /bg <prompt>     — 后台执行任务\n");
+                                    msg.push_str("  /quit, /q         — 退出");
+                                    msg
+                                }
+                                "/clear" => {
+                                    agent.clear_session();
+                                    app.entries.clear();
+                                    "对话已清除。".to_string()
+                                }
+                                "/cost" => {
+                                    let (p, c) = agent.token_usage();
+                                    let total = p + c;
+                                    format!(
+                                        "Token 使用: {} prompt + {} completion = {} 总计",
+                                        p, c, total
+                                    )
+                                }
+                                s if s == "/context" || s == "/compact" => {
+                                    let count = agent.session().messages().len();
+                                    format!("当前会话: {} 条消息", count)
+                                }
+                                "/undo" | "/diff" | "/changes" | _ => unreachable!(), // handled above or unchanged
+                            };
+                            app.entries.push(ChatEntry::System(result));
+                            continue;
+                        }
+
                         let _ = terminal.draw(|f| ui::render(f, &app))?;
 
                         // Apply the current mode to the agent before running the turn:
@@ -944,9 +991,9 @@ pub async fn run_tui(
                         // tokens billed this turn. DeepSeek bills the uncached
                         // portion at 0.1× but the hit ratio is what users
                         // recognize; report the raw hit share.
-                        let cached_pct = prompt.checked_div(prompt).map_or(0, |_| {
-                            (cache_hit * 100 / prompt).min(100) as u8
-                        });
+                        let cached_pct = prompt
+                            .checked_div(prompt)
+                            .map_or(0, |_| (cache_hit * 100 / prompt).min(100) as u8);
                         let turn_tokens = p1.saturating_sub(p0) + c1.saturating_sub(c0);
                         let turn_tools = t1.saturating_sub(t0);
                         app.entries.push(ChatEntry::Summary {
