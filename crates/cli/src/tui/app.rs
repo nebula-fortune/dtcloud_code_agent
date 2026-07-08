@@ -944,11 +944,9 @@ pub async fn run_tui(
                         // tokens billed this turn. DeepSeek bills the uncached
                         // portion at 0.1× but the hit ratio is what users
                         // recognize; report the raw hit share.
-                        let cached_pct = if prompt > 0 {
-                            (cache_hit as u32 * 100 / prompt).min(100) as u8
-                        } else {
-                            0
-                        };
+                        let cached_pct = prompt.checked_div(prompt).map_or(0, |_| {
+                            (cache_hit * 100 / prompt).min(100) as u8
+                        });
                         let turn_tokens = p1.saturating_sub(p0) + c1.saturating_sub(c0);
                         let turn_tools = t1.saturating_sub(t0);
                         app.entries.push(ChatEntry::Summary {
