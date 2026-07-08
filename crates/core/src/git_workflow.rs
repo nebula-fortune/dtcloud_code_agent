@@ -680,7 +680,7 @@ mod tests {
         let (_d, wf) = fresh_repo();
         let z = _d.0.join("z.txt");
         std::fs::write(&z, b"z").unwrap();
-        wf.commit_auto("write_file", &[z.clone()], None);
+        wf.commit_auto("write_file", std::slice::from_ref(&z), None);
         std::fs::write(&z, b"zz").unwrap();
         std::fs::write(_d.0.join("a.txt"), b"a").unwrap();
         let list = wf.changed_files();
