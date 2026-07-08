@@ -37,6 +37,10 @@ pub async fn handle_slash_command(
             eprintln!("  /webui stop                   — 停止 webui 服务器");
             eprintln!("  /context                     — 显示当前上下文占用");
             eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
+            eprintln!("  /sessions                    — 列出已保存的会话（含 AI 标题）");
+            eprintln!(
+                "  /resume <id>                 — 恢复指定会话继续对话（用 /sessions 列出 id）"
+            );
             eprintln!("  /bg <prompt>                 — 后台执行一个任务");
             eprintln!("  /bg list                     — 列出后台会话");
             eprintln!("  /bg drop <N>                 — 删除后台会话 N");
@@ -192,6 +196,55 @@ pub async fn handle_slash_command(
                 }
                 Err(e) => {
                     eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+                }
+            }
+            SlashCommandResult::Continue
+        }
+        "/sessions" => {
+            let sessions = dtcloud_code_core::session_store::list_sessions();
+            if sessions.is_empty() {
+                eprintln!("\x1b[33m没有保存的会话。\x1b[0m");
+            } else {
+                eprintln!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
+                for s in &sessions {
+                    let title = if s.title.is_empty() {
+                        &s.preview
+                    } else {
+                        &s.title
+                    };
+                    eprintln!(
+                        "  \x1b[36m{}\x1b[0m  [{} msg]  {}",
+                        s.id.chars().take(16).collect::<String>(),
+                        s.message_count,
+                        title.chars().take(60).collect::<String>(),
+                    );
+                }
+                eprintln!("\x1b[90m用法: /resume <id> 恢复会话\x1b[0m");
+            }
+            SlashCommandResult::Continue
+        }
+        s if s.starts_with("/resume ") => {
+            let id = s.strip_prefix("/resume").unwrap_or("").trim();
+            if id.is_empty() {
+                eprintln!("\x1b[33m用法:\x1b[0m /resume <session-id>   (用 /sessions 列出)");
+                return SlashCommandResult::Continue;
+            }
+            let msgs = dtcloud_code_core::session_store::load_session(id);
+            match msgs {
+                Ok(msgs) if msgs.is_empty() => {
+                    eprintln!("\x1b[33m会话 {id} 不存在或为空。\x1b[0m");
+                }
+                Ok(_msgs) => {
+                    let mut a = agent.lock().await;
+                    let _ = a.load_session_from(id);
+                    drop(a);
+                    eprintln!(
+                        "\x1b[1;36m已恢复会话 {}\x1b[0m  (继续对话)",
+                        id.chars().take(16).collect::<String>()
+                    );
+                }
+                Err(e) => {
+                    eprintln!("\x1b[31m恢复会话失败: {e}\x1b[0m");
                 }
             }
             SlashCommandResult::Continue

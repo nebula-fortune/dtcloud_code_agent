@@ -1408,6 +1408,37 @@ impl Agent {
         Ok(())
     }
 
+    /// Load messages from a *different* session id into this agent's in-memory
+    /// session. Unlike `restore_session` (which reads the configured
+    /// `session_id`), this lets the `/resume <id>` slash command load an
+    /// arbitrary prior conversation. The agent's own `session_id` and system
+    /// prompt are NOT changed — only the in-memory messages are replaced.
+    ///
+    /// Returns an error when the store reports a problem (IO / SQL).
+    /// Silently no-ops when the id has no rows.
+    pub fn load_session_from(&mut self, id: &str) -> Result<()> {
+        let messages = crate::session_store::load_session(id)
+            .map_err(|e| CoreError::ToolError(format!("load session failed: {e}")))?;
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let system = self.config.system_prompt.clone();
+        self.session.clear();
+        self.session.push(Message::system(&system));
+        for m in messages {
+            if m.role != crate::message::Role::System {
+                self.session.push(m);
+            }
+        }
+        Ok(())
+    }
+
+    /// Return a clone of the current system prompt. Used by the CLI
+    /// `/resume` handler to preserve the prompt after clearing the session.
+    pub fn system_prompt_clone(&self) -> String {
+        self.config.system_prompt.clone()
+    }
+
     /// Manually trigger context compaction. Returns the number of messages
     /// folded into the summary digest. Exposed for the `/compact` slash command.
     pub async fn compact_session(&mut self) -> Result<u32> {

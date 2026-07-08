@@ -194,6 +194,9 @@ pub async fn chat(
 
     let stdin = io::stdin();
     let mut stdin_lock = stdin.lock();
+    // Track whether we've auto-generated a session title for this session.
+    // We do it once after the first exchange completes.
+    let mut session_titled = false;
 
     loop {
         // Flush any completed background sessions before reading next input.
@@ -730,6 +733,41 @@ pub async fn chat(
             continue;
         }
 
+        // Handle `!cmd` — local shell (对标参仓 `services.rs` `handle_local_shell`).
+        // Execute the shell command locally and print output, WITHOUT going through
+        // the agent. The output is NOT injected into the conversation — it's a
+        // convenience for quick shell checks (like `!ls` or `!cargo check --version`).
+        if let Some(cmd) = input.strip_prefix('!') {
+            let cmd = cmd.trim();
+            if !cmd.is_empty() {
+                eprintln!("\x1b[90m$ {cmd}\x1b[0m");
+                match tokio::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(cmd)
+                    .output()
+                    .await
+                {
+                    Ok(output) => {
+                        if !output.stdout.is_empty() {
+                            let s = String::from_utf8_lossy(&output.stdout);
+                            eprintln!("{}", s.trim_end());
+                        }
+                        if !output.stderr.is_empty() {
+                            let s = String::from_utf8_lossy(&output.stderr);
+                            eprintln!("\x1b[31m{}\x1b[0m", s.trim_end());
+                        }
+                        if !output.status.success() {
+                            eprintln!("\x1b[31mexit code: {}\x1b[0m", output.status);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("\x1b[31m命令错误: {e}\x1b[0m");
+                    }
+                }
+            }
+            continue;
+        }
+
         // Handle slash commands.
         if input.starts_with('/') {
             match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {
@@ -739,20 +777,79 @@ pub async fn chat(
         }
 
         // Run agent.
-        let mut agent = agent.lock().await;
-        let result = agent.run(&input).await;
-        drop(agent);
-        match result {
-            Ok(()) => {}
-            Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-                eprintln!("\n\x1b[33m已取消。\x1b[0m");
-                break;
+        let (sid_for_title, _run_errored, run_cancelled) = {
+            let mut agent = agent.lock().await;
+            let result = agent.run(&input).await;
+
+            // Collect session_id for title generation before dropping the lock.
+            let sid = agent.session_id().to_string();
+            let has_exchange = agent.session().messages().len() >= 3
+                && !session_titled
+                && dtcloud_code_core::session_title::first_exchange_text(
+                    agent.session().messages(),
+                )
+                .is_some();
+            drop(agent);
+
+            match result {
+                Ok(()) => {
+                    let title_sid = if has_exchange { Some(sid) } else { None };
+                    (title_sid, false, false)
+                }
+                Err(dtcloud_code_core::error::CoreError::Cancelled) => (None, false, true),
+                Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
+                    eprintln!("\n\x1b[33m超过最大步数。\x1b[0m");
+                    (None, false, false)
+                }
+                Err(e) => {
+                    eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
+                    (None, true, false)
+                }
             }
-            Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
-                eprintln!("\n\x1b[33m超过最大步数。\x1b[0m");
-            }
-            Err(e) => {
-                eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
+        };
+        if run_cancelled {
+            eprintln!("\n\x1b[33m已取消。\x1b[0m");
+            break;
+        }
+        // Auto-generate session title after the first successful exchange.
+        if let Some(sid) = sid_for_title {
+            let msgs = agent.lock().await.session().messages().to_vec();
+            let convo = dtcloud_code_core::session_title::first_exchange_text(&msgs);
+            if let Some(convo) = convo {
+                let prompt = dtcloud_code_core::session_title::session_title_prompt(&convo);
+                let title_req = dtcloud_code_core::provider::Request {
+                    messages: vec![dtcloud_code_core::message::Message::user(&prompt)],
+                    tools: Vec::new(),
+                    model: None,
+                    reasoning_effort: None,
+                };
+                let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+                let provider = provider.clone();
+                tokio::spawn(async move {
+                    match provider.stream(title_req).await {
+                        Ok(mut stream) => {
+                            while let Some(chunk) = stream.recv().await {
+                                if let Ok(dtcloud_code_core::provider::Chunk::TextDelta(t)) = chunk
+                                {
+                                    let _ = tx.send(t).await;
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.send(format!("[title error: {e}]")).await;
+                        }
+                    }
+                });
+                let mut title_text = String::new();
+                while let Some(delta) = rx.recv().await {
+                    title_text.push_str(&delta);
+                }
+                if let Some(title) =
+                    dtcloud_code_core::session_title::sanitize_generated_title(&title_text)
+                {
+                    let _ = dtcloud_code_core::session_store::set_session_title(&sid, &title);
+                }
+                session_titled = true;
             }
         }
     }
