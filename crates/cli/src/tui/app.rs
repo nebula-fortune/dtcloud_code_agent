@@ -892,7 +892,19 @@ pub async fn run_tui(
                         }
 
                         // Generic slash commands not yet handled above.
-                        if user_input.starts_with('/') && user_input != "/new" && !user_input.starts_with("/mode ") && user_input != "/mode" && !user_input.starts_with("/add-dir ") && user_input != "/add-dir" && !user_input.starts_with("/skill ") && user_input != "/skill" && !user_input.starts_with("/webui ") && user_input != "/webui" && !user_input.starts_with("/discard ") && user_input != "/discard" && !matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
+                        if user_input.starts_with('/')
+                            && user_input != "/new"
+                            && !user_input.starts_with("/mode ")
+                            && user_input != "/mode"
+                            && !user_input.starts_with("/add-dir ")
+                            && user_input != "/add-dir"
+                            && !user_input.starts_with("/skill ")
+                            && user_input != "/skill"
+                            && !user_input.starts_with("/webui ")
+                            && user_input != "/webui"
+                            && !user_input.starts_with("/discard ")
+                            && user_input != "/discard"
+                            && !matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
                         {
                             let result = match user_input.as_str() {
                                 "/help" | "/h" => {
@@ -937,7 +949,10 @@ pub async fn run_tui(
                                     format!("当前会话: {} 条消息", count)
                                 }
                                 _ => {
-                                    format!("\x1b[33m未知命令: {}\x1b[0m\n输入 /help 查看可用命令", user_input)
+                                    format!(
+                                        "\x1b[33m未知命令: {}\x1b[0m\n输入 /help 查看可用命令",
+                                        user_input
+                                    )
                                 }
                             };
                             app.entries.push(ChatEntry::System(result));
