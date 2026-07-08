@@ -1312,3 +1312,31 @@ fn build_network_sandbox(
     );
     Some(std::sync::Arc::new(policy))
 }
+
+/// Try to paste text from the system clipboard.
+///
+/// Uses `xclip` (X11), `wl-paste` (Wayland), or `powershell` (Windows) via
+/// `sh -c`. Returns `None` if no clipboard tool is available or the clipboard
+/// is empty. Preserves all whitespace including spaces, tabs and newlines.
+fn paste_text_from_clipboard() -> Option<String> {
+    let cmds = [
+        "xclip -selection clipboard -o 2>/dev/null",
+        "wl-paste 2>/dev/null",
+        "powershell.exe -NoProfile -Command Get-Clipboard 2>/dev/null",
+    ];
+    for cmd in &cmds {
+        if let Ok(out) = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(cmd)
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout).to_string();
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    None
+}
