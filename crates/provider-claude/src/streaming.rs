@@ -384,8 +384,7 @@ mod tests {
     #[test]
     fn parses_message_stop() {
         // `message_stop` signals the end of the message stream.
-        let ev: AnthropicEvent =
-            serde_json::from_str(r#"{"type":"message_stop"}"#).unwrap();
+        let ev: AnthropicEvent = serde_json::from_str(r#"{"type":"message_stop"}"#).unwrap();
         assert_eq!(ev.type_, "message_stop");
         assert!(ev.index.is_none());
     }
@@ -402,8 +401,7 @@ mod tests {
     #[test]
     fn parses_ping_event() {
         // Anthropic sends occasional `ping` heartbeats to keep the connection alive.
-        let ev: AnthropicEvent =
-            serde_json::from_str(r#"{"type":"ping"}"#).unwrap();
+        let ev: AnthropicEvent = serde_json::from_str(r#"{"type":"ping"}"#).unwrap();
         assert_eq!(ev.type_, "ping");
         assert!(ev.index.is_none());
     }
@@ -412,18 +410,15 @@ mod tests {
     fn unknown_event_type_defaults_gracefully() {
         // Unknown event types must not crash the parser — they should be
         // silently ignored by the streaming loop's match arm.
-        let ev: AnthropicEvent = serde_json::from_str(
-            r#"{"type":"some_future_event","index":0}"#,
-        )
-        .unwrap();
+        let ev: AnthropicEvent =
+            serde_json::from_str(r#"{"type":"some_future_event","index":0}"#).unwrap();
         assert_eq!(ev.type_, "some_future_event");
     }
 
     #[test]
     fn content_block_stop_defaults_index_when_absent() {
         // The `index` field is optional; serde default should handle its absence.
-        let ev: AnthropicEvent =
-            serde_json::from_str(r#"{"type":"content_block_stop"}"#).unwrap();
+        let ev: AnthropicEvent = serde_json::from_str(r#"{"type":"content_block_stop"}"#).unwrap();
         assert_eq!(ev.type_, "content_block_stop");
         assert!(ev.index.is_none());
     }
@@ -431,10 +426,9 @@ mod tests {
     #[test]
     fn message_delta_usage_defaults_when_absent() {
         // `usage` is optional in message_delta; serde default must handle it.
-        let ev: AnthropicEvent = serde_json::from_str(
-            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
-        )
-        .unwrap();
+        let ev: AnthropicEvent =
+            serde_json::from_str(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#)
+                .unwrap();
         assert_eq!(ev.type_, "message_delta");
         assert!(ev.usage.is_none());
     }

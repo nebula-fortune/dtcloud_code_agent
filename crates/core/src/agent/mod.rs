@@ -121,6 +121,7 @@ impl Agent {
             files_edited_this_turn: Vec::new(),
             verify_injected: false,
             hook_executor: None,
+            runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
         }
     }
 
@@ -202,6 +203,7 @@ impl Agent {
             files_edited_this_turn: Vec::new(),
             verify_injected: false,
             hook_executor: None,
+            runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
         }
     }
 
@@ -471,6 +473,9 @@ impl Agent {
         // turn boundary).
         self.files_edited_this_turn.clear();
         self.verify_injected = false;
+        // Per-turn boundary: reset the runaway detector so
+        // autoregressive-repeats from the prior turn don't bleed in.
+        self.runaway_detector.reset();
         let mut step = 0u32;
 
         loop {
@@ -501,6 +506,16 @@ impl Agent {
                         match chunk {
                             Some(chunk) => match chunk? {
                                 Chunk::TextDelta(delta) => {
+                                    // Stream-side runaway check: reasoning models
+                                    // occasionally get stuck emitting the same
+                                    // character forever (issue #225). Feed each
+                                    // delta through the detector; if threshold
+                                    // is exceeded, abort the stream to save
+                                    // tokens and inform the caller.
+                                    if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                        self.emit(StreamEvent::Error(reason));
+                                        break;
+                                    }
                                     // Only render to stderr when no stream sender is attached
                                     // (i.e. one-shot `run` / `--simple` mode). When a sender is
                                     // present (serve/TUI), the delta is delivered via the channel
@@ -522,10 +537,22 @@ impl Agent {
                                 // output with internal scratch reasoning).
                                 Chunk::ReasoningDelta(delta) => {
                                     if !delta.is_empty() {
+                                        // Reasoning deltas can also run away; feed through
+                                        // the same detector so a stuck thinking model is
+                                        // caught regardless of which channel it repeats on.
+                                        if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                            self.emit(StreamEvent::Error(reason));
+                                            break;
+                                        }
                                         self.emit(StreamEvent::ReasoningDelta(delta));
                                     }
                                 }
                                 Chunk::ToolCall(tc) => {
+                                    // Tool-call boundary: reset the runaway detector since
+                                    // the visible text channel resets between the thinking
+                                    // phase and the tool-call phase — a legitimate repeat
+                                    // of the same char across phases is not a runaway.
+                                    self.runaway_detector.reset();
                                     self.emit(StreamEvent::ToolCall {
                                         name: tc.name.clone(),
                                         id: tc.id.clone(),

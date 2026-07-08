@@ -56,7 +56,21 @@ cargo fmt                      # 提交前必跑
 
 ## 最近进度(2026-07-09)
 
-### 阶段 29:Hook 引擎档B 軚量后续执行器(对标参仓 hook/executor.rs)✅ 刚完成
+### 阶段 30:RunawayDetector 流式跑飞检测(对标参仓 stream/RunawayDetector)✅ 刚完成
+
+候选表只剩档C(重型 Noise+WebSocket ROI 存疑)与档B 重型后续档两行,皆触发 AGENTS「开做前需与用户确认范围」。用户「按推荐」——我推荐 RunawayDetector 跑飞检测(继阶段 25 reasoning_content emit 后流式优化,纯逻辑无 I/O,~2-3h)。先 `update.sh` 拉参仓(超时用现有快照),再扫 AtomCode 非工具模块对照找中型未做项——本仓不覆盖的只剩 json_repair(1361 行,含参仓专用 extractor 需取舍,~6-8h 留后续)、agent/diagnose(333 行,与单终端架构存疑)、agent/parallel_edit(1050 行,与单终端架构存疑)、setup/i18n/semantic/coding_plan(与公有仓库无关或重型)。**RunawayDetector** ROI 最高且最契合——参仓 `stream/mod.rs`(181 行)纯逻辑检测 reasoning model 是否陷入自回归循环(同一字符重复数次),触发时 emit Error 断流保 token。Phase 25 已落 reasoning_content emit 路径但无 guard,模型偶尔卡死是真实痛点(参仓 issue #225)。
+
+- **新建** `core/src/runaway.rs`(162 行):`RunawayDetector` 结构 + `new(threshold)`/`with_default_threshold()`/`feed(text) -> Option<String>`/`reset()`——`DEFAULT_RUNAWAY_THRESHOLD=1024`(对标参仓,正常代码最长重复~200 下划线超出免责)。`feed` 用 `>=` 而非参仓 `==`(修参仓原逻辑:超阈值后 next same-char `>=` 仍能重触,`==` 永不能再撞)。**9 个单元测试**(normal_prose_never_trips/long_run_of_same_char_trips_at_threshold/runaway_split_across_deltas_still_trips/switching_char_resets_count/reset_clears_state/unicode_safe/threshold_is_at_least_one/single_char_at_threshold_trips/after_trip_keeps_tracking)全过
+- **改** `core/src/lib.rs`:加 `pub mod runaway;`
+- **改** `core/src/agent/types.rs`:`Agent` 加 `runaway_detector: crate::runaway::RunawayDetector` 态字段 + `with_session` 初始化
+- **改** `core/src/agent/mod.rs`:
+  - `new` + `with_session` 两处初始化加 `runaway_detector: RunawayDetector::with_default_threshold()`
+  - `run` 入口 user-msg 边界加 `self.runaway_detector.reset()`(紧挨 loop_guard.clear/per-turn clear)
+  - run loop `Chunk::TextDelta(delta)` 分支:接收 delta 先喂 `feed`——`Some(reason)` 则 emit `StreamEvent::Error(reason)` + `break` 断流(省后续 token);None 走原路径
+  - `Chunk::ReasoningDelta(delta)` 分支:同上——thinking content 也能跑飞,同 detector 检
+  - `Chunk::ToolCall(tc)` 分支:插 `self.runaway_detector.reset()` ——工具调用边界是可见文本通道重启点(thinking 阶段与 tool-call 阶段间重复同一字符不是 runaway)
+- **范围取舍**:本档只做 **RunawayDetector**(对标参仓 `stream/mod.rs` 181 行,纯逻辑无 I/O,流式 emit Error 断流);**不做** json_repair(参仓 1361 行含专用 extractor + Windows path 预转义等参仓专用,轩量子集~6-8h 留后续);**不做** agent/diagnose/parallel_edit(与单终端 REPL 架构存疑);**不做** setup/i18n/semantic/coding_plan(与公有仓库无关或重型)
+- **验证**:cargo check --workspace 通过;cargo fmt 干净;cargo clippy 本次 crate(core)零新 warning;cargo test -p core runaway 9/9 全过;cargo test --workspace 全量全过 **0 failed**(987+9=996,新增 9 个 runaway 测试 + 接入兼容)
 
 候选表只剩档C(重型 Noise+WebSocket ROI 存疑)与档B 重型后续档两行,皆触发 AGENTS「开做前需与用户确认范围」。用户「按推荐」——我推荐 Hook 引擎档B 軚量后续执行器(延续阶段20 Hook 档A 纯数据+匹配层基础设施,轩量子集可控 ~6-8h 非参仓 6658 行全套,真让用户配的 hook 生效)。先 `update.sh` 拉最新参仓(7 仓都近 2026-07-07/08),再读参仓 `hook/executor.rs`(1128 行)+ `mod.rs` 真形状核:HookExecutor 结构 + run_pre_tool_use/run_post_tool_use/run_user_prompt_submit 三方法 + PreHookResult/UserPromptHookResult 枚举 + HookContext stdin JSON + execute_hook tokio::process 路由。轩量子集取舍:做 HookExecutor + 三 run 方法 + execute_hook + 枚举/Context;不做参仓 engine.rs 1301行完整引擎/webhook.rs 748行HTTP/async_batcher.rs 532行异步批/script_runner.rs stdin pipe 重型/built_in.rs 565行内置 hook 库。
 

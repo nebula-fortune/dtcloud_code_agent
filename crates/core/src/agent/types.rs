@@ -195,4 +195,10 @@ pub struct Agent {
     /// `hook/executor.rs`. None = no hooks configured (no-op, preserves
     /// prior behaviour). Injected via `with_hook_executor`.
     pub(crate) hook_executor: Option<std::sync::Arc<crate::hook::HookExecutor>>,
+    /// Stream-side runaway detector: flags a degenerate delta sequence
+    /// where a reasoning-model gets stuck emitting the same character
+    /// forever, eating tokens until the caller's quota runs out. Cleared
+    /// at every user-message boundary and after tool-call delimiters.
+    /// 对标参仓 `stream::RunawayDetector`.
+    pub(crate) runaway_detector: crate::runaway::RunawayDetector,
 }

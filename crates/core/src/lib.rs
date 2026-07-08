@@ -22,6 +22,7 @@ pub mod project_instructions;
 pub mod provider;
 pub mod provider_presets;
 pub mod remote;
+pub mod runaway;
 pub mod sandbox;
 pub mod session;
 pub mod session_store;
