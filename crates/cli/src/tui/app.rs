@@ -323,15 +323,15 @@ pub async fn run_tui(
     // are machinery, not user-facing turns); assistant text is what matters.
     for m in agent.session().messages() {
         match m.role {
-            dtcloud_code_core::message::Role::User => {
-                if !m.content.trim().is_empty() {
-                    app.entries.push(ChatEntry::user(m.content.clone()));
-                }
+            dtcloud_code_core::message::Role::User
+                if !m.content.trim().is_empty() =>
+            {
+                app.entries.push(ChatEntry::user(m.content.clone()));
             }
-            dtcloud_code_core::message::Role::Assistant => {
-                if !m.content.trim().is_empty() {
-                    app.entries.push(ChatEntry::assistant(m.content.clone()));
-                }
+            dtcloud_code_core::message::Role::Assistant
+                if !m.content.trim().is_empty() =>
+            {
+                app.entries.push(ChatEntry::assistant(m.content.clone()));
             }
             _ => {}
         }
