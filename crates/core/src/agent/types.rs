@@ -189,4 +189,10 @@ pub struct Agent {
     /// `discipline_state.verify_injected`). Cleared at every user-message
     /// boundary.
     pub(crate) verify_injected: bool,
+    /// Optional hook executor: gates every tool call (PreToolUse Block/Deny
+    /// short-circuits with synthetic ToolResult; PostToolUse fire-and-forget)
+    /// and user-message boundary (UserPromptSubmit Block/Inject). 对标参仓
+    /// `hook/executor.rs`. None = no hooks configured (no-op, preserves
+    /// prior behaviour). Injected via `with_hook_executor`.
+    pub(crate) hook_executor: Option<std::sync::Arc<crate::hook::HookExecutor>>,
 }

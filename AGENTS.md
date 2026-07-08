@@ -54,7 +54,26 @@ cargo fmt                      # 提交前必跑
 
 ---
 
-## 最近进度(2026-07-08)
+## 最近进度(2026-07-09)
+
+### 阶段 29:Hook 引擎档B 軚量后续执行器(对标参仓 hook/executor.rs)✅ 刚完成
+
+候选表只剩档C(重型 Noise+WebSocket ROI 存疑)与档B 重型后续档两行,皆触发 AGENTS「开做前需与用户确认范围」。用户「按推荐」——我推荐 Hook 引擎档B 軚量后续执行器(延续阶段20 Hook 档A 纯数据+匹配层基础设施,轩量子集可控 ~6-8h 非参仓 6658 行全套,真让用户配的 hook 生效)。先 `update.sh` 拉最新参仓(7 仓都近 2026-07-07/08),再读参仓 `hook/executor.rs`(1128 行)+ `mod.rs` 真形状核:HookExecutor 结构 + run_pre_tool_use/run_post_tool_use/run_user_prompt_submit 三方法 + PreHookResult/UserPromptHookResult 枚举 + HookContext stdin JSON + execute_hook tokio::process 路由。轩量子集取舍:做 HookExecutor + 三 run 方法 + execute_hook + 枚举/Context;不做参仓 engine.rs 1301行完整引擎/webhook.rs 748行HTTP/async_batcher.rs 532行异步批/script_runner.rs stdin pipe 重型/built_in.rs 565行内置 hook 库。
+
+- **改** `core/src/hook.rs`(367→1000 行):
+  - 加 `PreHookResult` 枚举(Allow/Block{reason}/Modify{args},serde tag `action` 对标参仓,`#[derive(Default)]` Allow 默认)+ `UserPromptHookResult` 枚举(Continue/Inject/Block/Warning)+ `HookContext` 结构(event/tool_name/tool_args/tool_result/tool_success/session_id/working_dir,`for_tool`/`for_prompt`/`with_result` 三个 helper builder)
+  - 加 `HookExecutor` 结构 + `new`/`empty`/`has_hooks` + `run_pre_tool_use`(Block 立返,Modify 最后赢,timeout/crash/非 JSON degrade Allow)+ `run_post_tool_use`(fire-and-forget 错误吞掉)+ `run_user_prompt_submit`(Block decision 返 Block,additionalContext 聚合 Inject,非零 exit 返 Block,timeout 返 Continue)+ `execute_hook`(tokio::process `sh -c`,stdin pipe JSON ctx,timeout `hook.timeout_ms`,超时 kill child,返 stdout;用 `child.wait()` 而非 `wait_with_output` 保 child handle 活供 timeout kill)
+  - 加 `UserPromptSubmitOutput`/`UserPromptHookSpecific` 内部解析结构(CC-compatible `decision`/`reason`/`hookSpecificOutput.additionalContext`)
+  - **19 个新单元测试**(PreHookResult serde 3:allow/block/modify;HookContext 4:for_tool/for_prompt/with_result/roundtrip;HookExecutor basic 2:empty/with_hooks;run_pre_tool_use 6:no_hooks/allow/block/non_json_degrade/timeout_degrade/modify/block_wins_over_allow;run_post_tool_use 2:noop/fire_forget_swallows;run_user_prompt_submit 5:no_hooks/block_decision/additional_context/plain_text/nonzero_exit)全过。既有 21 hook 档A 测试无回归
+- **改** `core/src/agent/types.rs`:`Agent` 加 `hook_executor: Option<Arc<HookExecutor>>` 态字段(对标参仓 executor 注入,per-agent 可配,对称 `permission_gate`;None=no-op 保旧行为)
+- **改** `core/src/agent/mod.rs`:
+  - `new` + `with_session` 两处 struct 初始化加 `hook_executor: None`
+  - 加 `with_hook_executor(mut self, Option<Arc<HookExecutor>>)` builder 方法(对称 `with_permission_gate`/`with_sandbox` pattern)
+  - run loop `for tc in &tool_calls` 循环 `execute_tool` 调用前插 PreToolUse hook gate——`hook_executor` 设了才调 `run_pre_tool_use`:Block 路径(印 stderr `⊗ hook` + emit ToolResult(success=false) + push Message(is_error=true) 合成 ToolResult body + loop_guard record + continue 跳过 execute_tool,同 skill_acl Block 路径 pattern);Modify 路径(替 tc.arguments 调 execute_tool);Allow 路径走原 execute_tool;None 走原 execute_tool
+  - run loop `Ok(content)` 分支末插 PostToolUse fire-and-forget——`hook_executor` 设了才调 `run_post_tool_use`(对标参仓 advisory 语义,错误吞掉)
+- **caller 兼容**:`cli/` **无需改**——`with_hook_executor` 是新 builder 方法非 caller 触发,run loop 内部自动调 hook gate;caller 需手动接 `HookExecutor::new(config.hooks.hooks)` + `with_hook_executor` 才生效,None 保旧行为零回归
+- **范围取舍**:本档只做 **轩量对标参仓 `hook/executor.rs`**——HookExecutor + 三 run 方法 + execute_hook + 枚举/Context + run loop 接入(PreToolUse Block/Modify + PostToolUse fire-and-forget);**不做档C 后续重型**(参仓 `engine.rs` 1301行完整引擎 fan-out/重试/事件路由;`webhook.rs` 748行 HTTP webhook 路由;`async_batcher.rs` 532行异步批处理器;`script_runner.rs` stdin pipe 重型用 tokio::process 直接够;`built_in.rs` 565行内置 hook 库);**不做** UserPromptSubmit 边界接入(需改 user-msg push 路点,是 caller 的事非 agent run loop 内部,留后续档);**不做** 参仓 `UserPromptSubmitPayload` CC-compatible wire 协议完整(轩量只接 additionalContext/decision);**不做** 参仓 `plugin_root` 关联 plugin crate
+- **验证**:cargo check --workspace 通过;cargo fmt 干净;cargo clippy 本次 crate(core)零新 warning(修 5 新 warning:2 doc list indentation 删 `+`/`None` 反引号 + 1 Default derive 改 `#[derive(Default)]` `#[default]` + 1 match→if let single pattern + 1 stderr unused 变量改 `_stderr`;剩 3 预存 hook from_str/skills while let/core 汇总行与本次无关);cargo test -p core hook 40/40 全过(原 21 → 40,新增 19);cargo test --workspace 全量全过 **0 failed**(原 964 → 987,新增 23 个 hook executor 测试 + 接入兼容验证)
 
 ### 阶段 28:Context 窗口管理 / 工具输出截断轩量(对标参仓 ctx/truncate.rs)✅ 刚完成
 

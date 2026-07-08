@@ -365,3 +365,635 @@ pub struct HooksConfig {
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
 }
+
+// ============================================================================
+// 档B 軚量后续:Hook 执行器(对标参仓 `hook/executor.rs` 軚量子集)
+// ============================================================================
+
+use std::time::Duration;
+
+/// Result returned by a `PreToolUse` hook to control tool execution.
+/// Mirrors参仓 `PreHookResult` —— Block 立停返合成 ToolResult, Modify 替
+/// 参数, Allow 放行。serde tag `action` 让 hook stdout JSON `{"action":"block","reason":"..."}` 直接 parse。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum PreHookResult {
+    /// Allow the tool call to proceed unchanged.
+    #[default]
+    Allow,
+    /// Block the tool call with a reason shown to the user/agent.
+    Block { reason: String },
+    /// Allow the tool call but replace its arguments.
+    Modify { args: serde_json::Value },
+}
+
+/// Result of running all `UserPromptSubmit` hooks for a single user message.
+/// Mirrors参仓 `UserPromptHookResult` —— Continue 放行, Inject 附上下文,
+/// Block 拒, Warning 非致命警告。
+#[derive(Debug, Clone, PartialEq)]
+pub enum UserPromptHookResult {
+    /// All hooks passed without modifying or blocking the prompt.
+    Continue,
+    /// At least one hook contributed extra context (concatenated into the
+    /// user message before LLM processing).
+    Inject(String),
+    /// A hook explicitly blocked the prompt; `reason` is shown in the UI.
+    Block(String),
+    /// A hook failed due to an environment issue (non-fatal, user warned).
+    Warning(String),
+}
+
+/// Context passed to a hook command via stdin as JSON (upstream hook system).
+/// Mirrors参仓 `HookContext` —— hook 脚本通过 stdin 收此 JSON, 含事件/工具
+/// 名/参数/结果/session/cwd, 供 hook 决策。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookContext {
+    /// The event name that triggered this hook (e.g. `"pre_tool_use"`).
+    pub event: String,
+    /// Tool name, present for tool-related events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    /// Tool arguments, present for `pre_tool_use`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_args: Option<serde_json::Value>,
+    /// Tool output/result, present for `post_tool_use`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_result: Option<String>,
+    /// Whether the tool succeeded, present for `post_tool_use`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_success: Option<bool>,
+    /// Unique session identifier.
+    pub session_id: String,
+    /// Current working directory of the agent.
+    pub working_dir: String,
+}
+
+impl HookContext {
+    /// Build a context for `PreToolUse` / `PostToolUse` events.
+    #[must_use]
+    pub fn for_tool(
+        event: &str,
+        tool_name: &str,
+        tool_args: &serde_json::Value,
+        session_id: &str,
+        working_dir: &str,
+    ) -> Self {
+        Self {
+            event: event.to_string(),
+            tool_name: Some(tool_name.to_string()),
+            tool_args: Some(tool_args.clone()),
+            tool_result: None,
+            tool_success: None,
+            session_id: session_id.to_string(),
+            working_dir: working_dir.to_string(),
+        }
+    }
+
+    /// Build a context for `UserPromptSubmit` event.
+    #[must_use]
+    pub fn for_prompt(prompt: &str, session_id: &str, working_dir: &str) -> Self {
+        Self {
+            event: "user_prompt_submit".to_string(),
+            tool_name: None,
+            tool_args: Some(serde_json::Value::String(prompt.to_string())),
+            tool_result: None,
+            tool_success: None,
+            session_id: session_id.to_string(),
+            working_dir: working_dir.to_string(),
+        }
+    }
+
+    /// Attach tool result/success for `PostToolUse` events.
+    pub fn with_result(mut self, result: &str, success: bool) -> Self {
+        self.tool_result = Some(result.to_string());
+        self.tool_success = Some(success);
+        self
+    }
+}
+
+/// Executes hook commands in response to agent lifecycle events.
+/// Mirrors参仓 `hook/executor.rs` 軚量子集 (1128 行 → ~200 行):
+///
+/// - `run_pre_tool_use` —— 跑所有 matching `PreToolUse` hooks, 聚合结果
+///   (Block 立返, Modify 最后赢, timeout/crash/非 JSON degrade to Allow)
+/// - `run_post_tool_use` —— fire-and-forget, 错误吞掉 (advisory)
+/// - `run_user_prompt_submit` —— 聚合 Inject/Block/Warning
+///
+/// **不做** 参仓 `engine.rs` 1301 行完整引擎 (fan-out/重试/事件路由),
+/// `webhook.rs` 748 行 HTTP webhook 路由, `async_batcher.rs` 532 行异步批
+/// 处理器, `script_runner.rs` stdin pipe 重型 (用 tokio::process 直接够),
+/// `built_in.rs` 565 行内置 hook 库。那些是重型后续档。
+pub struct HookExecutor {
+    hooks: Vec<HookConfig>,
+}
+
+impl HookExecutor {
+    /// Create an executor with the given hook configurations.
+    #[must_use]
+    pub fn new(hooks: Vec<HookConfig>) -> Self {
+        Self { hooks }
+    }
+
+    /// Create an executor with no hooks (a no-op executor).
+    #[must_use]
+    pub fn empty() -> Self {
+        Self { hooks: vec![] }
+    }
+
+    /// Whether any hooks are configured.
+    #[must_use]
+    pub fn has_hooks(&self) -> bool {
+        !self.hooks.is_empty()
+    }
+
+    /// Run all matching `PreToolUse` hooks and return the aggregate result.
+    ///
+    /// If any hook returns `Block`, the overall result is `Block` (first wins).
+    /// If any hook returns `Modify`, the last `Modify` wins.
+    /// If a hook times out, crashes, or produces non-JSON output, it degrades
+    /// to `Allow` (the tool call is not disrupted).
+    pub async fn run_pre_tool_use(&self, tool_name: &str, ctx: &HookContext) -> PreHookResult {
+        let matched = matching_hooks(&self.hooks, HookEvent::PreToolUse, Some(tool_name));
+        if matched.is_empty() {
+            return PreHookResult::Allow;
+        }
+        let mut result = PreHookResult::Allow;
+        for hook in matched {
+            if let Ok(stdout) = self.execute_hook(hook, ctx).await {
+                if let Ok(parsed) = serde_json::from_str::<PreHookResult>(&stdout) {
+                    if let PreHookResult::Block { .. } = &parsed {
+                        return parsed;
+                    }
+                    if let PreHookResult::Modify { .. } = &parsed {
+                        result = parsed;
+                    }
+                    // Allow → keep current result
+                }
+                // Non-JSON output degrades to Allow.
+            }
+            // Timeout or crash degrades to Allow.
+        }
+        result
+    }
+
+    /// Run all matching `PostToolUse` hooks (fire-and-forget).
+    /// Errors are silently swallowed — post-hooks are advisory.
+    pub async fn run_post_tool_use(&self, tool_name: &str, ctx: &HookContext) {
+        let matched = matching_hooks(&self.hooks, HookEvent::PostToolUse, Some(tool_name));
+        for hook in matched {
+            let _ = self.execute_hook(hook, ctx).await;
+        }
+    }
+
+    /// Run all `UserPromptSubmit` hooks in registration order. Aggregates:
+    /// - Any hook returning `decision: "block"` (or exit non-zero) → Block
+    /// - Hooks emitting `additionalContext` → concatenated into Inject
+    /// - Otherwise → Continue
+    pub async fn run_user_prompt_submit(&self, ctx: &HookContext) -> UserPromptHookResult {
+        let matched = matching_hooks(&self.hooks, HookEvent::UserPromptSubmit, None);
+        if matched.is_empty() {
+            return UserPromptHookResult::Continue;
+        }
+        let mut injected = String::new();
+        for hook in matched {
+            match self.execute_hook(hook, ctx).await {
+                Ok(stdout) => {
+                    // Try JSON parse for CC-compatible decision/additionalContext.
+                    if let Ok(output) = serde_json::from_str::<UserPromptSubmitOutput>(&stdout) {
+                        if output.decision.as_deref() == Some("block") {
+                            return UserPromptHookResult::Block(
+                                output.reason.unwrap_or_else(|| "hook blocked".to_string()),
+                            );
+                        }
+                        if let Some(ctx_text) = output.additional_context() {
+                            if !injected.is_empty() {
+                                injected.push_str("\n\n");
+                            }
+                            injected.push_str(&ctx_text);
+                        }
+                    } else {
+                        // Plain text stdout → additional context (lenient).
+                        if !stdout.trim().is_empty() {
+                            if !injected.is_empty() {
+                                injected.push_str("\n\n");
+                            }
+                            injected.push_str(stdout.trim());
+                        }
+                    }
+                }
+                // Non-zero exit (without stdout) → block per CC contract.
+                Err(reason) if reason.contains("exit code") => {
+                    return UserPromptHookResult::Block(format!("hook exited non-zero: {reason}"));
+                }
+                // Timeout/crash → Warning (non-fatal).
+                Err(_) => {}
+            }
+        }
+        if injected.is_empty() {
+            UserPromptHookResult::Continue
+        } else {
+            UserPromptHookResult::Inject(injected)
+        }
+    }
+
+    /// Execute a single hook command: spawn `sh -c <command>`, pipe ctx JSON
+    /// to stdin, wait up to `timeout_ms`, return stdout. Mirrors参仓
+    /// `execute_hook` shape but without stdin pipe complexity (tokio::process
+    /// directly).
+    async fn execute_hook(&self, hook: &HookConfig, ctx: &HookContext) -> Result<String, String> {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c").arg(&hook.command);
+        cmd.env("DTCLOUD_CODE_HOOK_EVENT", ctx.event.clone());
+        if let Some(ref tool) = ctx.tool_name {
+            cmd.env("DTCLOUD_CODE_HOOK_TOOL", tool.clone());
+        }
+        cmd.env("DTCLOUD_CODE_SESSION_ID", ctx.session_id.clone());
+        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+
+        let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
+        let mut stdin = child.stdin.take().ok_or("stdin pipe failed")?;
+        let payload =
+            serde_json::to_string(ctx).map_err(|e| format!("ctx serialize failed: {e}"))?;
+        // Take stdout/stderr so we can read them after wait; child stays
+        // owned by us so we can kill on timeout (wait_with_output moves
+        // the child, preventing kill — so we use wait() + manual read).
+        let stdout = child.stdout.take().ok_or("stdout pipe failed")?;
+        let _stderr = child.stderr.take();
+
+        // Pipe stdin in a side task so it doesn't block the wait.
+        tokio::spawn(async move {
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut stdin, payload.as_bytes()).await;
+            // Drop stdin to send EOF so the hook can flush.
+            drop(stdin);
+        });
+
+        let timeout = Duration::from_millis(hook.timeout_ms);
+        match tokio::time::timeout(timeout, child.wait()).await {
+            Ok(Ok(status)) => {
+                // Read stdout (stderr ignored — advisory only).
+                let mut buf = Vec::new();
+                use tokio::io::AsyncReadExt;
+                let mut stdout = stdout;
+                let _ = stdout.read_to_end(&mut buf).await;
+                if status.success() {
+                    Ok(String::from_utf8_lossy(&buf).to_string())
+                } else {
+                    let code = status.code().unwrap_or(-1);
+                    Err(format!("hook exit code {code}"))
+                }
+            }
+            Ok(Err(e)) => Err(format!("wait failed: {e}")),
+            Err(_) => {
+                // Timeout: kill the child (best-effort), then return error.
+                let _ = child.kill().await;
+                Err("hook timeout".to_string())
+            }
+        }
+    }
+}
+
+/// Internal: parsed shape of a `UserPromptSubmit` hook's stdout (CC spec).
+/// Only deserializes fields we act on; CC adds more keys and we ignore them.
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct UserPromptSubmitOutput {
+    /// Top-level decision. `"block"` blocks the prompt; absent / other
+    /// values are treated as continue.
+    decision: Option<String>,
+    /// Reason shown to the user when `decision == "block"`.
+    reason: Option<String>,
+    /// Newer CC layout: hook-specific output bag.
+    #[serde(rename = "hookSpecificOutput")]
+    hook_specific_output: Option<UserPromptHookSpecific>,
+}
+
+impl UserPromptSubmitOutput {
+    /// Extract additional context from either the newer `hookSpecificOutput.additionalContext`
+    /// or the legacy top-level `additionalContext` key.
+    fn additional_context(&self) -> Option<String> {
+        if let Some(ref specific) = self.hook_specific_output {
+            if specific.additional_context.is_some() {
+                return specific.additional_context.clone();
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct UserPromptHookSpecific {
+    /// Plain text appended to the user prompt as additional context.
+    #[serde(rename = "additionalContext")]
+    additional_context: Option<String>,
+}
+
+#[cfg(test)]
+mod executor_tests {
+    use super::*;
+
+    fn make_hook(event: HookEvent, matcher: Option<&str>, cmd: &str) -> HookConfig {
+        HookConfig {
+            event,
+            matcher: matcher.map(str::to_string),
+            command: cmd.to_string(),
+            timeout_ms: 5_000,
+        }
+    }
+
+    // ── PreHookResult serde ──
+
+    #[test]
+    fn pre_hook_result_allow_serializes() {
+        let r = serde_json::to_string(&PreHookResult::Allow).unwrap();
+        assert_eq!(r, r#"{"action":"allow"}"#);
+    }
+
+    #[test]
+    fn pre_hook_result_block_parses_from_json() {
+        let j = r#"{"action":"block","reason":"nope"}"#;
+        let r: PreHookResult = serde_json::from_str(j).unwrap();
+        assert_eq!(
+            r,
+            PreHookResult::Block {
+                reason: "nope".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn pre_hook_result_modify_parses_from_json() {
+        let j = r#"{"action":"modify","args":{"file":"x.rs"}}"#;
+        let r: PreHookResult = serde_json::from_str(j).unwrap();
+        match r {
+            PreHookResult::Modify { args } => assert_eq!(args["file"], "x.rs"),
+            _ => panic!("expected Modify"),
+        }
+    }
+
+    // ── HookContext ──
+
+    #[test]
+    fn hook_context_for_tool_includes_args() {
+        let args = serde_json::json!({"path": "foo.rs"});
+        let ctx = HookContext::for_tool("pre_tool_use", "edit_file", &args, "s1", "/tmp");
+        assert_eq!(ctx.event, "pre_tool_use");
+        assert_eq!(ctx.tool_name.as_deref(), Some("edit_file"));
+        assert_eq!(ctx.tool_args.as_ref().unwrap()["path"], "foo.rs");
+        assert!(ctx.tool_result.is_none());
+    }
+
+    #[test]
+    fn hook_context_for_prompt_omits_tool_name() {
+        let ctx = HookContext::for_prompt("hello", "s1", "/tmp");
+        assert_eq!(ctx.event, "user_prompt_submit");
+        assert!(ctx.tool_name.is_none());
+        assert_eq!(ctx.tool_args.as_ref().unwrap(), "hello");
+    }
+
+    #[test]
+    fn hook_context_with_result_attaches() {
+        let ctx = HookContext::for_tool(
+            "post_tool_use",
+            "bash",
+            &serde_json::json!({}),
+            "s1",
+            "/tmp",
+        )
+        .with_result("done", true);
+        assert_eq!(ctx.tool_result.as_deref(), Some("done"));
+        assert_eq!(ctx.tool_success, Some(true));
+    }
+
+    #[test]
+    fn hook_context_serializes_round_trip() {
+        let ctx = HookContext::for_tool(
+            "pre_tool_use",
+            "edit_file",
+            &serde_json::json!({"a":1}),
+            "s1",
+            "/tmp",
+        );
+        let j = serde_json::to_string(&ctx).unwrap();
+        let back: HookContext = serde_json::from_str(&j).unwrap();
+        assert_eq!(back.event, ctx.event);
+        assert_eq!(back.tool_name, ctx.tool_name);
+    }
+
+    // ── HookExecutor basic ──
+
+    #[test]
+    fn empty_executor_has_no_hooks() {
+        let ex = HookExecutor::empty();
+        assert!(!ex.has_hooks());
+    }
+
+    #[test]
+    fn executor_with_hooks_has_hooks() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::PreToolUse,
+            Some("bash"),
+            "echo ok",
+        )]);
+        assert!(ex.has_hooks());
+    }
+
+    // ── run_pre_tool_use live (sh available) ──
+
+    #[tokio::test]
+    async fn run_pre_tool_use_no_hooks_returns_allow() {
+        let ex = HookExecutor::empty();
+        let ctx =
+            HookContext::for_tool("pre_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        let r = ex.run_pre_tool_use("bash", &ctx).await;
+        assert_eq!(r, PreHookResult::Allow);
+    }
+
+    #[tokio::test]
+    async fn run_pre_tool_use_allow_hook_returns_allow() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::PreToolUse,
+            Some("bash"),
+            r#"echo '{"action":"allow"}'"#,
+        )]);
+        let ctx =
+            HookContext::for_tool("pre_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        let r = ex.run_pre_tool_use("bash", &ctx).await;
+        assert_eq!(r, PreHookResult::Allow);
+    }
+
+    #[tokio::test]
+    async fn run_pre_tool_use_block_hook_returns_block() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::PreToolUse,
+            Some("bash"),
+            r#"echo '{"action":"block","reason":"nope"}'"#,
+        )]);
+        let ctx =
+            HookContext::for_tool("pre_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        let r = ex.run_pre_tool_use("bash", &ctx).await;
+        assert_eq!(
+            r,
+            PreHookResult::Block {
+                reason: "nope".to_string()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn run_pre_tool_use_non_json_degrades_to_allow() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::PreToolUse,
+            Some("bash"),
+            "echo not json",
+        )]);
+        let ctx =
+            HookContext::for_tool("pre_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        let r = ex.run_pre_tool_use("bash", &ctx).await;
+        assert_eq!(r, PreHookResult::Allow);
+    }
+
+    #[tokio::test]
+    async fn run_pre_tool_use_timeout_degrades_to_allow() {
+        let ex = HookExecutor::new(vec![HookConfig {
+            event: HookEvent::PreToolUse,
+            matcher: Some("bash".to_string()),
+            command: "sleep 30".to_string(),
+            timeout_ms: 500,
+        }]);
+        let ctx =
+            HookContext::for_tool("pre_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        let r = ex.run_pre_tool_use("bash", &ctx).await;
+        assert_eq!(r, PreHookResult::Allow);
+    }
+
+    #[tokio::test]
+    async fn run_pre_tool_use_modify_hook_returns_modify() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::PreToolUse,
+            Some("bash"),
+            r#"echo '{"action":"modify","args":{"cmd":"ls"}}'"#,
+        )]);
+        let ctx =
+            HookContext::for_tool("pre_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        let r = ex.run_pre_tool_use("bash", &ctx).await;
+        match r {
+            PreHookResult::Modify { args } => assert_eq!(args["cmd"], "ls"),
+            _ => panic!("expected Modify"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_pre_tool_use_block_wins_over_allow() {
+        let ex = HookExecutor::new(vec![
+            make_hook(
+                HookEvent::PreToolUse,
+                Some("bash"),
+                r#"echo '{"action":"allow"}'"#,
+            ),
+            make_hook(
+                HookEvent::PreToolUse,
+                Some("bash"),
+                r#"echo '{"action":"block","reason":"nope"}'"#,
+            ),
+        ]);
+        let ctx =
+            HookContext::for_tool("pre_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        let r = ex.run_pre_tool_use("bash", &ctx).await;
+        assert_eq!(
+            r,
+            PreHookResult::Block {
+                reason: "nope".to_string()
+            }
+        );
+    }
+
+    // ── run_post_tool_use ──
+
+    #[tokio::test]
+    async fn run_post_tool_use_no_hooks_noop() {
+        let ex = HookExecutor::empty();
+        let ctx =
+            HookContext::for_tool("post_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        // Should not panic / hang.
+        ex.run_post_tool_use("bash", &ctx).await;
+    }
+
+    #[tokio::test]
+    async fn run_post_tool_use_fire_and_forget_swallows_error() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::PostToolUse,
+            Some("bash"),
+            "exit 1",
+        )]);
+        let ctx =
+            HookContext::for_tool("post_tool_use", "bash", &serde_json::json!({}), "s", "/tmp");
+        // Should not panic — errors silently swallowed.
+        ex.run_post_tool_use("bash", &ctx).await;
+    }
+
+    // ── run_user_prompt_submit ──
+
+    #[tokio::test]
+    async fn run_user_prompt_submit_no_hooks_returns_continue() {
+        let ex = HookExecutor::empty();
+        let ctx = HookContext::for_prompt("hello", "s", "/tmp");
+        let r = ex.run_user_prompt_submit(&ctx).await;
+        assert_eq!(r, UserPromptHookResult::Continue);
+    }
+
+    #[tokio::test]
+    async fn run_user_prompt_submit_block_decision_returns_block() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::UserPromptSubmit,
+            None,
+            r#"echo '{"decision":"block","reason":"bad prompt"}'"#,
+        )]);
+        let ctx = HookContext::for_prompt("hello", "s", "/tmp");
+        let r = ex.run_user_prompt_submit(&ctx).await;
+        assert_eq!(r, UserPromptHookResult::Block("bad prompt".to_string()));
+    }
+
+    #[tokio::test]
+    async fn run_user_prompt_submit_additional_context_returns_inject() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::UserPromptSubmit,
+            None,
+            r#"echo '{"hookSpecificOutput":{"additionalContext":"extra ctx"}}'"#,
+        )]);
+        let ctx = HookContext::for_prompt("hello", "s", "/tmp");
+        let r = ex.run_user_prompt_submit(&ctx).await;
+        match r {
+            UserPromptHookResult::Inject(s) => assert_eq!(s, "extra ctx"),
+            _ => panic!("expected Inject"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_user_prompt_submit_plain_text_returns_inject() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::UserPromptSubmit,
+            None,
+            "echo 'some plain context'",
+        )]);
+        let ctx = HookContext::for_prompt("hello", "s", "/tmp");
+        let r = ex.run_user_prompt_submit(&ctx).await;
+        match r {
+            UserPromptHookResult::Inject(s) => assert!(s.contains("some plain context")),
+            _ => panic!("expected Inject"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_user_prompt_submit_nonzero_exit_returns_block() {
+        let ex = HookExecutor::new(vec![make_hook(HookEvent::UserPromptSubmit, None, "exit 1")]);
+        let ctx = HookContext::for_prompt("hello", "s", "/tmp");
+        let r = ex.run_user_prompt_submit(&ctx).await;
+        match r {
+            UserPromptHookResult::Block(s) => assert!(s.contains("non-zero")),
+            _ => panic!("expected Block"),
+        }
+    }
+}

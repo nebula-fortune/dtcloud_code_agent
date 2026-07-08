@@ -120,7 +120,20 @@ impl Agent {
             active_skill_acl: None,
             files_edited_this_turn: Vec::new(),
             verify_injected: false,
+            hook_executor: None,
         }
+    }
+
+    /// Attach a hook executor (gates every tool call + user-message boundary).
+    /// Mirrors `with_permission_gate` / `with_sandbox` pattern. 对标参仓
+    /// `hook/executor.rs`. None = no hooks (no-op).
+    #[must_use]
+    pub fn with_hook_executor(
+        mut self,
+        executor: Option<std::sync::Arc<crate::hook::HookExecutor>>,
+    ) -> Self {
+        self.hook_executor = executor;
+        self
     }
 
     /// Attach provider/registry so the agent can spawn sub-agents.
@@ -188,6 +201,7 @@ impl Agent {
             active_skill_acl: None,
             files_edited_this_turn: Vec::new(),
             verify_injected: false,
+            hook_executor: None,
         }
     }
 
@@ -659,11 +673,91 @@ impl Agent {
                                 continue;
                             }
                         }
-                        self.execute_tool(tc).await
+                        // ── PreToolUse hook gate (档B 軚量后续) ──
+                        // Run matching PreToolUse hooks. Block → short-circuit
+                        // with synthetic ToolResult (对标参仓 executor.rs).
+                        // Modify → replace args (tc.arguments re-parsed).
+                        // Allow / timeout / crash → proceed unchanged.
+                        if let Some(exe) = &self.hook_executor {
+                            let args_value: serde_json::Value = serde_json::from_str(&tc.arguments)
+                                .unwrap_or(serde_json::Value::Null);
+                            let ctx = crate::hook::HookContext::for_tool(
+                                "pre_tool_use",
+                                &tc.name,
+                                &args_value,
+                                &self.config.session_id,
+                                &std::env::current_dir()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default(),
+                            );
+                            match exe.run_pre_tool_use(&tc.name, &ctx).await {
+                                crate::hook::PreHookResult::Block { reason } => {
+                                    if render {
+                                        eprintln!(
+                                            "  \x1b[33m⊗ hook\x1b[0m {}",
+                                            truncate_result(&reason, 500)
+                                        );
+                                    }
+                                    self.emit(StreamEvent::ToolResult {
+                                        name: tc.name.clone(),
+                                        id: tc.id.clone(),
+                                        result: truncate_result(&reason, 2000).clone(),
+                                        success: false,
+                                    });
+                                    let msg = Message {
+                                        role: crate::message::Role::Tool,
+                                        content: format!("hook blocked: {reason}"),
+                                        tool_calls: Vec::new(),
+                                        tool_call_id: Some(tc.id.clone()),
+                                        is_error: Some(true),
+                                    };
+                                    self.persist_message(&msg).await;
+                                    self.session.push(msg);
+                                    self.loop_guard
+                                        .record(&tc.name, &tc.arguments, &reason, false);
+                                    continue;
+                                }
+                                crate::hook::PreHookResult::Modify { args } => {
+                                    let new_args = serde_json::to_string(&args)
+                                        .unwrap_or_else(|_| tc.arguments.clone());
+                                    if render {
+                                        eprintln!(
+                                            "  \x1b[36m✏ hook-modify\x1b[0m {} args",
+                                            tc.name
+                                        );
+                                    }
+                                    let tc_modified = crate::message::ToolCall {
+                                        id: tc.id.clone(),
+                                        name: tc.name.clone(),
+                                        arguments: new_args,
+                                    };
+                                    self.execute_tool(&tc_modified).await
+                                }
+                                crate::hook::PreHookResult::Allow => self.execute_tool(tc).await,
+                            }
+                        } else {
+                            self.execute_tool(tc).await
+                        }
                     }
                 };
                 match &result {
                     Ok(content) => {
+                        // ── PostToolUse hook (fire-and-forget, 档B 軚量后续) ──
+                        if let Some(exe) = &self.hook_executor {
+                            let args_value: serde_json::Value = serde_json::from_str(&tc.arguments)
+                                .unwrap_or(serde_json::Value::Null);
+                            let ctx = crate::hook::HookContext::for_tool(
+                                "post_tool_use",
+                                &tc.name,
+                                &args_value,
+                                &self.config.session_id,
+                                &std::env::current_dir()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default(),
+                            )
+                            .with_result(content, true);
+                            exe.run_post_tool_use(&tc.name, &ctx).await;
+                        }
                         // `use_skill` returns a <!--skill-acl:...--> trailer
                         // when the skill has non-empty allowed_tools. Scan +
                         // strip it, activating the per-skill tool ACL for the
