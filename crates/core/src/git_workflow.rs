@@ -648,7 +648,7 @@ mod tests {
         let (_d, wf) = fresh_repo();
         let a = _d.0.join("a.txt");
         std::fs::write(&a, b"v1").unwrap();
-        wf.commit_auto("write_file", &[a.clone()], None);
+        wf.commit_auto("write_file", std::slice::from_ref(&a), None);
         // Modified tracked file.
         std::fs::write(&a, b"v2").unwrap();
         // New untracked file.
