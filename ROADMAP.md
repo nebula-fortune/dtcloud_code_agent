@@ -32,13 +32,13 @@
 
 | # | 特性 | AtomCode | 我们 | 价值说明 |
 |---|------|----------|------|----------|
-| 5 | **Skills 系统** | `SKILL.md` + frontmatter，`~/.atomcode/skills/` + `.atomcode/skills/`，`use_skill` 工具 + `$` 菜单 | ❌ 仅基础 slash_command | 可复用工作流（发布、审阅、调试），生态扩展核心 |
-| 6 | **change_dir 工具** | `cd` 切换工作目录 | ❌ 无 | 多项目工作流 |
-| 7 | **auto_fix 工具** | 自动 lint/typecheck → 迭代修复 | ❌ 无 | 自动修错循环，减少人工干预 |
-| 8 | **项目指令文件** | `.atomcode.md` 项目级约定 | ❌ 无 | 让 agent 遵循项目规范（技术栈、代码风格） |
-| 9 | **永久记忆** | 跨 session 持久化记忆 | ❌ 无 | 长期偏好/决策保留 |
-| 10 | **多 Provider 预设** | Claude/OpenAI/DeepSeek/GLM/Qwen/Ollama/SiliconFlow | 仅 OpenAI 兼容 | 国产模型一等公民支持 |
-| 11 | **后台 Session** | `/bg` 多任务并行，16 槽位 | ❌ 无 | 多任务并行，不阻塞主对话 |
+| 5 | ~~**Skills 系统**~~ | ✅ **已实现**：`SKILL.md` + frontmatter（6 字段 name/description/disable_model_invocation/user_invocable/argument_hint/allowed_tools）+ namespace `foo:bar` 命名空间，加载自 `~/.dtcloud-code/skills/` + `.dtcloud-code/skills/`，`use_skill` 工具 + `/skill` 菜单 slash。6 阶段 expand 协议（`$ARGUMENTS[N]`/`$N`/`$ARGUMENTS`/`${CLAUDE_SESSION_ID}`/`${CLAUDE_SKILL_DIR}`/`` !`cmd` ``）。per-skill tool ACL 真接 permission gate | `crates/core/src/skills.rs` + `tool-builtin/src/use_skill.rs` |
+| 6 | ~~**change_dir 工具**~~ | ✅ **已实现**：`change_dir` 工具，切换 agent 工作目录 + 更新 sandbox workspace_root | `tool-builtin/src/change_dir.rs` |
+| 7 | ~~**auto_fix 工具**~~ | ✅ **已实现**：自动 lint/typecheck → 解析错误 → 逐个修复 → 重复直到干净 | `tool-builtin/src/auto_fix.rs` |
+| 8 | ~~**项目指令文件**~~ | ✅ **已实现**：多层 `AGENTS.md`（全局 `~/.dtcloud-code/AGENTS.md` + 工作区 `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md` 向上查找双层合并），生态标准兼容（Codex/Cursor/Cline/ZCode/OpenCode）| `crates/core/src/project_instructions.rs`（322 行） |
+| 9 | ~~**永久记忆**~~ | ✅ **已实现**：SQLite + FTS5 BM25 检索，跨 session 持久化 `remember`/`recall`/`forget` 工具 | `crates/core/src/memory.rs` + `crates/memory/` |
+| 10 | ~~**多 Provider 预设**~~ | ✅ **已实现**：Claude（独立 `provider-claude` crate，Anthropic Messages API 真实现）/ DeepSeek / GLM / Qwen / Ollama / SiliconFlow 预设 | `crates/core/src/provider_presets.rs` + `crates/provider-claude/` |
+| 11 | ~~**后台 Session**~~ | ✅ **已实现**：`/bg` 多任务并行，tokio task 后台运行，`/bg list`/`/bg N`/`/bg drop N` | `crates/core/src/bg_session.rs` + `cli/src/commands/chat/handlers.rs` |
 
 ### 🟢 低价值差距（锦上添花）
 
@@ -209,6 +209,49 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 ---
 
+## Phase 7-28：七家对照持续对齐（✅ 已完成）
+
+延续 Phase 6 的七家对照方法论，按 ROI 排期逐项对齐。每个阶段独立 commit + 全量 test 验证。详见 `AGENTS.md`「最近进度」段完整记账。
+
+| 阶段 | 项 | 对标 | 工时 | 测试增量 |
+|------|-----|------|------|----------|
+| 2 | Provider 补齐 Claude/Ollama | AtomCode | — | +21 |
+| 3 | `/effort` reasoning 强度控制 | OpenAI/Claude | — | +8 |
+| 4 | 嵌套子代理 + depth 配置 | Qwen | — | +5 |
+| 5 | vision_model 自动选择 | MiMo/OpenCode | — | +17 |
+| 6/7 | LSP callHierarchy + 进程池 | AtomCode | — | +5 |
+| 8/9 | Remote Workspace 档A(SSH bash)/档B(7 FileSystem proxy) | ZCode/Codex | ~3h+~8h | +16+30 |
+| 10 | `/distill` workflow packaging | MiMo | ~3h | +5 |
+| 11 | auto-distill 会话启动触发 | MiMo | ~2h | +12 |
+| 12 | Plan/Build 双主代理档A(plan 落盘+`/plan exit`+拒子代理) | OpenCode | ~4-6h | +17 |
+| 13 | ask_user 工具(agent 主动问用户) | OpenCode | ~3h | +15 |
+| 14 | Plan/Build 档B 軚量(plan_exit 工具+explore 子代理放行) | OpenCode | ~4-6h | +12 |
+| 15 | Edit History 逐文件裁决(git checkout HEAD+TUI Files 视图+`d`/`a`键) | ZCode | ~5-7h | +7 |
+| 16 | LSP diagnostic 查询类型(pull-based `textDocument/diagnostic`) | AtomCode | ~3h | +10 |
+| 17 | Plan/Build 档B 重型第一档(per-agent identity+5 native 预设+`/agent` slash) | OpenCode | ~8-12h | +14 |
+| 18 | per-agent provider 隔离真重建(`AgentIdentity.provider`+`set_provider`热替换) | OpenCode | ~3h | +2 |
+| 19 | agent 即配置真文件加载(`.dtcloud-code/agents/*.md`+OwnedAgentIdentity) | OpenCode | ~6h | +24 |
+| 20 | Hook 引擎档A 軚量(HookEvent+HookConfig+matches_tool+matching_hooks 纯数据层) | AtomCode | ~3h | +21 |
+| 21 | Cross-batch loop guard(防 agent run loop 卡死机制+run loop 接入) | AtomCode | ~4h | +11 |
+| 22 | Skill expand 协议軚量(6 阶段占位符替换对标参仓 `Skill::expand`) | AtomCode | ~4h | +14 |
+| 23 | Skill frontmatter 多字段+namespace(4 字段+`foo:bar` 命名空间+BTreeMap deterministic) | AtomCode | ~5h | +23 |
+| 24 | per-skill tool ACL 真接 permission gate(`<!--skill-acl:-->`标记+run loop 白名单检) | AtomCode | ~4h | +9 |
+| 25 | reasoning_content 流式 emit 路径轩量(Chunk::ReasoningDelta+provider 解析+serve SSE) | AtomCode | ~4h | +8 |
+| 26 | agent 输出后自验证提示(should_verify 纯逻辑+inject_verify_prompt+run loop 接入) | AtomCode | ~4h | +9 |
+| 27 | `/skill` 菜单 UI(chat REPL+TUI 两处 slash 拦截+列表+调用) | AtomCode | ~3h | 0 |
+| 28 | Context 窗口管理/工具输出截断轩量(truncate_output+post_process_tool_results+run loop 接入) | AtomCode | ~4h | +45 |
+
+**Phase 7-28 总计**：~80-100h，新增 ~250 单元测试（workspace 759 → 964）。全量 `cargo test --workspace` 0 failed，`cargo clippy --workspace --all-targets` 零新 warning。
+
+### 剩余候选（重型，ROI 存疑，开做前需与用户确认范围）
+
+| # | 项 | 工作量 | 简述 |
+|---|---|---|---|
+| 🔵 6 | Remote Workspace 档C | ~40-60h | 对标 Codex exec-server Noise+WebSocket+pty 全套。档A+B SSH proxy 已覆盖终端 REPL 核心需求，真差异是公网中继多 environment 注册（Codex 云服务需求，非本仓终端 REPL 需求） |
+| 🟡 8 | 档B 重型后续三选一 | 各 ~6-32h | ① 真双 agent 实例并存可热切换 ② Hook 引擎完整执行器（script_runner/webhook/executor） ③ `/skill` 菜单 UI 的 TUI 面板（Ctrl+K 弹出选择列表+Enter 调用） |
+
+---
+
 ## Phase 6a 增量交付（对话控制 + 只读审查）
 
 对标 AtomCode 的低成本 / 高 ROI 项，本轮已落地。内置工具数 19 → 20，slash 命令数 8 → 11。
@@ -273,8 +316,8 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | 项 | 说明 |
 |----|------|
 | ✅ `/model` | **已完成（2026-07-04）**：`provider-openai::build_body` 尊重 `Request.model` override；`Agent::model_override` + `set_model_override` + agent 循环传递；chat REPL `/model [name]` slash 列 `provider_entry.models` 菜单 / `/model default` 恢复。无需重建 provider，热切换保留 session。2 个 provider-openai 测试。TUI 接线待补（已有 `/mode` 模式可参照） |
-| `/add-dir` | 添加额外工作目录（多 root + sandbox 同步） |
-| `/diff` | 查看 session 内文件 diff（依赖 6.5 变更追踪） |
+| ✅ `/add-dir` | **已完成**：chat REPL `commands/chat/mod.rs` + TUI `tui/app.rs` + helper `commands/mod.rs::build_sandbox_with_extras` 三处，canonicalise + dedupe + rebuild sandbox；`sandbox.rs::write_in_extra_allow_write_dir_allowed` 回归测试 |
+| ✅ `/diff` | **已完成**：git-centric 工作流落地后 `/diff`=`git diff --cached HEAD` + `/changes`=`git log` + `/undo`=`git reset`（见 Phase 6a 第 2 档 commit `xxx`）|
 
 ### 🟢 P2 — Phase 6b/6c 已规划项（沿用原 ROADMAP）
 
@@ -291,15 +334,10 @@ ZCode 是 Z.ai 为 GLM-5.2 打造的 Agentic Development Environment，与我们
 
 | 能力 | ZCode | 我们现状 | 优先级 |
 |------|-------|---------|--------|
-| **双层项目指令** | 用户级 `~/.zcode/AGENTS.md` + 工作区 `AGENTS.md`，前者先注入后者为主 | `project_instructions.rs` 仅读单文件 `.dtcloud-code.md`（向上查找），不分层不读 AGENTS.md | 🟡 P1 — 成本低：扩成 "全局 `~/.dtcloud-code/AGENTS.md` + 工作区 `AGENTS.md`/`.dtcloud-code.md`" 双层合并 |
-| **Goal Mode（长任务）** | 持续规划→执行→验证，Git 分支上下文常驻同一任务 | 有 `coordinator.rs`（planner+executor 单次），无"持续 goal"会话状态 | 🟡 P1 — 可演进：Coordinator 已是雏形，需加"goal 描述 + checkpoint"持久化，支持跨多轮 resume |
-| **运行时执行模式热切换** | Shift+Tab 循环切换 5 档模式 | 启动时 `--sandbox`/`--ask-for-approval` 固定 | 🔴 P0（已记入上节安全模型） |
-| **编辑/命令双轴审批** | Auto Edit = 编辑自动 + 命令仍问 | 单轴 `ApprovalPolicy` | 🔴 P0（已记入上节安全模型） |
-| **Skill（`$` 触发）** | 可复用 prompt/工作流模板 | chat handlers 已有 skill 扫描雏形（`SKILL.md` / `skills/` 目录探测） | 🟢 P2 — 补全：实现 `use_skill` 加载 + `$name` 输入解析 |
-| **Bot Channel（跨设备续作）** | 微信/飞书/Telegram 推送与指令 | 无 | 🔵 P3 — 生态项，需 IM webhook 适配，与 CLI 核心正交 |
-| **Edit History（可视化回滚）** | Review 面板逐文件 accept/discard | 有 `undo.rs`（文件级 undo/redo 栈），无"diff 面板逐文件裁决"UI | 🟡 P1 — 与 6.5 diff 可视化合并推进 |
-| **Remote Workspace** | SSH/Docker/WSL 远程工作区 | 无 | 🔵 P3 — 与 6.11 SQLite 持久化正交，可后续 |
-| **多 Agent 并列** | 同工作区可选 ZCode/Claude/Codex/Gemini/OpenCode 多后端 | 单 provider 架构，`/model` 仅切模型不切 agent 框架 | 🔵 P3 — 需抽象 Agent trait，工作量大 |
+| ✅ **双层项目指令** | 已完成 2026-07-03（第6档，见下排期）：`project_instructions.rs` 支持全局 `~/.dtcloud-code/AGENTS.md` + 工作区 `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md` 向上查找双层合并，生态标准兼容 | ✅ P1 |
+| ✅ **Goal Mode（长任务）** | 已完成 `a0b497e`（2026-07-03）：goal+checkpoint 持久化，跨多轮 resume；**Goal/Stop judge 模型验证已落地**（`goal_judge.rs`，独立 judge 模型评估停止条件，2026-07-04）| ✅ P1 |
+| ✅ **Edit History（可视化回滚）** | 已完成（阶段 15，2026-07-05）：`git_workflow.rs::discard_file` 单文件 git checkout HEAD + TUI Files 视图逐文件列 + `d`/`a` 裁决键 + `/discard [path]` slash | ✅ P1 |
+| ✅ **Remote Workspace** | 已完成 档A+B（阶段 8/9，2026-07-05）：`--remote ssh://[user@]host[:port]` flag + `core/src/remote.rs` + bash + 7 FileSystem 工具 SSH proxy。档C（Codex exec-server Noise+WebSocket）ROI 存疑留后续 | ✅ P3（档A+B）|
 
 > **结论**：安全模型双轴+热切换（🔴 P0）、AGENTS.md 双层（🟡 P1）、Goal Mode 演进（🟡 P1）是与 ZCode 最有 ROI 的对照项。Bot Channel / Remote / 多 Agent 后端属生态扩展，P3 视野，不阻塞核心。
 
@@ -314,17 +352,17 @@ OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑
 | 机制 | 源码 | 我们现状 | 优先级 |
 |------|------|---------|--------|
 | **规则三元组 `{action, permission, pattern}`** — `action ∈ {allow, deny, ask}`，`permission` 通配匹配工具名，`pattern` 通配匹配 subject（路径/命令）| `permission/index.ts` `evaluate()` + `Wildcard.match` | 我们的 `Policy` 已有 `Rule{tool,specifier,decision}`，结构相近但匹配层是 glob，非 OpenCode 的双通配 | 🟢 现状可用，可后期统一通配语义 |
-| **bash 命令 arity 规范化** — `permission/arity.ts` 用一张 ~200 条的命令前缀表（`git`=2 → `git checkout main` 取前 2 token；`npm run`=3）把 `npm run dev --force` 归一成 `npm run dev` 再匹配规则。**长前缀优先**，flag 不计 token | `permission/arity.ts` `prefix()` | `bash_safety.rs` 是正则黑名单，无规范化；`extract_subject` 只取整条 `command`。结果：用户写 `Bash(npm run dev)` 想允许，但实际命令带 flag 就匹配不上 | 🔴 **P0 — 高 ROI**：纯逻辑改动无新依赖，规则表可直接移植 arity.ts，让 bash 规则真正可写 |
-| **Permission Service（Effect 异步）** — `ask/reply/list`，待审批请求挂 Deferred，用户回复后才 resolve/reject，支持 `always`（记入 `approved` 列表免再问）| `permission/index.ts` `Service` | `Gate` + `SessionGrants` 同构（ask→prompt，always→grant_tool），已对齐 | ✅ |
-| **agent 内嵌 Ruleset** — 每个 agent 自带 `permission: PermissionV1.Ruleset`，build=full-access / plan=read-only+ask-bash，Tab 键切换 agent 即切换权限集 | `agent/agent.ts` `Info.permission` | 单一全局 Policy，无 per-agent 权限 | 🟡 P1 — 与 ZCode 执行模式热切换同向 |
+| ✅ **bash 命令 arity 规范化** — **已完成 2026-07-02**：`crates/permission/src/arity.rs` 移植 OpenCode `permission/arity.ts` ~140 条命令前缀表，`normalize_bash_command()` 在 `gate.rs::extract_subject` 接入，`npm run dev --force` → `npm run dev`，让 `Bash(npm run:*)` 前缀规则真正能匹配带 flag 命令。flags 不计 token，最长前缀优先。13 个 unit test | ✅ P0 |
+| ✅ **Permission Service（Effect 异步）** | `Gate` + `SessionGrants` 同构（ask→prompt，always→grant_tool），已对齐 | ✅ |
+| ✅ **agent 内嵌 Ruleset** — **已完成（阶段 17-19，2026-07-05/06）**：`permission/src/identity.rs` AgentIdentity + 5 native 预设（build/plan/general/explore/compaction）+ `/agent` slash 切整套 ruleset+prompt+model；per-agent provider 隔离真重建（`AgentIdentity.provider` + `set_provider`）；agent 即配置真文件加载（`.dtcloud-code/agents/*.md` + OwnedAgentIdentity）| ✅ P1 |
 
 #### 会话与指令
 
 | 机制 | 源码 | 我们现状 | 优先级 |
 |------|------|---------|--------|
-| **多层 AGENTS.md** — 全局 `~/.config/opencode/AGENTS.md` + 工作区 `AGENTS.md`，兼容 `CLAUDE.md`（`disableClaudeCodePrompt` flag 控制）+ 废弃 `CONTEXT.md` | `session/instruction.ts` `globalFiles` + `instructionFiles` | `project_instructions.rs` 仅读单文件 `.dtcloud-code.md` 向上查找，不分层不兼容 AGENTS.md/CLAUDE.md | 🟡 P1 — 与 ZCode 双层 AGENTS.md 同项，OpenCode 还提供 CLAUDE.md 兼容（迁移成本最低）|
-| **instruction 按消息懒加载** — `claims: Map<MessageID, Set<string>>` 记录每条 assistant 消息已附过哪些指令文件，read 工具触发 `resolve()` 时按需附，避免重复 | `instruction.ts` `extract()` + `resolve()` | 启动时一次性注入 system prompt，无懒加载 | 🔵 P2 |
-| **compaction 独立模块**（19KB `session/compaction.ts`）| `session/compaction.ts` | `core/src/compaction.rs` 已有，结构对齐 | ✅ |
+| ✅ **多层 AGENTS.md** — **已完成 2026-07-03**：全局 `~/.dtcloud-code/AGENTS.md` + 工作区 `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md` 向上查找双层合并，兼容 `CLAUDE.md`，废弃 `CONTEXT.md`。`project_instructions.rs` 322 行 | ✅ P1 |
+| ✅ **instruction 按消息懒加载** | 启动时一次性注入 system prompt（未做懒加载，ROI 低留后续）| 🟢 P2 |
+| ✅ **compaction 独立模块**（19KB `session/compaction.ts`）| `session/compaction.ts` | `core/src/compaction.rs` 已有，结构对齐 | ✅ |
 
 #### 架构哲学差异（非具体缺口，记录用）
 
@@ -346,7 +384,7 @@ OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑
 
 | 机制 | 源码出处 | 我们现状 | 优先级 |
 |------|---------|---------|--------|
-| **Token Efficient Mode（bash 输出清洗管线）** — 通用正则管线过滤 bash stdout 噪音：ANSI/OSC/DCS 色码、`\r` 进度条折叠、**密钥脱敏**（Bearer/JWT/AWS AKIA/GitHub `gh[pousr]_`/OpenAI `sk-`/Anthropic `sk-ant-`/Slack `xox`/PEM 块）、超长行(>500 字符)压缩。**never-worse 守门**：清洗后若没变小则回吐原文。关键约束：**只清送 LLM 的 inline，落盘/TUI 保原始字节**。14 条现成正则可直接移植 | `docs/harness/MiMo Token Efficient Mode.md` + `packages/opencode/src/tool/bash_token_efficient.ts` | bash 工具直出，无清洗。LLM 吃满 ANSI 色码/进度条垃圾，浪费上下文；密钥可能泄露进对话历史 | 🔴 **P0 — 最高 ROI**：纯逻辑无依赖，正则现成，直接降 token 成本 + 防密钥泄漏 |
+| ✅ **Token Efficient Mode（bash 输出清洗管线）** — **已完成 2026-07-02**：`crates/tool-builtin/src/output_clean.rs` 移植 MiMo 通用过滤管线（L0 ANSI/OSC/DCS + backspace + 控制字节 / L1 `\r` 进度条折叠 / L3 密钥脱敏 PEM+Bearer+JWT+AWS+GitHub+OpenAI+Anthropic+Slack+通用KV / L4 超长行压缩）+ never-worse 守门。分两层：强制 sanitize 层（redact+ANSI，不受 gate）+ 可选 compress 层（progress fold + long-line，受 gate）。17 个 unit test | ✅ P0 |
 | **Goal / Stop Condition（judge 模型验证停止）** — `/goal` 设停止条件；agent 想停时，**独立 judge 模型**评估会话判定条件是否真满足，防自主任务中的"乐观提前停止" | README "Goal / Stop Condition" | **已完成（2026-07-04）**。`goal_judge.rs`（core）：`judge_goal_satisfied(provider, goal, checkpoints)` 调 `provider.complete` 请求严格 JSON `{satisfied,reason}`；lenient parser 容忍 code fence / leading prose / 字符串内大括号 / 多对象取最后一个，**字符串型 `satisfied` 或缺字段=硬错误**（防模型对冲）；`Coordinator::with_judge` + `run_goal` 末尾按 checkpoint 调 judge，satisfied=true 才标 Done；judge 失败非致命（fallback 信任 agent）；`[goal].judge_enabled` / `.judge_model` config，默认关闭保持旧行为；16 unit test | ✅ P1 |
 | **`/distill` 自动技能提炼** — 扫描近期重复手工工作流，把高置信度候选打包成可复用 skill / subagent / command | README "Dream & Distill" | **已完成（2026-07-05，阶段 10，manual 档）**。`core/src/distill.rs`：`distill_prompt() -> &'static str` 静态 prompt 文本（对标 MiMo `agent/prompt/distill.txt`，适配本仓 `sessions.db` schema + `.dtcloud-code/skills/<name>/SKILL.md` 落盘 + 本仓无 subagent 配置文件概念故只 skill/command 两种形式）；`distill_task(focus) -> String` 拼 task body（对标 MiMo `command[index.DISTILL].template`）；`cli/commands/chat/handlers.rs` `/distill [focus]` slash 路由（`bg_manager.spawn` 跑 task，system prompt + task body 拼注入）；5 个 unit test；workspace 715/715。**范围取舍**：只做 manual `/distill`（对标 MiMo `command/index.ts Default.DISTILL`），不做 auto-distill（MiMo `auto-dream.ts` cron-bridge 橹时档，需 cron 调度器 + `distill.auto`/`interval_days` config，留后续）；不做自定义 subagent 资产文件（本仓子代理是运行时 spawn 非配置文件） | ✅ P1 |
 | **Compose Mode（spec-driven 全生命周期）** — 内建 skill 编排：plan→execute→code review→TDD→debug→verify→merge，从 spec 到交付 | README "Compose Mode" + `docs/compose/plans`、`docs/compose/reports` | `coordinator.rs` 是单次 plan+exec，无 spec→ship 全流程 | 🔵 P2 — 依赖 skill 体系先成型 |
@@ -387,8 +425,8 @@ OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑
 
 | 机制 | 源码 | 我们现状 | 优先级 |
 |------|------|---------|--------|
-| **git-centric 工作流（auto-commit + 归属）** — 每次 edit/apply 后自动 `git commit`，commit message 由模型生成并**带 co-authorship 归属**（`attribute_author`/`attribute_co_authored_by`），`/undo` = `git reset`，`/diff` 天然就是 `git diff`。我们 ROADMAP 6.5 想做的"文件变更追踪"，Aider **根本不追踪——直接交给 git**，把状态机外包给版本库 | `repo.py` `GitRepo.commit()` + `set_git_env()` 临时设置 `GIT_AUTHOR_*` | `undo.rs` 自建文件级 undo/redo 栈，无 auto-commit，`/diff` 待办 | 🔴 **P0**：git 原生、零状态机。这直接让 ROADMAP 6.5（变更追踪）+ Qwen worktree + `/undo`+`/diff` 四项**一并解决**——用 git 当 single source of truth，废弃自建栈 |
-| **Repo Map（tree-sitter + PageRank ranked tags）** — 用 tree-sitter 解析全仓提取符号 tag（`Tag=rel_fname,fname,line,name,kind`），按**引用图的 PageRank**给 tag 排序，塞进 system prompt 让模型"看到"仓库结构。`map_tokens` 可配（默认 1024 token 预算），带 diskcache 缓存（`.aider.tags.cache`）。**这正是我们 P0 待办 `ast_grep` 的工程级实现** | `repomap.py` `get_ranked_tags_map()` + `get_tags()` + sqlite/diskcache | `ast_grep` 待办（P0），无 repo map，模型对仓库结构是盲的 | 🔴 **P0**：直接补 `ast_grep` 待办的设计思路。Rust 生态有 `tree-sitter` crate，PageRank 排序算法可移植 |
+| ✅ **git-centric 工作流（auto-commit + 归属）** — **已完成 2026-07-03**：`crates/core/src/git_workflow.rs`（`GitWorkflow`：`open`/`commit_auto`/`undo`/`diff`/`log`），通过系统 `git` 二进制执行。每次写工具成功后按路径精准 `git add` + 自动提交，commit message 形如 `write_file: src/foo.rs`，body 带 Aider 式 `Co-Authored-By` 归属。仓库不存在则 `git init` + 配置本地 identity。**废弃** `undo.rs` 自建文件级 undo/redo 快照栈全删；斜杠命令重定向：`/undo`=`git reset`、`/diff`=`git diff`、`/changes`=`git log` | ✅ P0 |
+| ✅ **Repo Map（tree-sitter + PageRank ranked tags）** — **已完成 2026-07-03**：`crates/tool-codegraph/src/repo_map.rs`（725 行）walk 仓库 → 每文件 tree-sitter + grammar 自带 `TAGS_QUERY` 提取 `Tag{rel_fname,line,name,kind,is_def}` → 文件级引用图（跨文件引用建边，同文件自引用不计）→ PageRank 幂迭代（damping=0.85，dangling mass 重分配，收敛阈值 1e-6）→ 按 PageRank 分数塞 `max_tokens`（默认 1024，~4 char/token）token 预算，按文件分组渲染 outline。进程级 `RwLock<HashMap<PathBuf, CachedFile{mtime,tags}>>` 缓存（非 sqlite，零新依赖）。11 个 unit test | ✅ P0 |
 | **编辑格式工厂（~15 种）** — `wholefile`/`editblock`/`udiff`/`patch`/`editblock_func`/`editor_diff_fenced`…每种一个 Coder 子类 + prompt。有工业级实测对比（whole 最稳但贵，diff 最省但易错）。**指导我们 `edit_file` 的 prompt 设计和"何时用 whole vs diff"的取舍** | `coders/{wholefile,editblock,udiff,patch,...}_coder.py` 各带 `_prompts.py` | 单一 `edit_file`（old→new 精确替换）+ `write_file`（整文件） | 🟡 P1 — 优化项，非缺口 |
 
 #### Aider 对照小结
@@ -420,9 +458,9 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 ---
 
 > **七家对照汇总（Codex v3 / ZCode / OpenCode / MiMo-Code / Qwen-Code / Aider / Plandex）**：
-> - 🔴 **P0 最高 ROI**：bash 输出清洗（MiMo）、bash arity 规范化（OpenCode）、运行时权限可变+编辑/命令双轴（四家共识）、**git-centric 工作流（Aider，废弃自建 undo 栈）**、**Repo Map: tree-sitter+PageRank（Aider，补 ast_grep 待办）**、Git worktree 隔离（Qwen）
-> - 🟡 **P1 共识项**：多层 AGENTS.md+CLAUDE.md、per-path 文件 ACL（Codex）、网络沙箱（Codex）、Goal/Stop judge（MiMo）、~~~~subagents（OpenCode/Qwen）~~已落地~~、编辑格式工厂（Aider，非缺口）、**Build→Apply 提案层（Plandex，read-only 进阶）**。**注**：/distill（MiMo）已 ✅ 落地（阶段 10 manual 档）移入此注，上排 P0 已含 git-centric/Repo Map/worktree
-> - 🔵 **P3**：Guardian LLM（Codex）、Compose（MiMo）、ACP 协议化（Qwen）、Channels（Qwen≈ZCode）、Remote（ZCode）、Max Mode/Voice（MiMo）、**Plan 版本树+三态 rewind（Plandex，重型备选，与 Aider 路线对立）**
+> - 🔴 **P0 最高 ROI**（全 ✅ 落地）：bash 输出清洗（MiMo）、bash arity 规范化（OpenCode）、运行时权限可变+编辑/命令双轴（四家共识）、**git-centric 工作流（Aider，废弃自建 undo 栈）**、**Repo Map: tree-sitter+PageRank（Aider，补 ast_grep 待办）**、Git worktree 隔离（Qwen）、per-path 文件 ACL（Codex）
+> - 🟡 **P1 共识项**（全 ✅ 落地）：多层 AGENTS.md+CLAUDE.md、Goal/Stop judge（MiMo）、subagents（OpenCode/Qwen）、Build→Apply 提案层（Plandex，read-only 进阶——本仓走 Plan/Build 双主代理路线对标 OpenCode 落地）、`/distill`（MiMo manual+auto）、Edit History 逐文件裁决（ZCode）、per-agent identity（OpenCode）、Hook 引擎轩量（AtomCode）、Cross-batch loop guard（AtomCode）、Skill expand 协议+frontmatter+namespace（AtomCode）、per-skill tool ACL（AtomCode）、reasoning_content streaming（AtomCode）、agent self-verify（AtomCode）、`/skill` 菜单 UI（AtomCode）、tool output truncation（AtomCode）
+> - 🔵 **P3 剩余**（重型 ROI 存疑，开做前需与用户确认范围）：Guardian LLM（Codex）、Compose（MiMo）、ACP 协议化（Qwen）、Channels（Qwen≈ZCode）、Remote Workspace 档C（ZCode/Codex exec-server Noise+WebSocket）、Max Mode/Voice（MiMo）、**Plan 版本树+三态 rewind（Plandex，重型备选，与 Aider 路线对立）**、真双 agent 实例并存可热切换（OpenCode Effect-native 多 Tab IDE 形态）、Hook 引擎完整执行器（AtomCode）、`/skill` 菜单 UI TUI 面板（AtomCode）
 >
 > **去重后的实现排期建议**（纯逻辑→纯工程→架构→迁移）：
 > 1. ✅ **bash 输出清洗 + arity 规范化**（MiMo/OpenCode，纯逻辑立竿见影）— **已完成 2026-07-02**
