@@ -16,7 +16,7 @@
 
 ```
 cargo build --workspace        # 全量编译
-cargo test --workspace         # 全量测试(当前 769)
+cargo test --workspace         # 全量测试(当前 987)
 cargo clippy --workspace --all-targets   # 必须 0 warning 才算完成
 cargo fmt                      # 提交前必跑
 ```
