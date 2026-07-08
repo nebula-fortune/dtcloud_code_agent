@@ -54,7 +54,7 @@ impl HookEvent {
     /// Parse from snake-case name; lenient: trims + ASCII-case-insensitive.
     /// Unknown → `None` (对标参仓 serde 容错:未知 event 不 panic).
     #[must_use]
-    pub fn from_str(name: &str) -> Option<Self> {
+    pub fn parse(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "pre_tool_use" | "pre-tool-use" | "pretooluse" => Some(Self::PreToolUse),
             "post_tool_use" | "post-tool-use" | "posttooluse" => Some(Self::PostToolUse),
