@@ -936,7 +936,9 @@ pub async fn run_tui(
                                     let count = agent.session().messages().len();
                                     format!("当前会话: {} 条消息", count)
                                 }
-                                "/undo" | "/diff" | "/changes" | _ => unreachable!(), // handled above or unchanged
+                                _ => {
+                                    format!("\x1b[33m未知命令: {}\x1b[0m\n输入 /help 查看可用命令", user_input)
+                                }
                             };
                             app.entries.push(ChatEntry::System(result));
                             continue;
