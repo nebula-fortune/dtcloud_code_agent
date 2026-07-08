@@ -580,7 +580,7 @@ mod tests {
         let (_d, wf) = fresh_repo();
         let f = _d.0.join("tracked.txt");
         std::fs::write(&f, b"original").unwrap();
-        wf.commit_auto("write_file", &[f.clone()], None);
+        wf.commit_auto("write_file", std::slice::from_ref(&f), None);
         // Hand-edit after commit.
         std::fs::write(&f, b"modified").unwrap();
         assert!(wf.changed_files().contains(&"tracked.txt".to_string()));
