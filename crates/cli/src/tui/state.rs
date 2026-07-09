@@ -143,6 +143,65 @@ impl Default for FilePicker {
     }
 }
 
+/// Skill picker state for Ctrl+K skill panel.
+#[derive(Debug, Clone)]
+pub struct SkillPicker {
+    /// All user-invocable skills, loaded once.
+    pub skills: Vec<dtcloud_code_core::skills::Skill>,
+    /// Currently highlighted index.
+    pub selected: usize,
+    /// Whether the picker is open.
+    pub active: bool,
+}
+
+impl SkillPicker {
+    pub fn new() -> Self {
+        Self {
+            skills: Vec::new(),
+            selected: 0,
+            active: false,
+        }
+    }
+
+    /// Load skills from registries.
+    pub fn refresh(&mut self) {
+        let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+        registry.load_all();
+        self.skills = registry
+            .list()
+            .into_iter()
+            .filter(|s| s.user_invocable)
+            .cloned()
+            .collect();
+        self.selected = 0;
+    }
+
+    /// Select the currently highlighted skill name, if any.
+    pub fn selected_name(&self) -> Option<String> {
+        self.skills.get(self.selected).map(|s| s.name.clone())
+    }
+
+    /// Build the agent input for the selected skill: `/skill <name> [hint]`.
+    /// Returns empty string if no skill is selected.
+    pub fn build_input(&self) -> String {
+        self.selected_name()
+            .map(|name| {
+                let hint = self.skills[self.selected]
+                    .argument_hint
+                    .as_deref()
+                    .unwrap_or("");
+                format!("/skill {name} {hint}").trim().to_string()
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl Default for SkillPicker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,
@@ -197,6 +256,8 @@ pub struct App {
     /// YOLO mode (auto-approve, no gate). Drives the conditional `⚠ YOLO`
     /// badge — high priority so it stays visible even on narrow terminals.
     pub yolo: bool,
+    /// Skill picker (Ctrl+K): overlay that lists user-invocable skills.
+    pub skill_picker: SkillPicker,
 }
 
 impl Default for App {
@@ -232,6 +293,7 @@ impl App {
             session_start: None,
             git_branch: String::new(),
             yolo: false,
+            skill_picker: SkillPicker::new(),
         }
     }
 

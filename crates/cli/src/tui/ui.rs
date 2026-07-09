@@ -40,6 +40,11 @@ pub fn render(f: &mut Frame, app: &App) {
     if app.show_changes {
         render_changes_panel(f, app);
     }
+
+    // Skill picker overlay (toggle with Ctrl+K).
+    if app.skill_picker.active {
+        render_skill_picker(f, app);
+    }
 }
 
 /// The chat area rect given the full terminal area. Mirrors the vertical
@@ -809,4 +814,86 @@ fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
             ))
         })
         .collect()
+}
+
+/// Render the skill picker overlay (Ctrl+K).
+fn render_skill_picker(f: &mut Frame, app: &App) {
+    let area = f.area();
+    // Popup: centered, 50% width, max 60% height.
+    let popup_w = (area.width as usize).clamp(40, 80) as u16;
+    let popup_h = (area.height as usize).clamp(8, 24) as u16;
+    let x = (area.width.saturating_sub(popup_w)) / 2;
+    let y = (area.height.saturating_sub(popup_h)) / 3; // slightly above center
+    let popup = Rect::new(x, y, popup_w, popup_h);
+
+    // Clear the area behind the popup.
+    f.render_widget(Clear, popup);
+
+    let skills = &app.skill_picker.skills;
+    let selected = app.skill_picker.selected;
+
+    // Build list items.
+    let items: Vec<ListItem> = if skills.is_empty() {
+        vec![ListItem::new(Line::from(Span::styled(
+            "  (no user-invocable skills loaded)",
+            Style::default().fg(Color::DarkGray),
+        )))]
+    } else {
+        skills
+            .iter()
+            .enumerate()
+            .map(|(i, skill)| {
+                let prefix = if i == selected { "▸ " } else { "  " };
+                let name = &skill.name;
+                let desc = if skill.description.is_empty() {
+                    ""
+                } else {
+                    &skill.description
+                };
+                let hint = skill.argument_hint.as_deref().unwrap_or("");
+                let style = if i == selected {
+                    Style::default().fg(Color::Black).bg(Color::Cyan)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                let name_style = if i == selected {
+                    style
+                } else {
+                    Style::default().fg(Color::Cyan)
+                };
+                let hint_part = if hint.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{hint}]")
+                };
+                let desc_part = if desc.is_empty() {
+                    String::new()
+                } else {
+                    format!("  {}", desc.chars().take(40).collect::<String>())
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(prefix, style),
+                    Span::styled(name.to_string(), name_style),
+                    Span::styled(hint_part, Style::default().fg(Color::Yellow)),
+                    Span::styled(desc_part, Style::default().fg(Color::DarkGray)),
+                ]))
+            })
+            .collect()
+    };
+
+    let list = List::new(items)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Skills (↑↓ 选择 · Enter 调用 · Esc/q 关闭) ")
+                .title_alignment(ratatui::layout::Alignment::Center)
+                .border_style(Style::default().fg(Color::Cyan)),
+        )
+        .highlight_style(
+            Style::default()
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        );
+
+    f.render_widget(list, popup);
 }

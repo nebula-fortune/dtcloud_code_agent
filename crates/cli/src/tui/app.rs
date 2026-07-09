@@ -21,6 +21,19 @@ impl App {
         if self.file_picker.active {
             return self.handle_picker_key(key);
         }
+        // Skill picker takes priority when active.
+        if self.skill_picker.active {
+            return self.handle_skill_picker_key(key);
+        }
+
+        // Ctrl+K — open the skill picker overlay.
+        if key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('K'))
+        {
+            self.skill_picker.refresh();
+            self.skill_picker.active = true;
+            return None;
+        }
 
         match key.code {
             KeyCode::Enter => {
@@ -180,6 +193,51 @@ impl App {
             }
             KeyCode::Esc => {
                 self.exit_picker_strip_query();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Handle keys while the skill picker (Ctrl+K) is active.
+    fn handle_skill_picker_key(&mut self, key: KeyEvent) -> Option<String> {
+        match key.code {
+            KeyCode::Up => {
+                if self.skill_picker.selected > 0 {
+                    self.skill_picker.selected -= 1;
+                }
+                None
+            }
+            KeyCode::Down => {
+                let max = self.skill_picker.skills.len().saturating_sub(1);
+                if self.skill_picker.selected < max {
+                    self.skill_picker.selected += 1;
+                }
+                None
+            }
+            KeyCode::Home => {
+                self.skill_picker.selected = 0;
+                None
+            }
+            KeyCode::End => {
+                self.skill_picker.selected = self.skill_picker.skills.len().saturating_sub(1);
+                None
+            }
+            KeyCode::Enter => {
+                let input = self.skill_picker.build_input();
+                self.skill_picker.active = false;
+                if !input.is_empty() {
+                    self.entries.push(ChatEntry::user(input.clone()));
+                    self.input.clear();
+                    self.cursor_pos = 0;
+                    Some(input)
+                } else {
+                    self.skill_picker.refresh();
+                    None
+                }
+            }
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                self.skill_picker.active = false;
                 None
             }
             _ => None,
