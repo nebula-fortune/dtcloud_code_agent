@@ -524,6 +524,48 @@ pub async fn run_tui(
                             continue;
                         }
 
+                        // `!cmd` — local shell (对标参仓 `services.rs` `handle_local_shell`).
+                        // Execute the command directly, WITHOUT going through the agent.
+                        if let Some(cmd) = user_input.strip_prefix('!') {
+                            let cmd = cmd.trim();
+                            if !cmd.is_empty() {
+                                app.entries.push(ChatEntry::System(format!("$ {cmd}")));
+                                match tokio::process::Command::new("sh")
+                                    .arg("-c")
+                                    .arg(cmd)
+                                    .output()
+                                    .await
+                                {
+                                    Ok(output) => {
+                                        if !output.stdout.is_empty() {
+                                            let s = String::from_utf8_lossy(&output.stdout);
+                                            app.entries
+                                                .push(ChatEntry::System(s.trim_end().to_string()));
+                                        }
+                                        if !output.stderr.is_empty() {
+                                            let s = String::from_utf8_lossy(&output.stderr);
+                                            app.entries.push(ChatEntry::System(format!(
+                                                "\x1b[31m{}\x1b[0m",
+                                                s.trim_end()
+                                            )));
+                                        }
+                                        if !output.status.success() {
+                                            app.entries.push(ChatEntry::System(format!(
+                                                "\x1b[31mexit code: {}\x1b[0m",
+                                                output.status
+                                            )));
+                                        }
+                                    }
+                                    Err(e) => {
+                                        app.entries.push(ChatEntry::System(format!(
+                                            "\x1b[31m命令错误: {e}\x1b[0m"
+                                        )));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+
                         // `/mode` — runtime hot-switch of sandbox+approval.
                         // Handled before the generic slash block because (a) it
                         // takes an argument and (b) it rebuilds Gate+Sandbox via
@@ -915,6 +957,9 @@ pub async fn run_tui(
                             && user_input != "/webui"
                             && !user_input.starts_with("/discard ")
                             && user_input != "/discard"
+                            && !user_input.starts_with("/resume ")
+                            && user_input != "/resume"
+                            && user_input != "/sessions"
                             && !matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
                         {
                             let result = match user_input.as_str() {
@@ -938,6 +983,8 @@ pub async fn run_tui(
                                     msg.push_str("  /distill [focus]  — 后台打包 skill\n");
                                     msg.push_str("  /skill [name] [args] — 调用 skill 模板\n");
                                     msg.push_str("  /webui            — 启动 web UI\n");
+                                    msg.push_str("  /sessions         — 列出已保存的会话\n");
+                                    msg.push_str("  /resume <id>      — 恢复指定会话\n");
                                     msg.push_str("  /bg <prompt>     — 后台执行任务\n");
                                     msg.push_str("  /quit, /q         — 退出");
                                     msg
@@ -958,6 +1005,57 @@ pub async fn run_tui(
                                 s if s == "/context" || s == "/compact" => {
                                     let count = agent.session().messages().len();
                                     format!("当前会话: {} 条消息", count)
+                                }
+                                "/sessions" => {
+                                    let sessions =
+                                        dtcloud_code_core::session_store::list_sessions();
+                                    if sessions.is_empty() {
+                                        "没有保存的会话。".to_string()
+                                    } else {
+                                        let mut msg = format!(
+                                            "\x1b[1m已保存的会话 ({}):\x1b[0m",
+                                            sessions.len()
+                                        );
+                                        for s in &sessions {
+                                            let title = if s.title.is_empty() {
+                                                &s.preview
+                                            } else {
+                                                &s.title
+                                            };
+                                            msg.push_str(&format!(
+                                                "\n  \x1b[36m{}\x1b[0m  [{} msg]  {}",
+                                                s.id.chars().take(16).collect::<String>(),
+                                                s.message_count,
+                                                title.chars().take(60).collect::<String>(),
+                                            ));
+                                        }
+                                        msg
+                                    }
+                                }
+                                s if s.starts_with("/resume ") => {
+                                    let id = s.strip_prefix("/resume").unwrap_or("").trim();
+                                    if id.is_empty() {
+                                        "用法: /resume <session-id>  (用 /sessions 列出)"
+                                            .to_string()
+                                    } else {
+                                        let msgs =
+                                            dtcloud_code_core::session_store::load_session(id);
+                                        match msgs {
+                                            Ok(msgs) if msgs.is_empty() => {
+                                                format!("会话 {id} 不存在或为空。")
+                                            }
+                                            Ok(_msgs) => {
+                                                let _ = agent.load_session_from(id);
+                                                format!(
+                                                    "\x1b[1;36m已恢复会话 {}\x1b[0m",
+                                                    id.chars().take(16).collect::<String>()
+                                                )
+                                            }
+                                            Err(e) => {
+                                                format!("恢复会话失败: {e}")
+                                            }
+                                        }
+                                    }
                                 }
                                 _ => {
                                     format!(
