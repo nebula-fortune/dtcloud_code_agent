@@ -1061,8 +1061,26 @@ pub async fn run_tui(
                                     )
                                 }
                                 s if s == "/context" || s == "/compact" => {
-                                    let count = agent.session().messages().len();
-                                    format!("当前会话: {} 条消息", count)
+                                    if s == "/compact" {
+                                        let result = agent.compact_session().await;
+                                        match result {
+                                            Ok(folded) => {
+                                                if folded == 0 {
+                                                    "没有可压缩的消息（消息太少或已是摘要）。"
+                                                        .to_string()
+                                                } else {
+                                                    let (msgs, tokens) = agent.context_stats();
+                                                    format!(
+                                                        "已压缩 {folded} 条消息。当前: {msgs} 消息 / ~{tokens} tokens"
+                                                    )
+                                                }
+                                            }
+                                            Err(e) => format!("\x1b[31m压缩失败: {e}\x1b[0m"),
+                                        }
+                                    } else {
+                                        let count = agent.session().messages().len();
+                                        format!("当前会话: {} 条消息", count)
+                                    }
                                 }
                                 "/sessions" => {
                                     let sessions =
@@ -1112,6 +1130,114 @@ pub async fn run_tui(
                                             Err(e) => {
                                                 format!("恢复会话失败: {e}")
                                             }
+                                        }
+                                    }
+                                }
+                                s if s.starts_with("/distill") => {
+                                    let focus = s.strip_prefix("/distill").unwrap_or("").trim();
+                                    let task = format!(
+                                        "{}\n\n---\n\n{}",
+                                        dtcloud_code_core::distill::distill_prompt(),
+                                        dtcloud_code_core::distill::distill_task(focus),
+                                    );
+                                    let provider = provider.clone();
+                                    let registry = registry.clone();
+                                    tokio::spawn(async move {
+                                        // Build a minimal agent to run the distill.
+                                        let cfg = dtcloud_code_core::agent::AgentConfig {
+                                            max_steps: 10,
+                                            system_prompt: task,
+                                            session_id: String::new(),
+                                            max_subagent_depth: 1,
+                                            context_window: 0,
+                                        };
+                                        let mut da = dtcloud_code_core::agent::Agent::new(
+                                            provider, registry, cfg,
+                                        );
+                                        let _ = da.run("Distill recent workflows and package high-confidence patterns as skills.").await;
+                                    });
+                                    "已启动 distill (后台运行)".to_string()
+                                }
+                                s if s.starts_with("/bg ") => {
+                                    let prompt = s.strip_prefix("/bg").unwrap_or("").trim();
+                                    if prompt.is_empty() {
+                                        "用法: /bg <prompt>  在后台执行任务".to_string()
+                                    } else {
+                                        let provider = provider.clone();
+                                        let registry = registry.clone();
+                                        let prompt_owned = prompt.to_string();
+                                        let prompt_display = prompt_owned.clone();
+                                        tokio::spawn(async move {
+                                            let cfg = dtcloud_code_core::agent::AgentConfig {
+                                                max_steps: 10,
+                                                system_prompt: String::new(),
+                                                session_id: String::new(),
+                                                max_subagent_depth: 1,
+                                                context_window: 0,
+                                            };
+                                            let mut ba = dtcloud_code_core::agent::Agent::new(
+                                                provider, registry, cfg,
+                                            );
+                                            let _ = ba.run(&prompt_owned).await;
+                                        });
+                                        format!("已启动后台任务: {prompt_display}")
+                                    }
+                                }
+                                s if s.starts_with("/plugin") => {
+                                    let rest = s.strip_prefix("/plugin").unwrap_or("").trim();
+                                    let mut parts = rest.split_whitespace();
+                                    match parts.next().unwrap_or("") {
+                                        "" => "用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string(),
+                                        "install" => {
+                                            let url = parts.next().unwrap_or("");
+                                            if url.is_empty() {
+                                                "用法: /plugin install <git-url>".to_string()
+                                            } else {
+                                                match dtcloud_code_core::plugin_install::install(url) {
+                                                    Ok(_) => format!("插件 {url} 安装成功"),
+                                                    Err(e) => format!("安装失败: {e}"),
+                                                }
+                                            }
+                                        }
+                                        "list" => {
+                                            match dtcloud_code_core::plugin_install::list_installed() {
+                                                Ok(list) if list.is_empty() =>
+                                                    "没有已安装的插件。".to_string(),
+                                                Ok(list) =>
+                                                    format!("已安装插件:\n{}", list.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join("\n")),
+                                                Err(e) => format!("列出插件失败: {e}"),
+                                            }
+                                        }
+                                        "remove" => {
+                                            let name = parts.next().unwrap_or("");
+                                            if name.is_empty() {
+                                                "用法: /plugin remove <名称>".to_string()
+                                            } else {
+                                                match dtcloud_code_core::plugin_install::remove(name) {
+                                                    Ok(true) => format!("已移除插件: {name}"),
+                                                    Ok(false) => format!("插件 '{name}' 未找到"),
+                                                    Err(e) => format!("移除失败: {e}"),
+                                                }
+                                            }
+                                        }
+                                        _ => "未知子命令。用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string(),
+                                    }
+                                }
+                                s if s.starts_with("/image") => {
+                                    let path = s.strip_prefix("/image").unwrap_or("").trim();
+                                    if path.is_empty() {
+                                        "用法: /image <路径>  读取图片文件".to_string()
+                                    } else {
+                                        let p = std::path::Path::new(path);
+                                        match std::fs::read(p) {
+                                            Ok(data) => {
+                                                format!(
+                                                    "Image file: {} ({} bytes)",
+                                                    p.display(),
+                                                    data.len()
+                                                )
+                                            }
+                                            Err(e) => format!("读取图片失败: {e}"),
                                         }
                                     }
                                 }
