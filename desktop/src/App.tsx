@@ -143,7 +143,8 @@ export function App() {
 
   return (
     <ErrorBoundary>
-      <div className="flex flex-col h-full">
+      <ToastProvider>
+        <div className="flex flex-col h-full">
         <TitleBar mode={mode} onModeChange={setMode} model="DeepSeek" />
 
         <div className="flex flex-1 min-h-0">
@@ -206,6 +207,7 @@ export function App() {
           onFileSelect={handleFileSelect}
         />
       </div>
+      </ToastProvider>
     </ErrorBoundary>
   );
 }
