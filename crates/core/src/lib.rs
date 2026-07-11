@@ -7,6 +7,7 @@ pub mod bg_session;
 pub mod compaction;
 pub mod coordinator;
 pub mod distill;
+pub mod dtcloud;
 pub mod error;
 pub mod git_workflow;
 pub mod goal;

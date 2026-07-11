@@ -105,13 +105,26 @@ pub fn existing_workspace_files() -> Vec<PathBuf> {
     out
 }
 
+/// Load the enterprise AI rules from `~/.dtcloud-code/company-ai-rules/`.
+pub fn load_company_ai_rules() -> Option<String> {
+    let base = crate::dtcloud::company_ai_rules_path();
+    let candidates = ["AGENTS.md", "CLAUDE.md", "README.md", "RULES.md"];
+    for name in &candidates {
+        let path = base.join(name);
+        if let Some(content) = read_nonempty(&path) {
+            return Some(content);
+        }
+    }
+    None
+}
+
 /// Build a system prompt that includes the merged global + workspace
 /// instruction layers.
 ///
-/// Layering (global injected first, workspace after — workspace is "more
-/// specific" and reads last, matching OpenCode's append-then-the-model-sees-
-/// latest ordering). Exact-duplicate bodies are collapsed so a
-/// `CLAUDE.md` symlinked to `AGENTS.md` injects once.
+/// Layering (global injected first, enterprise AI rules second, workspace
+/// last — workspace is "most specific" and reads last, matching OpenCode's
+/// append-then-the-model-sees-latest ordering). Exact-duplicate bodies are
+/// collapsed so a `CLAUDE.md` symlinked to `AGENTS.md` injects once.
 #[must_use]
 pub fn build_system_prompt(base_prompt: &str) -> String {
     let mut prompt = base_prompt.to_string();
@@ -126,7 +139,15 @@ pub fn build_system_prompt(base_prompt: &str) -> String {
             seen.push(global);
         }
     }
-    // Workspace second (most specific — project/repo conventions).
+    // Enterprise AI rules second (DTCloud-specific coding conventions).
+    if let Some(ai_rules) = load_company_ai_rules() {
+        if !seen.contains(&ai_rules) {
+            prompt.push_str("\n\n## Enterprise AI Development Rules\n\n");
+            prompt.push_str(&ai_rules);
+            seen.push(ai_rules);
+        }
+    }
+    // Workspace last (most specific — project/repo conventions).
     if let Some(workspace) = load_workspace_instructions() {
         if !seen.contains(&workspace) {
             prompt.push_str("\n\n## Project Instructions\n\n");

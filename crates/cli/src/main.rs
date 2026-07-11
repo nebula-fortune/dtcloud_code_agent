@@ -196,8 +196,20 @@ enum Commands {
         #[arg(long, default_value = "atomgit")]
         issuer: String,
     },
-    /// Analyze project and generate .dtcloud-code.md with conventions.
-    Init,
+    /// Analyze project and generate AGENTS.md with conventions.
+    /// Use `dtcloud` to initialize a DTCloud project.
+    Init {
+        /// Optional mode: "dtcloud" for DTCloud project initialization.
+        mode: Option<String>,
+    },
+    /// Create a new DTCloud project and set up the development environment.
+    New {
+        /// Project type: "dtcloud" or "odoo" (default: dtcloud).
+        #[arg(default_value = "dtcloud")]
+        project_type: String,
+        /// Project name / directory name.
+        name: Option<String>,
+    },
 }
 
 #[tokio::main]
@@ -446,7 +458,13 @@ async fn main() -> anyhow::Result<()> {
             port,
         }) => commands::login::login(&issuer, client_id, client_secret, port).await?,
         Some(Commands::Logout { issuer }) => commands::login::logout(&issuer)?,
-        Some(Commands::Init) => commands::init::init()?,
+        Some(Commands::New {
+            project_type,
+            name,
+        }) => {
+            commands::new_project(&project_type, name.as_deref()).await?;
+        }
+        Some(Commands::Init { mode }) => commands::init::init(mode.as_deref())?,
         Some(Commands::Setup) => commands::setup().await?,
     }
 

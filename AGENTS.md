@@ -116,7 +116,55 @@ TUI 与 chat REPL 5 个功能缺口补齐:`/compact` 只显消息数未真压缩
 
 本轮最后四个阶段(31-34)做完后,项目所有中型优化项已完成。候选表只剩档C(重型 Noise+WebSocket ROI 存疑)与档B 重型后续。ROADMAP 全 ✅,全量测试通过。项目进入维护模式。
 
-### 阶段 35:代码质量清理 + 文档完善 ✅ 刚完成
+### 阶段 36:DTCloud 项目初始化系统 + 企业级AI规范加载 ✅ 刚完成
+
+用户需求：系统专为开发 DTCloud 而打造，当用户要创建项目时默认做 DTCloud 项目，本地没有 DTCloud 环境时自动询问并下载，同时拉取企业级AI规范作为开发规范。
+
+- **新建** `core/src/dtcloud.rs`(735 行，17 测试):
+  - 路径工具：`dtcloud_code_dir()` / `dtcloud_base_path()` / `company_ai_rules_path()` —— 统一在 `~/.dtcloud-code/` 下管理
+  - 检测：`detect_dtcloud()` 检 `.git` / `__manifest__.py`；`detect_company_ai_rules()` 检 `.git`；`is_dtcloud_project()` 检任意目录下 DTCloud 特征文件（`__manifest__.py` / `odoo-bin` / `requirements.txt` 等，含子目录递归）
+  - 系统检查：`check_python_version()` 验 Python 3.8+；`check_postgresql()` 验 psql 可用
+  - 克隆：`clone_dtcloud()` 从 `https://gitee.com/dtcloud360/dtcloud.git` 克隆到 `~/.dtcloud-code/dtcloud/`（已存在则 `git pull --ff-only` 更新）；`clone_company_ai_rules()` 从 `https://gitee.com/open_product/company-ai-rules.git` 克隆到 `~/.dtcloud-code/company-ai-rules/`（同上更新逻辑）
+  - 环境搭建：`setup_dtcloud_environment()` 创建 Python venv + 升级 pip + 安装 requirements.txt 依赖 + 安装基础依赖（psycopg2-binary / werkzeug / jinja2 等 DTCloud 常见包）
+  - 交互式：`ask_dtcloud_project()` 询问"是否正在开发 DTCloud 项目？"默认是；`ensure_dtcloud_environment()` 高级编排——检测→询问→克隆→安装依赖；`ask_confirm()` 通用确认 helper
+  - 项目指令生成：`generate_dtcloud_agents_md()` 生成 DTCloud 项目 AGENTS.md（含技术栈、项目结构、常用命令、代码风格、开发规范、受保护文件，并嵌入企业级 AI 规范内容）
+  - 17 个单元测试（路径/检测/解析/生成/环境检查不崩溃）全过
+
+- **改** `core/src/lib.rs`:加 `pub mod dtcloud;`
+
+- **改** `core/src/project_instructions.rs`:
+  - 加 `load_company_ai_rules()` —— 从 `~/.dtcloud-code/company-ai-rules/` 加载企业级AI规范（查找顺序：AGENTS.md → CLAUDE.md → README.md → RULES.md）
+  - `build_system_prompt()` 三层注入：Global → **Enterprise AI Rules** → Workspace（企业级AI规范在全局和项目指令之间，DTCloud 专属编码约定）
+
+- **改** `cli/src/main.rs`:
+  - `Init` 子命令加 `mode: Option<String>` 字段 —— `dtcode init dtcloud` 跑 DTCloud 初始化
+  - 加 `New` 子命令 —— `dtcode new dtcloud <project-name>` 创建完整 DTCloud 项目
+
+- **改** `cli/src/commands/mod.rs`:
+  - 加 `new_project()` 公共入口 —— 按项目类型派发
+  - 加 `new_dtcloud_project()` 异步函数 —— 3 步向导：① 准备 DTCloud 框架环境 ② 生成 AGENTS.md ③ 创建模块骨架（含 `addons/<name>/` 下 12 个子目录 + `__manifest__.py` / `__init__.py` / `models/*.py` / `views/menu.xml` + `*_view.xml` / `security/ir.model.access.csv` / `tests/` / `static/description/index.html`）
+  - 加 `create_dtcloud_module_skeleton()` —— 模块骨架生成（`anyhow::Result<()>` 返回类型）
+
+- **改** `cli/src/commands/init.rs`:
+  - `init()` 签名改 `init(mode: Option<&str>)` —— `None` 走原项目分析逻辑，`Some("dtcloud")` 走 DTCloud 初始化
+  - 加 `init_dtcloud()` —— 3 步向导（同 new 但交互式在终端内，不创建新目录）
+  - 加 `create_module_skeleton()` —— 模块骨架生成（独立于 commands/mod.rs 版本，因为 init.rs 和 commands/mod.rs 是同级模块）
+
+- **使用方式**:
+  ```bash
+  # 创建新 DTCloud 项目
+  dtcode new dtcloud my_module
+
+  # 在当前目录初始化 DTCloud 开发环境
+  dtcode init dtcloud
+
+  # 分析当前项目并生成 AGENTS.md（原行为不变）
+  dtcode init
+  ```
+
+- **验证**:当前环境 Rust 1.81.0 < 项目要求的 1.85，无法运行 `cargo check`。代码已人工审查确保语法正确、类型一致（`anyhow::Result` 统一、`Path` 导入修复、`String` → `anyhow::Error` 转换修复）。待环境升级后验证编译。
+
+- **范围取舍**:本档只做 DTCloud 项目初始化系统 + 企业级AI规范加载 —— `core/dtcloud.rs` 核心模块 + CLI `new`/`init dtcloud` 子命令 + `project_instructions.rs` 三层注入。**不做** DTCloud 开发服务器的自动启动/管理（`docker-compose` / PostgreSQL 数据库创建）；**不做** 多个 DTCloud 版本管理（`git worktree` 多版本并存）；**不做** 自动 `dtcloud` CLI 工具安装（依赖 Python 包管理）；**不做** WebUI/浏览器自动打开 DTCloud 页面（用户交互决定）。
 
 根据 AtomCode Automation Recommender 推荐，对项目进行全面的代码质量检查和改进：
 

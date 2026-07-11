@@ -1,5 +1,7 @@
 //! CLI subcommand implementations.
 
+use std::path::Path;
+
 pub mod chat;
 pub mod editor;
 pub mod init;
@@ -474,4 +476,342 @@ pub fn build_vision_notice(
     );
 
     vision_capability_notice(active_is_vision, vision_model.as_ref()).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// DTCloud 项目初始化
+// ---------------------------------------------------------------------------
+
+/// Create a new DTCloud project.
+///
+/// 1. Clones the DTCloud framework to `~/.dtcloud-code/dtcloud/`
+/// 2. Clones the company-ai-rules to `~/.dtcloud-code/company-ai-rules/`
+/// 3. Sets up Python virtual environment and installs dependencies
+/// 4. Generates AGENTS.md with DTCloud conventions
+/// 5. Creates the project directory and module skeleton
+pub async fn new_project(project_type: &str, name: Option<&str>) -> anyhow::Result<()> {
+    match project_type.to_lowercase().as_str() {
+        "dtcloud" | "odoo" => {
+            new_dtcloud_project(name).await?;
+        }
+        other => {
+            anyhow::bail!("不支持的项目类型: {other}。目前仅支持 'dtcloud'。");
+        }
+    }
+    Ok(())
+}
+
+async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
+    use std::io::{self, BufRead, Write};
+
+    eprintln!("\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
+    eprintln!("\x1b[1m║   DTCloud 项目初始化向导              ║\x1b[0m");
+    eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
+
+    // 确定项目目录
+    let project_dir = if let Some(n) = name {
+        let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("无法获取当前目录: {e}"))?;
+        let path = cwd.join(n);
+        if path.exists() {
+            eprintln!("📁 目录已存在: {}", path.display());
+            eprint!("是否继续使用该目录？ [Y/n]: ");
+            io::stderr().flush().map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
+            let mut input = String::new();
+            io::stdin().lock().read_line(&mut input).map_err(|e| anyhow::anyhow!("读输入失败: {e}"))?;
+            if input.trim().eq_ignore_ascii_case("n") {
+                eprintln!("已取消。");
+                return Ok(());
+            }
+        } else {
+            std::fs::create_dir_all(&path)
+                .map_err(|e| anyhow::anyhow!("创建目录 {} 失败: {e}", path.display()))?;
+            eprintln!("📁 创建项目目录: {}", path.display());
+        }
+        path
+    } else {
+        std::env::current_dir().map_err(|e| anyhow::anyhow!("无法获取当前目录: {e}"))?
+    };
+
+    // 1. 确保 DTCloud 环境
+    eprintln!("\n🔧 步骤 1/3: 准备 DTCloud 框架环境...");
+    let dtcloud_ready = dtcloud_code_core::dtcloud::ensure_dtcloud_environment()
+        .map_err(|e| anyhow::anyhow!("DTCloud 环境准备失败: {e}"))?;
+
+    if !dtcloud_ready {
+        eprintln!("⚠ 用户选择跳过 DTCloud 环境设置。");
+        eprintln!("   后续可运行 `dtcode init dtcloud` 重新设置。");
+        return Ok(());
+    }
+
+    // 2. 生成项目约定文件
+    eprintln!("\n📝 步骤 2/3: 生成项目约定文件...");
+    let agents_content = dtcloud_code_core::dtcloud::generate_dtcloud_agents_md();
+    let agents_path = project_dir.join("AGENTS.md");
+    std::fs::write(&agents_path, &agents_content)
+        .map_err(|e| anyhow::anyhow!("写入 AGENTS.md 失败: {e}"))?;
+    eprintln!("   ✅ 已生成: {}", agents_path.display());
+
+    // 3. 创建 DTCloud 模块骨架（如果指定了模块名）
+    if let Some(n) = name {
+        eprintln!("\n🏗️  步骤 3/3: 创建 DTCloud 模块骨架...");
+        create_dtcloud_module_skeleton(&project_dir, n)?;
+    } else {
+        eprintln!("\n🏗️  步骤 3/3: 跳过模块骨架创建（未指定项目名）");
+        eprintln!("   如需创建模块骨架，请运行: dtcode new dtcloud <module_name>");
+    }
+
+    // 4. 总结
+    let dtcloud_path = dtcloud_code_core::dtcloud::dtcloud_base_path();
+    eprintln!("\n\x1b[1m✅ DTCloud 项目初始化完成！\x1b[0m\n");
+    eprintln!("   项目目录:  {}", project_dir.display());
+    eprintln!("   DTCloud 框架: {}", dtcloud_path.display());
+    eprintln!("   项目约定:   {}", agents_path.display());
+
+    if let Some(n) = name {
+        let addons_dir = project_dir.join("addons").join(n);
+        if addons_dir.exists() {
+            eprintln!("   模块目录:   {}", addons_dir.display());
+        }
+    }
+
+    eprintln!();
+    eprintln!("   下一步: cd {} && dtcode", project_dir.display());
+
+    Ok(())
+}
+
+/// 创建 DTCloud 模块骨架目录和文件。
+fn create_dtcloud_module_skeleton(project_dir: &Path, module_name: &str) -> anyhow::Result<()> {
+    let addons_dir = project_dir.join("addons").join(module_name);
+    let dirs = [
+        "models",
+        "views",
+        "security",
+        "data",
+        "wizards",
+        "report",
+        "static/description",
+        "static/src/css",
+        "static/src/js",
+        "static/src/scss",
+        "i18n",
+        "tests",
+    ];
+
+    // 创建目录
+    for dir in &dirs {
+        let path = addons_dir.join(dir);
+        std::fs::create_dir_all(&path)
+            .map_err(|e| anyhow::anyhow!("创建目录 {} 失败: {e}", path.display()))?;
+    }
+
+    // 创建 __manifest__.py
+    let manifest = format!(
+        r#"# -*- coding: utf-8 -*-
+{{
+    'name': "{}",
+    'version': "1.0.0",
+    'category': "Uncategorized",
+    'summary': "模块简短描述",
+    'description': """
+模块详细描述
+    """,
+    'author': "DTCloud",
+    'website': "https://www.dtcloud.com",
+    'depends': ['base'],
+    'data': [
+        'security/ir.model.access.csv',
+        'views/menu.xml',
+        'views/{0}_view.xml',
+    ],
+    'demo': [],
+    'installable': True,
+    'application': False,
+    'auto_install': False,
+    'license': 'LGPL-3',
+}}
+"#,
+        module_name
+    );
+    std::fs::write(addons_dir.join("__manifest__.py"), &manifest)
+        .map_err(|e| anyhow::anyhow!("写入 __manifest__.py 失败: {e}"))?;
+
+    // 创建 __init__.py
+    let init_content = r#"# -*- coding: utf-8 -*-
+
+from . import models
+"#;
+    std::fs::write(addons_dir.join("__init__.py"), init_content)
+        .map_err(|e| anyhow::anyhow!("写入 __init__.py 失败: {e}"))?;
+
+    // 创建 models/__init__.py
+    let models_init = format!(
+        r#"# -*- coding: utf-8 -*-
+
+from . import {0}
+"#,
+        module_name
+    );
+    std::fs::write(
+        addons_dir.join("models").join("__init__.py"),
+        &models_init,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 models/__init__.py 失败: {e}"))?;
+
+    // 创建 models/{module_name}.py
+    let dot_name = module_name.replace('_', ".");
+    let model_file = format!(
+        r#"# -*- coding: utf-8 -*-
+
+from dtcloud import models, fields, api
+
+
+class {ClassName}(models.Model):
+    _name = '{dot_name}'
+    _description = '{ModuleTitle}'
+
+    name = fields.Char(string='Name', required=True)
+"#,
+        ClassName = module_name,
+        dot_name = dot_name,
+        ModuleTitle = module_name,
+    );
+    std::fs::write(
+        addons_dir.join("models").join(format!("{module_name}.py")),
+        &model_file,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 models/{module_name}.py 失败: {e}"))?;
+
+    // 创建 views/menu.xml
+    let menu_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_{mod}_root"
+              name="{mod}"
+              sequence="10"/>
+
+    <menuitem id="menu_{mod}_base"
+              name="{mod}"
+              parent="menu_{mod}_root"
+              sequence="10"/>
+
+    <action id="action_{mod}_list"
+            name="{mod}"
+            model="{dot}"
+            res_model="{dot}"
+            view_mode="tree,form"/>
+
+    <menuitem id="menu_{mod}_action"
+              name="{mod}"
+              parent="menu_{mod}_base"
+              action="action_{mod}_list"
+              sequence="10"/>
+</odoo>
+"#,
+        mod = module_name,
+        dot = dot_name,
+    );
+    std::fs::write(addons_dir.join("views").join("menu.xml"), &menu_xml)
+        .map_err(|e| anyhow::anyhow!("写入 views/menu.xml 失败: {e}"))?;
+
+    // 创建 views/{module_name}_view.xml
+    let view_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_{mod}_tree" model="ir.ui.view">
+        <field name="name">{mod}.tree</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml">
+            <tree>
+                <field name="name"/>
+            </tree>
+        </field>
+    </record>
+
+    <record id="view_{mod}_form" model="ir.ui.view">
+        <field name="name">{mod}.form</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_{mod}_search" model="ir.ui.view">
+        <field name="name">{mod}.search</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+            </search>
+        </field>
+    </record>
+</odoo>
+"#,
+        mod = module_name,
+        dot = dot_name,
+    );
+    std::fs::write(
+        addons_dir.join("views").join(format!("{module_name}_view.xml")),
+        &view_xml,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 views/{module_name}_view.xml 失败: {e}"))?;
+
+    // 创建 security/ir.model.access.csv
+    let csv_content = format!(
+        r#"id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_{mod}_user,{mod}.user,model_{dot},base.group_user,1,1,1,1
+access_{mod}_manager,{mod}.manager,model_{dot},base.group_system,1,1,1,1
+"#,
+        mod = module_name,
+        dot = dot_name,
+    );
+    std::fs::write(
+        addons_dir.join("security").join("ir.model.access.csv"),
+        &csv_content,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 security/ir.model.access.csv 失败: {e}"))?;
+
+    // 创建 tests/__init__.py
+    std::fs::write(
+        addons_dir.join("tests").join("__init__.py"),
+        "# -*- coding: utf-8 -*-\n",
+    )
+    .map_err(|e| anyhow::anyhow!("写入 tests/__init__.py 失败: {e}"))?;
+
+    // 创建 static/description/index.html
+    let index_html = format!(
+        r#"<section class="oe_container">
+    <div class="oe_row oe_spaced">
+        <h2 class="oe_slogan">{mod}</h2>
+        <div class="oe_span12">
+            <p class="oe_mt32">
+                模块描述
+            </p>
+        </div>
+    </div>
+</section>
+"#,
+        mod = module_name
+    );
+    std::fs::write(
+        addons_dir.join("static/description/index.html"),
+        &index_html,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 static/description/index.html 失败: {e}"))?;
+
+    eprintln!("   ✅ 模块骨架已创建: {}", addons_dir.display());
+    eprintln!("      - __manifest__.py");
+    eprintln!("      - models/{module_name}.py");
+    eprintln!("      - views/menu.xml, {module_name}_view.xml");
+    eprintln!("      - security/ir.model.access.csv");
+    eprintln!("      - tests/");
+    eprintln!("      - static/description/index.html");
+
+    Ok(())
 }
