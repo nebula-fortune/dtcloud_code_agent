@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { renderMarkdown, getToolIcon, formatTime } from "../utils";
-import { ref, nextTick, onMounted, watch } from "vue";
+import { ref, nextTick, onMounted, onBeforeUnmount, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ContextPicker from "./ContextPicker.vue";
@@ -41,6 +41,7 @@ const elapsed = ref(0);
 const chatRef = ref<HTMLElement | null>(null);
 let msgId = 0;
 let timer: number | null = null;
+let doneChecker: number | null = null;
 
 // # 上下文引用
 const contextPickerVisible = ref(false);
@@ -175,8 +176,9 @@ const send = async () => {
     });
 
     const checkDone = setInterval(() => {
-      if (!streaming.value) { clearInterval(checkDone); unlisten(); }
+      if (!streaming.value) { clearInterval(checkDone); unlisten(); doneChecker = null; }
     }, 500);
+    doneChecker = checkDone;
 
     await invoke("chat_send", { message: text });
   } catch (e) {
@@ -212,6 +214,12 @@ onMounted(() => {
   invoke<Message[]>("chat_history").then((h) => {
     if (h && h.length > 0) { messages.value = h; scrollToBottom(); }
   }).catch(() => {});
+});
+
+// 组件卸载时清理所有定时器，避免 interval 泄漏 + 操作已卸载的响应式数据。
+onBeforeUnmount(() => {
+  stopTimer();
+  if (doneChecker) { clearInterval(doneChecker); doneChecker = null; }
 });
 </script>
 

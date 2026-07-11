@@ -130,13 +130,15 @@ pub async fn write_file(path: String, content: String) -> Result<(), String> {
 // AI 聊天命令
 // ---------------------------------------------------------------------------
 
-/// 初始化 provider + registry（首次调用时自动触发）。
-async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
-    let mut initialized = state.initialized.lock().await;
-    if *initialized {
-        return Ok(());
-    }
-
+/// 加载配置 + 注册 provider + 构建 provider handle 和工具注册表。
+///
+/// 抽取自 ensure_initialized / run_solo_planning / task_create /
+/// subagent_run / code_completion / code_review / figma_to_code /
+/// spec_generate / dtcloud_create_module 等命令中重复的初始化逻辑。
+/// 任何需要创建 Agent 的命令都应调用此函数而非内联重复。
+fn build_agent_components(
+) -> Result<(Arc<dyn dtcloud_code_core::provider::Provider>, Arc<dtcloud_code_core::tool::Registry>), String>
+{
     let config = dtcloud_code_config::loader::load_or_auto(None);
     if config.providers.is_empty() {
         return Err("未配置 API key。请设置 DEEPSEEK_API_KEY 环境变量。".into());
@@ -174,6 +176,18 @@ async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
         registry.register(tool);
     }
     let registry = Arc::new(registry);
+
+    Ok((provider, registry))
+}
+
+/// 初始化 provider + registry（首次调用时自动触发）。
+async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
+    let mut initialized = state.initialized.lock().await;
+    if *initialized {
+        return Ok(());
+    }
+
+    let (provider, registry) = build_agent_components()?;
 
     *state.provider.lock().await = Some(provider);
     *state.registry.lock().await = Some(registry);
@@ -646,45 +660,7 @@ async fn run_solo_planning(
 ) -> Result<(), String> {
     use dtcloud_code_core::agent::StreamEvent;
 
-    // 加载配置
-    let config = dtcloud_code_config::loader::load_or_auto(None);
-    if config.providers.is_empty() {
-        return Err("未配置 API key".into());
-    }
-
-    dtcloud_code_provider_openai::register();
-    dtcloud_code_provider_claude::register();
-
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or("没有可用的 provider")?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| format!("provider 初始化失败: {e}"))?;
-    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
-
-    // 构建工具注册表（只读探查工具）
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-    let registry = Arc::new(registry);
+    let (provider, registry) = build_agent_components()?;
 
     // SOLO 系统提示
     let solo_prompt = format!(
@@ -1962,44 +1938,7 @@ pub async fn subagent_run(
         _ => "You are a helpful subagent. Complete the assigned task.",
     };
 
-    // 加载配置
-    let config = dtcloud_code_config::loader::load_or_auto(None);
-    if config.providers.is_empty() {
-        return Err("未配置 API key".into());
-    }
-
-    dtcloud_code_provider_openai::register();
-    dtcloud_code_provider_claude::register();
-
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or("没有可用的 provider")?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| format!("provider 初始化失败: {e}"))?;
-    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
-
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-    let registry = Arc::new(registry);
+    let (provider, registry) = build_agent_components()?;
 
     let session_id = dtcloud_code_core::session_store::new_session_id();
     let full_prompt = dtcloud_code_core::project_instructions::build_system_prompt(system_prompt);
@@ -2544,50 +2483,16 @@ pub async fn task_create(
     let app_clone = app.clone();
 
     tokio::spawn(async move {
-        // 加载配置
-        let config = dtcloud_code_config::loader::load_or_auto(None);
-        if config.providers.is_empty() {
-            update_task_status(&task_id, "error", 0.0).await;
-            let _ = app_clone.emit("task-event", serde_json::json!({
-                "event_type": "error", "id": task_id,
-                "data": "未配置 API key"
-            }));
-            return;
-        }
-
-        dtcloud_code_provider_openai::register();
-        dtcloud_code_provider_claude::register();
-
-        let provider_entry = config.providers.iter()
-            .find(|p| p.name == config.default_model)
-            .or_else(|| config.providers.first())
-            .unwrap();
-
-        let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-            name: provider_entry.name.clone(),
-            kind: provider_entry.kind.clone(),
-            base_url: provider_entry.base_url.clone(),
-            model: provider_entry.model.clone(),
-            api_key: provider_entry.api_key.clone(),
-            api_key_env: provider_entry.api_key_env.clone(),
-            extra: provider_entry.extra.clone(),
-        };
-
-        let provider = match dtcloud_code_core::provider::new_provider(provider_cfg) {
-            Ok(p) => Arc::from(p) as Arc<dyn dtcloud_code_core::provider::Provider>,
+        let (provider, registry) = match build_agent_components() {
+            Ok(v) => v,
             Err(e) => {
                 update_task_status(&task_id, "error", 0.0).await;
                 let _ = app_clone.emit("task-event", serde_json::json!({
-                    "event_type": "error", "id": task_id, "data": format!("{e}")
+                    "event_type": "error", "id": task_id, "data": e
                 }));
                 return;
             }
         };
-
-        let mut registry = dtcloud_code_core::tool::Registry::new();
-        for tool in dtcloud_code_tool_builtin::all_builtins(None) { registry.register(tool); }
-        for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() { registry.register(tool); }
-        let registry = Arc::new(registry);
 
         let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
             "You are DTCloud Code Agent. Complete the assigned task efficiently."
