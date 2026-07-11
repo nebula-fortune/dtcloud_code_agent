@@ -500,7 +500,11 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 const chat = document.getElementById('chat');
 const input = document.getElementById('input');
 function parseMd(text) {
-  text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_,lang,code) => '<pre><code>'+code.trimEnd()+'</code></pre>');
+  // 提取代码块（避免内部被处理）
+  const cbs = []; text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_,l,c) => { cbs.push(c.trimEnd()); return '\x00CB'+(cbs.length-1)+'\x00'; });
+  // 清理 AI 输出的 HTML 标签属性（保留标签名）
+  text = text.replace(/<(\/?)(\w+)([^>]*)>/g, '<$1$2>');
+  // Markdown 语法
   text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
   text = text.replace(/^### (.+)$/gm, '<h3>$1</h3>');
   text = text.replace(/^## (.+)$/gm, '<h2>$1</h2>');
@@ -514,6 +518,8 @@ function parseMd(text) {
   text = text.replace(/(<li>.*?<\/li>\n?)+/g, (m) => m.includes('<ul') ? m : '<ol>'+m+'</ol>');
   text = text.replace(/^---+\s*$/gm, '<hr>');
   text = text.replace(/\n\n/g, '</p><p>');
+  // 还原代码块
+  text = text.replace(/\x00CB(\d+)\x00/g, (_,i) => '<pre><code>'+cbs[+i]+'</code></pre>');
   return '<p>'+text+'</p>';
 }
 function addMsg(text, cls) {
