@@ -514,8 +514,8 @@ async function send() {
     let buf = ''; let cur = addMsg('', 'assistant');
     function handle(type, data) {
       if (type === 'text') { cur.innerHTML = parseMd(cur.textContent + data); }
-      else if (type === 'tool_call') { addMsg('▶ ' + JSON.parse(data).name, 'tool'); }
-      else if (type === 'tool_result') { const j = JSON.parse(data); addMsg((j.success?'✓':'✗') + ' ' + j.name + ': ' + j.result.slice(0,200), 'tool'); }
+      else if (type === 'tool_call') { addMsg('⚙ ' + JSON.parse(data).name, 'tool'); }
+      else if (type === 'tool_result') { const j = JSON.parse(data); addMsg('  ✓ ' + j.name + (j.result ? ' — ' + j.result.slice(0,100) : ''), 'tool'); }
       else if (type === 'done') { cur.innerHTML = parseMd(cur.textContent); }
       else if (type === 'error') { addMsg('错误: ' + data, 'assistant'); }
       chat.scrollTop = chat.scrollHeight;
