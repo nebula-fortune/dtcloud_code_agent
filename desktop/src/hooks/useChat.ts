@@ -11,6 +11,7 @@ import type { Message, ToolAnnotation, ChatEvent } from "../types";
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [currentAssistant, setCurrentAssistant] = useState("");
   const [reasoning, setReasoning] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
@@ -58,7 +59,10 @@ export function useChat() {
           msgId.current = msgs.length;
           setMessages(msgs);
         }
-      } catch {}
+      } catch {
+      } finally {
+        setHistoryLoading(false);
+      }
     };
     loadHistory();
     return () => {
@@ -197,6 +201,7 @@ export function useChat() {
   return {
     messages,
     streaming,
+    historyLoading,
     currentAssistant,
     reasoning,
     toolAnnotations,

@@ -9,6 +9,7 @@ import {
 } from "../../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../common/Icons";
+import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { getFileIcon } from "../../lib/utils";
 import type { FileNode } from "../../types";
 
@@ -20,6 +21,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [, setRootPath] = useState("");
   const [tree, setTree] = useState<FileNode[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(true);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
 
   const loadDir = async (path: string) => {
@@ -51,7 +53,8 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           setExpanded(new Set([p]));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
 
   const handleFileClick = async (node: FileNode) => {
@@ -138,7 +141,9 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         </button>
       </div>
       <div className="flex-1 overflow-y-auto py-1">
-        {tree.length > 0 ? (
+        {loading ? (
+          <LoadingSkeleton />
+        ) : tree.length > 0 ? (
           tree
             .sort((a, b) => (a.is_dir === b.is_dir ? a.name.localeCompare(b.name) : a.is_dir ? -1 : 1))
             .map((node) => renderNode(node, 0))
