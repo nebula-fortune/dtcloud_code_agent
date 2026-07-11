@@ -6,75 +6,595 @@
 ## 技术栈
 
 - **框架**: DTCloud (基于 Odoo)
-- **语言**: Python 3
+- **语言**: Python 3.8+
 - **数据库**: PostgreSQL
-- **前端**: JavaScript/XML (QWeb 模板)
+- **前端**: JavaScript/XML (QWeb 模板, OWL 组件)
+- **ORM**: DTCloud ORM（禁止直接编写 SQL）
 
 ## 项目结构
 
 - `/home/nebula-dell/.dtcloud-code/dtcloud` — DTCloud 框架源码
-- `addons/` — 自定义模块
+- `addons/` — 官方/第三方模块
+- `addons_ai/` — AI 生成的模块（与 addons/ 区分）
 - `data/` — 演示/初始化数据
 - `security/` — 权限/安全规则
 - `views/` — 视图定义
 - `models/` — 业务模型
-- `wizards/` — 向导模型
+- `wizards/` — 向导模型（TransientModel）
 - `report/` — 报表定义
+- `controllers/` — HTTP 控制器
 - `static/` — 静态资源 (CSS/JS/图片)
 - `tests/` — 单元测试
+- `i18n/` — 翻译文件
+- `upgrade/` — 数据库迁移脚本
 
 ## 常用命令
 
 ```bash
 ## 启动 DTCloud 开发服务器
-python3 odoo-bin --addons-path=addons -d dtcloud_dev --db_host=localhost --db_user=dtcloud --db_password=dtcloud
+python3 odoo-bin --addons-path=addons,addons_ai -d dtcloud_dev --db_host=localhost --db_user=dtcloud --db_password=dtcloud
 
-## 更新模块
-python3 odoo-bin -d dtcloud_dev -u <module_name> --addons-path=addons --stop-after-init
+## 更新模块（开发时最常用）
+python3 odoo-bin -d dtcloud_dev -u <module_name> --addons-path=addons,addons_ai --stop-after-init
 
 ## 安装模块
-python3 odoo-bin -d dtcloud_dev -i <module_name> --addons-path=addons --stop-after-init
+python3 odoo-bin -d dtcloud_dev -i <module_name> --addons-path=addons,addons_ai --stop-after-init
 
 ## 运行测试
-python3 odoo-bin -d dtcloud_dev --test-enable --addons-path=addons --stop-after-init -u <module_name>
+python3 odoo-bin -d dtcloud_dev --test-enable --addons-path=addons,addons_ai --stop-after-init -u <module_name>
 
 ## 生成翻译文件
-python3 odoo-bin -d dtcloud_dev --i18n-export=i18n/zh_CN.po --addons-path=addons --modules=<module_name>
+python3 odoo-bin -d dtcloud_dev --i18n-export=i18n/zh_CN.po --addons-path=addons,addons_ai --modules=<module_name>
+```
+
+## 🔥 关键合规要点 — DTCloud 与 Odoo 的区别
+
+### 1. 模型导入路径（必须用 dtcloud，不能用 odoo）
+
+```python
+# ✅ 正确（DTCloud）
+from dtcloud import models, fields, api, _
+
+# ❌ 错误（Odoo 写法，会报错）
+from odoo import models, fields, api, _
+```
+
+### 2. XML 根标签（必须用 `<odoo>`，不能用 `<openerp>`）
+
+```xml
+<!-- ✅ 正确（DTCloud） -->
+<odoo>
+    <record id="view_model_form" model="ir.ui.view">
+        ...
+    </record>
+</odoo>
+
+<!-- ❌ 错误（旧版 Odoo 写法） -->
+<openerp>
+    <data>...</data>
+</openerp>
+```
+
+### 3. 文件头约定
+
+```python
+# -*- coding: utf-8 -*-
+# Part of DTCloud. See LICENSE file for full copyright and licensing details.
 ```
 
 ## 代码风格
 
 - 遵循 PEP 8 (Python)
-- 模型命名: 单数形式, 如 `res.partner`, `sale.order`
+- **Docstring 和注释使用中文**（公司规范）
+- 模型命名: 单数形式, 如 `res.partner`, `sale.order`, `library.book`
 - 字段命名: `snake_case`
-- 方法命名: `snake_case`
+- 方法命名: `snake_case`，私有方法前缀 `_`
 - XML ID: `module.model_xxx` 或 `module.view_xxx`
 - 视图继承: 使用 `inherit_id` 而非直接修改原视图
 - 安全规则: 每个模块必须有 `ir.model.access.csv`
 
-## 开发规范
+## 模块开发规范
 
-### 模型定义
-- 每个模型必须有 `_description`
-- 使用 `_rec_name` 指定记录名称字段
-- 使用 `_order` 指定默认排序
-- 使用 `_inherit` 继承已有模型
+### 模块命名
 
-### 视图
-- 使用 `record` 标签定义视图
-- 视图命名: `{model_name}.view.{type}` (form/tree/search/kanban)
-- 动作命名: `{model_name}.action.{action_name}`
+- 技术名: 全小写 + 下划线, 如 `library_book`, `sale_management`
+- 显示名: 人类可读, 如 `Library Book Management`
+- 前缀: 避免与官方模块冲突, 如 `mycompany_` 前缀
 
-### 安全
-- 每个模块创建 `security/` 目录
-- 定义 `ir.model.access.csv`
-- 记录规则使用 `ir.rule` 模型
-- 权限分类: `access_{model_name}_{group_name}`
+### `__manifest__.py` 规范
 
-### 国际化
-- 所有字符串使用 `_()` 或 `_t()` 包裹
+```python
+# -*- coding: utf-8 -*-
+{
+    'name': '模块显示名',
+    'version': '1.0.0',
+    'category': 'Uncategorized',
+    'summary': '一句话描述',
+    'description': """详细描述""",
+    'author': 'DTCloud',
+    'website': 'https://www.dtcloud.com',
+    'license': 'LGPL-3',
+    'depends': ['base', 'mail'],           # 依赖模块列表
+    'data': [
+        'security/ir.model.access.csv',
+        'views/model_views.xml',
+        'views/model_menus.xml',
+        'wizard/wizard_views.xml',
+        'report/report_templates.xml',
+    ],
+    'demo': [
+        'data/demo_data.xml',
+    ],
+    'installable': True,
+    'application': False,                   # 是否为独立应用
+    'auto_install': False,                  # 是否自动安装
+}
+```
+
+### 目录结构（完整模块骨架）
+
+```
+module_name/
+├── __init__.py
+├── __manifest__.py
+├── controllers/              # HTTP 控制器
+│   ├── __init__.py
+│   └── controller.py
+├── data/                     # 初始化数据
+│   └── demo_data.xml
+├── i18n/                     # 翻译文件
+│   ├── module_name.pot       # 翻译模板
+│   └── zh_CN.po              # 中文翻译
+├── models/                   # 业务模型
+│   ├── __init__.py
+│   └── model_name.py
+├── report/                   # 报表
+│   ├── __init__.py
+│   └── report_templates.xml
+├── security/                 # 安全规则
+│   ├── ir.model.access.csv   # 权限矩阵
+│   └── security.xml          # 用户组、记录规则
+├── static/                   # 静态资源
+│   ├── description/
+│   │   └── icon.png          # 模块图标 (512x512)
+│   └── src/
+│       ├── js/               # OWL 组件
+│       └── css/
+├── tests/                    # 单元测试
+│   ├── __init__.py
+│   ├── common.py             # 测试基类/工具
+│   └── test_model_name.py
+├── upgrade/                  # 数据库迁移脚本
+│   └── 1.0.1/
+│       └── migrations.py
+├── views/                    # 视图
+│   ├── model_views.xml       # form/tree/search 视图
+│   └── model_menus.xml       # 菜单
+└── wizard/                   # 向导（TransientModel）
+    ├── __init__.py
+    ├── wizard_name.py
+    └── wizard_views.xml
+```
+
+## 模型 (Model) 规范
+
+### 三种模型基类
+
+| 基类 | 用途 | 示例 |
+|------|------|------|
+| `models.Model` | 持久化业务模型（有数据库表） | `library.book`, `res.partner` |
+| `models.TransientModel` | 临时模型（向导，数据定期清理） | `mail.compose.message` |
+| `models.AbstractModel` | 抽象模型（无表，供继承用） | `mail.thread` |
+
+### 模型定义规范
+
+```python
+from dtcloud import models, fields, api, _
+from dtcloud.exceptions import UserError, ValidationError
+
+
+class LibraryBook(models.Model):
+    _name = 'library.book'
+    _description = '图书'
+    _order = 'name, date_published desc'
+    _rec_name = 'name'
+
+    # === 字段定义 ===
+    name = fields.Char(string='书名', required=True, index=True, translate=True)
+    author_id = fields.Many2one('res.partner', string='作者', ondelete='restrict')
+    tag_ids = fields.Many2many('library.tag', string='标签')
+    line_ids = fields.One2many('library.book.line', 'book_id', string='明细')
+    date_published = fields.Date(string='出版日期')
+    price = fields.Monetary(string='价格', currency_field='currency_id')
+    currency_id = fields.Many2one('res.currency', string='币种')
+    active = fields.Boolean(string='启用', default=True)  # 归档字段
+    state = fields.Selection([
+        ('draft', '草稿'),
+        ('published', '已出版'),
+        ('archived', '已归档'),
+    ], string='状态', default='draft', tracking=True)
+
+    # === 计算字段 ===
+    line_count = fields.Integer(string='明细数', compute='_compute_line_count', store=True)
+
+    @api.depends('line_ids')
+    def _compute_line_count(self):
+        for record in self:
+            record.line_count = len(record.line_ids)
+
+    # === 约束 ===
+    @api.constrains('date_published')
+    def _check_date_published(self):
+        for record in self:
+            if record.date_published and record.date_published > fields.Date.today():
+                raise ValidationError(_('出版日期不能晚于今天'))
+
+    # === 业务方法 ===
+    def action_publish(self):
+        """发布图书"""
+        self.write({'state': 'published'})
+        return True
+
+    # === CRUD 重写 ===
+    @api.model
+    def create(self, vals):
+        # 创建前自定义逻辑
+        return super().create(vals)
+```
+
+### 字段类型速查
+
+| 字段类型 | Python 类型 | 用途 |
+|----------|-------------|------|
+| `fields.Char` | `str` | 短文本（名称、编号） |
+| `fields.Text` | `str` | 长文本（描述、备注） |
+| `fields.Html` | `str` | 富文本（邮件正文） |
+| `fields.Integer` | `int` | 整数 |
+| `fields.Float` | `float` | 小数 |
+| `fields.Monetary` | `float` | 金额（带币种） |
+| `fields.Boolean` | `bool` | 布尔 |
+| `fields.Date` | `date` | 日期 |
+| `fields.Datetime` | `datetime` | 日期时间 |
+| `fields.Selection` | `str` | 选择项 |
+| `fields.Binary` | `bytes` | 二进制（附件、图片） |
+| `fields.Many2one` | 记录 | 多对一（外键） |
+| `fields.One2many` | 记录集 | 一对多 |
+| `fields.Many2many` | 记录集 | 多对多 |
+| `fields.Reference` | 记录 | 动态引用（多态外键） |
+| `fields.Json` | `dict` | JSON 数据 |
+| `fields.Properties` | `dict` | 动态属性 |
+
+### 关键字段属性
+
+| 属性 | 说明 | 示例 |
+|------|------|------|
+| `string` | 显示标签 | `string='书名'` |
+| `required` | 必填 | `required=True` |
+| `readonly` | 只读 | `readonly=True` |
+| `default` | 默认值 | `default=lambda self: fields.Date.today()` |
+| `index` | 索引 | `index=True` |
+| `translate` | 可翻译 | `translate=True` |
+| `tracking` | 变更追踪 | `tracking=True` |
+| `help` | 提示文本 | `help='ISBN 编号'` |
+| `compute` | 计算字段 | `compute='_compute_total'` |
+| `inverse` | 可写计算字段 | `inverse='_inverse_total'` |
+| `store` | 存数据库 | `store=True` |
+| `ondelete` | 级联删除 | `ondelete='cascade'` / `'restrict'` / `'set null'` |
+| `domain` | 过滤域 | `domain=[('type', '=', 'company')]` |
+| `context` | 上下文 | `context={'default_type': 'in'}` |
+| `groups` | 可见组 | `groups='base.group_system'` |
+
+### 模型继承方式
+
+```python
+# 方式1: 扩展已有模型（_inherit，不加 _name）
+class ResPartner(models.Model):
+    _inherit = 'res.partner'        # 扩展 res.partner，加字段/方法
+    custom_field = fields.Char(string='自定义字段')
+
+# 方式2: 委托继承（_inherits，包含关系）
+class Book(models.Model):
+    _name = 'library.book'
+    _inherits = {'product.template': 'product_tmpl_id'}  # book 拥有 product 的字段
+    product_tmpl_id = fields.Many2one('product.template', required=True, ondelete='restrict')
+
+# 方式3: Mixin（抽象模型继承）
+class MailThread(models.AbstractModel):
+    _name = 'mail.thread'           # 抽象模型，无数据库表
+    message_ids = fields.One2many(...)
+
+class MyModel(models.Model):
+    _name = 'my.model'
+    _inherit = ['mail.thread', 'mail.activity.mixin']  # 多重 mixin
+```
+
+### `api` 装饰器速查
+
+| 装饰器 | 用途 |
+|--------|------|
+| `@api.depends('field')` | 计算字段依赖声明 |
+| `@api.depends_context('lang')` | 计算字段依赖上下文 |
+| `@api.constrains('field')` | 字段约束（保存时校验） |
+| `@api.onchange('field')` | 前端 onchange 事件 |
+| `@api.model` | 模型级方法（不依赖具体记录） |
+| `@api.model_create_multi` | 批量创建优化 |
+| `@api.returns('model')` | 声明返回值类型 |
+
+### One2many/Many2many 的 Command 操作
+
+```python
+from dtcloud import Command
+
+# One2many / Many2many 赋值使用 Command 对象
+record.write({
+    'line_ids': [
+        Command.create({'name': '新建明细'}),       # 创建
+        Command.update(line_id, {'name': '改名'}),   # 更新
+        Command.delete(line_id),                     # 删除（含 unlink）
+        Command.unlink(line_id),                     # 仅移除关系（M2m）
+        Command.link(other_id),                      # 添加已有记录（M2m）
+        Command.clear(),                              # 清空全部
+        Command.set([id1, id2]),                      # 替换为指定列表
+    ],
+})
+```
+
+## 视图 (View) 规范
+
+### 视图类型
+
+| 类型 | 用途 | arch 根标签 |
+|------|------|------------|
+| `form` | 表单视图 | `<form>` |
+| `tree` | 列表视图 | `<tree>` / `<list>` |
+| `kanban` | 看板视图 | `<kanban>` |
+| `calendar` | 日历视图 | `<calendar>` |
+| `pivot` | 数据透视表 | `<pivot>` |
+| `graph` | 图表 | `<graph>` |
+| `search` | 搜索视图 | `<search>` |
+| `qweb` | QWeb 模板 | `<t>` |
+
+### 视图定义
+
+```xml
+<odoo>
+    <!-- 列表视图 -->
+    <record id="view_library_book_tree" model="ir.ui.view">
+        <field name="name">library.book.tree</field>
+        <field name="model">library.book</field>
+        <field name="arch" type="xml">
+            <tree>
+                <field name="name"/>
+                <field name="author_id"/>
+                <field name="date_published"/>
+                <field name="state" widget="badge"/>
+            </tree>
+        </field>
+    </record>
+
+    <!-- 表单视图 -->
+    <record id="view_library_book_form" model="ir.ui.view">
+        <field name="name">library.book.form</field>
+        <field name="model">library.book</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_publish" type="object" string="发布" class="oe_highlight"/>
+                </header>
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                        <field name="author_id"/>
+                        <field name="date_published"/>
+                    </group>
+                    <notebook>
+                        <page string="明细" name="lines">
+                            <field name="line_ids">
+                                <tree editable="bottom">
+                                    <field name="name"/>
+                                </tree>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- 搜索视图 -->
+    <record id="view_library_book_search" model="ir.ui.view">
+        <field name="name">library.book.search</field>
+        <field name="model">library.book</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="author_id"/>
+                <filter name="draft" string="草稿" domain="[('state', '=', 'draft')]"/>
+            </search>
+        </field>
+    </record>
+
+    <!-- 动作 -->
+    <record id="action_library_book" model="ir.actions.act_window">
+        <field name="name">图书</field>
+        <field name="res_model">library.book</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+
+    <!-- 菜单 -->
+    <menuitem id="menu_library_root" name="图书管理" sequence="10"/>
+    <menuitem id="menu_library_book" name="图书" parent="menu_library_root" action="action_library_book" sequence="10"/>
+</odoo>
+```
+
+### 视图继承（扩展已有视图）
+
+```xml
+<record id="view_partner_form_custom" model="ir.ui.view">
+    <field name="name">res.partner.form.custom</field>
+    <field name="model">res.partner</field>
+    <field name="inherit_id" ref="base.view_partner_form"/>
+    <field name="arch" type="xml">
+        <!-- 在指定字段后添加 -->
+        <xpath expr="//field[@name='name']" position="after">
+            <field name="custom_field"/>
+        </xpath>
+    </field>
+</record>
+```
+
+## 安全 (Security) 规范
+
+### 权限矩阵 `ir.model.access.csv`
+
+```csv
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_library_book_user,library.book user,model_library_book,base.group_user,1,0,0,0
+access_library_book_manager,library.book manager,model_library_book,base.group_system,1,1,1,1
+```
+
+### 用户组定义
+
+```xml
+<record id="module_group_user" model="res.groups">
+    <field name="name">用户</field>
+    <field name="category_id" ref="module_module_category"/>
+    <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+</record>
+
+<record id="module_group_manager" model="res.groups">
+    <field name="name">管理员</field>
+    <field name="category_id" ref="module_module_category"/>
+    <field name="implied_ids" eval="[(4, ref('module_group_user'))]"/>
+    <field name="users" eval="[(4, ref('base.user_root'))]"/>
+</record>
+```
+
+### 记录规则（行级权限）
+
+```xml
+<record id="rule_library_book_company" model="ir.rule">
+    <field name="name">Library Book: 多公司隔离</field>
+    <field name="model_id" ref="model_library_book"/>
+    <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
+    <field name="global" eval="True"/>
+</record>
+```
+
+## 向导 (Wizard) 规范
+
+```python
+class LibraryBookReturnWizard(models.TransientModel):
+    _name = 'library.book.return.wizard'
+    _description = '图书归还向导'
+
+    partner_id = fields.Many2one('res.partner', string='借阅人', required=True)
+    return_date = fields.Date(string='归还日期', default=lambda self: fields.Date.today())
+
+    def action_confirm(self):
+        """确认归还"""
+        self.ensure_one()
+        # ... 业务逻辑 ...
+        return {'type': 'ir.actions.act_window_close'}
+```
+
+## 测试 (Test) 规范
+
+```python
+from dtcloud.tests.common import TransactionCase
+
+
+class TestLibraryBook(TransactionCase):
+    """图书模型测试"""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.Book = cls.env['library.book']
+        cls.book = cls.Book.create({
+            'name': '测试图书',
+        })
+
+    def test_create_book(self):
+        """测试创建图书"""
+        self.assertEqual(self.book.name, '测试图书')
+        self.assertEqual(self.book.state, 'draft')
+
+    def test_publish(self):
+        """测试发布"""
+        self.book.action_publish()
+        self.assertEqual(self.book.state, 'published')
+```
+
+### 测试基类
+
+| 基类 | 用途 |
+|------|------|
+| `TransactionCase` | 每个测试方法独立事务（自动回滚） |
+| `SavepointCase` | 共享 setUp（性能更好） |
+| `HttpCase` | HTTP 端到端测试（含浏览器） |
+
+## 国际化 (i18n) 规范
+
+- 所有用户可见字符串使用 `_()` 包裹：`string = fields.Char(string=_('书名'))`
 - 翻译文件放在 `i18n/` 目录
-- 默认语言: en_US, 中文翻译: zh_CN
+- 模板文件 `.pot` 用 `--i18n-export` 生成
+- 中文翻译文件 `zh_CN.po`
+- 默认语言: `en_US`，中文: `zh_CN`
+
+## 数据库迁移 (Upgrade) 规范
+
+```
+upgrade/
+└── 1.0.1/                    # 目标版本号
+    ├── __init__.py
+    ├── migrations.py          # 迁移脚本
+    └── noupdate.xml           # 迁移时的数据更新
+```
+
+```python
+# upgrade/1.0.1/migrations.py
+def migrate(cr, version):
+    """从上一版本升级时的数据迁移"""
+    cr.execute("""
+        ALTER TABLE library_book
+        ADD COLUMN IF NOT EXISTS new_field VARCHAR
+    """)
+```
+
+## HTTP 控制器 (Controller) 规范
+
+```python
+from dtcloud import http
+from dtcloud.http import request
+
+
+class LibraryController(http.Controller):
+    @http.route('/library/books', type='json', auth='user')
+    def list_books(self):
+        """获取图书列表"""
+        books = request.env['library.book'].search([])
+        return {'books': books.mapped('name')}
+```
+
+## 常用模型速查（DTCloud 内置）
+
+| 模型 | 说明 |
+|------|------|
+| `res.partner` | 联系人/客户/供应商 |
+| `res.users` | 系统用户 |
+| `res.groups` | 用户组 |
+| `res.company` | 公司 |
+| `res.currency` | 币种 |
+| `res.country` | 国家 |
+| `product.template` | 产品模板 |
+| `product.product` | 产品变体 |
+| `ir.sequence` | 序列编号 |
+| `ir.attachment` | 附件 |
+| `ir.model` | 模型元数据 |
+| `ir.rule` | 记录级权限规则 |
+| `mail.thread` | 消息追踪 Mixin |
+| `mail.activity.mixin` | 活动 Mixin |
 
 ## 受保护文件
 
@@ -84,4 +604,3 @@ python3 odoo-bin -d dtcloud_dev --i18n-export=i18n/zh_CN.po --addons-path=addons
 - `i18n/` — 翻译文件
 - `Cargo.lock` — Rust 依赖锁 (如适用)
 - `requirements.txt` — Python 依赖
-

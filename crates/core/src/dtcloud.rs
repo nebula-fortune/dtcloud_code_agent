@@ -758,9 +758,10 @@ pub fn generate_dtcloud_agents_md() -> String {
 ## 技术栈
 
 - **框架**: DTCloud (基于 Odoo)
-- **语言**: Python 3
+- **语言**: Python 3.8+
 - **数据库**: PostgreSQL
-- **前端**: JavaScript/XML (QWeb 模板)
+- **前端**: JavaScript/XML (QWeb 模板, OWL 组件)
+- **ORM**: DTCloud ORM（禁止直接编写 SQL）
 
 ## 项目结构
 
@@ -771,10 +772,13 @@ pub fn generate_dtcloud_agents_md() -> String {
 - `security/` — 权限/安全规则
 - `views/` — 视图定义
 - `models/` — 业务模型
-- `wizards/` — 向导模型
+- `wizards/` — 向导模型（TransientModel）
 - `report/` — 报表定义
+- `controllers/` — HTTP 控制器
 - `static/` — 静态资源 (CSS/JS/图片)
 - `tests/` — 单元测试
+- `i18n/` — 翻译文件
+- `upgrade/` — 数据库迁移脚本
 
 ## 常用命令
 
@@ -782,7 +786,7 @@ pub fn generate_dtcloud_agents_md() -> String {
 ## 启动 DTCloud 开发服务器
 python3 odoo-bin --addons-path=addons,addons_ai -d dtcloud_dev --db_host=localhost --db_user=dtcloud --db_password=dtcloud
 
-## 更新模块
+## 更新模块（开发时最常用）
 python3 odoo-bin -d dtcloud_dev -u <module_name> --addons-path=addons,addons_ai --stop-after-init
 
 ## 安装模块
@@ -795,39 +799,248 @@ python3 odoo-bin -d dtcloud_dev --test-enable --addons-path=addons,addons_ai --s
 python3 odoo-bin -d dtcloud_dev --i18n-export=i18n/zh_CN.po --addons-path=addons,addons_ai --modules=<module_name>
 ```
 
+## 🔥 关键合规要点 — DTCloud 与 Odoo 的区别
+
+### 1. 模型导入路径（必须用 dtcloud，不能用 odoo）
+
+```python
+# ✅ 正确（DTCloud）
+from dtcloud import models, fields, api, _
+
+# ❌ 错误（Odoo 写法，会报错）
+from odoo import models, fields, api, _
+```
+
+### 2. XML 根标签（必须用 `<odoo>`，不能用 `<openerp>`）
+
+```xml
+<!-- ✅ 正确（DTCloud） -->
+<odoo>
+    <record id="view_model_form" model="ir.ui.view">...</record>
+</odoo>
+
+<!-- ❌ 错误（旧版 Odoo 写法） -->
+<openerp><data>...</data></openerp>
+```
+
+### 3. 文件头约定
+
+```python
+# -*- coding: utf-8 -*-
+# Part of DTCloud. See LICENSE file for full copyright and licensing details.
+```
+
 ## 代码风格
 
 - 遵循 PEP 8 (Python)
-- 模型命名: 单数形式, 如 `res.partner`, `sale.order`
+- **Docstring 和注释使用中文**（公司规范）
+- 模型命名: 单数形式, 如 `res.partner`, `sale.order`, `library.book`
 - 字段命名: `snake_case`
-- 方法命名: `snake_case`
+- 方法命名: `snake_case`，私有方法前缀 `_`
 - XML ID: `module.model_xxx` 或 `module.view_xxx`
 - 视图继承: 使用 `inherit_id` 而非直接修改原视图
 - 安全规则: 每个模块必须有 `ir.model.access.csv`
 
-## 开发规范
+## 模块开发规范
 
-### 模型定义
-- 每个模型必须有 `_description`
-- 使用 `_rec_name` 指定记录名称字段
-- 使用 `_order` 指定默认排序
-- 使用 `_inherit` 继承已有模型
+### 模块命名
 
-### 视图
-- 使用 `record` 标签定义视图
-- 视图命名: `{{model_name}}.view.{{type}}` (form/tree/search/kanban)
-- 动作命名: `{{model_name}}.action.{{action_name}}`
+- 技术名: 全小写 + 下划线, 如 `library_book`, `sale_management`
+- 显示名: 人类可读, 如 `Library Book Management`
 
-### 安全
-- 每个模块创建 `security/` 目录
-- 定义 `ir.model.access.csv`
-- 记录规则使用 `ir.rule` 模型
-- 权限分类: `access_{{model_name}}_{{group_name}}`
+### `__manifest__.py` 规范
 
-### 国际化
-- 所有字符串使用 `_()` 或 `_t()` 包裹
-- 翻译文件放在 `i18n/` 目录
-- 默认语言: en_US, 中文翻译: zh_CN
+```python
+# -*- coding: utf-8 -*-
+{{
+    'name': '模块显示名',
+    'version': '1.0.0',
+    'category': 'Uncategorized',
+    'summary': '一句话描述',
+    'description': """详细描述""",
+    'author': 'DTCloud',
+    'website': 'https://www.dtcloud.com',
+    'license': 'LGPL-3',
+    'depends': ['base', 'mail'],
+    'data': [
+        'security/ir.model.access.csv',
+        'views/model_views.xml',
+        'views/model_menus.xml',
+    ],
+    'demo': ['data/demo_data.xml'],
+    'installable': True,
+    'application': False,
+    'auto_install': False,
+}}
+```
+
+### 目录结构（完整模块骨架）
+
+```
+module_name/
+├── __init__.py
+├── __manifest__.py
+├── controllers/              # HTTP 控制器
+├── data/                     # 初始化数据
+├── i18n/                     # 翻译文件 (module.pot, zh_CN.po)
+├── models/                   # 业务模型
+├── report/                   # 报表
+├── security/                 # ir.model.access.csv + security.xml
+├── static/description/       # 模块图标 icon.png (512x512)
+├── tests/                    # 单元测试 (TransactionCase)
+├── upgrade/                  # 数据库迁移脚本
+├── views/                    # 视图 (form/tree/search/menus)
+└── wizard/                   # 向导 (TransientModel)
+```
+
+## 模型 (Model) 规范
+
+### 三种模型基类
+
+| 基类 | 用途 |
+|------|------|
+| `models.Model` | 持久化业务模型（有数据库表） |
+| `models.TransientModel` | 临时模型（向导，定期清理） |
+| `models.AbstractModel` | 抽象模型（无表，供继承用，如 mail.thread） |
+
+### 字段类型速查
+
+| 字段类型 | 用途 |
+|----------|------|
+| `fields.Char` | 短文本 |
+| `fields.Text` / `fields.Html` | 长文本 / 富文本 |
+| `fields.Integer` / `fields.Float` / `fields.Monetary` | 数值 |
+| `fields.Boolean` | 布尔 |
+| `fields.Date` / `fields.Datetime` | 日期 / 日期时间 |
+| `fields.Selection` | 选择项 |
+| `fields.Binary` | 二进制（附件、图片） |
+| `fields.Many2one` / `fields.One2many` / `fields.Many2many` | 关联字段 |
+| `fields.Json` / `fields.Properties` | JSON / 动态属性 |
+
+### 模型继承方式
+
+```python
+# 方式1: 扩展已有模型（_inherit，不加 _name）
+class ResPartner(models.Model):
+    _inherit = 'res.partner'
+    custom_field = fields.Char(string='自定义字段')
+
+# 方式2: Mixin（抽象模型多重继承）
+class MyModel(models.Model):
+    _name = 'my.model'
+    _inherit = ['mail.thread', 'mail.activity.mixin']
+```
+
+### One2many/Many2many 的 Command 操作
+
+```python
+from dtcloud import Command
+
+record.write({{
+    'line_ids': [
+        Command.create({{'name': '新建'}}),
+        Command.update(line_id, {{'name': '改名'}}),
+        Command.delete(line_id),
+        Command.clear(),
+    ],
+}})
+```
+
+### api 装饰器速查
+
+| 装饰器 | 用途 |
+|--------|------|
+| `@api.depends('field')` | 计算字段依赖声明 |
+| `@api.constrains('field')` | 字段约束（保存时校验） |
+| `@api.onchange('field')` | 前端 onchange 事件 |
+| `@api.model` | 模型级方法（不依赖具体记录） |
+
+## 视图 (View) 规范
+
+### 视图类型
+
+form / tree(列表) / kanban / calendar / pivot / graph / search / qweb
+
+### 视图定义
+
+```xml
+<odoo>
+    <record id="view_library_book_form" model="ir.ui.view">
+        <field name="name">library.book.form</field>
+        <field name="model">library.book</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_publish" type="object" string="发布" class="oe_highlight"/>
+                </header>
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                        <field name="author_id"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_library_book" model="ir.actions.act_window">
+        <field name="name">图书</field>
+        <field name="res_model">library.book</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+
+    <menuitem id="menu_library_root" name="图书管理" sequence="10"/>
+    <menuitem id="menu_library_book" name="图书" parent="menu_library_root" action="action_library_book" sequence="10"/>
+</odoo>
+```
+
+## 安全 (Security) 规范
+
+### 权限矩阵 `ir.model.access.csv`
+
+```csv
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_library_book_user,library.book user,model_library_book,base.group_user,1,0,0,0
+access_library_book_manager,library.book manager,model_library_book,base.group_system,1,1,1,1
+```
+
+### 记录规则（行级权限）
+
+```xml
+<record id="rule_library_book_company" model="ir.rule">
+    <field name="name">Library Book: 多公司隔离</field>
+    <field name="model_id" ref="model_library_book"/>
+    <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
+</record>
+```
+
+## 测试 (Test) 规范
+
+```python
+from dtcloud.tests.common import TransactionCase
+
+class TestLibraryBook(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.book = cls.env['library.book'].create({{'name': '测试图书'}})
+
+    def test_publish(self):
+        self.book.action_publish()
+        self.assertEqual(self.book.state, 'published')
+```
+
+## 常用模型速查（DTCloud 内置）
+
+| 模型 | 说明 |
+|------|------|
+| `res.partner` | 联系人/客户/供应商 |
+| `res.users` / `res.groups` | 系统用户 / 用户组 |
+| `res.company` / `res.currency` | 公司 / 币种 |
+| `product.template` / `product.product` | 产品模板 / 产品变体 |
+| `ir.sequence` / `ir.attachment` | 序列编号 / 附件 |
+| `ir.model` / `ir.rule` | 模型元数据 / 记录级权限 |
+| `mail.thread` / `mail.activity.mixin` | 消息追踪 / 活动 Mixin |
 
 ## 受保护文件
 
