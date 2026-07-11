@@ -14,15 +14,9 @@ pub async fn chat(
     yolo: bool,
     auto: bool,
 ) -> anyhow::Result<()> {
-    // Load config.
-    let config = dtcloud_code_config::loader::load(None, model_override)
-        .map_err(|e| anyhow::anyhow!("config load failed: {e}"))?;
-
-    if config.providers.is_empty() {
-        anyhow::bail!(
-            "No providers configured. Run `dtcode setup` first or create a dtcloud-code.toml."
-        );
-    }
+    // Load config; if no API key is configured and we're on a TTY, guide the
+    // user through entering one instead of bailing.
+    let config = crate::commands::ensure_providers_or_guide(model_override)?;
 
     // Register the "openai" provider factory.
     dtcloud_code_provider_openai::register();
@@ -865,16 +859,9 @@ pub async fn chat_tui(
     _yolo: bool,
     auto: bool,
 ) -> anyhow::Result<()> {
-    // Load config (auto-configure from env if no config file).
-    let config = dtcloud_code_config::loader::load_or_auto(model_override);
-
-    if config.providers.is_empty() {
-        anyhow::bail!(
-            "No API key found.\n\
-             Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcode setup` to create a config file."
-        );
-    }
+    // Load config; if no API key is configured and we're on a TTY, guide the
+    // user through entering one instead of bailing.
+    let config = crate::commands::ensure_providers_or_guide(model_override)?;
 
     dtcloud_code_provider_openai::register();
     dtcloud_code_provider_claude::register();
