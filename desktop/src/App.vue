@@ -17,12 +17,13 @@ import SkillsPanel from "./components/SkillsPanel.vue";
 import RulesPanel from "./components/RulesPanel.vue";
 import MemoriesPanel from "./components/MemoriesPanel.vue";
 import McpPanel from "./components/McpPanel.vue";
+import TasksPanel from "./components/TasksPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories" | "mcp";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories" | "mcp" | "tasks";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -162,6 +163,11 @@ onBeforeUnmount(() => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <TasksPanel
+            v-if="bottomPanelVisible === 'tasks'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -233,6 +239,11 @@ onBeforeUnmount(() => {
             @click="toggleBottomPanel('mcp')"
             title="MCP 插件"
           >🔌</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'tasks' }"
+            @click="toggleBottomPanel('tasks')"
+            title="多任务并行"
+          >📋</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>

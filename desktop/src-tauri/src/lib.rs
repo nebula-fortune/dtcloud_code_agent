@@ -73,6 +73,10 @@ pub fn run() {
             commands::list_mcp_servers,
             commands::install_mcp_server,
             commands::uninstall_mcp_server,
+            // 多任务并行
+            commands::task_create,
+            commands::list_tasks,
+            commands::delete_task,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
