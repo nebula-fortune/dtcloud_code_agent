@@ -11,6 +11,7 @@ export function ChatPanel() {
     streaming,
     currentAssistant,
     toolAnnotations,
+    reasoning,
     elapsed,
     formatElapsed,
     send,
@@ -71,6 +72,12 @@ export function ChatPanel() {
                   </span>
                 ))}
               </div>
+            )}
+            {streaming && reasoning && (
+              <details className="text-xs text-muted px-1 mb-1">
+                <summary className="cursor-pointer hover:text-content">思考过程</summary>
+                <div className="mt-1 px-2 py-1 bg-surface-2 rounded text-muted whitespace-pre-wrap">{reasoning}</div>
+              </details>
             )}
             {currentAssistant && (
               <div className="rounded-lg px-4 py-3 max-w-[80%] self-start bg-surface-2">

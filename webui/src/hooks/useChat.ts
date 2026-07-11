@@ -7,6 +7,7 @@ export function useChat() {
   const [streaming, setStreaming] = useState(false);
   const [currentAssistant, setCurrentAssistant] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
+  const [reasoning, setReasoning] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const msgId = useRef(0);
@@ -61,6 +62,7 @@ export function useChat() {
       setStreaming(true);
       setCurrentAssistant("");
       setToolAnnotations([]);
+      setReasoning("");
       startTimer();
 
       let assistantText = "";
@@ -88,6 +90,9 @@ export function useChat() {
               });
               setToolAnnotations([...annotations]);
               break;
+            case "reasoning":
+              setReasoning((prev) => prev + event.data);
+              break;
             case "done":
               if (assistantText.trim()) {
                 setMessages((prev) => [
@@ -97,6 +102,7 @@ export function useChat() {
               }
               setCurrentAssistant("");
               setToolAnnotations([]);
+              setReasoning("");
               setStreaming(false);
               abortRef.current = null;
               stopTimer();
@@ -119,6 +125,12 @@ export function useChat() {
           { role: "assistant", content: `错误: ${e}`, id: `e-${++msgId.current}` },
         ]);
         setStreaming(false);
+        abortRef.current = null;
+        stopTimer();
+      } finally {
+        setStreaming(false);
+        setCurrentAssistant("");
+        setToolAnnotations([]);
         abortRef.current = null;
         stopTimer();
       }
@@ -153,6 +165,7 @@ export function useChat() {
     streaming,
     currentAssistant,
     toolAnnotations,
+    reasoning,
     elapsed,
     formatElapsed,
     send,
