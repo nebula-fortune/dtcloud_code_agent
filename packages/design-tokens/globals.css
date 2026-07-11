@@ -38,12 +38,12 @@
 
 /* Light theme */
 [data-theme="light"] {
-  --bg-base: #f5f4f8;
+  --bg-base: #f0eef6;
   --bg-primary: #ffffff;
-  --bg-secondary: #f0eef6;
-  --bg-tertiary: #e6e2f0;
-  --border: #d8d4e8;
-  --text-primary: #1a1a2e;
-  --text-secondary: #4a4a6a;
-  --text-muted: #7a7a9a;
+  --bg-secondary: #f5f3fa;
+  --bg-tertiary: #ebe7f5;
+  --border: #d4cfe8;
+  --text-primary: #2a2342;
+  --text-secondary: #5a5278;
+  --text-muted: #8a82a8;
 }

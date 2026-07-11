@@ -175,3 +175,21 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
 }
+
+/* Light theme markdown adjustments */
+[data-theme="light"] .md-content code {
+  background: var(--bg-tertiary);
+}
+
+[data-theme="light"] .md-content pre {
+  background: var(--bg-secondary);
+  border-color: var(--border);
+}
+
+[data-theme="light"] .md-content th {
+  background: var(--bg-tertiary);
+}
+
+[data-theme="light"] .md-content blockquote {
+  background: rgba(113, 99, 158, 0.06);
+}
