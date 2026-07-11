@@ -1883,3 +1883,174 @@ pub async fn delete_agent(name: String) -> Result<(), String> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// 子智能体 Subagent 命令
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SubagentTask {
+    pub id: String,
+    pub name: String,
+    pub task: String,
+    pub status: String,
+    pub result: String,
+}
+
+/// 调用子智能体执行特定任务。
+///
+/// 子智能体在独立上下文中运行，适合模块化任务。
+#[tauri::command]
+pub async fn subagent_run(
+    app: AppHandle,
+    agent_name: String,
+    task: String,
+) -> Result<(), String> {
+    let task_id = format!("sub-{}", std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis());
+
+    let _ = app.emit(
+        "subagent-event",
+        serde_json::json!({
+            "event_type": "start",
+            "id": task_id,
+            "agent": agent_name,
+            "task": task,
+        }),
+    );
+
+    // 根据子 Agent 类型选择系统提示
+    let system_prompt = match agent_name.as_str() {
+        "search" => "You are a code search subagent. Find relevant code, files, and symbols. Report findings concisely.",
+        "review" => "You are a code review subagent. Review code for bugs, security issues, and best practices.",
+        "test" => "You are a testing subagent. Write and run tests for the given code.",
+        "docs" => "You are a documentation subagent. Generate or improve documentation.",
+        "security" => "You are a security audit subagent. Identify security vulnerabilities.",
+        _ => "You are a helpful subagent. Complete the assigned task.",
+    };
+
+    // 加载配置
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    if config.providers.is_empty() {
+        return Err("未配置 API key".into());
+    }
+
+    dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
+
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or("没有可用的 provider")?;
+
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
+        name: provider_entry.name.clone(),
+        kind: provider_entry.kind.clone(),
+        base_url: provider_entry.base_url.clone(),
+        model: provider_entry.model.clone(),
+        api_key: provider_entry.api_key.clone(),
+        api_key_env: provider_entry.api_key_env.clone(),
+        extra: provider_entry.extra.clone(),
+    };
+
+    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
+        .map_err(|e| format!("provider 初始化失败: {e}"))?;
+    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
+
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
+        registry.register(tool);
+    }
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
+        registry.register(tool);
+    }
+    let registry = Arc::new(registry);
+
+    let session_id = dtcloud_code_core::session_store::new_session_id();
+    let full_prompt = dtcloud_code_core::project_instructions::build_system_prompt(system_prompt);
+
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 5,
+        system_prompt: full_prompt,
+        session_id,
+        max_subagent_depth: 0,
+        context_window: 0,
+        auto_mode: false,
+    };
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
+        .with_chunk_sender(tx);
+
+    // 只读沙箱（子 Agent 默认只读）
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".into());
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
+    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+
+    // 转发事件
+    let app_fwd = app.clone();
+    let task_id_clone = task_id.clone();
+    let forwarder = tokio::spawn(async move {
+        use dtcloud_code_core::agent::StreamEvent;
+        let mut full_text = String::new();
+        while let Some(event) = rx.recv().await {
+            match event {
+                StreamEvent::TextDelta(t) => {
+                    full_text.push_str(&t);
+                    let _ = app_fwd.emit(
+                        "subagent-event",
+                        serde_json::json!({
+                            "event_type": "text",
+                            "id": task_id_clone,
+                            "data": t,
+                        }),
+                    );
+                }
+                StreamEvent::Done => {
+                    let _ = app_fwd.emit(
+                        "subagent-event",
+                        serde_json::json!({
+                            "event_type": "done",
+                            "id": task_id_clone,
+                            "result": full_text,
+                        }),
+                    );
+                }
+                StreamEvent::Error(e) => {
+                    let _ = app_fwd.emit(
+                        "subagent-event",
+                        serde_json::json!({
+                            "event_type": "error",
+                            "id": task_id_clone,
+                            "data": e,
+                        }),
+                    );
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let _ = agent.run(&task).await;
+    let _ = forwarder.await;
+
+    Ok(())
+}
+
+/// 列出可用的子智能体类型。
+#[tauri::command]
+pub async fn list_subagents() -> Result<Vec<serde_json::Value>, String> {
+    Ok(vec![
+        serde_json::json!({ "name": "search", "icon": "🔍", "desc": "代码搜索 — 快速定位代码、文件、符号" }),
+        serde_json::json!({ "name": "review", "icon": "🔬", "desc": "代码审查 — 检查 bug、安全、最佳实践" }),
+        serde_json::json!({ "name": "test", "icon": "🧪", "desc": "测试生成 — 编写和运行测试" }),
+        serde_json::json!({ "name": "docs", "icon": "📖", "desc": "文档生成 — 创建或改进文档" }),
+        serde_json::json!({ "name": "security", "icon": "🔐", "desc": "安全审计 — 识别安全漏洞" }),
+    ])
+}
