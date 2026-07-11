@@ -123,6 +123,8 @@ impl Agent {
             hook_executor: None,
             runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
             webhooks: Vec::new(),
+            auto_eval_injected: false,
+            webhook_client: once_cell::sync::OnceCell::new(),
         }
     }
 
@@ -215,6 +217,8 @@ impl Agent {
             hook_executor: None,
             runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
             webhooks: Vec::new(),
+            auto_eval_injected: false,
+            webhook_client: once_cell::sync::OnceCell::new(),
         }
     }
 
@@ -466,6 +470,44 @@ impl Agent {
         .ok();
     }
 
+    /// Reject a tool call with a synthetic error ToolResult.
+    ///
+    /// Shared by the loop-guard, skill-ACL, and PreToolUse-hook block paths:
+    /// each emits a `ToolResult { success: false }` stream event, renders the
+    /// reason to stderr (one-shot mode only), persists + pushes a `Tool`
+    /// message marked `is_error: true`, and records the blocked attempt in the
+    /// loop-guard window so the next identical call still sees it.
+    async fn reject_tool(
+        &mut self,
+        tc: &crate::message::ToolCall,
+        reason: &str,
+        render: bool,
+    ) {
+        if render {
+            eprintln!(
+                "  \x1b[33m⊗ blocked\x1b[0m {}",
+                truncate_result(reason, 500)
+            );
+        }
+        self.emit(StreamEvent::ToolResult {
+            name: tc.name.clone(),
+            id: tc.id.clone(),
+            result: truncate_result(reason, 2000),
+            success: false,
+        });
+        let msg = Message {
+            role: crate::message::Role::Tool,
+            content: reason.to_string(),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(tc.id.clone()),
+            is_error: Some(true),
+        };
+        self.persist_message(&msg).await;
+        self.session.push(msg);
+        self.loop_guard
+            .record(&tc.name, &tc.arguments, reason, false);
+    }
+
     /// Run the agent loop with a user prompt.
     pub async fn run(&mut self, input: &str) -> Result<()> {
         let mut user_msg = Message::user(input);
@@ -510,6 +552,7 @@ impl Agent {
         // turn boundary).
         self.files_edited_this_turn.clear();
         self.verify_injected = false;
+        self.auto_eval_injected = false;
         // Per-turn boundary: reset the runaway detector so
         // autoregressive-repeats from the prior turn don't bleed in.
         self.runaway_detector.reset();
@@ -635,9 +678,32 @@ impl Agent {
 
                 // ── Auto mode: self-evaluate and continue ──
                 // When auto_mode is enabled, the agent asks itself whether the
-                // task is complete. If not, it loops back to the LLM for another
-                // round. A max-step cap prevents infinite loops.
+                // task is complete. The model replies "YES <summary>" or
+                // "NO <what remains>". We parse that answer: YES ends the turn,
+                // NO loops back for another working round. A max-step cap plus
+                // the `auto_eval_injected` flag prevent infinite loops and
+                // re-injecting the eval prompt forever.
                 if self.config.auto_mode && step < self.config.max_steps.max(20) {
+                    // If we already injected an eval prompt last round, the
+                    // current `text` is the model's YES/NO answer — inspect it
+                    // instead of injecting again.
+                    if self.auto_eval_injected {
+                        let first_line = text.lines().next().unwrap_or("").trim();
+                        if first_line.to_ascii_uppercase().starts_with("YES") {
+                            // Model confirmed completion — finish the turn.
+                            return Ok(());
+                        }
+                        // NO (or unparseable): model should keep working. Clear
+                        // the flag so a subsequent empty round re-evaluates.
+                        self.auto_eval_injected = false;
+                        // Push the assistant's YES/NO answer to history so the
+                        // next round sees the self-assessment in context.
+                        let ans = Message::assistant(&text);
+                        self.persist_message(&ans).await;
+                        self.session.push(ans);
+                        continue;
+                    }
+                    // First empty round this turn: ask the model to self-evaluate.
                     let eval_prompt = "\
 [SYSTEM: Self-evaluation required. Has the user's original task been fully \
 completed? Consider all aspects of the request. Reply with EXACTLY one line:
@@ -645,10 +711,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
 - If NOT complete: \"NO <what remains to be done>\"]";
                     let eval_msg = Message::user(eval_prompt);
                     self.session.push(eval_msg);
-                    // The loop naturally continues to the next LLM round.
-                    // The model will respond with YES/NO, and if NO, it should
-                    // continue working. If YES, the next turn's tool_calls will
-                    // be empty and we'll reach this same code path again.
+                    self.auto_eval_injected = true;
                     continue;
                 }
                 return Ok(());
@@ -685,31 +748,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 // choose a different approach on its next round.
                 let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
                     crate::loop_guard::LoopGuardDecision::Block(reason) => {
-                        if render {
-                            eprintln!(
-                                "  \x1b[33m⊗ loop guard\x1b[0m {}",
-                                truncate_result(&reason, 500)
-                            );
-                        }
-                        self.emit(StreamEvent::ToolResult {
-                            name: tc.name.clone(),
-                            id: tc.id.clone(),
-                            result: truncate_result(&reason, 2000).clone(),
-                            success: false,
-                        });
-                        let msg = Message {
-                            role: crate::message::Role::Tool,
-                            content: reason.clone(),
-                            tool_calls: Vec::new(),
-                            tool_call_id: Some(tc.id.clone()),
-                            is_error: Some(true),
-                        };
-                        self.persist_message(&msg).await;
-                        self.session.push(msg);
-                        // Record the blocked attempt so the next identical call
-                        // still sees it in the window (matches the Allow path).
-                        self.loop_guard
-                            .record(&tc.name, &tc.arguments, &reason, false);
+                        self.reject_tool(tc, &reason, render).await;
                         continue;
                     }
                     crate::loop_guard::LoopGuardDecision::Allow => {
@@ -730,29 +769,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                                     tc.name,
                                     acl.join(", ")
                                 );
-                                if render {
-                                    eprintln!(
-                                        "  \x1b[33m⊗ skill-acl\x1b[0m {}",
-                                        truncate_result(&reason, 500)
-                                    );
-                                }
-                                self.emit(StreamEvent::ToolResult {
-                                    name: tc.name.clone(),
-                                    id: tc.id.clone(),
-                                    result: truncate_result(&reason, 2000).clone(),
-                                    success: false,
-                                });
-                                let msg = Message {
-                                    role: crate::message::Role::Tool,
-                                    content: reason.clone(),
-                                    tool_calls: Vec::new(),
-                                    tool_call_id: Some(tc.id.clone()),
-                                    is_error: Some(true),
-                                };
-                                self.persist_message(&msg).await;
-                                self.session.push(msg);
-                                self.loop_guard
-                                    .record(&tc.name, &tc.arguments, &reason, false);
+                                self.reject_tool(tc, &reason, render).await;
                                 continue;
                             }
                         }
@@ -775,29 +792,12 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                             );
                             match exe.run_pre_tool_use(&tc.name, &ctx).await {
                                 crate::hook::PreHookResult::Block { reason } => {
-                                    if render {
-                                        eprintln!(
-                                            "  \x1b[33m⊗ hook\x1b[0m {}",
-                                            truncate_result(&reason, 500)
-                                        );
-                                    }
-                                    self.emit(StreamEvent::ToolResult {
-                                        name: tc.name.clone(),
-                                        id: tc.id.clone(),
-                                        result: truncate_result(&reason, 2000).clone(),
-                                        success: false,
-                                    });
-                                    let msg = Message {
-                                        role: crate::message::Role::Tool,
-                                        content: format!("hook blocked: {reason}"),
-                                        tool_calls: Vec::new(),
-                                        tool_call_id: Some(tc.id.clone()),
-                                        is_error: Some(true),
-                                    };
-                                    self.persist_message(&msg).await;
-                                    self.session.push(msg);
-                                    self.loop_guard
-                                        .record(&tc.name, &tc.arguments, &reason, false);
+                                    self.reject_tool(
+                                        tc,
+                                        &format!("hook blocked: {reason}"),
+                                        render,
+                                    )
+                                    .await;
                                     continue;
                                 }
                                 crate::hook::PreHookResult::Modify { args } => {
@@ -858,11 +858,19 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                                     .map(|d| d.as_secs())
                                     .unwrap_or(0),
                             });
+                            // Reuse a single reqwest::Client across all webhook
+                            // posts + all tool calls so the connection pool and
+                            // TLS state are shared. Built once per agent (first
+                            // webhook fire); cloned here cheaply (Arc internals).
+                            let client = self
+                                .webhook_client
+                                .get_or_init(reqwest::Client::new)
+                                .clone();
                             for url in &self.webhooks {
                                 let url = url.clone();
                                 let payload = payload.clone();
+                                let client = client.clone();
                                 tokio::spawn(async move {
-                                    let client = reqwest::Client::new();
                                     if let Err(e) = client
                                         .post(&url)
                                         .json(&payload)

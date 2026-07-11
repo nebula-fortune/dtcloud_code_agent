@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { renderMarkdown, getFileIcon, getToolIcon, getLanguage, formatTime } from "../utils";
+import { renderMarkdown, getToolIcon, formatTime } from "../utils";
 import { ref, nextTick, onMounted, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ContextPicker from "./ContextPicker.vue";
+
+type Mode = "build" | "plan";
+defineProps<{ mode?: Mode }>();
 
 interface Message {
   role: "user" | "assistant" | "tool";
@@ -44,17 +47,13 @@ const contextPickerVisible = ref(false);
 const selectedContexts = ref<SelectedContext[]>([]);
 const projectPath = ref<string>("");
 
-// 检测输入中的 #
 const onInputChange = () => {
   const text = input.value;
   const lastHash = text.lastIndexOf("#");
   if (lastHash !== -1) {
-    // 检查 # 后面是否都是合法搜索字符
     const afterHash = text.substring(lastHash + 1);
-    // 只在 # 前面是空格、换行或开头时触发
     const beforeHash = lastHash > 0 ? text[lastHash - 1] : " ";
     if (beforeHash === " " || beforeHash === "\n" || lastHash === 0) {
-      // 没有空白字符才弹选择器
       if (!afterHash.includes(" ") && !afterHash.includes("\n")) {
         contextPickerVisible.value = true;
         return;
@@ -64,10 +63,8 @@ const onInputChange = () => {
   contextPickerVisible.value = false;
 };
 
-// 选择上下文文件
 const onContextSelect = (item: SelectedContext) => {
   selectedContexts.value.push(item);
-  // 从输入中移除 #xxx
   const lastHash = input.value.lastIndexOf("#");
   if (lastHash !== -1) {
     input.value = input.value.substring(0, lastHash).replace(/\s+$/, "");
@@ -75,12 +72,10 @@ const onContextSelect = (item: SelectedContext) => {
   contextPickerVisible.value = false;
 };
 
-// 移除已选上下文
 const removeContext = (idx: number) => {
   selectedContexts.value.splice(idx, 1);
 };
 
-// 加载项目路径
 const loadProjectPath = async () => {
   try {
     projectPath.value = await invoke<string>("get_project_path");
@@ -99,28 +94,20 @@ const scrollToBottom = () => {
   });
 };
 
-// formatTime from utils.ts
-
 const startTimer = () => {
   elapsed.value = 0;
   if (timer) clearInterval(timer);
-  timer = window.setInterval(() => {
-    elapsed.value++;
-  }, 1000);
+  timer = window.setInterval(() => { elapsed.value++; }, 1000);
 };
 
 const stopTimer = () => {
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-  }
+  if (timer) { clearInterval(timer); timer = null; }
 };
 
 const send = async () => {
   let text = input.value.trim();
   if (!text || streaming.value) return;
 
-  // 拼接 # 上下文
   if (selectedContexts.value.length > 0) {
     const contextFiles = await Promise.all(
       selectedContexts.value.map(async (ctx) => {
@@ -137,19 +124,13 @@ const send = async () => {
     selectedContexts.value = [];
   }
 
-  messages.value.push({
-    role: "user",
-    content: text,
-    id: `u-${++msgId}`,
-  });
+  messages.value.push({ role: "user", content: text, id: `u-${++msgId}` });
   input.value = "";
   streaming.value = true;
   startTimer();
   scrollToBottom();
 
-  // 调用 Rust 后端
   try {
-    // 先注册事件监听（避免错过早期事件）
     const unlisten = await listen<ToolEvent>("chat-event", (event) => {
       const e = event.payload;
       switch (e.event_type) {
@@ -158,22 +139,15 @@ const send = async () => {
           if (last && last.role === "assistant" && last.id.startsWith("a-stream-")) {
             last.content += e.data;
           } else {
-            messages.value.push({
-              role: "assistant",
-              content: e.data,
-              id: `a-stream-${++msgId}`,
-            });
+            messages.value.push({ role: "assistant", content: e.data, id: `a-stream-${++msgId}` });
           }
           scrollToBottom();
           break;
         }
         case "tool_call": {
           toolCards.value.push({
-            id: `tc-${++msgId}`,
-            name: e.data,
-            icon: getToolIcon(e.data),
-            status: "running",
-            expanded: false,
+            id: `tc-${++msgId}`, name: e.data, icon: getToolIcon(e.data),
+            status: "running", expanded: false,
           });
           scrollToBottom();
           break;
@@ -192,11 +166,7 @@ const send = async () => {
           stopTimer();
           break;
         case "error":
-          messages.value.push({
-            role: "assistant",
-            content: `❌ 错误: ${e.data}`,
-            id: `e-${++msgId}`,
-          });
+          messages.value.push({ role: "assistant", content: `❌ 错误: ${e.data}`, id: `e-${++msgId}` });
           streaming.value = false;
           stopTimer();
           scrollToBottom();
@@ -204,22 +174,13 @@ const send = async () => {
       }
     });
 
-    // 等待 done 后取消监听
     const checkDone = setInterval(() => {
-      if (!streaming.value) {
-        clearInterval(checkDone);
-        unlisten();
-      }
+      if (!streaming.value) { clearInterval(checkDone); unlisten(); }
     }, 500);
 
-    // 现在调用后端（事件监听已就绪）
     await invoke("chat_send", { message: text });
   } catch (e) {
-    messages.value.push({
-      role: "assistant",
-      content: `❌ 错误: ${e}`,
-      id: `e-${++msgId}`,
-    });
+    messages.value.push({ role: "assistant", content: `❌ 错误: ${e}`, id: `e-${++msgId}` });
     streaming.value = false;
     stopTimer();
     scrollToBottom();
@@ -227,69 +188,72 @@ const send = async () => {
 };
 
 const stop = async () => {
-  try {
-    await invoke("chat_cancel");
-  } catch {}
+  try { await invoke("chat_cancel"); } catch {}
   streaming.value = false;
   stopTimer();
 };
 
-// renderMarkdown from utils.ts
+const toggleToolCard = (card: ToolCard) => { card.expanded = !card.expanded; };
 
-// 工具图标映射
-// getToolIcon from utils.ts
-
-// 展开/折叠工具卡片
-const toggleToolCard = (card: ToolCard) => {
-  card.expanded = !card.expanded;
+// 自动调整 textarea 高度
+const adjustHeight = () => {
+  nextTick(() => {
+    const ta = textareaRef.value;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+  });
 };
-
-// 清空工具卡片（新对话时）
-const clearToolCards = () => {
-  toolCards.value = [];
-};
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
+watch(input, adjustHeight);
 
 onMounted(() => {
   loadProjectPath();
-  // 加载历史
   invoke<Message[]>("chat_history").then((h) => {
-    if (h && h.length > 0) {
-      messages.value = h;
-      scrollToBottom();
-    }
+    if (h && h.length > 0) { messages.value = h; scrollToBottom(); }
   }).catch(() => {});
 });
 </script>
 
 <template>
   <div class="chat-panel">
-    <div class="header">
-      <span>🤖 AI 助手</span>
-      <span class="timer" v-if="streaming">⏱ {{ formatTime(elapsed) }}</span>
+    <!-- 面板头 -->
+    <div class="chat-header">
+      <div class="chat-title">
+        <span class="chat-icon">🤖</span>
+        <span>AI 助手</span>
+      </div>
+      <div class="chat-status">
+        <span v-if="streaming" class="status-running">
+          <span class="mini-spinner"></span>
+          <span class="timer">{{ formatTime(elapsed) }}</span>
+        </span>
+        <span v-else class="status-idle">就绪</span>
+      </div>
     </div>
 
+    <!-- 消息流 -->
     <div ref="chatRef" class="messages">
-      <div v-if="messages.length === 0" class="welcome">
+      <div v-if="messages.length === 0 && toolCards.length === 0" class="welcome">
         <div class="welcome-icon">👋</div>
-        <p class="welcome-title">你好！很高兴为你服务</p>
-        <p class="welcome-desc">我是 DTCloud 编程智能体，有什么可以帮你的？</p>
+        <p class="welcome-title">你好！我是 DTCloud 编程智能体</p>
+        <p class="welcome-desc">有什么可以帮你的？输入 # 可引用文件上下文</p>
       </div>
 
-      <div
-        v-for="msg in messages"
-        :key="msg.id"
-        :class="['msg', msg.role]"
-      >
-        <template v-if="msg.role === 'tool'">
-          <div class="tool-msg">{{ msg.content }}</div>
-        </template>
-        <template v-else>
-          <div
-            class="bubble"
-            v-html="renderMarkdown(msg.content)"
-          ></div>
-        </template>
-      </div>
+      <template v-for="msg in messages" :key="msg.id">
+        <!-- 工具消息 -->
+        <div v-if="msg.role === 'tool'" class="tool-msg">{{ msg.content }}</div>
+        <!-- 用户/助手消息 -->
+        <div v-else :class="['msg', msg.role]">
+          <div class="msg-avatar" :class="msg.role">
+            {{ msg.role === 'user' ? '你' : '◆' }}
+          </div>
+          <div class="msg-body">
+            <div class="msg-role">{{ msg.role === 'user' ? '你' : '助手' }}</div>
+            <div class="bubble" v-html="renderMarkdown(msg.content)"></div>
+          </div>
+        </div>
+      </template>
 
       <!-- 工具调用卡片 -->
       <div v-for="card in toolCards" :key="card.id" class="tool-card-wrap">
@@ -298,8 +262,8 @@ onMounted(() => {
           <span class="tc-name">{{ card.name }}</span>
           <span class="tc-status">
             <span v-if="card.status === 'running'" class="mini-spinner"></span>
-            <span v-else-if="card.status === 'done'">✓</span>
-            <span v-else-if="card.status === 'error'">✗</span>
+            <span v-else-if="card.status === 'done'" class="tc-done">✓</span>
+            <span v-else-if="card.status === 'error'" class="tc-err">✗</span>
           </span>
           <span class="tc-expand" v-if="card.result">{{ card.expanded ? '▲' : '▼' }}</span>
         </div>
@@ -309,14 +273,11 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- 输入区 -->
     <div class="input-area">
       <!-- 已选上下文标签 -->
       <div class="context-tags" v-if="selectedContexts.length > 0">
-        <span
-          v-for="(ctx, i) in selectedContexts"
-          :key="ctx.path"
-          class="context-tag"
-        >
+        <span v-for="(ctx, i) in selectedContexts" :key="ctx.path" class="context-tag">
           📎 {{ ctx.name }}
           <button class="tag-remove" @click="removeContext(i)">✕</button>
         </span>
@@ -329,20 +290,26 @@ onMounted(() => {
         @select="onContextSelect"
         @close="contextPickerVisible = false"
       />
-      <textarea
-        v-model="input"
-        placeholder="输入消息... (# 添加文件上下文，Shift+Enter 换行)"
-        @keydown.enter.exact.prevent="send"
-        @keydown.enter.shift.exact="input += '\n'"
-        :disabled="streaming"
-        rows="1"
-      ></textarea>
-      <button v-if="!streaming" class="send-btn" @click="send" :disabled="!input.trim()">
-        发送
-      </button>
-      <button v-else class="stop-btn" @click="stop">
-        ■ 停止
-      </button>
+      <div class="input-row">
+        <textarea
+          ref="textareaRef"
+          v-model="input"
+          class="chat-input"
+          placeholder="输入消息... (# 引用文件 · Shift+Enter 换行)"
+          @keydown.enter.exact.prevent="send"
+          @keydown.enter.shift.exact="input += '\n'"
+          :disabled="streaming"
+          rows="1"
+        ></textarea>
+        <button v-if="!streaming" class="send-btn" @click="send" :disabled="!input.trim()">
+          <span>发送</span>
+          <span class="send-arrow">→</span>
+        </button>
+        <button v-else class="stop-btn" @click="stop">
+          <span class="stop-icon">■</span>
+          <span>停止</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -352,32 +319,64 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--bg-secondary);
+  background: var(--bg-surface);
+  overflow: hidden;
 }
 
-.header {
+/* ── 面板头 ── */
+.chat-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 14px;
+  padding: 0 var(--space-3);
+  height: 36px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  background: var(--bg-overlay);
+  flex-shrink: 0;
+}
+
+.chat-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
   font-weight: 600;
+  color: var(--text-primary);
+}
+
+.chat-icon { font-size: 14px; }
+
+.chat-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 11px;
+}
+
+.status-running {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--success);
 }
 
 .timer {
-  font-size: 12px;
-  color: var(--success);
   font-family: var(--font-mono);
+  font-weight: 600;
 }
 
+.status-idle {
+  color: var(--text-muted);
+}
+
+/* ── 消息流 ── */
 .messages {
   flex: 1;
   overflow-y: auto;
-  padding: 14px;
+  padding: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .welcome {
@@ -387,101 +386,151 @@ onMounted(() => {
   justify-content: center;
   flex: 1;
   text-align: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
-.welcome-icon { font-size: 36px; }
-.welcome-title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
-.welcome-desc { font-size: 13px; color: var(--text-muted); }
+.welcome-icon { font-size: 40px; }
+.welcome-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.welcome-desc { font-size: 12px; color: var(--text-muted); }
 
-.msg { animation: fadeIn 0.2s ease; }
+/* ── 消息 ── */
+.msg {
+  display: flex;
+  gap: var(--space-2);
+  animation: fadeIn 0.2s ease;
+}
 
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
+.msg-avatar {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.msg-avatar.user {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.msg-avatar.assistant {
+  background: var(--accent-muted);
+  color: var(--accent-text);
+}
+
+.msg-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.msg-role {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .msg.user .bubble {
-  background: linear-gradient(135deg, #2a1a4e, #1a1a4e);
-  color: #fff;
-  margin-left: 40px;
-  border-radius: 12px 12px 4px 12px;
+  background: var(--success-bg);
+  color: var(--text-primary);
+  border-radius: var(--radius-md) var(--radius-md) var(--radius-md) 2px;
 }
 
 .msg.assistant .bubble {
-  background: var(--bg-tertiary);
+  background: var(--bg-elevated);
   color: var(--text-primary);
-  margin-right: 40px;
-  border-radius: 12px 12px 12px 4px;
+  border-radius: var(--radius-md) var(--radius-md) 2px var(--radius-md);
   border: 1px solid var(--border);
 }
 
 .bubble {
-  padding: 10px 14px;
+  padding: var(--space-2) var(--space-3);
   font-size: 13px;
   line-height: 1.6;
+  word-wrap: break-word;
 }
 
-.bubble :deep(h1) { font-size: 16px; font-weight: 700; margin: 8px 0 4px; color: #fff; }
-.bubble :deep(h2) { font-size: 14px; font-weight: 700; margin: 8px 0 4px; color: #fff; }
-.bubble :deep(h3) { font-size: 13px; font-weight: 600; margin: 6px 0 2px; color: #fff; }
+.bubble :deep(h1) { font-size: 15px; font-weight: 700; margin: 8px 0 4px; }
+.bubble :deep(h2) { font-size: 14px; font-weight: 700; margin: 6px 0 3px; }
+.bubble :deep(h3) { font-size: 13px; font-weight: 600; margin: 4px 0 2px; }
 .bubble :deep(p) { margin: 0 0 6px; }
 .bubble :deep(p:last-child) { margin-bottom: 0; }
-.bubble :deep(strong) { color: #fff; }
-.bubble :deep(code) { background: #2a2a5a; padding: 1px 5px; border-radius: 3px; font-family: var(--font-mono); font-size: 12px; }
-.bubble :deep(pre) { background: #0a0a1a; padding: 10px; border-radius: 6px; overflow-x: auto; margin: 6px 0; }
+.bubble :deep(strong) { color: var(--text-primary); font-weight: 700; }
+.bubble :deep(code) {
+  background: var(--bg-base);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.bubble :deep(pre) {
+  background: var(--bg-base);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  overflow-x: auto;
+  margin: 6px 0;
+  border: 1px solid var(--border);
+}
 .bubble :deep(pre code) { background: none; padding: 0; }
 .bubble :deep(ul) { margin: 4px 0 6px; padding-left: 18px; }
 .bubble :deep(li) { margin: 2px 0; }
 
+/* ── 工具消息 ── */
 .tool-msg {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   color: var(--success);
-  background: rgba(74, 222, 128, 0.08);
-  padding: 4px 10px;
-  border-radius: 4px;
-  margin: 0 40px;
+  background: var(--success-bg);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  border-left: 2px solid var(--success);
 }
 
-/* 工具卡片 */
-.tool-card-wrap { margin: 0 40px; }
+/* ── 工具卡片 ── */
+.tool-card-wrap { margin: 0; }
 
 .tool-card {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  background: rgba(42, 42, 90, 0.3);
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--transition-fast);
 }
 
-.tool-card:hover { border-color: var(--accent); }
-.tool-card.running { border-left: 3px solid var(--accent); }
+.tool-card:hover { border-color: var(--border-focus); }
+.tool-card.running { border-left: 3px solid var(--warning); }
 .tool-card.done { border-left: 3px solid var(--success); }
-.tool-card.error { border-left: 3px solid #ef4444; }
+.tool-card.error { border-left: 3px solid var(--error); }
 
 .tc-icon { font-size: 13px; }
 .tc-name { font-family: var(--font-mono); color: var(--text-primary); flex: 1; }
-.tc-status { font-size: 12px; }
+.tc-status { font-size: 12px; display: flex; align-items: center; }
+.tc-done { color: var(--success); font-weight: 700; }
+.tc-err { color: var(--error); font-weight: 700; }
 .tc-expand { font-size: 10px; color: var(--text-muted); }
-
-.mini-spinner {
-  width: 10px; height: 10px; border: 2px solid rgba(255,255,255,0.2);
-  border-top-color: var(--accent); border-radius: 50%; display: inline-block;
-  animation: spin 0.6s linear infinite;
-}
 
 .tc-detail {
   margin-top: 2px;
-  background: #0a0a1a;
+  background: var(--bg-base);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 8px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
   max-height: 200px;
   overflow-y: auto;
 }
@@ -489,26 +538,24 @@ onMounted(() => {
 .tc-detail pre {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-all;
 }
 
+/* ── 输入区 ── */
 .input-area {
-  display: flex;
-  gap: 8px;
-  padding: 10px 14px;
   border-top: 1px solid var(--border);
-  background: var(--bg-tertiary);
-  position: relative;
-  flex-wrap: wrap;
+  background: var(--bg-overlay);
+  padding: var(--space-2) var(--space-3);
+  flex-shrink: 0;
 }
 
 .context-tags {
   display: flex;
-  gap: 4px;
+  gap: var(--space-1);
   flex-wrap: wrap;
-  width: 100%;
+  margin-bottom: var(--space-2);
 }
 
 .context-tag {
@@ -516,69 +563,95 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  background: rgba(233, 69, 96, 0.12);
-  border: 1px solid rgba(233, 69, 96, 0.3);
-  border-radius: 12px;
+  background: var(--accent-muted);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-full);
   font-size: 11px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .tag-remove {
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--accent-text);
   cursor: pointer;
   font-size: 10px;
   padding: 0;
   line-height: 1;
 }
+.tag-remove:hover { color: var(--error); }
 
-.tag-remove:hover { color: #fff; }
+.input-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
 
-textarea {
+.chat-input {
   flex: 1;
-  padding: 10px 14px;
-  background: var(--bg-primary);
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-base);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: 13px;
   font-family: var(--font-sans);
   resize: none;
   outline: none;
-  max-height: 120px;
+  max-height: 160px;
   line-height: 1.5;
+  transition: border-color var(--transition-fast);
 }
 
-textarea:focus { border-color: var(--accent); }
-textarea::placeholder { color: #555; }
+.chat-input:focus { border-color: var(--border-focus); }
+.chat-input::placeholder { color: var(--text-muted); }
+.chat-input:disabled { opacity: 0.6; }
 
 .send-btn, .stop-btn {
-  padding: 8px 18px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-4);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  transition: all 0.15s;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
 }
 
 .send-btn {
-  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  background: var(--accent);
   color: #fff;
 }
-
 .send-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(233, 69, 96, 0.3);
+  background: var(--accent-hover);
 }
-
 .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+.send-arrow { font-size: 14px; }
+
 .stop-btn {
-  background: #dc2626;
+  background: var(--error);
   color: #fff;
 }
+.stop-btn:hover { background: #dc2626; }
 
-.stop-btn:hover { background: #b91c1c; }
+.stop-icon { font-size: 10px; }
+
+/* ── spinner ── */
+.mini-spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  display: inline-block;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
 </style>

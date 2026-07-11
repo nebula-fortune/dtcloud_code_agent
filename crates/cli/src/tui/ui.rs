@@ -10,6 +10,20 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
+// ── 语义配色体系 ──
+// 统一全 UI 的颜色语义，避免之前青色(Cyan)被滥用的问题。
+// 品牌/标题 = 紫, 用户 = 绿, 助手 = 青, 警告 = 黄, 错误 = 红,
+// 系统/边框 = 暗灰, 强调文字 = 黄。
+const BRAND: Color = Color::Magenta;
+const ROLE_USER: Color = Color::Green;
+const ROLE_ASSISTANT: Color = Color::Cyan;
+const WARN_FG: Color = Color::Yellow;
+const ERR_FG: Color = Color::Red;
+const DIM: Color = Color::DarkGray;
+const ACCENT: Color = Color::Yellow;
+const SIDEBAR_FG: Color = Color::Gray;
+const SYS_ACCENT: Color = Color::Blue;
+
 /// A single character together with its style, used as the unit for wrapping.
 type Cell = (char, Style);
 /// A word for wrapping: its cells, display width, and whether it had a
@@ -17,36 +31,66 @@ type Cell = (char, Style);
 type Word = (Vec<Cell>, usize, bool);
 
 /// Render the full TUI.
+///
+/// Layout (top → bottom):
+/// ```text
+/// ┌───────────────────────────────────────────────┐
+/// │ 顶部标题栏 (1行): 品牌 · 模式徽章 · YOLO警告  │
+/// ├───────────┬───────────────────────────────────┤
+/// │           │                                   │
+/// │ 左侧边栏  │         聊天区                    │
+/// │ (状态卡)  │     (对话历史 + 滚动)             │
+/// │           │                                   │
+/// ├───────────┴───────────────────────────────────┤
+/// │ 输入区 (4行): 模式色边框                      │
+/// ├───────────────────────────────────────────────┤
+/// │ 底部状态条 (1行): tokens·耗时·分支·提示      │
+/// └───────────────────────────────────────────────┘
+/// ```
+/// 左侧边栏在窄终端(<100列)时自动隐藏，回退到纯竖向布局。
 pub fn render(f: &mut Frame, app: &App) {
-    let chunks = Layout::default()
+    let area = f.area();
+    let narrow = area.width < 100;
+
+    // ── 主纵向分割: 标题(1) + 主体(min) + 输入(4) + 状态(1) ──
+    let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Min(3),    // chat area
-            Constraint::Length(3), // input area
-            Constraint::Length(1), // status bar
+            Constraint::Length(1),    // title bar
+            Constraint::Min(3),       // body (chat ± sidebar)
+            Constraint::Length(4),    // input area (taller for multi-line)
+            Constraint::Length(1),    // bottom status bar
         ])
-        .split(f.area());
+        .split(area);
 
-    render_chat(f, app, chunks[0]);
-    render_input(f, app, chunks[1]);
-    render_status(f, app, chunks[2]);
+    render_title_bar(f, app, outer[0]);
 
-    // File picker popup overlay.
+    if narrow {
+        // 窄屏: 仅聊天，无侧边栏
+        render_chat(f, app, outer[1]);
+    } else {
+        // 宽屏: 左侧边栏(20列) + 聊天
+        let body = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(22), Constraint::Min(3)])
+            .split(outer[1]);
+        render_sidebar(f, app, body[0]);
+        render_chat(f, app, body[1]);
+    }
+
+    render_input(f, app, outer[2]);
+    render_bottom_bar(f, app, outer[3]);
+
+    // ── 弹窗覆盖层 ──
     if app.file_picker.active {
         render_file_picker(f, app);
     }
-
-    // Changes panel overlay (toggle with Ctrl+O).
     if app.show_changes {
         render_changes_panel(f, app);
     }
-
-    // Skill picker overlay (toggle with Ctrl+K).
     if app.skill_picker.active {
         render_skill_picker(f, app);
     }
-
-    // Help panel overlay (toggle with Ctrl+H).
     if app.help_panel.active {
         render_help_panel(f, app);
     }
@@ -63,30 +107,21 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
 
     let mut lines: Vec<Line> = Vec::new();
 
-    // Title line.
-    lines.push(Line::from(Span::styled(
-        " DTCloud Code Agent — 数字孪生 AI 编程助手 ",
-        Style::default()
-            .fg(Color::Magenta)
-            .add_modifier(Modifier::BOLD),
-    )));
-    lines.push(Line::from(""));
-
     for entry in &app.entries {
         match entry {
             ChatEntry::User { content, ts } => {
-                lines.push(message_header("你", ts, Color::Green, inner_width));
+                lines.push(message_header("你", ts, ROLE_USER, inner_width));
                 for l in content.lines() {
                     let raw = Line::from(Span::styled(
                         format!("  {l}"),
-                        Style::default().fg(Color::Green),
+                        Style::default().fg(ROLE_USER),
                     ));
                     lines.extend(wrap_line(&raw, inner_width));
                 }
                 lines.push(Line::from(""));
             }
             ChatEntry::Assistant { content, ts } => {
-                lines.push(message_header("助手", ts, Color::Cyan, inner_width));
+                lines.push(message_header("助手", ts, ROLE_ASSISTANT, inner_width));
                 // Markdown rendering produces logical lines; wrap each to width.
                 for l in crate::tui::markdown::render(content) {
                     lines.extend(wrap_line(&l, inner_width));
@@ -94,11 +129,12 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 lines.push(Line::from(""));
             }
             ChatEntry::System(msg) => {
-                let raw = Line::from(Span::styled(
-                    format!("ℹ {msg}"),
-                    Style::default().fg(Color::DarkGray),
-                ));
+                let raw = Line::from(vec![
+                    Span::styled("▌ ", Style::default().fg(SYS_ACCENT)),
+                    Span::styled(msg, Style::default().fg(Color::DarkGray)),
+                ]);
                 lines.extend(wrap_line(&raw, inner_width));
+                lines.push(Line::from(""));
             }
             ChatEntry::Summary {
                 rounds,
@@ -124,14 +160,14 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     // shows the most recent lines (the tail); increasing it pulls older
     // content into view. Clamped to the scrollable range so overshoot lands
     // exactly at the top.
-    let content_height = area.height.saturating_sub(1) as usize;
+    let content_height = area.height as usize;
     let total = lines.len();
     let max_scroll = total.saturating_sub(content_height);
     let effective = app.chat_scroll.min(max_scroll);
     let start = max_scroll.saturating_sub(effective);
     let visible: Vec<Line> = lines.into_iter().skip(start).collect();
 
-    let chat = Paragraph::new(visible.clone());
+    let chat = Paragraph::new(visible);
     f.render_widget(chat, area);
 }
 
@@ -282,27 +318,27 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
     // Clear the area first to prevent any residue from previous renders.
     f.render_widget(Clear, area);
 
-    let style = if app.input_focused {
+    let text_style = if app.input_focused {
         Style::default().fg(Color::White)
     } else {
         Style::default().fg(Color::DarkGray)
     };
 
-    let mode_label = match app.mode {
-        crate::tui::state::Mode::Plan => " 规划 ",
-        crate::tui::state::Mode::Build => " 执行 ",
-    };
-    let border_color = match app.mode {
-        crate::tui::state::Mode::Plan => Color::Yellow,
-        crate::tui::state::Mode::Build => Color::Green,
+    // 模式决定边框色 + 标签。标题只保留模式名，快捷键提示移到底部状态条。
+    let (mode_tag, border_color) = match app.mode {
+        crate::tui::state::Mode::Plan => (" 规划模式 ", WARN_FG),
+        crate::tui::state::Mode::Build => (" 执行模式 ", ROLE_USER),
     };
     let input = Paragraph::new(app.input.as_str())
-        .style(style)
+        .style(text_style)
         .block(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(border_color))
-                .title(format!("{mode_label} (Tab=切换, Enter=发送, Ctrl+D=退出) ")),
+                .title(Span::styled(
+                    mode_tag,
+                    Style::default().fg(border_color).add_modifier(Modifier::BOLD),
+                )),
         )
         .wrap(Wrap { trim: true });
     f.render_widget(input, area);
@@ -331,141 +367,227 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
 /// Not shown (data unavailable in this codebase): context-window percentage
 /// with fill bar (CompactionConfig.context_window is 0/unwired), and session
 /// cost (no pricing table). We surface raw token count and duration instead.
-fn render_status(f: &mut Frame, app: &App, area: Rect) {
+/// 顶部标题栏 (1行): 品牌名 · 模式徽章 · YOLO警告 · 右对齐模型名。
+fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, area);
 
-    let dim = Style::default().fg(Color::DarkGray);
-    let accent = Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(Modifier::BOLD);
-    let mode_style = match app.mode {
-        crate::tui::state::Mode::Plan => Style::default().fg(Color::Yellow),
-        crate::tui::state::Mode::Build => Style::default().fg(Color::Green),
-    };
-    let warn = Style::default()
-        .fg(Color::Black)
-        .bg(Color::Yellow)
-        .add_modifier(Modifier::BOLD);
+    let brand = " DTCloud Code ";
+    let brand_w = UnicodeWidthStr::width(brand);
 
-    // Format dynamic segments.
-    let tokens = format!("🔤 {}", fmt_tokens(app.tokens_used));
-    let duration = app
-        .session_start
-        .map(|s| format!("⏱ {}", fmt_duration(s.elapsed())))
-        .unwrap_or_default();
-    let branch = if app.git_branch.is_empty() {
-        String::new()
+    // 模式徽章 (带背景色块，视觉醒目)
+    let (mode_text, mode_bg, mode_fg) = match app.mode {
+        crate::tui::state::Mode::Plan => (" PLAN ", Color::Yellow, Color::Black),
+        crate::tui::state::Mode::Build => (" BUILD ", Color::Green, Color::Black),
+    };
+    let mode_w = UnicodeWidthStr::width(mode_text);
+
+    // YOLO 警告徽章 (仅 yolo 模式显示)
+    let yolo_text = " ⚠ YOLO ";
+    let yolo_w = if app.yolo {
+        UnicodeWidthStr::width(yolo_text)
     } else {
-        format!("⎇ {}", app.git_branch)
+        0
     };
-    let mode_label = match app.mode {
-        crate::tui::state::Mode::Plan => "[PLAN]",
-        crate::tui::state::Mode::Build => "[BUILD]",
-    };
-    let hints = "Ctrl+O 变更 · Shift+选择/Ctrl+Shift+C 复制 · Ctrl+D 退出";
 
-    // Each candidate: (display-width if placed, span-builder). Width includes
-    // the ` │ ` separator that precedes everything after the first segment.
-    let sep = " │ ";
-    let sep_w = UnicodeWidthStr::width(sep);
+    // 右侧模型名 (截断保留尾部)
+    let model_cap = (area.width as usize)
+        .saturating_sub(brand_w + mode_w + yolo_w + 4)
+        .max(8);
+    let model = truncate_suffix(&app.model_name, model_cap);
+    let model_w = UnicodeWidthStr::width(model.as_str());
 
     let mut spans: Vec<Span> = Vec::new();
-    let mut used = 1usize; // leading pad
-
-    // Helper: push a segment if it fits; returns true if pushed.
-    let try_push = |spans: &mut Vec<Span>,
-                    used: &mut usize,
-                    total_w: usize,
-                    sep_first: bool,
-                    content: &str,
-                    style: Style|
-     -> bool {
-        let seg_w = UnicodeWidthStr::width(content) + if sep_first { sep_w } else { 0 };
-        if *used + seg_w > total_w {
-            return false;
-        }
-        if sep_first {
-            spans.push(Span::raw(sep));
-        }
-        spans.push(Span::styled(content.to_string(), style));
-        *used += seg_w;
-        true
-    };
-
-    // Priority 1 (always): model name. Truncate to keep it on-screen.
-    let model_cap = (area.width as usize).saturating_sub(8).max(8);
-    let model = truncate_suffix(&app.model_name, model_cap);
-    try_push(
-        &mut spans,
-        &mut used,
-        area.width as usize,
-        false,
-        &model,
-        accent,
-    );
-
-    // Priority 2 (conditional, very high): YOLO badge.
+    spans.push(Span::styled(
+        brand,
+        Style::default()
+            .fg(BRAND)
+            .add_modifier(Modifier::BOLD),
+    ));
+    spans.push(Span::raw(" "));
+    spans.push(Span::styled(
+        mode_text,
+        Style::default().fg(mode_fg).bg(mode_bg).add_modifier(Modifier::BOLD),
+    ));
     if app.yolo {
-        try_push(
-            &mut spans,
-            &mut used,
-            area.width as usize,
-            true,
-            "⚠ YOLO",
-            warn,
-        );
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            yolo_text,
+            Style::default()
+                .fg(Color::Black)
+                .bg(ERR_FG)
+                .add_modifier(Modifier::BOLD),
+        ));
     }
+    // 右侧填充 + 模型名
+    let used = brand_w + 1 + mode_w + if app.yolo { 1 + yolo_w } else { 0 };
+    let fill = area.width as usize - used - model_w - 1;
+    spans.push(Span::styled(
+        " ".repeat(fill),
+        Style::default().bg(Color::Black),
+    ));
+    spans.push(Span::styled(
+        model,
+        Style::default().fg(ROLE_ASSISTANT),
+    ));
+    spans.push(Span::raw(" "));
 
-    // Lower priorities, in display order: tokens, duration, branch, cwd, mode, hints.
-    // (cwd truncated last to consume whatever remains.)
-    try_push(
-        &mut spans,
-        &mut used,
-        area.width as usize,
-        true,
-        &tokens,
-        dim,
-    );
-    if !duration.is_empty() {
-        try_push(
-            &mut spans,
-            &mut used,
-            area.width as usize,
-            true,
-            &duration,
-            dim,
-        );
-    }
-    if !branch.is_empty() {
-        try_push(
-            &mut spans,
-            &mut used,
-            area.width as usize,
-            true,
-            &branch,
-            dim,
-        );
-    }
-    // cwd gets the leftover budget; truncate from the left to keep the tail.
-    let cwd_budget = (area.width as usize).saturating_sub(used + sep_w + 1);
-    if cwd_budget >= 4 {
-        let cwd = truncate_prefix(&app.cwd, cwd_budget);
-        if !cwd.is_empty() {
-            try_push(&mut spans, &mut used, area.width as usize, true, &cwd, dim);
-        }
-    }
-    try_push(
-        &mut spans,
-        &mut used,
-        area.width as usize,
-        true,
-        mode_label,
-        mode_style,
-    );
-    try_push(&mut spans, &mut used, area.width as usize, true, hints, dim);
-
-    spans.insert(0, Span::raw(" "));
     let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Black));
+    f.render_widget(bar, area);
+}
+
+/// 左侧边栏 (22列): 模式/模型/分支/cwd/tokens 状态卡片。
+/// 宽屏(≥100列)时显示，窄屏自动隐藏。
+fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
+    let label_style = Style::default().fg(DIM);
+    let value_style = Style::default().fg(SIDEBAR_FG);
+    let mut lines: Vec<Line> = Vec::new();
+
+    // ── 会话状态 ──
+    lines.push(Line::from(Span::styled(
+        " 会话状态 ",
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(""));
+
+    // 模式
+    let mode_val = match app.mode {
+        crate::tui::state::Mode::Plan => "规划 (只读)",
+        crate::tui::state::Mode::Build => "执行 (读写)",
+    };
+    let mode_color = match app.mode {
+        crate::tui::state::Mode::Plan => WARN_FG,
+        crate::tui::state::Mode::Build => ROLE_USER,
+    };
+    lines.push(Line::from(vec![
+        Span::styled(" 模式   ", label_style),
+        Span::styled(mode_val, Style::default().fg(mode_color)),
+    ]));
+
+    // 模型 (换行显示，避免截断)
+    lines.push(Line::from(Span::styled(" 模型   ", label_style)));
+    let model_display = if app.model_name.is_empty() {
+        "(未设置)"
+    } else {
+        &app.model_name
+    };
+    for ml in wrap_simple(model_display, (area.width as usize).saturating_sub(2)) {
+        lines.push(Line::from(Span::styled(
+            format!("   {ml}"),
+            Style::default().fg(ROLE_ASSISTANT),
+        )));
+    }
+
+    // 分支
+    let branch_val = if app.git_branch.is_empty() {
+        "(无)"
+    } else {
+        &app.git_branch
+    };
+    lines.push(Line::from(vec![
+        Span::styled(" 分支   ", label_style),
+        Span::styled(format!("⎇ {branch_val}"), value_style),
+    ]));
+
+    // tokens
+    lines.push(Line::from(vec![
+        Span::styled(" tokens ", label_style),
+        Span::styled(fmt_tokens(app.tokens_used), value_style),
+    ]));
+
+    // 耗时
+    if let Some(start) = app.session_start {
+        lines.push(Line::from(vec![
+            Span::styled(" 耗时   ", label_style),
+            Span::styled(fmt_duration(start.elapsed()), value_style),
+        ]));
+    }
+
+    lines.push(Line::from(""));
+
+    // ── 工作目录 ──
+    lines.push(Line::from(Span::styled(
+        " 工作目录 ",
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    )));
+    let cwd_disp = if app.cwd.is_empty() {
+        "(未知)".to_string()
+    } else {
+        app.cwd.clone()
+    };
+    for cl in wrap_simple(&cwd_disp, (area.width as usize).saturating_sub(2)) {
+        lines.push(Line::from(Span::styled(
+            format!(" {cl}"),
+            Style::default().fg(DIM),
+        )));
+    }
+
+    lines.push(Line::from(""));
+
+    // ── 快捷键速查 ──
+    lines.push(Line::from(Span::styled(
+        " 快捷键 ",
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    )));
+    let hints = [
+        ("Tab", "切换模式"),
+        ("@键", "插入文件"),
+        ("^K", "技能选择"),
+        ("^H", "帮助面板"),
+        ("^O", "变更视图"),
+        ("^C", "中断执行"),
+        ("Esc", "退出"),
+    ];
+    for (key, desc) in hints {
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {:<4} ", key), Style::default().fg(WARN_FG)),
+            Span::styled(desc, Style::default().fg(DIM)),
+        ]));
+    }
+
+    let sidebar = Paragraph::new(lines).block(
+        Block::default()
+            .borders(Borders::RIGHT)
+            .border_style(Style::default().fg(DIM)),
+    );
+    f.render_widget(sidebar, area);
+}
+
+/// 底部状态条 (1行): 运行时指标 + 快捷键提示。
+fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
+    f.render_widget(Clear, area);
+
+    let dim = Style::default().fg(DIM);
+    let sep = " · ";
+
+    // 左侧: tokens · 耗时 · 分支
+    let mut left: Vec<Span> = Vec::new();
+    left.push(Span::raw(" "));
+    left.push(Span::styled(
+        format!("tokens {}", fmt_tokens(app.tokens_used)),
+        dim,
+    ));
+    if let Some(start) = app.session_start {
+        left.push(Span::raw(sep));
+        left.push(Span::styled(fmt_duration(start.elapsed()), dim));
+    }
+    if !app.git_branch.is_empty() {
+        left.push(Span::raw(sep));
+        left.push(Span::styled(format!("⎇ {}", app.git_branch), dim));
+    }
+
+    // 右侧: 快捷键提示 (最关键的几个)
+    let right_text = "Tab 模式 · @ 文件 · ^K 技能 · ^O 变更 · ^H 帮助";
+    let right_w = UnicodeWidthStr::width(right_text);
+    let left_w: usize = left
+        .iter()
+        .map(|s| UnicodeWidthStr::width(&*s.content))
+        .sum();
+    let fill = (area.width as usize).saturating_sub(left_w + right_w + 1);
+
+    left.push(Span::styled(" ".repeat(fill), dim));
+    left.push(Span::styled(right_text, dim));
+
+    let bar = Paragraph::new(Line::from(left)).style(Style::default().bg(Color::Black));
     f.render_widget(bar, area);
 }
 
@@ -474,16 +596,22 @@ fn render_status(f: &mut Frame, app: &App, area: Rect) {
 ///   ❯ 你  22:39 ───────────────────────────────────────────
 /// The glyph color tracks the role (green=user, cyan=assistant).
 fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'static> {
-    let glyph = if color == Color::Green { "❯" } else { "◆" };
-    let label = format!(" {glyph} {name}  {ts} ");
+    let glyph = if color == ROLE_USER { "▸" } else { "◆" };
+    let label = format!(" {glyph} {name} ");
     let label_w = UnicodeWidthStr::width(label.as_str());
-    let rule = width.saturating_sub(label_w);
+    let ts_w = UnicodeWidthStr::width(ts);
+    // 右对齐时间戳: 标签 ──── 时间戳
+    let fill = width.saturating_sub(label_w + ts_w + 2);
     Line::from(vec![
         Span::styled(
             label,
             Style::default().fg(color).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("─".repeat(rule), Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            "─".repeat(fill),
+            Style::default().fg(DIM),
+        ),
+        Span::styled(format!(" {ts} "), Style::default().fg(DIM)),
     ])
 }
 
@@ -543,7 +671,7 @@ fn render_summary_line(
     width: usize,
 ) -> Line<'static> {
     let body = format!(
-        " ✓ Done · {} 轮 · {} 工具 · {} · {} tokens · {}% cached ",
+        " ✓ 完成 · {} 轮 · {} 工具 · {} · {} tokens · {}% cached ",
         rounds,
         tools,
         fmt_duration_precise(duration),
@@ -554,11 +682,11 @@ fn render_summary_line(
     let avail = width.saturating_sub(body_w);
     let left = avail / 2;
     let right = avail.saturating_sub(left);
-    let style = Style::default().fg(Color::DarkGray);
+    let rule_style = Style::default().fg(DIM);
     Line::from(vec![
-        Span::styled("─".repeat(left), style),
-        Span::styled(body, Style::default().fg(Color::Green)),
-        Span::styled("─".repeat(right), style),
+        Span::styled("─".repeat(left), rule_style),
+        Span::styled(body, Style::default().fg(ROLE_USER)),
+        Span::styled("─".repeat(right), rule_style),
     ])
 }
 
@@ -589,33 +717,6 @@ fn truncate_suffix(s: &str, max: usize) -> String {
     out
 }
 
-/// Truncate `s` from the LEFT (keep the tail / filename), prefixing "…".
-fn truncate_prefix(s: &str, max: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    if max == 0 {
-        return String::new();
-    }
-    let full_w = UnicodeWidthStr::width(s);
-    if full_w <= max {
-        return s.to_string();
-    }
-    let budget = max.saturating_sub(1);
-    let chars: Vec<char> = s.chars().collect();
-    let mut w = 0usize;
-    let mut start = chars.len();
-    for (i, c) in chars.iter().enumerate().rev() {
-        let cw = unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
-        if w + cw > budget {
-            break;
-        }
-        w += cw;
-        start = i;
-    }
-    let mut out = String::from("…");
-    out.extend(chars[start..].iter());
-    out
-}
-
 /// Render a popup overlay with file picker results.
 fn render_file_picker(f: &mut Frame, app: &App) {
     let area = f.area();
@@ -631,13 +732,13 @@ fn render_file_picker(f: &mut Frame, app: &App) {
     let items: Vec<ListItem> = if app.file_picker.matches.is_empty() {
         if app.file_picker.query.is_empty() {
             vec![ListItem::new(Line::from(Span::styled(
-                "输入搜索文件… (Esc 取消)",
-                Style::default().fg(Color::DarkGray),
+                " 输入搜索文件… (Esc 取消)",
+                Style::default().fg(DIM),
             )))]
         } else {
             vec![ListItem::new(Line::from(Span::styled(
-                "无匹配文件",
-                Style::default().fg(Color::Red),
+                " 无匹配文件",
+                Style::default().fg(ERR_FG),
             )))]
         }
     } else {
@@ -649,7 +750,7 @@ fn render_file_picker(f: &mut Frame, app: &App) {
                 let style = if i == app.file_picker.selected {
                     Style::default()
                         .fg(Color::Black)
-                        .bg(Color::Cyan)
+                        .bg(ROLE_ASSISTANT)
                         .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(Color::White)
@@ -662,8 +763,11 @@ fn render_file_picker(f: &mut Frame, app: &App) {
     let list = List::new(items).block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Cyan))
-            .title(format!(" @ 查找文件 (查询: {}) ", app.file_picker.query)),
+            .border_style(Style::default().fg(BRAND))
+            .title(Span::styled(
+                format!(" @ 文件查找 · {} ", app.file_picker.query),
+                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+            )),
     );
     f.render_widget(list, popup);
 }
@@ -706,8 +810,11 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
     let para = Paragraph::new(lines).scroll((0, scroll)).block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Cyan))
-            .title(title),
+            .border_style(Style::default().fg(BRAND))
+            .title(Span::styled(
+                title,
+                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+            )),
     );
     f.render_widget(para, panel);
 }
@@ -716,8 +823,8 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
 fn render_diff_lines(diff: &str) -> Vec<Line<'static>> {
     if diff.trim().is_empty() {
         return vec![Line::from(Span::styled(
-            "工作区干净 — 无与 HEAD 的差异",
-            Style::default().fg(Color::DarkGray),
+            " 工作区干净 — 无与 HEAD 的差异",
+            Style::default().fg(DIM),
         ))];
     }
     diff.lines().map(colorize_diff_line).collect()
@@ -732,8 +839,8 @@ fn render_diff_lines(diff: &str) -> Vec<Line<'static>> {
 fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
     if files.is_empty() {
         return vec![Line::from(Span::styled(
-            "工作区干净 — 无与 HEAD 的差异（按 Tab 看 Diff）",
-            Style::default().fg(Color::DarkGray),
+            " 工作区干净 — 无与 HEAD 的差异（Tab 查看 Diff）",
+            Style::default().fg(DIM),
         ))];
     }
     let sel = selected.min(files.len().saturating_sub(1));
@@ -747,9 +854,9 @@ fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
                     .fg(Color::White)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Gray)
+                Style::default().fg(SIDEBAR_FG)
             };
-            let marker_style = Style::default().fg(Color::Cyan);
+            let marker_style = Style::default().fg(ROLE_ASSISTANT);
             Line::from(vec![
                 Span::styled(format!("{marker} "), marker_style),
                 Span::styled(path.to_string(), base),
@@ -769,22 +876,22 @@ fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
 fn colorize_diff_line(line: &str) -> Line<'static> {
     let style = if line.starts_with("diff --git") || line.starts_with("index ") {
         Style::default()
-            .fg(Color::Magenta)
+            .fg(BRAND)
             .add_modifier(Modifier::BOLD)
     } else if line.starts_with("+++") || line.starts_with("---") {
         Style::default()
-            .fg(Color::Yellow)
+            .fg(ACCENT)
             .add_modifier(Modifier::BOLD)
     } else if line.starts_with("@@") {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(ROLE_ASSISTANT)
     } else if line.starts_with('+') {
-        Style::default().fg(Color::Green)
+        Style::default().fg(ROLE_USER)
     } else if line.starts_with('-') {
-        Style::default().fg(Color::Red)
+        Style::default().fg(ERR_FG)
     } else if line.starts_with("Only in ") || line.starts_with("Binary files") {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(DIM)
     } else {
-        Style::default().fg(Color::Gray)
+        Style::default().fg(SIDEBAR_FG)
     };
     Line::from(Span::styled(line.to_string(), style))
 }
@@ -793,8 +900,8 @@ fn colorize_diff_line(line: &str) -> Line<'static> {
 fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
     if recent.is_empty() {
         return vec![Line::from(Span::styled(
-            "暂无文件变更 — 编辑文件后在此查看",
-            Style::default().fg(Color::DarkGray),
+            " 暂无文件变更 — 编辑文件后在此查看",
+            Style::default().fg(DIM),
         ))];
     }
     recent
@@ -802,7 +909,7 @@ fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
         .enumerate()
         .map(|(i, change)| {
             let color = if i % 2 == 0 {
-                Color::Cyan
+                ROLE_ASSISTANT
             } else {
                 Color::White
             };
@@ -812,6 +919,35 @@ fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
             ))
         })
         .collect()
+}
+
+/// 简单的按宽度折行（用于侧边栏的长文本，如模型名/cwd）。
+/// 不处理样式，只返回字符串切片。
+fn wrap_simple(s: &str, max_width: usize) -> Vec<String> {
+    if max_width == 0 {
+        return vec![s.to_string()];
+    }
+    let mut out: Vec<String> = Vec::new();
+    for line in s.lines() {
+        let mut cur = String::new();
+        let mut cur_w = 0usize;
+        for ch in line.chars() {
+            let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if cur_w + w > max_width && !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+                cur_w = 0;
+            }
+            cur.push(ch);
+            cur_w += w;
+        }
+        if !cur.is_empty() || out.is_empty() {
+            out.push(cur);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
 }
 
 /// Render the skill picker overlay (Ctrl+K).
@@ -833,8 +969,8 @@ fn render_skill_picker(f: &mut Frame, app: &App) {
     // Build list items.
     let items: Vec<ListItem> = if skills.is_empty() {
         vec![ListItem::new(Line::from(Span::styled(
-            "  (no user-invocable skills loaded)",
-            Style::default().fg(Color::DarkGray),
+            "  (未加载可调用技能)",
+            Style::default().fg(DIM),
         )))]
     } else {
         skills
@@ -850,14 +986,14 @@ fn render_skill_picker(f: &mut Frame, app: &App) {
                 };
                 let hint = skill.argument_hint.as_deref().unwrap_or("");
                 let style = if i == selected {
-                    Style::default().fg(Color::Black).bg(Color::Cyan)
+                    Style::default().fg(Color::Black).bg(ROLE_ASSISTANT)
                 } else {
                     Style::default().fg(Color::White)
                 };
                 let name_style = if i == selected {
                     style
                 } else {
-                    Style::default().fg(Color::Cyan)
+                    Style::default().fg(ROLE_ASSISTANT)
                 };
                 let hint_part = if hint.is_empty() {
                     String::new()
@@ -872,8 +1008,8 @@ fn render_skill_picker(f: &mut Frame, app: &App) {
                 ListItem::new(Line::from(vec![
                     Span::styled(prefix, style),
                     Span::styled(name.to_string(), name_style),
-                    Span::styled(hint_part, Style::default().fg(Color::Yellow)),
-                    Span::styled(desc_part, Style::default().fg(Color::DarkGray)),
+                    Span::styled(hint_part, Style::default().fg(ACCENT)),
+                    Span::styled(desc_part, Style::default().fg(DIM)),
                 ]))
             })
             .collect()
@@ -883,13 +1019,16 @@ fn render_skill_picker(f: &mut Frame, app: &App) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" Skills (↑↓ 选择 · Enter 调用 · Esc/q 关闭) ")
+                .title(Span::styled(
+                    " 技能选择 (↑↓ 选择 · Enter 调用 · Esc/q 关闭) ",
+                    Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+                ))
                 .title_alignment(ratatui::layout::Alignment::Center)
-                .border_style(Style::default().fg(Color::Cyan)),
+                .border_style(Style::default().fg(BRAND)),
         )
         .highlight_style(
             Style::default()
-                .bg(Color::Cyan)
+                .bg(ROLE_ASSISTANT)
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -908,30 +1047,30 @@ fn render_help_panel(f: &mut Frame, app: &App) {
     f.render_widget(Clear, popup);
 
     let help_lines = vec![
-        ("/mode [build|plan|auto|ask]", "Switch sandbox/approval mode"),
-        ("/agent [name]", "Switch native agent identity"),
-        ("/effort [low|medium|high]", "Set reasoning effort"),
-        ("/model [name]", "Switch model"),
-        ("/skill [name] [args]", "Invoke a skill (Ctrl+K: picker)"),
-        ("/plan [task] / /plan exit", "Enter/exit Plan mode"),
-        ("/bg [task] / list / drop N", "Background session management"),
-        ("/distill [focus]", "Auto-distill workflows into skills"),
-        ("/undo", "Git reset — rollback last tool turn"),
-        ("/discard [path]", "Single-file rollback to HEAD"),
-        ("/diff / /changes / /log", "Git diff, log, changes view"),
-        ("/compact", "Manually trigger context compaction"),
-        ("/image <path>", "Read an image (base64 + metadata)"),
-        ("/plugin install|list|remove", "Manage plugins"),
-        ("/webui / /webui stop", "Start/stop web UI server"),
-        ("/sessions", "List all sessions"),
-        ("/resume <id>", "Resume a previous session"),
-        ("/clear", "Clear chat transcript"),
-        ("/help", "Show this help panel (Ctrl+H)"),
-        ("!<command>", "Run a local shell command"),
-        ("Ctrl+K", "Open skill picker overlay"),
-        ("Ctrl+O", "Open changes panel (Diff/Files/Log)"),
-        ("Ctrl+C", "Cancel current agent execution"),
-        ("↑↓ / PgUp/PgDn", "Scroll chat or navigate lists"),
+        ("/mode [build|plan]", "切换沙箱/审批模式"),
+        ("/agent [名称]", "切换内置代理身份"),
+        ("/effort [low|med|high]", "设置推理强度"),
+        ("/model [名称]", "切换模型"),
+        ("/skill [名称] [参数]", "调用技能 (^K: 选择器)"),
+        ("/plan [任务] / exit", "进入/退出规划模式"),
+        ("/bg [任务] / list / drop N", "后台会话管理"),
+        ("/distill [焦点]", "自动提炼工作流为技能"),
+        ("/undo", "Git reset — 回滚上一个工具轮次"),
+        ("/discard [路径]", "单文件回滚到 HEAD"),
+        ("/diff /changes /log", "Git diff / 变更 / 日志"),
+        ("/compact", "手动触发上下文压缩"),
+        ("/image <路径>", "读取图片 (base64 + 元数据)"),
+        ("/plugin install|list|remove", "插件管理"),
+        ("/webui / stop", "启动/停止 Web UI"),
+        ("/sessions", "列出所有会话"),
+        ("/resume <id>", "恢复之前的会话"),
+        ("/clear", "清空聊天记录"),
+        ("/help", "显示本面板 (^H)"),
+        ("!<命令>", "执行本地 shell 命令"),
+        ("^K", "打开技能选择器"),
+        ("^O", "打开变更面板 (Diff/文件/日志)"),
+        ("^C", "中断当前代理执行"),
+        ("↑↓ / PgUp/PgDn", "滚动聊天或导航列表"),
     ];
 
     let scroll = app.help_panel.scroll.min(
@@ -945,8 +1084,8 @@ fn render_help_panel(f: &mut Frame, app: &App) {
         .map(|(cmd, desc)| {
             ListItem::new(Line::from(vec![
                 Span::styled(
-                    format!(" {:<30}", cmd),
-                    Style::default().fg(Color::Cyan),
+                    format!(" {:<26}", cmd),
+                    Style::default().fg(ROLE_ASSISTANT),
                 ),
                 Span::styled(*desc, Style::default().fg(Color::White)),
             ]))
@@ -957,9 +1096,12 @@ fn render_help_panel(f: &mut Frame, app: &App) {
         .block(
             ratatui::widgets::Block::default()
                 .borders(Borders::ALL)
-                .title(" Help (Ctrl+H) — ↑↓ 滚动 · Esc/q 关闭 ")
+                .title(Span::styled(
+                    " 帮助 (^H) — ↑↓ 滚动 · Esc/q 关闭 ",
+                    Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+                ))
                 .title_alignment(Alignment::Center)
-                .border_style(Style::default().fg(Color::Green)),
+                .border_style(Style::default().fg(BRAND)),
         );
 
     f.render_widget(list, popup);

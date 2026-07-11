@@ -213,4 +213,14 @@ pub struct Agent {
     /// session id, and timestamp. Configured via `WebhooksConfig` and
     /// injected via `with_webhooks`. Empty = no webhook notifications.
     pub(crate) webhooks: Vec<String>,
+    /// Reused `reqwest::Client` for webhook notifications. Constructing a
+    /// client per POST would re-build the connection pool / TLS state every
+    /// call; caching one here lets N webhooks × M tool calls share a single
+    /// pool. Lazily built on first use so agents without webhooks pay nothing.
+    pub(crate) webhook_client: once_cell::sync::OnceCell<reqwest::Client>,
+    /// Whether an auto-mode self-evaluation prompt has already been injected
+    /// this turn. Set when the eval prompt is pushed so the next empty-tool-call
+    /// round inspects the model's YES/NO answer instead of re-injecting forever.
+    /// Cleared at every user-message boundary (like `verify_injected`).
+    pub(crate) auto_eval_injected: bool,
 }
