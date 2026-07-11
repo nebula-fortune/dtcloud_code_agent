@@ -10,6 +10,19 @@ import { TerminalPanel } from "./components/panels/TerminalPanel";
 import { GitPanel } from "./components/panels/GitPanel";
 import { SearchPanel } from "./components/panels/SearchPanel";
 import { CommandPalette } from "./components/panels/CommandPalette";
+import { SettingsPanel } from "./components/panels/SettingsPanel";
+import { SkillsPanel } from "./components/panels/SkillsPanel";
+import { RulesPanel } from "./components/panels/RulesPanel";
+import { MemoriesPanel } from "./components/panels/MemoriesPanel";
+import { McpPanel } from "./components/panels/McpPanel";
+import { ToolsPanel } from "./components/panels/ToolsPanel";
+import { DiffPanel } from "./components/panels/DiffPanel";
+import { ReviewPanel } from "./components/panels/ReviewPanel";
+import { SoloPanel } from "./components/panels/SoloPanel";
+import { TasksPanel } from "./components/panels/TasksPanel";
+import { AgentPanel } from "./components/panels/AgentPanel";
+import { BrowserPanel } from "./components/panels/BrowserPanel";
+import { FigmaPanel } from "./components/panels/FigmaPanel";
 import { tauriReadFile } from "./lib/tauri";
 import { getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
@@ -103,19 +116,26 @@ export function App() {
       case "explorer": return <FileExplorer onFileOpen={handleFileOpen} />;
       case "search": return <SearchPanel />;
       case "git": return <GitPanel />;
-      default:
-        return (
-          <div className="p-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{activeSidebar}</h2>
-            <p className="text-xs text-muted">此面板将在后续计划中实现。</p>
-          </div>
-        );
+      case "skills": return <SkillsPanel />;
+      case "rules": return <RulesPanel />;
+      case "memories": return <MemoriesPanel />;
+      case "mcp": return <McpPanel />;
+      case "tools": return <ToolsPanel />;
+      case "settings": return <SettingsPanel />;
+      default: return null;
     }
   };
 
   const bottomPanelContent = () => {
     switch (activeBottomPanel) {
       case "terminal": return <TerminalPanel />;
+      case "diff": return <DiffPanel />;
+      case "review": return <ReviewPanel />;
+      case "solo": return <SoloPanel />;
+      case "tasks": return <TasksPanel />;
+      case "agent": return <AgentPanel />;
+      case "browser": return <BrowserPanel />;
+      case "figma": return <FigmaPanel />;
       default: return null;
     }
   };
@@ -149,7 +169,7 @@ export function App() {
                 <div className="h-1 bg-border cursor-row-resize shrink-0" />
                 <div className="h-72 shrink-0 border-t border-border">
                   <div className="flex items-center bg-surface-2 border-b border-border h-9 shrink-0">
-                    {(["terminal"] as BottomPanelTab[]).map((tab) => (
+                    {(["terminal", "diff", "review", "solo", "tasks", "agent", "browser", "figma"] as BottomPanelTab[]).map((tab) => (
                       <button
                         key={tab}
                         onClick={() => handleBottomPanelClick(tab)}
