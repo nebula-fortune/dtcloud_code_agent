@@ -504,6 +504,172 @@ record.write({
 </record>
 ```
 
+### 视图继承模式（primary / extension）
+
+| 模式 | 说明 |
+|------|------|
+| `primary` | 基础视图（有完整 arch，被其他视图继承） |
+| `extension` | 扩展视图（必须指定 `inherit_id`，用 xpath 扩展父视图） |
+
+`inherit_id` 不为空时默认为 `extension`，为空时默认为 `primary`。
+
+### xpath position 取值
+
+| position | 说明 |
+|----------|------|
+| `inside` | 插入到目标元素内部（默认） |
+| `after` | 插入到目标元素之后 |
+| `before` | 插入到目标元素之前 |
+| `replace` | 替换目标元素 |
+
+## 字段 Widget 速查
+
+在视图的 `<field>` 标签上通过 `widget="xxx"` 指定渲染组件：
+
+| Widget | 适用字段 | 用途 |
+|--------|---------|------|
+| `badge` | Selection | 徽章样式（状态显示） |
+| `boolean_toggle` | Boolean | 开关切换 |
+| `checkbox` | Boolean / Many2many | 复选框 |
+| `radio` | Selection / Many2one | 单选按钮 |
+| `priority` | Selection | 星级优先级 |
+| `image` | Binary | 图片预览 |
+| `binary` | Binary | 文件上传 |
+| `url` | Char | 超链接 |
+| `email` | Char | 邮件（可点击） |
+| `phone` | Char | 电话（可拨号） |
+| `date` / `datetime` | Date / Datetime | 日期选择器 |
+| `monetary` | Monetary | 金额（带币种符号） |
+| `float_time` | Float | 时间格式（如 1.5 → 01:30） |
+| `percentage` | Float | 百分比显示 |
+| `progress` | Integer | 进度条 |
+| `html` | Html | 富文本编辑器 |
+| `markdown` | Html | Markdown 编辑器 |
+| `many2many_tags` | Many2many | 标签云 |
+| `many2many_checkboxes` | Many2many | 复选框列表 |
+| `many2many_binary` | Many2many | 文件上传列表 |
+| `statusbar` | Selection | 顶部状态栏 |
+| `statinfo` | Integer | 统计信息卡片 |
+| `ace` | Text | 代码编辑器 |
+| `copy_clipboard` | Char | 可复制到剪贴板 |
+| `attachment_image` | Many2one(ir.attachment) | 附件图片预览 |
+| `pdf_viewer` | Binary | PDF 预览 |
+
+## onchange 返回值约定
+
+`@api.onchange` 方法可通过返回字典提供前端反馈：
+
+```python
+@api.onchange('author_id')
+def _onchange_author_id(self):
+    """作者变更时自动填充默认值"""
+    if self.author_id:
+        return {
+            'warning': {
+                'title': _('提示'),
+                'message': _('已选择作者: %s', self.author_id.name),
+            },
+            'domain': {
+                'tag_ids': [('category_id', '=', self.author_id.category_id.id)],
+            },
+        }
+```
+
+| 返回键 | 用途 |
+|--------|------|
+| `warning` | 弹出提示框（`{title, message}`） |
+| `domain` | 动态设置其他字段的 domain |
+
+## Action（动作）类型
+
+| Action 类型 | model | 用途 |
+|------------|-------|------|
+| `ir.actions.act_window` | 窗口动作 | 打开模型列表/表单视图 |
+| `ir.actions.act_url` | URL 动作 | 打开外部链接 |
+| `ir.actions.server` | 服务器动作 | 执行 Python 代码 / 模型方法 |
+| `ir.actions.client` | 客户端动作 | 执行前端 JS 动作 |
+| `ir.actions.report` | 报表动作 | 生成 PDF/Excel 报表 |
+| `ir.actions.todo` | 配置向导 | 安装后自动执行的配置步骤 |
+
+### 常用 Action 定义模式
+
+```xml
+<!-- 窗口动作（最常用） -->
+<record id="action_library_book" model="ir.actions.act_window">
+    <field name="name">图书</field>
+    <field name="res_model">library.book</field>
+    <field name="view_mode">tree,form,kanban</field>
+    <field name="domain">[('state', '=', 'published')]</field>
+    <field name="context">{'default_state': 'draft'}</field>
+    <field name="search_view_id" ref="view_library_book_search"/>
+    <field name="help" type="html">
+        <p class="o_view_nocontent_smiling_face">创建第一本图书</p>
+    </field>
+</record>
+
+<!-- 服务器动作（执行 Python） -->
+<record id="action_publish_books" model="ir.actions.server">
+    <field name="name">批量发布</field>
+    <field name="model_id" ref="model_library_book"/>
+    <field name="binding_model_id" ref="model_library_book"/>
+    <field name="binding_view_types">list</field>
+    <field name="state">code</field>
+    <field name="code">records.action_publish()</field>
+</record>
+
+<!-- 报表动作 -->
+<record id="action_report_library_book" model="ir.actions.report">
+    <field name="name">图书报告</field>
+    <field name="model">library.book</field>
+    <field name="report_type">qweb-pdf</field>
+    <field name="report_name">library_book.report_library_book_template</field>
+    <field name="paperformat_id" ref="library_book.paperformat_book"/>
+</record>
+```
+
+## 字段完整属性速查
+
+以下属性可在 `fields.Xxx()` 定义时传入：
+
+| 属性 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `string` | str | 字段名 | 显示标签 |
+| `help` | str | | 提示文本 |
+| `required` | bool | False | 必填 |
+| `readonly` | bool | False | 只读 |
+| `index` | bool/str | None | 索引（`True` / `'btree'` / `'btree_not_null'` / `'trigram'`） |
+| `default` | 值/函数 | None | 默认值 |
+| `translate` | bool | False | 可翻译 |
+| `tracking` | bool | False | 变更追踪 |
+| `copy` | bool | True | 复制记录时是否复制此字段 |
+| `groups` | str | None | 可见用户组（`'base.group_system'`） |
+| `domain` | list | | 关联过滤域 |
+| `context` | dict | | 关联上下文 |
+| `compute` | str | None | 计算方法名 |
+| `store` | bool | True | 是否存数据库（计算字段默认 False） |
+| `inverse` | str | None | 可写计算字段的反向方法 |
+| `search` | str | None | 搜索方法 |
+| `related` | str | None | 关联字段（`'parent_id.name'`） |
+| `compute_sudo` | bool | False | 以超级用户计算 |
+| `recursive` | bool | False | 递归依赖（`parent_id.x`） |
+| `prefetch` | bool | True | 预取优化 |
+| `company_dependent` | bool | False | 公司级属性 |
+| `ondelete` | str | 'set null' | 级联删除（`'cascade'`/`'restrict'`/`'set null'`） |
+| `change_default` | bool | False | 是否触发 user-onchange |
+
+## read_group 聚合查询
+
+```python
+# 分组统计：按作者分组，计算图书数
+groups = self.env['library.book'].read_group(
+    domain=[('state', '=', 'published')],
+    fields=['author_id', 'price:sum', 'id:count'],
+    groupby=['author_id'],
+    lazy=False,  # False = 多级分组；True = 只一级
+)
+# 结果: [{'author_id': (id, name), 'price': 120.0, 'id_count': 3, ...}, ...]
+```
+
 ## 安全 (Security) 规范
 
 ### 权限矩阵 `ir.model.access.csv`

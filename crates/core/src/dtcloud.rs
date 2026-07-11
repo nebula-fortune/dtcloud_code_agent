@@ -1009,6 +1009,81 @@ form / tree(列表) / kanban / calendar / pivot / graph / search / qweb
 </odoo>
 ```
 
+### xpath position 取值
+
+| position | 说明 |
+|----------|------|
+| `inside` | 插入到目标元素内部（默认） |
+| `after` | 插入到目标元素之后 |
+| `before` | 插入到目标元素之前 |
+| `replace` | 替换目标元素 |
+
+## 字段 Widget 速查
+
+在视图的 `<field>` 标签上通过 `widget="xxx"` 指定渲染组件：
+
+| Widget | 适用字段 | 用途 |
+|--------|---------|------|
+| `badge` | Selection | 徽章样式（状态） |
+| `image` | Binary | 图片预览 |
+| `url` / `email` / `phone` | Char | 超链接/邮件/电话 |
+| `monetary` | Monetary | 金额（带币种） |
+| `priority` | Selection | 星级优先级 |
+| `many2many_tags` | Many2many | 标签云 |
+| `statusbar` | Selection | 顶部状态栏 |
+| `html` | Html | 富文本编辑器 |
+| `boolean_toggle` | Boolean | 开关切换 |
+
+## onchange 返回值约定
+
+```python
+@api.onchange('author_id')
+def _onchange_author_id(self):
+    if self.author_id:
+        return {{
+            'warning': {{'title': _('提示'), 'message': _('已选择作者')}},
+            'domain': {{'tag_ids': [('category_id', '=', self.author_id.category_id.id)]}},
+        }}
+```
+
+## Action（动作）类型
+
+| 类型 | model | 用途 |
+|------|-------|------|
+| 窗口动作 | `ir.actions.act_window` | 打开模型列表/表单 |
+| URL 动作 | `ir.actions.act_url` | 打开外部链接 |
+| 服务器动作 | `ir.actions.server` | 执行 Python 代码 |
+| 报表动作 | `ir.actions.report` | 生成 PDF/Excel |
+
+## 字段完整属性速查
+
+| 属性 | 默认 | 说明 |
+|------|------|------|
+| `string` | 字段名 | 显示标签 |
+| `required` / `readonly` | False | 必填 / 只读 |
+| `index` | None | 索引（True / 'btree' / 'trigram'） |
+| `default` | None | 默认值 |
+| `translate` | False | 可翻译 |
+| `tracking` | False | 变更追踪 |
+| `copy` | True | 复制时是否复制 |
+| `groups` | None | 可见组 |
+| `domain` | | 关联过滤域 |
+| `compute` / `store` | None / True | 计算字段 |
+| `inverse` | None | 可写计算字段 |
+| `related` | None | 关联字段（'parent_id.name'） |
+| `compute_sudo` | False | 以超级用户计算 |
+| `ondelete` | 'set null' | 级联删除 |
+
+## read_group 聚合查询
+
+```python
+groups = self.env['library.book'].read_group(
+    domain=[('state', '=', 'published')],
+    fields=['author_id', 'price:sum', 'id:count'],
+    groupby=['author_id'],
+)
+```
+
 ## 安全 (Security) 规范
 
 ### 权限矩阵 `ir.model.access.csv`
