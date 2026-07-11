@@ -15,12 +15,22 @@ interface ToolEvent {
   data: string;
 }
 
+interface ToolCard {
+  id: string;
+  name: string;
+  icon: string;
+  status: "running" | "done" | "error";
+  result?: string;
+  expanded: boolean;
+}
+
 interface SelectedContext {
   path: string;
   name: string;
 }
 
 const messages = ref<Message[]>([]);
+const toolCards = ref<ToolCard[]>([]);
 const input = ref("");
 const streaming = ref(false);
 const elapsed = ref(0);
@@ -161,22 +171,26 @@ const send = async () => {
           scrollToBottom();
           break;
         }
-        case "tool_call":
-          messages.value.push({
-            role: "tool",
-            content: `⚙ ${e.data}`,
-            id: `t-${++msgId}`,
+        case "tool_call": {
+          toolCards.value.push({
+            id: `tc-${++msgId}`,
+            name: e.data,
+            icon: getToolIcon(e.data),
+            status: "running",
+            expanded: false,
           });
           scrollToBottom();
           break;
-        case "tool_result":
-          messages.value.push({
-            role: "tool",
-            content: `  ✓ ${e.data.slice(0, 100)}`,
-            id: `tr-${++msgId}`,
-          });
+        }
+        case "tool_result": {
+          const lastCard = toolCards.value[toolCards.value.length - 1];
+          if (lastCard && lastCard.status === "running") {
+            lastCard.status = "done";
+            lastCard.result = e.data;
+          }
           scrollToBottom();
           break;
+        }
         case "done":
           streaming.value = false;
           stopTimer();
@@ -238,6 +252,32 @@ const renderMarkdown = (text: string): string => {
   return `<p>${html}</p>`;
 };
 
+// 工具图标映射
+const getToolIcon = (name: string): string => {
+  const icons: Record<string, string> = {
+    bash: "💻", read_file: "📖", write_file: "📝", edit_file: "✏️",
+    grep: "🔍", glob: "📂", list_directory: "📁", search_replace: "🔄",
+    web_search: "🌐", web_fetch: "🌐", ask_user: "❓", todowrite: "📋",
+    code_review: "🔍", open_file: "📂", move_file: "📦", read_image: "🖼️",
+    list_symbols: "🔣", read_symbol: "🔣", find_references: "🔗",
+    trace_callers: "📞", trace_callees: "📞", trace_chain: "🔗",
+    blast_radius: "💥", file_dependencies: "📊", use_skill: "⚡",
+    plan_exit: "📋", auto_fix: "🔧", change_dir: "📁",
+    remember: "🧠", recall: "🧠", forget: "🧠",
+  };
+  return icons[name] || "⚙️";
+};
+
+// 展开/折叠工具卡片
+const toggleToolCard = (card: ToolCard) => {
+  card.expanded = !card.expanded;
+};
+
+// 清空工具卡片（新对话时）
+const clearToolCards = () => {
+  toolCards.value = [];
+};
+
 onMounted(() => {
   loadProjectPath();
   // 加载历史
@@ -278,6 +318,23 @@ onMounted(() => {
             v-html="renderMarkdown(msg.content)"
           ></div>
         </template>
+      </div>
+
+      <!-- 工具调用卡片 -->
+      <div v-for="card in toolCards" :key="card.id" class="tool-card-wrap">
+        <div :class="['tool-card', card.status]" @click="toggleToolCard(card)">
+          <span class="tc-icon">{{ card.icon }}</span>
+          <span class="tc-name">{{ card.name }}</span>
+          <span class="tc-status">
+            <span v-if="card.status === 'running'" class="mini-spinner"></span>
+            <span v-else-if="card.status === 'done'">✓</span>
+            <span v-else-if="card.status === 'error'">✗</span>
+          </span>
+          <span class="tc-expand" v-if="card.result">{{ card.expanded ? '▲' : '▼' }}</span>
+        </div>
+        <div class="tc-detail" v-if="card.expanded && card.result">
+          <pre>{{ card.result }}</pre>
+        </div>
       </div>
     </div>
 
@@ -414,6 +471,56 @@ onMounted(() => {
   padding: 4px 10px;
   border-radius: 4px;
   margin: 0 40px;
+}
+
+/* 工具卡片 */
+.tool-card-wrap { margin: 0 40px; }
+
+.tool-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: rgba(42, 42, 90, 0.3);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.tool-card:hover { border-color: var(--accent); }
+.tool-card.running { border-left: 3px solid var(--accent); }
+.tool-card.done { border-left: 3px solid var(--success); }
+.tool-card.error { border-left: 3px solid #ef4444; }
+
+.tc-icon { font-size: 13px; }
+.tc-name { font-family: var(--font-mono); color: var(--text-primary); flex: 1; }
+.tc-status { font-size: 12px; }
+.tc-expand { font-size: 10px; color: var(--text-muted); }
+
+.mini-spinner {
+  width: 10px; height: 10px; border: 2px solid rgba(255,255,255,0.2);
+  border-top-color: var(--accent); border-radius: 50%; display: inline-block;
+  animation: spin 0.6s linear infinite;
+}
+
+.tc-detail {
+  margin-top: 2px;
+  background: #0a0a1a;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.tc-detail pre {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .input-area {
