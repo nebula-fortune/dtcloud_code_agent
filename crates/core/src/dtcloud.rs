@@ -661,6 +661,14 @@ pub fn ensure_dtcloud_environment() -> Result<bool, String> {
                 clone_company_ai_rules()?;
             }
         }
+        // 确保 Python 虚拟环境就绪
+        let dtcloud_path = dtcloud_base_path();
+        let venv_path = dtcloud_path.join(".venv");
+        if !venv_path.join("bin").join("python").exists() {
+            if ask_confirm("是否设置 Python 虚拟环境并安装依赖？", true) {
+                setup_dtcloud_environment(&dtcloud_path)?;
+            }
+        }
         return Ok(true);
     }
 

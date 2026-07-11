@@ -533,7 +533,11 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
     };
 
     // 1. 确保 DTCloud 环境
-    eprintln!("\n🔧 步骤 1/3: 准备 DTCloud 框架环境...");
+    eprintln!("\n🔧 [1/3] 准备 DTCloud 框架环境...");
+    eprintln!("   将自动完成以下操作：");
+    eprintln!("   • 检测/克隆 DTCloud 框架（https://gitee.com/dtcloud360/dtcloud.git）");
+    eprintln!("   • 检测/克隆企业级 AI 开发规范");
+    eprintln!("   • 设置 Python 虚拟环境并安装依赖");
     let dtcloud_ready = dtcloud_code_core::dtcloud::ensure_dtcloud_environment()
         .map_err(|e| anyhow::anyhow!("DTCloud 环境准备失败: {e}"))?;
 
@@ -544,7 +548,8 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
     }
 
     // 2. 生成项目约定文件
-    eprintln!("\n📝 步骤 2/3: 生成项目约定文件...");
+    eprintln!("\n📝 [2/3] 生成项目约定文件...");
+    eprintln!("   将生成 AGENTS.md（含 DTCloud 技术栈、命令、代码规范）");
     let agents_content = dtcloud_code_core::dtcloud::generate_dtcloud_agents_md();
     let agents_path = project_dir.join("AGENTS.md");
     std::fs::write(&agents_path, &agents_content)
@@ -553,7 +558,13 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
 
     // 3. 创建 DTCloud 模块骨架（如果指定了模块名）
     if let Some(n) = name {
-        eprintln!("\n🏗️  步骤 3/3: 创建 DTCloud 模块骨架...");
+        eprintln!("\n🏗️  [3/3] 创建 DTCloud 模块骨架...");
+        eprintln!("   将在 addons/{n}/ 下创建：");
+        eprintln!("   • __manifest__.py — 模块清单");
+        eprintln!("   • models/ — 业务模型");
+        eprintln!("   • views/ — 视图定义（菜单、表单、列表、搜索）");
+        eprintln!("   • security/ — 权限配置");
+        eprintln!("   • tests/ — 测试用例");
         create_dtcloud_module_skeleton(&project_dir, n)?;
     } else {
         eprintln!("\n🏗️  步骤 3/3: 跳过模块骨架创建（未指定项目名）");

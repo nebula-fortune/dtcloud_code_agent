@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_n_root" name="n" sequence="10"/>
+    <menuitem id="menu_n_base" name="n" parent="menu_n_root" sequence="10"/>
+    <action id="action_n_list" name="n" model="n" res_model="n" view_mode="tree,form"/>
+    <menuitem id="menu_n_action" name="n" parent="menu_n_base" action="action_n_list" sequence="10"/>
+</odoo>

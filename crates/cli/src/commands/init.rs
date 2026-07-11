@@ -77,7 +77,11 @@ fn init_dtcloud() -> anyhow::Result<()> {
     eprintln!("\x1b[1m║   DTCloud 项目初始化                   ║\x1b[0m");
     eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
 
-    eprintln!("🔧 步骤 1/3: 准备 DTCloud 框架环境...");
+    eprintln!("🔧 [1/3] 准备 DTCloud 框架环境...");
+    eprintln!("   将自动完成以下操作：");
+    eprintln!("   • 检测/克隆 DTCloud 框架（https://gitee.com/dtcloud360/dtcloud.git）");
+    eprintln!("   • 检测/克隆企业级 AI 开发规范");
+    eprintln!("   • 设置 Python 虚拟环境并安装依赖");
     let dtcloud_ready = dtcloud_code_core::dtcloud::ensure_dtcloud_environment()
         .map_err(|e| anyhow::anyhow!("DTCloud 环境准备失败: {e}"))?;
 
@@ -86,7 +90,8 @@ fn init_dtcloud() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    eprintln!("\n📝 步骤 2/3: 生成项目约定文件...");
+    eprintln!("\n📝 [2/3] 生成项目约定文件...");
+    eprintln!("   将生成 AGENTS.md（含 DTCloud 技术栈、命令、代码规范）");
     let agents_path = cwd.join(TARGET);
     if agents_path.exists() {
         eprint!("{TARGET} 已存在，覆盖？ [y/N]: ");
@@ -105,7 +110,7 @@ fn init_dtcloud() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("写入 {TARGET} 失败: {e}"))?;
     eprintln!("   ✅ 已生成: {}", agents_path.display());
 
-    eprintln!("\n🏗️  步骤 3/3: 是否创建 DTCloud 模块骨架？");
+    eprintln!("\n🏗️  [3/3] 是否创建 DTCloud 模块骨架？");
     eprint!("   模块名（回车跳过）: ");
     io::stderr().flush().map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
     let mut module_name = String::new();

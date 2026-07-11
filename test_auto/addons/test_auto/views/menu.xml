@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_test_auto_root"
+              name="test_auto"
+              sequence="10"/>
+
+    <menuitem id="menu_test_auto_base"
+              name="test_auto"
+              parent="menu_test_auto_root"
+              sequence="10"/>
+
+    <action id="action_test_auto_list"
+            name="test_auto"
+            model="test.auto"
+            res_model="test.auto"
+            view_mode="tree,form"/>
+
+    <menuitem id="menu_test_auto_action"
+              name="test_auto"
+              parent="menu_test_auto_base"
+              action="action_test_auto_list"
+              sequence="10"/>
+</odoo>
