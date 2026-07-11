@@ -434,7 +434,7 @@ pub fn stream_event_to_sse(
 }
 
 pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
