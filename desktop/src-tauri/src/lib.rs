@@ -35,6 +35,8 @@ pub fn run() {
             commands::solo_start,
             commands::solo_confirm,
             commands::solo_cancel,
+            // 代码补全
+            commands::code_completion,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

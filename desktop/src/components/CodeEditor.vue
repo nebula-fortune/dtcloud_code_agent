@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount } from "vue";
 import * as monaco from "monaco-editor";
+import { invoke } from "@tauri-apps/api/core";
 
 const props = defineProps<{
   filePath: string;
@@ -9,6 +10,7 @@ const props = defineProps<{
 
 const editorContainer = ref<HTMLElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
+let completionProvider: monaco.IDisposable | null = null;
 
 const getLanguage = (path: string): string => {
   const ext = path.split(".").pop()?.toLowerCase();
@@ -21,6 +23,11 @@ const getLanguage = (path: string): string => {
   };
   return map[ext || ""] || "plaintext";
 };
+
+// 防抖：避免每次按键都请求补全
+let debounceTimer: number | null = null;
+let lastRequest = 0;
+const DEBOUNCE_MS = 800;
 
 onMounted(() => {
   if (!editorContainer.value) return;
@@ -51,8 +58,118 @@ onMounted(() => {
     automaticLayout: true,
     tabSize: 4,
     padding: { top: 12 },
+    // 内联建议配置
+    inlineSuggest: { enabled: true },
+    suggestOnTriggerCharacters: true,
+    quickSuggestions: { other: true, comments: false, strings: false },
   });
+
+  // 注册内联补全 provider
+  registerInlineCompletion();
 });
+
+// 注册 Monaco inline completion provider
+const registerInlineCompletion = () => {
+  // 先释放旧的
+  completionProvider?.dispose();
+
+  completionProvider = monaco.languages.registerInlineCompletionsProvider(
+    ["python", "rust", "javascript", "typescript", "html", "css", "json", "go", "java", "shell", "xml", "yaml"],
+    {
+      provideInlineCompletions: async (
+        model: monaco.editor.ITextModel,
+        position: monaco.Position,
+        context: monaco.languages.InlineCompletionContext,
+        token: monaco.CancellationToken
+      ): Promise<monaco.languages.InlineCompletions> => {
+        // 取消之前的防抖
+        if (debounceTimer !== null) {
+          clearTimeout(debounceTimer);
+        }
+
+        // 防抖 + 节流
+        const now = Date.now();
+        if (now - lastRequest < DEBOUNCE_MS) {
+          return { items: [] };
+        }
+
+        return new Promise((resolve) => {
+          debounceTimer = window.setTimeout(async () => {
+            if (token.isCancellationRequested) {
+              resolve({ items: [] });
+              return;
+            }
+
+            const filePath = props.filePath;
+            if (!filePath) {
+              resolve({ items: [] });
+              return;
+            }
+
+            // 获取光标前后的代码
+            const lineCount = model.getLineCount();
+            const offset = model.getOffsetAt(position);
+            const fullText = model.getValue();
+
+            // 限制上下文大小（避免请求太大）
+            const maxContext = 3000;
+            const start = Math.max(0, offset - maxContext);
+            const end = Math.min(fullText.length, offset + maxContext);
+            const prefix = fullText.substring(start, offset);
+            const suffix = fullText.substring(offset, end);
+
+            // 当前行至少要有 3 个字符才触发
+            const currentLineUpToCursor = model.getLineContent(position.lineNumber).substring(0, position.column - 1);
+            if (currentLineUpToCursor.trim().length < 3) {
+              resolve({ items: [] });
+              return;
+            }
+
+            const language = getLanguage(filePath);
+
+            try {
+              lastRequest = Date.now();
+              const result = await invoke<string>("code_completion", {
+                filePath,
+                prefix,
+                suffix,
+                language,
+              });
+
+              if (token.isCancellationRequested || !result) {
+                resolve({ items: [] });
+                return;
+              }
+
+              resolve({
+                items: [
+                  {
+                    insertText: result,
+                    range: {
+                      startLineNumber: position.lineNumber,
+                      startColumn: position.column,
+                      endLineNumber: position.lineNumber,
+                      endColumn: position.column,
+                    },
+                  },
+                ],
+              });
+            } catch (e) {
+              // 静默失败（补全不应打断用户）
+              resolve({ items: [] });
+            }
+          }, DEBOUNCE_MS);
+        });
+      },
+      freeInlineCompletions: () => {
+        if (debounceTimer !== null) {
+          clearTimeout(debounceTimer);
+          debounceTimer = null;
+        }
+      },
+    }
+  );
+};
 
 watch(() => props.content, (newContent) => {
   if (editor && newContent !== undefined) {
@@ -70,6 +187,7 @@ watch(() => props.filePath, (newPath) => {
 });
 
 onBeforeUnmount(() => {
+  completionProvider?.dispose();
   editor?.dispose();
 });
 </script>
