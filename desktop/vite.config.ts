@@ -1,9 +1,15 @@
 import { defineConfig } from "vite";
-import vue from "@vitejs/plugin-vue";
+import react from "@vitejs/plugin-react";
+import { resolve } from "path";
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [react()],
   clearScreen: false,
+  resolve: {
+    alias: {
+      "@": resolve(__dirname, "src"),
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,
@@ -17,7 +23,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           monaco: ["monaco-editor"],
-          vendor: ["vue"],
+          vendor: ["react", "react-dom"],
         },
       },
     },
