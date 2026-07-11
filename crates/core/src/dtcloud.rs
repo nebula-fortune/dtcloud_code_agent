@@ -276,17 +276,124 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
         ));
     }
 
+    // 检查 ensurepip 是否可用（Debian/Ubuntu 需要 python3-venv 包）
+    let ensurepip_available = Command::new(python)
+        .args(["-m", "ensurepip", "--version"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
     // 创建虚拟环境
     if !venv_path.join("bin").join("python").exists() {
         eprintln!("🐍 正在创建 Python 虚拟环境...");
-        let status = Command::new(python)
-            .args(["-m", "venv", &venv_path.to_string_lossy()])
-            .status()
-            .map_err(|e| format!("创建虚拟环境失败: {e}"))?;
-        if !status.success() {
-            return Err("创建 Python 虚拟环境失败".to_string());
+
+        if !ensurepip_available {
+            eprintln!("   ⚠ 系统缺少 python3-venv 包（ensurepip 不可用）。");
+            let os_hint = detect_os_install_hint();
+
+            // 自动尝试安装
+            eprintln!("   正在尝试自动安装 python3-venv...");
+            let auto_installed = try_install_python3_venv();
+
+            if auto_installed {
+                eprintln!("✅ python3-venv 安装成功，继续创建虚拟环境...");
+                // 重新检查 ensurepip
+                let ensurepip_ok = Command::new(python)
+                    .args(["-m", "ensurepip", "--version"])
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if !ensurepip_ok {
+                    // 如果安装后仍然不可用，降级到 --without-pip
+                    eprintln!("   ⚠ ensurepip 仍不可用，降级到无 pip 模式。");
+                } else {
+                    let status = Command::new(python)
+                        .args(["-m", "venv", &venv_path.to_string_lossy()])
+                        .status()
+                        .map_err(|e| format!("创建虚拟环境失败: {e}"))?;
+                    if !status.success() {
+                        return Err(format!(
+                            "创建 Python 虚拟环境失败。\n\
+                             请手动安装 python3-venv 包：\n  {os_hint}\n\
+                             然后重新运行。"
+                        ));
+                    }
+                    eprintln!("✅ 虚拟环境已创建: {}", venv_path.display());
+                    // 跳到 pip 安装阶段
+                    eprintln!("   进入 pip 安装阶段...");
+                }
+            } else {
+                eprintln!("   自动安装失败，尝试降级方案...");
+                // 尝试不带 ensurepip 创建虚拟环境
+                eprintln!("   尝试使用 --without-pip 创建虚拟环境...");
+                let status = Command::new(python)
+                    .args(["-m", "venv", "--without-pip", &venv_path.to_string_lossy()])
+                    .status()
+                    .map_err(|e| format!("创建虚拟环境失败: {e}"))?;
+                if !status.success() {
+                    return Err(format!(
+                        "创建 Python 虚拟环境失败。\n\
+                         请手动安装 python3-venv 包：\n  {os_hint}\n\
+                         然后重新运行。"
+                    ));
+                }
+                eprintln!("✅ 虚拟环境已创建（无 pip 模式）");
+
+                // 手动安装 pip
+                eprintln!("📦 正在手动安装 pip...");
+                let status = Command::new(python)
+                    .args(["-m", "ensurepip", "--upgrade", "--default-pip"])
+                    .status()
+                    .map_err(|e| format!("pip 安装失败: {e}"))?;
+                if !status.success() {
+                    // 从 get-pip.py 安装
+                    eprintln!("   尝试从 get-pip.py 安装 pip...");
+                    let get_pip = Command::new("curl")
+                        .args(["-sSL", "https://bootstrap.pypa.io/get-pip.py"])
+                        .output()
+                        .map_err(|_| format!(
+                            "无法自动安装 pip。\n\
+                             请手动安装 python3-venv 包：\n  {os_hint}\n\
+                             然后重新运行。"
+                        ))?;
+                    if get_pip.status.success() {
+                        let pip_status = Command::new(&venv_path.join("bin").join("python"))
+                            .stdin(std::process::Stdio::piped())
+                            .arg("-")
+                            .spawn()
+                            .and_then(|mut child| {
+                                use std::io::Write;
+                                child.stdin.take().unwrap().write_all(&get_pip.stdout)?;
+                                child.wait()
+                            })
+                            .map_err(|e| format!("pip 安装失败: {e}"))?;
+                        if !pip_status.success() {
+                            return Err(format!(
+                                "无法自动安装 pip。\n\
+                                 请手动安装 python3-venv 包：\n  {os_hint}\n\
+                                 然后重新运行。"
+                            ));
+                        }
+                    } else {
+                        return Err(format!(
+                            "无法自动安装 pip。\n\
+                             请手动安装 python3-venv 包：\n  {os_hint}\n\
+                             然后重新运行。"
+                        ));
+                    }
+                }
+                eprintln!("✅ pip 已安装");
+            }
+        } else {
+            let status = Command::new(python)
+                .args(["-m", "venv", &venv_path.to_string_lossy()])
+                .status()
+                .map_err(|e| format!("创建虚拟环境失败: {e}"))?;
+            if !status.success() {
+                return Err("创建 Python 虚拟环境失败".to_string());
+            }
+            eprintln!("✅ 虚拟环境已创建: {}", venv_path.display());
         }
-        eprintln!("✅ 虚拟环境已创建: {}", venv_path.display());
     } else {
         eprintln!("🐍 虚拟环境已存在: {}", venv_path.display());
     }
@@ -297,6 +404,26 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
     } else {
         venv_path.join("bin").join("pip")
     };
+
+    // 检查 pip 是否存在
+    if !pip.exists() {
+        eprintln!("   ⚠ pip 未找到，尝试安装...");
+        let status = Command::new(&venv_path.join("bin").join("python"))
+            .args(["-m", "ensurepip", "--upgrade", "--default-pip"])
+            .status()
+            .map_err(|e| format!("pip 安装失败: {e}"))?;
+        if !status.success() {
+            eprintln!("   ⚠ pip 安装失败，跳过 Python 依赖安装步骤。");
+            eprintln!("   完成后可手动安装: {} -m ensurepip --upgrade --default-pip",
+                venv_path.join("bin").join("python").display());
+            eprintln!();
+            eprintln!("🔧 环境已就绪（无 pip）");
+            eprintln!("   源码路径: {}", dtcloud_path.display());
+            eprintln!("   虚拟环境: {}", venv_path.display());
+            eprintln!("   激活: source {}/bin/activate", venv_path.display());
+            return Ok(());
+        }
+    }
 
     // 升级 pip
     eprintln!("📦 正在升级 pip...");
@@ -367,6 +494,132 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
     eprintln!("   激活: source {}/bin/activate", venv_path.display());
 
     Ok(())
+}
+
+/// 检测操作系统并返回安装 python3-venv 的命令提示。
+fn detect_os_install_hint() -> String {
+    // 尝试检测发行版
+    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let id = os_release
+        .lines()
+        .find_map(|l| l.strip_prefix("ID="))
+        .map(|s| s.trim_matches('"'))
+        .unwrap_or("");
+
+    match id {
+        "ubuntu" | "debian" | "linuxmint" | "pop" => {
+            "sudo apt install python3-venv python3-pip".to_string()
+        }
+        "fedora" | "rhel" | "centos" => {
+            "sudo dnf install python3-venv python3-pip".to_string()
+        }
+        "arch" | "manjaro" => {
+            "sudo pacman -S python-virtualenv python-pip".to_string()
+        }
+        "opensuse" | "suse" => {
+            "sudo zypper install python3-venv python3-pip".to_string()
+        }
+        "alpine" => {
+            "sudo apk add py3-virtualenv py3-pip".to_string()
+        }
+        _ => {
+            "sudo apt install python3-venv python3-pip   # Debian/Ubuntu\n\
+             sudo dnf install python3-venv python3-pip   # Fedora\n\
+             sudo pacman -S python-virtualenv python-pip # Arch Linux"
+                .to_string()
+        }
+    }
+}
+
+/// 尝试自动安装 python3-venv 包。
+///
+/// 先尝试 `sudo -n`（非交互式，无需密码则直接成功），
+/// 若失败则尝试 `sudo` + 超时 30 秒（可能弹出密码提示）。
+/// 返回 `true` 表示安装成功，`false` 表示失败。
+fn try_install_python3_venv() -> bool {
+    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let id = os_release
+        .lines()
+        .find_map(|l| l.strip_prefix("ID="))
+        .map(|s| s.trim_matches('"'))
+        .unwrap_or("");
+
+    let (pkg_mgr, install_cmd, packages) = match id {
+        "ubuntu" | "debian" | "linuxmint" | "pop" | "kali" => {
+            ("apt", vec!["apt", "install", "-y"], vec!["python3-venv", "python3-pip"])
+        }
+        "fedora" | "rhel" | "centos" | "rocky" | "almalinux" => {
+            ("dnf", vec!["dnf", "install", "-y"], vec!["python3-venv", "python3-pip"])
+        }
+        "arch" | "manjaro" | "endeavouros" => {
+            ("pacman", vec!["pacman", "-S", "--noconfirm"], vec!["python-virtualenv", "python-pip"])
+        }
+        "opensuse" | "suse" | "opensuse-tumbleweed" => {
+            ("zypper", vec!["zypper", "install", "-y"], vec!["python3-venv", "python3-pip"])
+        }
+        "alpine" => {
+            ("apk", vec!["apk", "add"], vec!["py3-virtualenv", "py3-pip"])
+        }
+        _ => {
+            // 未知发行版，尝试 apt（最通用）
+            ("apt", vec!["apt", "install", "-y"], vec!["python3-venv", "python3-pip"])
+        }
+    };
+
+    // 先检查包管理器是否可用
+    let pkg_mgr_available = Command::new("which")
+        .arg(pkg_mgr)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !pkg_mgr_available {
+        return false;
+    }
+
+    // 策略 1: sudo -n（非交互式，无需密码）
+    eprintln!("   尝试 sudo -n {pkg_mgr} install -y python3-venv python3-pip");
+    let mut cmd = Command::new("sudo");
+    cmd.args(["-n", pkg_mgr])
+        .args(&install_cmd[1..])
+        .args(&packages);
+    let status = cmd.status().ok();
+    if let Some(s) = status {
+        if s.success() {
+            return true;
+        }
+    }
+
+    // 策略 2: sudo（带 30 秒超时，可能弹密码提示）
+    eprintln!("   sudo -n 失败，尝试 sudo（30 秒超时）...");
+    eprintln!("   可能需输入 sudo 密码...");
+    let mut cmd = Command::new("sudo");
+    cmd.args([pkg_mgr])
+        .args(&install_cmd[1..])
+        .args(&packages);
+
+    // 使用子进程 + 超时
+    match cmd.spawn() {
+        Ok(mut child) => {
+            // 等待最多 30 秒
+            for _ in 0..300 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                match child.try_wait() {
+                    Ok(Some(status)) => return status.success(),
+                    Ok(None) => continue,
+                    Err(_) => return false,
+                }
+            }
+            // 超时了，杀掉进程
+            let _ = child.kill();
+            let _ = child.wait();
+            eprintln!("   安装超时（30 秒），跳过自动安装。");
+            false
+        }
+        Err(e) => {
+            eprintln!("   无法执行 sudo: {e}");
+            false
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -622,7 +875,14 @@ mod tests {
 
     #[test]
     fn test_detect_dtcloud_no_dir() {
-        // 在一个临时目录中检测，应该返回 false
+        // 如果 DTCloud 已经安装，这个测试跳过
+        // （测试环境可能已有 DTCloud 仓库）
+        if crate::dtcloud::dtcloud_base_path().join(".git").exists()
+            || crate::dtcloud::dtcloud_base_path().join("__manifest__.py").exists()
+        {
+            // DTCloud 已安装，跳过此测试
+            return;
+        }
         assert!(!detect_dtcloud());
     }
 
