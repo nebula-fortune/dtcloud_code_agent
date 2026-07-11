@@ -2,6 +2,15 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [0.3.0] — 2026-07-11
+
+### DTCloud 项目初始化
+
+- **新增 `dtcloud` 模块**（`core/src/dtcloud.rs`，730 行，17 测试）：DTCloud 项目检测、从 Gitee 克隆框架、Python 虚拟环境搭建 + 依赖安装、企业级AI规范加载。
+- **新增 CLI 子命令 `dtcode new dtcloud <name>`**：创建完整 DTCloud 项目，含模块骨架（`__manifest__.py`、models、views、security、tests、i18n、静态资源）。
+- **增强 `dtcode init dtcloud`**：交互式 3 步向导，在当前目录初始化 DTCloud 环境。
+- **企业级AI规范自动加载**：`~/.dtcloud-code/company-ai-rules/` 自动加载为系统提示层（Global → Enterprise AI → Workspace），提供来自 `https://gitee.com/open_product/company-ai-rules.git` 的企业级 AI 编码规范。
+
 ## [0.3.0] — 2026-07-02
 
 ### 架构

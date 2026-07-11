@@ -37,6 +37,8 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Project instructions.** Multi-layer `AGENTS.md` (global `~/.dtcloud-code/AGENTS.md` + workspace `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md`), ecology-standard compatible (Codex/Cursor/Cline/ZCode/OpenCode).
 - **Persistent memory.** SQLite + FTS5 BM25 retrieval, cross-session `remember`/`recall`/`forget` tools. Session history in `sessions.db`.
 - **Vision support.** Auto-selects 国产 VL model (glm-4v / qwen-vl-plus / deepseek-vl2) when active model isn't vision-capable; `<vision-capability>` notice tells agent to dispatch a vision subagent.
+- **DTCloud project initialization.** `dtcode new dtcloud <project-name>` creates a complete DTCloud project: auto-clones the DTCloud framework from Gitee, sets up Python venv + dependencies, generates `AGENTS.md` with DTCloud conventions, and creates a full addon module skeleton (`__manifest__.py`, models, views, security, tests, i18n, static assets). `dtcode init dtcloud` initializes DTCloud in the current directory.
+- **Enterprise AI rules.** `~/.dtcloud-code/company-ai-rules/` is automatically loaded as a system prompt layer (Global → Enterprise AI → Workspace), providing enterprise-level AI coding conventions for DTCloud development.
 
 ## Quick Start
 
@@ -86,6 +88,8 @@ dtcode serve
 | `dtcode serve` | Local web frontend (default: http://127.0.0.1:8787; SSE streaming + real agent wired) |
 | `dtcode webui` | Local web frontend with one-time token auth + browser auto-open (default: 127.0.0.1:18787) |
 | `dtcode init` | Analyze project and generate `AGENTS.md` conventions file |
+| `dtcode init dtcloud` | Initialize DTCloud project in current directory (clone framework, Python env, generate AGENTS.md) |
+| `dtcode new dtcloud <name>` | Create a complete DTCloud project with module skeleton |
 | `dtcode plugin install <git-url>` / `list` / `remove <name>` | Manage MCP plugins |
 | `dtcode login [--issuer atomgit]` / `logout` | OAuth Authorization Code login/logout |
 

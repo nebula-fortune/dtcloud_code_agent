@@ -62,7 +62,9 @@ dtcode serve
 | `dtcode run "prompt"` | 一次性 prompt 执行 |
 | `dtcode chat` | 交互式多轮对话（默认 TUI；`--simple` 为行界面） |
 | `dtcode serve` | 本地 Web 前端（默认 http://127.0.0.1:8787；真实 agent 已接入） |
-| `dtcode plugin install <git-url>` | 克隆插件仓库，加载 skills/commands/MCP |
+| `dtcode init` | 分析项目并生成 `AGENTS.md` 约定文件 |
+| `dtcode init dtcloud` | 在当前目录初始化 DTCloud 项目（克隆框架、Python 环境、生成 AGENTS.md） |
+| `dtcode new dtcloud <name>` | 创建完整 DTCloud 项目（含模块骨架） |
 | `dtcode plugin list` | 列出已安装插件（含 skills/cmds/mcp 标记） |
 | `dtcode plugin remove <name>` | 移除已安装的插件 |
 | `dtcode login [--issuer atomgit]` | OAuth 授权码登录（浏览器 + 回调 server） |

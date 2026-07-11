@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] — 2026-07-11
+
+### DTCloud Project Initialization
+
+- **New `dtcloud` module** (`core/src/dtcloud.rs`, 730 lines, 17 tests): DTCloud project detection, framework cloning from Gitee, Python venv setup + dependency installation, enterprise AI rules loading.
+- **New CLI subcommand `dtcode new dtcloud <name>`**: Creates a complete DTCloud project with module skeleton (`__manifest__.py`, models, views, security, tests, i18n, static assets).
+- **Enhanced `dtcode init dtcloud`**: Interactive 3-step wizard to initialize DTCloud environment in the current directory.
+- **Enterprise AI rules auto-loading**: `~/.dtcloud-code/company-ai-rules/` is automatically loaded as a system prompt layer (Global → Enterprise AI → Workspace), providing enterprise-level AI coding conventions from `https://gitee.com/open_product/company-ai-rules.git`.
+
 ## [0.2.0] — 2026-07-01
 
 ### Code Quality
