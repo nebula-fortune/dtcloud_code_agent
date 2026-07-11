@@ -638,7 +638,7 @@ pub async fn solo_start(
 async fn run_solo_planning(
     app: AppHandle,
     prompt: &str,
-    cancel: CancellationToken,
+    _cancel: CancellationToken,
 ) -> Result<(), String> {
     use dtcloud_code_core::agent::StreamEvent;
 
@@ -1474,12 +1474,14 @@ pub async fn search_symbols(
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize, Deserialize, Clone)]
+#[allow(dead_code)]
 pub struct DebugBreakpoint {
     pub file: String,
     pub line: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+#[allow(dead_code)]
 pub struct DebugStackFrame {
     pub function: String,
     pub file: String,
@@ -1487,6 +1489,7 @@ pub struct DebugStackFrame {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+#[allow(dead_code)]
 pub struct DebugVariable {
     pub name: String,
     pub value: String,
@@ -1912,6 +1915,7 @@ pub async fn delete_agent(name: String) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize, Deserialize, Clone)]
+#[allow(dead_code)]
 pub struct SubagentTask {
     pub id: String,
     pub name: String,
@@ -2532,7 +2536,7 @@ pub async fn task_create(
     // 后台运行 AI 任务
     let task_id = id.clone();
     let task_prompt = prompt.clone();
-    let task_title = title.clone();
+    let _task_title = title.clone();
     let app_clone = app.clone();
 
     tokio::spawn(async move {
