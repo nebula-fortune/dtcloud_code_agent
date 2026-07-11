@@ -1,4 +1,4 @@
-import { useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Terminal } from "xterm";
 import { FitAddon } from "xterm-addon-fit";
 import "xterm/css/xterm.css";
@@ -10,13 +10,38 @@ import {
   onTerminalOutput,
 } from "../../lib/tauri";
 
+interface TerminalInstance {
+  id: number;
+  term: Terminal;
+  fitAddon: FitAddon;
+  element: HTMLDivElement;
+}
+
 export function TerminalPanel() {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<Terminal | null>(null);
-  const termIdRef = useRef<number | null>(null);
+  const [tabIds, setTabIds] = useState<number[]>([]);
+  const [activeId, setActiveId] = useState<number | null>(null);
+
+  const parentRef = useRef<HTMLDivElement>(null);
+  const instancesRef = useRef<Map<number, TerminalInstance>>(new Map());
+  const activeIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!containerRef.current || termRef.current) return;
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  const createTerminal = useCallback(() => {
+    const parent = parentRef.current;
+    if (!parent) return;
+
+    // Hide all existing terminals
+    instancesRef.current.forEach((inst) => {
+      inst.element.style.display = "none";
+    });
+
+    // Create a dedicated container element for this terminal
+    const element = document.createElement("div");
+    element.className = "absolute inset-0 p-1";
+    parent.appendChild(element);
 
     const term = new Terminal({
       fontSize: 13,
@@ -31,64 +56,144 @@ export function TerminalPanel() {
 
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.open(containerRef.current);
+    term.open(element);
     fitAddon.fit();
-    termRef.current = term;
-
     term.writeln("\x1b[36mDTCloud Terminal\x1b[0m");
 
-    // Create PTY
-    tauriTerminalCreate().then(async (id) => {
-      termIdRef.current = id;
+    // Create PTY and wire up I/O once we have its id
+    tauriTerminalCreate()
+      .then((ptyId) => {
+        term.onData((data) => {
+          tauriTerminalWrite(ptyId, data).catch(() => {});
+        });
+        term.onResize(({ cols, rows }) => {
+          tauriTerminalResize(ptyId, cols, rows).catch(() => {});
+        });
+        instancesRef.current.set(ptyId, { id: ptyId, term, fitAddon, element });
+        setTabIds((prev) => [...prev, ptyId]);
+        setActiveId(ptyId);
+      })
+      .catch(() => {
+        term.dispose();
+        element.remove();
+      });
+  }, []);
 
-      // Listen for output
-      const unlisten = await onTerminalOutput((data) => {
-        if (data.id === id) {
-          term.write(data.data);
+  const closeTerminal = useCallback((id: number) => {
+    const inst = instancesRef.current.get(id);
+    if (!inst) return;
+    inst.term.dispose();
+    inst.element.remove();
+    tauriTerminalKill(id).catch(() => {});
+    instancesRef.current.delete(id);
+    setTabIds((prev) => prev.filter((t) => t !== id));
+    if (activeIdRef.current === id) {
+      const remaining = [...instancesRef.current.keys()];
+      setActiveId(remaining.length ? remaining[remaining.length - 1] : null);
+    }
+  }, []);
+
+  // Single global output listener routes data to the correct terminal by id
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    onTerminalOutput((data) => {
+      const inst = instancesRef.current.get(data.id);
+      if (inst) {
+        inst.term.write(data.data);
+      }
+    }).then((un) => {
+      unlisten = un;
+    });
+
+    // Spawn the initial terminal
+    createTerminal();
+
+    // Clean up all terminals + listener on unmount
+    return () => {
+      unlisten?.();
+      instancesRef.current.forEach((inst) => {
+        inst.term.dispose();
+        inst.element.remove();
+        tauriTerminalKill(inst.id).catch(() => {});
+      });
+      instancesRef.current.clear();
+    };
+  }, [createTerminal]);
+
+  // Show only the active terminal's container; refit when switching
+  useEffect(() => {
+    instancesRef.current.forEach((inst) => {
+      inst.element.style.display = inst.id === activeId ? "block" : "none";
+    });
+    if (activeId == null) return;
+    const inst = instancesRef.current.get(activeId);
+    if (inst) {
+      requestAnimationFrame(() => {
+        try {
+          inst.fitAddon.fit();
+        } catch {
+          // ignore fit errors
         }
       });
+    }
+  }, [activeId]);
 
-      // Forward user input
-      const disposable = term.onData((data) => {
-        tauriTerminalWrite(id, data).catch(() => {});
-      });
-
-      // Handle resize
-      const resizeDisposable = term.onResize(({ cols, rows }) => {
-        tauriTerminalResize(id, cols, rows).catch(() => {});
-      });
-
-      // Cleanup on unmount
-      return () => {
-        unlisten();
-        disposable.dispose();
-        resizeDisposable.dispose();
-        tauriTerminalKill(id).catch(() => {});
-      };
-    });
-
-    // Container resize observer
-    const resizeObserver = new ResizeObserver(() => {
-      fitAddon.fit();
-    });
-    resizeObserver.observe(containerRef.current);
-
-    return () => {
-      resizeObserver.disconnect();
-      if (termIdRef.current) {
-        tauriTerminalKill(termIdRef.current).catch(() => {});
+  // Refit the active terminal when the panel itself resizes
+  useEffect(() => {
+    const parent = parentRef.current;
+    if (!parent) return;
+    const ro = new ResizeObserver(() => {
+      const id = activeIdRef.current;
+      if (id == null) return;
+      const inst = instancesRef.current.get(id);
+      if (inst) {
+        try {
+          inst.fitAddon.fit();
+        } catch {
+          // ignore fit errors
+        }
       }
-      term.dispose();
-      termRef.current = null;
-    };
+    });
+    ro.observe(parent);
+    return () => ro.disconnect();
   }, []);
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">终端</span>
+      <div className="flex items-center gap-1 px-2 h-9 bg-surface-2 border-b border-border shrink-0">
+        {tabIds.map((id) => (
+          <div
+            key={id}
+            onClick={() => setActiveId(id)}
+            className={`flex items-center gap-1.5 px-2 h-7 rounded text-xs cursor-pointer select-none ${
+              activeId === id
+                ? "bg-base text-content"
+                : "text-muted hover:bg-surface-3 hover:text-content"
+            }`}
+          >
+            <span>终端 {id}</span>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                closeTerminal(id);
+              }}
+              className="text-muted hover:text-danger leading-none"
+              title="关闭终端"
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        <button
+          onClick={() => createTerminal()}
+          className="flex items-center justify-center w-7 h-7 rounded text-muted hover:bg-surface-3 hover:text-content text-base"
+          title="新建终端"
+        >
+          +
+        </button>
       </div>
-      <div ref={containerRef} className="flex-1 min-h-0 bg-base p-1" />
+
+      <div ref={parentRef} className="relative flex-1 min-h-0 bg-base overflow-hidden" />
     </div>
   );
 }
