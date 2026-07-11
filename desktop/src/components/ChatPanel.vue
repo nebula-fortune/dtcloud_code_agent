@@ -11,7 +11,7 @@ interface Message {
 }
 
 interface ToolEvent {
-  type: "text" | "tool_call" | "tool_result" | "done" | "error";
+  event_type: "text" | "tool_call" | "tool_result" | "done" | "error";
   data: string;
 }
 
@@ -155,7 +155,7 @@ const send = async () => {
     // 先注册事件监听（避免错过早期事件）
     const unlisten = await listen<ToolEvent>("chat-event", (event) => {
       const e = event.payload;
-      switch (e.type) {
+      switch (e.event_type) {
         case "text": {
           const last = messages.value[messages.value.length - 1];
           if (last && last.role === "assistant" && last.id.startsWith("a-stream-")) {

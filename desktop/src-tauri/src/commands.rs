@@ -172,6 +172,8 @@ pub async fn chat_send(
     state: State<'_, AppState>,
     message: String,
 ) -> Result<(), String> {
+    eprintln!("[chat_send] 收到消息: {}", &message[..message.len().min(50)]);
+
     ensure_initialized(&state).await?;
 
     // 取出组件（不持锁运行 agent）
@@ -188,6 +190,8 @@ pub async fn chat_send(
         .clone()
         .ok_or("registry 未初始化")?;
     let session_id = state.session_id.lock().await.clone();
+
+    eprintln!("[chat_send] provider/model = {}", provider.model());
 
     // 创建流式事件 channel
     let (tx, mut rx) =
@@ -251,7 +255,9 @@ pub async fn chat_send(
     });
 
     // 运行 agent
+    eprintln!("[chat_send] 开始运行 agent...");
     let result = agent.run(&message).await;
+    eprintln!("[chat_send] agent 运行结束: {:?}", result.is_ok());
 
     // 等转发结束
     let _ = forwarder.await;
