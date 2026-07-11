@@ -152,8 +152,7 @@ const send = async () => {
 
   // 调用 Rust 后端
   try {
-    await invoke("chat_send", { message: text });
-    // 监听流式事件
+    // 先注册事件监听（避免错过早期事件）
     const unlisten = await listen<ToolEvent>("chat-event", (event) => {
       const e = event.payload;
       switch (e.type) {
@@ -215,6 +214,9 @@ const send = async () => {
         unlisten();
       }
     }, 500);
+
+    // 现在调用后端（事件监听已就绪）
+    await invoke("chat_send", { message: text });
   } catch (e) {
     messages.value.push({
       role: "assistant",
