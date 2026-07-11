@@ -490,11 +490,17 @@ function parseMd(text) {
   text = text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_,lang,code) => '<pre><code>'+code.trimEnd()+'</code></pre>');
   text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
+  text = text.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+  text = text.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+  text = text.replace(/^# (.+)$/gm, '<h1>$1</h1>');
   text = text.replace(/\*\*([^\*]+)\*\*/g, '<strong>$1</strong>');
   text = text.replace(/(?<!\*)\*([^\*\n]+)\*(?!\*)/g, '<em>$1</em>');
   text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
   text = text.replace(/^[-*] (.+)$/gm, '<li>$1</li>');
   text = text.replace(/(<li>.*?<\/li>\n?)+/g, '<ul>$&</ul>');
+  text = text.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
+  text = text.replace(/(<li>.*?<\/li>\n?)+/g, (m) => m.includes('<ul') ? m : '<ol>'+m+'</ol>');
+  text = text.replace(/^---+\s*$/gm, '<hr>');
   text = text.replace(/\n\n/g, '</p><p>');
   return '<p>'+text+'</p>';
 }
