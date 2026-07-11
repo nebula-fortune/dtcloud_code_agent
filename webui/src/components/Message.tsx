@@ -41,18 +41,20 @@ export function MessageBubble({ message }: Props) {
 }
 
 function renderContent(text: string): string {
-  let html = text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  let html = text;
 
-  // Code blocks
+  // Code blocks (must be processed before inline code)
   html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, _lang, code) =>
     `<pre class="bg-black/30 p-3 rounded-lg overflow-x-auto text-sm my-2"><code>${code.trimEnd()}</code></pre>`
   );
 
   // Inline code
   html = html.replace(/`([^`]+)`/g, '<code class="bg-black/30 px-1.5 py-0.5 rounded text-sm">$1</code>');
+
+  // Headings
+  html = html.replace(/^### (.+)$/gm, '<h3 class="text-white text-base font-bold mt-3 mb-1">$1</h3>');
+  html = html.replace(/^## (.+)$/gm, '<h2 class="text-white text-lg font-bold mt-4 mb-2">$1</h2>');
+  html = html.replace(/^# (.+)$/gm, '<h1 class="text-white text-xl font-bold mt-4 mb-2">$1</h1>');
 
   // Bold
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white">$1</strong>');
@@ -63,7 +65,7 @@ function renderContent(text: string): string {
   // Links
   html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" class="text-accent hover:underline">$1</a>');
 
-  // Lists
+  // Unordered lists
   html = html.replace(/^[-*] (.+)$/gm, '<li>$1</li>');
   html = html.replace(/(<li>.*?<\/li>\n?)+/g, '<ul class="list-disc pl-5 my-2 space-y-1">$&</ul>');
 
@@ -79,8 +81,14 @@ function renderContent(text: string): string {
   // Blockquotes
   html = html.replace(/^> (.+)$/gm, '<blockquote class="border-l-4 border-accent pl-3 text-muted my-2">$1</blockquote>');
 
-  // Paragraphs
-  html = html.replace(/\n\n/g, '</p><p>');
+  // Horizontal rules
+  html = html.replace(/^---+\s*$/gm, '<hr class="border-accent2 my-3">');
 
-  return `<p>${html}</p>`;
+  // Paragraphs (only if no HTML tags already present)
+  if (!html.startsWith('<')) {
+    html = html.replace(/\n\n/g, '</p><p>');
+    html = `<p>${html}</p>`;
+  }
+
+  return html;
 }
