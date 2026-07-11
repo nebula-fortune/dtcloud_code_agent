@@ -28,6 +28,74 @@
 - `i18n/` — 翻译文件
 - `upgrade/` — 数据库迁移脚本
 
+## Python 虚拟环境管理（venv）
+
+DTCloud 使用 **venv 虚拟环境**隔离 Python 依赖，所有开发和运行都必须在 venv 中进行。
+
+### 虚拟环境位置
+
+```
+~/.dtcloud-code/dtcloud/.venv/     ← DTCloud 框架的虚拟环境
+```
+
+### 创建虚拟环境
+
+`dtcode init dtcloud` 会自动创建。手动创建方式：
+
+```bash
+cd ~/.dtcloud-code/dtcloud
+python3 -m venv .venv
+
+# 如果系统缺少 python3-venv（Debian/Ubuntu），先安装：
+sudo apt install python3-venv python3-dev
+```
+
+### 激活虚拟环境
+
+```bash
+# Linux / macOS
+source ~/.dtcloud-code/dtcloud/.venv/bin/activate
+
+# Windows (PowerShell)
+~/.dtcloud-code/dtcloud/.venv/Scripts/Activate.ps1
+
+# Windows (CMD)
+~/.dtcloud-code/dtcloud/.venv/Scripts/activate.bat
+```
+
+激活后命令行提示符会出现 `(.venv)` 前缀，表示已进入虚拟环境。
+
+### 安装依赖
+
+```bash
+# 激活 venv 后，安装 DTCloud 框架依赖
+pip install -r requirements.txt
+
+# 安装基础依赖（如果无 requirements.txt）
+pip install wheel setuptools psycopg2-binary babel pytz lxml pillow requests \
+            werkzeug jinja2 markupsafe pyyaml psutil decorator python-dateutil polib
+
+# 升级 pip
+pip install --upgrade pip
+```
+
+### 不激活 venv 时直接使用
+
+```bash
+# 直接用 venv 的 python（无需 activate）
+~/.dtcloud-code/dtcloud/.venv/bin/python odoo-bin --addons-path=addons,addons_ai ...
+
+# 直接用 venv 的 pip
+~/.dtcloud-code/dtcloud/.venv/bin/pip install xxx
+```
+
+### venv 注意事项
+
+- **禁止用系统 Python 运行 DTCloud**——依赖冲突会导致崩溃
+- **`.venv/` 目录不要提交到 git**（应加入 `.gitignore`）
+- **创建模块/安装模块时必须先激活 venv**
+- 如果 `ensurepip` 不可用（精简版 Python），`dtcode init dtcloud` 会自动尝试安装 `python3-venv` 或降级到 `get-pip.py`
+
 ## 常用命令
 
 ```bash

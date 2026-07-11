@@ -780,6 +780,17 @@ pub fn generate_dtcloud_agents_md() -> String {
 - `i18n/` — 翻译文件
 - `upgrade/` — 数据库迁移脚本
 
+## Python 虚拟环境管理（venv）
+
+DTCloud 使用 **venv 虚拟环境**隔离 Python 依赖，所有开发和运行都必须在 venv 中进行。
+
+- **虚拟环境位置**: `{dtcloud_path_str}/.venv/`
+- **激活**: `source {dtcloud_path_str}/.venv/bin/activate`
+- **直接使用（不激活）**: `{dtcloud_path_str}/.venv/bin/python odoo-bin ...`
+- **安装依赖**: `pip install -r requirements.txt`
+- **禁止**用系统 Python 运行 DTCloud（依赖冲突会崩溃）
+- `.venv/` 目录不要提交到 git
+
 ## 常用命令
 
 ```bash
@@ -1234,14 +1245,19 @@ pub fn build_dtcloud_context() -> Option<String> {
     };
 
     let module_count = modules.len();
+    let venv_path = framework.join(".venv");
+    let venv_str = venv_path.display();
     Some(format!(
         r#"## DTCloud 开发环境
 
 - **框架路径**: {framework_str}
+- **虚拟环境**: {venv_str}（所有开发/运行必须在 venv 中，禁止用系统 Python）
 - **AI 模块目录**: {addons_ai_str}（AI 生成的模块放这里，与官方 addons/ 区分）
+- **激活 venv**: `source {venv_str}/bin/activate`
 - **启动服务**: `cd {framework_str} && source .venv/bin/activate && python3 odoo-bin --addons-path=addons,addons_ai -d dtcloud_dev --db_host=localhost --db_user=dtcloud --db_password=dtcloud`
 - **安装模块**: `python3 odoo-bin -d dtcloud_dev -i <module_name> --addons-path=addons,addons_ai --stop-after-init`
 - **更新模块**: `python3 odoo-bin -d dtcloud_dev -u <module_name> --addons-path=addons,addons_ai --stop-after-init`
+- **安装依赖**: `{venv_str}/bin/pip install -r requirements.txt`
 
 ### 可复用模块（共 {module_count} 个）
 
