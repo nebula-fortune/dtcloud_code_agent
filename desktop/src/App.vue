@@ -1,0 +1,197 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import FileExplorer from "./components/FileExplorer.vue";
+import CodeEditor from "./components/CodeEditor.vue";
+import ChatPanel from "./components/ChatPanel.vue";
+import TitleBar from "./components/TitleBar.vue";
+import TerminalPanel from "./components/TerminalPanel.vue";
+import DiffPanel from "./components/DiffPanel.vue";
+import GitPanel from "./components/GitPanel.vue";
+import BrowserPanel from "./components/BrowserPanel.vue";
+import SoloPanel from "./components/SoloPanel.vue";
+
+const currentFile = ref<string>("");
+const fileContent = ref<string>("");
+
+// 面板切换
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo";
+const activePanel = ref<Panel>("chat");
+const bottomPanelVisible = ref<Panel | null>(null);
+
+const onFileOpen = (path: string, content: string) => {
+  currentFile.value = path;
+  fileContent.value = content;
+};
+
+const toggleBottomPanel = (panel: Panel) => {
+  if (bottomPanelVisible.value === panel) {
+    bottomPanelVisible.value = null;
+  } else {
+    bottomPanelVisible.value = panel;
+  }
+};
+</script>
+
+<template>
+  <div class="app">
+    <TitleBar />
+    <div class="main-layout">
+      <FileExplorer class="sidebar" @open-file="onFileOpen" />
+
+      <div class="center">
+        <CodeEditor
+          class="editor"
+          :file-path="currentFile"
+          :content="fileContent"
+        />
+        <!-- 底部面板 -->
+        <div class="bottom-panels" v-if="bottomPanelVisible">
+          <TerminalPanel
+            v-if="bottomPanelVisible === 'terminal'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
+          <DiffPanel
+            v-if="bottomPanelVisible === 'diff'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
+          <GitPanel
+            v-if="bottomPanelVisible === 'git'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
+          <BrowserPanel
+            v-if="bottomPanelVisible === 'browser'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
+          <SoloPanel
+            v-if="bottomPanelVisible === 'solo'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
+        </div>
+      </div>
+
+      <!-- 右侧面板 -->
+      <div class="right-panel">
+        <div class="panel-tabs">
+          <button
+            :class="{ active: activePanel === 'chat' }"
+            @click="activePanel = 'chat'"
+            title="AI 聊天"
+          >🤖</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'terminal' }"
+            @click="toggleBottomPanel('terminal')"
+            title="终端"
+          >💻</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'diff' }"
+            @click="toggleBottomPanel('diff')"
+            title="代码变更"
+          >🔀</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'git' }"
+            @click="toggleBottomPanel('git')"
+            title="Git"
+          >📦</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'browser' }"
+            @click="toggleBottomPanel('browser')"
+            title="浏览器"
+          >🌐</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'solo' }"
+            @click="toggleBottomPanel('solo')"
+            title="SOLO 模式"
+          >🚀</button>
+        </div>
+        <ChatPanel v-show="activePanel === 'chat'" class="chat" />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.main-layout {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+}
+
+.center {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+}
+
+.editor {
+  flex: 1;
+  overflow: hidden;
+}
+
+.bottom-panels {
+  height: 240px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg-primary);
+}
+
+.right-panel {
+  display: flex;
+  width: 420px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+}
+
+.panel-tabs {
+  display: flex;
+  flex-direction: column;
+  width: 40px;
+  background: var(--bg-tertiary);
+  border-right: 1px solid var(--border);
+  padding: 4px 0;
+  gap: 2px;
+}
+
+.panel-tabs button {
+  width: 40px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 16px;
+  transition: all 0.15s;
+}
+
+.panel-tabs button:hover {
+  background: rgba(255,255,255,0.06);
+  color: var(--text-primary);
+}
+
+.panel-tabs button.active {
+  background: rgba(233,69,96,0.15);
+  color: var(--accent);
+  border-left: 3px solid var(--accent);
+}
+
+.chat {
+  flex: 1;
+}
+</style>

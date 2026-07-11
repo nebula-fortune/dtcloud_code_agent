@@ -1,0 +1,41 @@
+//! DTCloud Code Agent 桌面版 — Tauri 后端入口。
+
+mod commands;
+
+use commands::{AppState, SoloState};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_shell::init())
+        .manage(AppState::default())
+        .manage(SoloState::default())
+        .invoke_handler(tauri::generate_handler![
+            // 文件操作
+            commands::list_directory,
+            commands::read_file,
+            commands::write_file,
+            // AI 聊天
+            commands::chat_send,
+            commands::chat_cancel,
+            commands::chat_history,
+            // 集成终端
+            commands::terminal_create,
+            commands::terminal_write,
+            commands::terminal_resize,
+            commands::terminal_kill,
+            // Git
+            commands::git_info,
+            commands::git_status,
+            commands::git_diff,
+            commands::git_commit,
+            // SOLO 模式
+            commands::solo_start,
+            commands::solo_confirm,
+            commands::solo_cancel,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

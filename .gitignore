@@ -22,3 +22,6 @@ webui/dist/
 
 # AtomCode local-scope configs (machine-specific)
 .atomcode/local/
+desktop/src-tauri/target/
+desktop/node_modules/
+desktop/dist/

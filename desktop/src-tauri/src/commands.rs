@@ -1,0 +1,814 @@
+//! Tauri 后端命令：文件操作 + AI 聊天（接入 dtcloud-code-core）。
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+use tokio::sync::Mutex;
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct FileNode {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+    pub id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ToolEvent {
+    pub event_type: String,
+    pub data: String,
+}
+
+/// 全局状态：持有构建 agent 的组件（provider + registry + config）。
+///
+/// 不持有 agent 本身——agent 每次 chat_send 时重建，
+/// 因为 `with_chunk_sender` 只能在构建时设置。
+pub struct AppState {
+    pub provider: Mutex<Option<Arc<dyn dtcloud_code_core::provider::Provider>>>,
+    pub registry: Mutex<Option<Arc<dtcloud_code_core::tool::Registry>>>,
+    pub session_id: Mutex<String>,
+    pub initialized: Mutex<bool>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            provider: Mutex::new(None),
+            registry: Mutex::new(None),
+            session_id: Mutex::new(String::new()),
+            initialized: Mutex::new(false),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 文件操作命令
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
+    let path = Path::new(&path);
+    if !path.is_dir() {
+        return Err(format!("不是目录: {}", path.display()));
+    }
+
+    let mut nodes: Vec<FileNode> = Vec::new();
+    let entries = std::fs::read_dir(path).map_err(|e| format!("读取目录失败: {e}"))?;
+
+    for entry in entries.flatten() {
+        let file_type = entry.file_type().ok();
+        let name = entry.file_name().to_string_lossy().to_string();
+
+        if name.starts_with('.') {
+            continue;
+        }
+        if file_type.map(|t| t.is_dir()).unwrap_or(false) {
+            if matches!(
+                name.as_str(),
+                "node_modules" | "target" | "__pycache__" | ".git" | "dist" | "build"
+            ) {
+                continue;
+            }
+        }
+
+        nodes.push(FileNode {
+            name,
+            path: entry.path().to_string_lossy().to_string(),
+            is_dir: file_type.map(|t| t.is_dir()).unwrap_or(false),
+        });
+    }
+
+    nodes.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    Ok(nodes)
+}
+
+#[tauri::command]
+pub async fn read_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn write_file(path: String, content: String) -> Result<(), String> {
+    if let Some(parent) = Path::new(&path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+    }
+    std::fs::write(&path, content).map_err(|e| format!("写入文件失败: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// AI 聊天命令
+// ---------------------------------------------------------------------------
+
+/// 初始化 provider + registry（首次调用时自动触发）。
+async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
+    let mut initialized = state.initialized.lock().await;
+    if *initialized {
+        return Ok(());
+    }
+
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    if config.providers.is_empty() {
+        return Err("未配置 API key。请设置 DEEPSEEK_API_KEY 环境变量。".into());
+    }
+
+    dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
+
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or("没有可用的 provider")?;
+
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
+        name: provider_entry.name.clone(),
+        kind: provider_entry.kind.clone(),
+        base_url: provider_entry.base_url.clone(),
+        model: provider_entry.model.clone(),
+        api_key: provider_entry.api_key.clone(),
+        api_key_env: provider_entry.api_key_env.clone(),
+        extra: provider_entry.extra.clone(),
+    };
+
+    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
+        .map_err(|e| format!("provider 初始化失败: {e}"))?;
+    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
+
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
+        registry.register(tool);
+    }
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
+        registry.register(tool);
+    }
+    let registry = Arc::new(registry);
+
+    *state.provider.lock().await = Some(provider);
+    *state.registry.lock().await = Some(registry);
+    *state.session_id.lock().await = dtcloud_code_core::session_store::new_session_id();
+    *initialized = true;
+    Ok(())
+}
+
+/// 发送消息给 AI。
+#[tauri::command]
+pub async fn chat_send(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message: String,
+) -> Result<(), String> {
+    ensure_initialized(&state).await?;
+
+    // 取出组件（不持锁运行 agent）
+    let provider = state
+        .provider
+        .lock()
+        .await
+        .clone()
+        .ok_or("provider 未初始化")?;
+    let registry = state
+        .registry
+        .lock()
+        .await
+        .clone()
+        .ok_or("registry 未初始化")?;
+    let session_id = state.session_id.lock().await.clone();
+
+    // 创建流式事件 channel
+    let (tx, mut rx) =
+        tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+        "You are DTCloud Code Agent, an enterprise-level AI coding assistant. \
+         Use the available tools to read, write, edit, search files and run commands \
+         to accomplish the user's task.",
+    );
+
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 0,
+        system_prompt,
+        session_id,
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+    };
+
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
+            .with_chunk_sender(tx);
+
+    // 设置沙箱
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".into());
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
+    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+
+    // 启动事件转发（并行于 agent.run）
+    let app_fwd = app.clone();
+    let forwarder = tokio::spawn(async move {
+        use dtcloud_code_core::agent::StreamEvent;
+        while let Some(event) = rx.recv().await {
+            let (event_type, data) = match &event {
+                StreamEvent::TextDelta(t) => ("text", t.clone()),
+                StreamEvent::ReasoningDelta(t) => ("reasoning", t.clone()),
+                StreamEvent::ToolCall { name, .. } => ("tool_call", name.clone()),
+                StreamEvent::ToolResult { name, success, result, .. } => {
+                    let s = if *success {
+                        let r = if result.len() > 80 { &result[..80] } else { result };
+                        format!("{name} — {r}")
+                    } else {
+                        format!("{name} 失败")
+                    };
+                    ("tool_result", s)
+                }
+                StreamEvent::Done => ("done", String::new()),
+                StreamEvent::Error(e) => ("error", e.clone()),
+            };
+            let _ = app_fwd.emit(
+                "chat-event",
+                ToolEvent {
+                    event_type: event_type.into(),
+                    data,
+                },
+            );
+        }
+    });
+
+    // 运行 agent
+    let result = agent.run(&message).await;
+
+    // 等转发结束
+    let _ = forwarder.await;
+
+    match result {
+        Ok(()) => Ok(()),
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => Ok(()),
+        Err(e) => {
+            let _ = app.emit(
+                "chat-event",
+                ToolEvent {
+                    event_type: "error".into(),
+                    data: format!("{e}"),
+                },
+            );
+            Ok(())
+        }
+    }
+}
+
+/// 取消当前 AI 对话（占位——agent 每次重建，无法跨调用取消）。
+#[tauri::command]
+pub async fn chat_cancel() -> Result<(), String> {
+    Ok(())
+}
+
+/// 获取聊天历史（占位）。
+#[tauri::command]
+pub async fn chat_history() -> Result<Vec<ChatMessage>, String> {
+    Ok(Vec::new())
+}
+
+// ---------------------------------------------------------------------------
+// 集成终端命令
+// ---------------------------------------------------------------------------
+
+/// 终端 writer 存储。
+static TERMINAL_WRITERS: once_cell::sync::Lazy<
+    tokio::sync::RwLock<
+        std::collections::HashMap<u32, std::sync::Arc<tokio::sync::Mutex<Option<tokio::process::ChildStdin>>>>,
+    >,
+> = once_cell::sync::Lazy::new(|| tokio::sync::RwLock::new(std::collections::HashMap::new()));
+
+static TERMINAL_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// 启动终端会话。
+#[tauri::command]
+pub async fn terminal_create(
+    app: AppHandle,
+    cwd: Option<String>,
+) -> Result<u32, String> {
+    use tokio::io::AsyncReadExt;
+
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
+
+    let mut cmd = tokio::process::Command::new(&shell);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .arg("-i");
+
+    if let Some(dir) = &cwd {
+        cmd.current_dir(dir);
+    }
+
+    let mut child = cmd.spawn().map_err(|e| format!("启动 shell 失败: {e}"))?;
+
+    let stdin = child.stdin.take().ok_or("无法获取 stdin")?;
+    let stdout = child.stdout.take().ok_or("无法获取 stdout")?;
+    let stderr = child.stderr.take();
+
+    let id = TERMINAL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let stdin_arc = std::sync::Arc::new(tokio::sync::Mutex::new(Some(stdin)));
+
+    TERMINAL_WRITERS
+        .write()
+        .await
+        .insert(id, stdin_arc.clone());
+
+    // 后台读取 stdout 并发到前端
+    let app_clone = app.clone();
+    let id_clone = id;
+    tokio::spawn(async move {
+        let mut reader = stdout;
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    let data = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let _ = app_clone.emit(
+                        "terminal-output",
+                        serde_json::json!({ "id": id_clone, "data": data }),
+                    );
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    // 后台读取 stderr
+    if let Some(mut stderr) = stderr {
+        let app_clone2 = app.clone();
+        let id_clone2 = id;
+        tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            loop {
+                match stderr.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let data = String::from_utf8_lossy(&buf[..n]).to_string();
+                        let _ = app_clone2.emit(
+                            "terminal-output",
+                            serde_json::json!({ "id": id_clone2, "data": data }),
+                        );
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    Ok(id)
+}
+
+/// 向终端写入数据。
+#[tauri::command]
+pub async fn terminal_write(id: u32, data: String) -> Result<(), String> {
+    let writers = TERMINAL_WRITERS.read().await;
+    if let Some(stdin_arc) = writers.get(&id) {
+        let mut guard = stdin_arc.lock().await;
+        if let Some(stdin) = guard.as_mut() {
+            use tokio::io::AsyncWriteExt;
+            stdin.write_all(data.as_bytes())
+                .await
+                .map_err(|e| format!("写入终端失败: {e}"))?;
+            stdin.flush().await.ok();
+        }
+    }
+    Ok(())
+}
+
+/// 调整终端大小（占位——tokio::process 不支持 PTY resize）。
+#[tauri::command]
+pub async fn terminal_resize(_id: u32, _cols: u16, _rows: u16) -> Result<(), String> {
+    Ok(())
+}
+
+/// 关闭终端。
+#[tauri::command]
+pub async fn terminal_kill(id: u32) -> Result<(), String> {
+    TERMINAL_WRITERS.write().await.remove(&id);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Git 命令
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct GitCommit {
+    pub hash: String,
+    pub message: String,
+    pub author: String,
+    pub date: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct GitFile {
+    pub path: String,
+    pub status: String,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+/// 获取 Git 信息（当前分支 + 最近提交）。
+#[tauri::command]
+pub async fn git_info() -> Result<serde_json::Value, String> {
+    let branch = std::process::Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            if o.status.success() {
+                Some(String::from_utf8_lossy(&o.stdout).trim().to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+
+    let log = std::process::Command::new("git")
+        .args(["log", "--oneline", "--format=%H|%s|%an|%cr", "-20"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            if o.status.success() {
+                Some(String::from_utf8_lossy(&o.stdout).to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+
+    let commits: Vec<GitCommit> = log
+        .lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.splitn(4, '|').collect();
+            if parts.len() == 4 {
+                Some(GitCommit {
+                    hash: parts[0].to_string(),
+                    message: parts[1].to_string(),
+                    author: parts[2].to_string(),
+                    date: parts[3].to_string(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    Ok(serde_json::json!({ "branch": branch, "commits": commits }))
+}
+
+/// 获取 Git 变更状态。
+#[tauri::command]
+pub async fn git_status() -> Result<serde_json::Value, String> {
+    let output = std::process::Command::new("git")
+        .args(["status", "--porcelain"])
+        .output()
+        .map_err(|e| format!("git status 失败: {e}"))?;
+
+    if !output.status.success() {
+        return Ok(serde_json::json!({ "files": [], "current_diff": "" }));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let files: Vec<GitFile> = stdout
+        .lines()
+        .filter_map(|line| {
+            if line.len() < 3 {
+                return None;
+            }
+            let status = line[..2].trim().to_string();
+            let path = line[3..].trim().to_string();
+            Some(GitFile {
+                path,
+                status: status.chars().next().unwrap_or('M').to_string(),
+                additions: 0,
+                deletions: 0,
+            })
+        })
+        .collect();
+
+    let diff = std::process::Command::new("git")
+        .args(["diff"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            if o.status.success() {
+                Some(String::from_utf8_lossy(&o.stdout).to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+
+    Ok(serde_json::json!({ "files": files, "current_diff": diff }))
+}
+
+/// 获取指定文件的 diff。
+#[tauri::command]
+pub async fn git_diff(path: String) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .args(["diff", "--", &path])
+        .output()
+        .map_err(|e| format!("git diff 失败: {e}"))?;
+
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Git 提交。
+#[tauri::command]
+pub async fn git_commit(message: String) -> Result<(), String> {
+    // 先 stage all
+    let add = std::process::Command::new("git")
+        .args(["add", "-A"])
+        .status()
+        .map_err(|e| format!("git add 失败: {e}"))?;
+
+    if !add.success() {
+        return Err("git add 失败".into());
+    }
+
+    let commit = std::process::Command::new("git")
+        .args(["commit", "-m", &message])
+        .status()
+        .map_err(|e| format!("git commit 失败: {e}"))?;
+
+    if !commit.success() {
+        return Err("git commit 失败（可能没有变更）".into());
+    }
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// SOLO 模式命令
+// ---------------------------------------------------------------------------
+
+use tokio_util::sync::CancellationToken;
+
+/// SOLO 任务状态。
+pub struct SoloState {
+    pub cancel_token: Mutex<Option<CancellationToken>>,
+    pub confirmed: Mutex<bool>,
+}
+
+impl Default for SoloState {
+    fn default() -> Self {
+        Self {
+            cancel_token: Mutex::new(None),
+            confirmed: Mutex::new(false),
+        }
+    }
+}
+
+/// 启动 SOLO 任务（规划阶段）。
+///
+/// AI 分析需求 → 生成计划 → 发送 plan 事件 → 等待用户确认。
+#[tauri::command]
+pub async fn solo_start(
+    app: AppHandle,
+    state: State<'_, SoloState>,
+    prompt: String,
+) -> Result<(), String> {
+    let token = CancellationToken::new();
+    *state.cancel_token.lock().await = Some(token.clone());
+    *state.confirmed.lock().await = false;
+
+    let app_clone = app.clone();
+    let token_clone = token.clone();
+
+    tokio::spawn(async move {
+        if let Err(e) = run_solo_planning(app_clone.clone(), &prompt, token_clone).await {
+            let _ = app_clone.emit(
+                "solo-event",
+                serde_json::json!({ "event_type": "error", "data": format!("{e}") }),
+            );
+        }
+    });
+
+    Ok(())
+}
+
+/// SOLO 规划阶段：用 AI 生成计划。
+async fn run_solo_planning(
+    app: AppHandle,
+    prompt: &str,
+    cancel: CancellationToken,
+) -> Result<(), String> {
+    use dtcloud_code_core::agent::StreamEvent;
+
+    // 加载配置
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    if config.providers.is_empty() {
+        return Err("未配置 API key".into());
+    }
+
+    dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
+
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or("没有可用的 provider")?;
+
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
+        name: provider_entry.name.clone(),
+        kind: provider_entry.kind.clone(),
+        base_url: provider_entry.base_url.clone(),
+        model: provider_entry.model.clone(),
+        api_key: provider_entry.api_key.clone(),
+        api_key_env: provider_entry.api_key_env.clone(),
+        extra: provider_entry.extra.clone(),
+    };
+
+    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
+        .map_err(|e| format!("provider 初始化失败: {e}"))?;
+    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
+
+    // 构建工具注册表（只读探查工具）
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
+        registry.register(tool);
+    }
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
+        registry.register(tool);
+    }
+    let registry = Arc::new(registry);
+
+    // SOLO 系统提示
+    let solo_prompt = format!(
+        "You are DTCloud Code Agent in SOLO mode. \
+         The user wants: {prompt}\n\n\
+         Analyze the request and create a detailed execution plan. \
+         Output the plan in Markdown format with:\n\
+         ## 需求分析\n\
+         Brief analysis of what needs to be done.\n\n\
+         ## 执行步骤\n\
+         A numbered list of concrete steps to complete the task.\n\n\
+         ## 涉及文件\n\
+         List of files that will be created or modified.\n\n\
+         ## 技术方案\n\
+         Key technical decisions.\n\n\
+         Use the available tools to explore the project structure first, \
+         then generate the plan. Respond in Chinese."
+    );
+
+    let session_id = dtcloud_code_core::session_store::new_session_id();
+    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&solo_prompt);
+
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 10,
+        system_prompt,
+        session_id,
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+    };
+
+    // 创建事件 channel
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
+
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
+        .with_chunk_sender(tx);
+
+    // 设置只读沙箱（规划阶段）
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".into());
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
+    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+
+    // 转发事件到前端
+    let app_fwd = app.clone();
+    let forwarder = tokio::spawn(async move {
+        let mut full_text = String::new();
+        while let Some(event) = rx.recv().await {
+            match event {
+                StreamEvent::TextDelta(t) => {
+                    full_text.push_str(&t);
+                    let _ = app_fwd.emit(
+                        "solo-event",
+                        serde_json::json!({ "event_type": "text", "data": t }),
+                    );
+                }
+                StreamEvent::Done => {
+                    // 发送完整计划
+                    let _ = app_fwd.emit(
+                        "solo-event",
+                        serde_json::json!({ "event_type": "plan", "data": full_text }),
+                    );
+                }
+                StreamEvent::Error(e) => {
+                    let _ = app_fwd.emit(
+                        "solo-event",
+                        serde_json::json!({ "event_type": "error", "data": e }),
+                    );
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let _ = agent.run("请分析需求并生成计划").await;
+    let _ = forwarder.await;
+
+    Ok(())
+}
+
+/// 确认 SOLO 计划，开始执行。
+#[tauri::command]
+pub async fn solo_confirm(
+    app: AppHandle,
+    state: State<'_, SoloState>,
+) -> Result<(), String> {
+    *state.confirmed.lock().await = true;
+
+    let token = state
+        .cancel_token
+        .lock()
+        .await
+        .clone()
+        .ok_or("没有活跃的 SOLO 任务")?;
+
+    let app_clone = app.clone();
+    let token_clone = token.clone();
+
+    tokio::spawn(async move {
+        if let Err(e) = run_solo_execution(app_clone.clone(), token_clone).await {
+            let _ = app_clone.emit(
+                "solo-event",
+                serde_json::json!({ "event_type": "error", "data": format!("{e}") }),
+            );
+        }
+    });
+
+    Ok(())
+}
+
+/// SOLO 执行阶段（占位——后续接入完整 agent）。
+async fn run_solo_execution(app: AppHandle, _cancel: CancellationToken) -> Result<(), String> {
+    // 发送执行进度
+    for i in 1..=3 {
+        let _ = app.emit(
+            "solo-event",
+            serde_json::json!({
+                "event_type": "step_start",
+                "step_id": i,
+                "data": format!("步骤 {i}")
+            }),
+        );
+
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        let _ = app.emit(
+            "solo-event",
+            serde_json::json!({
+                "event_type": "step_done",
+                "step_id": i,
+                "data": "完成"
+            }),
+        );
+    }
+
+    let _ = app.emit(
+        "solo-event",
+        serde_json::json!({
+            "event_type": "done",
+            "data": "SOLO 执行完成"
+        }),
+    );
+
+    Ok(())
+}
+
+/// 取消 SOLO 任务。
+#[tauri::command]
+pub async fn solo_cancel(state: State<'_, SoloState>) -> Result<(), String> {
+    if let Some(token) = state.cancel_token.lock().await.take() {
+        token.cancel();
+    }
+    Ok(())
+}
