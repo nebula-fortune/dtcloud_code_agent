@@ -195,7 +195,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
         };
 
         // 创建目录结构
-        let dirs = ["models", "views", "security", "tests", "data", "i18n", "static/description"];
+        let dirs = ["models", "views", "security", "tests", "data", "i18n", "controllers", "static/description"];
         for d in &dirs {
             std::fs::create_dir_all(module_dir.join(d))
                 .map_err(|e| CoreError::ToolError(format!("创建目录失败: {e}")))?;
@@ -348,7 +348,7 @@ fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[Mo
     'depends': [{deps_str}],
     'data': [
 {data_str}
-    }},
+    ],
     'installable': True,
     'application': True,
 }}
@@ -591,7 +591,7 @@ fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> String {
     for model in models {
         let model_dot = &model.name;
         let mod_short = model_dot.split('.').last().unwrap_or("model");
-        let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
+        let api_base = format!("/api/{}", module_name.replace('_', "/"));
         let label = if model.description.is_empty() { mod_short } else { &model.description };
 
         // 收集字段名（排除 One2many/Many2many 关系字段）
