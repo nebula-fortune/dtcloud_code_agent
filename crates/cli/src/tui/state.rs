@@ -202,6 +202,30 @@ impl Default for SkillPicker {
     }
 }
 
+/// Help panel state for Ctrl+H help overlay.
+#[derive(Debug, Clone)]
+pub struct HelpPanel {
+    /// Whether the help panel is open.
+    pub active: bool,
+    /// Scroll offset for the help content.
+    pub scroll: usize,
+}
+
+impl HelpPanel {
+    pub fn new() -> Self {
+        Self {
+            active: false,
+            scroll: 0,
+        }
+    }
+}
+
+impl Default for HelpPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,
@@ -258,6 +282,8 @@ pub struct App {
     pub yolo: bool,
     /// Skill picker (Ctrl+K): overlay that lists user-invocable skills.
     pub skill_picker: SkillPicker,
+    /// Help panel (Ctrl+H): overlay showing all slash commands.
+    pub help_panel: HelpPanel,
 }
 
 impl Default for App {
@@ -294,6 +320,7 @@ impl App {
             git_branch: String::new(),
             yolo: false,
             skill_picker: SkillPicker::new(),
+            help_panel: HelpPanel::new(),
         }
     }
 

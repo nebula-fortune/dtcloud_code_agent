@@ -120,10 +120,9 @@ fn classify_capture(capture: &str) -> Option<(&'static str, bool)> {
     // grammatical construct, the reference suffix is the usage kind.
     let (rest, is_def) = if let Some(r) = capture.strip_prefix("definition.") {
         (r, true)
-    } else if let Some(r) = capture.strip_prefix("reference.") {
-        (r, false)
     } else {
-        return None; // the `name` capture is handled by the caller, others ignored
+        let r = capture.strip_prefix("reference.")?;
+        (r, false)
     };
     let kind = match rest {
         // definition suffixes

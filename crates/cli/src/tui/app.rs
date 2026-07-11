@@ -25,6 +25,10 @@ impl App {
         if self.skill_picker.active {
             return self.handle_skill_picker_key(key);
         }
+        // Help panel takes priority when active.
+        if self.help_panel.active {
+            return self.handle_help_panel_key(key);
+        }
 
         // Ctrl+K — open the skill picker overlay.
         if key.modifiers == crossterm::event::KeyModifiers::CONTROL
@@ -32,6 +36,15 @@ impl App {
         {
             self.skill_picker.refresh();
             self.skill_picker.active = true;
+            return None;
+        }
+
+        // Ctrl+H — open the help panel overlay.
+        if key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && matches!(key.code, KeyCode::Char('h') | KeyCode::Char('H'))
+        {
+            self.help_panel.active = true;
+            self.help_panel.scroll = 0;
             return None;
         }
 
@@ -244,6 +257,41 @@ impl App {
         }
     }
 
+    /// Handle keys while the help panel (Ctrl+H) is active.
+    fn handle_help_panel_key(&mut self, key: KeyEvent) -> Option<String> {
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.help_panel.scroll = self.help_panel.scroll.saturating_sub(1);
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.help_panel.scroll = self.help_panel.scroll.saturating_add(1);
+                None
+            }
+            KeyCode::PageUp => {
+                self.help_panel.scroll = self.help_panel.scroll.saturating_sub(10);
+                None
+            }
+            KeyCode::PageDown => {
+                self.help_panel.scroll = self.help_panel.scroll.saturating_add(10);
+                None
+            }
+            KeyCode::Home => {
+                self.help_panel.scroll = 0;
+                None
+            }
+            KeyCode::End => {
+                self.help_panel.scroll = usize::MAX;
+                None
+            }
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                self.help_panel.active = false;
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// Strip the '@<query>' span (anchor..cursor_pos) from input and exit
     /// the picker. Used by Esc and by Backspace-on-empty-query.
     fn exit_picker_strip_query(&mut self) {
@@ -284,21 +332,31 @@ impl App {
     }
 }
 
-/// Run the TUI chat loop.
-#[allow(clippy::too_many_arguments)]
+/// Configuration for the TUI chat loop.
+pub struct TuiConfig {
+    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    pub registry: Arc<dtcloud_code_core::tool::Registry>,
+    pub agent_config: dtcloud_code_core::agent::AgentConfig,
+    pub sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>,
+    pub network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
+    pub config: dtcloud_code_config::Config,
+    pub yolo: bool,
+}
+
 /// Global handle for the in-process webui server task.
 /// Set by `/webui`, cleared by `/webui stop`.
 static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
-pub async fn run_tui(
-    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
-    registry: Arc<dtcloud_code_core::tool::Registry>,
-    agent_config: dtcloud_code_core::agent::AgentConfig,
-    sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>,
-    network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
-    config: dtcloud_code_config::Config,
-    yolo: bool,
-) -> anyhow::Result<()> {
+pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
+    let TuiConfig {
+        provider,
+        registry,
+        agent_config,
+        sandbox,
+        network_sandbox,
+        config,
+        yolo,
+    } = cfg;
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     crossterm::execute!(stdout, EnterAlternateScreen)?;
@@ -853,6 +911,7 @@ pub async fn run_tui(
                                     session_id: webui_session_id,
                                     max_subagent_depth: webui_max_subagent_depth,
                                     context_window: webui_context_window,
+            auto_mode: false,
                                 };
                                 let mut webui_agent = dtcloud_code_core::agent::Agent::new(
                                     provider.clone(),
@@ -996,7 +1055,10 @@ pub async fn run_tui(
                                         }
                                     }
                                 }
-                                _ => unreachable!(),
+                                // All commands entering this block are guarded
+                                // by the `if` above — this is a defensive
+                                // fallback in case the two lists drift.
+                                _ => format!("[未知命令: {user_input}]"),
                             };
                             app.entries.push(ChatEntry::System(handled));
                             continue;
@@ -1150,6 +1212,7 @@ pub async fn run_tui(
                                             session_id: String::new(),
                                             max_subagent_depth: 1,
                                             context_window: 0,
+            auto_mode: false,
                                         };
                                         let mut da = dtcloud_code_core::agent::Agent::new(
                                             provider, registry, cfg,
@@ -1174,6 +1237,7 @@ pub async fn run_tui(
                                                 session_id: String::new(),
                                                 max_subagent_depth: 1,
                                                 context_window: 0,
+            auto_mode: false,
                                             };
                                             let mut ba = dtcloud_code_core::agent::Agent::new(
                                                 provider, registry, cfg,
@@ -1333,15 +1397,6 @@ pub async fn run_tui(
                         refresh_git_branch(&mut app);
                     }
                 }
-                Event::Mouse(_) => {
-                    // AtomCode model: mouse (wheel / drag-select / right-click)
-                    // is deferred to the terminal's NATIVE behavior. We do NOT
-                    // enable mouse capture, so crossterm never delivers real
-                    // mouse events here — this arm is a defensive no-op kept
-                    // only so the match stays exhaustive if Event::Mouse is
-                    // ever synthesized. See retained.rs:617-648 in atomcode.
-                }
-                Event::Resize(_, _) => {}
             }
         }
 

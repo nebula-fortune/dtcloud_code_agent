@@ -14,7 +14,7 @@ name = "dtcloud_code_cli"
 path = "src/lib.rs"
 
 [dependencies]
-dtcloud-code-core = { workspace = true }
+dtcloud-code-core = { workspace = true, features = ["test-utils"] }
 dtcloud-code-config = { workspace = true }
 dtcloud-code-provider-openai = { workspace = true }
 dtcloud-code-provider-claude = { workspace = true }

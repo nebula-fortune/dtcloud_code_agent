@@ -27,6 +27,11 @@ struct Cli {
     #[arg(long, global = true)]
     yolo: bool,
 
+    /// Auto mode: continuously self-evaluate and continue until the task is
+    /// fully complete, without waiting for user input between rounds.
+    #[arg(long, global = true)]
+    auto: bool,
+
     /// Sandbox access preset: read-only | workspace-write | danger-full-access.
     /// Default workspace-write. --yolo is shorthand for danger-full-access.
     #[arg(long, global = true, value_parser = clap::builder::ValueParser::new(parse_sandbox))]
@@ -319,25 +324,26 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         None => {
             if let Some(prompt) = cli.prompt {
-                commands::run(
-                    &prompt,
-                    cli.model.as_deref(),
-                    cli.max_steps,
-                    cli.yolo,
-                    cli.planner,
+                commands::run(commands::RunConfig {
+                    prompt: &prompt,
+                    model_override: cli.model.as_deref(),
+                    max_steps: cli.max_steps,
+                    yolo: cli.yolo,
+                    auto: cli.auto,
+                    use_planner: cli.planner,
                     sandbox_mode,
                     approval_policy,
-                    goal_id.clone(),
-                )
+                    goal_id: goal_id.clone(),
+                })
                 .await?;
             } else {
                 // No prompt and no subcommand: default to interactive chat
                 // (equivalent to `--chat`). `--chat` flag is accepted but now
                 // redundant; explicit setup is via the `setup` subcommand.
                 if cli.simple {
-                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
+                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto).await?;
                 } else {
-                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo).await?;
+                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto).await?;
                 }
             }
         }
@@ -368,16 +374,17 @@ async fn main() -> anyhow::Result<()> {
             });
             match prompt {
                 Some(p) => {
-                    commands::run(
-                        &p,
-                        model.as_deref().or(cli.model.as_deref()),
-                        max_steps.or(cli.max_steps),
-                        yolo || cli.yolo,
-                        planner || cli.planner,
+                    commands::run(commands::RunConfig {
+                        prompt: &p,
+                        model_override: model.as_deref().or(cli.model.as_deref()),
+                        max_steps: max_steps.or(cli.max_steps),
+                        yolo: yolo || cli.yolo,
+                        auto: cli.auto,
+                        use_planner: planner || cli.planner,
                         sandbox_mode,
                         approval_policy,
-                        sub_goal_id.clone(),
-                    )
+                        goal_id: sub_goal_id.clone(),
+                    })
                     .await?
                 }
                 None => {
@@ -396,9 +403,9 @@ async fn main() -> anyhow::Result<()> {
             let max_steps = max_steps.or(cli.max_steps);
             let yolo = yolo || cli.yolo;
             if simple || cli.simple {
-                commands::chat::chat(model.as_deref(), max_steps, yolo).await?;
+                commands::chat::chat(model.as_deref(), max_steps, yolo, cli.auto).await?;
             } else {
-                commands::chat::chat_tui(model.as_deref(), max_steps, yolo).await?;
+                commands::chat::chat_tui(model.as_deref(), max_steps, yolo, cli.auto).await?;
             }
         }
         Some(Commands::Serve {
@@ -412,6 +419,7 @@ async fn main() -> anyhow::Result<()> {
                 model.as_deref().or(cli.model.as_deref()),
                 max_steps.or(cli.max_steps),
                 yolo || cli.yolo,
+                cli.auto,
             )
             .await?
         }
@@ -426,6 +434,7 @@ async fn main() -> anyhow::Result<()> {
                 model.as_deref().or(cli.model.as_deref()),
                 max_steps.or(cli.max_steps),
                 yolo || cli.yolo,
+                cli.auto,
             )
             .await?
         }

@@ -122,6 +122,7 @@ impl Agent {
             verify_injected: false,
             hook_executor: None,
             runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
+            webhooks: Vec::new(),
         }
     }
 
@@ -134,6 +135,15 @@ impl Agent {
         executor: Option<std::sync::Arc<crate::hook::HookExecutor>>,
     ) -> Self {
         self.hook_executor = executor;
+        self
+    }
+
+    /// Attach webhook URLs for tool execution notifications.
+    /// After each tool completes, a JSON payload is POSTed to each URL.
+    /// Empty vec = no notifications (default).
+    #[must_use]
+    pub fn with_webhooks(mut self, webhooks: Vec<String>) -> Self {
+        self.webhooks = webhooks;
         self
     }
 
@@ -204,6 +214,7 @@ impl Agent {
             verify_injected: false,
             hook_executor: None,
             runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
+            webhooks: Vec::new(),
         }
     }
 
@@ -457,7 +468,33 @@ impl Agent {
 
     /// Run the agent loop with a user prompt.
     pub async fn run(&mut self, input: &str) -> Result<()> {
-        let user_msg = Message::user(input);
+        let mut user_msg = Message::user(input);
+        // ── UserPromptSubmit hook gate ──
+        // Allows hooks bound to `user_prompt_submit` to inject context, block
+        // the prompt, or warn before the message reaches the LLM.
+        if let Some(exe) = &self.hook_executor {
+            let cwd = std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
+            match exe.run_user_prompt_submit(&ctx).await {
+                crate::hook::UserPromptHookResult::Inject(extra) => {
+                    if !extra.is_empty() {
+                        user_msg.content.push_str("\n\n---\n\n");
+                        user_msg.content.push_str(&extra);
+                    }
+                }
+                crate::hook::UserPromptHookResult::Block(reason) => {
+                    return Err(CoreError::ToolError(format!(
+                        "User prompt blocked by hook: {reason}"
+                    )));
+                }
+                crate::hook::UserPromptHookResult::Warning(msg) => {
+                    eprintln!("⚠ hook warning: {msg}");
+                }
+                crate::hook::UserPromptHookResult::Continue => {}
+            }
+        }
         self.persist_message(&user_msg).await;
         self.session.push(user_msg);
         // Per-user-message boundary: clear the cross-batch loop guard window
@@ -595,6 +632,25 @@ impl Agent {
                 self.persist_message(&msg).await;
                 self.session.push(msg);
                 self.emit(StreamEvent::Done);
+
+                // ── Auto mode: self-evaluate and continue ──
+                // When auto_mode is enabled, the agent asks itself whether the
+                // task is complete. If not, it loops back to the LLM for another
+                // round. A max-step cap prevents infinite loops.
+                if self.config.auto_mode && step < self.config.max_steps.max(20) {
+                    let eval_prompt = "\
+[SYSTEM: Self-evaluation required. Has the user's original task been fully \
+completed? Consider all aspects of the request. Reply with EXACTLY one line:
+- If COMPLETE: \"YES <summary of what was done>\"
+- If NOT complete: \"NO <what remains to be done>\"]";
+                    let eval_msg = Message::user(eval_prompt);
+                    self.session.push(eval_msg);
+                    // The loop naturally continues to the next LLM round.
+                    // The model will respond with YES/NO, and if NO, it should
+                    // continue working. If YES, the next turn's tool_calls will
+                    // be empty and we'll reach this same code path again.
+                    continue;
+                }
                 return Ok(());
             }
 
@@ -784,6 +840,40 @@ impl Agent {
                             )
                             .with_result(content, true);
                             exe.run_post_tool_use(&tc.name, &ctx).await;
+                        }
+                        // ── Webhook notification (fire-and-forget) ──
+                        // Sends a JSON POST to each configured webhook URL
+                        // with tool name, success status, session id, and
+                        // timestamp. Errors are logged but ignored so a
+                        // slow/misconfigured webhook never blocks the agent.
+                        if !self.webhooks.is_empty() {
+                            let success = result.is_ok();
+                            let payload = serde_json::json!({
+                                "event": "post_tool_use",
+                                "tool": tc.name,
+                                "success": success,
+                                "session_id": self.config.session_id,
+                                "timestamp": std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0),
+                            });
+                            for url in &self.webhooks {
+                                let url = url.clone();
+                                let payload = payload.clone();
+                                tokio::spawn(async move {
+                                    let client = reqwest::Client::new();
+                                    if let Err(e) = client
+                                        .post(&url)
+                                        .json(&payload)
+                                        .timeout(std::time::Duration::from_secs(5))
+                                        .send()
+                                        .await
+                                    {
+                                        tracing::warn!("webhook notification failed: {e}");
+                                    }
+                                });
+                            }
                         }
                         // `use_skill` returns a <!--skill-acl:...--> trailer
                         // when the skill has non-empty allowed_tools. Scan +
@@ -1052,6 +1142,8 @@ impl Agent {
             // Inherit the parent's context window so sub-agent tool output is
             // truncated under the same budget as the parent (对标 parent clamp).
             context_window: self.config.context_window,
+            // Inherit auto_mode so sub-agents also self-evaluate when needed.
+            auto_mode: self.config.auto_mode,
         };
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);
@@ -1487,6 +1579,7 @@ mod tests {
             session_id: String::new(),
             max_subagent_depth,
             context_window: 0,
+            auto_mode: false,
         };
         let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
             Arc::new(MockProvider::new("mock", "mock-model")),

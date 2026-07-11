@@ -2,7 +2,7 @@
 
 use crate::tui::state::{App, ChangesView, ChatEntry};
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
@@ -45,13 +45,11 @@ pub fn render(f: &mut Frame, app: &App) {
     if app.skill_picker.active {
         render_skill_picker(f, app);
     }
-}
 
-/// The chat area rect given the full terminal area. Mirrors the vertical
-/// layout in `render` (Min chat, 3 input, 1 status).
-#[allow(dead_code)]
-pub fn chat_area(full: Rect) -> Rect {
-    Rect::new(full.x, full.y, full.width, full.height.saturating_sub(4))
+    // Help panel overlay (toggle with Ctrl+H).
+    if app.help_panel.active {
+        render_help_panel(f, app);
+    }
 }
 
 fn render_chat(f: &mut Frame, app: &App, area: Rect) {
@@ -893,6 +891,75 @@ fn render_skill_picker(f: &mut Frame, app: &App) {
             Style::default()
                 .bg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
+        );
+
+    f.render_widget(list, popup);
+}
+
+/// Render the help panel overlay (Ctrl+H).
+fn render_help_panel(f: &mut Frame, app: &App) {
+    let area = f.area();
+    let popup_w = (area.width as usize).clamp(50, 100) as u16;
+    let popup_h = (area.height as usize).clamp(12, 30) as u16;
+    let x = (area.width.saturating_sub(popup_w)) / 2;
+    let y = (area.height.saturating_sub(popup_h)) / 3;
+    let popup = Rect::new(x, y, popup_w, popup_h);
+
+    f.render_widget(Clear, popup);
+
+    let help_lines = vec![
+        ("/mode [build|plan|auto|ask]", "Switch sandbox/approval mode"),
+        ("/agent [name]", "Switch native agent identity"),
+        ("/effort [low|medium|high]", "Set reasoning effort"),
+        ("/model [name]", "Switch model"),
+        ("/skill [name] [args]", "Invoke a skill (Ctrl+K: picker)"),
+        ("/plan [task] / /plan exit", "Enter/exit Plan mode"),
+        ("/bg [task] / list / drop N", "Background session management"),
+        ("/distill [focus]", "Auto-distill workflows into skills"),
+        ("/undo", "Git reset — rollback last tool turn"),
+        ("/discard [path]", "Single-file rollback to HEAD"),
+        ("/diff / /changes / /log", "Git diff, log, changes view"),
+        ("/compact", "Manually trigger context compaction"),
+        ("/image <path>", "Read an image (base64 + metadata)"),
+        ("/plugin install|list|remove", "Manage plugins"),
+        ("/webui / /webui stop", "Start/stop web UI server"),
+        ("/sessions", "List all sessions"),
+        ("/resume <id>", "Resume a previous session"),
+        ("/clear", "Clear chat transcript"),
+        ("/help", "Show this help panel (Ctrl+H)"),
+        ("!<command>", "Run a local shell command"),
+        ("Ctrl+K", "Open skill picker overlay"),
+        ("Ctrl+O", "Open changes panel (Diff/Files/Log)"),
+        ("Ctrl+C", "Cancel current agent execution"),
+        ("↑↓ / PgUp/PgDn", "Scroll chat or navigate lists"),
+    ];
+
+    let scroll = app.help_panel.scroll.min(
+        help_lines.len().saturating_sub(popup_h as usize - 3),
+    );
+
+    let items: Vec<ListItem> = help_lines
+        .iter()
+        .skip(scroll)
+        .take(popup_h as usize - 3)
+        .map(|(cmd, desc)| {
+            ListItem::new(Line::from(vec![
+                Span::styled(
+                    format!(" {:<30}", cmd),
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::styled(*desc, Style::default().fg(Color::White)),
+            ]))
+        })
+        .collect();
+
+    let list = ratatui::widgets::List::new(items)
+        .block(
+            ratatui::widgets::Block::default()
+                .borders(Borders::ALL)
+                .title(" Help (Ctrl+H) — ↑↓ 滚动 · Esc/q 关闭 ")
+                .title_alignment(Alignment::Center)
+                .border_style(Style::default().fg(Color::Green)),
         );
 
     f.render_widget(list, popup);

@@ -212,12 +212,14 @@ struct CallbackQuery {
     error_description: Option<String>,
 }
 
+/// Shared channel type for the OAuth callback handler.
+type CodeTx = Arc<Mutex<Option<oneshot::Sender<Result<(String, String), String>>>>>;
+
 /// Handle the `/callback` hit. Validates state, captures code (or error),
 /// returns a tiny HTML page to the browser, and signals the waiting login.
-#[allow(clippy::type_complexity)]
 async fn handle_callback(
     q: axum::extract::Query<CallbackQuery>,
-    code_tx: Arc<Mutex<Option<oneshot::Sender<Result<(String, String), String>>>>>,
+    code_tx: CodeTx,
     expected_state: String,
 ) -> axum::response::Html<String> {
     let (body, signal) = if let Some(err) = &q.error {

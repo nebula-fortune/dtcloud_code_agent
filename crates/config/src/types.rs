@@ -67,6 +67,11 @@ pub struct Config {
     /// webhook/async_batcher 重型执行器)留档B 后续重型。
     #[serde(default)]
     pub hooks: HooksConfig,
+
+    /// Webhook 通知配置段。工具执行完成后向指定 URL 发送 HTTP POST 通知。
+    /// 对标参仓 `webhooks` 段的轻量子集——只做 outgoing 通知,不做 incoming 路由。
+    #[serde(default)]
+    pub webhooks: WebhooksConfig,
 }
 
 /// A provider entry in config.
@@ -188,6 +193,10 @@ pub struct AgentConfig {
     /// (对标参仓 `DefaultCtx::ctx_window` clamp).
     #[serde(default)]
     pub context_window: u32,
+    /// Auto mode: continuously self-evaluate and continue until task is complete.
+    /// Default false preserves the original step-by-step behaviour.
+    #[serde(default)]
+    pub auto_mode: bool,
 }
 
 fn default_reasoning_language() -> String {
@@ -207,6 +216,7 @@ impl Default for AgentConfig {
             reasoning_language: "auto".to_string(),
             max_subagent_depth: 1,
             context_window: 0,
+            auto_mode: false,
         }
     }
 }
@@ -382,6 +392,29 @@ pub struct HookConfig {
 
 fn default_hook_timeout_ms() -> u64 {
     10_000
+}
+
+/// Webhook 通知配置段(对标参仓 `webhooks` 段的轻量子集).
+/// 只做 outgoing HTTP POST 通知,不做 incoming 路由。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WebhooksConfig {
+    /// 启用的 webhook 通知列表。
+    #[serde(default)]
+    pub webhooks: Vec<WebhookEntry>,
+}
+
+/// 单个 webhook 通知条目。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookEntry {
+    /// Webhook URL (支持 Slack/钉钉/Discord/自定义)。
+    pub url: String,
+    /// 可选的事件过滤器: `post_tool_use` / `session_start` / `session_end`。
+    /// 为空则匹配所有事件。
+    #[serde(default)]
+    pub on: Option<String>,
+    /// 可选的工具名匹配模式(仅对 `post_tool_use` 有效)。
+    #[serde(default)]
+    pub matcher: Option<String>,
 }
 
 /// Resolve the API key from the environment variable named in `api_key_env`.

@@ -93,6 +93,12 @@ pub struct AgentConfig {
     /// still protects long sessions when the provider hasn't reported a window
     /// (对标参仓 `DefaultCtx::ctx_window` clamp, mirrors `ProviderConfig.context_window`).
     pub context_window: u32,
+    /// Auto mode: after each turn, the agent self-evaluates whether the task is
+    /// complete. If not, it continues automatically without waiting for user input.
+    /// Model is asked "has the task been fully completed?" and must respond with
+    /// yes/no + reasoning. On "no", agent loops back to LLM for another round.
+    /// Default false preserves the original step-by-step behaviour.
+    pub auto_mode: bool,
 }
 
 impl Default for AgentConfig {
@@ -105,6 +111,7 @@ impl Default for AgentConfig {
             session_id: String::new(),
             max_subagent_depth: 1,
             context_window: 0,
+            auto_mode: false,
         }
     }
 }
@@ -201,4 +208,9 @@ pub struct Agent {
     /// at every user-message boundary and after tool-call delimiters.
     /// 对标参仓 `stream::RunawayDetector`.
     pub(crate) runaway_detector: crate::runaway::RunawayDetector,
+    /// Webhook URLs to notify after tool execution. Each entry is a URL
+    /// to which a JSON payload is POSTed with tool name, success status,
+    /// session id, and timestamp. Configured via `WebhooksConfig` and
+    /// injected via `with_webhooks`. Empty = no webhook notifications.
+    pub(crate) webhooks: Vec<String>,
 }

@@ -16,6 +16,7 @@ pub async fn webui(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     yolo: bool,
+    auto: bool,
 ) -> anyhow::Result<()> {
     // Load config.
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
@@ -66,6 +67,7 @@ pub async fn webui(
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
     };
 
     let sandbox_mode = dtcloud_code_permission::SandboxMode::default();

@@ -18,7 +18,20 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Permission & sandbox.** Per-call gate: deny > ask > allow > fallback. File-write confinement, forbidden reads, bash safety. **Dual-axis approval** (ZCode Auto Edit: edits auto-apply, commands still ask). **Runtime hot-swap** via `/mode` slash. **Per-agent identity** (`/agent`) switches full ruleset+prompt+model.
 - **git-centric workflow.** Auto-commit after every write-tool call, `/undo`=`git reset`, `/diff`=`git diff`, `/changes`=`git log`. Optional `--worktree` isolation runs the agent in a throwaway branch.
 - **Skills system.** `SKILL.md` with frontmatter, loaded from `~/.dtcloud-code/skills/` + `.dtcloud-code/skills/`. `use_skill` tool + `/skill` slash menu. 6-stage expand protocol (`$ARGUMENTS[N]` / `$N` / `${CLAUDE_SESSION_ID}` / `${CLAUDE_SKILL_DIR}` / `` !`cmd` `` shell pre-injection). per-skill tool ACL whitelist.
+- **TUI (Terminal UI).** ratatui-based rich terminal interface with Ctrl+K skill picker, Ctrl+H help panel, Ctrl+O changes panel (Diff/Files/Log), file picker (`@file`), status bar with model/cwd/tokens/git branch.
+- **Reasoning control.** `/effort [low|medium|high]` adjusts reasoning budget for DeepSeek-R1 / Claude thinking / OpenAI o-series. Streams `reasoning_content` side-channel for thinking models.
+- **Plan/Build dual agent.** `/plan [task]` enters read-only plan mode with plan file drop to `.dtcloud-code/plans/`. `plan_exit` tool asks user to switch to build mode. Explore subagent allowed in plan mode.
+- **Agent identity.** `/agent [name]` switches full ruleset+prompt+model in one command (build/plan/general/explore/compaction + custom agents from `.dtcloud-code/agents/*.md`).
+- **Plugins.** `/plugin install|list|remove` manages MCP-based plugins from git repos. Plugin marketplace at `https://atomgit.com/atomgit_atomcode/atomcode-plugins-official`.
+- **Background sessions.** `/bg [task]` spawns a background agent; `/bg list`, `/bg drop N` manage sessions.
+- **Session management.** `/sessions` lists all sessions, `/resume <id>` restores a previous session. Auto-generated session titles on first exchange.
+- **Edit History.** `/discard [path]` reverts a single file to HEAD. TUI Files view (Tab cycle) shows changed files with `d`/`a` keys for discard/accept.
+- **Distill workflow.** `/distill [focus]` auto-extracts high-confidence patterns into reusable skills/commands. Optional auto-distill on session start.
+- **ask_user tool.** Agent can prompt the user for clarification during execution with options or free-form input.
+- **Self-verify.** After editing files, agent automatically runs build/check/compile commands to verify changes before declaring completion.
 - **Cross-batch loop guard.** Detects a model emitting the same `(tool, arguments)` pair across many sequential LLM batches with no progress — the stuck-agent spam pattern. Hard cap (6 identical-key repeats) + soft cap (3 identical repeats) + intervening state-change resets.
+- **Runaway detector.** Monitors streaming reasoning content for self-repetition loops; emits an error and breaks the stream to save tokens.
+- **Hook system.** PreToolUse and PostToolUse hooks automate actions (format, lint, test, block sensitive files). Configured in `.atomcode/settings.json`.
 - **Token Efficient Mode.** bash output sanitization pipeline (ANSI/OSC strip, progress-bar fold, secret redaction, long-line compression) — never-worse guard keeps original if sanitization doesn't shrink.
 - **Remote workspace.** `--remote ssh://[user@]host[:port]` proxies `bash` + 7 FileSystem tools over SSH (档A+B); reuses user's `~/.ssh/config`.
 - **Project instructions.** Multi-layer `AGENTS.md` (global `~/.dtcloud-code/AGENTS.md` + workspace `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md`), ecology-standard compatible (Codex/Cursor/Cline/ZCode/OpenCode).
@@ -249,6 +262,64 @@ See [ROADMAP.md](./ROADMAP.md) for the full plan based on gap analysis with 7 re
 | Phase 6a | 🔵 | Plan/Build TUI switch, `@file`, `todowrite`, `/undo` | ✅ |
 | Phase 6b/6c | 🔵 | LSP integration, subagent, SQLite persistence, repo_map | ✅ |
 | Phase 7-28 | — | Multi-provider (Claude/Ollama), `/effort`, vision auto-select, nested subagent, git-centric workflow, worktree isolation, bash arity, Token Efficient Mode, dual-axis approval, runtime `/mode` switch, Goal Mode + judge, `/distill`, auto-distill, Plan/Build dual agent, ask_user, Edit History discard, LSP diagnostic, per-agent identity, agent-as-config file, Hook engine, cross-batch loop guard, Skill expand protocol, Skill frontmatter+namespace, per-skill tool ACL, reasoning_content streaming, agent self-verify, `/skill` menu UI, tool output truncation | ✅ |
+
+## Web UI
+
+DTCloud Code Agent 附带一个基于 **Preact + Vite + Tailwind CSS** 的 Web 界面（SPA），支持对话、工具调用、Streaming SSE 实时响应。
+
+### 启动方式
+
+**方式一：TUI 内启动**
+```
+/webui              # 启动 web UI（默认 http://127.0.0.1:18787）
+/webui stop         # 停止 web UI
+```
+
+**方式二：独立 CLI 子命令**
+```bash
+dtcode webui                    # 默认 http://127.0.0.1:18787
+dtcode webui --addr 0.0.0.0:8787  # 自定义地址
+```
+
+### 认证流程
+
+1. 服务端生成一次性 UUID token
+2. 自动打开浏览器：`http://127.0.0.1:18787/?token=<uuid>`
+3. 后端验证 token → 设置 HttpOnly cookie → 重定向到 `/`
+4. 后续请求凭 cookie 自动认证
+5. `/webui stop` 清除 token 并停止服务器
+
+### 开发模式
+
+设置环境变量 `DTCODE_WEBUI_DEV=http://localhost:5173` 可将所有 webui 请求重定向到 Vite dev server（热重载）：
+
+```bash
+DTCODE_WEBUI_DEV=http://localhost:5173 dtcode webui
+```
+
+### 技术栈
+
+| 层 | 技术 |
+|----|------|
+| 前端框架 | Preact 10.x |
+| 构建工具 | Vite 6.x |
+| 样式 | Tailwind CSS 3.x |
+| Markdown | marked + DOMPurify |
+| 后端框架 | Axum (Rust) |
+| 静态资源 | rust-embed 编译时嵌入 |
+| 端口 | 18787（TUI 内嵌）/ 8787（独立 serve） |
+
+### 构建
+
+前端 SPA 在 `webui/` 目录下，`build.rs` 在编译 Rust 时自动执行：
+
+```bash
+cd webui/
+npm install
+npm run build     # 输出到 webui/dist/
+```
+
+`rust-embed` 在编译时将 `dist/` 目录嵌入二进制，运行时无需额外文件。
 
 ## Development
 

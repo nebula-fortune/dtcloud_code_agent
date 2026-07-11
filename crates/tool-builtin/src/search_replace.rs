@@ -71,16 +71,16 @@ impl Tool for SearchReplace {
         let mut total_replacements = 0usize;
         let mut total_files = 0usize;
 
-        search_and_replace_dir(
-            base_path,
-            &re,
-            &args.replace,
-            args.glob.as_deref(),
-            args.dry_run,
-            &mut results,
-            &mut total_replacements,
-            &mut total_files,
-        )
+        search_and_replace_dir(SearchContext {
+            dir: base_path,
+            re: &re,
+            replace: &args.replace,
+            glob_pattern: args.glob.as_deref(),
+            dry_run: args.dry_run,
+            results: &mut results,
+            total_replacements: &mut total_replacements,
+            total_files: &mut total_files,
+        })
         .await;
 
         if results.is_empty() {
@@ -101,17 +101,29 @@ impl Tool for SearchReplace {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn search_and_replace_dir(
-    dir: &Path,
-    re: &Regex,
-    replace: &str,
-    glob_pattern: Option<&str>,
+/// Context for recursive search-and-replace traversal.
+struct SearchContext<'a> {
+    dir: &'a Path,
+    re: &'a Regex,
+    replace: &'a str,
+    glob_pattern: Option<&'a str>,
     dry_run: bool,
-    results: &mut Vec<String>,
-    total_replacements: &mut usize,
-    total_files: &mut usize,
-) {
+    results: &'a mut Vec<String>,
+    total_replacements: &'a mut usize,
+    total_files: &'a mut usize,
+}
+
+async fn search_and_replace_dir(ctx: SearchContext<'_>) {
+    let SearchContext {
+        dir,
+        re,
+        replace,
+        glob_pattern,
+        dry_run,
+        results,
+        total_replacements,
+        total_files,
+    } = ctx;
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(e) => e,
         Err(_) => return,
@@ -132,8 +144,8 @@ async fn search_and_replace_dir(
             {
                 continue;
             }
-            Box::pin(search_and_replace_dir(
-                &path,
+            Box::pin(search_and_replace_dir(SearchContext {
+                dir: &path,
                 re,
                 replace,
                 glob_pattern,
@@ -141,7 +153,7 @@ async fn search_and_replace_dir(
                 results,
                 total_replacements,
                 total_files,
-            ))
+            }))
             .await;
         } else if ft.is_file() {
             // Check glob filter.

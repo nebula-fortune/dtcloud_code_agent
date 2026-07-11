@@ -17,6 +17,7 @@ pub async fn serve(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     yolo: bool,
+    auto: bool,
 ) -> anyhow::Result<()> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing.
@@ -76,6 +77,7 @@ pub async fn serve(
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
     };
 
     // Build the agent. Approval/sandbox follow the Codex-style defaults

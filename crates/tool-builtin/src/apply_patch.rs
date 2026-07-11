@@ -27,7 +27,6 @@ struct Args {
     patch: String,
     /// If true, strip leading "a/" and "b/" prefixes from paths in hunk headers (default: true).
     #[serde(default = "default_strip")]
-    #[allow(dead_code)]
     strip: bool,
     /// Allow fuzzy matching when exact context lines don't match (default: true).
     #[serde(default = "default_fuzzy")]
@@ -90,6 +89,22 @@ impl Tool for ApplyPatch {
 
         let lines: Vec<&str> = content.lines().collect();
         let patch_lines: Vec<&str> = args.patch.lines().collect();
+
+        // Strip "a/" and "b/" prefixes from diff header lines when requested.
+        let patch_lines: Vec<&str> = if args.strip {
+            patch_lines
+                .iter()
+                .map(|&line| {
+                    if (line.starts_with("--- a/") || line.starts_with("+++ b/")) && line.len() > 6 {
+                        &line[..4] // keep "--- " or "+++ "
+                    } else {
+                        line
+                    }
+                })
+                .collect()
+        } else {
+            patch_lines
+        };
 
         match apply_patch_internal(&lines, &patch_lines, args.fuzzy) {
             Ok(new_lines) => {

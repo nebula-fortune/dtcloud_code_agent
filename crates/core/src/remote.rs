@@ -213,7 +213,14 @@ impl Remote {
     /// The ping is `ssh -o BatchMode=yes -o ConnectTimeout=5 <host> true`
     /// — BatchMode refuses interactive prompts (no hung passphrase), the
     /// 5s timeout bounds the wait, and `true` is the cheapest no-op command.
-    #[allow(clippy::missing_errors_doc)]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RemoteError::UnsupportedScheme`] if the URL scheme is not
+    /// `ssh`, [`RemoteError::MissingHost`] if no host is given,
+    /// [`RemoteError::Malformed`] if the URL cannot be parsed,
+    /// [`RemoteError::SshNotFound`] if `ssh` is not installed, or
+    /// [`RemoteError::PingFailed`] if the host does not respond.
     pub fn create(url: &str) -> Result<Self, RemoteError> {
         let target = Arc::new(RemoteTarget::parse_url(url)?);
         // Verify ssh is installed before we promise the agent a remote host.
@@ -272,8 +279,11 @@ impl Remote {
 
     /// Like [`create`] but does NOT ping — for callers that already know the
     /// host is reachable (e.g. tests, or a retry after the host came up).
-    /// Parses the URL and verifies `ssh` is installed, but skips the round-trip.
-    #[allow(clippy::missing_errors_doc)]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RemoteError::Malformed`] if the URL cannot be parsed, or
+    /// [`RemoteError::SshNotFound`] if `ssh` is not installed.
     pub fn without_ping(url: &str) -> Result<Self, RemoteError> {
         let target = Arc::new(RemoteTarget::parse_url(url)?);
         // Still refuse if ssh isn't installed — every tool call would fail later.

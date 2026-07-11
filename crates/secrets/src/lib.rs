@@ -124,4 +124,75 @@ mod tests {
         let result = get_secret("", "", "nonexistent-service", "nonexistent-account");
         assert!(result.is_err());
     }
+
+    #[test]
+    fn test_get_secret_env_var_preferred_over_keyring() {
+        // When env var is set and direct is empty, env var should win.
+        // Use a temp env var that won't exist in the real keyring.
+        unsafe { std::env::set_var("DTCLOUD_TEST_SECRET", "from-env"); }
+        let result = get_secret("", "DTCLOUD_TEST_SECRET", "svc", "acct");
+        unsafe { std::env::remove_var("DTCLOUD_TEST_SECRET"); }
+        assert_eq!(result.unwrap(), "from-env");
+    }
+
+    #[test]
+    fn test_get_secret_direct_beats_env() {
+        // Direct value should take precedence over environment variable.
+        unsafe { std::env::set_var("DTCLOUD_TEST_SECRET2", "from-env"); }
+        let result = get_secret("direct-value", "DTCLOUD_TEST_SECRET2", "svc", "acct");
+        unsafe { std::env::remove_var("DTCLOUD_TEST_SECRET2"); }
+        assert_eq!(result.unwrap(), "direct-value");
+    }
+
+    #[test]
+    fn test_get_secret_env_var_not_set_returns_err() {
+        // An env var name that doesn't exist should not cause a panic;
+        // it should fall through to keyring (which also fails → error).
+        let result = get_secret("", "DTCLOUD_NONEXISTENT_VAR_12345", "nonexistent-svc", "nonexistent-acct");
+        assert!(result.is_err());
+        match result {
+            Err(SecretsError::NotFound { .. }) => {} // expected
+            _ => panic!("expected NotFound error"),
+        }
+    }
+
+    #[test]
+    fn test_get_secret_empty_env_var_is_skipped() {
+        // Empty env_var string should be skipped (no attempt to read it).
+        let result = get_secret("", "", "nonexistent-svc", "nonexistent-acct");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_set_secret_direct_only_no_keyring_roundtrip() {
+        // We can't test the keyring without a keyring daemon, but we can
+        // verify the direct/env paths are correct.
+        let result = get_secret("inline", "MISSING_VAR", "svc", "acct");
+        assert_eq!(result.unwrap(), "inline");
+    }
+
+    #[test]
+    fn test_error_display() {
+        let err = SecretsError::NotFound {
+            service: "svc".into(),
+            account: "acct".into(),
+            sources: vec!["direct".into(), "ENV".into(), "keyring".into()],
+        };
+        let msg = format!("{err}");
+        assert!(msg.contains("svc"));
+        assert!(msg.contains("acct"));
+        assert!(msg.contains("direct") || msg.contains("ENV") || msg.contains("keyring"));
+    }
+
+    #[test]
+    fn test_error_is_std_error() {
+        // Verify SecretsError implements std::error::Error.
+        use std::error::Error;
+        let err = SecretsError::NotFound {
+            service: "s".into(),
+            account: "a".into(),
+            sources: vec![],
+        };
+        assert!(err.source().is_none());
+    }
 }

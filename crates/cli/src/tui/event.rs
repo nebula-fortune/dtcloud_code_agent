@@ -1,6 +1,6 @@
 //! TUI event handling.
 
-use crossterm::event::{self, Event as CrosstermEvent, KeyEvent, MouseEvent};
+use crossterm::event::{self, Event as CrosstermEvent, KeyEvent};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,10 +9,6 @@ use tokio::sync::mpsc;
 /// Internal event type.
 pub enum Event {
     Key(KeyEvent),
-    #[allow(dead_code)]
-    Mouse(MouseEvent),
-    #[allow(dead_code)]
-    Resize(u16, u16),
 }
 
 /// Spawn a task that polls crossterm events and sends them to a channel.
@@ -39,12 +35,7 @@ pub fn spawn_event_loop(
                         break;
                     }
                 }
-                Ok(CrosstermEvent::Mouse(mouse)) => {
-                    if tx.send(Event::Mouse(mouse)).is_err() {
-                        break;
-                    }
-                }
-                Ok(CrosstermEvent::Resize(w, h)) if tx.send(Event::Resize(w, h)).is_err() => break,
+                Ok(CrosstermEvent::Mouse(_)) | Ok(CrosstermEvent::Resize(_, _)) => {}
                 _ => {}
             }
         }

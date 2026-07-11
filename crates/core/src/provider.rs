@@ -208,13 +208,14 @@ pub fn registered_kinds() -> Vec<String> {
 }
 
 /// Testing utilities for providers. **Not for production use.**
-#[allow(dead_code)]
+#[cfg(test)]
 pub mod testing {
     use super::*;
     use crate::error::Result;
     use async_trait::async_trait;
 
     /// A mock provider for testing the registry.
+    #[allow(dead_code)]
     struct MockProvider {
         name: String,
         model: String,
@@ -246,13 +247,14 @@ pub mod testing {
 }
 
 /// A mock provider for testing the registry.
-#[allow(dead_code)]
+#[cfg(any(test, feature = "test-utils"))]
 pub struct MockProvider {
     pub name: String,
     pub model: String,
 }
 
 #[async_trait]
+#[cfg(any(test, feature = "test-utils"))]
 impl Provider for MockProvider {
     fn name(&self) -> &str {
         &self.name
@@ -276,6 +278,7 @@ impl Provider for MockProvider {
     }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 impl MockProvider {
     /// Construct a `MockProvider` with the given name and model.
     pub fn new(name: impl Into<String>, model: impl Into<String>) -> Self {

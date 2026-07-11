@@ -19,3 +19,6 @@ dtcloud-code.toml
 # WebUI frontend
 webui/node_modules/
 webui/dist/
+
+# AtomCode local-scope configs (machine-specific)
+.atomcode/local/

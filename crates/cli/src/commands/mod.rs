@@ -79,17 +79,31 @@ pub fn ensure_providers_or_guide(
     Ok(config)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn run(
-    prompt: &str,
-    model_override: Option<&str>,
-    max_steps: Option<u32>,
-    yolo: bool,
-    use_planner: bool,
-    sandbox_mode: dtcloud_code_permission::SandboxMode,
-    approval_policy: dtcloud_code_permission::ApprovalPolicy,
-    goal_id: Option<String>,
-) -> anyhow::Result<()> {
+/// Configuration for a non-interactive run.
+pub struct RunConfig<'a> {
+    pub prompt: &'a str,
+    pub model_override: Option<&'a str>,
+    pub max_steps: Option<u32>,
+    pub yolo: bool,
+    pub auto: bool,
+    pub use_planner: bool,
+    pub sandbox_mode: dtcloud_code_permission::SandboxMode,
+    pub approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    pub goal_id: Option<String>,
+}
+
+pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
+    let RunConfig {
+        prompt,
+        model_override,
+        max_steps,
+        yolo,
+        auto,
+        use_planner,
+        sandbox_mode,
+        approval_policy,
+        goal_id,
+    } = cfg;
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
     // (pipes/scripts) still get the original hard error.
@@ -157,6 +171,7 @@ pub async fn run(
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
     };
 
     // Create agent.
@@ -174,6 +189,8 @@ pub async fn run(
     agent = agent.with_network_sandbox(build_network_sandbox(&config, sandbox_mode));
     // Wire subagent capability for the `subagent` tool.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
+    // Wire webhook notifications for tool execution events.
+    agent = agent.with_webhooks(crate::commands::build_webhooks(&config));
 
     // Wire up Ctrl-C.
     let cancel = agent.cancel_token();
@@ -192,6 +209,7 @@ pub async fn run(
             session_id: planner_session,
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
+            auto_mode: false,
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
         let executor_config = dtcloud_code_core::agent::AgentConfig {
@@ -200,19 +218,20 @@ pub async fn run(
             session_id: executor_session,
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
+            auto_mode: false,
         };
         let coord_config = dtcloud_code_core::coordinator::CoordinatorConfig {
             planner_config,
             executor_config,
+            // The coordinator must run under the SAME permission gate and sandbox
+            // as the single-agent path. Previously it used the no-arg `new()`,
+            // which dropped both — so `--planner` silently bypassed the entire
+            // security layer (planner could read ~/.ssh, executor could write
+            // /etc/passwd).
+            permission_gate: build_permission_gate(&config, yolo, approval_policy, sandbox_mode),
+            sandbox: build_sandbox(&config, sandbox_mode),
+            network_sandbox: build_network_sandbox(&config, sandbox_mode),
         };
-        // The coordinator must run under the SAME permission gate and sandbox
-        // as the single-agent path. Previously it used the no-arg `new()`,
-        // which dropped both — so `--planner` silently bypassed the entire
-        // security layer (planner could read ~/.ssh, executor could write
-        // /etc/passwd).
-        let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
-        let coord_sandbox = build_sandbox(&config, sandbox_mode);
-        let coord_network = build_network_sandbox(&config, sandbox_mode);
         // Goal/Stop judge (MiMo Goal/Stop Condition): if `[goal].judge_enabled`
         // is set, attach an independent judge model that verifies goal
         // completion before the coordinator marks a goal Done. The judge
@@ -224,15 +243,12 @@ pub async fn run(
         } else {
             None
         };
-        let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
+        let mut coord = dtcloud_code_core::coordinator::Coordinator::new(
             provider.clone(),
             provider,
             registry.clone(),
             registry,
             coord_config,
-            coord_gate,
-            coord_sandbox,
-            coord_network,
         );
         if let Some(judge) = judge_provider {
             coord = coord.with_judge(judge);
@@ -278,6 +294,16 @@ pub async fn run(
         }
         Err(e) => Err(anyhow::anyhow!("agent error: {e}")),
     }
+}
+
+/// Extract webhook URLs from config for agent notification.
+pub fn build_webhooks(config: &dtcloud_code_config::Config) -> Vec<String> {
+    config
+        .webhooks
+        .webhooks
+        .iter()
+        .map(|w| w.url.clone())
+        .collect()
 }
 
 /// Build a permission gate from config.

@@ -71,7 +71,11 @@ impl Worktree {
     /// The worktree is created under `~/.dtcloud-code/worktrees/<branch-basename>/`.
     /// We deliberately do **not** create it inside the source repo (git forbids
     /// nested worktrees anyway and it would pollute the user's tree).
-    #[allow(clippy::missing_errors_doc)]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorktreeError`] if the repository cannot be resolved, the
+    /// branch already exists, or git worktree creation fails.
     pub fn create(source_repo: &Path, branch: &str) -> Result<Self, WorktreeError> {
         // Resolve the main repo root from wherever the user is. `git rev-parse
         // --show-toplevel` returns the canonical top-level for both the main

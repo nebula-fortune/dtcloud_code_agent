@@ -15,8 +15,6 @@ use axum::{
     extract::Query,
     http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Redirect, Response},
-    routing::get,
-    Router,
 };
 use rust_embed::RustEmbed;
 use std::collections::HashMap;
@@ -278,17 +276,6 @@ async fn serve_html_or_assets(path: &str) -> Response {
             }
         }
     }
-}
-
-/// Build a sub-router for webui routes (root + SPA fallback).
-///
-/// These routes check the auth token and serve the embedded SPA. The caller
-/// should mount them under `/` (they already handle `/` and `/*path`).
-#[allow(dead_code)]
-pub fn webui_routes() -> Router {
-    Router::new()
-        .route("/", get(webui_root))
-        .fallback(get(webui_assets))
 }
 
 #[cfg(test)]

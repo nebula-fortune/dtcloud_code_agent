@@ -12,6 +12,7 @@ pub async fn chat(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     yolo: bool,
+    auto: bool,
 ) -> anyhow::Result<()> {
     // Load config.
     let config = dtcloud_code_config::loader::load(None, model_override)
@@ -86,6 +87,7 @@ pub async fn chat(
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
     };
 
     // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
@@ -861,6 +863,7 @@ pub async fn chat_tui(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     _yolo: bool,
+    auto: bool,
 ) -> anyhow::Result<()> {
     // Load config (auto-configure from env if no config file).
     let config = dtcloud_code_config::loader::load_or_auto(model_override);
@@ -935,17 +938,18 @@ pub async fn chat_tui(
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
     };
 
-    crate::tui::app::run_tui(
+    crate::tui::app::run_tui(crate::tui::app::TuiConfig {
         provider,
         registry,
         agent_config,
-        super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
-        super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
+        sandbox: super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
+        network_sandbox: super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
         config,
-        _yolo,
-    )
+        yolo: _yolo,
+    })
     .await
 }
 
