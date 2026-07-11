@@ -123,6 +123,28 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             }
         }
 
+        // manifest 语法预检（用 venv 的 python 解析，避免直接跑 odoo-bin 后才报错）
+        // DTCloud 的 manifest 是 Python dict，用 ast.parse 检查语法。
+        let manifest_path = module_path.join("__manifest__.py");
+        if manifest_path.exists() {
+            let check = Command::new(&venv_python)
+                .arg("-c")
+                .arg(format!(
+                    "import ast; ast.parse(open('{}').read()); print('OK')",
+                    manifest_path.to_string_lossy()
+                ))
+                .output()
+                .await;
+            if let Ok(out) = check {
+                if !out.status.success() {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    return Err(CoreError::ToolError(format!(
+                        "manifest 语法错误，请修复后再试:\n\n{err}"
+                    )));
+                }
+            }
+        }
+
         // 检测 dev server 是否在运行（--dev=reload 模式的热重载不能替代 -u）
         // 说明：--dev=reload 只重载 Python 模块代码，不修改数据库表结构。
         // 当模型字段变更、depends 变更、新增模块时，必须用 -u（update）或 -i（install）

@@ -204,7 +204,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
         let mut created_files: Vec<String> = Vec::new();
 
         // 1. __manifest__.py
-        let manifest = generate_manifest(module_name, &args.summary, &depends);
+        let manifest = generate_manifest(module_name, &args.summary, &depends, &args.models);
         write_file(&module_dir, "__manifest__.py", &manifest, &mut created_files)?;
 
         // 2. __init__.py
@@ -311,13 +311,28 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
 
 // ── 生成函数 ──
 
-fn generate_manifest(name: &str, summary: &str, depends: &[String]) -> String {
+fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[ModelDef]) -> String {
     let display_name = if summary.is_empty() {
         name.to_string()
     } else {
         summary.to_string()
     };
     let deps_str = depends.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(", ");
+
+    // 构建 data 列表：security + 每个模型的视图 + 菜单
+    let mut data_entries: Vec<String> = vec![
+        "'security/ir.model.access.csv'".to_string(),
+    ];
+    for model in models {
+        let file_name = model.name.split('.').last().unwrap_or("model").replace('.', "_");
+        data_entries.push(format!("'views/{file_name}_views.xml'"));
+    }
+    data_entries.push("'views/menus.xml'".to_string());
+    let data_str = data_entries.iter()
+        .map(|d| format!("        {d},"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
     format!(
         r#"# -*- coding: utf-8 -*-
 # Part of DTCloud. See LICENSE file for full copyright and licensing details.
@@ -333,8 +348,7 @@ fn generate_manifest(name: &str, summary: &str, depends: &[String]) -> String {
     'category': 'Uncategorized',
     'depends': [{deps_str}],
     'data': [
-        'security/ir.model.access.csv',
-        'views/menus.xml',
+{data_str}
     }},
     'installable': True,
     'application': True,
