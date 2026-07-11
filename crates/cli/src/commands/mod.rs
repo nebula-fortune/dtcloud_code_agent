@@ -167,6 +167,16 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);
     }
+    // Inject DTCloud environment context (framework path, addons_ai dir,
+    // module reuse index). When the framework is not installed but the user's
+    // prompt mentions DTCloud, print a one-time hint to run `dtcode init`.
+    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    } else if dtcloud_code_core::dtcloud::is_dtcloud_intent(prompt) {
+        eprintln!("⚠ 检测到 DTCloud 项目需求，但框架未安装。");
+        eprintln!("  请先运行: dtcode init dtcloud");
+    }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,

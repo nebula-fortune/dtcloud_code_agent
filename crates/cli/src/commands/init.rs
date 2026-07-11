@@ -134,7 +134,8 @@ fn init_dtcloud() -> anyhow::Result<()> {
 
 /// Create a DTCloud module skeleton with all required directories and files.
 fn create_module_skeleton(project_dir: &Path, module_name: &str) -> anyhow::Result<()> {
-    let addons_dir = project_dir.join("addons").join(module_name);
+    // AI 生成的模块放到 addons_ai/ 目录，与官方 addons/ 区分。
+    let addons_dir = project_dir.join("addons_ai").join(module_name);
     let dirs = [
         "models",
         "views",

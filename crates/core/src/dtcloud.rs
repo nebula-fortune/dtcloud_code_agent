@@ -765,7 +765,8 @@ pub fn generate_dtcloud_agents_md() -> String {
 ## 项目结构
 
 - `{dtcloud_path_str}` — DTCloud 框架源码
-- `addons/` — 自定义模块
+- `addons/` — 官方/第三方模块
+- `addons_ai/` — AI 生成的模块（与 addons/ 区分）
 - `data/` — 演示/初始化数据
 - `security/` — 权限/安全规则
 - `views/` — 视图定义
@@ -779,19 +780,19 @@ pub fn generate_dtcloud_agents_md() -> String {
 
 ```bash
 ## 启动 DTCloud 开发服务器
-python3 odoo-bin --addons-path=addons -d dtcloud_dev --db_host=localhost --db_user=dtcloud --db_password=dtcloud
+python3 odoo-bin --addons-path=addons,addons_ai -d dtcloud_dev --db_host=localhost --db_user=dtcloud --db_password=dtcloud
 
 ## 更新模块
-python3 odoo-bin -d dtcloud_dev -u <module_name> --addons-path=addons --stop-after-init
+python3 odoo-bin -d dtcloud_dev -u <module_name> --addons-path=addons,addons_ai --stop-after-init
 
 ## 安装模块
-python3 odoo-bin -d dtcloud_dev -i <module_name> --addons-path=addons --stop-after-init
+python3 odoo-bin -d dtcloud_dev -i <module_name> --addons-path=addons,addons_ai --stop-after-init
 
 ## 运行测试
-python3 odoo-bin -d dtcloud_dev --test-enable --addons-path=addons --stop-after-init -u <module_name>
+python3 odoo-bin -d dtcloud_dev --test-enable --addons-path=addons,addons_ai --stop-after-init -u <module_name>
 
 ## 生成翻译文件
-python3 odoo-bin -d dtcloud_dev --i18n-export=i18n/zh_CN.po --addons-path=addons --modules=<module_name>
+python3 odoo-bin -d dtcloud_dev --i18n-export=i18n/zh_CN.po --addons-path=addons,addons_ai --modules=<module_name>
 ```
 
 ## 代码风格
@@ -853,6 +854,374 @@ fn trim_to_first_section(content: &str) -> String {
         result.push(line);
     }
     result.join("\n")
+}
+
+// ---------------------------------------------------------------------------
+// 聊天流程集成：环境上下文 + 模块发现
+// ---------------------------------------------------------------------------
+
+/// AI 生成的模块目录：`~/.dtcloud-code/dtcloud/addons_ai/`
+///
+/// 与官方 `addons/` 目录区分：AI 创建的模块统一放到 `addons_ai/`，
+/// 启动时通过 `--addons-path=addons,addons_ai` 同时加载两者。
+pub fn dtcloud_addons_ai_dir() -> PathBuf {
+    dtcloud_base_path().join("addons_ai")
+}
+
+/// 检测用户输入是否暗示 DTCloud 项目意图（用于框架未安装时提示）。
+///
+/// 轻量关键词检测，只在 `detect_dtcloud() == false` 时调用一次，
+/// 不阻塞聊天流程。
+pub fn is_dtcloud_intent(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    const KEYWORDS: &[&str] = &[
+        "dtcloud",
+        "odoo",
+        "__manifest__",
+        "模块",
+        "addon",
+        "demo",
+        "模型",
+        "qweb",
+        "ir.model",
+        "res.partner",
+    ];
+    KEYWORDS.iter().any(|kw| lower.contains(kw))
+}
+
+/// 构建注入 system prompt 的 DTCloud 环境上下文。
+///
+/// `detect_dtcloud() == true` 时返回环境路径 + 启动命令 + 模块摘要表。
+/// 模块摘要表只含模块名+说明（不含模型清单），完整模型清单通过
+/// `dtcloud_modules` 工具按需查询，避免占用过多 token。
+/// `detect_dtcloud() == false` 时返回 `None`。
+pub fn build_dtcloud_context() -> Option<String> {
+    if !detect_dtcloud() {
+        return None;
+    }
+    let framework = dtcloud_base_path();
+    let addons_ai = dtcloud_addons_ai_dir();
+    let framework_str = framework.display();
+    let addons_ai_str = addons_ai.display();
+
+    // 扫描可用模块，生成摘要表（仅名称+说明+依赖数）
+    let modules = list_available_modules();
+    let module_table = if modules.is_empty() {
+        String::from("  (暂无已安装模块)\n")
+    } else {
+        let mut rows = String::new();
+        rows.push_str("| 模块名 | 说明 | 依赖数 |\n|--------|------|--------|\n");
+        for m in modules.iter().take(30) {
+            let summary: String = if m.summary.is_empty() {
+                "(无说明)".to_string()
+            } else {
+                m.summary.chars().take(40).collect()
+            };
+            rows.push_str(&format!(
+                "| {} | {} | {} |\n",
+                m.name,
+                summary,
+                m.depends.len()
+            ));
+        }
+        if modules.len() > 30 {
+            rows.push_str(&format!("| ... | (共 {} 个，用 dtcloud_modules 查看全部) | |\n", modules.len()));
+        }
+        rows
+    };
+
+    let module_count = modules.len();
+    Some(format!(
+        r#"## DTCloud 开发环境
+
+- **框架路径**: {framework_str}
+- **AI 模块目录**: {addons_ai_str}（AI 生成的模块放这里，与官方 addons/ 区分）
+- **启动服务**: `cd {framework_str} && source .venv/bin/activate && python3 odoo-bin --addons-path=addons,addons_ai -d dtcloud_dev --db_host=localhost --db_user=dtcloud --db_password=dtcloud`
+- **安装模块**: `python3 odoo-bin -d dtcloud_dev -i <module_name> --addons-path=addons,addons_ai --stop-after-init`
+- **更新模块**: `python3 odoo-bin -d dtcloud_dev -u <module_name> --addons-path=addons,addons_ai --stop-after-init`
+
+### 可复用模块（共 {module_count} 个）
+
+{module_table}
+使用 `dtcloud_modules` 工具查询模块详情和模型清单：
+- `dtcloud_modules(action="list")` — 列出所有模块
+- `dtcloud_modules(action="detail", module="sale")` — 查看模块依赖和 manifest
+- `dtcloud_modules(action="models", module="sale")` — 查看模块暴露的模型
+
+**复用方式**：在新模块的 `__manifest__.py` 中声明 `'depends': ['模块名']`，即可继承该模块的模型扩展功能。创建模块时必须放在 `{addons_ai_str}` 目录下。"#
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// 模块发现：扫描 + manifest 解析 + 模型提取
+// ---------------------------------------------------------------------------
+
+/// 一个 DTCloud 模块的信息摘要。
+#[derive(Debug, Clone, Default)]
+pub struct ModuleInfo {
+    /// 模块技术名（目录名）。
+    pub name: String,
+    /// 模块显示名（manifest 的 name 字段）。
+    pub display_name: String,
+    /// 模块简短说明（manifest 的 summary 字段）。
+    pub summary: String,
+    /// 模块版本号。
+    pub version: String,
+    /// 依赖的其他模块技术名列表。
+    pub depends: Vec<String>,
+    /// 模块所在目录的完整路径。
+    pub path: String,
+    /// 模块来源："addons"（官方）或 "addons_ai"（AI 生成）。
+    pub source: String,
+}
+
+/// 扫描 `addons/` 和 `addons_ai/` 下所有含 `__manifest__.py` 的子目录，
+/// 返回可用的模块列表（按名称排序）。
+pub fn list_available_modules() -> Vec<ModuleInfo> {
+    let base = dtcloud_base_path();
+    let scan_dirs = [
+        ("addons", base.join("addons")),
+        ("addons_ai", base.join("addons_ai")),
+    ];
+
+    let mut modules = Vec::new();
+    for (source, dir) in &scan_dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => continue, // 目录不存在，跳过
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let manifest_path = path.join("__manifest__.py");
+            if !manifest_path.exists() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let info = parse_manifest_full(&path, &name, source);
+            modules.push(info);
+        }
+    }
+
+    modules.sort_by(|a, b| a.name.cmp(&b.name));
+    modules
+}
+
+/// 解析 DTCloud 模块的 `__manifest__.py`（不执行 Python，纯文本解析）。
+///
+/// 提取 `name`/`summary`/`version`/`depends` 等关键字段。
+/// `depends` 是列表类型，用简易状态机提取引号内的字符串元素。
+pub fn parse_manifest_full(module_dir: &Path, tech_name: &str, source: &str) -> ModuleInfo {
+    let manifest_path = module_dir.join("__manifest__.py");
+    let content = std::fs::read_to_string(&manifest_path).unwrap_or_default();
+
+    let display_name = extract_string_field(&content, "name")
+        .unwrap_or_else(|| tech_name.to_string());
+    let summary = extract_string_field(&content, "summary")
+        .unwrap_or_default();
+    let version = extract_string_field(&content, "version")
+        .unwrap_or_default();
+    let depends = extract_list_field(&content, "depends");
+
+    ModuleInfo {
+        name: tech_name.to_string(),
+        display_name,
+        summary,
+        version,
+        depends,
+        path: module_dir.display().to_string(),
+        source: source.to_string(),
+    }
+}
+
+/// 从 manifest 文本中提取字符串类型字段的值（`'key': 'value'`）。
+fn extract_string_field(content: &str, key: &str) -> Option<String> {
+    // 匹配 'key' 或 "key" 后跟冒号
+    for quote in &['\'', '"'] {
+        let pattern = format!("{quote}{key}{quote}");
+        if let Some(pos) = content.find(&pattern) {
+            let after = &content[pos + pattern.len()..];
+            // 找到冒号后的值
+            if let Some(colon) = after.find(':') {
+                let val_part = after[colon + 1..].trim_start();
+                if val_part.starts_with(*quote) {
+                    let inner = &val_part[1..];
+                    if let Some(end) = inner.find(*quote) {
+                        return Some(inner[..end].to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 从 manifest 文本中提取列表类型字段的值（`'key': ['a', 'b']`）。
+///
+/// 返回列表中所有引号内的字符串元素。
+fn extract_list_field(content: &str, key: &str) -> Vec<String> {
+    for quote in &['\'', '"'] {
+        let pattern = format!("{quote}{key}{quote}");
+        if let Some(pos) = content.find(&pattern) {
+            let after = &content[pos + pattern.len()..];
+            if let Some(colon) = after.find(':') {
+                let val_part = after[colon + 1..].trim_start();
+                if let Some(bracket_start) = val_part.find('[') {
+                    let bracket_content = &val_part[bracket_start + 1..];
+                    if let Some(bracket_end) = bracket_content.find(']') {
+                        let inner = &bracket_content[..bracket_end];
+                        // 提取所有引号内的字符串
+                        let mut items = Vec::new();
+                        let mut chars = inner.chars().peekable();
+                        while let Some(&ch) = chars.peek() {
+                            if ch == *quote {
+                                chars.next(); // 消费开引号
+                                let mut item = String::new();
+                                while let Some(&c) = chars.peek() {
+                                    if c == *quote {
+                                        chars.next(); // 消费闭引号
+                                        break;
+                                    }
+                                    item.push(c);
+                                    chars.next();
+                                }
+                                if !item.is_empty() {
+                                    items.push(item);
+                                }
+                            } else {
+                                chars.next();
+                            }
+                        }
+                        return items;
+                    }
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// 一个 DTCloud 模型的信息。
+#[derive(Debug, Clone)]
+pub struct ModelInfo {
+    /// 模型技术名（`_name` 的值），如 `library.book`。
+    pub name: String,
+    /// 模型描述（`_description` 的值）。
+    pub description: String,
+    /// 如果是继承扩展，记录被继承的模型名（`_inherit` 的值）。
+    pub inherits: Vec<String>,
+    /// 定义该模型的文件路径。
+    pub file: String,
+}
+
+/// 扫描模块 `models/` 目录下所有 `.py` 文件，提取模型声明。
+///
+/// 用正则提取 `_name = 'xxx'`、`_description = 'xxx'`、`_inherit = 'xxx'`。
+/// 不执行 Python，速度快。
+pub fn scan_module_models(module_dir: &Path) -> Vec<ModelInfo> {
+    let models_dir = module_dir.join("models");
+    let entries = match std::fs::read_dir(&models_dir) {
+        Ok(e) => e,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut models = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("py") {
+            continue;
+        }
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let file_str = path.display().to_string();
+
+        // 提取 _name
+        let name = extract_py_string_assign(&content, "_name");
+        // 提取 _inherit（可能是字符串或列表）
+        let inherits = extract_py_inherit(&content);
+        // 提取 _description
+        let description = extract_py_string_assign(&content, "_description")
+            .unwrap_or_default();
+
+        if name.is_some() || !inherits.is_empty() {
+            models.push(ModelInfo {
+                name: name.unwrap_or_default(),
+                description,
+                inherits,
+                file: file_str,
+            });
+        }
+    }
+    models
+}
+
+/// 从 Python 代码中提取 `name = 'value'` 形式的字符串赋值。
+fn extract_py_string_assign(content: &str, var: &str) -> Option<String> {
+    // 匹配 _name = 'xxx' 或 _name = "xxx"
+    for quote in &['\'', '"'] {
+        let pattern = format!("{var}{q} =", var = var, q = quote);
+        // 也匹配 _name='xxx'（无空格）
+        let pattern_nospace = format!("{}{}=", var, quote);
+        for pat in &[pattern.as_str(), pattern_nospace.as_str()] {
+            if let Some(pos) = content.find(pat) {
+                let after = &content[pos + pat.len()..];
+                let inner = &after[1..]; // 跳过开引号
+                if let Some(end) = inner.find(*quote) {
+                    return Some(inner[..end].to_string());
+                }
+            }
+        }
+        // 也匹配带空格的 _name = 'xxx'（= 在引号前有空格）
+        let eq_pattern = format!("{} =", var);
+        if let Some(pos) = content.find(&eq_pattern) {
+            let after = &content[pos + eq_pattern.len()..];
+            let trimmed = after.trim_start();
+            if trimmed.starts_with(*quote) {
+                let inner = &trimmed[1..];
+                if let Some(end) = inner.find(*quote) {
+                    return Some(inner[..end].to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 从 Python 代码中提取 `_inherit` 的值（字符串或列表）。
+fn extract_py_inherit(content: &str) -> Vec<String> {
+    // _inherit = 'xxx' 或 _inherit = ['xxx', 'yyy']
+    let eq_pattern = "_inherit";
+    let pos = match content.find(eq_pattern) {
+        Some(p) => p,
+        None => return Vec::new(),
+    };
+    let after = &content[pos + eq_pattern.len()..];
+    // 找到 = 号
+    let eq_pos = match after.find('=') {
+        Some(p) => p,
+        None => return Vec::new(),
+    };
+    let val_part = after[eq_pos + 1..].trim_start();
+
+    // 列表形式
+    if val_part.starts_with('[') {
+        return extract_list_field(content, "_inherit");
+    }
+
+    // 单字符串形式
+    for quote in &['\'', '"'] {
+        if val_part.starts_with(*quote) {
+            let inner = &val_part[1..];
+            if let Some(end) = inner.find(*quote) {
+                return vec![inner[..end].to_string()];
+            }
+        }
+    }
+    Vec::new()
 }
 
 // ---------------------------------------------------------------------------

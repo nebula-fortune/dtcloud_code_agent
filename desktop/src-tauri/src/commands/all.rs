@@ -230,11 +230,17 @@ pub async fn chat_send(
     let (tx, mut rx) =
         tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
 
-    let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+    let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         "You are DTCloud Code Agent, an enterprise-level AI coding assistant. \
          Use the available tools to read, write, edit, search files and run commands \
          to accomplish the user's task.",
     );
+    // Inject DTCloud environment context (framework path, addons_ai dir,
+    // module reuse index). Non-DTCloud environments: no-op.
+    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    }
 
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: 0,
@@ -2878,9 +2884,15 @@ pub async fn spec_generate(
 #[tauri::command]
 pub async fn dtcloud_create_module(
     module_name: String,
-    target_dir: String,
+    target_dir: Option<String>,
 ) -> Result<String, String> {
-    let base = Path::new(&target_dir).join(&module_name);
+    // 默认放到 DTCloud 框架的 addons_ai/ 目录，与官方 addons/ 区分。
+    let target = target_dir.unwrap_or_else(|| {
+        dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir()
+            .to_string_lossy()
+            .to_string()
+    });
+    let base = Path::new(&target).join(&module_name);
     let dirs = ["models", "views", "security", "data", "wizards", "report", "tests", "i18n", "static/description"];
     for d in &dirs {
         std::fs::create_dir_all(base.join(d)).map_err(|e| format!("创建目录失败: {e}"))?;

@@ -75,6 +75,12 @@ pub async fn chat(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);
     }
+    // Inject DTCloud environment context (framework path, addons_ai dir,
+    // module reuse index). Non-DTCloud projects: no-op.
+    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
@@ -955,6 +961,12 @@ pub async fn chat_tui(
     if !vision_notice.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);
+    }
+    // Inject DTCloud environment context (framework path, addons_ai dir,
+    // module reuse index). Non-DTCloud projects: no-op.
+    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
     }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),

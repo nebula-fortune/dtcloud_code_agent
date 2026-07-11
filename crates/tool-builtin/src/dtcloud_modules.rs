@@ -1,0 +1,275 @@
+//! `dtcloud_modules` 工具：查询 DTCloud 可复用模块。
+//!
+//! 让 agent 在创建新模块前按需查询现有模块的依赖、manifest 和暴露的模型，
+//! 避免重复造轮子。三种 action：
+//! - `list`：列出所有可用模块的摘要
+//! - `detail`：查看单个模块的完整 manifest 信息（含 depends 列表）
+//! - `models`：扫描模块的 models/*.py，返回暴露/继承的模型清单
+
+use dtcloud_code_core::error::{CoreError, Result};
+use serde::Deserialize;
+
+/// DTCloud 模块查询工具。
+pub struct DtcloudModules;
+
+impl DtcloudModules {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for DtcloudModules {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Deserialize)]
+struct Args {
+    /// 查询动作：list / detail / models
+    action: String,
+    /// 模块技术名（detail/models 时必填）。
+    #[serde(default)]
+    module: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl dtcloud_code_core::tool::Tool for DtcloudModules {
+    fn name(&self) -> &str {
+        "dtcloud_modules"
+    }
+
+    fn description(&self) -> &str {
+        "Query available DTCloud modules for reuse. Actions: \
+         `list` — list all modules with summary; \
+         `detail` — show a module's manifest (depends, version, etc.); \
+         `models` — scan a module's models/*.py for _name/_inherit declarations. \
+         Use this before creating a new module to find reusable models and dependencies."
+    }
+
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "detail", "models"],
+                    "description": "Query action: list all, detail one module, or scan models"
+                },
+                "module": {
+                    "type": "string",
+                    "description": "Module technical name (required for action=detail/models)"
+                }
+            },
+            "required": ["action"]
+        })
+    }
+
+    fn read_only(&self) -> bool {
+        true
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<String> {
+        let args: Args = serde_json::from_value(args).map_err(|e| {
+            CoreError::ToolError(format!("invalid args: {e}"))
+        })?;
+
+        // 检测 DTCloud 框架是否已安装
+        if !dtcloud_code_core::dtcloud::detect_dtcloud() {
+            return Err(CoreError::ToolError(
+                "DTCloud framework not installed. Run `dtcode init dtcloud` first.".into(),
+            ));
+        }
+
+        match args.action.as_str() {
+            "list" => Ok(format_module_list()),
+            "detail" => {
+                let module = args
+                    .module
+                    .as_deref()
+                    .ok_or_else(|| CoreError::ToolError("action=detail requires `module`".into()))?;
+                Ok(format_module_detail(module))
+            }
+            "models" => {
+                let module = args
+                    .module
+                    .as_deref()
+                    .ok_or_else(|| CoreError::ToolError("action=models requires `module`".into()))?;
+                Ok(format_module_models(module))
+            }
+            other => Err(CoreError::ToolError(format!(
+                "unknown action '{other}'. Use: list, detail, models"
+            ))),
+        }
+    }
+}
+
+/// 格式化模块列表为 Markdown 表格。
+fn format_module_list() -> String {
+    let modules = dtcloud_code_core::dtcloud::list_available_modules();
+    if modules.is_empty() {
+        return "没有找到任何已安装的 DTCloud 模块。\n\
+                 请确保 addons/ 或 addons_ai/ 目录下有模块。".to_string();
+    }
+
+    let mut out = String::new();
+    out.push_str(&format!("共 {} 个可用模块：\n\n", modules.len()));
+    out.push_str("| 模块名 | 显示名 | 说明 | 版本 | 依赖 | 来源 |\n");
+    out.push_str("|--------|--------|------|------|------|------|\n");
+    for m in &modules {
+        let summary: String = if m.summary.is_empty() {
+            "-".to_string()
+        } else {
+            m.summary.chars().take(50).collect()
+        };
+        let display = if m.display_name.is_empty() {
+            &m.name
+        } else {
+            &m.display_name
+        };
+        let deps = if m.depends.is_empty() {
+            "-".to_string()
+        } else {
+            m.depends.join(", ")
+        };
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} |\n",
+            m.name, display, summary, m.version, deps, m.source
+        ));
+    }
+    out.push_str(&format!(
+        "\n用 `dtcloud_modules(action=\"detail\", module=\"模块名\")` 查看详情，\n\
+         用 `dtcloud_modules(action=\"models\", module=\"模块名\")` 查看模型清单。"
+    ));
+    out
+}
+
+/// 格式化单个模块的完整 manifest 信息。
+fn format_module_detail(module: &str) -> String {
+    let modules = dtcloud_code_core::dtcloud::list_available_modules();
+    let info = modules
+        .iter()
+        .find(|m| m.name == module)
+        .or_else(|| {
+            // 模糊匹配（忽略大小写）
+            modules
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(module))
+        });
+
+    let info = match info {
+        Some(i) => i,
+        None => {
+            let available: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+            return format!(
+                "未找到模块 '{module}'。\n可用模块: {}",
+                available.join(", ")
+            );
+        }
+    };
+
+    let mut out = String::new();
+    out.push_str(&format!("# 模块: {}\n\n", info.name));
+    out.push_str(&format!("- **显示名**: {}\n", info.display_name));
+    out.push_str(&format!("- **说明**: {}\n", info.summary));
+    out.push_str(&format!("- **版本**: {}\n", info.version));
+    out.push_str(&format!("- **来源**: {}\n", info.source));
+    out.push_str(&format!("- **路径**: {}\n", info.path));
+    if info.depends.is_empty() {
+        out.push_str("- **依赖**: (无)\n");
+    } else {
+        out.push_str(&format!("- **依赖**: {}\n", info.depends.join(", ")));
+    }
+
+    // 递归查找反向依赖（哪些模块依赖了本模块）
+    let reverse_deps: Vec<&str> = modules
+        .iter()
+        .filter(|m| m.depends.iter().any(|d| d == &info.name))
+        .map(|m| m.name.as_str())
+        .collect();
+    if !reverse_deps.is_empty() {
+        out.push_str(&format!(
+            "- **被依赖**: {}（这些模块复用了本模块）\n",
+            reverse_deps.join(", ")
+        ));
+    }
+
+    out.push_str(&format!(
+        "\n复用方式：在新模块的 __manifest__.py 中声明 'depends': ['{}']，\n\
+         即可继承本模块的模型并扩展其功能。",
+        info.name
+    ));
+    out
+}
+
+/// 格式化模块的模型清单。
+fn format_module_models(module: &str) -> String {
+    use std::path::Path;
+
+    let modules = dtcloud_code_core::dtcloud::list_available_modules();
+    let info = modules
+        .iter()
+        .find(|m| m.name == module)
+        .or_else(|| {
+            modules
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(module))
+        });
+
+    let info = match info {
+        Some(i) => i,
+        None => {
+            return format!(
+                "未找到模块 '{module}'，无法扫描模型。\
+                 用 dtcloud_modules(action=\"list\") 查看可用模块。"
+            );
+        }
+    };
+
+    let models = dtcloud_code_core::dtcloud::scan_module_models(Path::new(&info.path));
+    if models.is_empty() {
+        return format!(
+            "模块 '{}' 的 models/ 目录下没有找到模型声明。\n\
+             （可能是空模块或模型定义在其他位置）",
+            module
+        );
+    }
+
+    let mut out = String::new();
+    out.push_str(&format!("模块 '{}' 暴露的模型（{} 个）：\n\n", module, models.len()));
+    out.push_str("| 模型名 | 描述 | 继承 | 定义文件 |\n");
+    out.push_str("|--------|------|------|----------|\n");
+    for m in &models {
+        let desc: String = if m.description.is_empty() {
+            "-".to_string()
+        } else {
+            m.description.chars().take(40).collect()
+        };
+        let inherits = if m.inherits.is_empty() {
+            "-".to_string()
+        } else {
+            m.inherits.join(", ")
+        };
+        // 只显示文件名，不显示完整路径
+        let file_short = Path::new(&m.file)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&m.file);
+        out.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            m.name, desc, inherits, file_short
+        ));
+    }
+
+    // 统计独立模型 vs 扩展模型
+    let standalone = models.iter().filter(|m| !m.name.is_empty()).count();
+    let extensions = models
+        .iter()
+        .filter(|m| !m.inherits.is_empty() && m.name.is_empty())
+        .count();
+    out.push_str(&format!(
+        "\n其中 {} 个独立模型，{} 个扩展模型（继承已有模型）。",
+        standalone, extensions
+    ));
+    out
+}

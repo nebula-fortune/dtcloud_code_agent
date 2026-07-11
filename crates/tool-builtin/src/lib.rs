@@ -7,6 +7,7 @@ mod auto_fix;
 mod bash;
 mod change_dir;
 mod code_review;
+mod dtcloud_modules;
 mod edit_file;
 mod glob_tool;
 mod grep_tool;
@@ -101,6 +102,7 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>) -> Vec<Arc<dyn Tool>> {
         Arc::new(open_file::OpenFile),
         Arc::new(ask_user::AskUser),
         Arc::new(plan_exit::PlanExit),
+        Arc::new(dtcloud_modules::DtcloudModules::new()),
     ]
 }
 
@@ -111,7 +113,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins(None);
-        assert_eq!(tools.len(), 23);
+        assert_eq!(tools.len(), 24);
     }
 
     #[test]
