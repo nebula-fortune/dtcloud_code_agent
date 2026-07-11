@@ -16,12 +16,13 @@ import AgentPanel from "./components/AgentPanel.vue";
 import SkillsPanel from "./components/SkillsPanel.vue";
 import RulesPanel from "./components/RulesPanel.vue";
 import MemoriesPanel from "./components/MemoriesPanel.vue";
+import McpPanel from "./components/McpPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories" | "mcp";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -156,6 +157,11 @@ onBeforeUnmount(() => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <McpPanel
+            v-if="bottomPanelVisible === 'mcp'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -222,6 +228,11 @@ onBeforeUnmount(() => {
             @click="toggleBottomPanel('memories')"
             title="记忆"
           >🧠</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'mcp' }"
+            @click="toggleBottomPanel('mcp')"
+            title="MCP 插件"
+          >🔌</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>

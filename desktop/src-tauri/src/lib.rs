@@ -69,6 +69,10 @@ pub fn run() {
             commands::list_memories,
             commands::set_memory,
             commands::delete_memory,
+            // MCP Server
+            commands::list_mcp_servers,
+            commands::install_mcp_server,
+            commands::uninstall_mcp_server,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
