@@ -207,8 +207,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
         let manifest = generate_manifest(module_name, &args.summary, &depends, &args.models);
         write_file(&module_dir, "__manifest__.py", &manifest, &mut created_files)?;
 
-        // 2. __init__.py
-        write_file(&module_dir, "__init__.py", "from . import models\n", &mut created_files)?;
+        // 2. __init__.py（在第 4c 步写入完整版本，含 controllers 导入）
 
         // 3. models/__init__.py
         let model_imports: Vec<String> = args.models.iter()
@@ -363,6 +362,13 @@ fn generate_model_py(model: &ModelDef, class_name: &str, mail_thread: bool) -> S
         inherits.push_str("    _inherit = ['mail.thread', 'mail.activity.mixin']\n");
     }
 
+    // 如果模型有 name 字段，自动设 _rec_name = 'name'
+    let rec_name = if model.fields.iter().any(|f| f.name == "name") {
+        "    _rec_name = 'name'\n"
+    } else {
+        ""
+    };
+
     let mut fields_code = String::new();
     for f in &model.fields {
         fields_code.push_str(&generate_field_py(f));
@@ -387,7 +393,7 @@ class {class_name}(models.Model):
     _name = '{name}'
     _description = '{desc}'
     _order = 'id desc'
-{inherits}
+{rec_name}{inherits}
 {fields_code}
 "#
         , desc = model.description
