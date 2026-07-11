@@ -1,29 +1,33 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
+import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
 import { CodeEditor } from "./components/editor/CodeEditor";
 import { ChatPanel } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
-import { TerminalPanel } from "./components/panels/TerminalPanel";
-import { GitPanel } from "./components/panels/GitPanel";
-import { SearchPanel } from "./components/panels/SearchPanel";
 import { CommandPalette } from "./components/panels/CommandPalette";
-import { SettingsPanel } from "./components/panels/SettingsPanel";
-import { SkillsPanel } from "./components/panels/SkillsPanel";
-import { RulesPanel } from "./components/panels/RulesPanel";
-import { MemoriesPanel } from "./components/panels/MemoriesPanel";
-import { McpPanel } from "./components/panels/McpPanel";
-import { ToolsPanel } from "./components/panels/ToolsPanel";
-import { DiffPanel } from "./components/panels/DiffPanel";
-import { ReviewPanel } from "./components/panels/ReviewPanel";
-import { SoloPanel } from "./components/panels/SoloPanel";
-import { TasksPanel } from "./components/panels/TasksPanel";
-import { AgentPanel } from "./components/panels/AgentPanel";
-import { BrowserPanel } from "./components/panels/BrowserPanel";
-import { FigmaPanel } from "./components/panels/FigmaPanel";
+
+// 非默认面板：懒加载，减少首屏包体积（FileExplorer / CodeEditor / ChatPanel 为默认视图，保持同步加载）
+const SearchPanel = lazy(() => import("./components/panels/SearchPanel").then(m => ({ default: m.SearchPanel })));
+const GitPanel = lazy(() => import("./components/panels/GitPanel").then(m => ({ default: m.GitPanel })));
+const SkillsPanel = lazy(() => import("./components/panels/SkillsPanel").then(m => ({ default: m.SkillsPanel })));
+const RulesPanel = lazy(() => import("./components/panels/RulesPanel").then(m => ({ default: m.RulesPanel })));
+const MemoriesPanel = lazy(() => import("./components/panels/MemoriesPanel").then(m => ({ default: m.MemoriesPanel })));
+const McpPanel = lazy(() => import("./components/panels/McpPanel").then(m => ({ default: m.McpPanel })));
+const ToolsPanel = lazy(() => import("./components/panels/ToolsPanel").then(m => ({ default: m.ToolsPanel })));
+const SettingsPanel = lazy(() => import("./components/panels/SettingsPanel").then(m => ({ default: m.SettingsPanel })));
+const TerminalPanel = lazy(() => import("./components/panels/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
+const DiffPanel = lazy(() => import("./components/panels/DiffPanel").then(m => ({ default: m.DiffPanel })));
+const ReviewPanel = lazy(() => import("./components/panels/ReviewPanel").then(m => ({ default: m.ReviewPanel })));
+const SoloPanel = lazy(() => import("./components/panels/SoloPanel").then(m => ({ default: m.SoloPanel })));
+const TasksPanel = lazy(() => import("./components/panels/TasksPanel").then(m => ({ default: m.TasksPanel })));
+const AgentPanel = lazy(() => import("./components/panels/AgentPanel").then(m => ({ default: m.AgentPanel })));
+const BrowserPanel = lazy(() => import("./components/panels/BrowserPanel").then(m => ({ default: m.BrowserPanel })));
+const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m => ({ default: m.FigmaPanel })));
+
 import { tauriReadFile } from "./lib/tauri";
 import { getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
@@ -152,7 +156,9 @@ export function App() {
 
           {activeSidebar && (
             <aside className="w-60 bg-surface border-r border-border shrink-0 overflow-y-auto">
-              {sidebarContent()}
+              <Suspense fallback={<LoadingSkeleton />}>
+                {sidebarContent()}
+              </Suspense>
             </aside>
           )}
 
@@ -186,7 +192,11 @@ export function App() {
                       </button>
                     ))}
                   </div>
-                  <div className="h-[calc(100%-2.25rem)]">{bottomPanelContent()}</div>
+                  <div className="h-[calc(100%-2.25rem)]">
+                    <Suspense fallback={<LoadingSkeleton />}>
+                      {bottomPanelContent()}
+                    </Suspense>
+                  </div>
                 </div>
               </>
             )}
