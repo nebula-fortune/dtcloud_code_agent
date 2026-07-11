@@ -44,6 +44,9 @@ pub fn run() {
             // 代码索引
             commands::build_index,
             commands::search_symbols,
+            // 调试器
+            commands::debug_start_python,
+            commands::debug_run_tests,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
