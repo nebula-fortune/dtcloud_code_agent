@@ -189,7 +189,9 @@ pub async fn chat_send(
     state: State<'_, AppState>,
     message: String,
 ) -> Result<(), String> {
-    eprintln!("[chat_send] 收到消息: {}", &message[..message.len().min(50)]);
+    // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
+    let preview: String = message.chars().take(50).collect();
+    eprintln!("[chat_send] 收到消息: {preview}");
 
     ensure_initialized(&state).await?;
 
@@ -251,7 +253,9 @@ pub async fn chat_send(
                 StreamEvent::ToolCall { name, .. } => ("tool_call", name.clone()),
                 StreamEvent::ToolResult { name, success, result, .. } => {
                     let s = if *success {
-                        let r = if result.len() > 80 { &result[..80] } else { result };
+                        // 按字符(非字节)截断到 80 个字符，避免在多字节 UTF-8
+                        // 字符中间切断导致 panic（中文/emoji 工具结果）。
+                        let r: String = result.chars().take(80).collect();
                         format!("{name} — {r}")
                     } else {
                         format!("{name} 失败")
