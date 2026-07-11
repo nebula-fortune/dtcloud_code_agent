@@ -56,6 +56,10 @@ pub fn run() {
             // 子智能体
             commands::subagent_run,
             commands::list_subagents,
+            // Skills
+            commands::list_skills,
+            commands::create_skill,
+            commands::delete_skill,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

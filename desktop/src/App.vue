@@ -13,12 +13,13 @@ import ReviewPanel from "./components/ReviewPanel.vue";
 import SearchPanel from "./components/SearchPanel.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import AgentPanel from "./components/AgentPanel.vue";
+import SkillsPanel from "./components/SkillsPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -138,6 +139,11 @@ onBeforeUnmount(() => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <SkillsPanel
+            v-if="bottomPanelVisible === 'skills'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -189,6 +195,11 @@ onBeforeUnmount(() => {
             @click="toggleBottomPanel('agent')"
             title="Agent 管理"
           >🤖</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'skills' }"
+            @click="toggleBottomPanel('skills')"
+            title="技能"
+          >⚡</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>
