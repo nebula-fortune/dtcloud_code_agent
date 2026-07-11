@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
 import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
@@ -32,6 +33,44 @@ import { tauriReadFile } from "./lib/tauri";
 import { getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
 
+// 面板拖拽调整大小的手柄：horizontal = 左右拖（列宽），vertical = 上下拖（行高）
+function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => void; direction: "horizontal" | "vertical" }) {
+  const startRef = useRef(0);
+
+  const handleMouseDown = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    const startPos = direction === "horizontal" ? e.clientX : e.clientY;
+    startRef.current = startPos;
+
+    const handleMouseMove = (e: globalThis.MouseEvent) => {
+      const current = direction === "horizontal" ? e.clientX : e.clientY;
+      onResize(current - startRef.current);
+      startRef.current = current;
+    };
+
+    const handleMouseUp = () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+    document.body.style.cursor = direction === "horizontal" ? "col-resize" : "row-resize";
+    document.body.style.userSelect = "none";
+  };
+
+  return (
+    <div
+      onMouseDown={handleMouseDown}
+      className={`shrink-0 bg-border transition-colors hover:bg-primary ${
+        direction === "horizontal" ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize"
+      }`}
+    />
+  );
+}
+
 export function App() {
   const [mode, setMode] = useState<AppMode>("build");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>("explorer");
@@ -40,6 +79,11 @@ export function App() {
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<"file" | "command">("file");
+
+  // 可拖拽调整的面板尺寸
+  const [sidebarWidth, setSidebarWidth] = useState(240);
+  const [chatWidth, setChatWidth] = useState(384);
+  const [bottomPanelHeight, setBottomPanelHeight] = useState(288);
 
   const handlePanelClick = (panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
@@ -155,11 +199,20 @@ export function App() {
           <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
 
           {activeSidebar && (
-            <aside className="w-60 bg-surface border-r border-border shrink-0 overflow-y-auto">
-              <Suspense fallback={<LoadingSkeleton />}>
-                {sidebarContent()}
-              </Suspense>
-            </aside>
+            <>
+              <aside
+                className="bg-surface border-r border-border shrink-0 overflow-y-auto"
+                style={{ width: sidebarWidth }}
+              >
+                <Suspense fallback={<LoadingSkeleton />}>
+                  {sidebarContent()}
+                </Suspense>
+              </aside>
+              <ResizeHandle
+                direction="horizontal"
+                onResize={(d) => setSidebarWidth((w) => Math.min(Math.max(w + d, 180), 480))}
+              />
+            </>
           )}
 
           <main className="flex flex-1 min-w-0 flex-col">
@@ -174,8 +227,11 @@ export function App() {
             {/* 底部面板 */}
             {activeBottomPanel && (
               <>
-                <div className="h-1 bg-border cursor-row-resize shrink-0" />
-                <div className="h-72 shrink-0 border-t border-border">
+                <ResizeHandle
+                  direction="vertical"
+                  onResize={(d) => setBottomPanelHeight((h) => Math.min(Math.max(h - d, 100), 600))}
+                />
+                <div className="shrink-0 border-t border-border" style={{ height: bottomPanelHeight }}>
                   <div className="flex items-center bg-surface-2 border-b border-border h-9 shrink-0">
                     {(["terminal", "diff", "review", "solo", "tasks", "agent", "browser", "figma"] as BottomPanelTab[]).map((tab) => (
                       <button
@@ -202,8 +258,17 @@ export function App() {
             )}
           </main>
 
+          {/* 编辑器与聊天面板之间的拖拽手柄 */}
+          <ResizeHandle
+            direction="horizontal"
+            onResize={(d) => setChatWidth((w) => Math.min(Math.max(w - d, 280), 700))}
+          />
+
           {/* AI 聊天面板 */}
-          <aside className="w-96 bg-surface border-l border-border shrink-0 min-w-0">
+          <aside
+            className="bg-surface border-l border-border shrink-0 min-w-0"
+            style={{ width: chatWidth }}
+          >
             <ChatPanel />
           </aside>
         </div>
