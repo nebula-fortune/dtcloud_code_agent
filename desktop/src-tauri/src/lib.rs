@@ -77,6 +77,8 @@ pub fn run() {
             commands::task_create,
             commands::list_tasks,
             commands::delete_task,
+            // Figma 设计还原
+            commands::figma_to_code,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

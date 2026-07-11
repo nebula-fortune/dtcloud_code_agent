@@ -18,12 +18,13 @@ import RulesPanel from "./components/RulesPanel.vue";
 import MemoriesPanel from "./components/MemoriesPanel.vue";
 import McpPanel from "./components/McpPanel.vue";
 import TasksPanel from "./components/TasksPanel.vue";
+import FigmaPanel from "./components/FigmaPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories" | "mcp" | "tasks";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories" | "mcp" | "tasks" | "figma";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -168,6 +169,11 @@ onBeforeUnmount(() => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <FigmaPanel
+            v-if="bottomPanelVisible === 'figma'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -244,6 +250,11 @@ onBeforeUnmount(() => {
             @click="toggleBottomPanel('tasks')"
             title="多任务并行"
           >📋</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'figma' }"
+            @click="toggleBottomPanel('figma')"
+            title="Figma 还原"
+          >🎨</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>
