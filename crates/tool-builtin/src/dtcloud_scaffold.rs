@@ -825,7 +825,7 @@ import {{ ElMessage, ElMessageBox }} from "element-plus";
 import ProTable from "@/components/ProTable/index.vue";
 import {{ ColumnProps }} from "@/components/ProTable/interface";
 import {{ CirclePlus, Delete, EditPen }} from "@element-plus/icons-vue";
-import {{ get{View}ListApi, delete{View}Api }} from "@/api/modules/{module_name}";
+import {{ get{PascalModel}ListApi, delete{PascalModel}Api }} from "@/api/modules/{module_name}";
 
 // ProTable 实例
 const proTable = ref();
