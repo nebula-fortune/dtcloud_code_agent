@@ -33,7 +33,7 @@ export function Chat() {
     if (currentAssistant.trim()) {
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: currentAssistant + '\n\n*[cancelled]*',
+        content: currentAssistant + '\n\n*[已取消]*',
         id: `a-${++msgId.current}`,
       }]);
     }
@@ -106,7 +106,7 @@ export function Chat() {
           case 'error':
             setMessages(prev => [...prev, {
               role: 'assistant',
-              content: `Error: ${event.data}`,
+              content: `错误: ${event.data}`,
               id: `e-${++msgId.current}`,
             }]);
             setStreaming(false);
@@ -122,7 +122,7 @@ export function Chat() {
       }
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: `Error: ${e}`,
+        content: `错误: ${e}`,
         id: `e-${++msgId.current}`,
       }]);
       setStreaming(false);
@@ -162,7 +162,7 @@ export function Chat() {
         )}
         {messages.length === 0 && !streaming && (
           <div class="flex items-center justify-center h-full text-muted text-sm">
-            Send a message to start chatting
+            发送消息开始对话
           </div>
         )}
       </div>
