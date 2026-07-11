@@ -954,6 +954,24 @@ record.write({{
 | `@api.constrains('field')` | 字段约束（保存时校验） |
 | `@api.onchange('field')` | 前端 onchange 事件 |
 | `@api.model` | 模型级方法（不依赖具体记录） |
+| `@api.model_create_multi` | 批量创建优化 |
+| `@api.readonly` | 只读方法（不可写数据库，v19+） |
+| `@api.private` | 私有方法（RPC 不可调用，v19+） |
+| `@api.ondelete(at_uninstall=False)` | 删除记录时回调（v19+） |
+| `@api.autovacuum` | 自动清理任务（定期执行） |
+
+### Domain 对象（v19+ 推荐用法）
+
+```python
+from dtcloud import Domain
+
+# 新写法：支持 & | ~ 运算符，比列表式更直观
+records = self.search(Domain('active', '=', True) & Domain('state', '=', 'draft'))
+domain = (Domain('state', '=', 'draft') | Domain('state', '=', 'published')) & ~Domain('active', '=', False)
+
+# search_fetch 合并 search+read（v19+，减少 SQL 查询）
+records = self.search_fetch(domain, ['name', 'state'])
+```
 
 ## 视图 (View) 规范
 
