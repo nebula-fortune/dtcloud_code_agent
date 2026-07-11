@@ -30,10 +30,16 @@ export function renderMarkdown(raw: string): string {
   // Inline code
   text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
 
-  // Links
+  // Links - Sanitize URLs, only allow http/https/mailto
   text = text.replace(
     /\[([^\]]+)\]\(([^)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener">$1</a>'
+    (match, label: string, url: string) => {
+      const trimmedUrl = url.trim();
+      if (/^(https?:|mailto:)/i.test(trimmedUrl)) {
+        return `<a href="${trimmedUrl}" target="_blank" rel="noopener">${label}</a>`;
+      }
+      return label; // Strip dangerous URLs, keep label text
+    }
   );
 
   // Unordered lists
@@ -94,5 +100,7 @@ function esc(s: string): string {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
