@@ -1,8 +1,29 @@
 import { useState, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 import { debounce } from "../../lib/utils";
 import type { SearchResult } from "../../types";
+
+function highlightMatch(text: string, query: string, caseSensitive: boolean): ReactNode {
+  if (!query.trim()) return text;
+  const flags = caseSensitive ? "g" : "gi";
+  try {
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(${escaped})`, flags);
+    const parts = text.split(regex);
+    return parts.map((part, i) => {
+      const isMatch = caseSensitive ? part === query : part.toLowerCase() === query.toLowerCase();
+      return isMatch ? (
+        <mark key={i} style={{ background: "var(--color-primary-light)", color: "var(--color-primary)", borderRadius: "2px", padding: "0 1px" }}>{part}</mark>
+      ) : (
+        part
+      );
+    });
+  } catch {
+    return text;
+  }
+}
 
 export function SearchPanel() {
   const [query, setQuery] = useState("");
@@ -74,7 +95,7 @@ export function SearchPanel() {
             className="px-3 py-2 hover:bg-surface-2 cursor-pointer border-b border-border/50"
           >
             <div className="text-xs text-muted truncate">{result.path}:{result.line}</div>
-            <div className="text-sm text-content-2 font-mono truncate mt-0.5">{result.context.trim()}</div>
+            <div className="text-sm text-content-2 font-mono truncate mt-0.5">{highlightMatch(result.context.trim(), query, caseSensitive)}</div>
           </div>
         ))}
         {results.length === 0 && query && (
