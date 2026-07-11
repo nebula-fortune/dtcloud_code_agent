@@ -1,14 +1,29 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount } from "vue";
+import { ref, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
 import * as monaco from "monaco-editor";
 import { invoke } from "@tauri-apps/api/core";
+
+interface Tab {
+  id: string;
+  path: string;
+  name: string;
+  content: string;
+  dirty: boolean;
+  model: monaco.editor.ITextModel | null;
+}
 
 const props = defineProps<{
   filePath: string;
   content: string;
 }>();
 
+const emit = defineEmits<{
+  "update:filePath": [path: string];
+}>();
+
 const editorContainer = ref<HTMLElement | null>(null);
+const tabs = ref<Tab[]>([]);
+const activeTabId = ref<string>("");
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let completionProvider: monaco.IDisposable | null = null;
 
@@ -24,7 +39,114 @@ const getLanguage = (path: string): string => {
   return map[ext || ""] || "plaintext";
 };
 
-// 防抖：避免每次按键都请求补全
+const getFileIcon = (name: string): string => {
+  const ext = name.split(".").pop()?.toLowerCase();
+  const icons: Record<string, string> = {
+    py: "🐍", rs: "🦀", js: "📜", ts: "📜", vue: "💚",
+    html: "🌐", css: "🎨", json: "📋", md: "📝", xml: "📄",
+    toml: "⚙️", yaml: "⚙️", yml: "⚙️", sh: "💻", go: "🐹",
+  };
+  return icons[ext || ""] || "📄";
+};
+
+// 打开文件（新 Tab 或切换到已有 Tab）
+const openFile = (path: string, content: string) => {
+  // 检查是否已打开
+  const existing = tabs.value.find((t) => t.path === path);
+  if (existing) {
+    switchTab(existing.id);
+    return;
+  }
+
+  // 创建新 Tab
+  const name = path.split("/").pop() || path;
+  const id = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const lang = getLanguage(path);
+  const model = monaco.editor.createModel(content, lang);
+
+  const tab: Tab = {
+    id,
+    path,
+    name,
+    content,
+    dirty: false,
+    model,
+  };
+
+  // 监听内容变化
+  model.onDidChangeContent(() => {
+    tab.dirty = model.getValue() !== content;
+    tab.content = model.getValue();
+  });
+
+  tabs.value.push(tab);
+  switchTab(id);
+};
+
+// 切换 Tab
+const switchTab = (id: string) => {
+  const tab = tabs.value.find((t) => t.id === id);
+  if (!tab || !editor) return;
+
+  activeTabId.value = id;
+  editor.setModel(tab.model);
+  emit("update:filePath", tab.path);
+};
+
+// 关闭 Tab
+const closeTab = (id: string, e: Event) => {
+  e.stopPropagation();
+  const idx = tabs.value.findIndex((t) => t.id === id);
+  if (idx === -1) return;
+
+  const tab = tabs.value[idx];
+  if (tab.dirty) {
+    if (!confirm(`${tab.name} 有未保存的修改，确定关闭？`)) return;
+  }
+
+  tab.model?.dispose();
+  tabs.value.splice(idx, 1);
+
+  if (activeTabId.value === id) {
+    if (tabs.value.length > 0) {
+      // 切换到相邻 Tab
+      const newIdx = Math.min(idx, tabs.value.length - 1);
+      switchTab(tabs.value[newIdx].id);
+    } else {
+      activeTabId.value = "";
+      editor?.setModel(monaco.editor.createModel("", "plaintext"));
+    }
+  }
+};
+
+// 保存当前 Tab
+const saveTab = async () => {
+  const tab = tabs.value.find((t) => t.id === activeTabId.value);
+  if (!tab) return;
+  try {
+    await invoke("write_file", { path: tab.path, content: tab.content });
+    tab.dirty = false;
+    // 更新原始 content 引用
+    tab.content = tab.model?.getValue() || tab.content;
+  } catch (e) {
+    alert(`保存失败: ${e}`);
+  }
+};
+
+// Ctrl+S 保存
+const onKeyDown = (e: KeyboardEvent) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+    e.preventDefault();
+    saveTab();
+  }
+};
+
+const activeTab = ref<Tab | null>(null);
+watch(activeTabId, () => {
+  activeTab.value = tabs.value.find((t) => t.id === activeTabId.value) || null;
+});
+
+// 防抖补全
 let debounceTimer: number | null = null;
 let lastRequest = 0;
 const DEBOUNCE_MS = 800;
@@ -47,8 +169,7 @@ onMounted(() => {
   });
 
   editor = monaco.editor.create(editorContainer.value, {
-    value: props.content || "// 选择文件开始编辑",
-    language: getLanguage(props.filePath),
+    value: "",
     theme: "dtcloud-dark",
     fontSize: 13,
     fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
@@ -58,149 +179,119 @@ onMounted(() => {
     automaticLayout: true,
     tabSize: 4,
     padding: { top: 12 },
-    // 内联建议配置
     inlineSuggest: { enabled: true },
-    suggestOnTriggerCharacters: true,
-    quickSuggestions: { other: true, comments: false, strings: false },
   });
 
-  // 注册内联补全 provider
   registerInlineCompletion();
+  window.addEventListener("keydown", onKeyDown);
+
+  // 如果有初始文件，打开它
+  if (props.filePath && props.content) {
+    openFile(props.filePath, props.content);
+  }
 });
 
-// 注册 Monaco inline completion provider
 const registerInlineCompletion = () => {
-  // 先释放旧的
   completionProvider?.dispose();
-
   completionProvider = monaco.languages.registerInlineCompletionsProvider(
     ["python", "rust", "javascript", "typescript", "html", "css", "json", "go", "java", "shell", "xml", "yaml"],
     {
-      provideInlineCompletions: async (
-        model: monaco.editor.ITextModel,
-        position: monaco.Position,
-        context: monaco.languages.InlineCompletionContext,
-        token: monaco.CancellationToken
-      ): Promise<monaco.languages.InlineCompletions> => {
-        // 取消之前的防抖
-        if (debounceTimer !== null) {
-          clearTimeout(debounceTimer);
-        }
-
-        // 防抖 + 节流
+      provideInlineCompletions: async (model, position, _ctx, token) => {
+        if (debounceTimer !== null) clearTimeout(debounceTimer);
         const now = Date.now();
-        if (now - lastRequest < DEBOUNCE_MS) {
-          return { items: [] };
-        }
+        if (now - lastRequest < DEBOUNCE_MS) return { items: [] };
 
         return new Promise((resolve) => {
           debounceTimer = window.setTimeout(async () => {
-            if (token.isCancellationRequested) {
-              resolve({ items: [] });
-              return;
-            }
+            if (token.isCancellationRequested) { resolve({ items: [] }); return; }
+            const tab = tabs.value.find((t) => t.id === activeTabId.value);
+            if (!tab) { resolve({ items: [] }); return; }
 
-            const filePath = props.filePath;
-            if (!filePath) {
-              resolve({ items: [] });
-              return;
-            }
-
-            // 获取光标前后的代码
-            const lineCount = model.getLineCount();
             const offset = model.getOffsetAt(position);
             const fullText = model.getValue();
-
-            // 限制上下文大小（避免请求太大）
             const maxContext = 3000;
             const start = Math.max(0, offset - maxContext);
             const end = Math.min(fullText.length, offset + maxContext);
             const prefix = fullText.substring(start, offset);
             const suffix = fullText.substring(offset, end);
-
-            // 当前行至少要有 3 个字符才触发
-            const currentLineUpToCursor = model.getLineContent(position.lineNumber).substring(0, position.column - 1);
-            if (currentLineUpToCursor.trim().length < 3) {
-              resolve({ items: [] });
-              return;
-            }
-
-            const language = getLanguage(filePath);
+            const currentLine = model.getLineContent(position.lineNumber).substring(0, position.column - 1);
+            if (currentLine.trim().length < 3) { resolve({ items: [] }); return; }
 
             try {
               lastRequest = Date.now();
               const result = await invoke<string>("code_completion", {
-                filePath,
-                prefix,
-                suffix,
-                language,
+                filePath: tab.path, prefix, suffix,
+                language: getLanguage(tab.path),
               });
-
-              if (token.isCancellationRequested || !result) {
-                resolve({ items: [] });
-                return;
-              }
-
-              resolve({
-                items: [
-                  {
-                    insertText: result,
-                    range: {
-                      startLineNumber: position.lineNumber,
-                      startColumn: position.column,
-                      endLineNumber: position.lineNumber,
-                      endColumn: position.column,
-                    },
-                  },
-                ],
-              });
-            } catch (e) {
-              // 静默失败（补全不应打断用户）
-              resolve({ items: [] });
-            }
+              if (token.isCancellationRequested || !result) { resolve({ items: [] }); return; }
+              resolve({ items: [{ insertText: result, range: {
+                startLineNumber: position.lineNumber, startColumn: position.column,
+                endLineNumber: position.lineNumber, endColumn: position.column,
+              }}]});
+            } catch { resolve({ items: [] }); }
           }, DEBOUNCE_MS);
         });
       },
-      freeInlineCompletions: () => {
-        if (debounceTimer !== null) {
-          clearTimeout(debounceTimer);
-          debounceTimer = null;
-        }
-      },
+      freeInlineCompletions: () => { if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; } },
     }
   );
 };
 
-watch(() => props.content, (newContent) => {
-  if (editor && newContent !== undefined) {
-    editor.setValue(newContent);
-  }
+// 外部打开文件时
+watch(() => props.filePath, (newPath) => {
+  if (!newPath || !props.content) return;
+  // 检查是否已是活跃 Tab
+  const active = tabs.value.find((t) => t.id === activeTabId.value);
+  if (active && active.path === newPath) return;
+  openFile(newPath, props.content);
 });
 
-watch(() => props.filePath, (newPath) => {
-  if (editor && newPath) {
-    const model = editor.getModel();
-    if (model) {
-      monaco.editor.setModelLanguage(model, getLanguage(newPath));
-    }
+watch(() => props.content, (newContent) => {
+  if (!props.filePath || !newContent) return;
+  const existing = tabs.value.find((t) => t.path === props.filePath);
+  if (!existing) {
+    openFile(props.filePath, newContent);
   }
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeyDown);
   completionProvider?.dispose();
+  tabs.value.forEach((t) => t.model?.dispose());
   editor?.dispose();
 });
+
+defineExpose({ saveTab });
 </script>
 
 <template>
   <div class="editor-container">
-    <div class="tab-bar" v-if="filePath">
-      <span class="tab">
-        <span class="file-icon">📄</span>
-        <span>{{ filePath.split('/').pop() }}</span>
-      </span>
+    <!-- Tab 栏 -->
+    <div class="tab-bar" v-if="tabs.length > 0">
+      <div
+        v-for="tab in tabs"
+        :key="tab.id"
+        :class="['tab-item', { active: tab.id === activeTabId, dirty: tab.dirty }]"
+        @click="switchTab(tab.id)"
+      >
+        <span class="tab-icon">{{ getFileIcon(tab.name) }}</span>
+        <span class="tab-name">{{ tab.name }}</span>
+        <span class="tab-dirty" v-if="tab.dirty">●</span>
+        <button class="tab-close" @click="closeTab(tab.id, $event)">✕</button>
+      </div>
+      <div class="tab-actions">
+        <button class="save-btn" v-if="activeTab?.dirty" @click="saveTab" title="保存 (Ctrl+S)">
+          💾
+        </button>
+      </div>
     </div>
-    <div ref="editorContainer" class="monaco"></div>
+    <!-- 空状态 -->
+    <div class="empty-state" v-if="tabs.length === 0">
+      <div class="empty-icon">📝</div>
+      <p>从左侧文件树打开文件开始编辑</p>
+      <p class="empty-hint">支持多文件 Tab 切换 · Ctrl+S 保存</p>
+    </div>
+    <div ref="editorContainer" class="monaco" v-show="tabs.length > 0"></div>
   </div>
 </template>
 
@@ -218,21 +309,97 @@ onBeforeUnmount(() => {
   height: 36px;
   background: var(--bg-tertiary);
   border-bottom: 1px solid var(--border);
-  padding: 0 8px;
+  padding: 0 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.tab {
+.tab-bar::-webkit-scrollbar { display: none; }
+
+.tab-item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 14px;
-  background: var(--bg-primary);
+  gap: 5px;
+  padding: 4px 10px;
+  margin-right: 2px;
+  background: transparent;
   border-radius: 6px 6px 0 0;
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  transition: all 0.15s;
+}
+
+.tab-item:hover {
+  background: rgba(255,255,255,0.04);
   color: var(--text-primary);
 }
 
-.file-icon { font-size: 12px; }
+.tab-item.active {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.tab-icon { font-size: 11px; }
+.tab-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+
+.tab-dirty {
+  color: var(--accent);
+  font-size: 10px;
+  margin-left: -2px;
+}
+
+.tab-close {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 0 2px;
+  border-radius: 3px;
+  margin-left: 2px;
+}
+
+.tab-close:hover {
+  background: rgba(233,69,96,0.2);
+  color: var(--accent);
+}
+
+.tab-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.save-btn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 4px;
+  border-radius: 4px;
+}
+
+.save-btn:hover { background: rgba(233,69,96,0.1); }
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.empty-icon { font-size: 48px; opacity: 0.4; }
+.empty-state p { font-size: 14px; }
+.empty-hint { font-size: 12px; color: #555; }
 
 .monaco {
   flex: 1;
