@@ -406,7 +406,7 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header><h1>DTCloud Code Agent</h1><span style="color:#666">DeepSeek-native AI coding agent</span></header>
+<header><h1>DTCloud Code Agent</h1><span style="color:#666">DTCloud AI coding agent</span></header>
 <div id="chat"></div>
 <div id="input-area">
   <input id="input" type="text" placeholder="Type a message..." autofocus>
