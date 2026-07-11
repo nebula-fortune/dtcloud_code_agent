@@ -9,12 +9,13 @@ import DiffPanel from "./components/DiffPanel.vue";
 import GitPanel from "./components/GitPanel.vue";
 import BrowserPanel from "./components/BrowserPanel.vue";
 import SoloPanel from "./components/SoloPanel.vue";
+import ReviewPanel from "./components/ReviewPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -71,6 +72,11 @@ const toggleBottomPanel = (panel: Panel) => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <ReviewPanel
+            v-if="bottomPanelVisible === 'review'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -107,6 +113,11 @@ const toggleBottomPanel = (panel: Panel) => {
             @click="toggleBottomPanel('solo')"
             title="SOLO 模式"
           >🚀</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'review' }"
+            @click="toggleBottomPanel('review')"
+            title="代码审查"
+          >🔍</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>
