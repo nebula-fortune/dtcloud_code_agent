@@ -39,6 +39,12 @@ struct Args {
     /// 是否包含 mail.thread mixin（消息追踪），默认 false。
     #[serde(default)]
     mail_thread: bool,
+    /// 是否生成 Vue3 前端代码（DTCloud-Plus），默认 false。
+    #[serde(default)]
+    generate_vue: bool,
+    /// 是否生成 Flutter 移动端 API 代码，默认 false。
+    #[serde(default)]
+    generate_mobile_api: bool,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +90,9 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
          Creates __manifest__.py, __init__.py, models/, views/, security/, \
          and tests/ with all standard files. Define models and fields, and \
          the tool generates properly formatted Python + XML automatically. \
-         Modules are placed in addons_ai/ directory."
+         Modules are placed in addons_ai/ directory. \
+         Optional: generate_vue=true also creates Vue3 pages for DTCloud-Plus; \
+         generate_mobile_api=true also creates Flutter (Dart) API client code."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -107,6 +115,14 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
                 "mail_thread": {
                     "type": "boolean",
                     "description": "Include mail.thread mixin (message tracking)"
+                },
+                "generate_vue": {
+                    "type": "boolean",
+                    "description": "Generate Vue3 frontend code for DTCloud-Plus (pages + API modules)"
+                },
+                "generate_mobile_api": {
+                    "type": "boolean",
+                    "description": "Generate Flutter (Dart) mobile API client code"
                 },
                 "models": {
                     "type": "array",
@@ -235,6 +251,38 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
 
         // 8. static/description/icon.png placeholder（跳过二进制，只创建目录已够）
 
+        // 9. 可选：生成 Vue3 前端代码（DTCloud-Plus）
+        let mut frontend_note = String::new();
+        if args.generate_vue {
+            if let Some(vue_files) = generate_vue_files(module_name, &args.summary, &args.models) {
+                let plus_dir = dtcloud::dtcloud_plus_path();
+                for (rel_path, content) in &vue_files {
+                    let full_path = plus_dir.join(rel_path);
+                    if let Some(parent) = full_path.parent() {
+                        std::fs::create_dir_all(parent).ok();
+                    }
+                    std::fs::write(&full_path, content).ok();
+                }
+                frontend_note = format!("\n✅ Vue3 前端代码已生成到 DTCloud-Plus（{} 个文件）", vue_files.len());
+            }
+        }
+
+        // 10. 可选：生成 Flutter 移动端 API 代码
+        let mut mobile_note = String::new();
+        if args.generate_mobile_api {
+            if let Some(dart_files) = generate_dart_api_files(module_name, &args.summary, &args.models) {
+                let app_dir = dtcloud::dtcloud_code_dir().join("dtcloud_app");
+                for (rel_path, content) in &dart_files {
+                    let full_path = app_dir.join(rel_path);
+                    if let Some(parent) = full_path.parent() {
+                        std::fs::create_dir_all(parent).ok();
+                    }
+                    std::fs::write(&full_path, content).ok();
+                }
+                mobile_note = format!("\n✅ Flutter 移动端 API 代码已生成（{} 个文件）", dart_files.len());
+            }
+        }
+
         let file_list: String = created_files.iter()
             .map(|f| format!("  ✅ {f}"))
             .collect::<Vec<_>>()
@@ -246,7 +294,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
              下一步:\n\
              1. 编辑模型字段、视图 XML 满足具体需求\n\
              2. 运行 `dtcloud_validate(action=\"install\", module=\"{module_name}\")` 安装模块\n\
-             3. 运行 `dtcloud_validate(action=\"test\", module=\"{module_name}\")` 测试模块",
+             3. 运行 `dtcloud_validate(action=\"test\", module=\"{module_name}\")` 测试模块{frontend_note}{mobile_note}",
             count = created_files.len(),
             module_path = module_dir.display(),
         ))
@@ -562,4 +610,313 @@ fn write_file(dir: &PathBuf, name: &str, content: &str, created: &mut Vec<String
         .to_string();
     created.push(rel);
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Vue3 前端代码生成（DTCloud-Plus）
+// ---------------------------------------------------------------------------
+
+/// 生成 Vue3 前端代码（页面 + API 模块），返回 (相对路径, 内容) 列表。
+fn generate_vue_files(
+    module_name: &str,
+    summary: &str,
+    models: &[ModelDef],
+) -> Option<Vec<(String, String)>> {
+    if models.is_empty() {
+        return None;
+    }
+
+    let view_name = to_camel_case(module_name); // library_book → libraryBook
+    let primary_model = &models[0];
+    let _model_dot = &primary_model.name; // library.book
+    let api_base = format!("/api/{}", module_name.replace('_', "/")); // /api/library/book
+
+    let mut files = Vec::new();
+
+    // 1. API 模块: src/api/modules/<module>.ts
+    let api_ts = format!(
+        r#"import http from "@/api";
+
+// 获取{summary}列表
+export const get{View}ListApi = (params: any) => {{
+  return http.post("{api_base}/list", params);
+}};
+
+// 创建{summary}
+export const create{View}Api = (params: any) => {{
+  return http.post("{api_base}/create", params);
+}};
+
+// 更新{summary}
+export const edit{View}Api = (params: any) => {{
+  return http.post("{api_base}/write", params);
+}};
+
+// 删除{summary}
+export const delete{View}Api = (id: number) => {{
+  return http.post("{api_base}/unlink", {{ id }});
+}};
+"#,
+        View = view_name,
+        api_base = api_base,
+    );
+    files.push((format!("src/api/modules/{module_name}.ts"), api_ts));
+
+    // 2. 页面: src/views/<module>/index.vue
+    let columns: String = {
+        let mut cols = Vec::new();
+        for f in primary_model.fields.iter().take(6) {
+            let label = if f.label.is_empty() { &f.name } else { &f.label };
+            cols.push(format!(r#"    {{ prop: "{name}", label: "{label}" }},"#, name = f.name, label = label));
+        }
+        cols.push(r#"    { prop: "operation", label: "操作", width: 180, fixed: "right" },"#.to_string());
+        cols.join("\n")
+    };
+
+    let vue_file = format!(
+        r#"<template>
+  <div class="main-box">
+    <ProTable
+      ref="proTable"
+      :columns="columns"
+      :request-api="getListApi"
+    >
+      <template #tableHeader>
+        <el-button type="primary" :icon="CirclePlus" @click="openDrawer('新增')">新增</el-button>
+      </template>
+      <template #operation="scope">
+        <el-button type="primary" link :icon="EditPen" @click="openDrawer('编辑', scope.row)">编辑</el-button>
+        <el-button type="primary" link :icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
+      </template>
+    </ProTable>
+  </div>
+</template>
+
+<script setup lang="ts" name="{view_name}">
+import {{ ref, reactive }} from "vue";
+import {{ ElMessage, ElMessageBox }} from "element-plus";
+import ProTable from "@/components/ProTable/index.vue";
+import {{ ColumnProps }} from "@/components/ProTable/interface";
+import {{ CirclePlus, Delete, EditPen }} from "@element-plus/icons-vue";
+import {{ get{View}ListApi, delete{View}Api }} from "@/api/modules/{module_name}";
+
+// ProTable 实例
+const proTable = ref();
+
+// 表格配置
+const columns = reactive<ColumnProps[]>([
+{columns}
+]);
+
+// 删除
+const handleDelete = async (row: any) => {{
+  await ElMessageBox.confirm("确认删除该记录？", "提示");
+  await delete{View}Api(row.id);
+  ElMessage.success("删除成功");
+  proTable.value?.getTableList();
+}};
+
+// 新增/编辑弹窗（简化版，实际用 Drawer/Dialog 组件）
+const openDrawer = (type: string, row?: any) => {{
+  ElMessage.info(type + "功能待实现");
+}};
+</script>
+"#,
+        view_name = view_name,
+        View = view_name,
+        module_name = module_name,
+        columns = columns,
+    );
+    files.push((format!("src/views/{view_name}/index.vue"), vue_file));
+
+    Some(files)
+}
+
+// ---------------------------------------------------------------------------
+// Flutter 移动端 API 代码生成（Dart）
+// ---------------------------------------------------------------------------
+
+/// 生成 Flutter (Dart) API 客户端代码，返回 (相对路径, 内容) 列表。
+fn generate_dart_api_files(
+    module_name: &str,
+    summary: &str,
+    models: &[ModelDef],
+) -> Option<Vec<(String, String)>> {
+    if models.is_empty() {
+        return None;
+    }
+
+    let pascal = to_pascal_case(module_name); // LibraryBook
+    let _model_dot = &models[0].name; // library.book
+    let api_base = format!("/api/{}", module_name.replace('_', "/"));
+
+    let mut files = Vec::new();
+
+    // 1. API 类: lib/common/api/<module>.dart
+    let api_dart = format!(
+        r#"/// {summary} API
+/// 自动生成——与后端 Controller JSON-RPC 接口对应。
+
+import 'package:dio/dio.dart';
+import 'package:flutter_base/common/services/ai_http.dart';
+import 'package:flutter_base/global.dart';
+import '../models/api/{module_name}/{module_name}_model.dart';
+
+class {Pascal}Api {{
+  static final _http = Global.getIt<AiHttp>();
+
+  /// 获取{summary}列表（分页）
+  static Future<{Pascal}PageResult> list({{
+    int page = 1,
+    int limit = 20,
+    List<dynamic>? domain,
+  }}) async {{
+    final res = await _http.post('{api_base}/list', data: {{
+      'page': page,
+      'limit': limit,
+      if (domain != null) 'domain': domain,
+    }});
+    return {Pascal}PageResult.fromJson(res.data ?? {{}});
+  }}
+
+  /// 创建{summary}
+  static Future<int> create(Map<String, dynamic> values) async {{
+    final res = await _http.post('{api_base}/create', data: values);
+    return res.data?['id'] ?? 0;
+  }}
+
+  /// 更新{summary}
+  static Future<bool> write(int id, Map<String, dynamic> values) async {{
+    values['id'] = id;
+    await _http.post('{api_base}/write', data: values);
+    return true;
+  }}
+
+  /// 删除{summary}
+  static Future<bool> unlink(int id) async {{
+    await _http.post('{api_base}/unlink', data: {{'id': id}});
+    return true;
+  }}
+}}
+"#,
+        Pascal = pascal,
+        module_name = module_name,
+        summary = summary,
+        api_base = api_base,
+    );
+    files.push((format!("lib/common/api/{module_name}.dart"), api_dart));
+
+    // 2. Model 类: lib/common/models/api/<module>/<module>_model.dart
+    let fields_dart: String = {
+        let mut lines = Vec::new();
+        for f in &models[0].fields {
+            let dart_type = match f.field_type.as_str() {
+                "Integer" | "Float" | "Monetary" => "int?",
+                "Boolean" => "bool?",
+                "Many2one" | "Many2oneReference" => "int?",
+                _ => "String?",
+            };
+            lines.push(format!("  final {dart_type} {name};", dart_type = dart_type, name = f.name));
+        }
+        lines.join("\n")
+    };
+
+    let from_json: String = {
+        let mut lines = Vec::new();
+        for f in &models[0].fields {
+            let dart_type = match f.field_type.as_str() {
+                "Integer" | "Float" | "Monetary" => "int?",
+                "Boolean" => "bool?",
+                "Many2one" | "Many2oneReference" => "int?",
+                _ => "String?",
+            };
+            lines.push(format!("      {name}: json['{name}'] as {dart_type},", name = f.name, dart_type = dart_type));
+        }
+        lines.join("\n")
+    };
+
+    let to_json: String = {
+        let mut lines = Vec::new();
+        for f in &models[0].fields {
+            lines.push(format!("        '{name}': {name},", name = f.name));
+        }
+        lines.join("\n")
+    };
+
+    let model_dart = format!(
+        r#"/// {summary} 数据模型
+/// 自动生成。
+
+class {Pascal}Model {{
+{fields}
+
+  {Pascal}Model({{
+{constructor_args}
+  }});
+
+  factory {Pascal}Model.fromJson(Map<String, dynamic> json) {{
+    return {Pascal}Model(
+{from_json}
+    );
+  }}
+
+  Map<String, dynamic> toJson() => {{
+{to_json}
+  }};
+}}
+
+/// 分页结果
+class {Pascal}PageResult {{
+  final List<{Pascal}Model> list;
+  final int total;
+  final int page;
+  final int limit;
+
+  {Pascal}PageResult({{
+    required this.list,
+    required this.total,
+    required this.page,
+    required this.limit,
+  }});
+
+  factory {Pascal}PageResult.fromJson(Map<String, dynamic> json) {{
+    final rawList = json['list'] as List? ?? [];
+    return {Pascal}PageResult(
+      list: rawList.map((e) => {Pascal}Model.fromJson(e as Map<String, dynamic>)).toList(),
+      total: json['total'] as int? ?? 0,
+      page: json['page'] as int? ?? 1,
+      limit: json['limit'] as int? ?? 20,
+    );
+  }}
+}}
+"#,
+        Pascal = pascal,
+        fields = fields_dart,
+        constructor_args = models[0].fields.iter()
+            .map(|f| format!("    this.{name},", name = f.name))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        from_json = from_json,
+        to_json = to_json,
+    );
+    files.push((format!("lib/common/models/api/{module_name}/{module_name}_model.dart"), model_dart));
+
+    Some(files)
+}
+
+/// snake_case → camelCase（library_book → libraryBook）
+fn to_camel_case(s: &str) -> String {
+    let mut result = String::new();
+    let mut upper_next = false;
+    for ch in s.chars() {
+        if ch == '_' {
+            upper_next = true;
+        } else if upper_next {
+            result.push(ch.to_ascii_uppercase());
+            upper_next = false;
+        } else {
+            result.push(ch);
+        }
+    }
+    result
 }
