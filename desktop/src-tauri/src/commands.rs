@@ -2788,3 +2788,259 @@ pub async fn figma_to_code(
 
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// SSH 远程开发命令
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SshConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub name: String,
+}
+
+/// 测试 SSH 连接。
+#[tauri::command]
+pub async fn ssh_test(host: String, port: u16, user: String) -> Result<String, String> {
+    let target = if user.is_empty() { host.clone() } else { format!("{user}@{host}") };
+    let status = std::process::Command::new("ssh")
+        .args(["-p", &port.to_string(), "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", &target, "echo", "ok"])
+        .output()
+        .map_err(|e| format!("SSH 执行失败: {e}（请确保已安装 ssh 客户端）"))?;
+
+    if status.status.success() {
+        Ok("连接成功".into())
+    } else {
+        Err(format!("连接失败（可能需要密码或密钥认证）"))
+    }
+}
+
+/// 在远程主机上执行命令。
+#[tauri::command]
+pub async fn ssh_exec(
+    host: String,
+    port: u16,
+    user: String,
+    command: String,
+) -> Result<String, String> {
+    let target = if user.is_empty() { host.clone() } else { format!("{user}@{host}") };
+    let output = std::process::Command::new("ssh")
+        .args(["-p", &port.to_string(), "-o", "BatchMode=yes", &target, &command])
+        .output()
+        .map_err(|e| format!("SSH 执行失败: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
+    if output.status.success() {
+        Ok(stdout)
+    } else {
+        Err(format!("stderr: {stderr}"))
+    }
+}
+
+/// 保存 SSH 配置。
+#[tauri::command]
+pub async fn ssh_save(name: String, host: String, port: u16, user: String) -> Result<(), String> {
+    let dir = ".dtcloud-code/ssh";
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败: {e}"))?;
+    let config = SshConfig { host, port, user, name: name.clone() };
+    let json = serde_json::to_string_pretty(&config).map_err(|e| format!("序列化失败: {e}"))?;
+    std::fs::write(format!("{dir}/{name}.json"), json).map_err(|e| format!("保存失败: {e}"))?;
+    Ok(())
+}
+
+/// 列出已保存的 SSH 配置。
+#[tauri::command]
+pub async fn ssh_list() -> Result<Vec<SshConfig>, String> {
+    let dir = ".dtcloud-code/ssh";
+    let mut configs = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if let Ok(content) = std::fs::read_to_string(entry.path()) {
+                if let Ok(cfg) = serde_json::from_str::<SshConfig>(&content) {
+                    configs.push(cfg);
+                }
+            }
+        }
+    }
+    Ok(configs)
+}
+
+// ---------------------------------------------------------------------------
+// Spec/Plan 工作流命令
+// ---------------------------------------------------------------------------
+
+/// 生成 Spec（规格说明文档）。
+#[tauri::command]
+pub async fn spec_generate(
+    app: AppHandle,
+    requirement: String,
+) -> Result<(), String> {
+    let _ = app.emit("spec-event", serde_json::json!({ "event_type": "status", "data": "正在生成规格说明..." }));
+
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    if config.providers.is_empty() { return Err("未配置 API key".into()); }
+
+    let provider_entry = config.providers.iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or("没有可用的 provider")?;
+
+    let api_key = if !provider_entry.api_key.is_empty() {
+        provider_entry.api_key.clone()
+    } else if !provider_entry.api_key_env.is_empty() {
+        std::env::var(&provider_entry.api_key_env).unwrap_or_default()
+    } else { String::new() };
+    if api_key.is_empty() { return Err("API key 未配置".into()); }
+
+    let base_url = provider_entry.base_url.trim_end_matches('/').to_string();
+    let model = provider_entry.model.clone();
+
+    let prompt = format!(
+        "根据以下需求，生成一份详细的技术规格说明文档（Spec）。\n\n\
+         ## 需求\n{requirement}\n\n\
+         ## 输出格式（Markdown）\n\
+         # 规格说明\n\n\
+         ## 1. 概述\n简要描述项目目标\n\n\
+         ## 2. 功能需求\n编号列出所有功能点\n\n\
+         ## 3. 非功能需求\n性能、安全、兼容性等\n\n\
+         ## 4. 技术方案\n架构、技术栈、数据模型\n\n\
+         ## 5. 验收标准\n可测试的验收条件\n\n\
+         请用中文回答。"
+    );
+
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": "你是资深技术架构师。"},
+            {"role": "user", "content": prompt}
+        ],
+        "max_tokens": 3000, "temperature": 0.3, "stream": false,
+    });
+
+    let resp = reqwest::Client::new().post(format!("{base_url}/chat/completions"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .json(&body).send().await.map_err(|e| format!("请求失败: {e}"))?;
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| format!("解析失败: {e}"))?;
+    let spec = json.get("choices").and_then(|c| c.get(0)).and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content")).and_then(|c| c.as_str()).unwrap_or("").to_string();
+
+    let _ = app.emit("spec-event", serde_json::json!({ "event_type": "result", "data": spec }));
+    let _ = app.emit("spec-event", serde_json::json!({ "event_type": "done", "data": "" }));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// DTCloud 专属命令
+// ---------------------------------------------------------------------------
+
+/// 创建 DTCloud 模块骨架。
+#[tauri::command]
+pub async fn dtcloud_create_module(
+    module_name: String,
+    target_dir: String,
+) -> Result<String, String> {
+    let base = Path::new(&target_dir).join(&module_name);
+    let dirs = ["models", "views", "security", "data", "wizards", "report", "tests", "i18n", "static/description"];
+    for d in &dirs {
+        std::fs::create_dir_all(base.join(d)).map_err(|e| format!("创建目录失败: {e}"))?;
+    }
+
+    let dot_name = module_name.replace('_', ".");
+    let manifest = format!(
+        r#"# -*- coding: utf-8 -*-
+{{
+    'name': '{mod}',
+    'version': '1.0.0',
+    'depends': ['base'],
+    'data': [
+        'security/ir.model.access.csv',
+        'views/{mod}_view.xml',
+    ],
+    'installable': True,
+}}
+"#, mod = module_name
+    );
+    std::fs::write(base.join("__manifest__.py"), manifest).map_err(|e| format!("{e}"))?;
+    std::fs::write(base.join("__init__.py"), "from . import models\n").map_err(|e| format!("{e}"))?;
+    std::fs::write(base.join("models").join("__init__.py"), format!("from . import {mod}\n", mod = module_name)).map_err(|e| format!("{e}"))?;
+
+    let model_code = format!(
+        r#"# -*- coding: utf-8 -*-
+from dtcloud import models, fields
+
+class {ClassName}(models.Model):
+    _name = '{dot}'
+    _description = '{mod}'
+
+    name = fields.Char(string='Name', required=True)
+"#, ClassName = module_name, dot = dot_name, mod = module_name
+    );
+    std::fs::write(base.join("models").join(format!("{module_name}.py")), model_code).map_err(|e| format!("{e}"))?;
+
+    let view_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_{mod}_tree" model="ir.ui.view">
+        <field name="name">{mod}.tree</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml"><tree><field name="name"/></tree></field>
+    </record>
+    <record id="view_{mod}_form" model="ir.ui.view">
+        <field name="name">{mod}.form</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml"><form><sheet><group><field name="name"/></group></sheet></form></field>
+    </record>
+</odoo>
+"#, mod = module_name, dot = dot_name
+    );
+    std::fs::write(base.join("views").join(format!("{module_name}_view.xml")), view_xml).map_err(|e| format!("{e}"))?;
+
+    let csv = format!(
+        "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n\
+         access_{mod}_user,{mod}.user,model_{dot},base.group_user,1,1,1,1\n",
+        mod = module_name, dot = dot_name
+    );
+    std::fs::write(base.join("security").join("ir.model.access.csv"), csv).map_err(|e| format!("{e}"))?;
+
+    std::fs::write(base.join("tests").join("__init__.py"), "# -*- coding: utf-8 -*-\n").map_err(|e| format!("{e}"))?;
+
+    Ok(base.display().to_string())
+}
+
+/// 解析 DTCloud 模块的 manifest。
+#[tauri::command]
+pub async fn dtcloud_parse_manifest(module_path: String) -> Result<serde_json::Value, String> {
+    let manifest_path = Path::new(&module_path).join("__manifest__.py");
+    if !manifest_path.exists() {
+        return Err("找不到 __manifest__.py".into());
+    }
+    let content = std::fs::read_to_string(&manifest_path).map_err(|e| format!("读取失败: {e}"))?;
+
+    // 简单解析关键字段（不执行 Python）
+    let extract = |key: &str| -> String {
+        let pattern = format!("'{key}':");
+        if let Some(pos) = content.find(&pattern) {
+            let after = &content[pos + pattern.len()..];
+            let trimmed = after.trim();
+            if trimmed.starts_with('"') || trimmed.starts_with("'") {
+                let quote = trimmed.chars().next().unwrap();
+                let end = trimmed[1..].find(quote).map(|i| i + 1).unwrap_or(0);
+                return trimmed[1..end].to_string();
+            }
+        }
+        String::new()
+    };
+
+    Ok(serde_json::json!({
+        "name": extract("name"),
+        "version": extract("version"),
+        "description": extract("description"),
+        "author": extract("author"),
+        "path": module_path,
+    }))
+}

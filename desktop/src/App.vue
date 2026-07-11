@@ -19,12 +19,13 @@ import MemoriesPanel from "./components/MemoriesPanel.vue";
 import McpPanel from "./components/McpPanel.vue";
 import TasksPanel from "./components/TasksPanel.vue";
 import FigmaPanel from "./components/FigmaPanel.vue";
+import ToolsPanel from "./components/ToolsPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories" | "mcp" | "tasks" | "figma";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories" | "mcp" | "tasks" | "figma" | "tools";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -174,6 +175,11 @@ onBeforeUnmount(() => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <ToolsPanel
+            v-if="bottomPanelVisible === 'tools'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -255,6 +261,11 @@ onBeforeUnmount(() => {
             @click="toggleBottomPanel('figma')"
             title="Figma 还原"
           >🎨</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'tools' }"
+            @click="toggleBottomPanel('tools')"
+            title="高级工具"
+          >🛠️</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>

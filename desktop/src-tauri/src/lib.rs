@@ -79,6 +79,16 @@ pub fn run() {
             commands::delete_task,
             // Figma 设计还原
             commands::figma_to_code,
+            // SSH 远程开发
+            commands::ssh_test,
+            commands::ssh_exec,
+            commands::ssh_save,
+            commands::ssh_list,
+            // Spec/Plan 工作流
+            commands::spec_generate,
+            // DTCloud 专属
+            commands::dtcloud_create_module,
+            commands::dtcloud_parse_manifest,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
