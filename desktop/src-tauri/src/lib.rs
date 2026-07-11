@@ -17,6 +17,8 @@ pub fn run() {
             commands::list_directory,
             commands::read_file,
             commands::write_file,
+            commands::delete_file,
+            commands::rename_file,
             commands::search_files,
             commands::get_project_path,
             // AI 聊天

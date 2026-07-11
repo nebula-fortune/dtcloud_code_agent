@@ -101,6 +101,23 @@ pub async fn read_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {e}"))
 }
 
+/// 删除文件或目录。
+#[tauri::command]
+pub async fn delete_file(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if p.is_dir() {
+        std::fs::remove_dir_all(p).map_err(|e| format!("删除目录失败: {e}"))
+    } else {
+        std::fs::remove_file(p).map_err(|e| format!("删除文件失败: {e}"))
+    }
+}
+
+/// 重命名/移动文件。
+#[tauri::command]
+pub async fn rename_file(old_path: String, new_path: String) -> Result<(), String> {
+    std::fs::rename(&old_path, &new_path).map_err(|e| format!("重命名失败: {e}"))
+}
+
 #[tauri::command]
 pub async fn write_file(path: String, content: String) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
