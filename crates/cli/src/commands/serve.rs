@@ -487,7 +487,6 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 const chat = document.getElementById('chat');
 const input = document.getElementById('input');
 function parseMd(text) {
-  text = text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_,lang,code) => '<pre><code>'+code.trimEnd()+'</code></pre>');
   text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
   text = text.replace(/^### (.+)$/gm, '<h3>$1</h3>');
