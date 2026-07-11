@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, nextTick, onMounted } from "vue";
+import { ref, nextTick, onMounted, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import ContextPicker from "./ContextPicker.vue";
 
 interface Message {
   role: "user" | "assistant" | "tool";
@@ -14,6 +15,11 @@ interface ToolEvent {
   data: string;
 }
 
+interface SelectedContext {
+  path: string;
+  name: string;
+}
+
 const messages = ref<Message[]>([]);
 const input = ref("");
 const streaming = ref(false);
@@ -21,6 +27,58 @@ const elapsed = ref(0);
 const chatRef = ref<HTMLElement | null>(null);
 let msgId = 0;
 let timer: number | null = null;
+
+// # 上下文引用
+const contextPickerVisible = ref(false);
+const selectedContexts = ref<SelectedContext[]>([]);
+const projectPath = ref<string>("");
+
+// 检测输入中的 #
+const onInputChange = () => {
+  const text = input.value;
+  const lastHash = text.lastIndexOf("#");
+  if (lastHash !== -1) {
+    // 检查 # 后面是否都是合法搜索字符
+    const afterHash = text.substring(lastHash + 1);
+    // 只在 # 前面是空格、换行或开头时触发
+    const beforeHash = lastHash > 0 ? text[lastHash - 1] : " ";
+    if (beforeHash === " " || beforeHash === "\n" || lastHash === 0) {
+      // 没有空白字符才弹选择器
+      if (!afterHash.includes(" ") && !afterHash.includes("\n")) {
+        contextPickerVisible.value = true;
+        return;
+      }
+    }
+  }
+  contextPickerVisible.value = false;
+};
+
+// 选择上下文文件
+const onContextSelect = (item: SelectedContext) => {
+  selectedContexts.value.push(item);
+  // 从输入中移除 #xxx
+  const lastHash = input.value.lastIndexOf("#");
+  if (lastHash !== -1) {
+    input.value = input.value.substring(0, lastHash).replace(/\s+$/, "");
+  }
+  contextPickerVisible.value = false;
+};
+
+// 移除已选上下文
+const removeContext = (idx: number) => {
+  selectedContexts.value.splice(idx, 1);
+};
+
+// 加载项目路径
+const loadProjectPath = async () => {
+  try {
+    projectPath.value = await invoke<string>("get_project_path");
+  } catch {
+    projectPath.value = "";
+  }
+};
+
+watch(input, onInputChange);
 
 const scrollToBottom = () => {
   nextTick(() => {
@@ -52,8 +110,25 @@ const stopTimer = () => {
 };
 
 const send = async () => {
-  const text = input.value.trim();
+  let text = input.value.trim();
   if (!text || streaming.value) return;
+
+  // 拼接 # 上下文
+  if (selectedContexts.value.length > 0) {
+    const contextFiles = await Promise.all(
+      selectedContexts.value.map(async (ctx) => {
+        try {
+          const content = await invoke<string>("read_file", { path: ctx.path });
+          const truncated = content.length > 2000 ? content.slice(0, 2000) + "\n... (截断)" : content;
+          return `--- ${ctx.name} ---\n\`\`\`\n${truncated}\n\`\`\`\n`;
+        } catch {
+          return `--- ${ctx.name} (无法读取) ---\n`;
+        }
+      })
+    );
+    text = `${contextFiles.join("\n")}\n${text}`;
+    selectedContexts.value = [];
+  }
 
   messages.value.push({
     role: "user",
@@ -164,6 +239,7 @@ const renderMarkdown = (text: string): string => {
 };
 
 onMounted(() => {
+  loadProjectPath();
   // 加载历史
   invoke<Message[]>("chat_history").then((h) => {
     if (h && h.length > 0) {
@@ -206,9 +282,28 @@ onMounted(() => {
     </div>
 
     <div class="input-area">
+      <!-- 已选上下文标签 -->
+      <div class="context-tags" v-if="selectedContexts.length > 0">
+        <span
+          v-for="(ctx, i) in selectedContexts"
+          :key="ctx.path"
+          class="context-tag"
+        >
+          📎 {{ ctx.name }}
+          <button class="tag-remove" @click="removeContext(i)">✕</button>
+        </span>
+      </div>
+      <!-- ContextPicker 弹出层 -->
+      <ContextPicker
+        :visible="contextPickerVisible"
+        :project-path="projectPath"
+        :selected="selectedContexts"
+        @select="onContextSelect"
+        @close="contextPickerVisible = false"
+      />
       <textarea
         v-model="input"
-        placeholder="输入消息... (Shift+Enter 换行)"
+        placeholder="输入消息... (# 添加文件上下文，Shift+Enter 换行)"
         @keydown.enter.exact.prevent="send"
         @keydown.enter.shift.exact="input += '\n'"
         :disabled="streaming"
@@ -327,7 +422,40 @@ onMounted(() => {
   padding: 10px 14px;
   border-top: 1px solid var(--border);
   background: var(--bg-tertiary);
+  position: relative;
+  flex-wrap: wrap;
 }
+
+.context-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.context-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: rgba(233, 69, 96, 0.12);
+  border: 1px solid rgba(233, 69, 96, 0.3);
+  border-radius: 12px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.tag-remove {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 0;
+  line-height: 1;
+}
+
+.tag-remove:hover { color: #fff; }
 
 textarea {
   flex: 1;
