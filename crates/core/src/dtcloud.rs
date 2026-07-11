@@ -1606,103 +1606,62 @@ pub fn build_dtcloud_plus_context() -> Option<String> {
         return None;
     }
 
-    let plus_path = dtcloud_plus_path();
-    let plus_str = plus_path.display();
+    let plus_str = dtcloud_plus_path().display().to_string();
 
-    Some(format!(
-        r#"
-## DTCloud-Plus 前端框架（已接入）
+    // 用 push_str 拼接而非 format!，避免 Vue/TS 代码中的花括号与
+    // format! 的插值语法冲突。
+    let mut out = String::new();
+    out.push_str("\n## DTCloud-Plus 前端框架（已接入）\n\n");
+    out.push_str(&format!("- **框架路径**: {plus_str}\n"));
+    out.push_str("- **技术栈**: Vue3 + TypeScript + Element Plus + Pinia + Vite\n");
+    out.push_str(&format!("- **启动开发服务器**: `cd {plus_str} && npm run dev`\n"));
+    out.push_str(&format!("- **构建生产版本**: `cd {plus_str} && npm run build:pro`\n"));
+    out.push_str("\n### 前端页面开发规范\n\n");
+    out.push_str("创建 DTCloud 模块的前端页面时，同时在 DTCloud-Plus 中生成 Vue3 代码：\n\n");
+    out.push_str("1. **页面位置**: `src/views/<模块名>/index.vue`（如 `src/views/libraryBook/index.vue`）\n");
+    out.push_str("2. **API 模块**: `src/api/modules/<模块名>.ts`（如 `src/api/modules/libraryBook.ts`）\n");
+    out.push_str("3. **类型定义**: `src/api/interface/index.ts` 中追加命名空间\n\n");
+    out.push_str("### Vue3 组件规范（Composition API + `<script setup>`）\n\n");
+    out.push_str("```vue\n");
+    out.push_str("<template>\n");
+    out.push_str("  <div class=\"main-box\">\n");
+    out.push_str("    <ProTable ref=\"proTable\" :columns=\"columns\" :request-api=\"getListApi\">\n");
+    out.push_str("      <template #tableHeader>\n");
+    out.push_str("        <el-button type=\"primary\" :icon=\"CirclePlus\">新增</el-button>\n");
+    out.push_str("      </template>\n");
+    out.push_str("      <template #operation=\"scope\">\n");
+    out.push_str("        <el-button type=\"primary\" link :icon=\"EditPen\">编辑</el-button>\n");
+    out.push_str("        <el-button type=\"primary\" link :icon=\"Delete\">删除</el-button>\n");
+    out.push_str("      </template>\n");
+    out.push_str("    </ProTable>\n");
+    out.push_str("  </div>\n");
+    out.push_str("</template>\n\n");
+    out.push_str("<script setup lang=\"ts\" name=\"moduleName\">\n");
+    out.push_str("import { reactive } from \"vue\";\n");
+    out.push_str("import ProTable from \"@/components/ProTable/index.vue\";\n");
+    out.push_str("import { ColumnProps } from \"@/components/ProTable/interface\";\n");
+    out.push_str("import { CirclePlus, Delete, EditPen } from \"@element-plus/icons-vue\";\n");
+    out.push_str("import { getListApi, deleteApi } from \"@/api/modules/moduleName\";\n\n");
+    out.push_str("const columns = reactive<ColumnProps[]>([\n");
+    out.push_str("  { type: \"index\", label: \"#\", width: 80 },\n");
+    out.push_str("  { prop: \"name\", label: \"名称\", width: 200 },\n");
+    out.push_str("  { prop: \"operation\", label: \"操作\", width: 180, fixed: \"right\" },\n");
+    out.push_str("]);\n");
+    out.push_str("</script>\n");
+    out.push_str("```\n\n");
+    out.push_str("### API 模块规范（src/api/modules/模块名.ts）\n\n");
+    out.push_str("```typescript\n");
+    out.push_str("import http from \"@/api\";\n\n");
+    out.push_str("export const getListApi = (params) => http.get(\"/dtcloud/model/search\", params);\n");
+    out.push_str("export const createApi = (params) => http.post(\"/dtcloud/model/create\", params);\n");
+    out.push_str("export const deleteApi = (params) => http.post(\"/dtcloud/model/unlink\", params);\n");
+    out.push_str("```\n\n");
+    out.push_str("### DTCloud 后端 JSON-RPC 对接\n\n");
+    out.push_str("DTCloud 后端 API 走 JSON-RPC 协议，前端通过封装的 axios 调用：\n");
+    out.push_str("- **URL 格式**: `/dtcloud/dataset/call_kw`（JSON-RPC）\n");
+    out.push_str("- **认证**: `X-Openerp-Session-Id` header\n");
 
-- **框架路径**: {plus_str}
-- **技术栈**: Vue3 + TypeScript + Element Plus + Pinia + Vite
-- **启动开发服务器**: `cd {plus_str} && npm run dev`
-- **构建生产版本**: `cd {plus_str} && npm run build:pro`
-
-### 前端页面开发规范
-
-创建 DTCloud 模块的前端页面时，同时在 DTCloud-Plus 中生成 Vue3 代码：
-
-1. **页面位置**: `src/views/<模块名>/index.vue`（如 `src/views/libraryBook/index.vue`）
-2. **API 模块**: `src/api/modules/<模块名>.ts`（如 `src/api/modules/libraryBook.ts`）
-3. **类型定义**: `src/api/interface/index.ts` 中追加命名空间
-
-### Vue3 组件规范（Composition API + `<script setup>`）
-
-```vue
-<template>
-  <div class="main-box">
-    <div class="card content-box">
-      <ProTable
-        ref="proTable"
-        :columns="columns"
-        :request-api="getLibraryBookList"
-      >
-        <template #tableHeader>
-          <el-button type="primary" :icon="CirclePlus" @click="openDrawer('新增')">新增</el-button>
-        </template>
-        <template #operation="scope">
-          <el-button type="primary" link :icon="EditPen" @click="openDrawer('编辑', scope.row)">编辑</el-button>
-          <el-button type="primary" link :icon="Delete" @click="deleteBook(scope.row)">删除</el-button>
-        </template>
-      </ProTable>
-    </div>
-  </div>
-</template>
-
-<script setup lang="ts" name="libraryBook">
-import { ref, reactive } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
-import ProTable from "@/components/ProTable/index.vue";
-import { ColumnProps } from "@/components/ProTable/interface";
-import { CirclePlus, Delete, EditPen } from "@element-plus/icons-vue";
-import { getLibraryBookList, deleteLibraryBook } from "@/api/modules/libraryBook";
-
-const proTable = ref();
-const columns = reactive<ColumnProps[]>([
-  {{ type: "index", label: "#", width: 80 }},
-  {{ prop: "name", label: "书名", width: 200 }},
-  {{ prop: "author", label: "作者", width: 120 }},
-  {{ prop: "isbn", label: "ISBN" }},
-  {{ prop: "publication_date", label: "出版日期", width: 120 }},
-  {{ prop: "operation", label: "操作", width: 180, fixed: "right" }},
-]);
-</script>
-```
-
-### API 模块规范（src/api/modules/模块名.ts）
-
-```typescript
-import http from "@/api";
-
-// 获取图书列表
-export const getLibraryBookList = (params: any) => {
-  return http.get("/dtcloud/library/book/list", params);
-};
-
-// 新增图书
-export const addLibraryBook = (params: any) => {
-  return http.post("/dtcloud/library/book/create", params);
-};
-
-// 编辑图书
-export const editLibraryBook = (params: any) => {
-  return http.put(`/dtcloud/library/book/write`, params);
-};
-
-// 删除图书
-export const deleteLibraryBook = (params: {{ id: number }}) => {
-  return http.post(`/dtcloud/library/book/unlink`, params);
-};
-```
-
-### DTCloud 后端 JSON-RPC 对接
-
-DTCloud 后端 API 走 JSON-RPC 协议，前端通过封装的 axios 调用：
-- **URL 格式**: `/dtcloud/dataset/call_kw`（JSON-RPC）
-- **认证**: `X-Openerp-Session-Id` header
-- **响应格式**: `{{ result: data, error: null }}`
-"#
-    ))
+    Some(out)
 }
 
 /// 检测用户输入是否暗示 DTCloud 项目意图（用于框架未安装时提示）。
