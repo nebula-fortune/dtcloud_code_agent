@@ -26,12 +26,16 @@ function highlightMatch(text: string, query: string, caseSensitive: boolean): Re
 }
 
 export function SearchPanel() {
+  const MAX_RESULTS = 500;
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regexMode, setRegexMode] = useState(false);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const rootPathRef = useRef("");
+
+  const visibleResults = results.slice(0, MAX_RESULTS);
+  const truncated = results.length > MAX_RESULTS;
 
   useEffect(() => {
     tauriGetProjectPath().then((p) => {
@@ -84,12 +88,16 @@ export function SearchPanel() {
           >
             .*
           </button>
-          {results.length > 0 && <span className="text-muted ml-auto">{results.length} 个结果</span>}
+          {results.length > 0 && (
+            <span className="text-muted ml-auto">
+              {results.length} 个结果{truncated && "（显示前 500 条）"}
+            </span>
+          )}
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {results.map((result, i) => (
+        {visibleResults.map((result, i) => (
           <div
             key={i}
             className="px-3 py-2 hover:bg-surface-2 cursor-pointer border-b border-border/50"

@@ -17,6 +17,9 @@ interface FileExplorerProps {
   onFileOpen: (path: string, name: string, content: string) => void;
 }
 
+// 单目录渲染上限：超出时仅展示前 N 项并提示，避免大目录卡顿
+const MAX_DIR_CHILDREN = 200;
+
 export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [, setRootPath] = useState("");
   const [tree, setTree] = useState<FileNode[]>([]);
@@ -117,13 +120,26 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           )}
           <span className="truncate text-content-2">{node.name}</span>
         </div>
-        {node.is_dir && isExpanded && node.children && (
-          <div>
-            {node.children
-              .sort((a, b) => (a.is_dir === b.is_dir ? a.name.localeCompare(b.name) : a.is_dir ? -1 : 1))
-              .map((child) => renderNode(child, depth + 1))}
-          </div>
-        )}
+        {node.is_dir && isExpanded && node.children && (() => {
+          const sorted = [...node.children].sort((a, b) =>
+            a.is_dir === b.is_dir ? a.name.localeCompare(b.name) : a.is_dir ? -1 : 1
+          );
+          const visibleChildren = sorted.slice(0, MAX_DIR_CHILDREN);
+          const truncated = sorted.length > MAX_DIR_CHILDREN;
+          return (
+            <div>
+              {visibleChildren.map((child) => renderNode(child, depth + 1))}
+              {truncated && (
+                <div
+                  className="px-2 py-1 text-xs text-muted italic"
+                  style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
+                >
+                  （目录条目过多，仅显示前 {MAX_DIR_CHILDREN} 项）
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   };
