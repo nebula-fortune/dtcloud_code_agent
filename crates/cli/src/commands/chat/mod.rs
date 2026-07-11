@@ -124,7 +124,7 @@ pub async fn chat(
 
     // Print welcome.
     eprintln!("\x1b[1m你好！👋\x1b[0m");
-    eprintln!("\x1b[1m很高兴见到你！\x1b[0m我是 \x1b[1;36mDTCloudCodeAgent\x1b[0m，一个专注于 \x1b[1;33mDTCloud 框架\x1b[0m（基于 Odoo）开发的 AI 编码助手。");
+    eprintln!("\x1b[1m很高兴见到你！\x1b[0m我是 \x1b[1;36mDTCloudCodeAgent\x1b[0m，一个专注于 \x1b[1;33mDTCloud 框架\x1b[0m 开发的 AI 编码助手。");
     eprintln!();
     eprintln!("我可以帮你完成以下工作：");
     eprintln!("  \x1b[32m🚀\x1b[0m \x1b[1mDTCloud 模块开发\x1b[0m — 模型定义、视图创建、向导、报表等");
