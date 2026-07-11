@@ -8,6 +8,8 @@ mod bash;
 mod change_dir;
 mod code_review;
 mod dtcloud_modules;
+mod dtcloud_scaffold;
+mod dtcloud_validate;
 mod edit_file;
 mod glob_tool;
 mod grep_tool;
@@ -103,6 +105,8 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>) -> Vec<Arc<dyn Tool>> {
         Arc::new(ask_user::AskUser),
         Arc::new(plan_exit::PlanExit),
         Arc::new(dtcloud_modules::DtcloudModules::new()),
+        Arc::new(dtcloud_scaffold::DtcloudScaffold::new()),
+        Arc::new(dtcloud_validate::DtcloudValidate::new()),
     ]
 }
 
@@ -113,7 +117,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins(None);
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 26);
     }
 
     #[test]

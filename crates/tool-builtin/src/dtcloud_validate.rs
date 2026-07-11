@@ -1,0 +1,204 @@
+//! `dtcloud_validate` 工具：验证 DTCloud 模块（安装/更新/测试）。
+//!
+//! 封装 `odoo-bin` 命令，自动处理 venv 激活、addons-path、数据库连接参数，
+//! agent 无需手拼长命令。三种 action：
+//! - `install` — 安装模块到数据库（首次加载）
+//! - `update`  — 更新模块（开发时最常用）
+//! - `test`    — 运行模块单元测试
+
+use dtcloud_code_core::dtcloud;
+use dtcloud_code_core::error::{CoreError, Result};
+use serde::Deserialize;
+use std::process::Stdio;
+use tokio::process::Command;
+
+/// DTCloud 模块验证工具。
+pub struct DtcloudValidate;
+
+impl DtcloudValidate {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for DtcloudValidate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Deserialize)]
+struct Args {
+    /// 操作类型：install / update / test
+    action: String,
+    /// 模块技术名（如 library_book）。
+    module: String,
+    /// 数据库名（可选，默认从 dtcloud.conf 读取）。
+    #[serde(default)]
+    database: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl dtcloud_code_core::tool::Tool for DtcloudValidate {
+    fn name(&self) -> &str {
+        "dtcloud_validate"
+    }
+
+    fn description(&self) -> &str {
+        "Validate a DTCloud module by installing/updating/testing it via odoo-bin. \
+         Actions: `install` (first-time load into DB), `update` (reload after edits), \
+         `test` (run module unit tests). Automatically handles venv activation, \
+         addons-path, and database connection — no need to construct the command manually."
+    }
+
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["install", "update", "test"],
+                    "description": "install = first-time load; update = reload after edits; test = run tests"
+                },
+                "module": {
+                    "type": "string",
+                    "description": "Module technical name (e.g. library_book)"
+                },
+                "database": {
+                    "type": "string",
+                    "description": "Database name (optional, defaults to dtcloud.conf value)"
+                }
+            },
+            "required": ["action", "module"]
+        })
+    }
+
+    fn read_only(&self) -> bool {
+        false
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<String> {
+        let args: Args = serde_json::from_value(args)
+            .map_err(|e| CoreError::ToolError(format!("invalid args: {e}")))?;
+
+        // 检测 DTCloud 框架
+        if !dtcloud::detect_dtcloud() {
+            return Err(CoreError::ToolError(
+                "DTCloud framework not installed. Run `dtcode init dtcloud` first.".into(),
+            ));
+        }
+
+        let framework = dtcloud::dtcloud_base_path();
+        let venv_python = framework.join(".venv").join("bin").join("python");
+
+        // 读取数据库配置
+        let db_name = args.database.unwrap_or_else(|| {
+            read_db_name().unwrap_or_else(|| "dtcloud_dev".to_string())
+        });
+
+        // 构造 odoo-bin 参数
+        let addons_path = "addons,addons_ai";
+        let odoo_bin = framework.join("odoo-bin");
+
+        let (flag, label) = match args.action.as_str() {
+            "install" => ("-i", "安装"),
+            "update" => ("-u", "更新"),
+            "test" => ("-u", "测试"), // test 也是 -u 但带 --test-enable
+            other => {
+                return Err(CoreError::ToolError(format!(
+                    "unknown action '{other}'. Use: install, update, test"
+                )));
+            }
+        };
+
+        // 检查模块是否存在
+        let module_path = framework.join("addons_ai").join(&args.module);
+        if !module_path.join("__manifest__.py").exists() {
+            let module_path_official = framework.join("addons").join(&args.module);
+            if !module_path_official.join("__manifest__.py").exists() {
+                return Err(CoreError::ToolError(format!(
+                    "模块 '{}' 不存在于 addons/ 或 addons_ai/ 中",
+                    args.module
+                )));
+            }
+        }
+
+        // 构建命令参数
+        let mut cmd_args = vec![
+            odoo_bin.to_string_lossy().to_string(),
+            "-d".to_string(),
+            db_name.clone(),
+            flag.to_string(),
+            args.module.clone(),
+            "--addons-path".to_string(),
+            addons_path.to_string(),
+            "--stop-after-init".to_string(),
+            "--db_host".to_string(),
+            "127.0.0.1".to_string(),
+            "--db_user".to_string(),
+            "dtcloud".to_string(),
+            "--db_password".to_string(),
+            "dtcloud".to_string(),
+        ];
+
+        if args.action == "test" {
+            cmd_args.push("--test-enable".to_string());
+            cmd_args.push("--log-level".to_string());
+            cmd_args.push("test".to_string());
+        }
+
+        // 执行命令（用 venv 的 python，不依赖 shell activate）
+        let output = Command::new(&venv_python)
+            .args(&cmd_args)
+            .current_dir(&framework)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .map_err(|e| CoreError::ToolError(format!("执行 odoo-bin 失败: {e}")))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let combined = if stderr.is_empty() {
+            stdout.to_string()
+        } else {
+            format!("{stdout}\n{stderr}")
+        };
+
+        // 截取输出（避免超长）
+        let result: String = combined.chars().take(5000).collect();
+        let success = output.status.success();
+
+        if success {
+            // 检查输出中是否有错误关键词（odoo 有时 exit 0 但实际有 error）
+            let lower = result.to_lowercase();
+            let has_error = lower.contains("traceback (most recent call last)")
+                || lower.contains("operationalerror")
+                || lower.contains("psycopg2.errors");
+            if has_error {
+                Ok(format!("⚠ {label}模块 '{}' 时出现错误（exit 0 但输出含 traceback）:\n\n{result}", args.module))
+            } else {
+                Ok(format!("✅ 模块 '{}' {label}成功\n\n{result}", args.module))
+            }
+        } else {
+            Ok(format!("❌ 模块 '{}' {label}失败 (exit code: {}):\n\n{result}", args.module, output.status.code().unwrap_or(-1)))
+        }
+    }
+}
+
+/// 从 dtcloud.conf 读取数据库名。
+fn read_db_name() -> Option<String> {
+    let conf = std::fs::read_to_string(dtcloud::dtcloud_base_path().join("dtcloud.conf")).ok()?;
+    for line in conf.lines() {
+        let line = line.trim();
+        if let Some((key, val)) = line.split_once('=') {
+            if key.trim() == "db_name" {
+                let v = val.trim();
+                if !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
+}

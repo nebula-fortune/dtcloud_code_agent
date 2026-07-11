@@ -26,11 +26,14 @@ impl Default for DtcloudModules {
 
 #[derive(Deserialize)]
 struct Args {
-    /// 查询动作：list / detail / models
+    /// 查询动作：list / detail / models / search
     action: String,
     /// 模块技术名（detail/models 时必填）。
     #[serde(default)]
     module: Option<String>,
+    /// 搜索关键词（search 时必填，匹配模块名/说明/模型名）。
+    #[serde(default)]
+    keyword: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -43,7 +46,8 @@ impl dtcloud_code_core::tool::Tool for DtcloudModules {
         "Query available DTCloud modules for reuse. Actions: \
          `list` — list all modules with summary; \
          `detail` — show a module's manifest (depends, version, etc.); \
-         `models` — scan a module's models/*.py for _name/_inherit declarations. \
+         `models` — scan a module's models/*.py for _name/_inherit declarations; \
+         `search` — search modules by keyword (matches name/summary/model names). \
          Use this before creating a new module to find reusable models and dependencies."
     }
 
@@ -53,12 +57,16 @@ impl dtcloud_code_core::tool::Tool for DtcloudModules {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "detail", "models"],
-                    "description": "Query action: list all, detail one module, or scan models"
+                    "enum": ["list", "detail", "models", "search"],
+                    "description": "Query action: list all, detail one module, scan models, or search by keyword"
                 },
                 "module": {
                     "type": "string",
                     "description": "Module technical name (required for action=detail/models)"
+                },
+                "keyword": {
+                    "type": "string",
+                    "description": "Search keyword (required for action=search, matches module name/summary/model names)"
                 }
             },
             "required": ["action"]
@@ -97,8 +105,15 @@ impl dtcloud_code_core::tool::Tool for DtcloudModules {
                     .ok_or_else(|| CoreError::ToolError("action=models requires `module`".into()))?;
                 Ok(format_module_models(module))
             }
+            "search" => {
+                let keyword = args
+                    .keyword
+                    .as_deref()
+                    .ok_or_else(|| CoreError::ToolError("action=search requires `keyword`".into()))?;
+                Ok(format_search_results(keyword))
+            }
             other => Err(CoreError::ToolError(format!(
-                "unknown action '{other}'. Use: list, detail, models"
+                "unknown action '{other}'. Use: list, detail, models, search"
             ))),
         }
     }
@@ -141,6 +156,64 @@ fn format_module_list() -> String {
         "\n用 `dtcloud_modules(action=\"detail\", module=\"模块名\")` 查看详情，\n\
          用 `dtcloud_modules(action=\"models\", module=\"模块名\")` 查看模型清单。"
     ));
+    out
+}
+
+/// 按关键词搜索模块（匹配模块名、显示名、说明、模型名）。
+fn format_search_results(keyword: &str) -> String {
+    let modules = dtcloud_code_core::dtcloud::list_available_modules();
+    let kw = keyword.to_lowercase();
+
+    let mut results: Vec<(String, String, Vec<String>)> = Vec::new(); // (name, summary, matched_models)
+
+    for m in &modules {
+        let mut matched = false;
+        let mut matched_models: Vec<String> = Vec::new();
+
+        // 匹配模块名 / 显示名 / 说明
+        if m.name.to_lowercase().contains(&kw)
+            || m.display_name.to_lowercase().contains(&kw)
+            || m.summary.to_lowercase().contains(&kw)
+        {
+            matched = true;
+        }
+
+        // 扫描模型名
+        use std::path::Path;
+        let models = dtcloud_code_core::dtcloud::scan_module_models(Path::new(&m.path));
+        for model in &models {
+            if model.name.to_lowercase().contains(&kw)
+                || model.description.to_lowercase().contains(&kw)
+            {
+                matched = true;
+                matched_models.push(model.name.clone());
+            }
+        }
+
+        if matched {
+            results.push((m.name.clone(), m.summary.clone(), matched_models));
+        }
+    }
+
+    if results.is_empty() {
+        return format!(
+            "未找到与 '{keyword}' 匹配的模块。\n\
+             尝试 `dtcloud_modules(action=\"list\")` 查看全部模块。"
+        );
+    }
+
+    let mut out = String::new();
+    out.push_str(&format!("找到 {} 个匹配 '{keyword}' 的模块：\n\n", results.len()));
+    for (name, summary, models) in &results {
+        out.push_str(&format!("**{name}**"));
+        if !summary.is_empty() {
+            out.push_str(&format!(" — {summary}"));
+        }
+        if !models.is_empty() {
+            out.push_str(&format!("\n  匹配模型: {}", models.join(", ")));
+        }
+        out.push('\n');
+    }
     out
 }
 
