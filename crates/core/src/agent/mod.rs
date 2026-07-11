@@ -1401,13 +1401,52 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
     /// verification and block for 140-168s.
     pub(crate) fn inject_verify_prompt(&mut self) {
         let files = self.files_edited_this_turn.join(", ");
-        let verify_msg = format!(
-            "[SYSTEM: You edited {}. Before finishing, verify your changes work. \
-             Run the project's build/check/compile command to catch errors. \
-             Do NOT start any long-running process that does not exit on its own. \
-             If you find errors, fix them now.]",
-            files
-        );
+
+        // DTCloud 感知：如果编辑的文件在 addons_ai/ 目录下，提示 agent
+        // 运行 dtcloud_validate(update) 而非通用构建命令。因为 DTCloud 的
+        // --dev=reload 只重载 Python 代码，不修改数据库表结构——结构变更
+        // 后必须 -u 才能同步 schema。
+        let dtcloud_files: Vec<&String> = self
+            .files_edited_this_turn
+            .iter()
+            .filter(|f| f.contains("addons_ai/") && (f.ends_with(".py") || f.ends_with(".xml") || f.ends_with(".csv")))
+            .collect();
+
+        let verify_msg = if !dtcloud_files.is_empty() && crate::dtcloud::detect_dtcloud() {
+            // 从文件路径提取模块名（addons_ai/<module_name>/...）
+            let modules: Vec<String> = dtcloud_files
+                .iter()
+                .filter_map(|f| {
+                    f.split("addons_ai/")
+                        .nth(1)
+                        .and_then(|s| s.split('/').next())
+                        .map(|s| s.to_string())
+                })
+                .collect();
+            let unique_modules: Vec<String> = {
+                let mut seen = std::collections::HashSet::new();
+                modules.into_iter().filter(|m| seen.insert(m.clone())).collect()
+            };
+            let module_list = unique_modules.join(", ");
+            format!(
+                "[SYSTEM: You edited DTCloud module files ({module_list}). \
+                 Before finishing, update the module's database schema so your \
+                 changes take effect. Run: dtcloud_validate(action=\"update\", \
+                 module=\"{first_module}\") for each modified module. \
+                 If errors occur, fix them and re-run update. \
+                 Do NOT start any long-running process that does not exit on its own.]",
+                first_module = unique_modules.first().map(|m| m.as_str()).unwrap_or(""),
+            )
+        } else {
+            format!(
+                "[SYSTEM: You edited {}. Before finishing, verify your changes work. \
+                 Run the project's build/check/compile command to catch errors. \
+                 Do NOT start any long-running process that does not exit on its own. \
+                 If you find errors, fix them now.]",
+                files
+            )
+        };
+
         let msg = Message::user(&verify_msg);
         // We don't persist the synthetic verify nudge to the session store —
         // it is a transient steering message, not part of the durable

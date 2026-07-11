@@ -1827,7 +1827,25 @@ pub fn build_dtcloud_context() -> Option<String> {
 - `dtcloud_modules(action="detail", module="sale")` — 查看模块依赖和 manifest
 - `dtcloud_modules(action="models", module="sale")` — 查看模块暴露的模型
 
-**复用方式**：在新模块的 `__manifest__.py` 中声明 `'depends': ['模块名']`，即可继承该模块的模型扩展功能。创建模块时必须放在 `{addons_ai_str}` 目录下。{db_info}{plus_info}"#
+**复用方式**：在新模块的 `__manifest__.py` 中声明 `'depends': ['模块名']`，即可继承该模块的模型扩展功能。创建模块时必须放在 `{addons_ai_str}` 目录下。{db_info}{plus_info}
+
+### 开发工作流（推荐顺序）
+
+1. **查询可复用模块**: `dtcloud_modules(action="search", keyword="关键词")`
+2. **生成模块骨架**: `dtcloud_scaffold(name="模块名", models=[...])`
+   — 可选 `generate_vue=true` 生成 Vue3 前端，`generate_mobile_api=true` 生成 Flutter API
+3. **启动 dev server**: `dtcloud_server(action="start")`（一次启动，代码编辑自动热重载）
+4. **安装模块**: `dtcloud_validate(action="install", module="模块名")`（首次必须）
+5. **编辑代码**: 随意编辑 Python/XML，`--dev=reload` 自动生效
+6. **结构变更后更新**: 修改了字段/depends/新增文件后，必须 `dtcloud_validate(action="update", module="模块名")` 更新数据库 schema
+7. **测试**: `dtcloud_validate(action="test", module="模块名")`
+8. **查日志诊断**: `dtcloud_server(action="logs")` 或 `dtcloud_server(action="status")`
+9. **会话结束**: `dtcloud_server(action="stop")`
+
+**关键区别**：
+- `--dev=reload` 只重载 Python 代码，**不修改数据库表结构**
+- `dtcloud_validate(update)` 才会同步数据库 schema（新增字段、修改字段类型、加载新视图）
+- 新模块首次必须 `install`，后续代码修改只需 `update`（结构变更时）"#
     ))
 }
 

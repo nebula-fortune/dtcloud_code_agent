@@ -234,6 +234,14 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
             write_file(&module_dir.join("views"), &format!("{file_name}_views.xml"), &xml, &mut created_files)?;
         }
 
+        // 4b. controllers/ — 生成 JSON-RPC Controller（对外 API）
+        let controller_py = generate_controller_py(module_name, &args.models);
+        write_file(&module_dir.join("controllers"), "controllers.py", &controller_py, &mut created_files)?;
+        write_file(&module_dir.join("controllers"), "__init__.py", "from . import controllers\n", &mut created_files)?;
+
+        // 4c. 更新 __init__.py 加入 controllers 导入
+        write_file(&module_dir, "__init__.py", "from . import models\nfrom . import controllers\n", &mut created_files)?;
+
         // 5. views/menus.xml（如果有多于一个模型或有 summary）
         if !args.models.is_empty() {
             let menus = generate_menus_xml(module_name, &args.summary, &args.models);
@@ -550,6 +558,97 @@ fn generate_access_csv(models: &[ModelDef]) -> String {
         ));
     }
     rows
+}
+
+/// 生成 JSON-RPC Controller（对外 API），与 Vue/Dart API 模块对应。
+///
+/// 为每个模型生成 CRUD 路由：list / create / write / unlink + 业务方法占位。
+fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> String {
+    let pascal = to_pascal_case(module_name);
+    let mut routes = String::new();
+
+    for model in models {
+        let model_dot = &model.name;
+        let mod_short = model_dot.split('.').last().unwrap_or("model");
+        let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
+        let label = if model.description.is_empty() { mod_short } else { &model.description };
+
+        // 收集字段名（排除 One2many/Many2many 关系字段）
+        let field_names: Vec<&str> = model.fields.iter()
+            .filter(|f| !matches!(f.field_type.as_str(), "One2many" | "Many2many"))
+            .map(|f| f.name.as_str())
+            .collect();
+        let fields_py = field_names.iter()
+            .map(|f| format!("'{f}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        routes.push_str(&format!(
+            r#"    # === {label} CRUD ===
+    @http.route('{base}/list', type='json', auth='user')
+    def {short}_list(self, **kw):
+        """获取{label}列表（分页）"""
+        page = kw.get('page', 1)
+        limit = kw.get('limit', 20)
+        domain = kw.get('domain', [])
+        Model = request.env['{dot}']
+        total = Model.search_count(domain)
+        records = Model.search(domain, offset=(page - 1) * limit, limit=limit, order='id desc')
+        data = records.read([{fields}])
+        return {{"list": data, "total": total}}
+
+    @http.route('{base}/create', type='json', auth='user')
+    def {short}_create(self, **kw):
+        """创建{label}"""
+        record = request.env['{dot}'].create(kw)
+        return {{"id": record.id}}
+
+    @http.route('{base}/write', type='json', auth='user')
+    def {short}_write(self, **kw):
+        """更新{label}"""
+        rec_id = kw.pop('id', None)
+        request.env['{dot}'].browse(rec_id).write(kw)
+        return {{"success": True}}
+
+    @http.route('{base}/unlink', type='json', auth='user')
+    def {short}_unlink(self, **kw):
+        """删除{label}"""
+        request.env['{dot}'].browse(kw.get('id')).unlink()
+        return {{"success": True}}
+
+"#,
+            base = api_base,
+            short = mod_short.replace('.', "_"),
+            dot = model_dot,
+            label = label,
+            fields = fields_py,
+        ));
+    }
+
+    format!(
+        r#"# -*- coding: utf-8 -*-
+# Part of DTCloud. See LICENSE file for full copyright and licensing details.
+
+import logging
+from dtcloud import http
+from dtcloud.http import request
+
+_logger = logging.getLogger(__name__)
+
+
+class {Pascal}Controller(http.Controller):
+    """{module_name} 模块对外 API（JSON-RPC）
+
+    与前端 Vue3 / Flutter 移动端 API 模块对应。
+    URL 规范: /api/<模块名>/<模型名>/<操作>
+    """
+
+{routes}
+"#,
+        Pascal = pascal,
+        module_name = module_name,
+        routes = routes,
+    )
 }
 
 fn generate_test_py(models: &[ModelDef]) -> String {
