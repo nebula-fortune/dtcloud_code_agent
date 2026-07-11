@@ -1694,7 +1694,7 @@ pub async fn global_search(
                             // 提取前后文
                             let chars: Vec<char> = line.chars().collect();
                             let col_char = chars.iter().take(col).map(|c| *c).collect::<String>().chars().count();
-                            let before: String = chars.iter().rev().skip(chars.len().saturating_sub(col_char)).take(30).collect::<Vec<_>>().iter().rev().collect();
+                            let before: String = chars.iter().rev().skip(chars.len().saturating_sub(col_char)).take(30).copied().collect::<Vec<_>>().iter().rev().collect();
                             let after: String = chars.iter().skip(col_char).take(60).collect();
                             results.push(SearchResult {
                                 file: file_path.replace(&format!("{}/", root_path), ""),
@@ -1716,11 +1716,170 @@ pub async fn global_search(
 
 /// 简单的正则匹配（仅支持 .* 和基础字符）。
 fn simple_regex_match(text: &str, pattern: &str) -> bool {
-    // 简化实现：用 contains 代替，避免引入 regex crate
-    // 完整正则支持需要前端处理或引入依赖
     let cleaned = pattern.replace(".*", "").replace(".", "");
-    if cleaned.is_empty() {
-        return true;
-    }
+    if cleaned.is_empty() { return true; }
     text.contains(&cleaned)
+}
+
+// ---------------------------------------------------------------------------
+// Agent 管理命令
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct AgentInfo {
+    pub name: String,
+    pub description: String,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub system_prompt: String,
+    pub is_builtin: bool,
+    pub is_subagent: bool,
+}
+
+/// 列出所有 Agent（内置 + 自定义）。
+#[tauri::command]
+pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
+    let mut agents = Vec::new();
+
+    // 内置 agents
+    agents.push(AgentInfo {
+        name: "build".into(),
+        description: "全权限构建模式 — 读写文件、运行命令".into(),
+        model: None,
+        provider: None,
+        system_prompt: "Full-access build agent.".into(),
+        is_builtin: true,
+        is_subagent: false,
+    });
+    agents.push(AgentInfo {
+        name: "plan".into(),
+        description: "只读规划模式 — 探查代码并生成计划".into(),
+        model: None,
+        provider: None,
+        system_prompt: "Read-only plan agent.".into(),
+        is_builtin: true,
+        is_subagent: false,
+    });
+    agents.push(AgentInfo {
+        name: "general".into(),
+        description: "通用助手 — 回答问题、提供建议".into(),
+        model: None,
+        provider: None,
+        system_prompt: "General assistant.".into(),
+        is_builtin: true,
+        is_subagent: false,
+    });
+    agents.push(AgentInfo {
+        name: "explore".into(),
+        description: "代码探索 — 快速浏览项目结构".into(),
+        model: None,
+        provider: None,
+        system_prompt: "Code explorer subagent.".into(),
+        is_builtin: true,
+        is_subagent: true,
+    });
+
+    // 自定义 agents（从 .dtcloud-code/agents/ 加载）
+    let home = std::env::var("HOME").unwrap_or_default();
+    let custom_dirs = [
+        format!("{home}/.dtcloud-code/agents"),
+        ".dtcloud-code/agents".to_string(),
+    ];
+
+    for dir in &custom_dirs {
+        let dir_path = Path::new(dir);
+        if !dir_path.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = std::fs::read_dir(dir_path) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.ends_with(".md") {
+                    continue;
+                }
+                let agent_name = name.trim_end_matches(".md").to_string();
+                let content = std::fs::read_to_string(&path).unwrap_or_default();
+                let (desc, model, provider, prompt) = parse_agent_md(&content);
+                agents.push(AgentInfo {
+                    name: agent_name,
+                    description: desc,
+                    model,
+                    provider,
+                    system_prompt: prompt,
+                    is_builtin: false,
+                    is_subagent: false,
+                });
+            }
+        }
+    }
+
+    Ok(agents)
+}
+
+/// 解析 agent markdown 文件（frontmatter + body）。
+fn parse_agent_md(content: &str) -> (String, Option<String>, Option<String>, String) {
+    let mut desc = String::new();
+    let mut model = None;
+    let mut provider = None;
+    let mut prompt = String::new();
+
+    if content.starts_with("---") {
+        let parts: Vec<&str> = content.splitn(3, "---").collect();
+        if parts.len() >= 3 {
+            let frontmatter = parts[1];
+            prompt = parts[2].trim().to_string();
+            for line in frontmatter.lines() {
+                let line = line.trim();
+                if let Some(v) = line.strip_prefix("description:") {
+                    desc = v.trim().trim_matches('"').to_string();
+                } else if let Some(v) = line.strip_prefix("model:") {
+                    model = Some(v.trim().trim_matches('"').to_string());
+                } else if let Some(v) = line.strip_prefix("provider:") {
+                    provider = Some(v.trim().trim_matches('"').to_string());
+                }
+            }
+        }
+    } else {
+        prompt = content.to_string();
+        // 第一段作为描述
+        desc = content.lines().next().unwrap_or("").trim().to_string();
+    }
+
+    (desc, model, provider, prompt)
+}
+
+/// 创建自定义 Agent。
+#[tauri::command]
+pub async fn create_agent(
+    name: String,
+    description: String,
+    system_prompt: String,
+    model: Option<String>,
+) -> Result<(), String> {
+    let dir = ".dtcloud-code/agents";
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败: {e}"))?;
+
+    let path = format!("{dir}/{name}.md");
+    let mut content = String::new();
+    content.push_str("---\n");
+    content.push_str(&format!("description: \"{description}\"\n"));
+    if let Some(m) = &model {
+        content.push_str(&format!("model: \"{m}\"\n"));
+    }
+    content.push_str("---\n\n");
+    content.push_str(&system_prompt);
+
+    std::fs::write(&path, content).map_err(|e| format!("写入失败: {e}"))?;
+    Ok(())
+}
+
+/// 删除自定义 Agent。
+#[tauri::command]
+pub async fn delete_agent(name: String) -> Result<(), String> {
+    let path = format!(".dtcloud-code/agents/{name}.md");
+    if Path::new(&path).exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("删除失败: {e}"))?;
+    }
+    Ok(())
 }

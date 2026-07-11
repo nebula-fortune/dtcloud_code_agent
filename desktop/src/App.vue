@@ -12,12 +12,13 @@ import SoloPanel from "./components/SoloPanel.vue";
 import ReviewPanel from "./components/ReviewPanel.vue";
 import SearchPanel from "./components/SearchPanel.vue";
 import CommandPalette from "./components/CommandPalette.vue";
+import AgentPanel from "./components/AgentPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -132,6 +133,11 @@ onBeforeUnmount(() => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <AgentPanel
+            v-if="bottomPanelVisible === 'agent'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -178,6 +184,11 @@ onBeforeUnmount(() => {
             @click="toggleBottomPanel('search')"
             title="全局搜索"
           >🔎</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'agent' }"
+            @click="toggleBottomPanel('agent')"
+            title="Agent 管理"
+          >🤖</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>

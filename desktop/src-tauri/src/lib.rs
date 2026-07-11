@@ -49,6 +49,10 @@ pub fn run() {
             commands::debug_run_tests,
             // 全局搜索
             commands::global_search,
+            // Agent 管理
+            commands::list_agents,
+            commands::create_agent,
+            commands::delete_agent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
