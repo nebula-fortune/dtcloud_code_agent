@@ -741,7 +741,7 @@ fn write_file(dir: &PathBuf, name: &str, content: &str, created: &mut Vec<String
 /// 生成 Vue3 前端代码（页面 + API 模块），返回 (相对路径, 内容) 列表。
 fn generate_vue_files(
     module_name: &str,
-    summary: &str,
+    _summary: &str,
     models: &[ModelDef],
 ) -> Option<Vec<(String, String)>> {
     if models.is_empty() {
@@ -755,7 +755,6 @@ fn generate_vue_files(
     let mut api_entries = Vec::new();
     for model in models {
         let mod_short = model.name.split('.').last().unwrap_or("model");
-        let view_short = to_camel_case(mod_short); // book → book
         let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
         let label = if model.description.is_empty() { mod_short } else { &model.description };
 
