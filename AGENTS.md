@@ -857,19 +857,238 @@ def migrate(cr, version):
     """)
 ```
 
-## HTTP 控制器 (Controller) 规范
+## HTTP 控制器 (Controller) 与对外 API 规范
+
+### Controller 基础
+
+DTCloud 模块通过 `controllers/` 目录暴露 HTTP API，供前端（DTCloud-Plus Vue3）或外部系统调用。
+
+### 路由类型（type）
+
+| type | 说明 | 请求格式 | 返回格式 |
+|------|------|---------|---------|
+| `json` | JSON-RPC（**Vue 前端推荐**） | `{"jsonrpc":"2.0","method":"call","params":{...}}` | `{"result": data}` 或 `{"error": {...}}` |
+| `http` | 普通 HTTP 请求 | query/form/body | 需手动 `Response`/`json.dumps` |
+
+### 认证模式（auth）
+
+| auth | 说明 | 适用场景 |
+|------|------|---------|
+| `user` | 需登录 session（**默认推荐**） | 管理后台所有接口 |
+| `public` | 无需登录，有 `public` 伪用户 | 官网、登录页 |
+| `none` | 无认证，无 session | 健康检查、manifest |
+
+### 标准 Controller 模板（JSON-RPC，Vue 前端对接）
 
 ```python
+# -*- coding: utf-8 -*-
+# Part of DTCloud. See LICENSE file for full copyright and licensing details.
+
+import json
+import logging
 from dtcloud import http
-from dtcloud.http import request
+from dtcloud.http import request, Response
+from dtcloud.exceptions import UserError, AccessError
+
+_logger = logging.getLogger(__name__)
 
 
-class LibraryController(http.Controller):
-    @http.route('/library/books', type='json', auth='user')
-    def list_books(self):
-        """获取图书列表"""
-        books = request.env['library.book'].search([])
-        return {'books': books.mapped('name')}
+class LibraryBookController(http.Controller):
+
+    # === 列表查询（分页）===
+    @http.route('/api/library/book/list', type='json', auth='user')
+    def list_books(self, **kwargs):
+        """获取图书列表（分页）
+
+        :param kwargs: page, limit, domain, fields
+        :return: {"list": [...], "total": N}
+        """
+        page = kwargs.get('page', 1)
+        limit = kwargs.get('limit', 20)
+        domain = kwargs.get('domain', [])
+        fields_list = kwargs.get('fields', ['id', 'name', 'author', 'isbn', 'publication_date'])
+
+        Book = request.env['library.book']
+        total = Book.search_count(domain)
+        offset = (page - 1) * limit
+        records = Book.search(domain, offset=offset, limit=limit, order='id desc')
+        data = records.read(fields_list)
+
+        return {"list": data, "total": total, "page": page, "limit": limit}
+
+    # === 创建记录 ===
+    @http.route('/api/library/book/create', type='json', auth='user')
+    def create_book(self, **kwargs):
+        """创建图书
+
+        :param kwargs: 字段键值对 {name, author, isbn, ...}
+        :return: {"id": 新记录ID}
+        """
+        vals = {
+            'name': kwargs.get('name'),
+            'author': kwargs.get('author', ''),
+            'isbn': kwargs.get('isbn', ''),
+            'publication_date': kwargs.get('publication_date'),
+        }
+        record = request.env['library.book'].create(vals)
+        return {"id": record.id}
+
+    # === 更新记录 ===
+    @http.route('/api/library/book/write', type='json', auth='user')
+    def write_book(self, **kwargs):
+        """更新图书
+
+        :param kwargs: id + 需更新的字段
+        :return: {"success": True}
+        """
+        book_id = kwargs.get('id')
+        vals = {k: v for k, v in kwargs.items() if k != 'id'}
+        request.env['library.book'].browse(book_id).write(vals)
+        return {"success": True}
+
+    # === 删除记录 ===
+    @http.route('/api/library/book/unlink', type='json', auth='user')
+    def unlink_book(self, **kwargs):
+        """删除图书
+
+        :param kwargs: {"id": 记录ID}
+        :return: {"success": True}
+        """
+        book_id = kwargs.get('id')
+        request.env['library.book'].browse(book_id).unlink()
+        return {"success": True}
+
+    # === 调用模型业务方法 ===
+    @http.route('/api/library/book/action_publish', type='json', auth='user')
+    def action_publish(self, **kwargs):
+        """批量发布图书（调用模型方法）
+
+        :param kwargs: {"ids": [1, 2, 3]}
+        :return: {"updated": N}
+        """
+        ids = kwargs.get('ids', [])
+        books = request.env['library.book'].browse(ids)
+        books.action_publish()
+        return {"updated": len(books)}
+```
+
+### Controller 注册
+
+```python
+# controllers/__init__.py
+from . import library_book
+
+# __init__.py（模块根）
+from . import controllers
+```
+
+### `__manifest__.py` 无需额外声明
+
+Controller 的路由由 DTCloud 自动注册（只要模块安装了且 `controllers/__init__.py` 正确导入）。
+
+### 对外 API URL 命名规范
+
+```
+/api/<模块名>/<模型名>/<操作>
+```
+
+| 操作 | HTTP 方法（逻辑上） | URL 示例 |
+|------|-------------------|---------|
+| 列表/分页 | RPC（POST JSON-RPC） | `/api/library/book/list` |
+| 详情 | RPC | `/api/library/book/read` |
+| 创建 | RPC | `/api/library/book/create` |
+| 更新 | RPC | `/api/library/book/write` |
+| 删除 | RPC | `/api/library/book/unlink` |
+| 业务方法 | RPC | `/api/library/book/action_publish` |
+| 搜索/过滤 | RPC | `/api/library/book/search` |
+
+### 返回格式规范
+
+**成功**（JSON-RPC 自动包装在 `result` 中）：
+```json
+{
+    "jsonrpc": "2.0",
+    "id": 123,
+    "result": {
+        "list": [...],
+        "total": 42
+    }
+}
+```
+
+**失败**（JSON-RPC 自动包装在 `error` 中）：
+```json
+{
+    "jsonrpc": "2.0",
+    "id": 123,
+    "error": {
+        "code": 200,
+        "message": "DTCloud Server Error",
+        "data": {
+            "name": "dtcloud.exceptions.UserError",
+            "message": "ISBN 不能为空"
+        }
+    }
+}
+```
+
+### 错误处理
+
+Controller 中抛出的 DTCloud 异常会自动转换为 JSON-RPC error：
+
+```python
+from dtcloud.exceptions import UserError, AccessError, ValidationError
+
+@http.route('/api/library/book/create', type='json', auth='user')
+def create_book(self, **kwargs):
+    if not kwargs.get('name'):
+        raise UserError('书名不能为空')        # → 200 错误码，前端收到 message
+    if not request.env.user.has_group('library_book.group_manager'):
+        raise AccessError('无权限创建图书')     # → 403
+    # ...
+```
+
+### Vue 前端对接（DTCloud-Plus）
+
+前端通过 `@/api` 封装的 axios 调用这些 JSON-RPC 接口：
+
+```typescript
+// src/api/modules/libraryBook.ts
+import http from "@/api";
+
+export const getBookListApi = (params: { page: number; limit: number }) => {
+  return http.post("/api/library/book/list", params);
+};
+export const createBookApi = (params: any) => {
+  return http.post("/api/library/book/create", params);
+};
+export const deleteBookApi = (id: number) => {
+  return http.post("/api/library/book/unlink", { id });
+};
+```
+
+### 普通 HTTP 路由（非 JSON-RPC）
+
+适用于文件下载、图片返回、第三方回调等：
+
+```python
+@http.route('/api/library/book/<int:book_id>/cover', type='http', auth='user')
+def get_book_cover(self, book_id):
+    """获取图书封面图片"""
+    book = request.env['library.book'].browse(book_id)
+    if not book.cover:
+        return request.not_found()
+    return request.send_file(book.cover, mimetype='image/jpeg')
+
+@http.route('/api/library/export', type='http', auth='user')
+def export_books(self, **kwargs):
+    """导出图书 Excel"""
+    content = request.env['library.book'].action_export()
+    headers = [
+        ('Content-Type', 'application/vnd.ms-excel'),
+        ('Content-Disposition', 'attachment; filename="books.xlsx"'),
+    ]
+    return request.make_response(content, headers)
 ```
 
 ## 常用模型速查（DTCloud 内置）

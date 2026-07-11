@@ -1442,6 +1442,82 @@ class TestLibraryBook(TransactionCase):
         self.assertEqual(self.book.state, 'published')
 ```
 
+## HTTP 控制器 (Controller) 与对外 API 规范
+
+### 路由类型与认证
+
+| type | 说明 | auth | 适用场景 |
+|------|------|------|---------|
+| `json` | JSON-RPC（Vue 前端推荐） | `user` | 管理后台所有接口 |
+| `http` | 普通 HTTP | `user`/`public` | 文件下载、图片、回调 |
+
+### JSON-RPC Controller 模板（Vue 前端对接）
+
+```python
+from dtcloud import http
+from dtcloud.http import request
+
+
+class LibraryBookController(http.Controller):
+
+    @http.route('/api/library/book/list', type='json', auth='user')
+    def list_books(self, **kw):
+        """获取图书列表（分页）"""
+        page = kw.get('page', 1)
+        limit = kw.get('limit', 20)
+        Book = request.env['library.book']
+        total = Book.search_count([])
+        records = Book.search([], offset=(page-1)*limit, limit=limit, order='id desc')
+        return {{"list": records.read(['id','name','author']), "total": total}}
+
+    @http.route('/api/library/book/create', type='json', auth='user')
+    def create_book(self, **kw):
+        """创建图书"""
+        record = request.env['library.book'].create(kw)
+        return {{"id": record.id}}
+
+    @http.route('/api/library/book/write', type='json', auth='user')
+    def write_book(self, **kw):
+        """更新图书"""
+        book_id = kw.pop('id')
+        request.env['library.book'].browse(book_id).write(kw)
+        return {{"success": True}}
+
+    @http.route('/api/library/book/unlink', type='json', auth='user')
+    def unlink_book(self, **kw):
+        """删除图书"""
+        request.env['library.book'].browse(kw.get('id')).unlink()
+        return {{"success": True}}
+```
+
+### Controller 注册
+
+```python
+# controllers/__init__.py
+from . import library_book
+# __init__.py（模块根）
+from . import controllers
+```
+
+### URL 命名规范
+
+```
+/api/<模块名>/<模型名>/<操作>
+```
+
+| 操作 | URL |
+|------|-----|
+| 列表/分页 | `/api/library/book/list` |
+| 创建 | `/api/library/book/create` |
+| 更新 | `/api/library/book/write` |
+| 删除 | `/api/library/book/unlink` |
+| 业务方法 | `/api/library/book/action_publish` |
+
+### 返回格式（JSON-RPC 自动包装）
+
+成功: `{{"result": {{"list": [...], "total": N}}}}`
+失败: `{{"error": {{"message": "错误信息"}}}}`
+
 ## 常用模型速查（DTCloud 内置）
 
 | 模型 | 说明 |

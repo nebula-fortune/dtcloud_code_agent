@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
+import { ToastProvider } from "./components/common/Toast";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
