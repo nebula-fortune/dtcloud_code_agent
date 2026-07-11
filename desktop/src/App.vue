@@ -113,6 +113,17 @@ const onPaletteCommand = (cmd: string) => {
   toggleBottomPanel(cmd as Panel);
 };
 
+// 快捷键帮助面板
+const shortcutsVisible = ref(false);
+
+const shortcuts = [
+  { keys: "Ctrl+P", desc: "跳转到文件" },
+  { keys: "Ctrl+Shift+P", desc: "命令面板" },
+  { keys: "Ctrl+Shift+F", desc: "全局搜索" },
+  { keys: "Ctrl+S", desc: "保存当前文件" },
+  { keys: "Ctrl+Shift+X", desc: "切换主题" },
+];
+
 const refreshStatusBar = async () => {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -183,6 +194,19 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onGlobalKeydown); 
     <StatusBar :data="statusBarData" />
     <!-- 命令面板 -->
     <CommandPalette :visible="paletteVisible" :mode="paletteMode" @close="paletteVisible = false" @open-file="onPaletteOpenFile" @run-command="onPaletteCommand" />
+    <!-- 快捷键帮助 -->
+    <div v-if="shortcutsVisible" class="shortcuts-overlay" @click="shortcutsVisible = false">
+      <div class="shortcuts-dialog" @click.stop>
+        <div class="shortcuts-hdr">⌨️ 快捷键</div>
+        <div class="shortcuts-body">
+          <div v-for="s in shortcuts" :key="s.keys" class="shortcut-row">
+            <kbd>{{ s.keys }}</kbd>
+            <span>{{ s.desc }}</span>
+          </div>
+        </div>
+        <button class="shortcuts-ok" @click="shortcutsVisible = false">知道了</button>
+      </div>
+    </div>
   </div>
   </ErrorBoundary>
 </template>
@@ -202,4 +226,14 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onGlobalKeydown); 
 .panel-tabs button:hover { background: rgba(255,255,255,0.06); color: var(--text-primary); }
 .panel-tabs button.active { background: rgba(233,69,96,0.15); color: var(--accent); border-left: 3px solid var(--accent); }
 .chat { flex: 1; }
+
+/* 快捷键帮助 */
+.shortcuts-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; display: flex; align-items: center; justify-content: center; }
+.shortcuts-dialog { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 10px; padding: 20px; min-width: 400px; }
+.shortcuts-hdr { font-size: 16px; font-weight: 700; color: var(--text-primary); margin-bottom: 16px; }
+.shortcuts-body { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.shortcut-row { display: flex; align-items: center; gap: 16px; font-size: 13px; }
+.shortcut-row kbd { background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; font-family: var(--font-mono); font-size: 12px; color: var(--accent); min-width: 120px; }
+.shortcut-row span { color: var(--text-primary); }
+.shortcuts-ok { width: 100%; padding: 8px; background: var(--accent); color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; }
 </style>

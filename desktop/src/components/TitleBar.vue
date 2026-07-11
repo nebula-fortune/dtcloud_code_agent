@@ -1,11 +1,17 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const appWindow = getCurrentWindow();
+const isDark = ref(document.documentElement.getAttribute("data-theme") !== "light");
 
 const minimize = () => appWindow.minimize();
 const toggleMaximize = () => appWindow.toggleMaximize();
 const close = () => appWindow.close();
+const toggleTheme = () => {
+  (window as any).toggleTheme();
+  isDark.value = !isDark.value;
+};
 </script>
 
 <template>
@@ -15,6 +21,7 @@ const close = () => appWindow.close();
       <span>DTCloud Code Agent</span>
     </div>
     <div class="controls">
+      <button class="ctrl-btn" @click="toggleTheme" title="切换主题">🌓</button>
       <button class="ctrl-btn" @click="minimize" title="最小化">─</button>
       <button class="ctrl-btn" @click="toggleMaximize" title="最大化">▢</button>
       <button class="ctrl-btn close" @click="close" title="关闭">✕</button>
