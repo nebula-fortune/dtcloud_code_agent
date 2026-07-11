@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { renderMarkdown, getFileIcon, getToolIcon, getLanguage, formatTime } from "../utils";
 import { ref, computed, watch, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -110,15 +111,7 @@ const scrollToSelected = () => {
   });
 };
 
-const getFileIcon = (name: string): string => {
-  const ext = name.split(".").pop()?.toLowerCase();
-  const icons: Record<string, string> = {
-    py: "🐍", rs: "🦀", js: "📜", ts: "📜", vue: "💚",
-    html: "🌐", css: "🎨", json: "📋", md: "📝", xml: "📄",
-    toml: "⚙️", yaml: "⚙️", yml: "⚙️", sh: "💻",
-  };
-  return icons[ext || ""] || "📄";
-};
+// getFileIcon from utils.ts
 </script>
 
 <template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { renderMarkdown, getFileIcon, getToolIcon, getLanguage, formatTime } from "../utils";
 import { ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -70,10 +71,7 @@ const stopTimer = () => {
   if (timer) { clearInterval(timer); timer = null; }
 };
 
-const formatTime = (s: number): string => {
-  const m = Math.floor(s / 60);
-  return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-};
+// formatTime from utils.ts
 
 // 启动 SOLO 任务
 const startSolo = async () => {
@@ -214,21 +212,7 @@ const reset = () => {
   elapsed.value = 0;
 };
 
-const renderMarkdown = (text: string): string => {
-  if (!text) return "";
-  let html = text;
-  html = html.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, "<pre><code>$2</code></pre>");
-  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-  html = html.replace(/^### (.+)$/gm, "<h3>$1</h3>");
-  html = html.replace(/^## (.+)$/gm, "<h2>$1</h2>");
-  html = html.replace(/^# (.+)$/gm, "<h1>$1</h1>");
-  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  html = html.replace(/^[-*] (.+)$/gm, "<li>$1</li>");
-  html = html.replace(/(<li>.*?<\/li>\n?)+/g, "<ul>$&</ul>");
-  html = html.replace(/\n\n/g, "</p><p>");
-  return `<p>${html}</p>`;
-};
+// renderMarkdown from utils.ts
 
 const examples = [
   "创建一个客户管理模块，包含客户模型、视图和权限",

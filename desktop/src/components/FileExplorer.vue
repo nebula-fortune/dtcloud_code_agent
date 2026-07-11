@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { renderMarkdown, getFileIcon, getToolIcon, getLanguage, formatTime } from "../utils";
 import { ref, onMounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -130,16 +131,7 @@ const ctxCopyPath = () => {
 // 递归渲染节点
 const renderNode = (node: FileNode, depth: number): void => {};
 
-const getFileIcon = (name: string, isDir: boolean): string => {
-  if (isDir) return "📁";
-  const ext = name.split(".").pop()?.toLowerCase();
-  const icons: Record<string, string> = {
-    py: "🐍", rs: "🦀", js: "📜", ts: "📜", vue: "💚",
-    html: "🌐", css: "🎨", json: "📋", md: "📝", xml: "📄",
-    toml: "⚙️", yaml: "⚙️", yml: "⚙️", sh: "💻", go: "🐹",
-  };
-  return icons[ext || ""] || "📄";
-};
+// getFileIcon from utils.ts
 
 onMounted(() => {
   document.addEventListener("click", closeContextMenu);

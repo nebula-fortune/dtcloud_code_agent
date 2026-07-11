@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { renderMarkdown, getFileIcon, getToolIcon, getLanguage, formatTime } from "../utils";
 import { ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -70,14 +71,7 @@ const onKeydown = (e: KeyboardEvent) => {
   }
 };
 
-const getFileIcon = (name: string): string => {
-  const ext = name.split(".").pop()?.toLowerCase();
-  const icons: Record<string, string> = {
-    py: "🐍", rs: "🦀", js: "📜", ts: "📜", vue: "💚",
-    html: "🌐", css: "🎨", json: "📋", md: "📝",
-  };
-  return icons[ext || ""] || "📄";
-};
+// getFileIcon from utils.ts
 
 const highlightText = (text: string): string => {
   if (!query.value) return text;

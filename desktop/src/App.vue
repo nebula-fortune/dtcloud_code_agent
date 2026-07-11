@@ -6,6 +6,7 @@ import TitleBar from "./components/TitleBar.vue";
 import StatusBar from "./components/StatusBar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import LoadingSkeleton from "./components/LoadingSkeleton.vue";
+import ErrorBoundary from "./components/ErrorBoundary.vue";
 
 // 按需加载组件（减少初始包体）
 const ChatPanel = defineAsyncComponent({
@@ -130,7 +131,8 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onGlobalKeydown); 
 </script>
 
 <template>
-  <div class="app">
+  <ErrorBoundary>
+    <div class="app">
     <TitleBar />
     <div class="main-layout">
       <FileExplorer class="sidebar" @open-file="onFileOpen" />
@@ -182,6 +184,7 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onGlobalKeydown); 
     <!-- 命令面板 -->
     <CommandPalette :visible="paletteVisible" :mode="paletteMode" @close="paletteVisible = false" @open-file="onPaletteOpenFile" @run-command="onPaletteCommand" />
   </div>
+  </ErrorBoundary>
 </template>
 
 <style scoped>

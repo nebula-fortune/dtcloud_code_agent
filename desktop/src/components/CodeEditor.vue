@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { renderMarkdown, getFileIcon, getToolIcon, getLanguage, formatTime } from "../utils";
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
 import * as monaco from "monaco-editor";
 import { invoke } from "@tauri-apps/api/core";
@@ -27,27 +28,9 @@ const activeTabId = ref<string>("");
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let completionProvider: monaco.IDisposable | null = null;
 
-const getLanguage = (path: string): string => {
-  const ext = path.split(".").pop()?.toLowerCase();
-  const map: Record<string, string> = {
-    rs: "rust", py: "python", js: "javascript", ts: "typescript",
-    vue: "html", html: "html", css: "css", json: "json",
-    md: "markdown", toml: "ini", xml: "xml", yaml: "yaml",
-    yml: "yaml", sh: "shell", go: "go", java: "java",
-    c: "c", cpp: "cpp", sql: "sql",
-  };
-  return map[ext || ""] || "plaintext";
-};
+// getLanguage from utils.ts
 
-const getFileIcon = (name: string): string => {
-  const ext = name.split(".").pop()?.toLowerCase();
-  const icons: Record<string, string> = {
-    py: "🐍", rs: "🦀", js: "📜", ts: "📜", vue: "💚",
-    html: "🌐", css: "🎨", json: "📋", md: "📝", xml: "📄",
-    toml: "⚙️", yaml: "⚙️", yml: "⚙️", sh: "💻", go: "🐹",
-  };
-  return icons[ext || ""] || "📄";
-};
+// getFileIcon from utils.ts
 
 // 打开文件（新 Tab 或切换到已有 Tab）
 const openFile = (path: string, content: string) => {

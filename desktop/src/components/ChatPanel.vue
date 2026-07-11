@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { renderMarkdown, getFileIcon, getToolIcon, getLanguage, formatTime } from "../utils";
 import { ref, nextTick, onMounted, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -98,11 +99,7 @@ const scrollToBottom = () => {
   });
 };
 
-const formatTime = (s: number): string => {
-  const m = Math.floor(s / 60);
-  const sec = s % 60;
-  return `${m.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}`;
-};
+// formatTime from utils.ts
 
 const startTimer = () => {
   elapsed.value = 0;
@@ -237,38 +234,10 @@ const stop = async () => {
   stopTimer();
 };
 
-const renderMarkdown = (text: string): string => {
-  let html = text;
-  html = html.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => `<pre><code>${c.trimEnd()}</code></pre>`);
-  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-  html = html.replace(/^### (.+)$/gm, "<h3>$1</h3>");
-  html = html.replace(/^## (.+)$/gm, "<h2>$1</h2>");
-  html = html.replace(/^# (.+)$/gm, "<h1>$1</h1>");
-  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  html = html.replace(/\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
-  html = html.replace(/^[-*] (.+)$/gm, "<li>$1</li>");
-  html = html.replace(/(<li>.*?<\/li>\n?)+/g, "<ul>$&</ul>");
-  html = html.replace(/^\d+\. (.+)$/gm, "<li>$1</li>");
-  html = html.replace(/\n\n/g, "</p><p>");
-  return `<p>${html}</p>`;
-};
+// renderMarkdown from utils.ts
 
 // 工具图标映射
-const getToolIcon = (name: string): string => {
-  const icons: Record<string, string> = {
-    bash: "💻", read_file: "📖", write_file: "📝", edit_file: "✏️",
-    grep: "🔍", glob: "📂", list_directory: "📁", search_replace: "🔄",
-    web_search: "🌐", web_fetch: "🌐", ask_user: "❓", todowrite: "📋",
-    code_review: "🔍", open_file: "📂", move_file: "📦", read_image: "🖼️",
-    list_symbols: "🔣", read_symbol: "🔣", find_references: "🔗",
-    trace_callers: "📞", trace_callees: "📞", trace_chain: "🔗",
-    blast_radius: "💥", file_dependencies: "📊", use_skill: "⚡",
-    plan_exit: "📋", auto_fix: "🔧", change_dir: "📁",
-    remember: "🧠", recall: "🧠", forget: "🧠",
-  };
-  return icons[name] || "⚙️";
-};
+// getToolIcon from utils.ts
 
 // 展开/折叠工具卡片
 const toggleToolCard = (card: ToolCard) => {
