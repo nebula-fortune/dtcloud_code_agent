@@ -249,13 +249,47 @@ pub async fn handle_slash_command(
             }
             SlashCommandResult::Continue
         }
+        "/" | "" => {
+            // 只输入 `/` 时显示可用命令提示
+            print_slash_help();
+            SlashCommandResult::Continue
+        }
         _ => {
             eprintln!(
-                "\x1b[33mUnknown command: {input}\x1b[0m  Type /help for available commands."
+                "\x1b[33m未知命令: {input}\x1b[0m  输入 /help 查看可用命令。"
             );
             SlashCommandResult::Continue
         }
     }
+}
+
+/// 打印斜杠命令帮助列表。
+fn print_slash_help() {
+    eprintln!("\x1b[1;36m可用斜杠命令:\x1b[0m");
+    eprintln!("  \x1b[1m/help\x1b[0m, /h        — 显示完整帮助");
+    eprintln!("  \x1b[1m/quit\x1b[0m, /q        — 退出");
+    eprintln!("  \x1b[1m/clear\x1b[0m           — 清空对话历史");
+    eprintln!("  \x1b[1m/undo\x1b[0m            — 撤销上一次自动提交");
+    eprintln!("  \x1b[1m/diff\x1b[0m            — 查看工作区差异");
+    eprintln!("  \x1b[1m/changes\x1b[0m         — 查看自动提交历史");
+    eprintln!("  \x1b[1m/discard\x1b[0m [path]  — 回滚单文件");
+    eprintln!("  \x1b[1m/mode\x1b[0m [name]     — 切换执行模式");
+    eprintln!("  \x1b[1m/agent\x1b[0m [name]    — 切换 agent 身份");
+    eprintln!("  \x1b[1m/plan\x1b[0m [task]     — Plan/Build 双主代理");
+    eprintln!("  \x1b[1m/model\x1b[0m [name]    — 切换模型");
+    eprintln!("  \x1b[1m/effort\x1b[0m [level]  — 调整 reasoning 强度");
+    eprintln!("  \x1b[1m/add-dir\x1b[0m [path]  — 添加可写目录");
+    eprintln!("  \x1b[1m/skill\x1b[0m [name]    — 列出/调用 skill");
+    eprintln!("  \x1b[1m/sessions\x1b[0m        — 列出会话");
+    eprintln!("  \x1b[1m/resume\x1b[0m <id>     — 恢复会话");
+    eprintln!("  \x1b[1m/distill\x1b[0m [focus] — 提炼 skill");
+    eprintln!("  \x1b[1m/compact\x1b[0m         — 压缩上下文");
+    eprintln!("  \x1b[1m/bg\x1b[0m <prompt>     — 后台执行任务");
+    eprintln!("  \x1b[1m/plugin\x1b[0m <action> — 管理插件");
+    eprintln!("  \x1b[1m/image\x1b[0m <path>    — 读取图片");
+    eprintln!();
+    eprintln!("  输入 \x1b[1m!<cmd>\x1b[0m 直接执行 shell 命令");
+    eprintln!("  输入 \x1b[1m/help\x1b[0m 查看完整帮助");
 }
 
 /// Handle `/bg <prompt>` | `/bg list` | `/bg drop <N>`.
