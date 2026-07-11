@@ -8,7 +8,7 @@ export function App() {
       {/* Header */}
       <header class="flex items-center gap-3 px-5 py-3 bg-surface border-b border-accent2 shrink-0">
         <h1 class="text-lg font-bold text-accent shrink-0">DTCloud Code Agent</h1>
-        <span class="text-xs text-muted hidden sm:inline truncate">DTCloud AI coding agent</span>
+        <span class="text-xs text-muted hidden sm:inline truncate">DTCloud 编码智能体</span>
         <div class="ml-auto flex items-center gap-2 text-xs text-muted">
           <span class="bg-accent2/50 px-2 py-0.5 rounded">v{__APP_VERSION__}</span>
         </div>

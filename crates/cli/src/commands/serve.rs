@@ -406,7 +406,7 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header><h1>DTCloud Code Agent</h1><span style="color:#666">DTCloud AI coding agent</span></header>
+<header><h1>DTCloud Code Agent</h1><span style="color:#666">DTCloud 编码智能体</span></header>
 <div id="chat"></div>
 <div id="input-area">
   <input id="input" type="text" placeholder="输入消息..." autofocus>
