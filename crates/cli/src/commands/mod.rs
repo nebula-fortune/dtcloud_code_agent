@@ -586,7 +586,25 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
     }
 
     eprintln!();
-    eprintln!("   下一步: cd {} && dtcode", project_dir.display());
+    // 检测 dtcode 是否在 PATH 上
+    let dtcode_on_path = std::process::Command::new("which")
+        .arg("dtcode")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let self_path = std::env::current_exe().ok();
+
+    if dtcode_on_path {
+        eprintln!("   下一步: cd {} && dtcode", project_dir.display());
+    } else if let Some(exe) = &self_path {
+        eprintln!("   下一步: cd {} && {}", project_dir.display(), exe.display());
+        eprintln!();
+        eprintln!("   💡 提示: dtcode 不在 PATH 中，已将完整路径显示在上方。");
+        eprintln!("   永久安装: sudo cp {} /usr/local/bin/dtcode", exe.display());
+        eprintln!("   或: export PATH=\"$PATH:{}\" >> ~/.bashrc", exe.parent().unwrap_or(std::path::Path::new(".")).display());
+    } else {
+        eprintln!("   下一步: cd {} && /home/nebula-dell/codes/dtcloud_code_agent/target/release/dtcode", project_dir.display());
+    }
 
     Ok(())
 }
