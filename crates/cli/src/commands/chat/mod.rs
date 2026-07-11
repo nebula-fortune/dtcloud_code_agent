@@ -785,20 +785,22 @@ pub async fn chat(
         let (sid_for_title, _run_errored, run_cancelled) = {
             let mut agent = agent.lock().await;
             let start = std::time::Instant::now();
-            let spinner = tokio::spawn({
+            let spinner = {
+                use std::io::Write;
                 let start = start;
-                async move {
+                tokio::task::spawn_blocking(move || {
                     loop {
-                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        std::thread::sleep(std::time::Duration::from_secs(1));
                         let elapsed = start.elapsed();
                         let secs = elapsed.as_secs();
                         let m = secs / 60;
                         let s = secs % 60;
-                        eprint!("\r\x1b[K⏱ 思考中 {:02}:{:02}", m, s);
-                        let _ = std::io::stderr().flush();
+                        let mut stderr = std::io::stderr().lock();
+                        let _ = write!(stderr, "\r\x1b[K⏱ 思考中 {:02}:{:02}", m, s);
+                        let _ = stderr.flush();
                     }
-                }
-            });
+                })
+            };
             let result = agent.run(&input).await;
             spinner.abort();
             let _ = spinner.await;
