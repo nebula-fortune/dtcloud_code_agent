@@ -119,8 +119,8 @@ enum Commands {
         planner: bool,
         /// Start a resumable Goal Mode task from this prompt (creates a new
         /// goal). Pair with `--resume <id>` to continue an existing goal.
-        #[arg(long)]
-        goal: bool,
+        #[arg(long = "goal-mode")]
+        goal_mode: bool,
         /// Resume an existing goal by id.
         #[arg(long)]
         resume: Option<String>,
@@ -365,12 +365,12 @@ async fn main() -> anyhow::Result<()> {
             max_steps,
             yolo,
             planner,
-            goal,
+            goal_mode,
             resume,
         }) => {
-            // Subcommand-level --goal/--resume override the global flags.
+            // Subcommand-level --goal-mode/--resume override the global flags.
             let sub_goal_id: Option<String> = resume.clone().or_else(|| {
-                if goal {
+                if goal_mode {
                     cli.goal.clone().or(Some("new".to_string()))
                 } else {
                     goal_id.clone()
