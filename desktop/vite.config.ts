@@ -13,5 +13,13 @@ export default defineConfig({
     target: "esnext",
     minify: "esbuild",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          monaco: ["monaco-editor"],
+          vendor: ["vue"],
+        },
+      },
+    },
   },
 });

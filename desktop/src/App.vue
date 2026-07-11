@@ -5,9 +5,13 @@ import CodeEditor from "./components/CodeEditor.vue";
 import TitleBar from "./components/TitleBar.vue";
 import StatusBar from "./components/StatusBar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
+import LoadingSkeleton from "./components/LoadingSkeleton.vue";
 
 // 按需加载组件（减少初始包体）
-const ChatPanel = defineAsyncComponent(() => import("./components/ChatPanel.vue"));
+const ChatPanel = defineAsyncComponent({
+  loader: () => import("./components/ChatPanel.vue"),
+  loadingComponent: LoadingSkeleton,
+});
 const TerminalPanel = defineAsyncComponent(() => import("./components/TerminalPanel.vue"));
 const DiffPanel = defineAsyncComponent(() => import("./components/DiffPanel.vue"));
 const GitPanel = defineAsyncComponent(() => import("./components/GitPanel.vue"));
