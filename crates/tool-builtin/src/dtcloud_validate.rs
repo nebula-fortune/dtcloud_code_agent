@@ -123,6 +123,25 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             }
         }
 
+        // 检测 dev server 是否在运行（--dev=reload 模式的热重载不能替代 -u）
+        // 说明：--dev=reload 只重载 Python 模块代码，不修改数据库表结构。
+        // 当模型字段变更、depends 变更、新增模块时，必须用 -u（update）或 -i（install）
+        // 才能让数据库 schema 同步。
+        let server_pid_file = framework.join(".dtcode-server.pid");
+        let server_running = server_pid_file.exists()
+            && std::fs::read_to_string(&server_pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .map(|pid| {
+                    std::path::Path::new(&format!("/proc/{pid}")).exists()
+                        || std::process::Command::new("kill")
+                            .args(["-0", &pid.to_string()])
+                            .output()
+                            .map(|o| o.status.success())
+                            .unwrap_or(false)
+                })
+                .unwrap_or(false);
+
         // 构建命令参数
         let mut cmd_args = vec![
             odoo_bin.to_string_lossy().to_string(),
@@ -175,10 +194,21 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             let has_error = lower.contains("traceback (most recent call last)")
                 || lower.contains("operationalerror")
                 || lower.contains("psycopg2.errors");
-            if has_error {
-                Ok(format!("⚠ {label}模块 '{}' 时出现错误（exit 0 但输出含 traceback）:\n\n{result}", args.module))
+
+            // 追加 server 运行状态提示
+            let server_hint = if server_running {
+                "\n\n💡 dev server 正在运行（--dev=reload）。Python 代码修改会自动生效。\n\
+                 如果修改了模型字段/depends，上面的 update 已经更新了数据库 schema，\n\
+                 server 会在下次请求时自动加载最新代码。"
             } else {
-                Ok(format!("✅ 模块 '{}' {label}成功\n\n{result}", args.module))
+                "\n\n💡 dev server 未运行。如需启动热重载开发服务器:\n\
+                 `dtcloud_server(action=\"start\")`"
+            };
+
+            if has_error {
+                Ok(format!("⚠ {label}模块 '{}' 时出现错误（exit 0 但输出含 traceback）:\n\n{result}{server_hint}", args.module))
+            } else {
+                Ok(format!("✅ 模块 '{}' {label}成功\n\n{result}{server_hint}", args.module))
             }
         } else {
             Ok(format!("❌ 模块 '{}' {label}失败 (exit code: {}):\n\n{result}", args.module, output.status.code().unwrap_or(-1)))

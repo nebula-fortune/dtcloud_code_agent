@@ -44,7 +44,7 @@ impl Default for DtcloudServer {
 
 #[derive(Deserialize)]
 struct Args {
-    /// 操作：start / stop / status
+    /// 操作：start / stop / status / restart / logs
     action: String,
     /// 端口号（start 时可选，默认 8069）。
     #[serde(default)]
@@ -62,11 +62,13 @@ impl dtcloud_code_core::tool::Tool for DtcloudServer {
 
     fn description(&self) -> &str {
         "Manage the DTCloud development server (persistent background process). \
-         Actions: `start` — launch dev server with --dev=reload,qweb,xml (hot-reload \
-         on file changes, no manual restart needed); `stop` — stop the running server; \
-         `status` — check if running + show recent logs. \
-         Use this once at the start of a development session, then edit code freely \
-         and the server auto-reloads. No need to restart after each edit."
+         Actions: `start` — launch dev server with --dev=reload,qweb,xml (hot-reload); \
+         `stop` — stop the running server; `restart` — stop + start (use after \
+         adding/removing modules or changing manifest depends); \
+         `status` — check if running + show recent logs; \
+         `logs` — show last 50 log lines (check for errors after edits). \
+         Use `start` once at session begin, then edit code freely (auto-reload). \
+         Use `restart` after structural changes (new fields/tables, manifest depends)."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -75,8 +77,8 @@ impl dtcloud_code_core::tool::Tool for DtcloudServer {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["start", "stop", "status"],
-                    "description": "start = launch dev server; stop = terminate; status = check running"
+                    "enum": ["start", "stop", "restart", "status", "logs"],
+                    "description": "start/stop/restart/status/logs"
                 },
                 "port": {
                     "type": "integer",
@@ -108,9 +110,11 @@ impl dtcloud_code_core::tool::Tool for DtcloudServer {
         match args.action.as_str() {
             "start" => start_server(args.port, args.database).await,
             "stop" => stop_server().await,
+            "restart" => restart_server(args.port, args.database).await,
             "status" => server_status().await,
+            "logs" => server_logs(50).await,
             other => Err(CoreError::ToolError(format!(
-                "unknown action '{other}'. Use: start, stop, status"
+                "unknown action '{other}'. Use: start, stop, restart, status, logs"
             ))),
         }
     }
@@ -246,13 +250,58 @@ async fn server_status() -> Result<String> {
             } else {
                 log.clone()
             };
+            // 检测日志中的错误
+            let has_error = tail.to_lowercase().contains("traceback")
+                || tail.to_lowercase().contains("error")
+                || tail.to_lowercase().contains("critical");
+            let status_line = if has_error {
+                "⚠ 运行中，但日志检测到错误（建议查看 logs）"
+            } else {
+                "✅ 运行正常"
+            };
             Ok(format!(
-                "✅ DTCloud dev server 运行中 (PID: {pid})\n\n\
+                "{status_line} (PID: {pid})\n\n\
                  **最近日志** (最后 30 行):\n```\n{tail}\n```"
             ))
         }
         None => Ok("⏸ DTCloud dev server 未运行。\n用 `dtcloud_server(action=\"start\")` 启动。".to_string()),
     }
+}
+
+/// 重启 server（stop + start）。
+async fn restart_server(port: Option<u16>, database: Option<String>) -> Result<String> {
+    // 如果 server 正在运行，先停止
+    if read_running_pid().is_some() {
+        stop_server().await?;
+        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+    }
+    // 重新启动
+    start_server(port, database).await
+}
+
+/// 查看最近日志（指定行数）。
+async fn server_logs(lines: usize) -> Result<String> {
+    let log = std::fs::read_to_string(log_file()).unwrap_or_default();
+    let all_lines: Vec<&str> = log.lines().collect();
+    let n = lines.min(all_lines.len());
+    let tail = if all_lines.len() > n {
+        all_lines[all_lines.len() - n..].join("\n")
+    } else {
+        log.clone()
+    };
+    // 高亮错误行
+    let formatted: String = tail.lines().map(|line| {
+        let lower = line.to_lowercase();
+        if lower.contains("error") || lower.contains("traceback") || lower.contains("critical") {
+            format!("🔴 {line}")
+        } else if lower.contains("warning") {
+            format!("🟡 {line}")
+        } else {
+            line.to_string()
+        }
+    }).collect::<Vec<_>>().join("\n");
+
+    Ok(format!("**最近 {n} 行日志**:\n```\n{formatted}\n```"))
 }
 
 /// 从 dtcloud.conf 读取数据库名。
