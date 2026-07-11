@@ -136,6 +136,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           onClick={openProject}
           className="text-xs text-muted hover:text-content"
           title="打开项目"
+          aria-label="打开项目"
         >
           <Icon name="folder" size={16} />
         </button>

@@ -52,6 +52,7 @@ export function InputArea({ onSend, onStop, streaming }: Props) {
         <button
           type="button"
           onClick={onStop}
+          aria-label="停止生成"
           className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors shrink-0 flex items-center gap-1.5"
           style={{ background: "var(--color-danger)" }}
         >
@@ -62,6 +63,7 @@ export function InputArea({ onSend, onStop, streaming }: Props) {
         <button
           type="submit"
           disabled={!text.trim()}
+          aria-label="发送消息"
           className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
           style={{ background: "var(--color-primary)" }}
         >

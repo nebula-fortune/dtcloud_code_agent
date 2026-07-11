@@ -85,6 +85,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           onClick={toggleTheme}
           className="p-1.5 rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
           title="切换主题"
+          aria-label="切换主题"
         >
           <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
         </button>
@@ -94,6 +95,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
             onClick={windowMinimize}
             className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface-3 transition-colors"
             title="最小化"
+            aria-label="最小化"
           >
             <svg width="12" height="12" viewBox="0 0 12 12">
               <rect y="5" width="12" height="2" fill="currentColor" />
@@ -103,6 +105,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
             onClick={windowToggleMaximize}
             className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface-3 transition-colors"
             title="最大化"
+            aria-label="最大化"
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
               <rect x="1" y="1" width="10" height="10" />
@@ -112,6 +115,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
             onClick={windowClose}
             className="w-8 h-8 flex items-center justify-center text-muted hover:bg-danger hover:text-white transition-colors"
             title="关闭"
+            aria-label="关闭"
           >
             <svg width="12" height="12" viewBox="0 0 12 12">
               <line x1="1" y1="1" x2="11" y2="11" stroke="currentColor" strokeWidth="1.5" />

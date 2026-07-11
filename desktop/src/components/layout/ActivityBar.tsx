@@ -28,6 +28,8 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
             key={panel.id}
             onClick={() => onPanelClick(panel.id)}
             title={panel.label}
+            aria-label={panel.label}
+            aria-pressed={isActive}
             className={`relative w-12 h-12 flex items-center justify-center rounded transition-colors ${
               isActive
                 ? "text-content bg-surface-3"

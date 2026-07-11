@@ -91,6 +91,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             }}
             onKeyDown={handleKeyDown}
             placeholder={mode === "file" ? "跳转到文件..." : "输入命令..."}
+            aria-label={mode === "file" ? "搜索文件" : "搜索命令"}
             className="flex-1 bg-transparent text-sm text-content outline-none"
           />
         </div>
