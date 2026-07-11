@@ -1178,8 +1178,13 @@ fn trim_to_first_section(content: &str) -> String {
 ///
 /// 与官方 `addons/` 目录区分：AI 创建的模块统一放到 `addons_ai/`，
 /// 启动时通过 `--addons-path=addons,addons_ai` 同时加载两者。
+/// 目录不存在时自动创建（首次访问时），避免 agent ls 报错。
 pub fn dtcloud_addons_ai_dir() -> PathBuf {
-    dtcloud_base_path().join("addons_ai")
+    let dir = dtcloud_base_path().join("addons_ai");
+    if !dir.exists() {
+        std::fs::create_dir_all(&dir).ok();
+    }
+    dir
 }
 
 /// 检测用户输入是否暗示 DTCloud 项目意图（用于框架未安装时提示）。
