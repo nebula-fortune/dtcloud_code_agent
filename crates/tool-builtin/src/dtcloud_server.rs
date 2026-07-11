@@ -183,8 +183,8 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
         .map_err(|e| CoreError::ToolError(format!("启动 dev server 失败: {e}")))?;
 
     let pid = child.id().unwrap_or(0);
-    // 等待一小段时间检查是否立即崩溃
-    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+    // 等待一段时间检查是否立即崩溃（DTCloud 加载大量模块需要几秒）
+    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
     // 检查进程是否还活着
     if std::path::Path::new(&format!("/proc/{pid}")).exists() || pid == 0 {

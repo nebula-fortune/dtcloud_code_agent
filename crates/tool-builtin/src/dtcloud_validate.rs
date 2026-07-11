@@ -189,14 +189,27 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
         }
 
         // 执行命令（用 venv 的 python，不依赖 shell activate）
-        let output = Command::new(&venv_python)
+        // 超时保护：install/update 可能因数据库锁、依赖下载等卡死，
+        // 300 秒足够完成绝大多数模块操作，超时后返回已捕获的输出。
+        let validate_future = Command::new(&venv_python)
             .args(&cmd_args)
             .current_dir(&framework)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()
-            .await
-            .map_err(|e| CoreError::ToolError(format!("执行 odoo-bin 失败: {e}")))?;
+            .output();
+
+        let output = match tokio::time::timeout(
+            tokio::time::Duration::from_secs(300),
+            validate_future,
+        ).await {
+            Ok(result) => result.map_err(|e| CoreError::ToolError(format!("执行 odoo-bin 失败: {e}")))?,
+            Err(_) => {
+                return Err(CoreError::ToolError(
+                    "模块安装/更新超时（300秒），可能原因: 数据库锁、网络下载依赖、死循环。\n\
+                     建议: 检查 PostgreSQL 是否正常运行，或增加 max_steps 后重试。".into()
+                ));
+            }
+        };
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);

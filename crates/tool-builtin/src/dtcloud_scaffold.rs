@@ -385,6 +385,7 @@ fn generate_model_py(model: &ModelDef, class_name: &str, mail_thread: bool) -> S
 # Part of DTCloud. See LICENSE file for full copyright and licensing details.
 
 from dtcloud import models, fields, api
+from dtcloud.exceptions import UserError, ValidationError
 
 
 class {class_name}(models.Model):
