@@ -591,7 +591,9 @@ fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> String {
     for model in models {
         let model_dot = &model.name;
         let mod_short = model_dot.split('.').last().unwrap_or("model");
-        let api_base = format!("/api/{}", module_name.replace('_', "/"));
+        // URL 基路径包含模型短名，避免多模型路由冲突：
+        // /api/library/management/book/list vs /api/library/management/loan/list
+        let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
         let label = if model.description.is_empty() { mod_short } else { &model.description };
 
         // 收集字段名（排除 One2many/Many2many 关系字段）
@@ -747,42 +749,47 @@ fn generate_vue_files(
     }
 
     let view_name = to_camel_case(module_name); // library_book → libraryBook
-    let primary_model = &models[0];
-    let _model_dot = &primary_model.name; // library.book
-    let api_base = format!("/api/{}", module_name.replace('_', "/")); // /api/library/book
-
     let mut files = Vec::new();
 
-    // 1. API 模块: src/api/modules/<module>.ts
-    let api_ts = format!(
-        r#"import http from "@/api";
+    // 1. API 模块: src/api/modules/<module>.ts — 为每个模型生成 CRUD API
+    let mut api_entries = Vec::new();
+    for model in models {
+        let mod_short = model.name.split('.').last().unwrap_or("model");
+        let view_short = to_camel_case(mod_short); // book → book
+        let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
+        let label = if model.description.is_empty() { mod_short } else { &model.description };
 
-// 获取{summary}列表
+        api_entries.push(format!(
+            r#"// 获取{label}列表
 export const get{View}ListApi = (params: any) => {{
   return http.post("{api_base}/list", params);
 }};
 
-// 创建{summary}
+// 创建{label}
 export const create{View}Api = (params: any) => {{
   return http.post("{api_base}/create", params);
 }};
 
-// 更新{summary}
+// 更新{label}
 export const edit{View}Api = (params: any) => {{
   return http.post("{api_base}/write", params);
 }};
 
-// 删除{summary}
+// 删除{label}
 export const delete{View}Api = (id: number) => {{
   return http.post("{api_base}/unlink", {{ id }});
 }};
 "#,
-        View = view_name,
-        api_base = api_base,
-    );
+            View = to_pascal_case(mod_short),
+            api_base = api_base,
+            label = label,
+        ));
+    }
+    let api_ts = format!("import http from \"@/api\";\n\n{}", api_entries.join("\n"));
     files.push((format!("src/api/modules/{module_name}.ts"), api_ts));
 
-    // 2. 页面: src/views/<module>/index.vue
+    // 2. 页面: src/views/<module>/index.vue — 用第一个模型的主视图
+    let primary_model = &models[0];
     let columns: String = {
         let mut cols = Vec::new();
         for f in primary_model.fields.iter().take(6) {
@@ -831,7 +838,7 @@ const columns = reactive<ColumnProps[]>([
 // 删除
 const handleDelete = async (row: any) => {{
   await ElMessageBox.confirm("确认删除该记录？", "提示");
-  await delete{View}Api(row.id);
+  await delete{PascalModel}Api(row.id);
   ElMessage.success("删除成功");
   proTable.value?.getTableList();
 }};
@@ -843,7 +850,7 @@ const openDrawer = (type: string, row?: any) => {{
 </script>
 "#,
         view_name = view_name,
-        View = view_name,
+        PascalModel = to_pascal_case(primary_model.name.split('.').last().unwrap_or("model")),
         module_name = module_name,
         columns = columns,
     );
@@ -868,7 +875,8 @@ fn generate_dart_api_files(
 
     let pascal = to_pascal_case(module_name); // LibraryBook
     let _model_dot = &models[0].name; // library.book
-    let api_base = format!("/api/{}", module_name.replace('_', "/"));
+    let mod_short = _model_dot.split('.').last().unwrap_or("model");
+    let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
 
     let mut files = Vec::new();
 
