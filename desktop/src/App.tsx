@@ -115,6 +115,10 @@ export function App() {
   }, [tabs, handleFileOpen]);
 
   const handleTabClose = useCallback((path: string) => {
+    const tab = tabs.find((t) => t.path === path);
+    if (tab?.dirty) {
+      if (!confirm(`"${tab.name}" 有未保存的更改，确定关闭？`)) return;
+    }
     setTabs((prev) => {
       const filtered = prev.filter((t) => t.path !== path);
       if (activeTabPath === path) {
@@ -122,7 +126,7 @@ export function App() {
       }
       return filtered;
     });
-  }, [activeTabPath]);
+  }, [tabs, activeTabPath]);
 
   const handleContentChange = useCallback((path: string, content: string) => {
     setTabs((prev) =>
