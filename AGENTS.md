@@ -129,10 +129,10 @@ from odoo import models, fields, api, _
     'application': False,                   # 是否为独立应用
     'auto_install': False,                  # 是否自动安装
     'license': 'LGPL-3',
-    'pre_init_hook': '_pre_init',           # 安装前钩子（v19+）
-    'post_init_hook': '_post_init',         # 安装后钩子（v19+）
+    'pre_init_hook': '_pre_init',           # 安装前钩子（v18+）
+    'post_init_hook': '_post_init',         # 安装后钩子（v18+）
     'uninstall_hook': '_uninstall',         # 卸载钩子
-    'assets': {                             # 前端资源包（v19+）
+    'assets': {                             # 前端资源包（v18+）
         'web.assets_backend': [
             'module_name/static/src/js/component.js',
             'module_name/static/src/css/style.css',
@@ -278,10 +278,10 @@ class LibraryBook(models.Model):
 | `fields.One2many` | 记录集 | 一对多 |
 | `fields.Many2many` | 记录集 | 多对多 |
 | `fields.Reference` | 记录 | 动态引用（多态外键） |
-| `fields.Many2oneReference` | `int` | 伪关联字段（无 FK，v19+） |
+| `fields.Many2oneReference` | `int` | 伪关联字段（无 FK，v18+） |
 | `fields.Json` | `dict` | JSON 数据 |
-| `fields.Properties` | `dict` | 动态属性（v19+ 增强） |
-| `fields.PropertiesDefinition` | `dict` | 动态属性定义（v19+） |
+| `fields.Properties` | `dict` | 动态属性（v18+） |
+| `fields.PropertiesDefinition` | `dict` | 动态属性定义（v18+） |
 
 ### 关键字段属性
 
@@ -338,37 +338,37 @@ class MyModel(models.Model):
 | `@api.model` | 模型级方法（不依赖具体记录） |
 | `@api.model_create_multi` | 批量创建优化 |
 | `@api.returns('model')` | 声明返回值类型 |
-| `@api.readonly` | 标记方法只读（不可写数据库，v19+） |
-| `@api.private` | 标记方法私有（外部 RPC 不可调用，v19+） |
-| `@api.ondelete(at_uninstall=False)` | 删除记录时回调（v19+，`at_uninstall` 控制卸载时是否触发） |
+| `@api.readonly` | 标记方法只读（不可写数据库，v18+） |
+| `@api.ondelete(at_uninstall=False)` | 删除记录时回调（v18+，`at_uninstall` 控制卸载时是否触发） |
 | `@api.autovacuum` | 标记方法为自动清理任务（定期执行） |
+| `@api.model_create_single` | 单条创建优化（DTCloud 18 独有，Odoo 19 已移除） |
 
-### Domain 对象（v19+ 推荐用法）
+> **注意**：`@api.private` 和后端 `Domain` 对象（`&`/`|`/`~` 运算符）是 Odoo 19 新特性，
+> DTCloud 18 **尚不支持**。Domain 过滤仍使用列表式 `[('field', '=', value)]`。
 
-Odoo 19 引入了 `Domain` 对象，替代旧的列表式 domain，支持 `&`/`|`/`~` 运算符，更直观：
+### Domain 过滤表达式
+
+DTCloud 18 使用列表式 domain（注意：Odoo 19 的 `Domain` 对象和 `&`/`|`/`~` 运算符 DTCloud 18 **尚不支持**）：
 
 ```python
-from dtcloud import Domain
-
-# 旧写法（列表式，仍兼容但不推荐）
+# 列表式 domain（DTCloud 18 标准写法）
 records = self.search([('active', '=', True), ('state', '=', 'draft')])
 
-# 新写法（Domain 对象，v19+）
-records = self.search(Domain('active', '=', True) & Domain('state', '=', 'draft'))
+# 前缀运算符：& (AND) | (OR) ! (NOT)
+records = self.search([
+    '&',
+    ('active', '=', True),
+    '|', ('state', '=', 'draft'), ('state', '=', 'published'),
+])
 
-# 常量
-Domain.TRUE   # 匹配全部
-Domain.FALSE  # 匹配空集
-
-# 运算符
-domain = (Domain('state', '=', 'draft') | Domain('state', '=', 'published')) & ~Domain('active', '=', False)
-
-# 在 name_search 等方法中返回 Domain
+# name_search 返回 domain 列表
 def _name_search(self, name, domain=None):
-    return Domain('name', 'ilike', name) & (domain or Domain.TRUE)
+    domain = domain or []
+    domain.append(('name', 'ilike', name))
+    return domain
 ```
 
-### `search_fetch()` 方法（v19+）
+### `search_fetch()` 方法（v18+）
 
 `search()` + `_read()` 合并，减少 SQL 查询次数：
 
@@ -377,7 +377,7 @@ def _name_search(self, name, domain=None):
 records = self.search(domain)
 data = records.read(['name', 'state'])
 
-# 新写法（一次查询，v19+）
+# 新写法（一次查询，v18+）
 records = self.search_fetch(domain, ['name', 'state'])
 ```
 

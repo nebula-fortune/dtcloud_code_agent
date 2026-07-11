@@ -955,21 +955,18 @@ record.write({{
 | `@api.onchange('field')` | 前端 onchange 事件 |
 | `@api.model` | 模型级方法（不依赖具体记录） |
 | `@api.model_create_multi` | 批量创建优化 |
-| `@api.readonly` | 只读方法（不可写数据库，v19+） |
-| `@api.private` | 私有方法（RPC 不可调用，v19+） |
-| `@api.ondelete(at_uninstall=False)` | 删除记录时回调（v19+） |
+| `@api.readonly` | 只读方法（不可写数据库，v18+） |
+| `@api.ondelete(at_uninstall=False)` | 删除记录时回调（v18+） |
 | `@api.autovacuum` | 自动清理任务（定期执行） |
+| `@api.model_create_single` | 单条创建优化（DTCloud 18 独有，Odoo 19 已移除） |
 
-### Domain 对象（v19+ 推荐用法）
+> **注意**：`@api.private` 和后端 `Domain` 对象（`&`/`|`/`~` 运算符）是 Odoo 19 新特性，
+> DTCloud 18 **尚不支持**。Domain 仍使用列表式 `[('field', '=', value)]`。
+
+### search_fetch 方法（v18+）
 
 ```python
-from dtcloud import Domain
-
-# 新写法：支持 & | ~ 运算符，比列表式更直观
-records = self.search(Domain('active', '=', True) & Domain('state', '=', 'draft'))
-domain = (Domain('state', '=', 'draft') | Domain('state', '=', 'published')) & ~Domain('active', '=', False)
-
-# search_fetch 合并 search+read（v19+，减少 SQL 查询）
+# search_fetch 合并 search+read（v18+，减少 SQL 查询）
 records = self.search_fetch(domain, ['name', 'state'])
 ```
 
