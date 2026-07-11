@@ -1,0 +1,273 @@
+//! `dtcloud_server` 工具：管理 DTCloud 常驻开发服务器。
+//!
+//! DTCloud 开发需要常驻 server（不是每次改完代码都 --stop-after-init）。
+//! 启动时带 --dev=reload,qweb,xml 实现文件修改自动重载：
+//! - Python 代码修改 → inotify/watchdog 监听 → 自动 reload 模型注册表
+//! - XML 视图修改 → --dev=xml 从文件读取而非数据库缓存
+//! - QWeb 模板修改 → --dev=qweb 从文件读取
+//!
+//! Actions:
+//! - `start`  — 启动 dev server（后台进程，热重载模式）
+//! - `stop`   — 停止 dev server
+//! - `status` — 查看运行状态（PID/端口/日志尾部）
+
+use dtcloud_code_core::dtcloud;
+use dtcloud_code_core::error::{CoreError, Result};
+use serde::Deserialize;
+use std::process::Stdio;
+use tokio::process::Command;
+
+/// PID 文件路径：~/.dtcloud-code/dtcloud/.dtcode-server.pid
+fn pid_file() -> std::path::PathBuf {
+    dtcloud::dtcloud_base_path().join(".dtcode-server.pid")
+}
+
+/// 日志文件路径：~/.dtcloud-code/dtcloud/.dtcode-server.log
+fn log_file() -> std::path::PathBuf {
+    dtcloud::dtcloud_base_path().join(".dtcode-server.log")
+}
+
+/// DTCloud dev server 管理工具。
+pub struct DtcloudServer;
+
+impl DtcloudServer {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for DtcloudServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Deserialize)]
+struct Args {
+    /// 操作：start / stop / status
+    action: String,
+    /// 端口号（start 时可选，默认 8069）。
+    #[serde(default)]
+    port: Option<u16>,
+    /// 数据库名（start 时可选，默认从 dtcloud.conf 读取）。
+    #[serde(default)]
+    database: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl dtcloud_code_core::tool::Tool for DtcloudServer {
+    fn name(&self) -> &str {
+        "dtcloud_server"
+    }
+
+    fn description(&self) -> &str {
+        "Manage the DTCloud development server (persistent background process). \
+         Actions: `start` — launch dev server with --dev=reload,qweb,xml (hot-reload \
+         on file changes, no manual restart needed); `stop` — stop the running server; \
+         `status` — check if running + show recent logs. \
+         Use this once at the start of a development session, then edit code freely \
+         and the server auto-reloads. No need to restart after each edit."
+    }
+
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["start", "stop", "status"],
+                    "description": "start = launch dev server; stop = terminate; status = check running"
+                },
+                "port": {
+                    "type": "integer",
+                    "description": "HTTP port (default 8069)"
+                },
+                "database": {
+                    "type": "string",
+                    "description": "Database name (default: from dtcloud.conf)"
+                }
+            },
+            "required": ["action"]
+        })
+    }
+
+    fn read_only(&self) -> bool {
+        false
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<String> {
+        let args: Args = serde_json::from_value(args)
+            .map_err(|e| CoreError::ToolError(format!("invalid args: {e}")))?;
+
+        if !dtcloud::detect_dtcloud() {
+            return Err(CoreError::ToolError(
+                "DTCloud framework not installed. Run `dtcode init dtcloud` first.".into(),
+            ));
+        }
+
+        match args.action.as_str() {
+            "start" => start_server(args.port, args.database).await,
+            "stop" => stop_server().await,
+            "status" => server_status().await,
+            other => Err(CoreError::ToolError(format!(
+                "unknown action '{other}'. Use: start, stop, status"
+            ))),
+        }
+    }
+}
+
+/// 读取已运行 server 的 PID（如果存在且进程活着）。
+fn read_running_pid() -> Option<u32> {
+    let pid_str = std::fs::read_to_string(pid_file()).ok()?;
+    let pid: u32 = pid_str.trim().parse().ok()?;
+    // Linux /proc 检测进程是否存在
+    if std::path::Path::new(&format!("/proc/{pid}")).exists() {
+        return Some(pid);
+    }
+    // macOS/其他: 尝试 kill -0（标准库不直接支持，用 Command 兜底）
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if alive {
+        return Some(pid);
+    }
+    // 进程已死，清理 stale PID 文件
+    let _ = std::fs::remove_file(pid_file());
+    None
+}
+
+/// 启动 dev server。
+async fn start_server(port: Option<u16>, database: Option<String>) -> Result<String> {
+    // 检查是否已有 server 在运行
+    if let Some(pid) = read_running_pid() {
+        return Ok(format!(
+            "⚠ DTCloud dev server 已在运行 (PID: {pid})。\n\
+             先用 `dtcloud_server(action=\"stop\")` 停止，或直接编辑代码（热重载已生效）。"
+        ));
+    }
+
+    let framework = dtcloud::dtcloud_base_path();
+    let venv_python = framework.join(".venv").join("bin").join("python");
+    let odoo_bin = framework.join("odoo-bin");
+    let port = port.unwrap_or(8069);
+    let db_name = database.unwrap_or_else(|| {
+        read_db_name().unwrap_or_else(|| "dtcloud_dev".to_string())
+    });
+
+    // 清空旧日志
+    let _ = std::fs::write(log_file(), "");
+
+    // 启动参数：--dev=reload,qweb,xml 实现热重载
+    let log_path = log_file();
+    let child = Command::new(&venv_python)
+        .arg(odoo_bin.to_string_lossy().as_ref())
+        .arg("-d").arg(&db_name)
+        .arg("--addons-path").arg("addons,addons_ai")
+        .arg("--dev=reload,qweb,xml")
+        .arg("--http-port").arg(port.to_string())
+        .arg("--db_host").arg("127.0.0.1")
+        .arg("--db_user").arg("dtcloud")
+        .arg("--db_password").arg("dtcloud")
+        .arg("--logfile").arg(log_path.to_string_lossy().as_ref())
+        .current_dir(&framework)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| CoreError::ToolError(format!("启动 dev server 失败: {e}")))?;
+
+    let pid = child.id().unwrap_or(0);
+    // 等待一小段时间检查是否立即崩溃
+    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+
+    // 检查进程是否还活着
+    if std::path::Path::new(&format!("/proc/{pid}")).exists() || pid == 0 {
+        // 写入 PID 文件
+        std::fs::write(pid_file(), pid.to_string())
+            .map_err(|e| CoreError::ToolError(format!("写入 PID 文件失败: {e}")))?;
+
+        // detach 子进程（不 wait）
+        std::mem::forget(child);
+
+        Ok(format!(
+            "✅ DTCloud dev server 已启动 (PID: {pid})\n\n\
+             - **端口**: http://localhost:{port}\n\
+             - **数据库**: {db_name}\n\
+             - **热重载**: 已启用（--dev=reload,qweb,xml）\n\
+             - **日志**: {log_path}\n\n\
+             现在编辑代码后无需重启，服务器会自动检测文件变更并重载：\n\
+             - Python 代码修改 → 自动重载模型注册表\n\
+             - XML 视图修改 → 从文件读取（非数据库缓存）\n\
+             - QWeb 模板修改 → 从文件读取\n\n\
+             安装新模块: `dtcloud_validate(action=\"install\", module=\"xxx\")`\n\
+             停止服务器: `dtcloud_server(action=\"stop\")`",
+            log_path = log_path.display(),
+        ))
+    } else {
+        // 进程已退出，读取日志
+        let log = std::fs::read_to_string(log_file()).unwrap_or_default();
+        let tail: String = log.chars().rev().take(2000).collect::<String>().chars().rev().collect();
+        Err(CoreError::ToolError(format!(
+            "dev server 启动后立即退出 (PID: {pid})。\n\
+             可能原因: 数据库未启动、端口被占、模块加载错误。\n\n\
+             日志尾部:\n{tail}"
+        )))
+    }
+}
+
+/// 停止 dev server。
+async fn stop_server() -> Result<String> {
+    match read_running_pid() {
+        Some(pid) => {
+            // 用 kill 命令发 SIGTERM（跨平台兼容）
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .output();
+            // 等待进程退出
+            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+            let _ = std::fs::remove_file(pid_file());
+            Ok(format!("✅ DTCloud dev server 已停止 (PID: {pid})"))
+        }
+        None => Ok("dev server 未在运行。".to_string()),
+    }
+}
+
+/// 查看 server 状态。
+async fn server_status() -> Result<String> {
+    match read_running_pid() {
+        Some(pid) => {
+            let log = std::fs::read_to_string(log_file()).unwrap_or_default();
+            // 取最后 30 行
+            let lines: Vec<&str> = log.lines().collect();
+            let tail: String = if lines.len() > 30 {
+                lines[lines.len() - 30..].join("\n")
+            } else {
+                log.clone()
+            };
+            Ok(format!(
+                "✅ DTCloud dev server 运行中 (PID: {pid})\n\n\
+                 **最近日志** (最后 30 行):\n```\n{tail}\n```"
+            ))
+        }
+        None => Ok("⏸ DTCloud dev server 未运行。\n用 `dtcloud_server(action=\"start\")` 启动。".to_string()),
+    }
+}
+
+/// 从 dtcloud.conf 读取数据库名。
+fn read_db_name() -> Option<String> {
+    let conf = std::fs::read_to_string(dtcloud::dtcloud_base_path().join("dtcloud.conf")).ok()?;
+    for line in conf.lines() {
+        let line = line.trim();
+        if let Some((key, val)) = line.split_once('=') {
+            if key.trim() == "db_name" {
+                let v = val.trim();
+                if !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
+}
