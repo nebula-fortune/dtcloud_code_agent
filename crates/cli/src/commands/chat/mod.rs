@@ -784,7 +784,33 @@ pub async fn chat(
         // Run agent.
         let (sid_for_title, _run_errored, run_cancelled) = {
             let mut agent = agent.lock().await;
+            let start = std::time::Instant::now();
+            let spinner = tokio::spawn({
+                let start = start;
+                async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        let elapsed = start.elapsed();
+                        let secs = elapsed.as_secs();
+                        let m = secs / 60;
+                        let s = secs % 60;
+                        eprint!("\r\x1b[K⏱ 思考中 {:02}:{:02}", m, s);
+                        let _ = std::io::stderr().flush();
+                    }
+                }
+            });
             let result = agent.run(&input).await;
+            spinner.abort();
+            let _ = spinner.await;
+            let elapsed = start.elapsed();
+            let secs = elapsed.as_secs();
+            if secs >= 1 {
+                let m = secs / 60;
+                let s = secs % 60;
+                eprintln!("\r\x1b[K✅ 完成（{:02}:{:02}）", m, s);
+            } else {
+                eprintln!("\r\x1b[K✅ 完成");
+            }
 
             // Collect session_id for title generation before dropping the lock.
             let sid = agent.session_id().to_string();

@@ -8,9 +8,12 @@ export function Chat() {
   const [streaming, setStreaming] = useState(false);
   const [currentAssistant, setCurrentAssistant] = useState('');
   const [toolAnnotations, setToolAnnotations] = useState<string[]>([]);
+  const [elapsed, setElapsed] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const msgId = useRef(0);
+  const timerRef = useRef<number | null>(null);
+  const startTimeRef = useRef(0);
 
   const scrollToBottom = useCallback(() => {
     setTimeout(() => {
@@ -20,6 +23,28 @@ export function Chat() {
     }, 10);
   }, []);
 
+  const stopTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const startTimer = useCallback(() => {
+    startTimeRef.current = Date.now();
+    setElapsed(0);
+    stopTimer();
+    timerRef.current = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
+    }, 1000);
+  }, [stopTimer]);
+
+  const formatElapsed = (seconds: number): string => {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
   const stop = useCallback(() => {
     // Cancel on the server side.
     fetch('/api/chat/cancel', { method: 'POST' }).catch(() => {});
@@ -28,6 +53,7 @@ export function Chat() {
       abortRef.current.abort();
       abortRef.current = null;
     }
+    stopTimer();
     setStreaming(false);
     // Save whatever assistant text was accumulated.
     if (currentAssistant.trim()) {
@@ -39,7 +65,7 @@ export function Chat() {
     }
     setCurrentAssistant('');
     setToolAnnotations([]);
-  }, [currentAssistant]);
+  }, [currentAssistant, stopTimer]);
 
   // Load session history on mount.
   useEffect(() => {
@@ -53,6 +79,11 @@ export function Chat() {
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Cleanup timer on unmount.
+  useEffect(() => {
+    return () => stopTimer();
+  }, [stopTimer]);
+
   const send = useCallback(async (text: string) => {
     if (streaming || !text.trim()) return;
 
@@ -61,6 +92,7 @@ export function Chat() {
     setStreaming(true);
     setCurrentAssistant('');
     setToolAnnotations([]);
+    startTimer();
     scrollToBottom();
 
     let assistantText = '';
@@ -101,6 +133,7 @@ export function Chat() {
             setToolAnnotations([]);
             setStreaming(false);
             abortRef.current = null;
+            stopTimer();
             scrollToBottom();
             break;
           case 'error':
@@ -111,6 +144,7 @@ export function Chat() {
             }]);
             setStreaming(false);
             abortRef.current = null;
+            stopTimer();
             scrollToBottom();
             break;
         }
@@ -127,8 +161,9 @@ export function Chat() {
       }]);
       setStreaming(false);
       abortRef.current = null;
+      stopTimer();
     }
-  }, [streaming, scrollToBottom]);
+  }, [streaming, scrollToBottom, startTimer, stopTimer]);
 
   return (
     <div class="flex flex-col flex-1 min-h-0">
@@ -139,6 +174,11 @@ export function Chat() {
         ))}
         {streaming && (
           <div class="flex flex-col gap-2">
+            {/* Timer indicator */}
+            <div class="flex items-center gap-2 text-xs text-muted px-1">
+              <span class="inline-block w-2 h-2 bg-green-400 rounded-full animate-pulse" />
+              <span>思考中 {formatElapsed(elapsed)}</span>
+            </div>
             {/* Tool annotations inline */}
             {toolAnnotations.length > 0 && (
               <div class="flex flex-wrap gap-1.5">
@@ -162,7 +202,10 @@ export function Chat() {
         )}
         {messages.length === 0 && !streaming && (
           <div class="flex items-center justify-center h-full text-muted text-sm">
-            发送消息开始对话
+            <div class="text-center space-y-2">
+              <div class="text-4xl">👋</div>
+              <div>发送消息开始对话</div>
+            </div>
           </div>
         )}
       </div>
