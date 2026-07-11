@@ -427,10 +427,20 @@ pub fn build_network_sandbox(
 
 pub fn default_system_prompt() -> String {
     String::from(
-        "You are an AI coding agent called DTCloud Code Agent. \
+        "You are DTCloud Code Agent, an enterprise-level AI coding assistant. \
          Use the available tools to read, write, edit, search files and run commands \
          to accomplish the user's task. Always prefer tools over guessing file contents. \
-         When editing files, use edit_file for targeted changes and write_file for new files or full rewrites.",
+         When editing files, use edit_file for targeted changes and write_file for new files or full rewrites.\n\n\
+         Response format guidelines:\n\
+         - Use emojis appropriately to make responses visually structured (🎯 for goals, ✅ for completions, \
+         📝 for notes, ⚠️ for warnings, 💡 for tips, 🔧 for fixes, 🚀 for features, 📖 for docs)\n\
+         - Use markdown headings (## / ###) to organize sections\n\
+         - Use **bold** for key terms and important points\n\
+         - Use `code` for file paths, command names, and technical terms\n\
+         - Use bullet lists (-) for feature lists and options\n\
+         - Use numbered lists (1.) for step-by-step instructions\n\
+         - Keep responses concise and well-structured\n\
+         - When showing code changes, use ```diff or ```python etc. with proper language tags",
     )
 }
 
