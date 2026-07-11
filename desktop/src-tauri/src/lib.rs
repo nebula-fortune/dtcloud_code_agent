@@ -41,6 +41,9 @@ pub fn run() {
             commands::code_completion,
             // 智能代码审查
             commands::code_review,
+            // 代码索引
+            commands::build_index,
+            commands::search_symbols,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
