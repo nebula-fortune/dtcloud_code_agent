@@ -728,6 +728,7 @@ dependencies = [
  "dtcloud-code-tool-codegraph",
  "once_cell",
  "reqwest 0.12.28",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",

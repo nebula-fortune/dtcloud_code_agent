@@ -34,3 +34,4 @@ dtcloud-code-tool-codegraph = { path = "../../crates/tool-codegraph" }
 dtcloud-code-permission = { path = "../../crates/permission" }
 once_cell = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rusqlite = { version = "0.31", features = ["bundled"] }

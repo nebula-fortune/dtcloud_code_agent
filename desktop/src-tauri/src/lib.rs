@@ -60,6 +60,15 @@ pub fn run() {
             commands::list_skills,
             commands::create_skill,
             commands::delete_skill,
+            // Rules
+            commands::list_rules,
+            commands::save_rule,
+            commands::create_rule,
+            commands::delete_rule,
+            // Memories
+            commands::list_memories,
+            commands::set_memory,
+            commands::delete_memory,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

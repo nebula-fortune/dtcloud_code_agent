@@ -14,12 +14,14 @@ import SearchPanel from "./components/SearchPanel.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import AgentPanel from "./components/AgentPanel.vue";
 import SkillsPanel from "./components/SkillsPanel.vue";
+import RulesPanel from "./components/RulesPanel.vue";
+import MemoriesPanel from "./components/MemoriesPanel.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
 
 // 面板切换
-type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills";
+type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search" | "agent" | "skills" | "rules" | "memories";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
 
@@ -144,6 +146,16 @@ onBeforeUnmount(() => {
             :visible="true"
             @close="bottomPanelVisible = null"
           />
+          <RulesPanel
+            v-if="bottomPanelVisible === 'rules'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
+          <MemoriesPanel
+            v-if="bottomPanelVisible === 'memories'"
+            :visible="true"
+            @close="bottomPanelVisible = null"
+          />
         </div>
       </div>
 
@@ -200,6 +212,16 @@ onBeforeUnmount(() => {
             @click="toggleBottomPanel('skills')"
             title="技能"
           >⚡</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'rules' }"
+            @click="toggleBottomPanel('rules')"
+            title="规则"
+          >📋</button>
+          <button
+            :class="{ active: bottomPanelVisible === 'memories' }"
+            @click="toggleBottomPanel('memories')"
+            title="记忆"
+          >🧠</button>
         </div>
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>
