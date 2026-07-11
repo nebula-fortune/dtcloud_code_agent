@@ -516,12 +516,12 @@ async function send() {
   try {
     const r = await fetch('/api/chat/stream', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message:text})});
     const reader = r.body.getReader(); const dec = new TextDecoder();
-    let buf = ''; let cur = addMsg('', 'assistant');
+    let buf = ''; let cur = addMsg('', 'assistant'); let rawText = '';
     function handle(type, data) {
-      if (type === 'text') { cur.innerHTML = parseMd(cur.textContent + data); }
+      if (type === 'text') { rawText += data; cur.innerHTML = parseMd(rawText); }
       else if (type === 'tool_call') { addMsg('⚙ ' + JSON.parse(data).name, 'tool'); }
       else if (type === 'tool_result') { const j = JSON.parse(data); addMsg('  ✓ ' + j.name + (j.result ? ' — ' + j.result.slice(0,100) : ''), 'tool'); }
-      else if (type === 'done') { cur.innerHTML = parseMd(cur.textContent); }
+      else if (type === 'done') { cur.innerHTML = parseMd(rawText); }
       else if (type === 'error') { addMsg('错误: ' + data, 'assistant'); }
       chat.scrollTop = chat.scrollHeight;
     }
