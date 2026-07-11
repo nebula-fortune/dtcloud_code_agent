@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, onMounted, onBeforeUnmount } from "vue";
 import FileExplorer from "./components/FileExplorer.vue";
 import CodeEditor from "./components/CodeEditor.vue";
 import ChatPanel from "./components/ChatPanel.vue";
@@ -11,6 +11,7 @@ import BrowserPanel from "./components/BrowserPanel.vue";
 import SoloPanel from "./components/SoloPanel.vue";
 import ReviewPanel from "./components/ReviewPanel.vue";
 import SearchPanel from "./components/SearchPanel.vue";
+import CommandPalette from "./components/CommandPalette.vue";
 
 const currentFile = ref<string>("");
 const fileContent = ref<string>("");
@@ -19,6 +20,10 @@ const fileContent = ref<string>("");
 type Panel = "chat" | "terminal" | "diff" | "git" | "browser" | "solo" | "review" | "search";
 const activePanel = ref<Panel>("chat");
 const bottomPanelVisible = ref<Panel | null>(null);
+
+// 命令面板
+const paletteVisible = ref(false);
+const paletteMode = ref<"file" | "command">("file");
 
 const onFileOpen = (path: string, content: string) => {
   currentFile.value = path;
@@ -32,6 +37,50 @@ const toggleBottomPanel = (panel: Panel) => {
     bottomPanelVisible.value = panel;
   }
 };
+
+// 全局快捷键
+const onGlobalKeydown = (e: KeyboardEvent) => {
+  // Ctrl+P: 跳转文件
+  if ((e.ctrlKey || e.metaKey) && e.key === "p" && !e.shiftKey) {
+    e.preventDefault();
+    paletteMode.value = "file";
+    paletteVisible.value = true;
+  }
+  // Ctrl+Shift+P: 命令面板
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "P" || e.key === "p")) {
+    e.preventDefault();
+    paletteMode.value = "command";
+    paletteVisible.value = true;
+  }
+  // Ctrl+Shift+F: 搜索
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "F" || e.key === "f")) {
+    e.preventDefault();
+    toggleBottomPanel("search");
+  }
+};
+
+const onPaletteOpenFile = (path: string) => {
+  // 触发文件树打开
+  currentFile.value = path;
+};
+
+const onPaletteCommand = (cmd: string) => {
+  if (cmd === "save") return;
+  if (cmd === "chat") {
+    activePanel.value = "chat";
+    bottomPanelVisible.value = null;
+    return;
+  }
+  toggleBottomPanel(cmd as Panel);
+};
+
+onMounted(() => {
+  window.addEventListener("keydown", onGlobalKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onGlobalKeydown);
+});
 </script>
 
 <template>
@@ -133,6 +182,15 @@ const toggleBottomPanel = (panel: Panel) => {
         <ChatPanel v-show="activePanel === 'chat'" class="chat" />
       </div>
     </div>
+
+    <!-- 命令面板 -->
+    <CommandPalette
+      :visible="paletteVisible"
+      :mode="paletteMode"
+      @close="paletteVisible = false"
+      @open-file="onPaletteOpenFile"
+      @run-command="onPaletteCommand"
+    />
   </div>
 </template>
 
