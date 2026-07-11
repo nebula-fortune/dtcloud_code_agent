@@ -62,19 +62,19 @@ impl Approver for StdinApprover {
 pub fn prompt_approval(tool_name: &str, subject: &str, read_only: bool) -> Approval {
     eprintln!();
     if read_only {
-        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (read-only)");
+        eprintln!("\x1b[1;33m⚠ 需要授权:\x1b[0m \x1b[1m{tool_name}\x1b[0m（只读）");
     } else {
-        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (writes)");
+        eprintln!("\x1b[1;33m⚠ 需要授权:\x1b[0m \x1b[1m{tool_name}\x1b[0m（写入）");
     }
     if !subject.is_empty() {
-        eprintln!("  Subject: {subject}");
+        eprintln!("  操作: {subject}");
     }
     eprintln!();
-    eprintln!("  \x1b[1m1\x1b[0m) Allow once");
-    eprintln!("  \x1b[1m2\x1b[0m) Allow for session");
-    eprintln!("  \x1b[1m3\x1b[0m) Always allow (persist)");
-    eprintln!("  \x1b[1m4\x1b[0m) Deny");
-    eprint!("\n  Choice [1]: ");
+    eprintln!("  \x1b[1m1\x1b[0m) 允许一次");
+    eprintln!("  \x1b[1m2\x1b[0m) 本次会话允许");
+    eprintln!("  \x1b[1m3\x1b[0m) 始终允许（持久化）");
+    eprintln!("  \x1b[1m4\x1b[0m) 拒绝");
+    eprint!("\n  选择 [1]: ");
 
     io::stderr().flush().ok();
 

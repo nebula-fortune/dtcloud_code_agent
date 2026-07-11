@@ -106,7 +106,7 @@ fn prompt_blocking(tool_name: &str, subject: &str, read_only: bool) -> Approval 
         MoveTo(0, top),
         Clear(ClearType::FromCursorDown),
         Print(format!(
-            "\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m ({kind})\n\r  {subj_display}\n\r  \x1b[1m1\x1b[0m=once  \x1b[1m2\x1b[0m=session  \x1b[1m3\x1b[0m=always  \x1b[1m4\x1b[0m/other=deny"
+            "\x1b[1;33m⚠ 需要授权:\x1b[0m \x1b[1m{tool_name}\x1b[0m ({kind})\n\r  {subj_display}\n\r  \x1b[1m1\x1b[0m=一次  \x1b[1m2\x1b[0m=会话  \x1b[1m3\x1b[0m=始终  \x1b[1m4\x1b[0m/其他=拒绝"
         )),
         RestorePosition,
     );
