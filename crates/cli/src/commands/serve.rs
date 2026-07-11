@@ -441,34 +441,47 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <title>DTCloud Code Agent</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
-  header { padding: 12px 20px; background: #16213e; border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  header h1 { font-size: 18px; color: #e94560; }
-  .mode-btn { padding: 4px 12px; border: 1px solid #0f3460; border-radius: 4px; background: transparent; color: #aaa; cursor: pointer; font-size: 12px; }
-  .mode-btn:hover { border-color: #e94560; color: #fff; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: #0f0f1a; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 14px 24px; background: linear-gradient(135deg, #16162e, #1a1a3e); border-bottom: 1px solid #2a2a5a; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; color: #e94560; font-weight: 700; letter-spacing: 0.5px; }
+  header .subtitle { color: #888; font-size: 12px; }
+  .mode-btn { padding: 4px 14px; border: 1px solid #3a3a6a; border-radius: 6px; background: transparent; color: #999; cursor: pointer; font-size: 12px; transition: all 0.2s; }
+  .mode-btn:hover { border-color: #e94560; color: #fff; background: rgba(233,69,96,0.1); }
   .mode-btn.active { background: #e94560; color: #fff; border-color: #e94560; }
   #mode-label { font-size: 12px; color: #666; margin-left: auto; }
-  #chat { flex: 1; overflow-y: auto; padding: 20px; }
-  .msg { margin-bottom: 16px; padding: 12px 16px; border-radius: 8px; max-width: 80%; white-space: pre-wrap; overflow-wrap: break-word; }
-  .user { background: #0f3460; margin-left: auto; }
-  .assistant { background: #16213e; margin-right: auto; }
+  #chat { flex: 1; overflow-y: auto; padding: 24px; scroll-behavior: smooth; }
+  #chat::-webkit-scrollbar { width: 6px; }
+  #chat::-webkit-scrollbar-track { background: transparent; }
+  #chat::-webkit-scrollbar-thumb { background: #3a3a6a; border-radius: 3px; }
+  .msg { margin-bottom: 12px; padding: 14px 18px; border-radius: 12px; max-width: 85%; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.6; animation: fadeIn 0.3s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .user { background: linear-gradient(135deg, #1a1a4e, #2a1a4e); margin-left: auto; border-bottom-right-radius: 4px; }
+  .assistant { background: linear-gradient(135deg, #1a1a2e, #1a1a3e); margin-right: auto; border-bottom-left-radius: 4px; border: 1px solid #2a2a5a; }
   .assistant p { margin: 0 0 8px 0; }
   .assistant p:last-child { margin-bottom: 0; }
-  .assistant code { background: #0a0a1a; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
-  .assistant pre { background: #0a0a1a; padding: 12px; border-radius: 6px; overflow-x: auto; margin: 8px 0; }
+  .assistant h1, .assistant h2, .assistant h3 { color: #fff; margin: 16px 0 8px 0; }
+  .assistant h1 { font-size: 18px; }
+  .assistant h2 { font-size: 16px; border-bottom: 1px solid #2a2a5a; padding-bottom: 4px; }
+  .assistant h3 { font-size: 14px; }
+  .assistant code { background: #2a2a5a; padding: 2px 6px; border-radius: 4px; font-size: 13px; font-family: 'JetBrains Mono', 'Fira Code', monospace; }
+  .assistant pre { background: #0a0a1a; padding: 14px; border-radius: 8px; overflow-x: auto; margin: 10px 0; border: 1px solid #2a2a5a; }
   .assistant pre code { background: none; padding: 0; }
-  .assistant a { color: #e94560; }
+  .assistant a { color: #e94560; text-decoration: none; }
+  .assistant a:hover { text-decoration: underline; }
   .assistant ul, .assistant ol { margin: 8px 0 8px 20px; padding-left: 20px; }
   .assistant li { margin: 4px 0; }
-  .assistant blockquote { border-left: 3px solid #e94560; padding-left: 12px; color: #aaa; margin: 8px 0; }
+  .assistant blockquote { border-left: 3px solid #e94560; padding-left: 14px; color: #aaa; margin: 10px 0; background: rgba(233,69,96,0.05); border-radius: 0 4px 4px 0; padding: 8px 14px; }
   .assistant strong { color: #fff; }
   .assistant em { color: #ccc; }
-  .tool { background: #1a3a1a; margin-right: auto; font-size: 13px; color: #80c080; }
-  #input-area { padding: 12px 20px; background: #16213e; border-top: 1px solid #0f3460; display: flex; gap: 8px; }
-  #input { flex: 1; padding: 10px 14px; border: 1px solid #0f3460; border-radius: 6px; background: #1a1a2e; color: #e0e0e0; font-size: 14px; outline: none; }
+  .assistant hr { border: none; border-top: 1px solid #2a2a5a; margin: 16px 0; }
+  .tool { background: rgba(26, 58, 26, 0.6); margin-right: auto; font-size: 12px; color: #80c080; padding: 6px 14px; border-radius: 6px; border: 1px solid rgba(128, 192, 128, 0.2); font-family: 'JetBrains Mono', 'Fira Code', monospace; }
+  #input-area { padding: 14px 24px; background: #16162e; border-top: 1px solid #2a2a5a; display: flex; gap: 10px; }
+  #input { flex: 1; padding: 12px 16px; border: 1px solid #3a3a6a; border-radius: 8px; background: #0f0f1a; color: #e0e0e0; font-size: 14px; outline: none; transition: border-color 0.2s; }
   #input:focus { border-color: #e94560; }
-  button { padding: 10px 20px; background: #e94560; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
-  button:hover { background: #c73850; }
+  #input::placeholder { color: #555; }
+  button { padding: 12px 24px; background: linear-gradient(135deg, #e94560, #c73850); color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600; transition: all 0.2s; }
+  button:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(233,69,96,0.3); }
+  button:active { transform: translateY(0); }
 </style>
 </head>
 <body>
