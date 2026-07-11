@@ -123,8 +123,17 @@ pub async fn chat(
         tokio::sync::mpsc::unbounded_channel::<(usize, dtcloud_code_core::bg_session::BgStatus)>();
 
     // Print welcome.
-    eprintln!("\x1b[1mDTCloud Code Agent\x1b[0m — AI 编码助手");
-    eprintln!("输入你的问题，按 Enter 发送。Ctrl-C 取消，Ctrl-D 退出。\n");
+    eprintln!("\x1b[1m你好！👋\x1b[0m");
+    eprintln!("\x1b[1m很高兴见到你！\x1b[0m我是 \x1b[1;36mDTCloudCodeAgent\x1b[0m，一个专注于 \x1b[1;33mDTCloud 框架\x1b[0m（基于 Odoo）开发的 AI 编码助手。");
+    eprintln!();
+    eprintln!("我可以帮你完成以下工作：");
+    eprintln!("  \x1b[32m🚀\x1b[0m \x1b[1mDTCloud 模块开发\x1b[0m — 模型定义、视图创建、向导、报表等");
+    eprintln!("  \x1b[32m🐍\x1b[0m \x1b[1mPython 编码\x1b[0m — 遵循 PEP8 和 DTCloud 开发规范");
+    eprintln!("  \x1b[32m🎨\x1b[0m \x1b[1m前端开发\x1b[0m — OWL/JavaScript、QWeb/XML 模板、CSS");
+    eprintln!("  \x1b[32m🔧\x1b[0m \x1b[1m代码审查与优化\x1b[0m — 确保代码质量和性能");
+    eprintln!("  \x1b[32m📐\x1b[0m \x1b[1m架构设计\x1b[0m — 模块划分、继承关系、安全权限");
+    eprintln!();
+    eprintln!("请随时告诉我你的需求，我会全力协助！\x1b[1m有什么我可以帮你开始的吗？\x1b[0m\n");
 
     // Auto-distill trigger (对标 MiMo `auto-dream.ts` `shouldAutoDistill`).
     // One-shot check at session start: if `[distill].auto` is on AND the last
