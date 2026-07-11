@@ -122,8 +122,10 @@ fn parse_errors(output: &str) -> Vec<String> {
     let mut errors = Vec::new();
     for cap in re.captures_iter(output) {
         let line = cap[0].to_string();
-        if line.len() > 200 {
-            errors.push(format!("{}…", &line[..200]));
+        // 按字符(非字节)截断，避免中文编译错误输出在多字节字符中间切断 panic。
+        if line.chars().count() > 200 {
+            let truncated: String = line.chars().take(200).collect();
+            errors.push(format!("{truncated}…"));
         } else {
             errors.push(line);
         }

@@ -6,29 +6,25 @@
 use crate::message::Message;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 /// Monotonic counter to guarantee uniqueness within the same nanosecond.
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Base data directory.
-fn data_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = PathBuf::from(home).join(".dtcloud-code");
-    std::fs::create_dir_all(&dir).ok();
-    dir
-}
+/// 全局缓存的 SQLite 连接 + schema 初始化标记。
+///
+/// 之前每次 `with_db` 都 `Connection::open` + 跑 CREATE TABLE/ALTER，
+/// 在 agent 的 hot loop（persist_message 每条消息一次）里开销很大。
+/// 改为 OnceCell 缓存一个 Connection，schema 只在首次打开时初始化。
+static DB: std::sync::OnceLock<Mutex<rusqlite::Connection>> = std::sync::OnceLock::new();
 
-/// Path to the `SQLite` database.
-fn db_path() -> PathBuf {
-    data_dir().join("sessions.db")
-}
-
-/// Run a closure with a fresh `SQLite` connection (schema created on first use).
-fn with_db<F, T>(f: F) -> Result<T, Box<dyn std::error::Error>>
-where
-    F: FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
-{
-    let conn = rusqlite::Connection::open(db_path())?;
+/// 获取或创建全局缓存的 SQLite 连接（首次调用时初始化 schema）。
+fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
+    if let Some(m) = DB.get() {
+        return Ok(m);
+    }
+    let conn = rusqlite::Connection::open(db_path())
+        .map_err(|e| format!("open db failed: {e}"))?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS sessions (
             id          TEXT NOT NULL,
@@ -42,17 +38,41 @@ where
             PRIMARY KEY (id, seq)
         );
         CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);",
-    )?;
-    // Schema migration: add `title` and `ai_named` columns for AI-generated
-    // session titles (phase 30 session_title). SQLite ignores redundant
-    // ADD COLUMN when the column already exists, but throws on re-add; we
-    // swallow the error as the pragmatic "IF NOT EXISTS" equivalent.
-    conn.execute_batch(
-        "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT '';
-         ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0;",
-    )
-    .ok();
-    f(&conn).map_err(std::convert::Into::into)
+    ).map_err(|e| format!("init schema failed: {e}"))?;
+    // Schema migration: ADD COLUMN has no IF NOT EXISTS in SQLite — must
+    // run each as a separate statement (execute_batch is atomic: if the
+    // first fails the second never runs).
+    conn.execute("ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''", []).ok();
+    conn.execute("ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0", []).ok();
+    // get_or_try_init 是 unstable，用 set + get 两步走（set 失败说明并发竞争，
+    // 直接 get 即可）。
+    let _ = DB.set(Mutex::new(conn));
+    Ok(DB.get().expect("db connection just initialized"))
+}
+
+/// Run a closure with the cached `SQLite` connection (schema created on first
+/// use only). The connection is shared across all callers via a global
+/// `OnceLock<Mutex<Connection>>`; each call locks for the duration of `f`.
+fn with_db<F, T>(f: F) -> Result<T, Box<dyn std::error::Error>>
+where
+    F: FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<T>,
+{
+    let mutex = db_connection().map_err(Box::<dyn std::error::Error>::from)?;
+    let mut conn = mutex.lock().map_err(|e| format!("db lock poisoned: {e}"))?;
+    f(&mut conn).map_err(std::convert::Into::into)
+}
+
+/// Base data directory.
+fn data_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let dir = PathBuf::from(home).join(".dtcloud-code");
+    std::fs::create_dir_all(&dir).ok();
+    dir
+}
+
+/// Path to the `SQLite` database.
+fn db_path() -> PathBuf {
+    data_dir().join("sessions.db")
 }
 
 /// Generate a session ID.
@@ -83,8 +103,12 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
         crate::message::Role::System => "system",
     };
 
-    let seq: i64 = with_db(|conn| {
-        let max: Option<i64> = conn
+    // 查 max(seq) + INSERT 合并到单次 with_db 调用（单连接单事务），
+    // 消除原来两次独立 with_db 之间的 TOCTOU 竞态——并发 append_message
+    // 时两个调用可能拿到相同的 seq 导致 PRIMARY KEY 冲突。
+    with_db(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let max: Option<i64> = tx
             .query_row(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM sessions WHERE id = ?1",
                 rusqlite::params![id],
@@ -92,12 +116,8 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
             )
             .ok()
             .flatten();
-        Ok(max.unwrap_or(1))
-    })
-    .map_err(|e| std::io::Error::other(e.to_string()))?;
-
-    with_db(|conn| {
-        conn.execute(
+        let seq = max.unwrap_or(1);
+        tx.execute(
             "INSERT INTO sessions (id, seq, role, content, tool_calls, tool_call_id, is_error)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
@@ -109,7 +129,9 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
                 msg.tool_call_id.as_deref().unwrap_or(""),
                 is_error,
             ],
-        )
+        )?;
+        tx.commit()?;
+        Ok(())
     })
     .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(())

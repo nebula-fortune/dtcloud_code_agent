@@ -1360,11 +1360,16 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 // Treat build failures as "needs verify" even if the tool
                 // returned without an error flag — bash running `cargo build`
                 // exits 0 on success but the model may have ignored the output.
+                // 只匹配真正的编译/构建失败信号，避免 grep 搜索 "failed"、
+                // 读取名为 test_failed.py 的文件等误触发 verify nudge。
                 let out = msg.content.to_lowercase();
                 if out.contains("build failed")
                     || out.contains("error[")
-                    || out.contains("error:")
-                    || out.contains("failed")
+                    || out.contains("error[e")
+                    || out.contains("compilation failed")
+                    || out.contains("cargo build failed")
+                    || out.contains("make: *** [")
+                    || out.contains("task failed with exit")
                 {
                     last_result_success = false;
                 }
