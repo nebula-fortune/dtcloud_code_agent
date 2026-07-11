@@ -8,7 +8,7 @@ use clap::Parser;
 
 #[derive(Parser)]
 #[command(name = "dtcloud-code")]
-#[command(about = "A DeepSeek-native AI coding agent for your terminal")]
+#[command(about = "DTCloud 编码智能体 — 企业级 DTCloud 框架 AI 开发助手")]
 #[command(version)]
 struct Cli {
     /// Prompt to run directly (positional, like AtomCode).
