@@ -1498,6 +1498,213 @@ pub fn dtcloud_addons_ai_dir() -> PathBuf {
     dir
 }
 
+// ---------------------------------------------------------------------------
+// DTCloud-Plus 前端框架集成
+// ---------------------------------------------------------------------------
+
+/// DTCloud-Plus 前端框架仓库地址。
+const DTCLOUD_PLUS_REPO: &str = "https://gitee.com/dtcloud360/DTCloud-Plus.git";
+
+/// DTCloud-Plus 默认安装目录名（位于 `~/.dtcloud-code/` 下）。
+const DTCLOUD_PLUS_DIR: &str = "dtcloud-plus";
+
+/// DTCloud-Plus 前端框架路径：`~/.dtcloud-code/dtcloud-plus/`
+pub fn dtcloud_plus_path() -> PathBuf {
+    dtcloud_code_dir().join(DTCLOUD_PLUS_DIR)
+}
+
+/// 检测 DTCloud-Plus 前端框架是否已安装。
+///
+/// 通过检查 `package.json` 和 `src/` 目录是否存在来判断。
+pub fn detect_dtcloud_plus() -> bool {
+    let path = dtcloud_plus_path();
+    path.join("package.json").exists() && path.join("src").exists()
+}
+
+/// 检测用户是否可能需要 DTCloud-Plus 前端。
+///
+/// 当用户提到"前端"、"界面"、"页面"、"Vue" 等关键词时返回 true。
+pub fn is_dtcloud_plus_intent(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    const KEYWORDS: &[&str] = &[
+        "前端",
+        "界面",
+        "页面",
+        "vue",
+        "element-plus",
+        "element plus",
+        "dtcloud-plus",
+        "dtcloud plus",
+        "管理后台",
+        "dashboard",
+        "列表页",
+        "表单页",
+        "可视化",
+    ];
+    KEYWORDS.iter().any(|kw| lower.contains(kw))
+}
+
+/// 克隆 DTCloud-Plus 前端框架到 `~/.dtcloud-code/dtcloud-plus/`。
+pub fn clone_dtcloud_plus() -> Result<(), String> {
+    let target = dtcloud_plus_path();
+    if target.exists() {
+        eprintln!("📦 DTCloud-Plus 已存在于 {}", target.display());
+        eprintln!("   正在更新...");
+        let status = Command::new("git")
+            .args(["-C", &target.to_string_lossy(), "pull", "--ff-only"])
+            .status()
+            .map_err(|e| format!("git pull 失败: {e}"))?;
+        if !status.success() {
+            eprintln!("   ⚠ git pull 未成功完成，将继续使用现有代码。");
+        }
+        return Ok(());
+    }
+
+    eprintln!("📦 正在克隆 DTCloud-Plus 前端框架...");
+    eprintln!("   来源: {DTCLOUD_PLUS_REPO}");
+    eprintln!("   目标: {}", target.display());
+
+    std::fs::create_dir_all(dtcloud_code_dir())
+        .map_err(|e| format!("创建 ~/.dtcloud-code/ 失败: {e}"))?;
+
+    let status = Command::new("git")
+        .args([
+            "clone",
+            "--depth",
+            "1",
+            DTCLOUD_PLUS_REPO,
+            &target.to_string_lossy(),
+        ])
+        .status()
+        .map_err(|e| format!("git clone 失败: {e}"))?;
+
+    if !status.success() {
+        let _ = std::fs::remove_dir_all(&target);
+        return Err(format!(
+            "克隆 DTCloud-Plus 失败。请检查网络连接后重试。\n   git clone {DTCLOUD_PLUS_REPO} {}",
+            target.display()
+        ));
+    }
+
+    eprintln!("✅ DTCloud-Plus 克隆完成");
+    eprintln!("   安装依赖: cd {} && npm install", target.display());
+    Ok(())
+}
+
+/// 构建 DTCloud-Plus 前端上下文（注入 system prompt）。
+///
+/// 检测到 DTCloud-Plus 时返回前端开发规范上下文，包含：
+/// - 框架路径、技术栈
+/// - 页面生成位置约定（src/views/模块名/）
+/// - API 模块位置（src/api/modules/）
+/// - 路由注册方式
+/// - DTCloud 后端对接约定
+///
+/// 未安装时返回 None。
+pub fn build_dtcloud_plus_context() -> Option<String> {
+    if !detect_dtcloud_plus() {
+        return None;
+    }
+
+    let plus_path = dtcloud_plus_path();
+    let plus_str = plus_path.display();
+
+    Some(format!(
+        r#"
+## DTCloud-Plus 前端框架（已接入）
+
+- **框架路径**: {plus_str}
+- **技术栈**: Vue3 + TypeScript + Element Plus + Pinia + Vite
+- **启动开发服务器**: `cd {plus_str} && npm run dev`
+- **构建生产版本**: `cd {plus_str} && npm run build:pro`
+
+### 前端页面开发规范
+
+创建 DTCloud 模块的前端页面时，同时在 DTCloud-Plus 中生成 Vue3 代码：
+
+1. **页面位置**: `src/views/<模块名>/index.vue`（如 `src/views/libraryBook/index.vue`）
+2. **API 模块**: `src/api/modules/<模块名>.ts`（如 `src/api/modules/libraryBook.ts`）
+3. **类型定义**: `src/api/interface/index.ts` 中追加命名空间
+
+### Vue3 组件规范（Composition API + `<script setup>`）
+
+```vue
+<template>
+  <div class="main-box">
+    <div class="card content-box">
+      <ProTable
+        ref="proTable"
+        :columns="columns"
+        :request-api="getLibraryBookList"
+      >
+        <template #tableHeader>
+          <el-button type="primary" :icon="CirclePlus" @click="openDrawer('新增')">新增</el-button>
+        </template>
+        <template #operation="scope">
+          <el-button type="primary" link :icon="EditPen" @click="openDrawer('编辑', scope.row)">编辑</el-button>
+          <el-button type="primary" link :icon="Delete" @click="deleteBook(scope.row)">删除</el-button>
+        </template>
+      </ProTable>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts" name="libraryBook">
+import { ref, reactive } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import ProTable from "@/components/ProTable/index.vue";
+import { ColumnProps } from "@/components/ProTable/interface";
+import { CirclePlus, Delete, EditPen } from "@element-plus/icons-vue";
+import { getLibraryBookList, deleteLibraryBook } from "@/api/modules/libraryBook";
+
+const proTable = ref();
+const columns = reactive<ColumnProps[]>([
+  {{ type: "index", label: "#", width: 80 }},
+  {{ prop: "name", label: "书名", width: 200 }},
+  {{ prop: "author", label: "作者", width: 120 }},
+  {{ prop: "isbn", label: "ISBN" }},
+  {{ prop: "publication_date", label: "出版日期", width: 120 }},
+  {{ prop: "operation", label: "操作", width: 180, fixed: "right" }},
+]);
+</script>
+```
+
+### API 模块规范（src/api/modules/模块名.ts）
+
+```typescript
+import http from "@/api";
+
+// 获取图书列表
+export const getLibraryBookList = (params: any) => {
+  return http.get("/dtcloud/library/book/list", params);
+};
+
+// 新增图书
+export const addLibraryBook = (params: any) => {
+  return http.post("/dtcloud/library/book/create", params);
+};
+
+// 编辑图书
+export const editLibraryBook = (params: any) => {
+  return http.put(`/dtcloud/library/book/write`, params);
+};
+
+// 删除图书
+export const deleteLibraryBook = (params: {{ id: number }}) => {
+  return http.post(`/dtcloud/library/book/unlink`, params);
+};
+```
+
+### DTCloud 后端 JSON-RPC 对接
+
+DTCloud 后端 API 走 JSON-RPC 协议，前端通过封装的 axios 调用：
+- **URL 格式**: `/dtcloud/dataset/call_kw`（JSON-RPC）
+- **认证**: `X-Openerp-Session-Id` header
+- **响应格式**: `{{ result: data, error: null }}`
+"#
+    ))
+}
+
 /// 检测用户输入是否暗示 DTCloud 项目意图（用于框架未安装时提示）。
 ///
 /// 轻量关键词检测，只在 `detect_dtcloud() == false` 时调用一次，
@@ -1564,6 +1771,7 @@ pub fn build_dtcloud_context() -> Option<String> {
     let venv_path = framework.join(".venv");
     let venv_str = venv_path.display();
     let db_info = database_info().unwrap_or_default();
+    let plus_info = build_dtcloud_plus_context().unwrap_or_default();
     Some(format!(
         r#"## DTCloud 开发环境
 
@@ -1584,7 +1792,7 @@ pub fn build_dtcloud_context() -> Option<String> {
 - `dtcloud_modules(action="detail", module="sale")` — 查看模块依赖和 manifest
 - `dtcloud_modules(action="models", module="sale")` — 查看模块暴露的模型
 
-**复用方式**：在新模块的 `__manifest__.py` 中声明 `'depends': ['模块名']`，即可继承该模块的模型扩展功能。创建模块时必须放在 `{addons_ai_str}` 目录下。{db_info}"#
+**复用方式**：在新模块的 `__manifest__.py` 中声明 `'depends': ['模块名']`，即可继承该模块的模型扩展功能。创建模块时必须放在 `{addons_ai_str}` 目录下。{db_info}{plus_info}"#
     ))
 }
 
