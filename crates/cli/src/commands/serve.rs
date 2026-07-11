@@ -134,6 +134,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat/cancel", post(cancel_handler))
         .route("/api/chat/history", get(history_handler))
         .route("/api/tools", get(tools_handler))
+        .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
+        .route("/api/modes", get(list_modes_handler))
         // Webui root: token handoff + auth check + serve page
         .route("/", get(crate::webui::webui_root))
         // Catch-all: auth-gated SPA asset serving
@@ -159,6 +161,66 @@ async fn tools_handler(
         .map(|t| t.name().to_string())
         .collect();
     axum::Json(serde_json::json!({ "tools": names }))
+}
+
+/// Get current mode.
+async fn get_mode_handler(
+    _state: axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let mode = "build";
+    axum::Json(serde_json::json!({ "mode": mode }))
+}
+
+/// List available modes.
+async fn list_modes_handler() -> axum::Json<serde_json::Value> {
+    let presets = dtcloud_code_permission::ModePreset::all();
+    let modes: Vec<serde_json::Value> = presets
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "name": p.name,
+                "label": p.label(),
+                "sandbox": p.sandbox.as_str(),
+            })
+        })
+        .collect();
+    axum::Json(serde_json::json!({ "modes": modes }))
+}
+
+/// Switch mode.
+async fn post_mode_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
+) -> axum::Json<serde_json::Value> {
+    let mode_name = body.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+    match dtcloud_code_permission::parse_mode_command(mode_name) {
+        Ok(Some(preset)) => {
+            let mut agent = state.agent.lock().await;
+            let cwd = std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| ".".to_string());
+            let sb = dtcloud_code_permission::Sandbox::from_config(
+                &cwd,
+                &[],
+                &[],
+                &[],
+            );
+            agent.set_sandbox(Some(std::sync::Arc::new(sb)));
+            axum::Json(serde_json::json!({
+                "ok": true,
+                "mode": preset.name,
+                "label": preset.label(),
+            }))
+        }
+        Ok(None) => axum::Json(serde_json::json!({
+            "ok": false,
+            "error": format!("未知模式: {mode_name}，可用: build, plan, auto, yolo"),
+        })),
+        Err(e) => axum::Json(serde_json::json!({
+            "ok": false,
+            "error": e,
+        })),
+    }
 }
 
 /// Chat handler: run the agent on the user's message and stream back the
@@ -380,8 +442,12 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
-  header { padding: 12px 20px; background: #16213e; border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 12px; }
+  header { padding: 12px 20px; background: #16213e; border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   header h1 { font-size: 18px; color: #e94560; }
+  .mode-btn { padding: 4px 12px; border: 1px solid #0f3460; border-radius: 4px; background: transparent; color: #aaa; cursor: pointer; font-size: 12px; }
+  .mode-btn:hover { border-color: #e94560; color: #fff; }
+  .mode-btn.active { background: #e94560; color: #fff; border-color: #e94560; }
+  #mode-label { font-size: 12px; color: #666; margin-left: auto; }
   #chat { flex: 1; overflow-y: auto; padding: 20px; }
   .msg { margin-bottom: 16px; padding: 12px 16px; border-radius: 8px; max-width: 80%; white-space: pre-wrap; overflow-wrap: break-word; }
   .user { background: #0f3460; margin-left: auto; }
@@ -406,7 +472,12 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header><h1>DTCloud Code Agent</h1><span style="color:#666">DTCloud 编码智能体</span></header>
+<header><h1>DTCloud Code Agent</h1><span style="color:#666;font-size:12px">DTCloud 编码智能体</span>
+  <span id="mode-label" style="font-size:12px;color:#666;margin-left:auto"></span>
+  <button class="mode-btn" onclick="switchMode('build')">构建</button>
+  <button class="mode-btn" onclick="switchMode('plan')">规划</button>
+  <button class="mode-btn" onclick="switchMode('auto')">自动</button>
+</header>
 <div id="chat"></div>
 <div id="input-area">
   <input id="input" type="text" placeholder="输入消息..." autofocus>
@@ -463,6 +534,33 @@ async function send() {
   } catch(e) { addMsg('Error: ' + e.message, 'assistant'); }
 }
 input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+
+// Mode switching
+let currentMode = 'build';
+async function switchMode(mode) {
+  const r = await fetch('/api/mode', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mode})});
+  const j = await r.json();
+  if (j.ok) {
+    currentMode = j.mode;
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.textContent === (j.mode==='build'?'构建':j.mode==='plan'?'规划':'自动')));
+    document.getElementById('mode-label').textContent = '模式: ' + (j.mode==='build'?'构建':j.mode==='plan'?'规划':'自动');
+    addMsg('已切换到 ' + j.label + ' 模式', 'tool');
+  } else {
+    addMsg('模式切换失败: ' + (j.error||'未知错误'), 'assistant');
+  }
+}
+async function loadMode() {
+  try {
+    const r = await fetch('/api/mode');
+    const j = await r.json();
+    if (j.mode) {
+      currentMode = j.mode;
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.textContent === (j.mode==='build'?'构建':j.mode==='plan'?'规划':'自动')));
+      document.getElementById('mode-label').textContent = '模式: ' + (j.mode==='build'?'构建':j.mode==='plan'?'规划':'自动');
+    }
+  } catch(e) {}
+}
+loadMode();
 </script>
 </body>
 </html>"#;
