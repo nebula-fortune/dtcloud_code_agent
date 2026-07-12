@@ -5,6 +5,11 @@ import {
   tauriChatHistory,
   onChatEvent,
   tauriReadFile,
+  tauriGetModelConfig,
+  tauriSwitchModel,
+  tauriDtcloudCreateModule,
+  tauriDtcloudDeleteModule,
+  tauriDtcloudListModules,
 } from "../lib/tauri";
 import type { Message, ToolAnnotation, ChatEvent } from "../types";
 
@@ -74,6 +79,106 @@ export function useChat() {
   const send = useCallback(
     async (text: string, contextFiles?: string[]) => {
       if (streaming || !text.trim()) return;
+
+      const trimmed = text.trim();
+
+      // ── 斜杠命令拦截 ──
+      if (trimmed === "/clear") {
+        setMessages([]);
+        setCurrentAssistant("");
+        setReasoning("");
+        setToolAnnotations([]);
+        setMessages([{ role: "assistant", content: "对话已清空。", id: `sys-${++msgId.current}` }]);
+        return;
+      }
+      if (trimmed === "/help") {
+        const helpText = `**可用命令：**
+
+- \`/clear\` — 清空对话历史
+- \`/help\` — 查看帮助信息
+- \`/compact\` — 压缩对话历史（桌面端自动管理）
+- \`/mode\` — 查看/切换执行模式 (plan/build/auto/yolo)
+- \`/model\` — 查看/切换模型（支持 provider/model 格式）
+- \`/bg <任务>\` — 后台执行任务（CLI 专属）
+- \`/distill\` — 自动技能提炼（CLI 专属）
+- \`/webui\` — 在浏览器中打开 WebUI
+- \`/create-module <名称>\` — 创建 DTCloud 模块
+- \`/delete-module <名称>\` — 删除 DTCloud 模块
+- \`/list-modules\` — 列出所有 DTCloud 模块`;
+        setMessages((prev) => [...prev, { role: "assistant", content: helpText, id: `sys-${++msgId.current}` }]);
+        return;
+      }
+      if (trimmed === "/webui") {
+        window.open("http://localhost:1420", "_blank");
+        setMessages((prev) => [...prev, { role: "assistant", content: "已在浏览器中打开 WebUI。", id: `sys-${++msgId.current}` }]);
+        return;
+      }
+      if (trimmed === "/model" || trimmed.startsWith("/model ")) {
+        const args = trimmed.replace("/model", "").trim();
+        if (!args) {
+          try {
+            const config = await tauriGetModelConfig();
+            const lines = config.providers.map((p) => {
+              const marker = p.name === config.defaultModel ? " ●" : "";
+              const models = [p.model, ...p.models.filter((m) => m !== p.model)].join(", ");
+              return `- **${p.name}**${marker}: ${models}`;
+            }).join("\n");
+            setMessages((prev) => [...prev, {
+              role: "assistant",
+              content: `**当前模型:** ${config.defaultModel}\n\n**可用 Provider 及模型：**\n\n${lines}\n\n用法: \`/model <provider/model>\` 切换`,
+              id: `sys-${++msgId.current}`,
+            }]);
+          } catch (e) {
+            setMessages((prev) => [...prev, { role: "assistant", content: `获取模型信息失败: ${e}`, id: `sys-${++msgId.current}` }]);
+          }
+          return;
+        }
+        try {
+          const result = await tauriSwitchModel(args);
+          setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
+        } catch (e) {
+          setMessages((prev) => [...prev, { role: "assistant", content: `${e}`, id: `sys-${++msgId.current}` }]);
+        }
+        return;
+      }
+      if (trimmed === "/list-modules") {
+        try {
+          const modules = await tauriDtcloudListModules();
+          const list = modules.map((m) => `- ${m.name} (${m.description || "无描述"})`).join("\n") || "暂无模块";
+          setMessages((prev) => [...prev, { role: "assistant", content: `**DTCloud 模块列表：**\n\n${list}`, id: `sys-${++msgId.current}` }]);
+        } catch (e) {
+          setMessages((prev) => [...prev, { role: "assistant", content: `获取模块列表失败: ${e}`, id: `sys-${++msgId.current}` }]);
+        }
+        return;
+      }
+      if (trimmed.startsWith("/create-module")) {
+        const name = trimmed.replace("/create-module", "").trim();
+        if (!name) {
+          setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`", id: `sys-${++msgId.current}` }]);
+          return;
+        }
+        try {
+          const result = await tauriDtcloudCreateModule(name);
+          setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
+        } catch (e) {
+          setMessages((prev) => [...prev, { role: "assistant", content: `创建模块失败: ${e}`, id: `sys-${++msgId.current}` }]);
+        }
+        return;
+      }
+      if (trimmed.startsWith("/delete-module")) {
+        const name = trimmed.replace("/delete-module", "").trim();
+        if (!name) {
+          setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/delete-module <模块技术名>`", id: `sys-${++msgId.current}` }]);
+          return;
+        }
+        try {
+          const result = await tauriDtcloudDeleteModule(name);
+          setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
+        } catch (e) {
+          setMessages((prev) => [...prev, { role: "assistant", content: `删除模块失败: ${e}`, id: `sys-${++msgId.current}` }]);
+        }
+        return;
+      }
 
       let fullMessage = text;
       if (contextFiles && contextFiles.length > 0) {
