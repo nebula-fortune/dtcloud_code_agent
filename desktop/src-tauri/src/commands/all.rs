@@ -609,7 +609,7 @@ pub async fn chat_send(
             // 显示当前模型和可用列表
             let mut text = format!("**当前模型**: `{}`\n\n", config.default_model);
             if config.providers.is_empty() {
-                text.push_str("⚠️ 未配置任何模型 Provider。请在设置面板中配置 API Key。");
+                text.push_str("⚠️ 未配置任何模型提供商。请在设置面板中配置 API Key。");
             } else {
                 text.push_str("**可用模型**:\n");
                 for p in &config.providers {

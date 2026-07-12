@@ -125,7 +125,7 @@ export function useChat() {
             }).join("\n");
             setMessages((prev) => [...prev, {
               role: "assistant",
-              content: `**当前模型:** ${config.defaultModel}\n\n**可用 Provider 及模型：**\n\n${lines}\n\n用法: \`/model <provider/model>\` 切换`,
+              content: `**当前模型:** ${config.defaultModel}\n\n**可用提供商及模型：**\n\n${lines}\n\n用法: \`/model <提供商/模型>\` 切换`,
               id: `sys-${++msgId.current}`,
             }]);
           } catch (e) {
