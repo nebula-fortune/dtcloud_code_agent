@@ -62,6 +62,14 @@ pub struct Config {
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
 
+    /// Skills 兼容性配置 — 是否扫描 OpenCode/Claude Code 的 skills 目录。
+    #[serde(default)]
+    pub skill_compat: SkillCompatConfig,
+
+    /// MCP 服务器（从 opencode.json / mcp.json 读取，与 plugins 合并）。
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerEntry>,
+
     /// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
     /// 档A 軚量只接 `hooks` 列表;参仓另有 `webhooks`/`async_webhooks` 段(关联
     /// webhook/async_batcher 重型执行器)留档B 后续重型。
@@ -315,6 +323,65 @@ impl Default for DistillConfig {
             interval_days: default_distill_interval_days(),
         }
     }
+}
+
+/// Skills 兼容性配置 — 控制是否扫描外部生态的 skills 目录。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillCompatConfig {
+    /// 是否扫描 .opencode/skills/ 目录
+    #[serde(default = "default_true")]
+    pub opencode: bool,
+    /// 是否扫描 .claude/skills/ 目录
+    #[serde(default = "default_true")]
+    pub claude: bool,
+    /// 是否扫描 .agents/skills/ 目录
+    #[serde(default = "default_true")]
+    pub agents: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for SkillCompatConfig {
+    fn default() -> Self {
+        Self {
+            opencode: true,
+            claude: true,
+            agents: true,
+        }
+    }
+}
+
+/// MCP 服务器配置（兼容 opencode.json / cursor / mcp.json 格式）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpServerEntry {
+    pub name: String,
+    /// Transport type: "stdio" (default) or "http".
+    #[serde(default = "default_mcp_transport")]
+    pub transport: String,
+    /// Command to launch (stdio transport).
+    #[serde(default)]
+    pub command: String,
+    /// Args for the command.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Environment variables.
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+    /// URL (http transport).
+    #[serde(default)]
+    pub url: String,
+    /// Static headers (http transport).
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    /// Per-server MCP call timeout.
+    #[serde(default)]
+    pub call_timeout_seconds: Option<u64>,
+}
+
+fn default_mcp_transport() -> String {
+    "stdio".to_string()
 }
 
 /// A plugin (MCP server) entry.
