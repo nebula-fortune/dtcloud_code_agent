@@ -242,3 +242,94 @@ check   := "fmt && clippy && test"
 
 - 新增 `dtcloud-code-secrets`：统一 secrets 获取（配置直写 → 环境变量 → OS Keyring）
 - 新增 `dtcloud-code-memory`：独立 Memory crate
+
+---
+
+## Phase 8：桌面 GUI（✅ 2026-07-12 完成）
+
+基于 Tauri v2 + React + Tailwind CSS 构建 VSCode 风格桌面应用。
+
+### 8.1 — Web UI 核心重建（✅ 完成）
+
+| # | 特性 | 状态 | 实现要点 |
+|---|------|------|----------|
+| 8.1.1 | **设计系统** | ✅ 完成 | `packages/design-tokens/` 共享设计令牌，DTCloud primary `#71639e`，暗色主题默认 |
+| 8.1.2 | **Preact → React** | ✅ 完成 | WebUI 从 Preact 10 迁移到 React 18，统一组件模型 |
+| 8.1.3 | **SVG 图标** | ✅ 完成 | 34+ 纯 SVG 图标（ActivityBar/面板/状态/主题） |
+| 8.1.4 | **API 客户端 + Markdown** | ✅ 完成 | `apiClient.ts`（JSON-RPC）+ `MarkdownRenderer`（remark/rehype） |
+| 8.1.5 | **TitleBar/ActivityBar/StatusBar** | ✅ 完成 | 自定义标题栏、活动栏、状态栏 |
+| 8.1.6 | **ChatPanel + useChat** | ✅ 完成 | AI 对话面板、hook 状态管理 |
+| 8.1.7 | **ErrorBoundary/LoadingSkeleton** | ✅ 完成 | 错误边界、加载骨架屏 |
+| 8.1.8 | **App 组装** | ✅ 完成 | 主应用入口，路由/状态/主题整合 |
+
+### 8.2 — 桌面 React 重建（✅ 完成）
+
+| # | 特性 | 状态 | 实现要点 |
+|---|------|------|----------|
+| 8.2.1 | **Vue → React** | ✅ 完成 | 桌面应用从 Vue 3 迁移到 React 18 |
+| 8.2.2 | **Tauri API** | ✅ 完成 | 55+ Tauri 命令封装（`tauri.ts`） |
+| 8.2.3 | **Icons/ErrorBoundary/LoadingSkeleton** | ✅ 完成 | 共享组件 |
+| 8.2.4 | **TitleBar** | ✅ 完成 | 自定义标题栏，Provider/Model 显示 |
+| 8.2.5 | **ChatPanel** | ✅ 完成 | AI 对话面板 |
+| 8.2.6 | **CodeEditor** | ✅ 完成 | Monaco Editor 集成 |
+| 8.2.7 | **FileExplorer** | ✅ 完成 | 文件树浏览 |
+| 8.2.8 | **TerminalPanel** | ✅ 完成 | xterm.js 多终端 |
+| 8.2.9 | **GitPanel/SearchPanel/CommandPalette** | ✅ 完成 | Git/搜索/命令面板 |
+| 8.2.10 | **App 组装** | ✅ 完成 | 主应用入口 |
+
+### 8.3 — P2/P3 面板（✅ 完成）
+
+16 个面板全部实现：Chat、Code、Terminal、FileExplorer、Git、Search、Skills、Tools、Settings、Mcp、DTCloud、Todo、Memory、Log、Help、CommandPalette。
+
+### 8.4 — UI 优化（✅ 完成）
+
+14 项优化：代码分割、面板拖拽、XSS 加固、Tab 告警、LoadingSkeleton、浅色主题、大列表防护、搜索高亮、多终端、ARIA 标签、CSS 动画、Toast 系统。
+
+### 8.5 — 品牌重命名（✅ 完成）
+
+"DTCloud Code Agent" → "DTCloud 编程智能体"，产品名统一。
+
+### 8.6 — Skills + MCP 集成（✅ 完成）
+
+| # | 特性 | 状态 | 实现要点 |
+|---|------|------|----------|
+| 8.6.1 | **配置类型** | ✅ 完成 | `McpPluginConfig`/`McpServerConfig`/`McpHeadersConfig` 类型定义 |
+| 8.6.2 | **MCP 加载** | ✅ 完成 | `opencode.json` / `mcp.json` + `config.toml` 插件加载 |
+| 8.6.3 | **兼容目录** | ✅ 完成 | `~/.config/opencode/skills/`、`~/.agents/skills/`、`~/.config/opencode/commands/` |
+| 8.6.4 | **McpProcessManager** | ✅ 完成 | MCP 子进程管理器（start/stop/status） |
+| 8.6.5 | **MCP 工具注册** | ✅ 完成 | MCP 工具注册到 Agent（`mcp__<server>__<tool>`） |
+| 8.6.6 | **McpPanel** | ✅ 完成 | MCP 插件管理界面 |
+| 8.6.7 | **`/skill` 命令** | ✅ 完成 | 聊天中列出/调用技能 |
+
+### 8.7 — 内置技能（✅ 完成）
+
+| # | 特性 | 状态 | 实现要点 |
+|---|------|------|----------|
+| 8.7.1 | **`rust_embed` 嵌入** | ✅ 完成 | 4 个 builtin skills 编译时嵌入 |
+| 8.7.2 | **`load_builtin()`** | ✅ 完成 | `SkillRegistry` 从 builtin 加载 |
+| 8.7.3 | **加载顺序** | ✅ 完成 | builtin → compat → user，同名覆盖 |
+| 8.7.4 | **`builtin:` 命名空间** | ✅ 完成 | 显式命名空间前缀 |
+
+### 8.8 — 多 Provider 管理（✅ 完成）
+
+| # | 特性 | 状态 | 实现要点 |
+|---|------|------|----------|
+| 8.8.1 | **后端 `get_model_config`** | ✅ 完成 | 返回完整 Provider+Model 数据 |
+| 8.8.2 | **后端 `set_model_config`** | ✅ 完成 | 保存多个 Provider 到 `config.toml` |
+| 8.8.3 | **后端 `switch_model`** | ✅ 完成 | 持久化选择，支持 `provider/model` 格式 |
+| 8.8.4 | **SettingsPanel** | ✅ 完成 | 多 Provider CRUD + per-provider 模型选择 |
+| 8.8.5 | **TitleBar 模型显示** | ✅ 完成 | 显示 `provider/model` 格式 |
+| 8.8.6 | **`/model` 命令** | ✅ 完成 | 聊天中浏览 Provider 并切换 |
+| 8.8.7 | **类型定义** | ✅ 完成 | `ProviderConfig`/`ModelConfig` 统一 |
+
+### 8.9 — 安全修复（✅ 完成）
+
+- 路径遍历保护：`ssh_delete`、`dtcloud_delete_module` 验证路径不包含 `..`
+- TOML 注入防护：`escape_toml_string` 转义特殊字符
+
+### 统计
+
+- 桌面应用：React + TypeScript，约 1108+ 测试通过
+- Rust 后端：0 个 clippy 警告，0 个 tsc 错误
+- 内置技能：4 个预装（DTCloud 模块开发、代码审查、安全审查、最佳实践）
+- 多 Provider：支持 DeepSeek/GLM/Qwen/Claude/Ollama 等

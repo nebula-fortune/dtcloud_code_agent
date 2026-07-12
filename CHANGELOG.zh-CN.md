@@ -2,6 +2,76 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [0.4.0] — 2026-07-12
+
+### 桌面 GUI（Tauri v2 + React）
+
+- **全新桌面应用**（`desktop/`）：Tauri v2 + React 18 + Tailwind CSS，VSCode 风格界面。
+- **TitleBar**：自定义标题栏，显示当前 Provider/Model，支持切换，深色/浅色主题。
+- **ActivityBar**：左侧活动栏，7 个面板入口（Chat/Files/Terminal/Git/Skills/Tools/Settings）。
+- **ChatPanel**：AI 对话面板，支持流式输出、Markdown 渲染、代码高亮。
+- **CodeEditor**：Monaco Editor 集成（语法高亮 + Diff 视图）。
+- **TerminalPanel**：xterm.js 多终端，SSH 集成（支持密码/密钥认证）。
+- **FileExplorer**：文件树浏览 + 搜索 + 文件内容预览。
+- **GitPanel**：Git 状态查看（status/diff/log）。
+- **SearchPanel**：全局内容搜索。
+- **CommandPalette**：Ctrl+Shift+P 快捷键面板。
+- **Toast 系统**：全局通知组件（success/error/warning/info）。
+- **面板拖拽调整**：可调整面板宽度。
+- **设计系统**：`packages/design-tokens/` 共享设计令牌（DTCloud primary `#71639e`）。
+
+### 多 Provider 管理
+
+- **多 Provider 支持**：`config.toml` 支持 `[[providers]]` 数组，per-provider 模型列表。
+- **SettingsPanel 重写**：多 Provider CRUD（预设+自定义），per-provider 模型选择。
+- **`/model` 命令**：聊天中浏览 Provider 并切换模型（支持 `provider/model` 格式）。
+- **TitleBar 模型显示**：显示 `provider/model` 格式，点击可切换。
+
+### 内置技能（Builtin Skills）
+
+- **4 个预装技能**：通过 `rust_embed` 编译时嵌入（DTCloud 模块开发、代码审查、安全审查、最佳实践）。
+- **Skills 引擎**：`SkillRegistry` 扫描 builtin → compat → user 目录，同名覆盖。
+- **SkillsPanel**：技能列表展示、创建/删除自定义技能。
+- **`/skill` 命令**：聊天中列出/调用技能。
+
+### MCP 集成
+
+- **`McpProcessManager`**：MCP 子进程管理器，自动启动/停止。
+- **插件加载**：从 `opencode.json` / `mcp.json` + `config.toml` 插件配置加载。
+- **工具注册**：MCP 工具以 `mcp__<server>__<tool>` 形式注册到 Agent。
+- **McpPanel**：MCP 插件管理界面。
+
+### DTCloud 面板
+
+- **独立 DTCloudPanel**：模块管理面板（创建/删除/详情查看）。
+- **Chat 命令**：`/create-module`、`/delete-module`、`/list-modules` 斜杠命令。
+
+### SSH 管理
+
+- **密码+密钥双认证**：支持密码（sshpass）和 SSH 密钥认证。
+- **多连接管理**：保存/切换/删除 SSH 连接配置，存储在 `.dtcloud-code/ssh/`。
+- **路径遍历保护**：`ssh_delete`、`dtcloud_delete_module` 添加路径遍历验证。
+
+### 安全修复
+
+- **TOML 注入防护**：`build_providers_toml` 中对特殊字符转义（`escape_toml_string`）。
+- **路径遍历保护**：`ssh_delete`、`dtcloud_delete_module` 验证路径不包含 `..`。
+
+### UI 优化
+
+- **14 项优化**：代码分割、面板拖拽、XSS 加固、LoadingSkeleton、浅色主题、搜索高亮、多终端、Toast 系统等。
+- **品牌重命名**："DTCloud Code Agent" → "DTCloud 编程智能体"。
+
+### Bug 修复
+
+- **`handleDeleteProvider`**：删除 Provider 时重置 `defaultModel`。
+- **Spec 生成器移除**：清理 UI、后端命令、死代码。
+
+### 统计
+
+- 桌面应用：React + TypeScript，约 1108+ 测试通过。
+- Rust 后端：0 个 clippy 警告，0 个 tsc 错误。
+
 ## [0.3.0] — 2026-07-11
 
 ### DTCloud 项目初始化

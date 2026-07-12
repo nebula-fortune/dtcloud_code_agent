@@ -25,6 +25,7 @@ const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: 
   claude: { kind: "claude", baseUrl: "https://api.anthropic.com/v1", models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"] },
   qwen: { kind: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-max", "qwen-plus", "qwen-turbo"] },
   glm: { kind: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4-plus", "glm-4-flash", "glm-4v-plus"] },
+  "sense-nova": { kind: "openai", baseUrl: "https://token.sensenova.cn/v1", models: ["sensenova-6.7-flash-lite"] },
 };
 
 export function SettingsPanel() {
