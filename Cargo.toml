@@ -52,6 +52,11 @@ crossterm = "0.28"
 pulldown-cmark = { version = "0.12", default-features = false }
 unicode-width = "0.2"
 
+# Cross-process task chain dependencies
+notify = { version = "6", default-features = false }
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+
 # Internal crates (must be in workspace.dependencies for workspace=true to work).
 dtcloud-code-core = { path = "crates/core" }
 dtcloud-code-memory = { path = "crates/memory" }

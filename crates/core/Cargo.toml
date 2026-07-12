@@ -20,4 +20,7 @@ tokio-util = "0.7"
 rusqlite = { version = "0.31", features = ["bundled"] }
 reqwest = { workspace = true }
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
+notify = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
 
