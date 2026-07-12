@@ -227,6 +227,12 @@ enum Commands {
         /// Project name / directory name.
         name: Option<String>,
     },
+    /// Run a task from the shared task queue (cross-process subagent execution).
+    TaskRun {
+        /// Task ID to execute.
+        #[arg(long)]
+        task_id: String,
+    },
 }
 
 #[tokio::main]
@@ -497,6 +503,7 @@ async fn main() -> anyhow::Result<()> {
             commands::new_project(&project_type, name.as_deref()).await?;
         }
         Some(Commands::Init { mode }) => commands::init::init(mode.as_deref())?,
+        Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
         Some(Commands::Setup) => commands::setup().await?,
     }
 
