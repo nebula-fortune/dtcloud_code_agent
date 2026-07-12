@@ -354,9 +354,43 @@ fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Re
     // 替换 providers 块
     let providers_block = build_providers_toml(providers);
     if content.contains("[[providers]]") {
-        // 删除旧的 providers 块，插入新的
+        // 找到 providers 块的边界：保留 providers 之后的其他 TOML 段（如 [tools], [permissions]）
         let before_providers = content.split("[[providers]]").next().unwrap_or("").trim_end();
-        content = format!("{before_providers}\n\n{providers_block}");
+        // 从第一个 [[providers]] 之后开始，找到不属于 provider 字段的内容
+        let after_first = content.splitn(2, "[[providers]]").nth(1).unwrap_or("");
+        // 跳过所有 provider 条目（以 name/kind/base_url/model/api_key/models 开头的行）
+        let mut after_providers = String::new();
+        let mut in_providers = true;
+        for line in after_first.lines() {
+            let trimmed = line.trim();
+            if in_providers {
+                // provider 字段行或空行或 [[providers]] 开头的行
+                if trimmed.starts_with("[[providers]]")
+                    || trimmed.starts_with("name")
+                    || trimmed.starts_with("kind")
+                    || trimmed.starts_with("base_url")
+                    || trimmed.starts_with("model")
+                    || trimmed.starts_with("api_key")
+                    || trimmed.starts_with("models")
+                    || trimmed.is_empty()
+                {
+                    continue;
+                }
+                // 遇到其他 TOML 段（如 [tools]），停止跳过
+                in_providers = false;
+                after_providers.push_str(line);
+                after_providers.push('\n');
+            } else {
+                after_providers.push_str(line);
+                after_providers.push('\n');
+            }
+        }
+        let after_trimmed = after_providers.trim();
+        if after_trimmed.is_empty() {
+            content = format!("{before_providers}\n\n{providers_block}");
+        } else {
+            content = format!("{before_providers}\n\n{providers_block}\n{after_trimmed}");
+        }
     } else {
         content.push_str(&format!("\n\n{providers_block}"));
     }
