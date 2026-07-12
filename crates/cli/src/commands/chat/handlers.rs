@@ -65,6 +65,10 @@ pub async fn handle_slash_command(
             handle_plugin_command(s).await;
             SlashCommandResult::Continue
         }
+        s if s == "/skill" || s.starts_with("/skill ") => {
+            handle_skill_command(s);
+            SlashCommandResult::Continue
+        }
         s if s.starts_with("/bg") => {
             handle_bg_command(s, bg_manager, agent, bg_tx).await;
             SlashCommandResult::Continue
@@ -446,6 +450,52 @@ pub async fn handle_plugin_command(input: &str) {
         }
         other => {
             eprintln!("\x1b[33mUnknown /plugin subcommand:\x1b[0m {other}  (install|list|remove)");
+        }
+    }
+}
+
+/// Handle `/skill [name] [args]` — list or invoke skill templates.
+fn handle_skill_command(input: &str) {
+    let rest = input.trim().strip_prefix("/skill").unwrap_or("").trim();
+    if rest.is_empty() {
+        // 列出所有可用技能
+        let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+        registry.load_all();
+        let skills = registry.list();
+        if skills.is_empty() {
+            eprintln!("\x1b[33m没有可用的技能。\x1b[0m");
+            eprintln!("技能目录: ~/.dtcloud-code/skills/ 或 .dtcloud-code/skills/");
+        } else {
+            eprintln!("\n\x1b[1m可用技能 ({}):\x1b[0m", skills.len());
+            for skill in &skills {
+                let invocable = if skill.user_invocable { "" } else { " [仅 LLM]" };
+                eprintln!(
+                    "  \x1b[1;36m{}\x1b[0m — {}{}",
+                    skill.name, skill.description, invocable
+                );
+            }
+            eprintln!();
+            eprintln!("用法: /skill <name> [args]");
+        }
+        return;
+    }
+
+    // 调用技能
+    let mut parts = rest.splitn(2, ' ');
+    let name = parts.next().unwrap_or("");
+    let args = parts.next().unwrap_or("");
+
+    let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+    registry.load_all();
+    match registry.resolve(name, args) {
+        Some(expanded) => {
+            eprintln!("\x1b[90m--- 技能 {name} 展开 ---\x1b[0m");
+            eprintln!("{expanded}");
+            eprintln!("\x1b[90m--- 结束 ---\x1b[0m");
+        }
+        None => {
+            eprintln!("\x1b[31m未找到技能: {name}\x1b[0m");
+            eprintln!("用 /skill 查看可用技能列表。");
         }
     }
 }
