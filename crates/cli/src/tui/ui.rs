@@ -1,6 +1,6 @@
 //! TUI rendering.
 
-use crate::tui::state::{App, ChangesView, ChatEntry, TaskStatus};
+use crate::tui::state::{App, ChangesView, ChatEntry, TaskNode, TaskStatus};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -532,47 +532,43 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
 
     lines.push(Line::from(""));
 
-    // ── 任务链 ──
+    // ── 任务链（多级树形）──
     if !app.task_tree.is_empty() {
         lines.push(Line::from(Span::styled(
             " 任务链 ",
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(""));
-        for (task_id, node) in &app.task_tree {
-            // Indent child tasks
-            let indent = if node.parent_id.is_some() { "  " } else { "" };
-            // Find the parent's task_id for display
-            let parent_str = node
-                .parent_id
-                .as_ref()
-                .map(|p| {
-                    let short = &p[..8];
-                    format!("(parent: {short}..)")
-                })
-                .unwrap_or_default();
-            let elapsed = node.elapsed_str();
-            let status_color = match node.status {
-                TaskStatus::Running => Color::Cyan,
-                TaskStatus::Done => Color::Green,
-                TaskStatus::Blocked => Color::Yellow,
-                TaskStatus::Error => Color::Red,
-            };
-            lines.push(Line::from(vec![
-                Span::styled(format!("{indent}├─ "), Style::default().fg(DIM)),
-                Span::styled(task_id[..8].to_string(), Style::default().fg(Color::Gray)),
-                Span::styled(format!(" {elapsed}"), Style::default().fg(DIM)),
-            ]));
-            // Description on next line
-            lines.push(Line::from(Span::styled(
-                format!("  {indent}│  {desc}", desc = node.description),
-                Style::default().fg(status_color),
-            )));
-            if !parent_str.is_empty() {
-                lines.push(Line::from(Span::styled(
-                    format!("  {indent}│  {parent_str}"),
-                    Style::default().fg(DIM),
-                )));
+
+        // 找出所有根任务（没有 parent_id 的）
+        let roots: Vec<&String> = app
+            .task_tree
+            .iter()
+            .filter(|(_, node)| node.parent_id.is_none())
+            .map(|(id, _)| id)
+            .collect();
+
+        if roots.is_empty() {
+            // 没有根任务，说明数据不完整，退化为扁平显示
+            for (task_id, node) in &app.task_tree {
+                render_task_node(&mut lines, node, task_id, "", "├─ ", true, &app.task_tree);
+            }
+        } else {
+            let total_roots = roots.len();
+            for (i, root_id) in roots.iter().enumerate() {
+                let is_last = i + 1 >= total_roots;
+                let connector = if is_last { "└─ " } else { "├─ " };
+                if let Some(node) = app.task_tree.get(root_id.as_str()) {
+                    render_task_node(
+                        &mut lines,
+                        node,
+                        root_id,
+                        "",
+                        connector,
+                        is_last,
+                        &app.task_tree,
+                    );
+                }
             }
         }
         lines.push(Line::from(""));
@@ -739,6 +735,79 @@ fn render_task_event(
             Style::default().fg(status_color),
         ),
     ])
+}
+
+/// Recursively render a task node and its children with proper tree connectors.
+///
+/// `prefix` is the accumulated connector prefix for this node's children (e.g. "│   " or "    ").
+/// `connector` is the connector for this node itself (e.g. "├─ " or "└─ ").
+/// `is_last` is true if this node is the last child of its parent (affects prefix).
+fn render_task_node(
+    lines: &mut Vec<Line>,
+    node: &TaskNode,
+    task_id: &str,
+    prefix: &str,
+    connector: &str,
+    is_last: bool,
+    all_tasks: &std::collections::HashMap<String, TaskNode>,
+) {
+    let elapsed = if let Some(start) = node.start_time {
+        let elapsed = start.elapsed();
+        if elapsed.as_secs() < 60 {
+            format!("({:02}:{:02})", 0, elapsed.as_secs())
+        } else {
+            format!("({:02}:{:02})", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
+        }
+    } else {
+        "?".to_string()
+    };
+    let status_color = match node.status {
+        TaskStatus::Running => Color::Cyan,
+        TaskStatus::Done => Color::Green,
+        TaskStatus::Blocked => Color::Yellow,
+        TaskStatus::Error => Color::Red,
+    };
+
+    // Build the connector prefix for children
+    let child_prefix = if is_last {
+        format!("{}    ", prefix)
+    } else {
+        format!("{}│   ", prefix)
+    };
+
+    // Render this node
+    lines.push(Line::from(vec![
+        Span::styled(format!("{}{}", prefix, connector), Style::default().fg(DIM)),
+        Span::styled(task_id[..8].to_string(), Style::default().fg(Color::Gray)),
+        Span::styled(format!(" {}", elapsed), Style::default().fg(DIM)),
+    ]));
+    lines.push(Line::from(Span::styled(
+        format!("{}  {}", prefix, node.description),
+        Style::default().fg(status_color),
+    )));
+
+    // Find and render children
+    let children: Vec<_> = all_tasks
+        .iter()
+        .filter(|(_, child)| {
+            child.parent_id.as_ref().map_or(false, |p| p == task_id)
+        })
+        .collect();
+
+    let total_children = children.len();
+    for (i, &(child_id, child_node)) in children.iter().enumerate() {
+        let is_child_last = i + 1 >= total_children;
+        let child_connector = if is_child_last { "└─ " } else { "├─ " };
+        render_task_node(
+            lines,
+            child_node,
+            child_id,
+            &child_prefix,
+            child_connector,
+            is_child_last,
+            all_tasks,
+        );
+    }
 }
 
 /// Centered dashed rule with the summary text in the middle:
