@@ -1281,6 +1281,10 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 match event_type {
                     "done" => Ok(format!("[cross-process subagent] Task {task_id} completed successfully")),
                     "blocked" => {
+                        // User-first: the task-runner hit an error and wrote a blocked event.
+                        // The orchestrator (caller) displays this to the user and offers
+                        // retry/repair/skip/abort options. After a configurable timeout
+                        // (default 10 min in orchestrator), it escalates to hard error.
                         let reason = event.get("reason").and_then(|v| v.as_str()).unwrap_or("unknown");
                         Err(CoreError::ToolError(
                             format!("[cross-process subagent] Task {task_id} blocked: {reason}. User intervention required.")

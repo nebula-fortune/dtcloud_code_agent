@@ -127,18 +127,23 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             eprintln!("✅ Task {task_id} completed successfully");
         }
         Err(e) => {
-            let event_path = inbox_dir.join(format!("error-{task_id}.json"));
+            // User-first: write blocked event so parent can notify user for intervention
+            // before escalating to hard error
+            let event_path = inbox_dir.join(format!("blocked-{task_id}.json"));
             let event = serde_json::json!({
-                "type": "error",
+                "type": "blocked",
                 "task_id": task_id,
                 "parent_task_id": parent_task_id,
-                "error": e.to_string()
+                "reason": e.to_string(),
+                "blocked_at": chrono::Utc::now().to_rfc3339()
             });
             std::fs::write(&event_path, event.to_string())
-                .map_err(|e| anyhow::anyhow!("Failed to write error event: {e}"))?;
-            dtcloud_code_core::task_registry::update_status(&conn, task_id, "error")
+                .map_err(|e| anyhow::anyhow!("Failed to write blocked event: {e}"))?;
+            dtcloud_code_core::task_registry::update_status(&conn, task_id, "blocked")
                 .map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
-            eprintln!("❌ Task {task_id} failed: {e}");
+            eprintln!("⚠️  Task {task_id} blocked for user intervention: {e}");
+            // Return Ok to avoid double-logging; the orchestrator receives the blocked
+            // event via TaskWatcher and handles escalation (timeout → hard error)
         }
     }
 

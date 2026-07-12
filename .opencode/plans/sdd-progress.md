@@ -10,8 +10,8 @@ BASE: fa13f57 (general subagent fix committed)
 - [x] Task 2: Task Registry (SQLite) — commit 8e3d9be
 - [x] Task 3: Task Dispatcher + Watcher (notify/inotify) — commit 2292461
 - [x] Task 4: subagent tool schema extension — commit 098f5cb
-- [ ] Task 5: Agent execute_subagent extension (cross_process mode)
-- [ ] Task 6: CLI task-run subcommand
+- [x] Task 5: Agent execute_subagent extension (cross_process mode) — commit 0556842
+- [x] Task 6: CLI task-run subcommand — commit 2da282d
 - [ ] Task 7: User-first error handling
 - [ ] Task 8: Integration test
 - [ ] Task 9: Final integration + cleanup
