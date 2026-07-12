@@ -90,14 +90,54 @@ impl SkillRegistry {
     /// Exists so tests can pass a temp `HOME` and `cwd` instead of mutating
     /// the process-global env (which is racy across parallel test binaries).
     pub fn load_all_from(&mut self, home: &Path, cwd: &Path) {
+        // 1. 先加载预装 skills（builtin: 命名空间）
+        self.load_builtin();
+
+        // 2. 再加载用户 skills（skills: 命名空间，可覆盖 builtin）
         const LOOSE_NS: Option<&str> = Some("skills");
         let global_dir = home.join(".dtcloud-code").join("skills");
         self.load_from_dir(&global_dir, LOOSE_NS);
         let project_dir = cwd.join(".dtcloud-code").join("skills");
         self.load_from_dir(&project_dir, LOOSE_NS);
 
-        // 兼容 OpenCode/Claude Code/Agents 目录
+        // 3. 兼容 OpenCode/Claude Code/Agents 目录
         self.load_compat_dirs(home, cwd);
+    }
+
+    /// 从编译时嵌入的 builtin_skills/ 加载预装 skills。
+    /// 使用 `builtin:` 命名空间，区别于用户 `skills:` 命名空间。
+    /// 用户同名 skill 会覆盖预装版本（因为 builtin 先加载）。
+    pub fn load_builtin(&mut self) {
+        use crate::builtin_skills::BuiltinSkills;
+        const BUILTIN_NS: Option<&str> = Some("builtin");
+
+        for (path, content) in BuiltinSkills::get_all() {
+            // 路径格式: "dtcloud-module-dev/SKILL.md"
+            // 提取 skill 目录名作为 name_from_file
+            let name_from_file = Path::new(&path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("unknown");
+
+            // 验证 skill name
+            if let Err(e) = validate_skill_name(name_from_file) {
+                eprintln!("[builtin-skills] 跳过 {path}: {e}");
+                continue;
+            }
+
+            let skill_dir = Path::new(&path)
+                .parent()
+                .map(|p| PathBuf::from(p.as_os_str()))
+                .unwrap_or_else(|| PathBuf::from("."));
+
+            let skill = Self::parse_skill_content_with_dir(
+                &content,
+                name_from_file,
+                &skill_dir,
+                BUILTIN_NS,
+            );
+            self.skills.insert(skill.name.clone(), skill);
+        }
     }
 
     /// 扫描外部生态的 skills 目录（OpenCode / Claude Code / Agents）。
@@ -1069,5 +1109,92 @@ mod tests {
         reg.skills.insert("mid".into(), make("mid"));
         let names: Vec<_> = reg.list().into_iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, vec!["alpha", "mid", "zebra"]);
+    }
+
+    // --- builtin skills tests ---
+
+    #[test]
+    fn test_builtin_skills_get_all() {
+        let all = crate::builtin_skills::BuiltinSkills::get_all();
+        assert!(!all.is_empty(), "expected at least one builtin skill");
+        // All should be SKILL.md files
+        for (path, content) in &all {
+            assert!(path.ends_with("SKILL.md"), "unexpected path: {path}");
+            assert!(!content.is_empty(), "empty content for {path}");
+        }
+    }
+
+    #[test]
+    fn test_load_builtin_registers_all_skills() {
+        let mut reg = SkillRegistry::new();
+        reg.load_builtin();
+        let skills = reg.list();
+        assert!(skills.len() >= 4, "expected at least 4 builtin skills, got {}", skills.len());
+        // Check specific skills exist
+        let names: Vec<_> = skills.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.iter().any(|n| n.contains("dtcloud-module-dev")), "dtcloud-module-dev not found in {names:?}");
+        assert!(names.iter().any(|n| n.contains("security-reviewer")), "security-reviewer not found in {names:?}");
+    }
+
+    #[test]
+    fn test_load_builtin_uses_builtin_namespace() {
+        let mut reg = SkillRegistry::new();
+        reg.load_builtin();
+        let skills = reg.list();
+        // All builtin skills should have builtin: prefix
+        for skill in &skills {
+            assert!(skill.name.starts_with("builtin:"),
+                "builtin skill '{}' missing 'builtin:' prefix", skill.name);
+        }
+    }
+
+    #[test]
+    fn test_load_builtin_resolves_via_bare_name() {
+        let mut reg = SkillRegistry::new();
+        reg.load_builtin();
+        // Should resolve via suffix fallback (unique namespace match)
+        let resolved = reg.get("dtcloud-module-dev");
+        assert!(resolved.is_some(), "bare name 'dtcloud-module-dev' should resolve");
+        assert_eq!(resolved.unwrap().name, "builtin:dtcloud-module-dev");
+    }
+
+    #[test]
+    fn test_builtin_skill_has_correct_metadata() {
+        let mut reg = SkillRegistry::new();
+        reg.load_builtin();
+        let skill = reg.get("dtcloud-module-dev").expect("dtcloud-module-dev not found");
+        assert_eq!(skill.description, "DTCloud 模块开发向导 — 从零创建符合 DTCloud 规范的模块");
+        assert!(skill.user_invocable);
+        assert!(skill.argument_hint.as_deref() == Some("<module-name>"));
+        assert!(!skill.disable_model_invocation);
+    }
+
+    #[test]
+    fn test_user_skill_overrides_builtin() {
+        // Simulate: load builtin first, then load a user skill with same base name
+        let mut reg = SkillRegistry::new();
+        reg.load_builtin();
+        let before = reg.list().len();
+
+        // Manually insert a user skill with same base name
+        let user_skill = Skill {
+            name: "skills:dtcloud-module-dev".into(),
+            description: "User override".into(),
+            template: "custom template".into(),
+            skill_dir: PathBuf::from("."),
+            disable_model_invocation: false,
+            user_invocable: true,
+            argument_hint: None,
+            allowed_tools: Vec::new(),
+        };
+        reg.skills.insert("skills:dtcloud-module-dev".into(), user_skill);
+
+        // Both exist (different namespaces)
+        let after = reg.list().len();
+        assert_eq!(after, before + 1, "user skill should add to registry");
+
+        // Bare name should be ambiguous now (two namespaces)
+        let bare = reg.get("dtcloud-module-dev");
+        assert!(bare.is_none(), "bare name should be ambiguous with two namespaces");
     }
 }

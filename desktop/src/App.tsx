@@ -19,6 +19,7 @@ const RulesPanel = lazy(() => import("./components/panels/RulesPanel").then(m =>
 const MemoriesPanel = lazy(() => import("./components/panels/MemoriesPanel").then(m => ({ default: m.MemoriesPanel })));
 const McpPanel = lazy(() => import("./components/panels/McpPanel").then(m => ({ default: m.McpPanel })));
 const ToolsPanel = lazy(() => import("./components/panels/ToolsPanel").then(m => ({ default: m.ToolsPanel })));
+const DTCloudPanel = lazy(() => import("./components/panels/DTCloudPanel").then(m => ({ default: m.DTCloudPanel })));
 const SettingsPanel = lazy(() => import("./components/panels/SettingsPanel").then(m => ({ default: m.SettingsPanel })));
 const TerminalPanel = lazy(() => import("./components/panels/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
 const DiffPanel = lazy(() => import("./components/panels/DiffPanel").then(m => ({ default: m.DiffPanel })));
@@ -176,6 +177,7 @@ export function App() {
       case "memories": return <MemoriesPanel />;
       case "mcp": return <McpPanel />;
       case "tools": return <ToolsPanel />;
+      case "dtcloud": return <DTCloudPanel />;
       case "settings": return <SettingsPanel />;
       default: return null;
     }
@@ -189,7 +191,7 @@ export function App() {
       case "solo": return <SoloPanel />;
       case "tasks": return <TasksPanel />;
       case "agent": return <AgentPanel />;
-      case "browser": return <BrowserPanel onSendToChat={(msg) => setPendingMessage(msg)} />;
+      case "browser": return <BrowserPanel onSendToChat={(msg) => { setPendingMessage(msg); setTimeout(() => setPendingMessage(null), 100); }} />;
       case "figma": return <FigmaPanel />;
       default: return null;
     }

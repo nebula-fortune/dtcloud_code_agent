@@ -4,6 +4,7 @@ pub mod agent;
 pub mod agent_utils;
 pub mod auth;
 pub mod bg_session;
+pub mod builtin_skills;
 pub mod compaction;
 pub mod coordinator;
 pub mod distill;

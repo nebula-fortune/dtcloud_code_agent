@@ -43,6 +43,8 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   useEffect(() => {
     if (pendingMessage) {
       send(pendingMessage, []);
+      // 清除 pendingMessage 防止重复发送
+      // 由父组件在 onSendToChat 回调中重置
     }
   }, [pendingMessage]);
 

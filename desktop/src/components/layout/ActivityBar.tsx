@@ -15,6 +15,7 @@ const PANELS: Array<{ id: SidebarPanel; icon: IconName; label: string }> = [
   { id: "memories", icon: "memories", label: "记忆" },
   { id: "mcp", icon: "mcp", label: "插件" },
   { id: "tools", icon: "tools", label: "工具" },
+  { id: "dtcloud", icon: "dtcloud", label: "DTCloud" },
   { id: "settings", icon: "settings", label: "设置" },
 ];
 

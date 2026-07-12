@@ -35,6 +35,7 @@ export type IconName =
   | "memories"
   | "mcp"
   | "tools"
+  | "dtcloud"
   | "settings"
   | "chat"
   | "send"
@@ -60,7 +61,10 @@ export type IconName =
   | "check"
   | "alert"
   | "error"
-  | "loading";
+  | "loading"
+  | "trash"
+  | "helpCircle"
+  | "compress";
 
 const icons: Record<IconName, React.ReactNode> = {
   files: (
@@ -114,6 +118,13 @@ const icons: Record<IconName, React.ReactNode> = {
   tools: (
     <>
       <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+    </>
+  ),
+  dtcloud: (
+    <>
+      <path d="M12 2L2 7l10 5 10-5-10-5z" />
+      <path d="M2 17l10 5 10-5" />
+      <path d="M2 12l10 5 10-5" />
     </>
   ),
   settings: (
@@ -286,6 +297,27 @@ const icons: Record<IconName, React.ReactNode> = {
       <line x1="18" y1="12" x2="22" y2="12" />
       <line x1="4.93" y1="19.07" x2="7.76" y2="16.24" />
       <line x1="16.24" y1="7.76" x2="19.07" y2="4.93" />
+    </>
+  ),
+  trash: (
+    <>
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    </>
+  ),
+  helpCircle: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </>
+  ),
+  compress: (
+    <>
+      <polyline points="4 14 10 14 10 20" />
+      <polyline points="20 10 14 10 14 4" />
+      <line x1="14" y1="10" x2="21" y2="3" />
+      <line x1="3" y1="21" x2="10" y2="14" />
     </>
   ),
 };

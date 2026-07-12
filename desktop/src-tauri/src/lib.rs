@@ -25,6 +25,10 @@ pub fn run() {
             commands::chat_send,
             commands::chat_cancel,
             commands::chat_history,
+            // 模型配置
+            commands::get_model_config,
+            commands::set_model_config,
+            commands::switch_model,
             // 集成终端
             commands::terminal_create,
             commands::terminal_write,
@@ -85,11 +89,12 @@ pub fn run() {
             commands::ssh_test,
             commands::ssh_exec,
             commands::ssh_save,
+            commands::ssh_delete,
             commands::ssh_list,
-            // Spec/Plan 工作流
-            commands::spec_generate,
             // DTCloud 专属
             commands::dtcloud_create_module,
+            commands::dtcloud_delete_module,
+            commands::dtcloud_list_modules,
             commands::dtcloud_parse_manifest,
         ])
         .run(tauri::generate_context!())

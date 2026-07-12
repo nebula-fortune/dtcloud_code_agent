@@ -189,25 +189,25 @@ impl ModePreset {
                 name: "plan",
                 sandbox: SandboxMode::ReadOnly,
                 approval: ApprovalPolicy::Untrusted,
-                desc: "read-only + ask: safe review/exploration",
+                desc: "只读 + 询问：安全审查/探索",
             },
             ModePreset {
                 name: "build",
                 sandbox: SandboxMode::WorkspaceWrite,
                 approval: ApprovalPolicy::OnRequest,
-                desc: "workspace-write + Auto Edit: edits apply, commands still ask",
+                desc: "工作区写入 + 自动编辑：编辑生效，命令仍需确认",
             },
             ModePreset {
                 name: "auto",
                 sandbox: SandboxMode::WorkspaceWrite,
                 approval: ApprovalPolicy::Never,
-                desc: "workspace-write + never ask: hands-off automation",
+                desc: "工作区写入 + 从不询问：全自动执行",
             },
             ModePreset {
                 name: "yolo",
                 sandbox: SandboxMode::DangerFullAccess,
                 approval: ApprovalPolicy::Never,
-                desc: "full access + never ask: isolated env only",
+                desc: "完全访问 + 从不询问：仅限隔离环境",
             },
         ]
     }
@@ -224,7 +224,7 @@ impl ModePreset {
     /// rendering trivially auditable.
     #[must_use]
     pub fn help_text() -> String {
-        let mut s = String::from("Available modes (name -> sandbox + approval):\n");
+        let mut s = String::from("可用模式 (名称 -> 沙箱 + 审批):\n");
         for p in Self::all() {
             s.push_str("  /mode ");
             s.push_str(p.name);
@@ -236,7 +236,7 @@ impl ModePreset {
             s.push_str(p.desc);
             s.push('\n');
         }
-        s.push_str("\nSwitch with: /mode <name>   (example: /mode plan)");
+        s.push_str("\n切换方式: /mode <名称>   (例如: /mode plan)");
         s
     }
 
@@ -266,9 +266,9 @@ pub fn parse_mode_command(args: &str) -> Result<Option<ModePreset>, String> {
     match ModePreset::by_name(args) {
         Some(p) => Ok(Some(p)),
         None => {
-            let mut msg = String::from("unknown mode '");
+            let mut msg = String::from("未知模式 '");
             msg.push_str(args);
-            msg.push_str("'.\n");
+            msg.push_str("'\n");
             msg.push_str(&ModePreset::help_text());
             Err(msg)
         }
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn parse_mode_command_unknown_returns_helpful_error() {
         let err = parse_mode_command("bogus").unwrap_err();
-        assert!(err.contains("unknown mode 'bogus'"));
+        assert!(err.contains("未知模式 'bogus'"));
         assert!(err.contains("/mode plan"));
     }
 

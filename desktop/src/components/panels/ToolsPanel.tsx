@@ -1,9 +1,6 @@
 import { useState, useEffect } from "react";
 import {
-  tauriSshTest, tauriSshSave, tauriSshList,
-  tauriSpecGenerate,
-  tauriDtcloudCreateModule,
-  onSpecEvent,
+  tauriSshTest, tauriSshSave, tauriSshList, tauriSshDelete,
 } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
@@ -12,19 +9,11 @@ export function ToolsPanel() {
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState(22);
   const [sshUser, setSshUser] = useState("");
+  const [sshPassword, setSshPassword] = useState("");
   const [sshName, setSshName] = useState("");
   const [sshList, setSshList] = useState<Array<{ name: string; host: string; port: number; user: string }>>([]);
   const [sshTesting, setSshTesting] = useState(false);
   const [sshResult, setSshResult] = useState("");
-
-  // Spec
-  const [specReq, setSpecReq] = useState("");
-  const [specResult, setSpecResult] = useState("");
-  const [specRunning, setSpecRunning] = useState(false);
-
-  // DTCloud
-  const [moduleName, setModuleName] = useState("");
-  const [moduleResult, setModuleResult] = useState("");
 
   const loadSsh = async () => {
     try { setSshList(await tauriSshList()); } catch {}
@@ -32,20 +21,12 @@ export function ToolsPanel() {
 
   useEffect(() => {
     loadSsh();
-    const setupListener = async () => {
-      const unlisten = await onSpecEvent((data) => {
-        setSpecResult((prev) => prev + data);
-      });
-      return unlisten;
-    };
-    const promise = setupListener();
-    return () => { promise.then((fn) => fn()); };
   }, []);
 
   const handleSshTest = async () => {
     setSshTesting(true); setSshResult("");
     try {
-      const result = await tauriSshTest(sshHost, sshPort, sshUser);
+      const result = await tauriSshTest(sshHost, sshPort, sshUser, sshPassword || undefined);
       setSshResult(`✓ ${result}`);
     } catch (e) { setSshResult(`✗ ${e}`); } finally { setSshTesting(false); }
   };
@@ -58,18 +39,17 @@ export function ToolsPanel() {
     } catch {}
   };
 
-  const handleSpec = async () => {
-    if (!specReq.trim()) return;
-    setSpecRunning(true); setSpecResult("");
-    try { await tauriSpecGenerate(specReq); } catch {} finally { setSpecRunning(false); }
+  const handleSshDelete = async (name: string) => {
+    try {
+      await tauriSshDelete(name);
+      loadSsh();
+    } catch {}
   };
 
-  const handleCreateModule = async () => {
-    if (!moduleName.trim()) return;
-    try {
-      const result = await tauriDtcloudCreateModule(moduleName);
-      setModuleResult(`✓ ${result}`);
-    } catch (e) { setModuleResult(`✗ ${e}`); }
+  const handleSshSelect = (config: { host: string; port: number; user: string }) => {
+    setSshHost(config.host);
+    setSshPort(config.port);
+    setSshUser(config.user);
   };
 
   return (
@@ -89,6 +69,9 @@ export function ToolsPanel() {
               <input type="number" value={sshPort} onChange={(e) => setSshPort(parseInt(e.target.value) || 22)} className="w-20 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
               <input value={sshUser} onChange={(e) => setSshUser(e.target.value)} placeholder="用户名" className="w-28 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
             </div>
+            <div className="flex gap-2">
+              <input type="password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder="密码（可选，留空用密钥）" className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+            </div>
             <div className="flex gap-2 items-center">
               <button onClick={handleSshTest} disabled={sshTesting}
                 className="px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
@@ -99,43 +82,23 @@ export function ToolsPanel() {
               <button onClick={handleSshSave} className="px-3 py-1.5 rounded text-xs border border-border text-muted hover:text-content">保存</button>
             </div>
             {sshResult && <p className="text-xs" style={{ color: sshResult.startsWith("✓") ? "var(--color-success)" : "var(--color-danger)" }}>{sshResult}</p>}
-            {sshList.map((s) => (
-              <div key={s.name} className="text-xs text-muted px-2 py-1 bg-surface-2 rounded">
-                {s.name}: {s.user}@{s.host}:{s.port}
+            {sshList.length > 0 && (
+              <div className="mt-2">
+                <p className="text-xs text-muted mb-1">已保存的连接：</p>
+                {sshList.map((s) => (
+                  <div key={s.name} className="flex items-center justify-between text-xs px-2 py-1.5 bg-surface-2 rounded mb-1">
+                    <button onClick={() => handleSshSelect(s)} className="flex-1 text-left hover:text-primary">
+                      {s.name}: {s.user}@{s.host}:{s.port}
+                    </button>
+                    <button onClick={() => handleSshDelete(s.name)} className="ml-2 text-danger hover:text-danger/80">删除</button>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
         </section>
 
-        {/* Spec Generator */}
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">Spec 规格生成器</h3>
-          <textarea value={specReq} onChange={(e) => setSpecReq(e.target.value)} placeholder="描述你的需求..." rows={3}
-            className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none resize-none" />
-          <button onClick={handleSpec} disabled={specRunning}
-            className="mt-2 px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
-            style={{ background: "var(--color-primary)" }}>
-            {specRunning ? "生成中..." : "生成规格"}
-          </button>
-          {specResult && (
-            <pre className="mt-2 p-2 bg-base rounded text-xs text-content-2 font-mono whitespace-pre-wrap max-h-40 overflow-y-auto">{specResult}</pre>
-          )}
-        </section>
-
-        {/* DTCloud Module Creator */}
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">DTCloud 模块创建</h3>
-          <div className="flex gap-2">
-            <input value={moduleName} onChange={(e) => setModuleName(e.target.value)} placeholder="模块技术名 (如 library_book)"
-              className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-            <button onClick={handleCreateModule}
-              className="px-3 py-1.5 text-white rounded text-xs"
-              style={{ background: "var(--color-primary)" }}>
-              创建
-            </button>
-          </div>
-          {moduleResult && <p className="mt-2 text-xs" style={{ color: moduleResult.startsWith("✓") ? "var(--color-success)" : "var(--color-danger)" }}>{moduleResult}</p>}
-        </section>
+        {/* DTCloud Module Creator - 已移至独立 DTCloud 面板 */}
       </div>
     </div>
   );

@@ -165,13 +165,13 @@ mod tests {
     #[tokio::test]
     async fn use_skill_unknown_returns_error_with_available_list() {
         let h = ScopedHome::new("unknown");
-        // No skills installed in temp home.
+        // No user skills installed in temp home, but builtin skills are always loaded.
         let err = run_use_skill_with_home(&h.path, serde_json::json!({ "name": "no-such-skill" }))
             .await
             .unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains("not found") && msg.contains("No skills loaded"),
+            msg.contains("not found"),
             "got: {msg}"
         );
     }
