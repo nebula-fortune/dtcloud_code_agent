@@ -551,12 +551,49 @@ pub async fn chat_send(
     let trimmed = message.trim();
     if trimmed == "/mode" || trimmed.starts_with("/mode ") {
         let args = trimmed.strip_prefix("/mode").unwrap_or("").trim();
-        let help = dtcloud_code_permission::ModePreset::help_text();
+        // 桌面端本地化：将沙箱/审批轴的英文标签转为中文
+        let sandbox_zh = |s: dtcloud_code_permission::SandboxMode| -> &'static str {
+            match s {
+                dtcloud_code_permission::SandboxMode::ReadOnly => "只读",
+                dtcloud_code_permission::SandboxMode::WorkspaceWrite => "工作区写入",
+                dtcloud_code_permission::SandboxMode::DangerFullAccess => "完全访问",
+            }
+        };
+        let approval_zh = |p: dtcloud_code_permission::ApprovalPolicy| -> &'static str {
+            match p {
+                dtcloud_code_permission::ApprovalPolicy::Untrusted => "全部询问",
+                dtcloud_code_permission::ApprovalPolicy::OnRequest => "自动编辑",
+                dtcloud_code_permission::ApprovalPolicy::Never => "从不询问",
+            }
+        };
+
+        // 本地化帮助文本
+        let help = {
+            let mut s = String::from("**可用模式**\n\n");
+            for p in dtcloud_code_permission::ModePreset::all() {
+                s.push_str(&format!(
+                    "- `/mode {}` → **{}** + {} — {}\n",
+                    p.name,
+                    sandbox_zh(p.sandbox),
+                    approval_zh(p.approval),
+                    p.desc
+                ));
+            }
+            s.push_str("\n💡 切换方式: `/mode <名称>`   例如: `/mode plan`");
+            s
+        };
+
         let text = if args.is_empty() {
             help
         } else {
             match dtcloud_code_permission::parse_mode_command(args) {
-                Ok(Some(preset)) => format!("模式已切换 → {}", preset.label()),
+                Ok(Some(preset)) => format!(
+                    "✅ 模式已切换 → **{}** ({}) + ({}) — {}",
+                    preset.name,
+                    sandbox_zh(preset.sandbox),
+                    approval_zh(preset.approval),
+                    preset.desc
+                ),
                 Ok(None) => help,
                 Err(msg) => msg,
             }
