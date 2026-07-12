@@ -21,6 +21,7 @@ export type SidebarPanel =
   | "memories"
   | "mcp"
   | "tools"
+  | "dtcloud"
   | "settings";
 
 export type BottomPanelTab =
@@ -64,4 +65,19 @@ export interface SearchResult {
   column: number;
   match: string;
   context: string;
+}
+
+export interface ProviderConfig {
+  name: string;
+  kind: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  models: string[];
+}
+
+export interface ModelConfig {
+  defaultModel: string;
+  activeModel: string;
+  providers: ProviderConfig[];
 }
