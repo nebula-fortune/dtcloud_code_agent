@@ -34,5 +34,7 @@ pub mod skills;
 pub mod slash_command;
 pub mod tool;
 pub mod truncate;
+pub mod task_dispatcher;
+pub mod task_registry;
 pub mod vision;
 pub mod worktree;

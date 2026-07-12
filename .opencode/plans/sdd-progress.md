@@ -1,0 +1,17 @@
+# SDD Progress Ledger: Cross-Process Task Chain
+
+Branch: master
+Plan: .opencode/plans/cross-process-task-chain-implementation-plan.md
+BASE: fa13f57 (general subagent fix committed)
+
+## Tasks
+
+- [x] Task 1: Add workspace dependencies (notify, chrono, uuid) — commit 79c0bbe
+- [ ] Task 2: Task Registry (SQLite)
+- [ ] Task 3: Task Dispatcher + Watcher (notify/inotify)
+- [ ] Task 4: subagent tool schema extension
+- [ ] Task 5: Agent execute_subagent extension (cross_process mode)
+- [ ] Task 6: CLI task-run subcommand
+- [ ] Task 7: User-first error handling
+- [ ] Task 8: Integration test
+- [ ] Task 9: Final integration + cleanup
