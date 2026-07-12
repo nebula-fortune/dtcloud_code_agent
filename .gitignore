@@ -25,3 +25,7 @@ webui/dist/
 desktop/src-tauri/target/
 desktop/node_modules/
 desktop/dist/
+
+# Windows cross-compile build output (scripts/build-windows.sh)
+dist-windows/
+dtcode-v*-windows-*.zip

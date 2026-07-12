@@ -235,7 +235,6 @@ impl Bash {
         // actually `kill <pid>` (previously we returned this counter, which
         // made the advertised pid useless).
         let pid = tokio::task::spawn_blocking(move || -> std::io::Result<u32> {
-            use std::os::unix::process::CommandExt;
             let log_file = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
@@ -248,18 +247,30 @@ impl Bash {
             child.stdout(log_file.try_clone()?);
             child.stderr(log_file);
 
-            unsafe {
-                child.pre_exec(|| {
-                    // Become a new session leader so we detach from the
-                    // controlling terminal and survive parent exit.
-                    let _ = setsid();
-                    Ok(())
-                });
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                unsafe {
+                    child.pre_exec(|| {
+                        // 成为新会话组长，脱离控制终端，父进程退出后仍继续运行
+                        let _ = setsid();
+                        Ok(())
+                    });
+                }
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                // DETACHED_PROCESS: 脱离父进程的控制台会话
+                // CREATE_NO_WINDOW: 不弹出新的控制台窗口
+                const DETACHED_PROCESS: u32 = 0x0000_0008;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                child.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
             }
 
-            // `spawn` returns a detached child (we never wait on it); its id()
-            // is the kernel pid. The child keeps running after this closure
-            // returns because setsid() detached it from our session.
+            // spawn() 返回一个脱离的子进程（我们从不 wait 它）；其 id() 即内核 pid。
+            // Unix 上 setsid() 已使其脱离会话，Windows 上 DETACHED_PROCESS 同理，
+            // 故子进程在本闭包返回后仍持续运行。
             let child = child.spawn()?;
             Ok(child.id())
         })
@@ -279,8 +290,8 @@ impl Bash {
     }
 }
 
-// setsid(2) detaches the child from the controlling terminal. Declared inline
-// to avoid pulling in the libc crate for this single call site.
+// setsid(2) 将子进程脱离控制终端。内联声明以避免为单次调用引入 libc crate。
+#[cfg(unix)]
 extern "C" {
     fn setsid() -> i32;
 }
