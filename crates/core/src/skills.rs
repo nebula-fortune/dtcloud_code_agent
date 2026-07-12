@@ -95,6 +95,34 @@ impl SkillRegistry {
         self.load_from_dir(&global_dir, LOOSE_NS);
         let project_dir = cwd.join(".dtcloud-code").join("skills");
         self.load_from_dir(&project_dir, LOOSE_NS);
+
+        // 兼容 OpenCode/Claude Code/Agents 目录
+        self.load_compat_dirs(home, cwd);
+    }
+
+    /// 扫描外部生态的 skills 目录（OpenCode / Claude Code / Agents）。
+    fn load_compat_dirs(&mut self, home: &Path, cwd: &Path) {
+        const LOOSE_NS: Option<&str> = Some("skills");
+
+        // 项目级兼容目录
+        let project_compat = [
+            cwd.join(".opencode").join("skills"),
+            cwd.join(".claude").join("skills"),
+            cwd.join(".agents").join("skills"),
+        ];
+        for dir in &project_compat {
+            self.load_from_dir(dir, LOOSE_NS);
+        }
+
+        // 全局兼容目录
+        let global_compat = [
+            home.join(".config").join("opencode").join("skills"),
+            home.join(".claude").join("skills"),
+            home.join(".agents").join("skills"),
+        ];
+        for dir in &global_compat {
+            self.load_from_dir(dir, LOOSE_NS);
+        }
     }
 
     /// Load skills from both global and project directories.
