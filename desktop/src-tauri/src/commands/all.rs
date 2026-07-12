@@ -231,7 +231,7 @@ pub async fn chat_send(
         tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
 
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-        "You are DTCloud Code Agent, an enterprise-level AI coding assistant. \
+        "You are DTCloud 编程智能体, an enterprise-level AI coding assistant. \
          Use the available tools to read, write, edit, search files and run commands \
          to accomplish the user's task.",
     );
@@ -670,7 +670,7 @@ async fn run_solo_planning(
 
     // SOLO 系统提示
     let solo_prompt = format!(
-        "You are DTCloud Code Agent in SOLO mode. \
+        "You are DTCloud 编程智能体 in SOLO mode. \
          The user wants: {prompt}\n\n\
          Analyze the request and create a detailed execution plan. \
          Output the plan in Markdown format with:\n\
@@ -2501,7 +2501,7 @@ pub async fn task_create(
         };
 
         let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-            "You are DTCloud Code Agent. Complete the assigned task efficiently."
+            "You are DTCloud 编程智能体. Complete the assigned task efficiently."
         );
 
         let agent_config = dtcloud_code_core::agent::AgentConfig {

@@ -166,7 +166,7 @@ fn create_module_skeleton(project_dir: &Path, module_name: &str) -> anyhow::Resu
     'summary': "模块简短描述",
     'description': "模块详细描述",
     'author': "DTCloud",
-    'website': "https://www.dtcloud.com",
+    'website': "https://www.dtcloud360.com",
     'depends': ['base'],
     'data': [
         'security/ir.model.access.csv',

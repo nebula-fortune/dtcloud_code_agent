@@ -60,7 +60,7 @@ export function App() {
                 >
                   D
                 </div>
-                <div>DTCloud Code Agent</div>
+                <div>DTCloud 编程智能体</div>
                 <div className="text-xs">编辑器将在计划 2 中实现</div>
               </div>
             </div>

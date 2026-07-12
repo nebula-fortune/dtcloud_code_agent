@@ -204,7 +204,7 @@ pub fn setup_wizard() -> Result<()> {
         return Ok(());
     }
 
-    println!("DTCloud Code Agent Setup Wizard");
+    println!("DTCloud 编程智能体 Setup Wizard");
     println!("=====================");
     println!();
 

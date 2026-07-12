@@ -39,7 +39,7 @@ struct Args {
     /// 是否包含 mail.thread mixin（消息追踪），默认 false。
     #[serde(default)]
     mail_thread: bool,
-    /// 是否生成 Vue3 前端代码（DTCloud-Plus），默认 false。
+    /// 是否生成 DTCloud 前端代码（DTCloud-Plus），默认 false。
     #[serde(default)]
     generate_vue: bool,
     /// 是否生成 Flutter 移动端 API 代码，默认 false。
@@ -91,7 +91,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
          and tests/ with all standard files. Define models and fields, and \
          the tool generates properly formatted Python + XML automatically. \
          Modules are placed in addons_ai/ directory. \
-         Optional: generate_vue=true also creates Vue3 pages for DTCloud-Plus; \
+         Optional: generate_vue=true also creates DTCloud pages for DTCloud-Plus; \
          generate_mobile_api=true also creates Flutter (Dart) API client code."
     }
 
@@ -118,7 +118,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
                 },
                 "generate_vue": {
                     "type": "boolean",
-                    "description": "Generate Vue3 frontend code for DTCloud-Plus (pages + API modules)"
+                    "description": "Generate DTCloud frontend code for DTCloud-Plus (pages + API modules)"
                 },
                 "generate_mobile_api": {
                     "type": "boolean",
@@ -270,7 +270,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
                     }
                     std::fs::write(&full_path, content).ok();
                 }
-                frontend_note = format!("\n✅ Vue3 前端代码已生成到 DTCloud-Plus（{} 个文件）", vue_files.len());
+                frontend_note = format!("\n✅ DTCloud 前端代码已生成到 DTCloud-Plus（{} 个文件）", vue_files.len());
             }
         }
 
@@ -342,7 +342,7 @@ fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[Mo
     'summary': '{display_name}',
     'description': """{display_name}""",
     'author': 'DTCloud',
-    'website': 'https://www.dtcloud.com',
+    'website': 'https://www.dtcloud360.com',
     'license': 'LGPL-3',
     'category': 'Uncategorized',
     'depends': [{deps_str}],
@@ -662,7 +662,7 @@ _logger = logging.getLogger(__name__)
 class {Pascal}Controller(http.Controller):
     """{module_name} 模块对外 API（JSON-RPC）
 
-    与前端 Vue3 / Flutter 移动端 API 模块对应。
+    与前端 DTCloud / Flutter 移动端 API 模块对应。
     URL 规范: /api/<模块名>/<模型名>/<操作>
     """
 
@@ -735,10 +735,10 @@ fn write_file(dir: &PathBuf, name: &str, content: &str, created: &mut Vec<String
 }
 
 // ---------------------------------------------------------------------------
-// Vue3 前端代码生成（DTCloud-Plus）
+// DTCloud 前端代码生成（DTCloud-Plus）
 // ---------------------------------------------------------------------------
 
-/// 生成 Vue3 前端代码（页面 + API 模块），返回 (相对路径, 内容) 列表。
+/// 生成 DTCloud 前端代码（页面 + API 模块），返回 (相对路径, 内容) 列表。
 fn generate_vue_files(
     module_name: &str,
     _summary: &str,

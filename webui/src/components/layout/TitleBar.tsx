@@ -20,7 +20,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model }: Ti
         >
           D
         </div>
-        <span className="text-sm font-bold text-content">DTCloud Code Agent</span>
+        <span className="text-sm font-bold text-content">DTCloud 编程智能体</span>
       </div>
 
       {/* Mode toggle */}

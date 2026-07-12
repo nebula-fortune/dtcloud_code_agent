@@ -1328,7 +1328,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     msg.push_str("  /bg <prompt>    — 后台执行任务\n");
                                     msg.push_str("  /plugin <action>— 管理插件\n");
                                     msg.push_str("  /image <path>   — 读取图片\n");
-                                    msg.push_str("  /webui          — 在浏览器中打开 DTCloud Code Agent\n");
+                                    msg.push_str("  /webui          — 在浏览器中打开 DTCloud 编程智能体\n");
                                     msg.push_str("\n  输入 !<cmd> 直接执行 shell 命令");
                                     msg
                                 }

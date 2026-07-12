@@ -167,7 +167,7 @@ export function CodeEditor({
           >
             D
           </div>
-          <div>DTCloud Code Agent</div>
+           <div>DTCloud编程智能体</div>
           <div className="text-xs">打开文件开始编辑</div>
         </div>
       </div>

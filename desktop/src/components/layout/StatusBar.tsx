@@ -10,7 +10,7 @@ export function StatusBar({ mode }: StatusBarProps) {
   const [branch, setBranch] = useState("");
   const [projectDir, setProjectDir] = useState("");
   const modeColor = mode === "build" ? "var(--color-success)" : "var(--color-warning)";
-  const modeLabel = mode === "build" ? "Build" : "Plan";
+  const modeLabel = mode === "build" ? "构建" : "规划";
 
   useEffect(() => {
     const refresh = async () => {

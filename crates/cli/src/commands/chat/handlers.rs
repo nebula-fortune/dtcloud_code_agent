@@ -287,7 +287,7 @@ fn print_slash_help() {
     eprintln!("  \x1b[1m/bg\x1b[0m <prompt>     — 后台执行任务");
     eprintln!("  \x1b[1m/plugin\x1b[0m <action> — 管理插件");
     eprintln!("  \x1b[1m/image\x1b[0m <path>    — 读取图片");
-    eprintln!("  \x1b[1m/webui\x1b[0m            — 在浏览器中打开 DTCloud Code Agent");
+    eprintln!("  \x1b[1m/webui\x1b[0m            — 在浏览器中打开 DTCloud 编程智能体");
     eprintln!();
     eprintln!("  输入 \x1b[1m!<cmd>\x1b[0m 直接执行 shell 命令");
     eprintln!("  输入 \x1b[1m/help\x1b[0m 查看完整帮助");

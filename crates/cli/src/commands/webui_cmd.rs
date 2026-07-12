@@ -102,7 +102,7 @@ pub async fn webui(
     let actual_port = listener.local_addr().unwrap().port();
     let serve_url = format!("http://127.0.0.1:{actual_port}/?token={token}");
 
-    eprintln!("\x1b[1mDTCloud Code Agent WebUI\x1b[0m");
+    eprintln!("\x1b[1mDTCloud 编程智能体 WebUI\x1b[0m");
     eprintln!("  监听:   \x1b[33mhttp://127.0.0.1:{actual_port}\x1b[0m");
     eprintln!("  打开:   \x1b[1;36m{serve_url}\x1b[0m");
     eprintln!("  停止:   按 Ctrl-C\n");

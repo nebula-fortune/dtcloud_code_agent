@@ -84,6 +84,8 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [chatWidth, setChatWidth] = useState(384);
   const [bottomPanelHeight, setBottomPanelHeight] = useState(288);
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
+  const chatSendRef = useRef<((msg: string) => void) | null>(null);
 
   const handlePanelClick = (panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
@@ -187,7 +189,7 @@ export function App() {
       case "solo": return <SoloPanel />;
       case "tasks": return <TasksPanel />;
       case "agent": return <AgentPanel />;
-      case "browser": return <BrowserPanel />;
+      case "browser": return <BrowserPanel onSendToChat={(msg) => setPendingMessage(msg)} />;
       case "figma": return <FigmaPanel />;
       default: return null;
     }
@@ -237,18 +239,27 @@ export function App() {
                 />
                 <div className="shrink-0 border-t border-border" style={{ height: bottomPanelHeight }}>
                   <div className="flex items-center bg-surface-2 border-b border-border h-9 shrink-0">
-                    {(["terminal", "diff", "review", "solo", "tasks", "agent", "browser", "figma"] as BottomPanelTab[]).map((tab) => (
+                    {([
+                      { id: "terminal", label: "终端" },
+                      { id: "diff", label: "差异" },
+                      { id: "review", label: "审查" },
+                      { id: "solo", label: "自动开发" },
+                      { id: "tasks", label: "任务" },
+                      { id: "agent", label: "智能体" },
+                      { id: "browser", label: "浏览器" },
+                      { id: "figma", label: "Figma" },
+                    ] as Array<{ id: BottomPanelTab; label: string }>).map((tab) => (
                       <button
-                        key={tab}
-                        onClick={() => handleBottomPanelClick(tab)}
+                        key={tab.id}
+                        onClick={() => handleBottomPanelClick(tab.id)}
                         className={`px-3 h-full text-xs font-medium ${
-                          activeBottomPanel === tab
+                          activeBottomPanel === tab.id
                             ? "text-content border-b-2"
                             : "text-muted hover:text-content"
                         }`}
-                        style={activeBottomPanel === tab ? { borderColor: "var(--color-primary)" } : undefined}
+                        style={activeBottomPanel === tab.id ? { borderColor: "var(--color-primary)" } : undefined}
                       >
-                        {tab}
+                        {tab.label}
                       </button>
                     ))}
                   </div>
@@ -273,7 +284,10 @@ export function App() {
             className="bg-surface border-l border-border shrink-0 min-w-0"
             style={{ width: chatWidth }}
           >
-            <ChatPanel />
+            <ChatPanel
+              pendingMessage={pendingMessage}
+              onSendReady={(sendFn) => { chatSendRef.current = sendFn; }}
+            />
           </aside>
         </div>
 

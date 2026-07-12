@@ -106,7 +106,7 @@ pub async fn serve(
     // Build the HTTP app.
     let app = build_app(state);
 
-    eprintln!("\x1b[1mDTCloud Code Agent Serve\x1b[0m — web frontend");
+    eprintln!("\x1b[1mDTCloud 编程智能体 Serve\x1b[0m — web frontend");
     eprintln!("监听中: http://{addr}");
     eprintln!("按 Ctrl-C 停止。\n");
 
@@ -438,7 +438,7 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DTCloud Code Agent</title>
+<title>DTCloud 编程智能体</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: #0f0f1a; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
@@ -485,7 +485,7 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 </style>
 </head>
 <body>
-<header><h1>DTCloud Code Agent</h1><span style="color:#666;font-size:12px">DTCloud 编码智能体</span>
+<header><h1>DTCloud 编程智能体</h1><span style="color:#666;font-size:12px">DTCloud 编程智能体</span>
   <span id="mode-label" style="font-size:12px;color:#666;margin-left:auto"></span>
   <button class="mode-btn" onclick="switchMode('build')">构建</button>
   <button class="mode-btn" onclick="switchMode('plan')">规划</button>

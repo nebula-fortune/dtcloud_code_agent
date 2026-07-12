@@ -64,7 +64,7 @@ mod tests {
             .get("_raw")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        assert!(html.contains("DTCloud Code Agent"));
+        assert!(html.contains("DTCloud 编程智能体"));
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { useChat } from "../../hooks/useChat";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
@@ -7,7 +7,13 @@ import { Icon } from "../common/Icons";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { renderMarkdown } from "../../lib/markdown";
 
-export function ChatPanel() {
+interface ChatPanelProps {
+  pendingMessage?: string | null;
+  onSendReady?: (send: (msg: string) => void) => void;
+}
+
+export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelProps>(
+  function ChatPanel({ pendingMessage, onSendReady }, ref) {
   const {
     messages,
     streaming,
@@ -24,6 +30,21 @@ export function ChatPanel() {
   const chatRef = useRef<HTMLDivElement>(null);
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
+
+  // Expose send function to parent
+  useImperativeHandle(ref, () => ({ send: (msg: string) => send(msg, []) }), [send]);
+
+  // Notify parent that send is ready
+  useEffect(() => {
+    onSendReady?.(send);
+  }, [send, onSendReady]);
+
+  // Auto-send pending message from browser errors
+  useEffect(() => {
+    if (pendingMessage) {
+      send(pendingMessage, []);
+    }
+  }, [pendingMessage]);
 
   const scrollToBottom = () => {
     setTimeout(() => {
@@ -50,7 +71,7 @@ export function ChatPanel() {
     <div className="flex flex-col flex-1 min-h-0 h-full relative">
       <div className="flex items-center gap-2 px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="chat" size={16} className="text-primary" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">AI Chat</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted">AI 对话</span>
       </div>
 
       {contextFiles.length > 0 && (
@@ -156,4 +177,4 @@ export function ChatPanel() {
       <InputArea onSend={handleSend} onStop={stop} streaming={streaming} />
     </div>
   );
-}
+});

@@ -5,7 +5,7 @@
 
 ## 技术栈
 
-- **框架**: DTCloud (基于 Odoo)
+- **框架**: DTCloud
 - **语言**: Python 3.8+
 - **数据库**: PostgreSQL
 - **前端**: JavaScript/XML (QWeb 模板, OWL 组件)
@@ -861,13 +861,13 @@ def migrate(cr, version):
 
 ### Controller 基础
 
-DTCloud 模块通过 `controllers/` 目录暴露 HTTP API，供前端（DTCloud-Plus Vue3）或外部系统调用。
+DTCloud 模块通过 `controllers/` 目录暴露 HTTP API，供前端（DTCloud-Plus）或外部系统调用。
 
 ### 路由类型（type）
 
 | type | 说明 | 请求格式 | 返回格式 |
 |------|------|---------|---------|
-| `json` | JSON-RPC（**Vue 前端推荐**） | `{"jsonrpc":"2.0","method":"call","params":{...}}` | `{"result": data}` 或 `{"error": {...}}` |
+| `json` | JSON-RPC（**前端推荐**） | `{"jsonrpc":"2.0","method":"call","params":{...}}` | `{"result": data}` 或 `{"error": {...}}` |
 | `http` | 普通 HTTP 请求 | query/form/body | 需手动 `Response`/`json.dumps` |
 
 ### 认证模式（auth）

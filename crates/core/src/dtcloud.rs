@@ -1068,7 +1068,7 @@ pub fn generate_dtcloud_agents_md() -> String {
 
 ## 技术栈
 
-- **框架**: DTCloud (基于 Odoo)
+- **框架**: DTCloud
 - **语言**: Python 3.8+
 - **数据库**: PostgreSQL
 - **前端**: JavaScript/XML (QWeb 模板, OWL 组件)
@@ -1181,7 +1181,7 @@ from odoo import models, fields, api, _
     'summary': '一句话描述',
     'description': """详细描述""",
     'author': 'DTCloud',
-    'website': 'https://www.dtcloud.com',
+    'website': 'https://www.dtcloud360.com',
     'license': 'LGPL-3',
     'depends': ['base', 'mail'],
     'data': [
@@ -1689,15 +1689,15 @@ pub fn build_dtcloud_plus_context() -> Option<String> {
     let mut out = String::new();
     out.push_str("\n## DTCloud-Plus 前端框架（已接入）\n\n");
     out.push_str(&format!("- **框架路径**: {plus_str}\n"));
-    out.push_str("- **技术栈**: Vue3 + TypeScript + Element Plus + Pinia + Vite\n");
+    out.push_str("- **技术栈**: DTCloud + TypeScript + Element Plus + Pinia + Vite\n");
     out.push_str(&format!("- **启动开发服务器**: `cd {plus_str} && npm run dev`\n"));
     out.push_str(&format!("- **构建生产版本**: `cd {plus_str} && npm run build:pro`\n"));
     out.push_str("\n### 前端页面开发规范\n\n");
-    out.push_str("创建 DTCloud 模块的前端页面时，同时在 DTCloud-Plus 中生成 Vue3 代码：\n\n");
+    out.push_str("创建 DTCloud 模块的前端页面时，同时在 DTCloud-Plus 中生成 DTCloud 代码：\n\n");
     out.push_str("1. **页面位置**: `src/views/<模块名>/index.vue`（如 `src/views/libraryBook/index.vue`）\n");
     out.push_str("2. **API 模块**: `src/api/modules/<模块名>.ts`（如 `src/api/modules/libraryBook.ts`）\n");
     out.push_str("3. **类型定义**: `src/api/interface/index.ts` 中追加命名空间\n\n");
-    out.push_str("### Vue3 组件规范（Composition API + `<script setup>`）\n\n");
+    out.push_str("### DTCloud 组件规范（Composition API + `<script setup>`）\n\n");
     out.push_str("```vue\n");
     out.push_str("<template>\n");
     out.push_str("  <div class=\"main-box\">\n");
@@ -1833,7 +1833,7 @@ pub fn build_dtcloud_context() -> Option<String> {
 
 1. **查询可复用模块**: `dtcloud_modules(action="search", keyword="关键词")`
 2. **生成模块骨架**: `dtcloud_scaffold(name="模块名", models=[...])`
-   — 可选 `generate_vue=true` 生成 Vue3 前端，`generate_mobile_api=true` 生成 Flutter API
+   — 可选 `generate_vue=true` 生成 DTCloud 前端，`generate_mobile_api=true` 生成 Flutter API
 3. **启动 dev server**: `dtcloud_server(action="start")`（一次启动，代码编辑自动热重载）
 4. **安装模块**: `dtcloud_validate(action="install", module="模块名")`（首次必须）
 5. **编辑代码**: 随意编辑 Python/XML，`--dev=reload` 自动生效

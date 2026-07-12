@@ -437,7 +437,7 @@ pub fn build_network_sandbox(
 
 pub fn default_system_prompt() -> String {
     String::from(
-        "You are DTCloud Code Agent, an enterprise-level AI coding assistant. \
+        "You are DTCloud 编程智能体, an enterprise-level AI coding assistant. \
          Use the available tools to read, write, edit, search files and run commands \
          to accomplish the user's task. Always prefer tools over guessing file contents. \
          When editing files, use edit_file for targeted changes and write_file for new files or full rewrites.\n\n\
@@ -666,7 +666,7 @@ fn create_dtcloud_module_skeleton(project_dir: &Path, module_name: &str) -> anyh
 模块详细描述
     """,
     'author': "DTCloud",
-    'website': "https://www.dtcloud.com",
+    'website': "https://www.dtcloud360.com",
     'depends': ['base'],
     'data': [
         'security/ir.model.access.csv',

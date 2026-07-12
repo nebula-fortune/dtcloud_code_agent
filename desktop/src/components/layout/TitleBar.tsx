@@ -35,14 +35,16 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
     >
       {/* Logo */}
       <div className="flex items-center gap-2 shrink-0" data-tauri-drag-region>
-        <div
-          className="w-7 h-7 rounded flex items-center justify-center text-white font-bold text-sm"
-          style={{ background: "var(--color-primary)" }}
-        >
-          D
-        </div>
+        <img
+          src="/icons/icon.png"
+          alt="DTCloud"
+          className="w-7 h-7 rounded"
+          onError={(e) => {
+            (e.target as HTMLImageElement).style.display = "none";
+          }}
+        />
         <span className="text-sm font-bold text-content" data-tauri-drag-region>
-          DTCloud Code Agent
+          DTCloud编程智能体
         </span>
         {projectName && (
           <span className="text-xs text-muted" data-tauri-drag-region>
@@ -60,7 +62,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           }`}
           style={mode === "build" ? { background: "var(--color-success)" } : undefined}
         >
-          Build
+          构建
         </button>
         <button
           onClick={() => onModeChange("plan")}
@@ -69,7 +71,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           }`}
           style={mode === "plan" ? { background: "var(--color-warning)" } : undefined}
         >
-          Plan
+          规划
         </button>
       </div>
 
