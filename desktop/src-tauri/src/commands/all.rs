@@ -2464,13 +2464,28 @@ pub struct SkillInfo {
 #[tauri::command]
 pub async fn list_skills() -> Result<Vec<SkillInfo>, String> {
     let mut skills = Vec::new();
-    let home = std::env::var("HOME").unwrap_or_default();
 
+    // 1. 内置技能（编译时嵌入）
+    let builtin = dtcloud_code_core::builtin_skills::BuiltinSkills::get_all();
+    for (path, content) in builtin {
+        // 路径格式: "dtcloud-module-dev/SKILL.md"
+        let name = path.trim_end_matches("/SKILL.md").replace('/', ".");
+        let desc = parse_skill_description(&content);
+        skills.push(SkillInfo {
+            name,
+            description: desc,
+            namespace: "builtin".to_string(),
+            source: "builtin".to_string(),
+            content,
+        });
+    }
+
+    // 2. 文件系统技能（global + project）
+    let home = std::env::var("HOME").unwrap_or_default();
     let skill_dirs = [
         (format!("{home}/.dtcloud-code/skills"), "global"),
         (".dtcloud-code/skills".to_string(), "project"),
     ];
-
     for (dir, source) in &skill_dirs {
         let dir_path = Path::new(dir);
         if !dir_path.is_dir() {
@@ -3264,67 +3279,6 @@ pub async fn ssh_list() -> Result<Vec<SshConfig>, String> {
 // ---------------------------------------------------------------------------
 // Spec/Plan 工作流命令
 // ---------------------------------------------------------------------------
-
-/// 生成 Spec（规格说明文档）。
-#[tauri::command]
-pub async fn spec_generate(
-    app: AppHandle,
-    requirement: String,
-) -> Result<(), String> {
-    let _ = app.emit("spec-event", serde_json::json!({ "event_type": "status", "data": "正在生成规格说明..." }));
-
-    let config = dtcloud_code_config::loader::load_or_auto(None);
-    if config.providers.is_empty() { return Err("未配置 API key".into()); }
-
-    let provider_entry = config.providers.iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or("没有可用的 provider")?;
-
-    let api_key = if !provider_entry.api_key.is_empty() {
-        provider_entry.api_key.clone()
-    } else if !provider_entry.api_key_env.is_empty() {
-        std::env::var(&provider_entry.api_key_env).unwrap_or_default()
-    } else { String::new() };
-    if api_key.is_empty() { return Err("API key 未配置".into()); }
-
-    let base_url = provider_entry.base_url.trim_end_matches('/').to_string();
-    let model = provider_entry.model.clone();
-
-    let prompt = format!(
-        "根据以下需求，生成一份详细的技术规格说明文档（Spec）。\n\n\
-         ## 需求\n{requirement}\n\n\
-         ## 输出格式（Markdown）\n\
-         # 规格说明\n\n\
-         ## 1. 概述\n简要描述项目目标\n\n\
-         ## 2. 功能需求\n编号列出所有功能点\n\n\
-         ## 3. 非功能需求\n性能、安全、兼容性等\n\n\
-         ## 4. 技术方案\n架构、技术栈、数据模型\n\n\
-         ## 5. 验收标准\n可测试的验收条件\n\n\
-         请用中文回答。"
-    );
-
-    let body = serde_json::json!({
-        "model": model,
-        "messages": [
-            {"role": "system", "content": "你是资深技术架构师。"},
-            {"role": "user", "content": prompt}
-        ],
-        "max_tokens": 3000, "temperature": 0.3, "stream": false,
-    });
-
-    let resp = reqwest::Client::new().post(format!("{base_url}/chat/completions"))
-        .header("Authorization", format!("Bearer {api_key}"))
-        .json(&body).send().await.map_err(|e| format!("请求失败: {e}"))?;
-
-    let json: serde_json::Value = resp.json().await.map_err(|e| format!("解析失败: {e}"))?;
-    let spec = json.get("choices").and_then(|c| c.get(0)).and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content")).and_then(|c| c.as_str()).unwrap_or("").to_string();
-
-    let _ = app.emit("spec-event", serde_json::json!({ "event_type": "result", "data": spec }));
-    let _ = app.emit("spec-event", serde_json::json!({ "event_type": "done", "data": "" }));
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // DTCloud 专属命令
