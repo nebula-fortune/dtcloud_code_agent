@@ -451,21 +451,74 @@ pub async fn set_model_config(config: serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
-/// 切换模型。
+/// 切换当前使用的模型（持久化到 config.toml）。
 #[tauri::command]
 pub async fn switch_model(model_name: String) -> Result<String, String> {
-    let config = dtcloud_code_config::loader::load_or_auto(None);
-    // 查找匹配的 provider
-    let found = config.providers.iter().find(|p| {
-        p.name.to_lowercase().contains(&model_name.to_lowercase())
-    });
-    match found {
-        Some(p) => Ok(format!("已切换到模型: {} ({})", p.name, p.kind)),
-        None => {
-            let available: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
-            Err(format!("未找到模型 '{}'. 可用模型: {}", model_name, available.join(", ")))
+    let mut config = dtcloud_code_config::loader::load_or_auto(None);
+
+    // 支持 "provider/model" 格式（如 "deepseek/deepseek-coder"）
+    let (provider_name, model_id) = if let Some((p, m)) = model_name.split_once('/') {
+        (p.to_string(), Some(m.to_string()))
+    } else {
+        // 纯名称：先按 provider 名匹配，再按 model 名匹配
+        let found_provider = config.providers.iter().find(|p| {
+            p.name.to_lowercase() == model_name.to_lowercase()
+        });
+        if let Some(p) = found_provider {
+            (p.name.clone(), None)
+        } else {
+            // 尝试在所有 provider 的 models 中查找
+            let mut found = None;
+            for p in &config.providers {
+                if p.models.iter().any(|m| m.to_lowercase() == model_name.to_lowercase()) {
+                    found = Some((p.name.clone(), Some(model_name.clone())));
+                    break;
+                }
+                if p.model.to_lowercase() == model_name.to_lowercase() {
+                    found = Some((p.name.clone(), Some(model_name.clone())));
+                    break;
+                }
+            }
+            match found {
+                Some((name, model)) => (name, model),
+                None => {
+                    let available: Vec<String> = config.providers.iter().flat_map(|p| {
+                        let mut names = vec![p.name.clone()];
+                        if !p.model.is_empty() { names.push(p.model.clone()); }
+                        names.extend(p.models.iter().cloned());
+                        names
+                    }).collect();
+                    return Err(format!("未找到模型 '{model_name}'. 可用: {}", available.join(", ")));
+                }
+            }
+        }
+    };
+
+    // 如果指定了具体 model，更新 provider 的 model 字段
+    if let Some(model_id) = &model_id {
+        if let Some(provider) = config.providers.iter_mut().find(|p| p.name == provider_name) {
+            provider.model = model_id.clone();
         }
     }
+
+    // 更新 default_model 为 provider 名称
+    config.default_model = provider_name.clone();
+
+    // 持久化
+    let providers_json: Vec<serde_json::Value> = config.providers.iter().map(|p| {
+        serde_json::json!({
+            "name": p.name,
+            "kind": p.kind,
+            "baseUrl": p.base_url,
+            "apiKey": p.api_key,
+            "model": p.model,
+            "models": p.models,
+        })
+    }).collect();
+    write_config_toml(&config.default_model, &providers_json)?;
+
+    let display_model = model_id.unwrap_or_else(|| config.providers.iter().find(|p| p.name == provider_name).map(|p| p.model.clone()).unwrap_or_default());
+    Ok(format!("已切换到: {provider_name}/{display_model}"))
 }
 
 /// 发送消息给 AI。
