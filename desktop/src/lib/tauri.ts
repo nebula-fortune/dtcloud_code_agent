@@ -76,6 +76,21 @@ export function onTerminalOutput(handler: (data: { id: number; data: string }) =
   return listen<{ id: number; data: string }>("terminal-output", (e) => handler(e.payload));
 }
 
+// ── Model / Config ──
+export interface ModelConfig {
+  defaultModel: string;
+  providers: Array<{ name: string; kind: string; apiKey: string; baseUrl: string }>;
+}
+
+export const tauriGetModelConfig = () =>
+  invoke<ModelConfig>("get_model_config");
+
+export const tauriSetModelConfig = (config: ModelConfig) =>
+  invoke<void>("set_model_config", { config });
+
+export const tauriSwitchModel = (modelName: string) =>
+  invoke<string>("switch_model", { modelName });
+
 // ── Git Diff ──
 export const tauriGitDiff = (path: string) =>
   invoke<string>("git_diff", { path });
@@ -157,8 +172,16 @@ export const tauriDeleteMemory = (key: string) =>
   invoke<void>("delete_memory", { key });
 
 // ── MCP ──
+export interface McpServer {
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  source: string;
+}
+
 export const tauriListMcpServers = () =>
-  invoke<Array<{ name: string; git_url: string; status: string }>>("list_mcp_servers");
+  invoke<McpServer[]>("list_mcp_servers");
 
 export const tauriInstallMcpServer = (gitUrl: string, name?: string) =>
   invoke<void>("install_mcp_server", { gitUrl, name: name ?? null });
