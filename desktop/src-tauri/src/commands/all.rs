@@ -402,31 +402,46 @@ fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Re
 fn build_providers_toml(providers: &[serde_json::Value]) -> String {
     let mut lines = Vec::new();
     for p in providers {
-        let name = p["name"].as_str().unwrap_or("");
-        let kind = p["kind"].as_str().unwrap_or("openai");
-        let base_url = p["baseUrl"].as_str().unwrap_or("");
-        let model = p["model"].as_str().unwrap_or("");
+        let name = escape_toml_string(p["name"].as_str().unwrap_or(""));
+        let kind = escape_toml_string(p["kind"].as_str().unwrap_or("openai"));
+        let base_url = escape_toml_string(p["baseUrl"].as_str().unwrap_or(""));
+        let model = escape_toml_string(p["model"].as_str().unwrap_or(""));
         let api_key = p["apiKey"].as_str().unwrap_or("");
+        let api_key_escaped = if api_key.is_empty() || api_key == "****" {
+            String::new()
+        } else {
+            format!("api_key  = \"{}\"", escape_toml_string(api_key))
+        };
         let models = p["models"].as_array().map(|a| {
             a.iter().filter_map(|v| v.as_str().map(String::from)).collect::<Vec<_>>()
         }).unwrap_or_default();
 
-        lines.push(format!("[[providers]]"));
+        lines.push(String::from("[[providers]]"));
         lines.push(format!("name     = \"{name}\""));
         lines.push(format!("kind     = \"{kind}\""));
         lines.push(format!("base_url = \"{base_url}\""));
         if !model.is_empty() {
             lines.push(format!("model    = \"{model}\""));
         }
-        if !api_key.is_empty() && api_key != "****" {
-            lines.push(format!("api_key  = \"{api_key}\""));
+        if !api_key_escaped.is_empty() {
+            lines.push(api_key_escaped);
         }
         if !models.is_empty() {
-            lines.push(format!("models   = [{}]", models.iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(", ")));
+            let escaped: Vec<String> = models.iter().map(|m| format!("\"{}\"", escape_toml_string(m))).collect();
+            lines.push(format!("models   = [{}]", escaped.join(", ")));
         }
         lines.push(String::new());
     }
     lines.join("\n")
+}
+
+/// 转义 TOML 字符串中的特殊字符
+fn escape_toml_string(s: &str) -> String {
+    s.replace('\\', "\\\\")
+     .replace('"', "\\\"")
+     .replace('\n', "\\n")
+     .replace('\r', "\\r")
+     .replace('\t', "\\t")
 }
 
 /// 保存模型配置（支持多个 provider）。
@@ -3217,6 +3232,10 @@ pub async fn ssh_save(name: String, host: String, port: u16, user: String) -> Re
 /// 删除 SSH 配置。
 #[tauri::command]
 pub async fn ssh_delete(name: String) -> Result<(), String> {
+    // 防止路径遍历攻击
+    if name.contains('/') || name.contains('\\') || name.contains("..") || name.is_empty() {
+        return Err("无效的配置名称".to_string());
+    }
     let dir = ".dtcloud-code/ssh";
     let path = format!("{dir}/{name}.json");
     if std::path::Path::new(&path).exists() {
@@ -3427,6 +3446,10 @@ pub async fn dtcloud_parse_manifest(module_path: String) -> Result<serde_json::V
 /// 删除 DTCloud 模块。
 #[tauri::command]
 pub async fn dtcloud_delete_module(module_name: String) -> Result<(), String> {
+    // 防止路径遍历攻击
+    if module_name.contains('/') || module_name.contains('\\') || module_name.contains("..") || module_name.is_empty() {
+        return Err("无效的模块名称".to_string());
+    }
     let base = dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir().join(&module_name);
     if !base.exists() {
         return Err(format!("模块 '{}' 不存在", module_name));

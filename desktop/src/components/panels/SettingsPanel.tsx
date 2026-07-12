@@ -81,10 +81,15 @@ export function SettingsPanel() {
   };
 
   const handleDeleteProvider = (idx: number) => {
+    const deleted = modelConfig.providers[idx];
     const next = {
       ...modelConfig,
       providers: modelConfig.providers.filter((_, i) => i !== idx),
     };
+    // 如果删除的是当前默认 provider，重置为第一个剩余 provider
+    if (deleted && modelConfig.defaultModel === deleted.name) {
+      next.defaultModel = next.providers[0]?.name || "";
+    }
     setModelConfig(next);
     setSelectedProviderIdx(Math.min(selectedProviderIdx, next.providers.length - 1));
   };

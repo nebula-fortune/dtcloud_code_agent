@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FileNode, GitInfo, SearchResult, ChatEvent } from "../types";
+import type { FileNode, GitInfo, SearchResult, ChatEvent, ModelConfig } from "../types";
 
 // ── File Operations ──
 export const tauriListDirectory = (path: string) =>
@@ -77,19 +77,6 @@ export function onTerminalOutput(handler: (data: { id: number; data: string }) =
 }
 
 // ── Model / Config ──
-export interface ModelConfig {
-  defaultModel: string;
-  activeModel: string;
-  providers: Array<{
-    name: string;
-    kind: string;
-    baseUrl: string;
-    apiKey: string;
-    model: string;
-    models: string[];
-  }>;
-}
-
 export const tauriGetModelConfig = () =>
   invoke<ModelConfig>("get_model_config");
 
