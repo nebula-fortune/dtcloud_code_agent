@@ -6,6 +6,7 @@ import {
   windowToggleMaximize,
   windowClose,
   tauriGetProjectPath,
+  tauriGetModelConfig,
 } from "../../lib/tauri";
 import type { AppMode } from "../../types";
 
@@ -18,12 +19,23 @@ interface TitleBarProps {
 export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
   const { theme, toggleTheme } = useTheme();
   const [projectName, setProjectName] = useState("");
+  const [currentModel, setCurrentModel] = useState(model || "");
 
   useEffect(() => {
     tauriGetProjectPath()
       .then((p) => {
         const parts = p.split("/");
         setProjectName(parts[parts.length - 1] || p);
+      })
+      .catch(() => {});
+    tauriGetModelConfig()
+      .then((config) => {
+        const provider = config.providers.find((p) => p.name === config.defaultModel);
+        if (provider) {
+          setCurrentModel(`${provider.name}/${provider.model}`);
+        } else {
+          setCurrentModel(config.defaultModel || "");
+        }
       })
       .catch(() => {});
   }, []);
@@ -75,9 +87,9 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
         </button>
       </div>
 
-      {model && (
+      {currentModel && (
         <span className="text-xs px-2 py-0.5 rounded bg-surface-3 text-muted shrink-0">
-          {model}
+          {currentModel}
         </span>
       )}
 
