@@ -54,6 +54,14 @@ pub fn load(project_config: Option<&Path>, model_override: Option<&str>) -> Resu
         config.default_model = model.to_string();
     }
 
+    // Layer 5: load MCP servers from opencode.json / mcp.json (if not configured via TOML).
+    if config.mcp_servers.is_empty() {
+        let project_dir = project_config
+            .and_then(|p| p.parent())
+            .unwrap_or(Path::new("."));
+        config.mcp_servers = load_mcp_servers_from_json(project_dir);
+    }
+
     Ok(config)
 }
 
@@ -194,6 +202,74 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if !overlay.plugins.is_empty() {
         base.plugins = overlay.plugins;
     }
+    if !overlay.mcp_servers.is_empty() {
+        base.mcp_servers = overlay.mcp_servers;
+    }
+    // skill_compat: merge if overlay differs from defaults (all true).
+    if !overlay.skill_compat.opencode || !overlay.skill_compat.claude || !overlay.skill_compat.agents {
+        base.skill_compat = overlay.skill_compat;
+    }
+}
+
+/// 从 opencode.json 或 mcp.json 读取 MCP 服务器配置。
+/// 兼容 OpenCode / Cursor / Claude Code 的 JSON 格式。
+fn load_mcp_servers_from_json(project_dir: &std::path::Path) -> Vec<crate::types::McpServerEntry> {
+    let json_names = ["opencode.json", "mcp.json"];
+    for name in &json_names {
+        let path = project_dir.join(name);
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
+                if let Some(servers) = value.get("mcpServers").and_then(|v| v.as_object()) {
+                    let mut entries = Vec::new();
+                    for (srv_name, config) in servers {
+                        let command = config["command"].as_str().unwrap_or("").to_string();
+                        let args: Vec<String> = config["args"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(String::from))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let env: std::collections::HashMap<String, String> = config["env"]
+                            .as_object()
+                            .map(|m| {
+                                m.iter()
+                                    .filter_map(|(k, v)| {
+                                        v.as_str().map(|val| (k.clone(), val.to_string()))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let url = config["url"].as_str().unwrap_or("").to_string();
+                        let headers: std::collections::HashMap<String, String> = config["headers"]
+                            .as_object()
+                            .map(|m| {
+                                m.iter()
+                                    .filter_map(|(k, v)| {
+                                        v.as_str().map(|val| (k.clone(), val.to_string()))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let call_timeout_seconds = config["callTimeoutSeconds"].as_u64();
+                        entries.push(crate::types::McpServerEntry {
+                            name: srv_name.clone(),
+                            transport: "stdio".to_string(),
+                            command,
+                            args,
+                            env,
+                            url,
+                            headers,
+                            call_timeout_seconds,
+                        });
+                    }
+                    return entries;
+                }
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// Run the setup wizard: create a minimal dtcloud-code.
