@@ -396,13 +396,14 @@ impl Agent {
                             )));
                         }
                     }
-                }
             }
         }
+    }
+
         Ok(())
     }
 
-    /// Check the file sandbox for a tool call. Extracts every path-like
+    /// Check the file sandbox for a tool call.
     /// argument the built-in and codegraph tools use (`path`, `file_path`,
     /// `file`, `source`, `destination`) and, for each, calls `check_write` on
     /// mutating tools or `check_read` on read-only tools. Returns the first
@@ -1066,6 +1067,10 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
 
     /// Execute the special "subagent" tool: spawn a child Agent with a role.
     async fn execute_subagent(&self, args: &serde_json::Value) -> Result<String> {
+        let mode = args
+            .get("mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("inline");
         let role = args
             .get("role")
             .and_then(|v| v.as_str())
@@ -1077,6 +1082,11 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
             return Err(CoreError::ToolError(
                 "subagent: 'task' field is required".to_string(),
             ));
+        }
+
+        // Route to cross-process subagent when mode is cross_process
+        if mode == "cross_process" {
+            return self.execute_cross_process_subagent(role, task, bg).await;
         }
 
         // Depth guard (qwen-style nested sub-agents). The top-level agent is
@@ -1106,7 +1116,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
         let child_depth = self.subagent_depth.saturating_add(1);
         if child_depth > max_depth {
             return Err(CoreError::ToolError(format!(
-                "subagent: nesting depth {child_depth} exceeds max_subagent_depth {max_depth} (current depth {})",
+                "subagent: nesting depth {child_depth} exceeds max_subagent_depth {max_depth} (current depth {}) - use cross_process mode for environment tasks",
                 self.subagent_depth
             )));
         }
@@ -1203,6 +1213,91 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 }
                 Err(e) => Ok(format!("[subagent:{role} depth={child_depth} error] {e}")),
             }
+        }
+    }
+
+    /// Execute subagent in a separate `dtcode task-run` process via the task chain.
+    async fn execute_cross_process_subagent(&self, role: &str, task: &str, _bg: bool) -> Result<String> {
+        use crate::task_dispatcher::{self, TaskWatcher};
+        use crate::task_registry;
+        use uuid::Uuid;
+
+        // Ensure dispatcher is running (lazy singleton init)
+        task_dispatcher::ensure_dispatcher_started();
+
+        let task_id = Uuid::new_v4().to_string();
+        let task_record = task_registry::TaskRecord {
+            id: task_id.clone(),
+            type_name: role.to_string(),
+            status: "pending".to_string(),
+            payload: serde_json::json!({
+                "task": task,
+                "role": role,
+            })
+            .to_string(),
+            parent_id: Some(self.config.session_id.clone()),
+            session_id: None,
+            error: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            finished_at: None,
+        };
+
+        let conn = task_registry::init_registry()
+            .map_err(|e| CoreError::ToolError(format!("registry init failed: {e}")))?;
+        task_registry::create_task(&conn, &task_record)
+            .map_err(|e| CoreError::ToolError(format!("create task failed: {e}")))?;
+
+        // Also write to tasks/ directory for inotify dispatcher
+        let tasks_dir = task_dispatcher::get_tasks_dir();
+        let task_path = tasks_dir.join(format!("{task_id}.json"));
+        std::fs::write(
+            &task_path,
+            serde_json::json!({
+                "id": task_id,
+                "status": "pending",
+                "payload": task_record.payload,
+                "parent_id": task_record.parent_id,
+            })
+            .to_string(),
+        )
+        .map_err(|e| CoreError::ToolError(format!("write task file failed: {e}")))?;
+
+        // Start watcher to receive done/error/blocked events
+        let mut watcher = TaskWatcher::new(&self.config.session_id)
+            .map_err(|e| CoreError::ToolError(format!("watcher init failed: {e}")))?;
+
+        // Wait for event with 30min timeout
+        let timeout = std::time::Duration::from_secs(1800);
+        let event_json = tokio::select! {
+            event = watcher.poll_event(timeout) => event,
+            else => None,
+        };
+
+        match event_json {
+            Some(json) => {
+                let event: serde_json::Value = serde_json::from_str(&json)
+                    .map_err(|e| CoreError::ToolError(format!("parse event failed: {e}")))?;
+                let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
+                match event_type {
+                    "done" => Ok(format!("[cross-process subagent] Task {task_id} completed successfully")),
+                    "blocked" => {
+                        let reason = event.get("reason").and_then(|v| v.as_str()).unwrap_or("unknown");
+                        Err(CoreError::ToolError(
+                            format!("[cross-process subagent] Task {task_id} blocked: {reason}. User intervention required.")
+                        ))
+                    }
+                    "error" => {
+                        let msg = event.get("error").and_then(|v| v.as_str()).unwrap_or("unknown error");
+                        Err(CoreError::ToolError(
+                            format!("[cross-process subagent] Task {task_id} failed: {msg}")
+                        ))
+                    }
+                    _ => Ok(format!("[cross-process subagent] Task {task_id} returned: {event_type}")),
+                }
+            }
+            None => Err(CoreError::ToolError(
+                format!("[cross-process subagent] Task {task_id} timed out after 30 minutes")
+            )),
         }
     }
 

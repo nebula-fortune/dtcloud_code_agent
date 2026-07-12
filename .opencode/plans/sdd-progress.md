@@ -8,8 +8,8 @@ BASE: fa13f57 (general subagent fix committed)
 
 - [x] Task 1: Add workspace dependencies (notify, chrono, uuid) — commit 79c0bbe
 - [x] Task 2: Task Registry (SQLite) — commit 8e3d9be
-- [ ] Task 3: Task Dispatcher + Watcher (notify/inotify)
-- [ ] Task 4: subagent tool schema extension
+- [x] Task 3: Task Dispatcher + Watcher (notify/inotify) — commit 2292461
+- [x] Task 4: subagent tool schema extension — commit 098f5cb
 - [ ] Task 5: Agent execute_subagent extension (cross_process mode)
 - [ ] Task 6: CLI task-run subcommand
 - [ ] Task 7: User-first error handling
