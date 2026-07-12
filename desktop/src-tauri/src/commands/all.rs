@@ -283,7 +283,7 @@ async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-/// 获取模型配置。
+/// 获取模型配置（完整版：包含每个 provider 的 models 列表）。
 #[tauri::command]
 pub async fn get_model_config() -> Result<serde_json::Value, String> {
     let config = dtcloud_code_config::loader::load_or_auto(None);
@@ -293,10 +293,13 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
             "kind": p.kind,
             "apiKey": if p.api_key.is_empty() { String::new() } else { "****".to_string() },
             "baseUrl": p.base_url,
+            "model": p.model,
+            "models": p.models,
         })
     }).collect();
     Ok(serde_json::json!({
         "defaultModel": config.default_model,
+        "activeModel": config.default_model,
         "providers": providers,
     }))
 }
@@ -2962,17 +2965,36 @@ pub struct SshConfig {
 
 /// 测试 SSH 连接。
 #[tauri::command]
-pub async fn ssh_test(host: String, port: u16, user: String) -> Result<String, String> {
+pub async fn ssh_test(host: String, port: u16, user: String, password: Option<String>) -> Result<String, String> {
     let target = if user.is_empty() { host.clone() } else { format!("{user}@{host}") };
-    let status = std::process::Command::new("ssh")
-        .args(["-p", &port.to_string(), "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", &target, "echo", "ok"])
-        .output()
-        .map_err(|e| format!("SSH 执行失败: {e}（请确保已安装 ssh 客户端）"))?;
+    
+    let output = if let Some(ref pwd) = password {
+        // 密码认证：使用 sshpass
+        std::process::Command::new("sshpass")
+            .args(["-p", pwd, "ssh", "-p", &port.to_string(), "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=no", &target, "echo", "ok"])
+            .output()
+            .map_err(|e| format!("SSH 执行失败: {e}（如需密码认证，请先安装 sshpass: apt install sshpass）"))?
+    } else {
+        // 密钥认证
+        std::process::Command::new("ssh")
+            .args(["-p", &port.to_string(), "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", &target, "echo", "ok"])
+            .output()
+            .map_err(|e| format!("SSH 执行失败: {e}（请确保已安装 ssh 客户端）"))?
+    };
 
-    if status.status.success() {
+    if output.status.success() {
         Ok("连接成功".into())
     } else {
-        Err(format!("连接失败（可能需要密码或密钥认证）"))
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        if stderr.contains("Permission denied") {
+            Err("认证失败（密码错误或密钥未配置）".into())
+        } else if stderr.contains("Connection refused") {
+            Err("连接被拒绝（请检查主机和端口）".into())
+        } else if stderr.contains("Connection timed out") {
+            Err("连接超时（请检查网络）".into())
+        } else {
+            Err(format!("连接失败: {stderr}"))
+        }
     }
 }
 
@@ -3008,6 +3030,17 @@ pub async fn ssh_save(name: String, host: String, port: u16, user: String) -> Re
     let config = SshConfig { host, port, user, name: name.clone() };
     let json = serde_json::to_string_pretty(&config).map_err(|e| format!("序列化失败: {e}"))?;
     std::fs::write(format!("{dir}/{name}.json"), json).map_err(|e| format!("保存失败: {e}"))?;
+    Ok(())
+}
+
+/// 删除 SSH 配置。
+#[tauri::command]
+pub async fn ssh_delete(name: String) -> Result<(), String> {
+    let dir = ".dtcloud-code/ssh";
+    let path = format!("{dir}/{name}.json");
+    if std::path::Path::new(&path).exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("删除失败: {e}"))?;
+    }
     Ok(())
 }
 
@@ -3208,4 +3241,68 @@ pub async fn dtcloud_parse_manifest(module_path: String) -> Result<serde_json::V
         "author": extract("author"),
         "path": module_path,
     }))
+}
+
+/// 删除 DTCloud 模块。
+#[tauri::command]
+pub async fn dtcloud_delete_module(module_name: String) -> Result<(), String> {
+    let base = dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir().join(&module_name);
+    if !base.exists() {
+        return Err(format!("模块 '{}' 不存在", module_name));
+    }
+    std::fs::remove_dir_all(&base).map_err(|e| format!("删除失败: {e}"))?;
+    Ok(())
+}
+
+/// 列出所有 DTCloud 模块。
+#[tauri::command]
+pub async fn dtcloud_list_modules() -> Result<Vec<serde_json::Value>, String> {
+    let addons_dir = dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
+    let mut modules = Vec::new();
+    
+    if !addons_dir.exists() {
+        return Ok(modules);
+    }
+    
+    if let Ok(entries) = std::fs::read_dir(&addons_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let manifest_path = path.join("__manifest__.py");
+                if manifest_path.exists() {
+                    let name = path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                        .to_string();
+                    
+                    // 简单读取版本和描述
+                    let content = std::fs::read_to_string(&manifest_path).unwrap_or_default();
+                    let version = extract_manifest_field(&content, "version");
+                    let description = extract_manifest_field(&content, "description");
+                    
+                    modules.push(serde_json::json!({
+                        "name": name,
+                        "path": path.display().to_string(),
+                        "version": version,
+                        "description": description,
+                    }));
+                }
+            }
+        }
+    }
+    
+    modules.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(modules)
+}
+
+fn extract_manifest_field(content: &str, field: &str) -> Option<String> {
+    for line in content.lines() {
+        let line = line.trim();
+        if line.starts_with(&format!("'{field}':")) || line.starts_with(&format!("\"{field}\":")) {
+            let value = line.splitn(2, ':').nth(1)?.trim();
+            let value = value.trim_matches(|c| c == '\'' || c == '\"' || c == ',');
+            return Some(value.to_string());
+        }
+    }
+    None
 }

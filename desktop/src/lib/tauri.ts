@@ -79,7 +79,15 @@ export function onTerminalOutput(handler: (data: { id: number; data: string }) =
 // ── Model / Config ──
 export interface ModelConfig {
   defaultModel: string;
-  providers: Array<{ name: string; kind: string; apiKey: string; baseUrl: string }>;
+  activeModel: string;
+  providers: Array<{
+    name: string;
+    kind: string;
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    models: string[];
+  }>;
 }
 
 export const tauriGetModelConfig = () =>
@@ -194,22 +202,27 @@ export const tauriFigmaToCode = (figmaUrl: string, framework: string, componentO
   invoke<void>("figma_to_code", { figmaUrl, framework, componentOnly });
 
 // ── SSH ──
-export const tauriSshTest = (host: string, port: number, user: string) =>
-  invoke<string>("ssh_test", { host, port, user });
+export const tauriSshTest = (host: string, port: number, user: string, password?: string) =>
+  invoke<string>("ssh_test", { host, port, user, password: password ?? null });
 
 export const tauriSshSave = (name: string, host: string, port: number, user: string) =>
   invoke<void>("ssh_save", { name, host, port, user });
 
+export const tauriSshDelete = (name: string) =>
+  invoke<void>("ssh_delete", { name });
+
 export const tauriSshList = () =>
   invoke<Array<{ name: string; host: string; port: number; user: string }>>("ssh_list");
-
-// ── Spec ──
-export const tauriSpecGenerate = (requirement: string) =>
-  invoke<void>("spec_generate", { requirement });
 
 // ── DTCloud ──
 export const tauriDtcloudCreateModule = (moduleName: string, targetDir?: string) =>
   invoke<string>("dtcloud_create_module", { moduleName, targetDir: targetDir ?? null });
+
+export const tauriDtcloudDeleteModule = (moduleName: string) =>
+  invoke<void>("dtcloud_delete_module", { moduleName });
+
+export const tauriDtcloudListModules = () =>
+  invoke<Array<{ name: string; path: string; version?: string; description?: string }>>("dtcloud_list_modules");
 
 export const tauriDtcloudParseManifest = (modulePath: string) =>
   invoke<Record<string, unknown>>("dtcloud_parse_manifest", { modulePath });
@@ -233,10 +246,6 @@ export function onSubagentEvent(handler: (data: string) => void): Promise<Unlist
 
 export function onFigmaEvent(handler: (data: string) => void): Promise<UnlistenFn> {
   return listen<string>("figma-event", (e) => handler(e.payload));
-}
-
-export function onSpecEvent(handler: (data: string) => void): Promise<UnlistenFn> {
-  return listen<string>("spec-event", (e) => handler(e.payload));
 }
 
 // ── Window Controls ──
