@@ -126,7 +126,8 @@ impl AgentIdentity {
             // plan — ReadOnly + plans-dir 例外 primary。对标参仓 plan agent。
             // edit: {"*": "deny", ".opencode/plans/*.md": "allow"} → 本仓 ReadOnly + plans-dir 例外
             // (permission/src/sandbox.rs Sandbox::check_write ReadOnly 分支已落地 plans-dir 例外)。
-            // task.general: deny → 本仓 execute_subagent 档B 軚量已放行 explore 拒其余 role。
+            // task.general: allow → general 子代理全模式放行（depth budget 控制嵌套），
+            // plan mode 仍只放行 explore 用于只读探查。
             // plan_exit: allow → 本仓 plan_exit 工具(档B 軚量已落地)。
             AgentIdentity {
                 name: "plan",

@@ -297,12 +297,14 @@ impl FileSandbox for Sandbox {
         matches!(self.mode, SandboxMode::ReadOnly)
     }
 
-    ///档B 軅量:plan mode 下放行只读 `explore` 子代理对标 OpenCode Phase 1
-    /// (explore subagent surveys the codebase read-only),其余 role 仍拒
-    /// 对标 OpenCode `task.general: deny` 但保留 explore 例外。
+    /// Plan mode 下放行只读 `explore` 子代理；`general` 子代理全模式放行。
+    /// 对齐需求：SDD 等编排场景需要 general subagent 在 WorkspaceWrite 等模式下也能被 spawn。
     fn allow_subagent_role(&self, role: &str) -> bool {
-        // Only ReadOnly (plan mode) permits explore; other modes don't gate
-        // sub-agents via this hook (they gate via the depth budget instead).
+        // general 子代理所有模式都放行（通过 depth budget 控制嵌套层数）
+        if role.eq_ignore_ascii_case("general") {
+            return true;
+        }
+        // explore 子代理在 ReadOnly 模式下放行（计划模式 Phase 1 探查）
         matches!(self.mode, SandboxMode::ReadOnly) && role.eq_ignore_ascii_case("explore")
     }
 }
@@ -500,10 +502,10 @@ mod tests {
             sb.allow_subagent_role("EXPLORE"),
             "allow_subagent_role is case-insensitive"
         );
-        // 其余 role 仍拒对标 OpenCode `task.general: deny`
+        // general 子代理全模式放行（depth budget 控制嵌套）
         assert!(
-            !sb.allow_subagent_role("general"),
-            "ReadOnly must deny 'general' subagent"
+            sb.allow_subagent_role("general"),
+            "general must be allowed in all modes"
         );
         assert!(
             !sb.allow_subagent_role("scout"),
@@ -517,9 +519,9 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 
-    ///档B regression:非 ReadOnly mode 不放行任何子代理 role(走 depth budget 而非此 hook)。
+    /// regression:非 ReadOnly 模式下 general 放行（depth budget 控制），explore 仍拒。
     #[test]
-    fn non_read_only_modes_dont_allow_subagent_role() {
+    fn non_read_only_modes_allow_general_but_deny_explore() {
         let tmp = std::env::temp_dir().join("dtcloud_sb_no_explore");
         std::fs::create_dir_all(&tmp).unwrap();
         for mode in [SandboxMode::WorkspaceWrite, SandboxMode::DangerFullAccess] {
@@ -529,8 +531,8 @@ mod tests {
                 "{mode:?} must not allow explore via this hook (depth budget governs)"
             );
             assert!(
-                !sb.allow_subagent_role("general"),
-                "{mode:?} must not allow general via this hook"
+                sb.allow_subagent_role("general"),
+                "{mode:?} must allow general subagent"
             );
         }
         std::fs::remove_dir_all(&tmp).ok();
