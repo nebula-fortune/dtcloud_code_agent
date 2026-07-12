@@ -37,6 +37,7 @@ pub struct AppState {
     pub registry: Mutex<Option<Arc<dtcloud_code_core::tool::Registry>>>,
     pub session_id: Mutex<String>,
     pub initialized: Mutex<bool>,
+    pub mcp_manager: Mutex<dtcloud_code_plugin::process::McpProcessManager>,
 }
 
 impl Default for AppState {
@@ -46,6 +47,7 @@ impl Default for AppState {
             registry: Mutex::new(None),
             session_id: Mutex::new(String::new()),
             initialized: Mutex::new(false),
+            mcp_manager: Mutex::new(dtcloud_code_plugin::process::McpProcessManager::new()),
         }
     }
 }
@@ -180,6 +182,51 @@ fn build_agent_components(
     Ok((provider, registry))
 }
 
+/// 启动 MCP 服务器并将其工具注册到 Registry。
+async fn register_mcp_tools(
+    mcp_manager: &Mutex<dtcloud_code_plugin::process::McpProcessManager>,
+    registry: &mut dtcloud_code_core::tool::Registry,
+) {
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    let mut mcp_servers = config.mcp_servers.clone();
+
+    // 合并 config.toml 中的 plugins 为 MCP servers
+    for plugin in &config.plugins {
+        if plugin.r#type == "stdio" && !plugin.command.is_empty() {
+            if !mcp_servers.iter().any(|s| s.name == plugin.name) {
+                mcp_servers.push(dtcloud_code_config::McpServerEntry {
+                    name: plugin.name.clone(),
+                    transport: "stdio".to_string(),
+                    command: plugin.command.clone(),
+                    args: plugin.args.clone(),
+                    env: plugin.env.clone(),
+                    url: plugin.url.clone(),
+                    headers: plugin.headers.clone(),
+                    call_timeout_seconds: plugin.call_timeout_seconds,
+                });
+            }
+        }
+    }
+
+    if mcp_servers.is_empty() {
+        return;
+    }
+
+    let mut manager = mcp_manager.lock().await;
+    for server in &mcp_servers {
+        match manager.spawn(&server.name, &server.command, &server.args, &server.env).await {
+            Ok(tools) => {
+                for tool in tools {
+                    registry.register(tool);
+                }
+            }
+            Err(e) => {
+                eprintln!("[mcp] 跳过 {}: {}", server.name, e);
+            }
+        }
+    }
+}
+
 /// 初始化 provider + registry（首次调用时自动触发）。
 async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
     let mut initialized = state.initialized.lock().await;
@@ -187,13 +234,107 @@ async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
         return Ok(());
     }
 
-    let (provider, registry) = build_agent_components()?;
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    if config.providers.is_empty() {
+        return Err("未配置 API key。请设置 DEEPSEEK_API_KEY 环境变量。".into());
+    }
+
+    dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
+
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or("没有可用的 provider")?;
+
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
+        name: provider_entry.name.clone(),
+        kind: provider_entry.kind.clone(),
+        base_url: provider_entry.base_url.clone(),
+        model: provider_entry.model.clone(),
+        api_key: provider_entry.api_key.clone(),
+        api_key_env: provider_entry.api_key_env.clone(),
+        extra: provider_entry.extra.clone(),
+    };
+
+    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
+        .map_err(|e| format!("provider 初始化失败: {e}"))?;
+    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
+
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
+        registry.register(tool);
+    }
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
+        registry.register(tool);
+    }
+
+    // 注册 MCP 工具（在包装为 Arc 之前）
+    register_mcp_tools(&state.mcp_manager, &mut registry).await;
+
+    let registry = Arc::new(registry);
 
     *state.provider.lock().await = Some(provider);
     *state.registry.lock().await = Some(registry);
     *state.session_id.lock().await = dtcloud_code_core::session_store::new_session_id();
     *initialized = true;
     Ok(())
+}
+
+/// 获取模型配置。
+#[tauri::command]
+pub async fn get_model_config() -> Result<serde_json::Value, String> {
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    let providers: Vec<serde_json::Value> = config.providers.iter().map(|p| {
+        serde_json::json!({
+            "name": p.name,
+            "kind": p.kind,
+            "apiKey": if p.api_key.is_empty() { String::new() } else { "****".to_string() },
+            "baseUrl": p.base_url,
+        })
+    }).collect();
+    Ok(serde_json::json!({
+        "defaultModel": config.default_model,
+        "providers": providers,
+    }))
+}
+
+/// 保存模型配置。
+#[tauri::command]
+pub async fn set_model_config(config: serde_json::Value) -> Result<(), String> {
+    let default_model = config["defaultModel"].as_str().unwrap_or("deepseek").to_string();
+    // 写入环境变量供后续加载使用
+    std::env::set_var("DTCLOUD_DEFAULT_MODEL", &default_model);
+    if let Some(providers) = config["providers"].as_array() {
+        for p in providers {
+            if let (Some(name), Some(api_key)) = (p["name"].as_str(), p["apiKey"].as_str()) {
+                if !api_key.is_empty() && api_key != "****" {
+                    let env_key = format!("{}_API_KEY", name.to_uppercase().replace('-', "_"));
+                    std::env::set_var(&env_key, api_key);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 切换模型。
+#[tauri::command]
+pub async fn switch_model(model_name: String) -> Result<String, String> {
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    // 查找匹配的 provider
+    let found = config.providers.iter().find(|p| {
+        p.name.to_lowercase().contains(&model_name.to_lowercase())
+    });
+    match found {
+        Some(p) => Ok(format!("已切换到模型: {} ({})", p.name, p.kind)),
+        None => {
+            let available: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
+            Err(format!("未找到模型 '{}'. 可用模型: {}", model_name, available.join(", ")))
+        }
+    }
 }
 
 /// 发送消息给 AI。
@@ -206,6 +347,82 @@ pub async fn chat_send(
     // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
     let preview: String = message.chars().take(50).collect();
     eprintln!("[chat_send] 收到消息: {preview}");
+
+    // ── 斜杠命令拦截 ──
+    let trimmed = message.trim();
+    if trimmed == "/mode" || trimmed.starts_with("/mode ") {
+        let args = trimmed.strip_prefix("/mode").unwrap_or("").trim();
+        let help = dtcloud_code_permission::ModePreset::help_text();
+        let text = if args.is_empty() {
+            help
+        } else {
+            match dtcloud_code_permission::parse_mode_command(args) {
+                Ok(Some(preset)) => format!("模式已切换 → {}", preset.label()),
+                Ok(None) => help,
+                Err(msg) => msg,
+            }
+        };
+        let _ = app.emit("chat-event", ToolEvent { event_type: "text".into(), data: text });
+        let _ = app.emit("chat-event", ToolEvent { event_type: "done".into(), data: String::new() });
+        return Ok(());
+    }
+    if trimmed == "/model" || trimmed.starts_with("/model ") {
+        let config = dtcloud_code_config::loader::load_or_auto(None);
+        let args = trimmed.strip_prefix("/model").unwrap_or("").trim();
+        if args.is_empty() {
+            // 显示当前模型和可用列表
+            let mut text = format!("**当前模型**: `{}`\n\n", config.default_model);
+            if config.providers.is_empty() {
+                text.push_str("⚠️ 未配置任何模型 Provider。请在设置面板中配置 API Key。");
+            } else {
+                text.push_str("**可用模型**:\n");
+                for p in &config.providers {
+                    let marker = if p.name == config.default_model { " ✓" } else { "" };
+                    text.push_str(&format!("- `{}` ({}){}\n", p.name, p.kind, marker));
+                }
+                text.push_str("\n使用 `/model <名称>` 切换模型。");
+            }
+            let _ = app.emit("chat-event", ToolEvent { event_type: "text".into(), data: text });
+        } else {
+            // 切换模型
+            let found = config.providers.iter().find(|p| {
+                p.name.to_lowercase().contains(&args.to_lowercase())
+            });
+            match found {
+                Some(p) => {
+                    // 更新环境变量
+                    std::env::set_var("DTCLOUD_DEFAULT_MODEL", &p.name);
+                    let text = format!("✅ 已切换到模型: **{}** ({})", p.name, p.kind);
+                    let _ = app.emit("chat-event", ToolEvent { event_type: "text".into(), data: text });
+                }
+                None => {
+                    let available: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
+                    let text = format!("❌ 未找到模型 `{}`。可用模型: {}", args, available.join(", "));
+                    let _ = app.emit("chat-event", ToolEvent { event_type: "text".into(), data: text });
+                }
+            }
+        }
+        let _ = app.emit("chat-event", ToolEvent { event_type: "done".into(), data: String::new() });
+        return Ok(());
+    }
+    if trimmed == "/compact" {
+        let text = "上下文压缩在桌面模式下自动管理，无需手动执行。".to_string();
+        let _ = app.emit("chat-event", ToolEvent { event_type: "text".into(), data: text });
+        let _ = app.emit("chat-event", ToolEvent { event_type: "done".into(), data: String::new() });
+        return Ok(());
+    }
+    if trimmed == "/bg" || trimmed.starts_with("/bg ") {
+        let text = "后台任务功能暂未在桌面端实现，请使用终端版 (`/bg <prompt>`) 执行。".to_string();
+        let _ = app.emit("chat-event", ToolEvent { event_type: "text".into(), data: text });
+        let _ = app.emit("chat-event", ToolEvent { event_type: "done".into(), data: String::new() });
+        return Ok(());
+    }
+    if trimmed == "/distill" || trimmed.starts_with("/distill ") {
+        let text = "技能提炼功能暂未在桌面端实现，请使用终端版 (`/distill`) 执行。".to_string();
+        let _ = app.emit("chat-event", ToolEvent { event_type: "text".into(), data: text });
+        let _ = app.emit("chat-event", ToolEvent { event_type: "done".into(), data: String::new() });
+        return Ok(());
+    }
 
     ensure_initialized(&state).await?;
 

@@ -32,6 +32,7 @@ dtcloud-code-provider-claude = { path = "../../crates/provider-claude" }
 dtcloud-code-tool-builtin = { path = "../../crates/tool-builtin" }
 dtcloud-code-tool-codegraph = { path = "../../crates/tool-codegraph" }
 dtcloud-code-permission = { path = "../../crates/permission" }
+dtcloud-code-plugin = { path = "../../crates/plugin" }
 once_cell = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rusqlite = { version = "0.31", features = ["bundled"] }
