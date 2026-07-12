@@ -1,12 +1,70 @@
 //! TUI state: application state, chat entries, mode, and file picker.
 
 use chrono::Local;
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::Instant;
 
 /// A wall-clock timestamp (local time) captured when a message is created,
 /// formatted as "HH:MM" for display in the message header.
 fn now_ts() -> String {
     Local::now().format("%H:%M").to_string()
+}
+
+/// Cross-process task status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskStatus {
+    Running,
+    Done,
+    Blocked,
+    Error,
+}
+
+impl TaskStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            TaskStatus::Running => "⏳ running",
+            TaskStatus::Done => "✓ done",
+            TaskStatus::Blocked => "⚠ blocked",
+            TaskStatus::Error => "✗ error",
+        }
+    }
+}
+
+/// A single task in the task chain tree.
+#[derive(Debug, Clone)]
+pub struct TaskNode {
+    pub task_id: String,
+    pub description: String,
+    pub status: TaskStatus,
+    pub start_time: Option<Instant>,
+    pub parent_id: Option<String>,
+}
+
+impl TaskNode {
+    pub fn new(task_id: String, description: String) -> Self {
+        Self {
+            task_id,
+            description,
+            status: TaskStatus::Running,
+            start_time: Some(Instant::now()),
+            parent_id: None,
+        }
+    }
+
+    /// Format elapsed time since start, or "?" if not started.
+    pub fn elapsed_str(&self) -> String {
+        if let Some(start) = self.start_time {
+            let elapsed = start.elapsed();
+            if elapsed.as_secs() < 60 {
+                format!("({:02}:{:02})", 0, elapsed.as_secs())
+            } else {
+                format!("({:02}:{:02})", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
+            }
+        } else {
+            "?".to_string()
+        }
+    }
 }
 
 /// A chat entry in the transcript.
@@ -29,6 +87,13 @@ pub enum ChatEntry {
         duration: std::time::Duration,
         tokens: u32,
         cached_pct: u8,
+    },
+    /// Cross-process task chain event (spawn, done, blocked, error).
+    TaskEvent {
+        task_id: String,
+        status: TaskStatus,
+        message: String,
+        ts: String,
     },
 }
 
@@ -284,6 +349,11 @@ pub struct App {
     pub skill_picker: SkillPicker,
     /// Help panel (Ctrl+H): overlay showing all slash commands.
     pub help_panel: HelpPanel,
+    /// Cross-process task chain tree. Each entry is a task node; parent_id links
+    /// child tasks to their parent. Rendered in the sidebar when non-empty.
+    pub task_tree: HashMap<String, TaskNode>,
+    /// Whether the task tree sidebar section is collapsed.
+    pub task_tree_collapsed: bool,
 }
 
 impl Default for App {
@@ -321,6 +391,93 @@ impl App {
             yolo: false,
             skill_picker: SkillPicker::new(),
             help_panel: HelpPanel::new(),
+            task_tree: HashMap::new(),
+            task_tree_collapsed: true,
+        }
+    }
+
+    /// Add or update a task in the task chain tree.
+    /// Returns the ChatEntry to append if this is a new task.
+    pub fn upsert_task(&mut self, task_id: &str, description: &str) -> Option<ChatEntry> {
+        let is_new = !self.task_tree.contains_key(task_id);
+        let node = self.task_tree.entry(task_id.to_string()).or_insert_with(|| {
+            TaskNode::new(task_id.to_string(), description.to_string())
+        });
+        // Update description if provided
+        if !description.is_empty() {
+            node.description = description.to_string();
+        }
+        if is_new {
+            Some(ChatEntry::TaskEvent {
+                task_id: task_id.to_string(),
+                status: TaskStatus::Running,
+                message: format!("[task {task_id}] ⏳ running — {description}"),
+                ts: now_ts(),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Update a task's status. Returns ChatEntry to append.
+    pub fn update_task_status(&mut self, task_id: &str, status: TaskStatus, message: &str) -> Option<ChatEntry> {
+        if let Some(node) = self.task_tree.get_mut(task_id) {
+            node.status = status;
+            Some(ChatEntry::TaskEvent {
+                task_id: task_id.to_string(),
+                status,
+                message: format!("[task {task_id}] {status_msg} {msg}", status_msg = status.label(), msg = message),
+                ts: now_ts(),
+            })
+        } else {
+            // Task not in tree yet; create it
+            let node = TaskNode::new(task_id.to_string(), message.to_string());
+            let entry = ChatEntry::TaskEvent {
+                task_id: task_id.to_string(),
+                status,
+                message: format!("[task {task_id}] {status_msg} {msg}", status_msg = status.label(), msg = message),
+                ts: now_ts(),
+            };
+            self.task_tree.insert(task_id.to_string(), node);
+            Some(entry)
+        }
+    }
+
+    /// Set parent-child relationship for a task.
+    pub fn set_task_parent(&mut self, task_id: &str, parent_id: &str) {
+        if let Some(node) = self.task_tree.get_mut(task_id) {
+            node.parent_id = Some(parent_id.to_string());
+        }
+    }
+
+    /// Load task chain state from the shared SQLite registry.
+    /// Merges with existing tree (preserves running-state tasks not yet in registry).
+    pub fn refresh_task_tree(&mut self) {
+        let Ok(conn) = dtcloud_code_core::task_registry::init_registry() else {
+            return;
+        };
+        let Ok(tasks) = dtcloud_code_core::task_registry::list_tasks(&conn, None) else {
+            return;
+        };
+        for t in tasks {
+            let status = match t.status.as_str() {
+                "running" => TaskStatus::Running,
+                "done" => TaskStatus::Done,
+                "blocked" => TaskStatus::Blocked,
+                "error" => TaskStatus::Error,
+                _ => continue,
+            };
+            let entry = self.task_tree.entry(t.id.clone()).or_insert_with(|| {
+                let desc = serde_json::from_str::<serde_json::Value>(&t.payload)
+                    .ok()
+                    .and_then(|p| p.get("task").map(|v| v.as_str().unwrap_or("").to_string()))
+                    .unwrap_or_default();
+                TaskNode::new(t.id.clone(), desc)
+            });
+            entry.status = status;
+            if let Some(pid) = &t.parent_id {
+                entry.parent_id = Some(pid.clone());
+            }
         }
     }
 

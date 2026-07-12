@@ -1,6 +1,6 @@
 //! TUI rendering.
 
-use crate::tui::state::{App, ChangesView, ChatEntry};
+use crate::tui::state::{App, ChangesView, ChatEntry, TaskStatus};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -134,6 +134,15 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                     Span::styled(msg, Style::default().fg(Color::DarkGray)),
                 ]);
                 lines.extend(wrap_line(&raw, inner_width));
+                lines.push(Line::from(""));
+            }
+            ChatEntry::TaskEvent {
+                task_id,
+                status,
+                message,
+                ts,
+            } => {
+                lines.push(render_task_event(task_id, *status, message, ts, inner_width));
                 lines.push(Line::from(""));
             }
             ChatEntry::Summary {
@@ -523,6 +532,52 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
 
     lines.push(Line::from(""));
 
+    // ── 任务链 ──
+    if !app.task_tree.is_empty() {
+        lines.push(Line::from(Span::styled(
+            " 任务链 ",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(""));
+        for (task_id, node) in &app.task_tree {
+            // Indent child tasks
+            let indent = if node.parent_id.is_some() { "  " } else { "" };
+            // Find the parent's task_id for display
+            let parent_str = node
+                .parent_id
+                .as_ref()
+                .map(|p| {
+                    let short = &p[..8];
+                    format!("(parent: {short}..)")
+                })
+                .unwrap_or_default();
+            let elapsed = node.elapsed_str();
+            let status_color = match node.status {
+                TaskStatus::Running => Color::Cyan,
+                TaskStatus::Done => Color::Green,
+                TaskStatus::Blocked => Color::Yellow,
+                TaskStatus::Error => Color::Red,
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{indent}├─ "), Style::default().fg(DIM)),
+                Span::styled(task_id[..8].to_string(), Style::default().fg(Color::Gray)),
+                Span::styled(format!(" {elapsed}"), Style::default().fg(DIM)),
+            ]));
+            // Description on next line
+            lines.push(Line::from(Span::styled(
+                format!("  {indent}│  {desc}", desc = node.description),
+                Style::default().fg(status_color),
+            )));
+            if !parent_str.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    format!("  {indent}│  {parent_str}"),
+                    Style::default().fg(DIM),
+                )));
+            }
+        }
+        lines.push(Line::from(""));
+    }
+
     // ── 快捷键速查 ──
     lines.push(Line::from(Span::styled(
         " 快捷键 ",
@@ -658,6 +713,32 @@ fn fmt_tokens_precise(n: u32) -> String {
     } else {
         n.to_string()
     }
+}
+
+/// Task chain event line: `[task abc-123] ⏳ running — install postgresql`
+/// Color-coded by status: running=Cyan, done=Green, blocked=Yellow, error=Red.
+fn render_task_event(
+    task_id: &str,
+    status: TaskStatus,
+    message: &str,
+    _ts: &str,
+    _width: usize,
+) -> Line<'static> {
+    let status_color = match status {
+        TaskStatus::Running => Color::Cyan,
+        TaskStatus::Done => Color::Green,
+        TaskStatus::Blocked => Color::Yellow,
+        TaskStatus::Error => Color::Red,
+    };
+    Line::from(vec![
+        Span::styled("▌ [task ", Style::default().fg(Color::DarkGray)),
+        Span::styled(task_id.to_string(), Style::default().fg(Color::Gray)),
+        Span::styled("] ", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            message.to_string(),
+            Style::default().fg(status_color),
+        ),
+    ])
 }
 
 /// Centered dashed rule with the summary text in the middle:

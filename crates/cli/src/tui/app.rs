@@ -1422,6 +1422,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         let (p, c) = agent.token_usage();
                         app.tokens_used = p.saturating_add(c);
                         refresh_git_branch(&mut app);
+                        // Refresh task chain tree from registry after each turn.
+                        app.refresh_task_tree();
                     }
                 }
             }
