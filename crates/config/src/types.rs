@@ -80,6 +80,24 @@ pub struct Config {
     /// 对标参仓 `webhooks` 段的轻量子集——只做 outgoing 通知,不做 incoming 路由。
     #[serde(default)]
     pub webhooks: WebhooksConfig,
+
+    /// 飞书（Feishu/Lark）Bot 配置。用于 `dtcode feishu` 子命令:
+    /// 接收飞书 Webhook 事件 (`im.message.receive_v1`),将消息发送给 Agent 处理,
+    /// 再通过飞书 API 回复消息。App 凭证优先从环境变量读取:
+    /// `FEISHU_APP_ID` / `FEISHU_APP_SECRET`。
+    #[serde(default)]
+    pub feishu: FeishuConfig,
+}
+
+/// 飞书（Feishu/Lark）Bot 配置。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FeishuConfig {
+    /// 飞书应用 App ID（飞书开放平台管理后台获取）。
+    #[serde(default)]
+    pub app_id: String,
+    /// 飞书应用 App Secret（飞书开放平台管理后台获取）。
+    #[serde(default)]
+    pub app_secret: String,
 }
 
 /// A provider entry in config.
@@ -490,6 +508,33 @@ pub fn resolve_api_key(api_key_env: &str) -> Option<String> {
     std::env::var(api_key_env).ok()
 }
 
+/// Resolve Feishu credentials from environment variables.
+/// Priority: environment variables > config file values.
+/// Returns `Some((app_id, app_secret))` when both are configured.
+pub fn resolve_feishu_creds(
+    app_id: &str,
+    app_secret: &str,
+) -> Option<(String, String)> {
+    let id = std::env::var("FEISHU_APP_ID").or_else(|_| {
+        if app_id.is_empty() {
+            Err(std::env::VarError::NotPresent)
+        } else {
+            Ok(app_id.to_string())
+        }
+    });
+    let secret = std::env::var("FEISHU_APP_SECRET").or_else(|_| {
+        if app_secret.is_empty() {
+            Err(std::env::VarError::NotPresent)
+        } else {
+            Ok(app_secret.to_string())
+        }
+    });
+    match (id, secret) {
+        (Ok(id), Ok(secret)) if !id.is_empty() && !secret.is_empty() => Some((id, secret)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,5 +659,79 @@ command = "echo bye"
         assert_eq!(c.hooks.hooks.len(), 1);
         assert_eq!(c.hooks.hooks[0].event, "session_end");
         assert_eq!(c.hooks.hooks[0].command, "echo bye");
+    }
+
+    #[test]
+    fn feishu_config_defaults_to_empty() {
+        let f = FeishuConfig::default();
+        assert!(f.app_id.is_empty());
+        assert!(f.app_secret.is_empty());
+    }
+
+    #[test]
+    fn feishu_config_parses_from_toml() {
+        let toml_text = r#"
+app_id = "cli_123"
+app_secret = "secret123"
+"#;
+        let f: FeishuConfig = toml::from_str(toml_text).unwrap();
+        assert_eq!(f.app_id, "cli_123");
+        assert_eq!(f.app_secret, "secret123");
+    }
+
+    #[test]
+    fn config_includes_feishu_section() {
+        let toml_text = r#"
+[feishu]
+app_id = "cli_456"
+app_secret = "secret456"
+"#;
+        let c: Config = toml::from_str(toml_text).unwrap();
+        assert_eq!(c.feishu.app_id, "cli_456");
+        assert_eq!(c.feishu.app_secret, "secret456");
+    }
+
+    #[test]
+    fn feishu_creds_resolve_from_env() {
+        std::env::set_var("FEISHU_APP_ID", "env_id");
+        std::env::set_var("FEISHU_APP_SECRET", "env_secret");
+        let creds = resolve_feishu_creds("", "");
+        assert!(creds.is_some());
+        let (id, secret) = creds.unwrap();
+        assert_eq!(id, "env_id");
+        assert_eq!(secret, "env_secret");
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
+    }
+
+    #[test]
+    fn feishu_creds_resolve_from_config_fallback() {
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
+        let creds = resolve_feishu_creds("cfg_id", "cfg_secret");
+        assert!(creds.is_some());
+        let (id, secret) = creds.unwrap();
+        assert_eq!(id, "cfg_id");
+        assert_eq!(secret, "cfg_secret");
+    }
+
+    #[test]
+    fn feishu_creds_missing_is_none() {
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
+        let creds = resolve_feishu_creds("", "");
+        assert!(creds.is_none());
+    }
+
+    #[test]
+    fn feishu_creds_env_overrides_config() {
+        std::env::set_var("FEISHU_APP_ID", "env_id");
+        std::env::set_var("FEISHU_APP_SECRET", "env_secret");
+        let creds = resolve_feishu_creds("cfg_id", "cfg_secret");
+        let (id, secret) = creds.unwrap();
+        assert_eq!(id, "env_id");
+        assert_eq!(secret, "env_secret");
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
     }
 }

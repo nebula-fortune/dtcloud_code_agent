@@ -175,6 +175,23 @@ enum Commands {
         #[command(subcommand)]
         action: commands::plugin::PluginAction,
     },
+    /// Start a Feishu (Lark) webhook server to receive messages from a Feishu
+    /// Bot and relay them through the Agent. Configure via FEISHU_APP_ID and
+    /// FEISHU_APP_SECRET env vars or the [feishu] config section.
+    Feishu {
+        /// Bind address (default: 0.0.0.0:9898).
+        #[arg(long, short, default_value = "0.0.0.0:9898")]
+        addr: String,
+        /// Model override (provider name or provider/model).
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// YOLO mode: skip permission prompts.
+        #[arg(long)]
+        yolo: bool,
+    },
     /// OAuth login (Authorization Code flow). Currently wires `AtomGit`.
     Login {
         /// OAuth issuer to log in to (atomgit).
@@ -451,6 +468,21 @@ async fn main() -> anyhow::Result<()> {
             .await?
         }
         Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
+        Some(Commands::Feishu {
+            addr,
+            model,
+            max_steps,
+            yolo,
+        }) => {
+            commands::feishu::feishu(
+                &addr,
+                model.as_deref().or(cli.model.as_deref()),
+                max_steps.or(cli.max_steps),
+                yolo || cli.yolo,
+                cli.auto,
+            )
+            .await?
+        }
         Some(Commands::Login {
             issuer,
             client_id,

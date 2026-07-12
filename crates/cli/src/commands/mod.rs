@@ -4,6 +4,7 @@ use std::path::Path;
 
 pub mod chat;
 pub mod editor;
+pub mod feishu;
 pub mod init;
 pub mod login;
 pub mod plugin;
