@@ -304,19 +304,113 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
     }))
 }
 
-/// 保存模型配置。
+/// 将 provider 配置写入 config.toml。
+fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Result<(), String> {
+    let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量")?;
+    let config_dir = std::path::PathBuf::from(home).join(".dtcloud-code");
+    std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建目录失败: {e}"))?;
+    let config_path = config_dir.join("config.toml");
+
+    // 读取现有配置（保留 tools/permissions 等其他字段）
+    let mut content = if config_path.exists() {
+        std::fs::read_to_string(&config_path).unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    // 替换或追加 default_model
+    if content.contains("default_model") {
+        // 简单字符串替换：找到 default_model = "..." 并替换
+        let mut new_content = String::with_capacity(content.len());
+        let mut remaining = content.as_str();
+        while let Some(idx) = remaining.find("default_model") {
+            // 复制 default_model 之前的部分
+            new_content.push_str(&remaining[..idx]);
+            // 跳过 default_model
+            let after_key = &remaining[idx + "default_model".len()..];
+            // 跳过 = "..." 部分
+            if let Some(eq_pos) = after_key.find('=') {
+                let after_eq = &after_key[eq_pos + 1..];
+                if let Some(quote_start) = after_eq.find('"') {
+                    let after_quote = &after_eq[quote_start + 1..];
+                    if let Some(quote_end) = after_quote.find('"') {
+                        // 跳过到引号后
+                        remaining = &after_quote[quote_end + 1..];
+                        new_content.push_str(&format!("default_model = \"{default_model}\""));
+                        continue;
+                    }
+                }
+            }
+            // 解析失败，直接保留原内容
+            new_content.push_str("default_model");
+            remaining = after_key;
+        }
+        new_content.push_str(remaining);
+        content = new_content;
+    } else {
+        content.insert_str(0, &format!("default_model = \"{default_model}\"\n\n"));
+    }
+
+    // 替换 providers 块
+    let providers_block = build_providers_toml(providers);
+    if content.contains("[[providers]]") {
+        // 删除旧的 providers 块，插入新的
+        let before_providers = content.split("[[providers]]").next().unwrap_or("").trim_end();
+        content = format!("{before_providers}\n\n{providers_block}");
+    } else {
+        content.push_str(&format!("\n\n{providers_block}"));
+    }
+
+    std::fs::write(&config_path, content).map_err(|e| format!("写入配置失败: {e}"))?;
+    Ok(())
+}
+
+fn build_providers_toml(providers: &[serde_json::Value]) -> String {
+    let mut lines = Vec::new();
+    for p in providers {
+        let name = p["name"].as_str().unwrap_or("");
+        let kind = p["kind"].as_str().unwrap_or("openai");
+        let base_url = p["baseUrl"].as_str().unwrap_or("");
+        let model = p["model"].as_str().unwrap_or("");
+        let api_key = p["apiKey"].as_str().unwrap_or("");
+        let models = p["models"].as_array().map(|a| {
+            a.iter().filter_map(|v| v.as_str().map(String::from)).collect::<Vec<_>>()
+        }).unwrap_or_default();
+
+        lines.push(format!("[[providers]]"));
+        lines.push(format!("name     = \"{name}\""));
+        lines.push(format!("kind     = \"{kind}\""));
+        lines.push(format!("base_url = \"{base_url}\""));
+        if !model.is_empty() {
+            lines.push(format!("model    = \"{model}\""));
+        }
+        if !api_key.is_empty() && api_key != "****" {
+            lines.push(format!("api_key  = \"{api_key}\""));
+        }
+        if !models.is_empty() {
+            lines.push(format!("models   = [{}]", models.iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(", ")));
+        }
+        lines.push(String::new());
+    }
+    lines.join("\n")
+}
+
+/// 保存模型配置（支持多个 provider）。
 #[tauri::command]
 pub async fn set_model_config(config: serde_json::Value) -> Result<(), String> {
     let default_model = config["defaultModel"].as_str().unwrap_or("deepseek").to_string();
-    // 写入环境变量供后续加载使用
+    let providers = config["providers"].as_array().cloned().unwrap_or_default();
+
+    // 写入 config.toml
+    write_config_toml(&default_model, &providers)?;
+
+    // 同时设置环境变量供当前进程使用
     std::env::set_var("DTCLOUD_DEFAULT_MODEL", &default_model);
-    if let Some(providers) = config["providers"].as_array() {
-        for p in providers {
-            if let (Some(name), Some(api_key)) = (p["name"].as_str(), p["apiKey"].as_str()) {
-                if !api_key.is_empty() && api_key != "****" {
-                    let env_key = format!("{}_API_KEY", name.to_uppercase().replace('-', "_"));
-                    std::env::set_var(&env_key, api_key);
-                }
+    for p in &providers {
+        if let (Some(name), Some(api_key)) = (p["name"].as_str(), p["apiKey"].as_str()) {
+            if !api_key.is_empty() && api_key != "****" {
+                let env_key = format!("{}_API_KEY", name.to_uppercase().replace('-', "_"));
+                std::env::set_var(&env_key, api_key);
             }
         }
     }
