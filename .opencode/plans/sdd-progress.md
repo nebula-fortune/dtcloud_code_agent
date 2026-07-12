@@ -12,6 +12,6 @@ BASE: fa13f57 (general subagent fix committed)
 - [x] Task 4: subagent tool schema extension — commit 098f5cb
 - [x] Task 5: Agent execute_subagent extension (cross_process mode) — commit 0556842
 - [x] Task 6: CLI task-run subcommand — commit 2da282d
-- [ ] Task 7: User-first error handling
+- [x] Task 7: User-first error handling — commit 7326d1f
 - [ ] Task 8: Integration test
 - [ ] Task 9: Final integration + cleanup
