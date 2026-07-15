@@ -1,0 +1,535 @@
+//! Anthropic Messages API provider (Claude).
+//!
+//! Implements the `Provider` trait against Anthropic's `/v1/messages` endpoint,
+//! which uses a different request/response/streaming schema than OpenAI Chat
+//! Completions:
+//! - Auth: `x-api-key` + `anthropic-version` headers (not Bearer).
+//! - System prompt: top-level `system` field (not a message role).
+//! - Tools: `input_schema` (not `parameters`), no `function` wrapper.
+//! - Streaming: typed events (`message_start`, `content_block_delta`, ...).
+//! - Tool calls: `tool_use` content blocks; results go back as `tool_result`
+//!   blocks inside a `user` turn (not a `tool` role).
+
+use dtcloud_code_core::error::{CoreError, Result};
+use dtcloud_code_core::message::{Message, Role};
+use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
+use reqwest::Client;
+
+pub mod streaming;
+
+/// Register the "claude" provider factory.
+pub fn register() {
+    dtcloud_code_core::provider::register_factory(
+        "claude",
+        Box::new(|cfg| {
+            let provider = ClaudeProvider::from_config(cfg).map_err(CoreError::ProviderError)?;
+            Ok(Box::new(provider))
+        }),
+    );
+}
+
+/// Anthropic Messages API provider.
+pub struct ClaudeProvider {
+    name: String,
+    model: String,
+    base_url: String,
+    api_key: String,
+    /// `max_tokens` is required by Anthropic. Default 8192.
+    max_tokens: u32,
+    client: Client,
+}
+
+impl ClaudeProvider {
+    /// Build a provider from resolved config.
+    pub fn from_config(cfg: ProviderConfig) -> std::result::Result<Self, String> {
+        let api_key = dtcloud_code_secrets::get_secret(
+            &cfg.api_key,
+            &cfg.api_key_env,
+            "dtcloud-code",
+            &cfg.name,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let base_url = cfg.base_url.trim_end_matches('/').to_string();
+
+        let max_tokens = cfg
+            .extra
+            .get("max_tokens")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32)
+            .unwrap_or(8192);
+
+        Ok(Self {
+            name: cfg.name,
+            model: cfg.model,
+            base_url,
+            api_key,
+            max_tokens,
+            client: Client::new(),
+        })
+    }
+
+    fn messages_url(&self) -> String {
+        format!("{}/messages", self.base_url.trim_end_matches('/'))
+    }
+
+    /// Build the Anthropic Messages API request body.
+    ///
+    /// System messages are hoisted to the top-level `system` field; consecutive
+    /// tool-result messages are merged into a single `user` turn with multiple
+    /// `tool_result` blocks (Anthropic requires strict user/assistant
+    /// alternation and has no `tool` role).
+    fn build_body(&self, request: &Request) -> serde_json::Value {
+        let model = request.model.as_deref().unwrap_or(&self.model);
+
+        let mut system_parts: Vec<String> = Vec::new();
+        let mut turns: Vec<Turn> = Vec::new();
+        for msg in &request.messages {
+            if msg.role == Role::System {
+                system_parts.push(msg.content.clone());
+            } else {
+                push_turn(&mut turns, msg);
+            }
+        }
+
+        let messages: Vec<serde_json::Value> = turns.iter().map(Turn::to_json).collect();
+
+        let mut body = serde_json::json!({
+            "model": model,
+            "max_tokens": self.max_tokens,
+            "messages": messages,
+            "stream": true,
+        });
+        if !system_parts.is_empty() {
+            body["system"] = serde_json::json!(system_parts.join("\n\n"));
+        }
+        // Reasoning effort hint (the `/effort` slash command). Anthropic uses
+        // `thinking.budget_tokens` instead of OpenAI's `reasoning_effort`. The
+        // budget must be < max_tokens; the mapping in `anthropic_budget()`
+        // keeps Low/Medium/High safely under our 8192 default.
+        if let Some(effort) = request.reasoning_effort {
+            body["thinking"] = serde_json::json!({
+                "type": "enabled",
+                "budget_tokens": effort.anthropic_budget()
+            });
+        }
+        if !request.tools.is_empty() {
+            let tools: Vec<serde_json::Value> = request
+                .tools
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "name": t.name,
+                        "description": t.description,
+                        "input_schema": t.parameters,
+                    })
+                })
+                .collect();
+            body["tools"] = serde_json::json!(tools);
+        }
+        body
+    }
+}
+
+/// A single Anthropic message turn.
+enum Turn {
+    User(String),
+    Assistant {
+        text: String,
+        tool_uses: Vec<ToolUse>,
+    },
+    ToolResults(Vec<ToolResultBlock>),
+}
+
+struct ToolUse {
+    id: String,
+    name: String,
+    input: serde_json::Value,
+}
+
+struct ToolResultBlock {
+    tool_use_id: String,
+    content: String,
+    is_error: bool,
+}
+
+fn push_turn(turns: &mut Vec<Turn>, msg: &Message) {
+    match msg.role {
+        Role::User => turns.push(Turn::User(msg.content.clone())),
+        Role::Assistant => {
+            let tool_uses: Vec<ToolUse> = msg
+                .tool_calls
+                .iter()
+                .map(|tc| ToolUse {
+                    id: tc.id.clone(),
+                    name: tc.name.clone(),
+                    input: serde_json::from_str(&tc.arguments).unwrap_or(serde_json::json!({})),
+                })
+                .collect();
+            turns.push(Turn::Assistant {
+                text: msg.content.clone(),
+                tool_uses,
+            });
+        }
+        Role::Tool => {
+            let block = ToolResultBlock {
+                tool_use_id: msg.tool_call_id.clone().unwrap_or_default(),
+                content: msg.content.clone(),
+                is_error: msg.is_error.unwrap_or(false),
+            };
+            match turns.last_mut() {
+                Some(Turn::ToolResults(blocks)) => blocks.push(block),
+                _ => turns.push(Turn::ToolResults(vec![block])),
+            }
+        }
+        Role::System => {}
+    }
+}
+
+impl Turn {
+    fn to_json(&self) -> serde_json::Value {
+        match self {
+            Turn::User(text) => serde_json::json!({"role": "user", "content": text}),
+            Turn::Assistant { text, tool_uses } => {
+                let mut content: Vec<serde_json::Value> = Vec::new();
+                if !text.is_empty() {
+                    content.push(serde_json::json!({"type": "text", "text": text}));
+                }
+                for tu in tool_uses {
+                    content.push(serde_json::json!({
+                        "type": "tool_use",
+                        "id": tu.id,
+                        "name": tu.name,
+                        "input": tu.input,
+                    }));
+                }
+                serde_json::json!({"role": "assistant", "content": content})
+            }
+            Turn::ToolResults(blocks) => {
+                let content: Vec<serde_json::Value> = blocks
+                    .iter()
+                    .map(|b| {
+                        let mut v = serde_json::json!({
+                            "type": "tool_result",
+                            "tool_use_id": b.tool_use_id,
+                            "content": b.content,
+                        });
+                        if b.is_error {
+                            v["is_error"] = serde_json::json!(true);
+                        }
+                        v
+                    })
+                    .collect();
+                serde_json::json!({"role": "user", "content": content})
+            }
+        }
+    }
+}
+
+impl Provider for ClaudeProvider {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn stream<'life0, 'async_trait>(
+        &'life0 self,
+        request: Request,
+    ) -> core::pin::Pin<
+        Box<
+            dyn core::future::Future<Output = Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>>
+                + Send
+                + 'async_trait,
+        >,
+    >
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let url = self.messages_url();
+            let body = self.build_body(&request);
+
+            tracing::debug!(url = %url, "claude streaming request");
+
+            let resp = self
+                .client
+                .post(&url)
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .header("content-type", "application/json")
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| CoreError::ProviderError(format!("HTTP request failed: {e}")))?;
+
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                return Err(CoreError::ProviderError(format!(
+                    "Anthropic API error {status}: {text}"
+                )));
+            }
+
+            streaming::stream_sse(resp)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dtcloud_code_core::message::{Message, ToolCall};
+    use dtcloud_code_core::provider::ToolSchema;
+
+    fn test_provider() -> ClaudeProvider {
+        ClaudeProvider {
+            name: "test".into(),
+            model: "claude-sonnet-4-test".into(),
+            base_url: "https://api.anthropic.com/v1".into(),
+            api_key: "sk-ant-test".into(),
+            max_tokens: 8192,
+            client: Client::new(),
+        }
+    }
+
+    #[test]
+    fn messages_url_appends_messages() {
+        let p = test_provider();
+        assert_eq!(p.messages_url(), "https://api.anthropic.com/v1/messages");
+    }
+
+    #[test]
+    fn messages_url_strips_trailing_slash() {
+        let mut p = test_provider();
+        p.base_url = "https://api.anthropic.com/v1/".into();
+        assert_eq!(p.messages_url(), "https://api.anthropic.com/v1/messages");
+    }
+
+    #[test]
+    fn build_body_system_hoisted_to_toplevel() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![Message::system("you are helpful"), Message::user("hi")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        assert_eq!(body["system"], "you are helpful");
+        // System must not appear as a message.
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0]["role"], "user");
+    }
+
+    #[test]
+    fn build_body_merges_consecutive_tool_results() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![
+                Message::user("list files"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![
+                        ToolCall {
+                            id: "t1".into(),
+                            name: "ls".into(),
+                            arguments: "{}".into(),
+                        },
+                        ToolCall {
+                            id: "t2".into(),
+                            name: "ls".into(),
+                            arguments: "{}".into(),
+                        },
+                    ],
+                ),
+                Message::tool_result("t1", "a.txt", false),
+                Message::tool_result("t2", "b.txt", false),
+            ],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        let msgs = body["messages"].as_array().unwrap();
+        // user, assistant, user(tool_results) — 3 turns, not 4.
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[2]["role"], "user");
+        let blocks = msgs[2]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["tool_use_id"], "t1");
+        assert_eq!(blocks[1]["tool_use_id"], "t2");
+    }
+
+    #[test]
+    fn build_body_assistant_tool_use_serializes_parsed_input() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![
+                Message::user("read foo"),
+                Message::assistant_with_tool_calls(
+                    "let me read it".to_string(),
+                    vec![ToolCall {
+                        id: "t1".into(),
+                        name: "read_file".into(),
+                        arguments: r#"{"path":"foo.rs"}"#.into(),
+                    }],
+                ),
+            ],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        let msgs = body["messages"].as_array().unwrap();
+        let content = msgs[1]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2); // text + tool_use
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[1]["type"], "tool_use");
+        assert_eq!(content[1]["input"]["path"], "foo.rs");
+    }
+
+    #[test]
+    fn build_body_tools_use_input_schema() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![ToolSchema {
+                name: "ls".into(),
+                description: "list dir".into(),
+                parameters: serde_json::json!({"type": "object"}),
+            }],
+            model: None,
+            reasoning_effort: None,
+        });
+        let tools = body["tools"].as_array().unwrap();
+        assert_eq!(tools[0]["name"], "ls");
+        assert_eq!(tools[0]["input_schema"]["type"], "object");
+        // Must NOT use OpenAI's `function` wrapper or `parameters`.
+        assert!(tools[0].get("function").is_none());
+        assert!(tools[0].get("parameters").is_none());
+    }
+
+    #[test]
+    fn build_body_honours_request_model_override() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            model: Some("claude-3-5-haiku-test".into()),
+            reasoning_effort: None,
+        });
+        assert_eq!(body["model"], "claude-3-5-haiku-test");
+    }
+
+    #[test]
+    fn build_body_falls_back_to_provider_model() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        assert_eq!(body["model"], "claude-sonnet-4-test");
+    }
+
+    #[test]
+    fn build_body_marks_error_tool_results() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "t1".into(),
+                        name: "bash".into(),
+                        arguments: "{}".into(),
+                    }],
+                ),
+                Message::tool_result("t1", "boom", true),
+            ],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        let msgs = body["messages"].as_array().unwrap();
+        let block = &msgs[1]["content"][0];
+        assert_eq!(block["is_error"], true);
+    }
+
+    #[test]
+    fn build_body_max_tokens_from_extra() {
+        let mut p = test_provider();
+        let mut cfg = ProviderConfig {
+            name: "x".into(),
+            kind: "claude".into(),
+            base_url: "https://api.anthropic.com/v1".into(),
+            model: "m".into(),
+            api_key: "k".into(),
+            api_key_env: String::new(),
+            extra: std::collections::HashMap::new(),
+        };
+        cfg.extra
+            .insert("max_tokens".into(), serde_json::json!(4096));
+        p.max_tokens = ClaudeProvider::from_config(cfg).unwrap().max_tokens;
+        assert_eq!(p.max_tokens, 4096);
+
+        let body = p.build_body(&Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        assert_eq!(body["max_tokens"], 4096);
+    }
+
+    #[test]
+    fn build_body_joins_multiple_system_messages() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![
+                Message::system("rule one"),
+                Message::system("rule two"),
+                Message::user("hi"),
+            ],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        assert_eq!(body["system"], "rule one\n\nrule two");
+    }
+
+    #[test]
+    fn build_body_emits_thinking_block_when_effort_set() {
+        use dtcloud_code_core::provider::ReasoningEffort;
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![Message::user("think hard")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: Some(ReasoningEffort::High),
+        });
+        assert_eq!(body["thinking"]["type"], "enabled");
+        assert_eq!(body["thinking"]["budget_tokens"], 6000);
+        // budget must stay under max_tokens (8192 default)
+        assert!(
+            body["thinking"]["budget_tokens"].as_u64().unwrap()
+                < body["max_tokens"].as_u64().unwrap(),
+            "budget_tokens must be < max_tokens"
+        );
+    }
+
+    #[test]
+    fn build_body_omits_thinking_when_effort_none() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        });
+        assert!(body.get("thinking").is_none());
+    }
+}

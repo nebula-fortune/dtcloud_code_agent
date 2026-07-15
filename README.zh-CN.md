@@ -1,6 +1,6 @@
-# DTCloud Code Agent (Rust)
+# DTCloud 编程智能体
 
-面向终端的 DeepSeek 原生 AI 编程代理 —— 用 Rust 重写。
+面向终端与桌面的 AI 编程代理 —— Rust 后端 + React/TypeScript 前端。
 
 > 灵感来自 [DeepSeek-DTCloud Code Agent](https://github.com/esengine/DeepSeek-DTCloud Code Agent)（Go 版），
 > 本项目是遵循相同配置驱动与插件驱动架构的 Rust 全新实现，
@@ -16,6 +16,12 @@
 - **双模型协作。** Planner + executor 独立会话，前缀缓存稳定。
 - **上下文压缩。** 上下文填满时自动摘要，用户对话原样保留。
 - **权限与沙箱。** 每次调用门控：拒绝 > 询问 > 允许 > 回退。文件写入限制、禁止读取、Bash 安全。
+- **桌面 GUI。** Tauri v2 + React + Tailwind CSS，VSCode 风格界面（TitleBar/ActivityBar/面板系统）。
+- **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
+- **内置技能。** 4 个预装技能（DTCloud 模块开发、代码审查、安全审查、最佳实践），Skills 引擎支持自定义扩展。
+- **MCP 集成。** 自动加载 `opencode.json` / `mcp.json` 插件，MCP 工具注册到 Agent。
+- **SSH 管理。** 密码/密钥双认证，多连接保存/切换/删除，支持 SSH 远程执行。
+- **DTCloud 面板。** 独立模块管理面板，支持创建/删除/详情查看，chat 命令驱动。
 
 ## 快速开始
 
@@ -32,55 +38,83 @@ make install
 
 # 方式三：手动构建
 cargo build --release
-cp target/release/dtcloudcode ~/.local/bin/
+cp target/release/dtcode ~/.local/bin/
 ```
 
 ### 配置与运行
 
 ```bash
 # 初始化（创建 dtcloud-code.toml）
-dtcloudcode setup
+dtcode setup
 
 # 设置 API Key
 export DEEPSEEK_API_KEY=sk-...
 
 # AtomCode 风格：直接传 prompt
-dtcloudcode "解释 main.rs 文件"
+dtcode "解释 main.rs 文件"
 
 # 交互式聊天
-dtcloudcode --chat
+dtcode --chat
 
 # Web 前端
-dtcloudcode serve
+dtcode serve
 ```
 
 ## 命令
 
 | 命令 | 描述 |
 |---------|------|
-| `dtcloudcode setup` | 交互式安装向导（3 步：语言 + Provider + 确认） |
-| `dtcloudcode run "prompt"` | 一次性 prompt 执行 |
-| `dtcloudcode chat` | 交互式多轮对话（默认 TUI；`--simple` 为行界面） |
-| `dtcloudcode serve` | 本地 Web 前端（默认 http://127.0.0.1:8787；真实 agent 已接入） |
-| `dtcloudcode plugin install <git-url>` | 克隆插件仓库，加载 skills/commands/MCP |
-| `dtcloudcode plugin list` | 列出已安装插件（含 skills/cmds/mcp 标记） |
-| `dtcloudcode plugin remove <name>` | 移除已安装的插件 |
-| `dtcloudcode login [--issuer atomgit]` | OAuth 授权码登录（浏览器 + 回调 server） |
-| `dtcloudcode logout [--issuer atomgit]` | 删除已存储的 OAuth token |
+| `dtcode setup` | 交互式安装向导（3 步：语言 + Provider + 确认） |
+| `dtcode run "prompt"` | 一次性 prompt 执行 |
+| `dtcode chat` | 交互式多轮对话（默认 TUI；`--simple` 为行界面） |
+| `dtcode serve` | 本地 Web 前端（默认 http://127.0.0.1:8787；真实 agent 已接入） |
+| `dtcode init` | 分析项目并生成 `AGENTS.md` 约定文件 |
+| `dtcode init dtcloud` | 在当前目录初始化 DTCloud 项目（克隆框架、Python 环境、生成 AGENTS.md） |
+| `dtcode new dtcloud <name>` | 创建完整 DTCloud 项目（含模块骨架） |
+| `dtcode plugin list` | 列出已安装插件（含 skills/cmds/mcp 标记） |
+| `dtcode plugin remove <name>` | 移除已安装的插件 |
+| `dtcode login [--issuer atomgit]` | OAuth 授权码登录（浏览器 + 回调 server） |
+| `dtcode logout [--issuer atomgit]` | 删除已存储的 OAuth token |
+
+## 桌面应用
+
+Tauri v2 桌面 GUI，提供 VSCode 风格开发体验：
+
+- **TitleBar** — 自定义标题栏，显示当前 Provider/Model，支持切换
+- **ActivityBar** — 左侧活动栏，Chat / Files / Terminal / Git / Skills / Tools / Settings 面板
+- **ChatPanel** — AI 对话面板，支持 11 个斜杠命令（含 `/model`、`/create-module`、`/list-modules`）
+- **CodeEditor** — Monaco Editor（语法高亮 + Diff 视图）
+- **TerminalPanel** — xterm.js 多终端，SSH 集成
+- **FileExplorer** — 文件树浏览 + 搜索
+- **SkillsPanel** — 技能管理（内置 + 自定义）
+- **DTCloudPanel** — DTCloud 模块管理（创建/删除/详情）
+- **SettingsPanel** — 多 Provider 配置 + per-provider 模型选择
+
+```bash
+# 启动桌面应用
+cd desktop && cargo tauri dev
+```
 
 ## 配置
 
-最小 `dtcloud-code.toml`：
+最小 `dtcloud-code.toml`（支持多 Provider）：
 
 ```toml
-default_model = "deepseek-flash"
+default_model = "deepseek-chat"
 
 [[providers]]
-name        = "deepseek-flash"
+name        = "deepseek"
 kind        = "openai"
 base_url    = "https://api.deepseek.com"
-model       = "deepseek-chat"
+models      = ["deepseek-chat", "deepseek-reasoner"]
 api_key_env = "DEEPSEEK_API_KEY"
+
+[[providers]]
+name        = "zhipu"
+kind        = "openai"
+base_url    = "https://open.bigmodel.cn/api/paas/v4"
+models      = ["glm-4-flash", "glm-4-plus"]
+api_key_env = "ZHIPUAI_API_KEY"
 
 [tools]
 enabled = []                  # 留空/省略 = 全部内置工具
@@ -114,9 +148,28 @@ crates/
 ├── secrets/               # api_key 统一获取（配置直写 → 环境变量 → OS Keyring）
 ├── tool-builtin/          # 19 个内置工具
 └── tool-codegraph/        # 11 个代码智能工具（tree-sitter）
+
+desktop/                    # Tauri v2 桌面应用
+├── src-tauri/             # Rust 后端（Tauri 命令）
+├── src/                   # React + TypeScript 前端
+│   ├── components/        # UI 组件
+│   │   ├── layout/        # TitleBar, ActivityBar, StatusBar
+│   │   ├── panels/        # ChatPanel, CodeEditor, TerminalPanel, etc.
+│   │   ├── common/        # Icons, ErrorBoundary, LoadingSkeleton, Toast
+│   │   └── chat/          # InputArea, MessageList, MarkdownRenderer
+│   ├── hooks/             # useChat, useTheme
+│   ├── lib/               # tauri.ts (API), theme.ts
+│   └── types/             # TypeScript 类型定义
+├── builtin_skills/        # 编译时嵌入的技能（rust_embed）
+└── static/                # 静态资源
+
+webui/                      # React + Vite Web 前端
+├── src/                   # 聊天面板（轻量 Web UI）
+└── index.html
 ```
 
 依赖方向（无环）：`cli → {core, plugin, config} → {tool, provider}`。
+桌面应用：`desktop/src-tauri → {core, config} → cli`（复用 Agent 逻辑）。
 
 ### 内置工具
 
@@ -163,10 +216,27 @@ crates/
 | `/help`, `/h` | 显示可用命令 |
 | `/quit`, `/q` | 退出 |
 | `/clear` | 清空对话历史 |
+| `/model` | 切换当前模型（桌面端支持浏览 Provider） |
 | `/image <path>` | 读取图片（元数据 + base64） |
 | `/plugin install <git-url>` | 安装插件仓库 |
 | `/plugin list` | 列出已安装插件 |
 | `/plugin remove <name>` | 移除插件 |
+| `/create-module <name>` | 创建 DTCloud 模块 |
+| `/list-modules` | 列出 DTCloud 项目模块 |
+| `/skill [name]` | 列出/调用技能 |
+
+### 内置技能
+
+4 个预装技能，随应用分发，用户目录同名技能可覆盖：
+
+| 技能 | 描述 |
+|------|------|
+| `dtcloud-module-dev` | DTCloud 18 模块开发流程与规范 |
+| `code-review` | 代码审查流程 |
+| `security-reviewer` | 安全审查流程 |
+| `odoo-best-practices` | Odoo/DTCloud 开发最佳实践 |
+
+自定义技能放在 `~/.dtcloud-code/skills/` 目录，格式为 `SKILL.md` + YAML frontmatter。
 
 ### 权限规则
 
@@ -202,6 +272,24 @@ type    = "stdio"              # 或 "http" 并添加 url = "..."
 | Phase 3 | 🟡 P1 | Skills、项目指令、记忆、多 Provider |
 | Phase 4 | 🟢 P2 | 后台会话、Bash 后台、向导、插件安装 |
 | Phase 5 | 🔵 | SSE 流式 serve、`/bg` chat 接入、记忆 BM25、planner+executor |
+
+## DTCloud 模块开发工具链
+
+本智能体专门为 DTCloud 模块开发提供了 4 个专用工具（共 27 个内置工具）：
+
+| 工具 | 功能 |
+|------|------|
+| `dtcloud_modules` | 查询可复用模块（list/detail/models/search） |
+| `dtcloud_scaffold` | 一次生成完整模块骨架（Python+XML+Controller+Vue3+Flutter） |
+| `dtcloud_validate` | 安装/更新/测试模块（自动 venv/addons-path/数据库） |
+| `dtcloud_server` | 常驻 dev server + 热重载（--dev=reload,qweb,xml） |
+
+完整开发流程：
+```
+search → scaffold → start → install → edit → update → test → logs → stop
+```
+
+支持三端代码生成：后端 Controller + Vue3 Web 前端 + Flutter 移动端 API，URL 统一为 `/api/<模块>/<模型>/<操作>`。
 
 ## 开发
 

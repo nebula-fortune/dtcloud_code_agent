@@ -2,9 +2,9 @@
 //!
 //! Agent: the main loop that drives provider → tool calls → provider → ...
 
+pub(crate) use crate::network::NetworkSandbox;
 pub(crate) use crate::provider::Provider;
 pub(crate) use crate::sandbox::FileSandbox;
-pub(crate) use crate::network::NetworkSandbox;
 pub(crate) use crate::session::Session;
 use crate::tool::Registry;
 use std::sync::Arc;
@@ -17,6 +17,15 @@ pub enum StreamEvent {
     /// A text delta from the model.
     #[serde(rename = "text")]
     TextDelta(String),
+    /// A reasoning/thinking content delta from the model, emitted
+    /// separately from [`StreamEvent::TextDelta`] by thinking models
+    /// (DeepSeek-R1 / GLM-zhipu / Qwen-thinking / Anthropic Claude
+    /// `thinking` block). UIs may optionally surface this in verbose
+    /// mode. The agent loop does NOT fold it into the assistant
+    /// `text` field persisted to the session — it is a side-channel
+    /// for diagnostics only. Mirrors `Chunk::ReasoningDelta`.
+    #[serde(rename = "reasoning")]
+    ReasoningDelta(String),
     /// A tool call is starting.
     #[serde(rename = "tool_call")]
     ToolCall {
@@ -40,9 +49,28 @@ pub enum StreamEvent {
     Error(String),
 }
 
-/// Callback for permission decisions. Returns Ok(()) if allowed, Err(reason) if denied.
-pub type PermissionGate =
-    Box<dyn Fn(&str, bool, &serde_json::Value) -> std::result::Result<(), String> + Send + Sync>;
+/// Async permission gate: invoked before every tool call. Returns `Ok(())`
+/// if the call is permitted, `Err(reason)` to deny it.
+///
+/// This is an `async_trait` (not a sync `Box<dyn Fn>`) so that interactive
+/// hosts — chiefly the TUI — can render an approval modal and await the
+/// user's keypress without blocking the tokio runtime. Non-interactive hosts
+/// (serve / run / --simple) implement `check` to deny on `Ask` decisions,
+/// preserving the prior fail-closed behaviour.
+///
+/// Stored on the [`Agent`](crate::agent::Agent) as `Option<Arc<dyn PermissionGate>>`
+/// so a single shared gate can cover both planner and executor in the
+/// Coordinator and be hot-swapped by the TUI's `/mode` command.
+#[async_trait::async_trait]
+pub trait PermissionGate: Send + Sync {
+    /// Decide whether a tool call may proceed.
+    async fn check(
+        &self,
+        tool_name: &str,
+        read_only: bool,
+        args: &serde_json::Value,
+    ) -> std::result::Result<(), String>;
+}
 
 /// Agent configuration.
 #[derive(Debug, Clone)]
@@ -53,6 +81,24 @@ pub struct AgentConfig {
     pub system_prompt: String,
     /// Session ID for persistence (empty = no persistence).
     pub session_id: String,
+    /// Maximum nesting depth for the `subagent` tool. 0 = subagent disabled;
+    /// 1 = single layer (sub-agent cannot spawn its own sub-agent); N>=2 =
+    /// nested up to N levels. The top-level agent runs at depth 0. Default 1
+    /// preserves the historical single-layer behaviour.
+    pub max_subagent_depth: u32,
+    /// Effective token budget for the active provider (0 = use a 32K defensive
+    /// floor). Drives tool-output truncation in `truncate::post_process_tool_results`
+    /// — the universal char ceiling is `(ctx/8).min(32K).max(8K)` and the per-turn
+    /// budget is `(ctx/4).min(64K).max(4K)`. 0 falls back to 32K so truncation
+    /// still protects long sessions when the provider hasn't reported a window
+    /// (对标参仓 `DefaultCtx::ctx_window` clamp, mirrors `ProviderConfig.context_window`).
+    pub context_window: u32,
+    /// Auto mode: after each turn, the agent self-evaluates whether the task is
+    /// complete. If not, it continues automatically without waiting for user input.
+    /// Model is asked "has the task been fully completed?" and must respond with
+    /// yes/no + reasoning. On "no", agent loops back to LLM for another round.
+    /// Default false preserves the original step-by-step behaviour.
+    pub auto_mode: bool,
 }
 
 impl Default for AgentConfig {
@@ -63,6 +109,9 @@ impl Default for AgentConfig {
                 "You are a helpful coding assistant. Use the available tools to accomplish tasks.",
             ),
             session_id: String::new(),
+            max_subagent_depth: 1,
+            context_window: 0,
+            auto_mode: false,
         }
     }
 }
@@ -74,7 +123,7 @@ pub struct Agent {
     pub(crate) config: AgentConfig,
     pub(crate) session: Session,
     pub(crate) cancel: CancellationToken,
-    pub(crate) permission_gate: Option<Arc<PermissionGate>>,
+    pub(crate) permission_gate: Option<Arc<dyn PermissionGate>>,
     /// Optional file sandbox: gates every file-touching tool (read and write)
     /// by path before dispatch. Injected via `with_sandbox`.
     pub(crate) sandbox: Option<Arc<dyn FileSandbox>>,
@@ -86,6 +135,14 @@ pub struct Agent {
     pub(crate) network_sandbox: Option<Arc<dyn NetworkSandbox>>,
     pub(crate) total_prompt_tokens: u32,
     pub(crate) total_completion_tokens: u32,
+    /// Prompt tokens served from the provider's prompt cache (DeepSeek
+    /// `prompt_cache_hit_tokens`), accumulated across all rounds. Used for
+    /// the "X% cached" stat in the post-turn summary line.
+    pub(crate) total_cached_tokens: u32,
+    /// Number of LLM rounds run across all turns (one provider stream per).
+    pub(crate) total_rounds: u32,
+    /// Number of tool calls executed across all turns.
+    pub(crate) total_tool_calls: u32,
     /// Optional per-request model override (the `/model` slash command).
     /// When set, the agent populates `Request.model` with this value so the
     /// provider routes to the chosen model WITHOUT rebuilding/reconnecting
@@ -93,6 +150,12 @@ pub struct Agent {
     /// default. Models must share the provider's endpoint (same base_url +
     /// api key); switching endpoints still requires a provider rebuild.
     pub(crate) model_override: Option<String>,
+    /// Optional per-request reasoning effort (the `/effort` slash command).
+    /// When set, the agent populates `Request.reasoning_effort` so the
+    /// provider translates it to the appropriate field for that vendor
+    /// (`reasoning_effort` for OpenAI-compatible, `thinking.budget_tokens`
+    /// for Anthropic). `None` = provider default behaviour.
+    pub(crate) reasoning_effort: Option<crate::provider::ReasoningEffort>,
     /// Optional channel to forward stream events (for SSE/web).
     pub(crate) chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
     /// Git workflow driver: auto-commits each write-tool call so that
@@ -102,4 +165,62 @@ pub struct Agent {
     /// Provider \& registry for spawning sub-agents (the `subagent` tool).
     pub(crate) subagent_provider: Option<Arc<dyn Provider>>,
     pub(crate) subagent_registry: Option<Arc<Registry>>,
+    /// Current sub-agent nesting depth. The top-level agent runs at depth 0;
+    /// each `execute_subagent` spawn produces a child whose `subagent_depth`
+    /// is `parent.subagent_depth + 1`. Compared against
+    /// `config.max_subagent_depth` to bound recursion (qwen-style nested
+    /// sub-agents). Defaults to 0; only set on child agents.
+    pub(crate) subagent_depth: u32,
+    /// Cross-batch tool-call loop guard window. Detects a model emitting the
+    /// same `(tool, arguments)` pair across many sequential LLM batches with
+    /// no progress between them — the stuck-agent spam pattern. Cleared at
+    /// every user-message boundary by `run` so repeats from one turn don't
+    /// bleed into the next.
+    pub(crate) loop_guard: crate::loop_guard::LoopGuardState,
+    /// Per-skill tool ACL whitelist active for the current turn. `None` = no
+    /// skill ACL active (all tools permitted per the normal permission gate).
+    /// `Some(vec)` = only tools whose canonical family is in `vec` may run
+    /// (对标参仓 `turn/runner.rs` `allowed_tools` filter). Set by the run loop
+    /// when `use_skill` returns a `<!--skill-acl:...-->` trailer; cleared at
+    /// every user-message boundary so the ACL doesn't bleed into the next turn.
+    pub(crate) active_skill_acl: Option<Vec<String>>,
+    /// Files edited by write-tools during the current turn (edit_file /
+    /// write_file / apply_patch / search_replace). Tracked so the run loop can
+    /// decide whether the model should verify its changes before declaring
+    /// success — mirrors the reference agent `files_edited_this_turn` field.
+    /// Cleared at every user-message boundary so edits from one turn don't
+    /// bleed into the next.
+    pub(crate) files_edited_this_turn: Vec<String>,
+    /// Whether a verify prompt has already been injected this turn. Prevents
+    /// re-injecting the same nudge on every subsequent LLM round (对标参仓
+    /// `discipline_state.verify_injected`). Cleared at every user-message
+    /// boundary.
+    pub(crate) verify_injected: bool,
+    /// Optional hook executor: gates every tool call (PreToolUse Block/Deny
+    /// short-circuits with synthetic ToolResult; PostToolUse fire-and-forget)
+    /// and user-message boundary (UserPromptSubmit Block/Inject). 对标参仓
+    /// `hook/executor.rs`. None = no hooks configured (no-op, preserves
+    /// prior behaviour). Injected via `with_hook_executor`.
+    pub(crate) hook_executor: Option<std::sync::Arc<crate::hook::HookExecutor>>,
+    /// Stream-side runaway detector: flags a degenerate delta sequence
+    /// where a reasoning-model gets stuck emitting the same character
+    /// forever, eating tokens until the caller's quota runs out. Cleared
+    /// at every user-message boundary and after tool-call delimiters.
+    /// 对标参仓 `stream::RunawayDetector`.
+    pub(crate) runaway_detector: crate::runaway::RunawayDetector,
+    /// Webhook URLs to notify after tool execution. Each entry is a URL
+    /// to which a JSON payload is POSTed with tool name, success status,
+    /// session id, and timestamp. Configured via `WebhooksConfig` and
+    /// injected via `with_webhooks`. Empty = no webhook notifications.
+    pub(crate) webhooks: Vec<String>,
+    /// Reused `reqwest::Client` for webhook notifications. Constructing a
+    /// client per POST would re-build the connection pool / TLS state every
+    /// call; caching one here lets N webhooks × M tool calls share a single
+    /// pool. Lazily built on first use so agents without webhooks pay nothing.
+    pub(crate) webhook_client: once_cell::sync::OnceCell<reqwest::Client>,
+    /// Whether an auto-mode self-evaluation prompt has already been injected
+    /// this turn. Set when the eval prompt is pushed so the next empty-tool-call
+    /// round inspects the model's YES/NO answer instead of re-injecting forever.
+    /// Cleared at every user-message boundary (like `verify_injected`).
+    pub(crate) auto_eval_injected: bool,
 }

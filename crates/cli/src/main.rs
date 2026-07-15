@@ -2,12 +2,13 @@
 
 mod commands;
 mod tui;
+mod webui;
 
 use clap::Parser;
 
 #[derive(Parser)]
 #[command(name = "dtcloud-code")]
-#[command(about = "A DeepSeek-native AI coding agent for your terminal")]
+#[command(about = "DTCloud 编码智能体 — 企业级 DTCloud 框架 AI 开发助手")]
 #[command(version)]
 struct Cli {
     /// Prompt to run directly (positional, like AtomCode).
@@ -25,6 +26,11 @@ struct Cli {
     /// YOLO mode: skip permission prompts.
     #[arg(long, global = true)]
     yolo: bool,
+
+    /// Auto mode: continuously self-evaluate and continue until the task is
+    /// fully complete, without waiting for user input between rounds.
+    #[arg(long, global = true)]
+    auto: bool,
 
     /// Sandbox access preset: read-only | workspace-write | danger-full-access.
     /// Default workspace-write. --yolo is shorthand for danger-full-access.
@@ -68,6 +74,16 @@ struct Cli {
     #[arg(long, global = true)]
     worktree_discard: bool,
 
+    /// Run `bash` tool commands on a remote host over SSH instead of locally
+    /// (档A remote workspace). Format: `ssh://[user@]host[:port]`. Other tools
+    /// (read_file / write_file / edit_file / glob / grep / …) still operate
+    /// locally — full remote FileSystem is档B/C. Requires the system `ssh`
+    /// client on PATH; reuses the user's `~/.ssh/config` aliases and
+    /// ControlMaster multiplexing. The host is pinged once at startup to
+    /// surface connectivity errors early.
+    #[arg(long, global = true)]
+    remote: Option<String>,
+
     /// Start interactive chat (terminal UI). Now the default with no prompt;
     /// this flag is accepted for backward compatibility.
     #[arg(long, short, global = true)]
@@ -103,8 +119,8 @@ enum Commands {
         planner: bool,
         /// Start a resumable Goal Mode task from this prompt (creates a new
         /// goal). Pair with `--resume <id>` to continue an existing goal.
-        #[arg(long)]
-        goal: bool,
+        #[arg(long = "goal-mode")]
+        goal_mode: bool,
         /// Resume an existing goal by id.
         #[arg(long)]
         resume: Option<String>,
@@ -142,10 +158,42 @@ enum Commands {
         #[arg(long)]
         yolo: bool,
     },
+    /// Start a local web frontend with one-time token auth + browser open.
+    Webui {
+        /// Bind address (default: 127.0.0.1:18787).
+        #[arg(long, short, default_value = "127.0.0.1:18787")]
+        addr: String,
+        /// Model override.
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// YOLO mode: skip permission prompts.
+        #[arg(long)]
+        yolo: bool,
+    },
     /// Manage plugins (install/list/remove).
     Plugin {
         #[command(subcommand)]
         action: commands::plugin::PluginAction,
+    },
+    /// Start a Feishu (Lark) webhook server to receive messages from a Feishu
+    /// Bot and relay them through the Agent. Configure via FEISHU_APP_ID and
+    /// FEISHU_APP_SECRET env vars or the [feishu] config section.
+    Feishu {
+        /// Bind address (default: 0.0.0.0:9898).
+        #[arg(long, short, default_value = "0.0.0.0:9898")]
+        addr: String,
+        /// Model override (provider name or provider/model).
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+        /// YOLO mode: skip permission prompts.
+        #[arg(long)]
+        yolo: bool,
     },
     /// OAuth login (Authorization Code flow). Currently wires `AtomGit`.
     Login {
@@ -168,8 +216,26 @@ enum Commands {
         #[arg(long, default_value = "atomgit")]
         issuer: String,
     },
-    /// Analyze project and generate .dtcloud-code.md with conventions.
-    Init,
+    /// Analyze project and generate AGENTS.md with conventions.
+    /// Use `dtcloud` to initialize a DTCloud project.
+    Init {
+        /// Optional mode: "dtcloud" for DTCloud project initialization.
+        mode: Option<String>,
+    },
+    /// Create a new DTCloud project and set up the development environment.
+    New {
+        /// Project type: "dtcloud" or "odoo" (default: dtcloud).
+        #[arg(default_value = "dtcloud")]
+        project_type: String,
+        /// Project name / directory name.
+        name: Option<String>,
+    },
+    /// Run a task from the shared task queue (cross-process subagent execution).
+    TaskRun {
+        /// Task ID to execute.
+        #[arg(long)]
+        task_id: String,
+    },
 }
 
 #[tokio::main]
@@ -229,6 +295,33 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
+    // 档A remote workspace (--remote ssh://user@host[:port]): parse the URL
+    // and ping the host once so connectivity errors surface here, not buried
+    // in the first bash tool call. On success the target is installed
+    // process-global via `set_active` so the 4 `all_builtins` sites pick it up
+    // without threading an `Option<Arc<…>>` through 4 unrelated function
+    // signatures. The guard is held to end of process (Drop is a no-op: SSH
+    // leaves no local filesystem artefact to clean up).
+    //
+    // Ping failure is fatal for one-shot `run` (host dead = task can't run at
+    // all); we surface the typed error and bail. Interactive `chat` callers who
+    // want to retry after the host comes up can `--remote` again — 档A keeps
+    // this strict so the agent doesn't silently spin on a dead host.
+    let _remote_guard = if let Some(url) = cli.remote.as_deref() {
+        match dtcloud_code_core::remote::Remote::create(url) {
+            Ok(r) => {
+                eprintln!("{}", r.startup_notice());
+                dtcloud_code_core::remote::set_active(r.target());
+                Some(r)
+            }
+            Err(e) => {
+                return Err(anyhow::anyhow!("--remote setup failed: {e}"));
+            }
+        }
+    } else {
+        None
+    };
+
     // Resolve Goal Mode: --resume <id> takes priority; otherwise --goal may be
     // "list" (print goals and exit) or "new"/<truthy> (start/resume a goal).
     let goal_id: Option<String> = {
@@ -239,7 +332,7 @@ async fn main() -> anyhow::Result<()> {
                 "list" => {
                     let goals = dtcloud_code_core::goal::list_goals(None);
                     if goals.is_empty() {
-                        eprintln!("No goals yet. Start one with: dtcloudcode --goal \"<objective>\" \"<first prompt>\"");
+                        eprintln!("No goals yet. Start one with: dtcode --goal \"<objective>\" \"<first prompt>\"");
                     } else {
                         eprintln!("Goals (newest activity first):");
                         for gi in &goals {
@@ -265,29 +358,30 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // If a positional prompt is given without a subcommand, treat as run.
-    // This enables the AtomCode-like `dtcloudcode "explain this"` workflow.
+    // This enables the AtomCode-like `dtcode "explain this"` workflow.
     match cli.command {
         None => {
             if let Some(prompt) = cli.prompt {
-                commands::run(
-                    &prompt,
-                    cli.model.as_deref(),
-                    cli.max_steps,
-                    cli.yolo,
-                    cli.planner,
+                commands::run(commands::RunConfig {
+                    prompt: &prompt,
+                    model_override: cli.model.as_deref(),
+                    max_steps: cli.max_steps,
+                    yolo: cli.yolo,
+                    auto: cli.auto,
+                    use_planner: cli.planner,
                     sandbox_mode,
                     approval_policy,
-                    goal_id.clone(),
-                )
+                    goal_id: goal_id.clone(),
+                })
                 .await?;
             } else {
                 // No prompt and no subcommand: default to interactive chat
                 // (equivalent to `--chat`). `--chat` flag is accepted but now
                 // redundant; explicit setup is via the `setup` subcommand.
                 if cli.simple {
-                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.resume.as_deref()).await?;
+                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto).await?;
                 } else {
-                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.resume.as_deref()).await?;
+                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto).await?;
                 }
             }
         }
@@ -297,12 +391,12 @@ async fn main() -> anyhow::Result<()> {
             max_steps,
             yolo,
             planner,
-            goal,
+            goal_mode,
             resume,
         }) => {
-            // Subcommand-level --goal/--resume override the global flags.
+            // Subcommand-level --goal-mode/--resume override the global flags.
             let sub_goal_id: Option<String> = resume.clone().or_else(|| {
-                if goal {
+                if goal_mode {
                     cli.goal.clone().or(Some("new".to_string()))
                 } else {
                     goal_id.clone()
@@ -318,20 +412,21 @@ async fn main() -> anyhow::Result<()> {
             });
             match prompt {
                 Some(p) => {
-                    commands::run(
-                        &p,
-                        model.as_deref().or(cli.model.as_deref()),
-                        max_steps.or(cli.max_steps),
-                        yolo || cli.yolo,
-                        planner || cli.planner,
+                    commands::run(commands::RunConfig {
+                        prompt: &p,
+                        model_override: model.as_deref().or(cli.model.as_deref()),
+                        max_steps: max_steps.or(cli.max_steps),
+                        yolo: yolo || cli.yolo,
+                        auto: cli.auto,
+                        use_planner: planner || cli.planner,
                         sandbox_mode,
                         approval_policy,
-                        sub_goal_id.clone(),
-                    )
+                        goal_id: sub_goal_id.clone(),
+                    })
                     .await?
                 }
                 None => {
-                    eprintln!("⚠  No prompt provided. Usage: dtcloudcode run \"<prompt>\"");
+                    eprintln!("⚠  No prompt provided. Usage: dtcode run \"<prompt>\"");
                     std::process::exit(1);
                 }
             }
@@ -347,9 +442,9 @@ async fn main() -> anyhow::Result<()> {
             let max_steps = max_steps.or(cli.max_steps);
             let yolo = yolo || cli.yolo;
             if simple || cli.simple {
-                commands::chat::chat(model.as_deref(), max_steps, yolo, resume.as_deref()).await?;
+                commands::chat::chat(model.as_deref(), max_steps, yolo, cli.auto).await?;
             } else {
-                commands::chat::chat_tui(model.as_deref(), max_steps, yolo, resume.as_deref()).await?;
+                commands::chat::chat_tui(model.as_deref(), max_steps, yolo, cli.auto).await?;
             }
         }
         Some(Commands::Serve {
@@ -363,10 +458,41 @@ async fn main() -> anyhow::Result<()> {
                 model.as_deref().or(cli.model.as_deref()),
                 max_steps.or(cli.max_steps),
                 yolo || cli.yolo,
+                cli.auto,
+            )
+            .await?
+        }
+        Some(Commands::Webui {
+            addr,
+            model,
+            max_steps,
+            yolo,
+        }) => {
+            commands::webui_cmd::webui(
+                Some(&addr),
+                model.as_deref().or(cli.model.as_deref()),
+                max_steps.or(cli.max_steps),
+                yolo || cli.yolo,
+                cli.auto,
             )
             .await?
         }
         Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
+        Some(Commands::Feishu {
+            addr,
+            model,
+            max_steps,
+            yolo,
+        }) => {
+            commands::feishu::feishu(
+                &addr,
+                model.as_deref().or(cli.model.as_deref()),
+                max_steps.or(cli.max_steps),
+                yolo || cli.yolo,
+                cli.auto,
+            )
+            .await?
+        }
         Some(Commands::Login {
             issuer,
             client_id,
@@ -374,7 +500,14 @@ async fn main() -> anyhow::Result<()> {
             port,
         }) => commands::login::login(&issuer, client_id, client_secret, port).await?,
         Some(Commands::Logout { issuer }) => commands::login::logout(&issuer)?,
-        Some(Commands::Init) => commands::init::init()?,
+        Some(Commands::New {
+            project_type,
+            name,
+        }) => {
+            commands::new_project(&project_type, name.as_deref()).await?;
+        }
+        Some(Commands::Init { mode }) => commands::init::init(mode.as_deref())?,
+        Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
         Some(Commands::Setup) => commands::setup().await?,
     }
 

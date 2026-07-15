@@ -1,0 +1,83 @@
+import { useState, useEffect } from "react";
+import { tauriGitStatus, tauriGitDiff } from "../../lib/tauri";
+import { Icon } from "../common/Icons";
+
+export function DiffPanel() {
+  const [changes, setChanges] = useState<Record<string, string>>({});
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [diff, setDiff] = useState("");
+
+  const load = async () => {
+    try {
+      const status = await tauriGitStatus();
+      setChanges(status);
+      const files = Object.keys(status);
+      if (files.length > 0 && !selectedFile) {
+        setSelectedFile(files[0]);
+      }
+    } catch {}
+  };
+
+  useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!selectedFile) return;
+    tauriGitDiff(selectedFile).then(setDiff).catch(() => setDiff(""));
+  }, [selectedFile]);
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case "M": return "var(--color-warning)";
+      case "A": return "var(--color-success)";
+      case "D": return "var(--color-danger)";
+      default: return "var(--text-muted)";
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
+        <Icon name="diff" size={16} className="text-primary" />
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">Git Diff</span>
+        <button onClick={load} className="ml-auto text-muted hover:text-content">
+          <Icon name="refresh" size={14} />
+        </button>
+      </div>
+
+      <div className="flex flex-1 min-h-0">
+        {/* File list */}
+        <div className="w-56 border-r border-border overflow-y-auto">
+          {Object.entries(changes).map(([file, status]) => (
+            <div key={file} onClick={() => setSelectedFile(file)}
+              className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer text-sm ${selectedFile === file ? "bg-surface-2" : "hover:bg-surface-2"}`}>
+              <span className="font-mono text-xs w-4 shrink-0" style={{ color: getStatusColor(status) }}>{status}</span>
+              <span className="truncate text-content-2">{file}</span>
+            </div>
+          ))}
+          {Object.keys(changes).length === 0 && (
+            <p className="px-3 py-4 text-xs text-muted text-center">无变更</p>
+          )}
+        </div>
+
+        {/* Diff content */}
+        <div className="flex-1 overflow-auto bg-base">
+          {diff ? (
+            <pre className="p-2 text-xs font-mono whitespace-pre">
+              {diff.split("\n").map((line, i) => (
+                <div key={i} className={
+                  line.startsWith("+") ? "text-success" :
+                  line.startsWith("-") ? "" :
+                  line.startsWith("@@") ? "text-primary" : "text-content-2"
+                } style={
+                  line.startsWith("-") ? { color: "var(--color-danger)" } : undefined
+                }>{line || " "}</div>
+              ))}
+            </pre>
+          ) : (
+            <p className="flex items-center justify-center h-full text-muted text-sm">选择文件查看 diff</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

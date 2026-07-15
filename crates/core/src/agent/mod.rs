@@ -3,11 +3,78 @@
 use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_result};
 use crate::error::{CoreError, Result};
 use crate::message::Message;
+use crate::network::NetworkSandbox;
 use crate::provider::{Chunk, Provider, Request};
 use crate::sandbox::FileSandbox;
-use crate::network::NetworkSandbox;
 use crate::session::Session;
 use crate::session_store;
+
+/// Canonical tool family name used for permission / ACL matching.
+///
+/// Maps every concrete tool name onto a small set of user-facing family names
+/// (`edit` / `read` / `bash`) so that skill `allowed-tools` entries like
+/// `edit` or `read` cover all concrete variants (`edit_file`, `write_file`,
+/// `read_file`, `glob`, …). Mirrors `permission::gate::canonical_family` —
+/// `core` cannot depend on `permission` (依赖方向 permission → core 反向),
+/// so the two copies are kept manually in sync.
+fn canonical_family(tool_name: &str) -> String {
+    let lower = tool_name.to_ascii_lowercase();
+    // Writing / mutating file tools.
+    if matches!(
+        lower.as_str(),
+        "edit_file" | "write_file" | "move_file" | "search_replace" | "apply_patch"
+    ) {
+        return "edit".to_string();
+    }
+    // Read-only file inspection.
+    if matches!(
+        lower.as_str(),
+        "read_file" | "read_image" | "ls" | "glob" | "grep"
+    ) {
+        return "read".to_string();
+    }
+    // Shell.
+    if matches!(lower.as_str(), "bash") {
+        return "bash".to_string();
+    }
+    // Otherwise: surface the raw name lowercased so users can still target a
+    // specific tool (e.g. `web_fetch`), just without case sensitivity.
+    lower
+}
+
+/// Extract the `<!--skill-acl:tool1,tool2-->` trailer a `use_skill` tool
+/// result appends when the skill has non-empty `allowed_tools`. Returns
+/// `(clean_content, Some(allowed_tools))` when the trailer is present,
+/// `(content unchanged, None)` when it isn't. The trailer is stripped from
+/// the content the model sees so the marker doesn't leak into the prompt.
+fn extract_skill_acl(content: &str) -> (String, Option<Vec<String>>) {
+    const MARKER: &str = "<!--skill-acl:";
+    let start = content.rfind(MARKER);
+    let Some(start) = start else {
+        return (content.to_string(), None);
+    };
+    let after_open = start + MARKER.len();
+    let Some(rel_end) = content[after_open..].find("-->") else {
+        // Unclosed marker — leave content untouched, no ACL.
+        return (content.to_string(), None);
+    };
+    let end = after_open + rel_end;
+    let tools_str = &content[after_open..end];
+    let tools: Vec<String> = tools_str
+        .split([' ', ','])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    // Build clean content: everything before the marker + everything after
+    // `-->`, trimming the single `\n` that `use_skill` inserts before the
+    // trailer so we don't leave a dangling blank line.
+    let before = content[..start].trim_end_matches('\n');
+    let after = &content[end + 3..];
+    let mut clean = String::with_capacity(before.len() + after.len());
+    clean.push_str(before);
+    clean.push_str(after);
+    (clean, Some(tools))
+}
 use crate::tool::Registry;
 use std::path::Path;
 use std::sync::Arc;
@@ -39,12 +106,47 @@ impl Agent {
             network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            total_cached_tokens: 0,
+            total_rounds: 0,
+            total_tool_calls: 0,
             model_override: None,
+            reasoning_effort: None,
             chunk_tx: None,
             git_workflow: None,
             subagent_provider: None,
             subagent_registry: None,
+            subagent_depth: 0,
+            loop_guard: crate::loop_guard::LoopGuardState::default(),
+            active_skill_acl: None,
+            files_edited_this_turn: Vec::new(),
+            verify_injected: false,
+            hook_executor: None,
+            runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
+            webhooks: Vec::new(),
+            auto_eval_injected: false,
+            webhook_client: once_cell::sync::OnceCell::new(),
         }
+    }
+
+    /// Attach a hook executor (gates every tool call + user-message boundary).
+    /// Mirrors `with_permission_gate` / `with_sandbox` pattern. 对标参仓
+    /// `hook/executor.rs`. None = no hooks (no-op).
+    #[must_use]
+    pub fn with_hook_executor(
+        mut self,
+        executor: Option<std::sync::Arc<crate::hook::HookExecutor>>,
+    ) -> Self {
+        self.hook_executor = executor;
+        self
+    }
+
+    /// Attach webhook URLs for tool execution notifications.
+    /// After each tool completes, a JSON payload is POSTed to each URL.
+    /// Empty vec = no notifications (default).
+    #[must_use]
+    pub fn with_webhooks(mut self, webhooks: Vec<String>) -> Self {
+        self.webhooks = webhooks;
+        self
     }
 
     /// Attach provider/registry so the agent can spawn sub-agents.
@@ -98,18 +200,32 @@ impl Agent {
             network_sandbox: None,
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
+            total_cached_tokens: 0,
+            total_rounds: 0,
+            total_tool_calls: 0,
             model_override: None,
+            reasoning_effort: None,
             chunk_tx: None,
             git_workflow: None,
             subagent_provider: None,
             subagent_registry: None,
+            subagent_depth: 0,
+            loop_guard: crate::loop_guard::LoopGuardState::default(),
+            active_skill_acl: None,
+            files_edited_this_turn: Vec::new(),
+            verify_injected: false,
+            hook_executor: None,
+            runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
+            webhooks: Vec::new(),
+            auto_eval_injected: false,
+            webhook_client: once_cell::sync::OnceCell::new(),
         }
     }
 
     /// Set a permission gate.
     #[must_use]
-    pub fn with_permission_gate(mut self, gate: PermissionGate) -> Self {
-        self.permission_gate = Some(Arc::new(gate));
+    pub fn with_permission_gate(mut self, gate: Arc<dyn PermissionGate>) -> Self {
+        self.permission_gate = Some(gate);
         self
     }
 
@@ -118,7 +234,7 @@ impl Agent {
     /// (e.g. the Coordinator applies the same gate to both planner and
     /// executor) — symmetric with `with_sandbox(Option<…>)`.
     #[must_use]
-    pub fn with_permission_gate_arc(mut self, gate: Option<Arc<PermissionGate>>) -> Self {
+    pub fn with_permission_gate_arc(mut self, gate: Option<Arc<dyn PermissionGate>>) -> Self {
         self.permission_gate = gate;
         self
     }
@@ -137,10 +253,7 @@ impl Agent {
     /// command sniffing) is checked before dispatch. `None` disables network
     /// gating (back-compat: egress unrestricted, as before this axis existed).
     #[must_use]
-    pub fn with_network_sandbox(
-        mut self,
-        sandbox: Option<Arc<dyn NetworkSandbox>>,
-    ) -> Self {
+    pub fn with_network_sandbox(mut self, sandbox: Option<Arc<dyn NetworkSandbox>>) -> Self {
         self.network_sandbox = sandbox;
         self
     }
@@ -197,15 +310,32 @@ impl Agent {
         (self.total_prompt_tokens, self.total_completion_tokens)
     }
 
+    /// Session-wide statistics for the post-turn summary line:
+    /// (rounds, tool_calls, prompt_tokens, completion_tokens, cached_tokens).
+    #[must_use]
+    pub fn session_stats(&self) -> (u32, u32, u32, u32, u32) {
+        (
+            self.total_rounds,
+            self.total_tool_calls,
+            self.total_prompt_tokens,
+            self.total_completion_tokens,
+            self.total_cached_tokens,
+        )
+    }
+
     /// Check permission for a tool call.
-    fn check_permission(
+    //
+    // Async because interactive hosts (TUI) await a modal keypress inside
+    // `PermissionGate::check`. Returning `Pin<Box<dyn Future>>` via the
+    // `async_trait` macro keeps the call site a plain `.await`.
+    async fn check_permission(
         &self,
         tool_name: &str,
         read_only: bool,
         args: &serde_json::Value,
     ) -> std::result::Result<(), String> {
         if let Some(gate) = &self.permission_gate {
-            gate(tool_name, read_only, args)
+            gate.check(tool_name, read_only, args).await
         } else {
             Ok(())
         }
@@ -222,9 +352,7 @@ impl Agent {
         };
 
         // `bash` / shell commands: sniff the whole command line.
-        if tool_name.eq_ignore_ascii_case("bash")
-            || tool_name.eq_ignore_ascii_case("shell")
-        {
+        if tool_name.eq_ignore_ascii_case("bash") || tool_name.eq_ignore_ascii_case("shell") {
             if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
                 if let Err(reason) = sandbox.check_command(cmd) {
                     return Err(CoreError::ToolError(format!(
@@ -268,13 +396,14 @@ impl Agent {
                             )));
                         }
                     }
-                }
             }
         }
+    }
+
         Ok(())
     }
 
-    /// Check the file sandbox for a tool call. Extracts every path-like
+    /// Check the file sandbox for a tool call.
     /// argument the built-in and codegraph tools use (`path`, `file_path`,
     /// `file`, `source`, `destination`) and, for each, calls `check_write` on
     /// mutating tools or `check_read` on read-only tools. Returns the first
@@ -342,11 +471,92 @@ impl Agent {
         .ok();
     }
 
+    /// Reject a tool call with a synthetic error ToolResult.
+    ///
+    /// Shared by the loop-guard, skill-ACL, and PreToolUse-hook block paths:
+    /// each emits a `ToolResult { success: false }` stream event, renders the
+    /// reason to stderr (one-shot mode only), persists + pushes a `Tool`
+    /// message marked `is_error: true`, and records the blocked attempt in the
+    /// loop-guard window so the next identical call still sees it.
+    async fn reject_tool(
+        &mut self,
+        tc: &crate::message::ToolCall,
+        reason: &str,
+        render: bool,
+    ) {
+        if render {
+            eprintln!(
+                "  \x1b[33m⊗ blocked\x1b[0m {}",
+                truncate_result(reason, 500)
+            );
+        }
+        self.emit(StreamEvent::ToolResult {
+            name: tc.name.clone(),
+            id: tc.id.clone(),
+            result: truncate_result(reason, 2000),
+            success: false,
+        });
+        let msg = Message {
+            role: crate::message::Role::Tool,
+            content: reason.to_string(),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(tc.id.clone()),
+            is_error: Some(true),
+        };
+        self.persist_message(&msg).await;
+        self.session.push(msg);
+        self.loop_guard
+            .record(&tc.name, &tc.arguments, reason, false);
+    }
+
     /// Run the agent loop with a user prompt.
     pub async fn run(&mut self, input: &str) -> Result<()> {
-        let user_msg = Message::user(input);
+        let mut user_msg = Message::user(input);
+        // ── UserPromptSubmit hook gate ──
+        // Allows hooks bound to `user_prompt_submit` to inject context, block
+        // the prompt, or warn before the message reaches the LLM.
+        if let Some(exe) = &self.hook_executor {
+            let cwd = std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
+            match exe.run_user_prompt_submit(&ctx).await {
+                crate::hook::UserPromptHookResult::Inject(extra) => {
+                    if !extra.is_empty() {
+                        user_msg.content.push_str("\n\n---\n\n");
+                        user_msg.content.push_str(&extra);
+                    }
+                }
+                crate::hook::UserPromptHookResult::Block(reason) => {
+                    return Err(CoreError::ToolError(format!(
+                        "User prompt blocked by hook: {reason}"
+                    )));
+                }
+                crate::hook::UserPromptHookResult::Warning(msg) => {
+                    eprintln!("⚠ hook warning: {msg}");
+                }
+                crate::hook::UserPromptHookResult::Continue => {}
+            }
+        }
         self.persist_message(&user_msg).await;
         self.session.push(user_msg);
+        // Per-user-message boundary: clear the cross-batch loop guard window
+        // so repeats from the prior turn don't bleed into this one.
+        self.loop_guard.clear();
+        // Per-skill tool ACL is also per-turn: clear so the prior turn's
+        // active skill whitelist doesn't bleed into this one (对标参仓 turn
+        // runner `allowed_tools` being per-turn, not session-global).
+        self.active_skill_acl = None;
+        // Per-turn edited-files tracker and verify-injected flag: clear so
+        // edits / verify nudges from the prior turn don't bleed into this one
+        // (对标参仓 `files_edited_this_turn` / `verify_injected` clear at
+        // turn boundary).
+        self.files_edited_this_turn.clear();
+        self.verify_injected = false;
+        self.auto_eval_injected = false;
+        // Per-turn boundary: reset the runaway detector so
+        // autoregressive-repeats from the prior turn don't bleed in.
+        self.runaway_detector.reset();
         let mut step = 0u32;
 
         loop {
@@ -362,11 +572,14 @@ impl Agent {
                 messages: self.session.messages().to_vec(),
                 tools: self.tool_registry.schemas(),
                 model: self.model_override.clone(),
+                reasoning_effort: self.reasoning_effort,
             };
 
             let mut rx = self.provider.stream(request).await?;
             let mut text = String::new();
             let mut tool_calls = Vec::new();
+            // Each provider stream is one LLM round.
+            self.total_rounds = self.total_rounds.saturating_add(1);
 
             loop {
                 tokio::select! {
@@ -374,6 +587,16 @@ impl Agent {
                         match chunk {
                             Some(chunk) => match chunk? {
                                 Chunk::TextDelta(delta) => {
+                                    // Stream-side runaway check: reasoning models
+                                    // occasionally get stuck emitting the same
+                                    // character forever (issue #225). Feed each
+                                    // delta through the detector; if threshold
+                                    // is exceeded, abort the stream to save
+                                    // tokens and inform the caller.
+                                    if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                        self.emit(StreamEvent::Error(reason));
+                                        break;
+                                    }
                                     // Only render to stderr when no stream sender is attached
                                     // (i.e. one-shot `run` / `--simple` mode). When a sender is
                                     // present (serve/TUI), the delta is delivered via the channel
@@ -385,7 +608,32 @@ impl Agent {
                                     text.push_str(&delta);
                                     self.emit(StreamEvent::TextDelta(delta));
                                 }
+                                // Reasoning content is a side-channel — thinking models
+                                // (DeepSeek-R1 / GLM / Qwen-thinking / Claude `thinking`)
+                                // emit it separately from the final response. We surface it
+                                // via `StreamEvent::ReasoningDelta` for callers that want to
+                                // display it (TUI verbose mode), but we do NOT fold it into
+                                // the assistant `text` field persisted to the session, and
+                                // we do NOT print it to stderr (it would pollute one-shot
+                                // output with internal scratch reasoning).
+                                Chunk::ReasoningDelta(delta) => {
+                                    if !delta.is_empty() {
+                                        // Reasoning deltas can also run away; feed through
+                                        // the same detector so a stuck thinking model is
+                                        // caught regardless of which channel it repeats on.
+                                        if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                            self.emit(StreamEvent::Error(reason));
+                                            break;
+                                        }
+                                        self.emit(StreamEvent::ReasoningDelta(delta));
+                                    }
+                                }
                                 Chunk::ToolCall(tc) => {
+                                    // Tool-call boundary: reset the runaway detector since
+                                    // the visible text channel resets between the thinking
+                                    // phase and the tool-call phase — a legitimate repeat
+                                    // of the same char across phases is not a runaway.
+                                    self.runaway_detector.reset();
                                     self.emit(StreamEvent::ToolCall {
                                         name: tc.name.clone(),
                                         id: tc.id.clone(),
@@ -393,9 +641,10 @@ impl Agent {
                                     });
                                     tool_calls.push(tc);
                                 }
-                                Chunk::Usage { prompt_tokens, completion_tokens } => {
+                                Chunk::Usage { prompt_tokens, completion_tokens, cached_tokens } => {
                                     self.total_prompt_tokens += prompt_tokens;
                                     self.total_completion_tokens += completion_tokens;
+                                    self.total_cached_tokens += cached_tokens;
                                 }
                             },
                             None => break,
@@ -411,10 +660,61 @@ impl Agent {
             }
 
             if tool_calls.is_empty() {
+                // Turn-end verify nudge: if the model edited files this turn
+                // but never ran a successful bash/build command afterwards, ask
+                // it to verify its work before declaring success. Mirrors the
+                // reference agent `should_verify` + `inject_verify_prompt`
+                // invariant — prevents the "edit then immediately stop" pattern
+                // that leaves type errors / missing imports uncaught. The nudge
+                // is injected as a user message so the model sees it and runs
+                // another LLM round to act on it; we only inject once per turn.
+                if self.should_verify(step) {
+                    self.inject_verify_prompt();
+                    continue;
+                }
                 let msg = Message::assistant(&text);
                 self.persist_message(&msg).await;
                 self.session.push(msg);
                 self.emit(StreamEvent::Done);
+
+                // ── Auto mode: self-evaluate and continue ──
+                // When auto_mode is enabled, the agent asks itself whether the
+                // task is complete. The model replies "YES <summary>" or
+                // "NO <what remains>". We parse that answer: YES ends the turn,
+                // NO loops back for another working round. A max-step cap plus
+                // the `auto_eval_injected` flag prevent infinite loops and
+                // re-injecting the eval prompt forever.
+                if self.config.auto_mode && step < self.config.max_steps.max(20) {
+                    // If we already injected an eval prompt last round, the
+                    // current `text` is the model's YES/NO answer — inspect it
+                    // instead of injecting again.
+                    if self.auto_eval_injected {
+                        let first_line = text.lines().next().unwrap_or("").trim();
+                        if first_line.to_ascii_uppercase().starts_with("YES") {
+                            // Model confirmed completion — finish the turn.
+                            return Ok(());
+                        }
+                        // NO (or unparseable): model should keep working. Clear
+                        // the flag so a subsequent empty round re-evaluates.
+                        self.auto_eval_injected = false;
+                        // Push the assistant's YES/NO answer to history so the
+                        // next round sees the self-assessment in context.
+                        let ans = Message::assistant(&text);
+                        self.persist_message(&ans).await;
+                        self.session.push(ans);
+                        continue;
+                    }
+                    // First empty round this turn: ask the model to self-evaluate.
+                    let eval_prompt = "\
+[SYSTEM: Self-evaluation required. Has the user's original task been fully \
+completed? Consider all aspects of the request. Reply with EXACTLY one line:
+- If COMPLETE: \"YES <summary of what was done>\"
+- If NOT complete: \"NO <what remains to be done>\"]";
+                    let eval_msg = Message::user(eval_prompt);
+                    self.session.push(eval_msg);
+                    self.auto_eval_injected = true;
+                    continue;
+                }
                 return Ok(());
             }
 
@@ -432,6 +732,7 @@ impl Agent {
                 if self.cancel.is_cancelled() {
                     return Err(CoreError::Cancelled);
                 }
+                self.total_tool_calls = self.total_tool_calls.saturating_add(1);
 
                 if render {
                     eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
@@ -440,16 +741,189 @@ impl Agent {
                     }
                 }
 
-                let result = self.execute_tool(tc).await;
+                // Cross-batch loop guard: before dispatch, decide whether this
+                // `(name, args)` pair has already been repeated with no progress.
+                // A `Block` decision short-circuits execution and returns a
+                // synthetic ToolResult body explaining to the model why this
+                // attempt was blocked — the model sees the block reason and can
+                // choose a different approach on its next round.
+                let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
+                    crate::loop_guard::LoopGuardDecision::Block(reason) => {
+                        self.reject_tool(tc, &reason, render).await;
+                        continue;
+                    }
+                    crate::loop_guard::LoopGuardDecision::Allow => {
+                        // Per-skill tool ACL: when a skill is active for this
+                        // turn, only tools whose canonical family is in the
+                        // whitelist may run (对标参仓 turn/runner.rs
+                        // `allowed_tools` filter). Deny with a synthetic
+                        // ToolResult so the model sees which tool was blocked
+                        // and can pick a different approach.
+                        if let Some(acl) = &self.active_skill_acl {
+                            let family = canonical_family(&tc.name);
+                            if !acl.iter().any(|allowed| {
+                                allowed.eq_ignore_ascii_case(&family)
+                                    || allowed.eq_ignore_ascii_case(&tc.name)
+                            }) {
+                                let reason = format!(
+                                    "tool '{}' is not in the active skill's allowed-tools whitelist (allowed: {})",
+                                    tc.name,
+                                    acl.join(", ")
+                                );
+                                self.reject_tool(tc, &reason, render).await;
+                                continue;
+                            }
+                        }
+                        // ── PreToolUse hook gate (档B 軚量后续) ──
+                        // Run matching PreToolUse hooks. Block → short-circuit
+                        // with synthetic ToolResult (对标参仓 executor.rs).
+                        // Modify → replace args (tc.arguments re-parsed).
+                        // Allow / timeout / crash → proceed unchanged.
+                        if let Some(exe) = &self.hook_executor {
+                            let args_value: serde_json::Value = serde_json::from_str(&tc.arguments)
+                                .unwrap_or(serde_json::Value::Null);
+                            let ctx = crate::hook::HookContext::for_tool(
+                                "pre_tool_use",
+                                &tc.name,
+                                &args_value,
+                                &self.config.session_id,
+                                &std::env::current_dir()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default(),
+                            );
+                            match exe.run_pre_tool_use(&tc.name, &ctx).await {
+                                crate::hook::PreHookResult::Block { reason } => {
+                                    self.reject_tool(
+                                        tc,
+                                        &format!("hook blocked: {reason}"),
+                                        render,
+                                    )
+                                    .await;
+                                    continue;
+                                }
+                                crate::hook::PreHookResult::Modify { args } => {
+                                    let new_args = serde_json::to_string(&args)
+                                        .unwrap_or_else(|_| tc.arguments.clone());
+                                    if render {
+                                        eprintln!(
+                                            "  \x1b[36m✏ hook-modify\x1b[0m {} args",
+                                            tc.name
+                                        );
+                                    }
+                                    let tc_modified = crate::message::ToolCall {
+                                        id: tc.id.clone(),
+                                        name: tc.name.clone(),
+                                        arguments: new_args,
+                                    };
+                                    self.execute_tool(&tc_modified).await
+                                }
+                                crate::hook::PreHookResult::Allow => self.execute_tool(tc).await,
+                            }
+                        } else {
+                            self.execute_tool(tc).await
+                        }
+                    }
+                };
                 match &result {
                     Ok(content) => {
+                        // ── PostToolUse hook (fire-and-forget, 档B 軚量后续) ──
+                        if let Some(exe) = &self.hook_executor {
+                            let args_value: serde_json::Value = serde_json::from_str(&tc.arguments)
+                                .unwrap_or(serde_json::Value::Null);
+                            let ctx = crate::hook::HookContext::for_tool(
+                                "post_tool_use",
+                                &tc.name,
+                                &args_value,
+                                &self.config.session_id,
+                                &std::env::current_dir()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default(),
+                            )
+                            .with_result(content, true);
+                            exe.run_post_tool_use(&tc.name, &ctx).await;
+                        }
+                        // ── Webhook notification (fire-and-forget) ──
+                        // Sends a JSON POST to each configured webhook URL
+                        // with tool name, success status, session id, and
+                        // timestamp. Errors are logged but ignored so a
+                        // slow/misconfigured webhook never blocks the agent.
+                        if !self.webhooks.is_empty() {
+                            let success = result.is_ok();
+                            let payload = serde_json::json!({
+                                "event": "post_tool_use",
+                                "tool": tc.name,
+                                "success": success,
+                                "session_id": self.config.session_id,
+                                "timestamp": std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0),
+                            });
+                            // Reuse a single reqwest::Client across all webhook
+                            // posts + all tool calls so the connection pool and
+                            // TLS state are shared. Built once per agent (first
+                            // webhook fire); cloned here cheaply (Arc internals).
+                            let client = self
+                                .webhook_client
+                                .get_or_init(reqwest::Client::new)
+                                .clone();
+                            for url in &self.webhooks {
+                                let url = url.clone();
+                                let payload = payload.clone();
+                                let client = client.clone();
+                                tokio::spawn(async move {
+                                    if let Err(e) = client
+                                        .post(&url)
+                                        .json(&payload)
+                                        .timeout(std::time::Duration::from_secs(5))
+                                        .send()
+                                        .await
+                                    {
+                                        tracing::warn!("webhook notification failed: {e}");
+                                    }
+                                });
+                            }
+                        }
+                        // `use_skill` returns a <!--skill-acl:...--> trailer
+                        // when the skill has non-empty allowed_tools. Scan +
+                        // strip it, activating the per-skill tool ACL for the
+                        // rest of this turn (对标参仓 turn/runner.rs
+                        // `allowed_tools` filter). Only `use_skill` produces
+                        // this trailer, so the scan is gated on the tool name
+                        // to avoid treating user-authored content containing
+                        // the marker by accident.
+                        let content: String = if tc.name == "use_skill" {
+                            let (clean, acl) = extract_skill_acl(content);
+                            if let Some(tools) = acl {
+                                self.active_skill_acl = Some(tools);
+                            }
+                            clean
+                        } else {
+                            content.clone()
+                        };
+                        // Track edited files for the turn-end verify nudge:
+                        // write-tools that touched a path get recorded so
+                        // `should_verify` can decide whether the model should
+                        // run a build/check before declaring success (对标参仓
+                        // `files_edited_this_turn`).
+                        let args_value: serde_json::Value = if tc.arguments.is_empty() {
+                            serde_json::Value::Object(serde_json::Map::new())
+                        } else {
+                            serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
+                        };
+                        for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
+                            let s = path.to_string_lossy().to_string();
+                            if !self.files_edited_this_turn.contains(&s) {
+                                self.files_edited_this_turn.push(s);
+                            }
+                        }
                         if render {
-                            eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(content, 500));
+                            eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&content, 500));
                         }
                         self.emit(StreamEvent::ToolResult {
                             name: tc.name.clone(),
                             id: tc.id.clone(),
-                            result: truncate_result(content, 2000).clone(),
+                            result: truncate_result(&content, 2000).clone(),
                             success: true,
                         });
                         let msg = Message {
@@ -461,6 +935,8 @@ impl Agent {
                         };
                         self.persist_message(&msg).await;
                         self.session.push(msg);
+                        self.loop_guard
+                            .record(&tc.name, &tc.arguments, &content, true);
                     }
                     Err(e) => {
                         if render {
@@ -481,8 +957,41 @@ impl Agent {
                         };
                         self.persist_message(&msg).await;
                         self.session.push(msg);
+                        self.loop_guard.record(
+                            &tc.name,
+                            &tc.arguments,
+                            &format!("Tool error: {e}"),
+                            false,
+                        );
                     }
                 }
+            }
+            // Per-turn tool-output truncation: cap each result by its tool's
+            // rules (read_file exempt, bash universal caps, web_fetch 150-line)
+            // + enforce a per-turn budget so multi-read turns show the model
+            // consistent fragments rather than different truncated slices each
+            // re-read (对标参仓 `ctx/truncate::post_process_tool_results`). The
+            // swap is atomic — we replace the whole session message vec with the
+            // truncated version so the next LLM round sees uniform caps applied.
+            // `context_window` 0 = use the 32K defensive floor (truncation still
+            // protects long sessions when the provider hasn't reported a window).
+            {
+                let ctx_window = if self.config.context_window == 0 {
+                    32_000
+                } else {
+                    self.config.context_window as usize
+                };
+                // current_tool_name: fallback for orphaned results with no
+                // paired ATC in the vec (defensive — shouldn't happen in the
+                // run loop but truncate must not panic on it).
+                let current_tool_name = tool_calls.last().map(|tc| tc.name.as_str()).unwrap_or("");
+                let truncated = crate::truncate::post_process_tool_results(
+                    self.session.messages(),
+                    tool_calls.len(),
+                    current_tool_name,
+                    ctx_window,
+                );
+                *self.session.messages_mut() = truncated;
             }
             if render {
                 eprintln!();
@@ -500,7 +1009,11 @@ impl Agent {
         let args: serde_json::Value = if tc.arguments.is_empty() {
             serde_json::Value::Object(serde_json::Map::new())
         } else {
-            serde_json::from_str(&tc.arguments)?
+            // Repair common JSON issues (trailing commas, single quotes,
+            // unquoted keys, Python literals, markdown fences) before
+            // parsing — LLMs frequently emit malformed tool-call args.
+            let repaired = crate::json_repair::repair_tool_args(&tc.name, &tc.arguments);
+            serde_json::from_str(&repaired)?
         };
 
         // Special handling for the "subagent" tool: spawn a child agent.
@@ -508,7 +1021,10 @@ impl Agent {
             return self.execute_subagent(&args).await;
         }
 
-        if let Err(reason) = self.check_permission(tool.name(), tool.read_only(), &args) {
+        if let Err(reason) = self
+            .check_permission(tool.name(), tool.read_only(), &args)
+            .await
+        {
             return Err(CoreError::ToolError(format!("Permission denied: {reason}")));
         }
 
@@ -564,6 +1080,10 @@ impl Agent {
 
     /// Execute the special "subagent" tool: spawn a child Agent with a role.
     async fn execute_subagent(&self, args: &serde_json::Value) -> Result<String> {
+        let mode = args
+            .get("mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("inline");
         let role = args
             .get("role")
             .and_then(|v| v.as_str())
@@ -575,6 +1095,43 @@ impl Agent {
             return Err(CoreError::ToolError(
                 "subagent: 'task' field is required".to_string(),
             ));
+        }
+
+        // Route to cross-process subagent when mode is cross_process
+        if mode == "cross_process" {
+            return self.execute_cross_process_subagent(role, task, bg).await;
+        }
+
+        // Depth guard (qwen-style nested sub-agents). The top-level agent is
+        // depth 0; a spawn is allowed only when the child's depth
+        // (self.subagent_depth + 1) <= max_subagent_depth. max_subagent_depth=0
+        // disables the tool entirely.
+        let max_depth = self.config.max_subagent_depth;
+        if max_depth == 0 {
+            return Err(CoreError::ToolError(
+                "subagent: disabled (max_subagent_depth=0)".to_string(),
+            ));
+        }
+        //档B 軅量:plan mode 拒子代理改为只放行只读 `explore` role(对标 OpenCode
+        // plan-mode workflow Phase 1,which forces the explore subagent to survey
+        // the codebase read-only),其余 role 仍拒对标 OpenCode `task.general: deny`。
+        //档A 此处全拒子代理过严,档B 放行 explore 解锁 Phase 1 探查。
+        // Checked AFTER the depth guard so the user-visible error still names
+        // plan mode when they explicitly disabled subagents via config.
+        if let Some(ref sb) = self.sandbox {
+            if sb.is_plan_mode() && !sb.allow_subagent_role(role) {
+                return Err(CoreError::ToolError(format!(
+                    "subagent: role '{role}' refused in plan mode (read-only) — \
+                     only 'explore' surveys are allowed; use read-only tools instead"
+                )));
+            }
+        }
+        let child_depth = self.subagent_depth.saturating_add(1);
+        if child_depth > max_depth {
+            return Err(CoreError::ToolError(format!(
+                "subagent: nesting depth {child_depth} exceeds max_subagent_depth {max_depth} (current depth {}) - use cross_process mode for environment tasks",
+                self.subagent_depth
+            )));
         }
 
         let provider = self
@@ -608,6 +1165,16 @@ impl Agent {
             session_id: String::new(), // no persistence for sub-agents
             system_prompt: format!("{role_prompt}\n\n{context}\nTask: {task}"),
             max_steps: self.config.max_steps.min(10),
+            // Inherit the depth budget so a child can spawn its own children
+            // up to the same max. Without this, the child's default (1)
+            // would either over-restrict a deep stack or silently re-enable
+            // spawning when the parent intended to cap it.
+            max_subagent_depth: max_depth,
+            // Inherit the parent's context window so sub-agent tool output is
+            // truncated under the same budget as the parent (对标 parent clamp).
+            context_window: self.config.context_window,
+            // Inherit auto_mode so sub-agents also self-evaluate when needed.
+            auto_mode: self.config.auto_mode,
         };
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);
@@ -616,12 +1183,31 @@ impl Agent {
         if let Some(ref gate) = self.permission_gate {
             sub_agent = sub_agent.with_permission_gate_arc(Some(gate.clone()));
         }
+        // Propagate the sub-agent capability so a child can itself spawn
+        // nested sub-agents (this is the fix for "subagent.rs 仅单层": the
+        // previous build omitted with_subagent_capability on the child, so
+        // a child's `subagent` tool call always errored with "no provider
+        // configured"). The child's depth is parent+1, checked above
+        // against max_subagent_depth before we ever reach this point.
+        sub_agent = sub_agent.with_subagent_capability(
+            self.subagent_provider.clone().ok_or_else(|| {
+                CoreError::ToolError(
+                    "subagent: no provider configured (call with_subagent_capability)".to_string(),
+                )
+            })?,
+            self.subagent_registry.clone().ok_or_else(|| {
+                CoreError::ToolError("subagent: no tool registry configured".to_string())
+            })?,
+        );
+        sub_agent.subagent_depth = child_depth;
 
         if bg {
             // Background: track via a simple spawned task.
             // Note: Agent::run is not Send, so we use spawn_blocking via a
             // channel. For now, indicate that background will run.
-            Ok(format!("[subagent:{role}] Background execution started"))
+            Ok(format!(
+                "[subagent:{role} depth={child_depth}] Background execution started"
+            ))
         } else {
             // Foreground execution.
             let result = Box::pin(sub_agent.run(task)).await;
@@ -634,10 +1220,101 @@ impl Agent {
                         .find(|m| m.role == crate::message::Role::Assistant)
                         .map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
                     let (pt, ct) = sub_agent.token_usage();
-                    Ok(format!("[subagent:{role} tokens={pt}+{ct}]\n{reply}"))
+                    Ok(format!(
+                        "[subagent:{role} depth={child_depth} tokens={pt}+{ct}]\n{reply}"
+                    ))
                 }
-                Err(e) => Ok(format!("[subagent:{role} error] {e}")),
+                Err(e) => Ok(format!("[subagent:{role} depth={child_depth} error] {e}")),
             }
+        }
+    }
+
+    /// Execute subagent in a separate `dtcode task-run` process via the task chain.
+    async fn execute_cross_process_subagent(&self, role: &str, task: &str, _bg: bool) -> Result<String> {
+        use crate::task_dispatcher::{self, TaskWatcher};
+        use crate::task_registry;
+        use uuid::Uuid;
+
+        // Ensure dispatcher is running (lazy singleton init)
+        task_dispatcher::ensure_dispatcher_started();
+
+        let task_id = Uuid::new_v4().to_string();
+        let task_record = task_registry::TaskRecord {
+            id: task_id.clone(),
+            type_name: role.to_string(),
+            status: "pending".to_string(),
+            payload: serde_json::json!({
+                "task": task,
+                "role": role,
+            })
+            .to_string(),
+            parent_id: Some(self.config.session_id.clone()),
+            session_id: None,
+            error: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            finished_at: None,
+        };
+
+        let conn = task_registry::init_registry()
+            .map_err(|e| CoreError::ToolError(format!("registry init failed: {e}")))?;
+        task_registry::create_task(&conn, &task_record)
+            .map_err(|e| CoreError::ToolError(format!("create task failed: {e}")))?;
+
+        // Also write to tasks/ directory for inotify dispatcher
+        let tasks_dir = task_dispatcher::get_tasks_dir();
+        let task_path = tasks_dir.join(format!("{task_id}.json"));
+        std::fs::write(
+            &task_path,
+            serde_json::json!({
+                "id": task_id,
+                "status": "pending",
+                "payload": task_record.payload,
+                "parent_id": task_record.parent_id,
+            })
+            .to_string(),
+        )
+        .map_err(|e| CoreError::ToolError(format!("write task file failed: {e}")))?;
+
+        // Start watcher to receive done/error/blocked events
+        let mut watcher = TaskWatcher::new(&self.config.session_id)
+            .map_err(|e| CoreError::ToolError(format!("watcher init failed: {e}")))?;
+
+        // Wait for event with 30min timeout
+        let timeout = std::time::Duration::from_secs(1800);
+        let event_json = tokio::select! {
+            event = watcher.poll_event(timeout) => event,
+            else => None,
+        };
+
+        match event_json {
+            Some(json) => {
+                let event: serde_json::Value = serde_json::from_str(&json)
+                    .map_err(|e| CoreError::ToolError(format!("parse event failed: {e}")))?;
+                let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
+                match event_type {
+                    "done" => Ok(format!("[cross-process subagent] Task {task_id} completed successfully")),
+                    "blocked" => {
+                        // User-first: the task-runner hit an error and wrote a blocked event.
+                        // The orchestrator (caller) displays this to the user and offers
+                        // retry/repair/skip/abort options. After a configurable timeout
+                        // (default 10 min in orchestrator), it escalates to hard error.
+                        let reason = event.get("reason").and_then(|v| v.as_str()).unwrap_or("unknown");
+                        Err(CoreError::ToolError(
+                            format!("[cross-process subagent] Task {task_id} blocked: {reason}. User intervention required.")
+                        ))
+                    }
+                    "error" => {
+                        let msg = event.get("error").and_then(|v| v.as_str()).unwrap_or("unknown error");
+                        Err(CoreError::ToolError(
+                            format!("[cross-process subagent] Task {task_id} failed: {msg}")
+                        ))
+                    }
+                    _ => Ok(format!("[cross-process subagent] Task {task_id} returned: {event_type}")),
+                }
+            }
+            None => Err(CoreError::ToolError(
+                format!("[cross-process subagent] Task {task_id} timed out after 30 minutes")
+            )),
         }
     }
 
@@ -665,12 +1342,12 @@ impl Agent {
 
     /// Get the current permission gate (if any), for temporary save/restore.
     #[must_use]
-    pub fn permission_gate_arc(&self) -> Option<Arc<PermissionGate>> {
+    pub fn permission_gate_arc(&self) -> Option<Arc<dyn PermissionGate>> {
         self.permission_gate.clone()
     }
 
     /// Set or clear the permission gate in-place (no ownership transfer).
-    pub fn set_permission_gate(&mut self, gate: Option<Arc<PermissionGate>>) {
+    pub fn set_permission_gate(&mut self, gate: Option<Arc<dyn PermissionGate>>) {
         self.permission_gate = gate;
     }
 
@@ -705,6 +1382,203 @@ impl Agent {
         self.model_override = model.filter(|m| !m.is_empty());
     }
 
+    /// Swap the active provider at runtime. Used by the `/agent` slash
+    /// command's per-agent provider isolation (对标 OpenCode `Info.model.providerID`):
+    /// switching identity may pin a different provider entry (e.g.
+    /// DeepSeek→Claude requires a real provider rebuild because the crate
+    /// route differs — `provider-openai` vs `provider-claude`). The caller
+    /// builds the new `Arc<dyn Provider>` from config via `new_provider`
+    /// and hands it here; the next `run` round will stream from it.
+    /// `model_override` is reset to `None` on swap (the new provider has
+    /// its own configured default model; a stale override from the prior
+    /// provider would be meaningless or rejected by the new endpoint).
+    pub fn set_provider(&mut self, provider: Arc<dyn Provider>) {
+        self.provider = provider;
+        self.model_override = None;
+    }
+
+    /// Get the active provider handle (for diagnostics or subagent spawn).
+    #[must_use]
+    pub fn provider(&self) -> &Arc<dyn Provider> {
+        &self.provider
+    }
+
+    /// Get the current reasoning-effort hint (set via `/effort`), or `None`.
+    #[must_use]
+    pub fn reasoning_effort(&self) -> Option<crate::provider::ReasoningEffort> {
+        self.reasoning_effort
+    }
+
+    /// Set or clear the per-request reasoning-effort hint. Used by the
+    /// `/effort` slash command. `None` reverts to the provider default.
+    pub fn set_reasoning_effort(&mut self, effort: Option<crate::provider::ReasoningEffort>) {
+        self.reasoning_effort = effort;
+    }
+
+    /// Activate a per-skill tool ACL whitelist for the current turn. `None`
+    /// clears it (all tools permitted). The run loop sets this from the
+    /// `use_skill` tool's `<!--skill-acl:...-->` trailer and enforces it
+    /// before every `execute_tool` dispatch (对标参仓 `turn/runner.rs`
+    /// `allowed_tools` filter). Cleared at every user-message boundary.
+    pub fn set_active_skill_acl(&mut self, acl: Option<Vec<String>>) {
+        self.active_skill_acl = acl;
+    }
+
+    /// Clear the active per-skill tool ACL. Equivalent to
+    /// `set_active_skill_acl(None)`.
+    pub fn clear_active_skill_acl(&mut self) {
+        self.active_skill_acl = None;
+    }
+
+    /// The active per-skill tool ACL whitelist, or `None` when no skill ACL
+    /// is active for this turn.
+    #[must_use]
+    pub fn active_skill_acl(&self) -> Option<&Vec<String>> {
+        self.active_skill_acl.as_ref()
+    }
+
+    /// Whether the model should verify its changes before this turn ends.
+    /// Returns `true` when: edits were made this turn AND no successful
+    /// bash/build command was run AFTER the last edit AND we haven't already
+    /// injected a verify prompt this turn AND we're not within 2 steps of the
+    /// cap. Mirrors the reference agent `should_verify` invariant — catches
+    /// the "edit then immediately stop" pattern that leaves type errors /
+    /// missing imports uncaught.
+    ///
+    /// The last-tool probe walks the session messages in reverse: the most
+    /// recent `Tool` message reveals whether the last tool succeeded (a
+    /// successful bash → already verified), and the most recent `Assistant`
+    /// message with `tool_calls` reveals the last tool name. We stop at the
+    /// most recent `User` message so probes from prior turns don't bleed in.
+    pub(crate) fn should_verify(&self, step: u32) -> bool {
+        if self.files_edited_this_turn.is_empty() {
+            return false;
+        }
+        if self.verify_injected {
+            return false;
+        }
+        // Don't waste the last 2 steps on a verify nudge — leave room for
+        // the model to act on the nudge and still emit a final answer.
+        if self.config.max_steps > 0 && step >= self.config.max_steps.saturating_sub(2) {
+            return false;
+        }
+
+        let mut last_tool_name = String::new();
+        let mut last_result_success = true;
+        for msg in self.session.messages().iter().rev() {
+            // Tool message: capture success of the most recent tool result.
+            if msg.role == crate::message::Role::Tool && last_tool_name.is_empty() {
+                last_result_success = !msg.is_error.unwrap_or(false);
+                // Treat build failures as "needs verify" even if the tool
+                // returned without an error flag — bash running `cargo build`
+                // exits 0 on success but the model may have ignored the output.
+                // 只匹配真正的编译/构建失败信号，避免 grep 搜索 "failed"、
+                // 读取名为 test_failed.py 的文件等误触发 verify nudge。
+                let out = msg.content.to_lowercase();
+                if out.contains("build failed")
+                    || out.contains("error[")
+                    || out.contains("error[e")
+                    || out.contains("compilation failed")
+                    || out.contains("cargo build failed")
+                    || out.contains("make: *** [")
+                    || out.contains("task failed with exit")
+                {
+                    last_result_success = false;
+                }
+            }
+            // Assistant message with tool_calls: reveals the last tool name.
+            if msg.role == crate::message::Role::Assistant && !msg.tool_calls.is_empty() {
+                if let Some(last_tc) = msg.tool_calls.last() {
+                    if last_tool_name.is_empty() {
+                        last_tool_name = last_tc.name.clone();
+                    }
+                    // A successful bash → already verified. A failed bash or
+                    // any non-bash tool → hasn't verified yet.
+                    return last_tool_name != "bash" || !last_result_success;
+                }
+            }
+            // Stop at the most recent User message — prior turn probes end here.
+            if msg.role == crate::message::Role::User {
+                break;
+            }
+        }
+        false
+    }
+
+    /// Inject a verification prompt into the session as a user message,
+    /// nudging the model to check its work before declaring success. The
+    /// prompt is tech-stack neutral (no npm/cargo/mvn named) and explicitly
+    /// forbids long-running processes — mirrors the reference agent invariant
+    /// that "dev server" wording once caused models to run `npm run dev` for
+    /// verification and block for 140-168s.
+    pub(crate) fn inject_verify_prompt(&mut self) {
+        let files = self.files_edited_this_turn.join(", ");
+
+        // DTCloud 感知：如果编辑的文件在 addons_ai/ 目录下，提示 agent
+        // 运行 dtcloud_validate(update) 而非通用构建命令。因为 DTCloud 的
+        // --dev=reload 只重载 Python 代码，不修改数据库表结构——结构变更
+        // 后必须 -u 才能同步 schema。
+        let dtcloud_files: Vec<&String> = self
+            .files_edited_this_turn
+            .iter()
+            .filter(|f| f.contains("addons_ai/") && (f.ends_with(".py") || f.ends_with(".xml") || f.ends_with(".csv")))
+            .collect();
+
+        let verify_msg = if !dtcloud_files.is_empty() && crate::dtcloud::detect_dtcloud() {
+            // 从文件路径提取模块名（addons_ai/<module_name>/...）
+            let modules: Vec<String> = dtcloud_files
+                .iter()
+                .filter_map(|f| {
+                    f.split("addons_ai/")
+                        .nth(1)
+                        .and_then(|s| s.split('/').next())
+                        .map(|s| s.to_string())
+                })
+                .collect();
+            let unique_modules: Vec<String> = {
+                let mut seen = std::collections::HashSet::new();
+                modules.into_iter().filter(|m| seen.insert(m.clone())).collect()
+            };
+            let module_list = unique_modules.join(", ");
+            format!(
+                "[SYSTEM: You edited DTCloud module files ({module_list}). \
+                 Before finishing, update the module's database schema so your \
+                 changes take effect. Run: dtcloud_validate(action=\"update\", \
+                 module=\"{first_module}\") for each modified module. \
+                 If errors occur, fix them and re-run update. \
+                 Do NOT start any long-running process that does not exit on its own.]",
+                first_module = unique_modules.first().map(|m| m.as_str()).unwrap_or(""),
+            )
+        } else {
+            format!(
+                "[SYSTEM: You edited {}. Before finishing, verify your changes work. \
+                 Run the project's build/check/compile command to catch errors. \
+                 Do NOT start any long-running process that does not exit on its own. \
+                 If you find errors, fix them now.]",
+                files
+            )
+        };
+
+        let msg = Message::user(&verify_msg);
+        // We don't persist the synthetic verify nudge to the session store —
+        // it is a transient steering message, not part of the durable
+        // conversation history (对标参仓 treating discipline nudges as
+        // ephemeral). The session itself sees it for the next LLM round only.
+        self.session.push(msg);
+        self.verify_injected = true;
+    }
+
+    /// Files edited during the current turn (tracked for the turn-end verify
+    /// nudge). Cleared at every user-message boundary.
+    pub fn files_edited_this_turn(&self) -> &[String] {
+        &self.files_edited_this_turn
+    }
+
+    /// Whether a verify prompt has already been injected this turn.
+    pub fn verify_injected(&self) -> bool {
+        self.verify_injected
+    }
+
     /// Swap the active tool registry at runtime. Used by the TUI's Plan/Build
     /// mode switcher: in Plan mode the caller installs a registry with write
     /// tools (write_file / edit_file / move_file / bash) filtered out, so the
@@ -735,24 +1609,14 @@ impl Agent {
         &self.config.session_id
     }
 
-    /// Resume a prior session: load its messages from SQLite and install them
-    /// as the active conversation history, switching the agent's `session_id`
-    /// so subsequent turns append to the same row group. Returns the number of
-    /// messages loaded. The leading system prompt is preserved (see
-    /// [`Session::set_messages`]).
-    ///
-    /// # Errors
-    /// Returns the underlying `io::Error` from `session_store::load_session`
-    /// (e.g. if the SQLite DB is unreadable). A nonexistent `id` is not an
-    /// error — it loads zero messages and the agent continues with just its
-    /// system prompt, matching the "fresh session" semantics.
-    pub fn resume_from(&mut self, id: &str) -> std::io::Result<usize> {
-        let messages = crate::session_store::load_session(id)?;
-        let n = messages.len();
-        self.config.session_id = id.to_string();
-        self.session.set_messages(messages);
-        tracing::info!(session_id = %id, loaded = n, "resumed session");
-        Ok(n)
+    /// Set the session ID (used by `/new` to start a fresh persisted
+    /// conversation). Also re-exports the env var so tools that read
+    /// `DTCLOUD_CODE_SESSION_ID` (e.g. todowrite) pick up the new id.
+    pub fn set_session_id(&mut self, id: String) {
+        if !id.is_empty() {
+            std::env::set_var("DTCLOUD_CODE_SESSION_ID", &id);
+        }
+        self.config.session_id = id;
     }
 
     /// Clear the session and re-add the system prompt.
@@ -760,6 +1624,75 @@ impl Agent {
         let system_prompt = self.config.system_prompt.clone();
         self.session.clear();
         self.session.push(Message::system(&system_prompt));
+    }
+
+    /// Reload this agent's in-memory session from the persistent store.
+    ///
+    /// On a fresh `Agent::new`, the session holds only the system prompt —
+    /// even if `session_id` points at a session with thousands of messages
+    /// in `sessions.db`. This method pulls those messages back into memory so
+    /// the next `run()` resumes the conversation in-context instead of
+    /// starting blank. The system prompt is re-injected from `config` (the
+    /// persisted `system` role row is dropped) so a system-prompt change
+    /// between launches takes effect.
+    ///
+    /// Silently no-ops when `session_id` is empty or the store has no rows
+    /// for it (fresh session). Errors from the store are surfaced; callers
+    /// that want best-effort recovery can ignore the `Result`.
+    pub fn restore_session(&mut self) -> Result<()> {
+        if self.config.session_id.is_empty() {
+            return Ok(());
+        }
+        let id = self.config.session_id.clone();
+        let messages = crate::session_store::load_session(&id)
+            .map_err(|e| CoreError::ToolError(format!("session restore failed: {e}")))?;
+        if messages.is_empty() {
+            return Ok(());
+        }
+        self.session.clear();
+        self.session
+            .push(Message::system(&self.config.system_prompt));
+        // Skip any persisted `system` rows — replaced above — and re-add the
+        // rest in order. Tool results and assistant tool-call messages keep
+        // their tool_calls / tool_call_id fields, so the model sees a faithful
+        // reconstruction of the prior turn sequence.
+        for m in messages {
+            if m.role != crate::message::Role::System {
+                self.session.push(m);
+            }
+        }
+        Ok(())
+    }
+
+    /// Load messages from a *different* session id into this agent's in-memory
+    /// session. Unlike `restore_session` (which reads the configured
+    /// `session_id`), this lets the `/resume <id>` slash command load an
+    /// arbitrary prior conversation. The agent's own `session_id` and system
+    /// prompt are NOT changed — only the in-memory messages are replaced.
+    ///
+    /// Returns an error when the store reports a problem (IO / SQL).
+    /// Silently no-ops when the id has no rows.
+    pub fn load_session_from(&mut self, id: &str) -> Result<()> {
+        let messages = crate::session_store::load_session(id)
+            .map_err(|e| CoreError::ToolError(format!("load session failed: {e}")))?;
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let system = self.config.system_prompt.clone();
+        self.session.clear();
+        self.session.push(Message::system(&system));
+        for m in messages {
+            if m.role != crate::message::Role::System {
+                self.session.push(m);
+            }
+        }
+        Ok(())
+    }
+
+    /// Return a clone of the current system prompt. Used by the CLI
+    /// `/resume` handler to preserve the prompt after clearing the session.
+    pub fn system_prompt_clone(&self) -> String {
+        self.config.system_prompt.clone()
     }
 
     /// Manually trigger context compaction. Returns the number of messages
@@ -797,5 +1730,464 @@ impl Agent {
         }
         let tokens = (chars / 4) as u32;
         (self.session.len(), tokens)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::ToolCall;
+    use crate::provider::MockProvider;
+    use crate::tool::Registry;
+
+    fn make_agent(max_subagent_depth: u32, current_depth: u32) -> Agent {
+        let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
+        let registry = Arc::new(Registry::new());
+        let config = AgentConfig {
+            max_steps: 1,
+            system_prompt: String::new(),
+            session_id: String::new(),
+            max_subagent_depth,
+            context_window: 0,
+            auto_mode: false,
+        };
+        let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
+            Arc::new(MockProvider::new("mock", "mock-model")),
+            Arc::new(Registry::new()),
+        );
+        agent.subagent_depth = current_depth;
+        agent
+    }
+
+    /// `max_subagent_depth=0` disables the subagent tool entirely: even the
+    /// top-level agent (depth 0) cannot spawn. This is the "off switch" a
+    /// user gets by setting `[agent] max_subagent_depth = 0` in config.
+    #[tokio::test]
+    async fn subagent_depth_zero_disables_tool() {
+        let agent = make_agent(0, 0);
+        let args = serde_json::json!({"task": "do something"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_err(),
+            "max_subagent_depth=0 must reject every spawn, got {res:?}"
+        );
+        let msg = format!("{}", res.unwrap_err());
+        assert!(
+            msg.contains("disabled"),
+            "error should mention disabled, got: {msg}"
+        );
+    }
+
+    /// Top-level agent (depth 0) with `max_subagent_depth=1` may spawn a
+    /// child (child_depth=1 <= max=1). The child runs against MockProvider
+    /// which yields no tool calls, so the run terminates and we get a
+    /// success-shaped result rather than a depth rejection.
+    #[tokio::test]
+    async fn subagent_depth_one_allows_top_level_spawn() {
+        let agent = make_agent(1, 0);
+        let args = serde_json::json!({"task": "trivial"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_ok(),
+            "depth 0 → 1 must be allowed under max=1: {res:?}"
+        );
+        let out = res.unwrap();
+        assert!(
+            out.contains("depth=1"),
+            "result should report child depth=1, got: {out}"
+        );
+    }
+
+    /// A sub-agent already at depth 1 under `max_subagent_depth=1` cannot
+    /// spawn its own child (child_depth=2 > max=1). This is the historical
+    /// single-layer behaviour preserved by the default.
+    #[tokio::test]
+    async fn subagent_depth_one_blocks_nested_spawn() {
+        let agent = make_agent(1, 1);
+        let args = serde_json::json!({"task": "nested"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_err(),
+            "depth 1 → 2 must be rejected under max=1, got {res:?}"
+        );
+        let msg = format!("{}", res.unwrap_err());
+        assert!(
+            msg.contains("exceeds max_subagent_depth"),
+            "error should mention depth cap, got: {msg}"
+        );
+    }
+
+    /// `max_subagent_depth=2` allows one level of nesting: depth 1 may
+    /// spawn a depth-2 child. Verifies the new capability propagates the
+    /// full budget rather than re-clamping to the single-layer default.
+    #[tokio::test]
+    async fn subagent_depth_two_allows_nested_spawn() {
+        let agent = make_agent(2, 1);
+        let args = serde_json::json!({"task": "nested-ok"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(
+            res.is_ok(),
+            "depth 1 → 2 must be allowed under max=2: {res:?}"
+        );
+        let out = res.unwrap();
+        assert!(
+            out.contains("depth=2"),
+            "result should report child depth=2, got: {out}"
+        );
+    }
+
+    /// Missing `task` is rejected before the depth check runs, regardless of
+    /// depth budget. Guards the existing required-field validation.
+    #[tokio::test]
+    async fn subagent_missing_task_rejected() {
+        let agent = make_agent(5, 0);
+        let args = serde_json::json!({"role": "scout"});
+        let res = agent.execute_subagent(&args).await;
+        assert!(res.is_err(), "empty task must be rejected");
+        let msg = format!("{}", res.unwrap_err());
+        assert!(msg.contains("'task' field is required"));
+    }
+
+    // --- per-skill tool ACL tests (阶段 24: 对标参仓 turn/runner.rs allowed_tools) ---
+
+    #[test]
+    fn test_canonical_family_edit_variants() {
+        assert_eq!(canonical_family("edit_file"), "edit");
+        assert_eq!(canonical_family("WRITE_FILE"), "edit");
+        assert_eq!(canonical_family("move_file"), "edit");
+        assert_eq!(canonical_family("search_replace"), "edit");
+        assert_eq!(canonical_family("apply_patch"), "edit");
+    }
+
+    #[test]
+    fn test_canonical_family_read_variants() {
+        assert_eq!(canonical_family("read_file"), "read");
+        assert_eq!(canonical_family("read_image"), "read");
+        assert_eq!(canonical_family("ls"), "read");
+        assert_eq!(canonical_family("glob"), "read");
+        assert_eq!(canonical_family("grep"), "read");
+    }
+
+    #[test]
+    fn test_canonical_family_bash_and_passthrough() {
+        assert_eq!(canonical_family("bash"), "bash");
+        // Unknown tools pass through lowercased so users can still target them.
+        assert_eq!(canonical_family("web_fetch"), "web_fetch");
+        assert_eq!(canonical_family("UseSkill"), "useskill"); // lowercase only, no _ inserted
+    }
+
+    #[test]
+    fn test_extract_skill_acl_present() {
+        let (clean, acl) = extract_skill_acl("Do something.\n<!--skill-acl:bash,read_file-->");
+        assert_eq!(clean, "Do something.");
+        assert_eq!(acl, Some(vec!["bash".to_string(), "read_file".to_string()]));
+    }
+
+    #[test]
+    fn test_extract_skill_acl_absent() {
+        let (clean, acl) = extract_skill_acl("Just a normal tool result.");
+        assert_eq!(clean, "Just a normal tool result.");
+        assert!(acl.is_none());
+    }
+
+    #[test]
+    fn test_extract_skill_acl_unclosed_leaves_untouched() {
+        let (clean, acl) = extract_skill_acl("Oops: <!--skill-acl:bash,read");
+        assert_eq!(clean, "Oops: <!--skill-acl:bash,read");
+        assert!(acl.is_none());
+    }
+
+    #[test]
+    fn test_extract_skill_acl_handles_spaces_and_commas() {
+        // Mixed delimiters (对标 use_skill.rs emit 的 join(",") 但 lenient 解析).
+        let (clean, acl) = extract_skill_acl("body\n<!--skill-acl:bash, read_file edit_file-->");
+        assert_eq!(clean, "body");
+        assert_eq!(
+            acl,
+            Some(vec![
+                "bash".to_string(),
+                "read_file".to_string(),
+                "edit_file".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn test_extract_skill_acl_trims_trailing_newline() {
+        // The single `\n` use_skill inserts before the trailer is trimmed so
+        // we don't leave a dangling blank line in the model-visible content.
+        let (clean, acl) = extract_skill_acl("body\n\n<!--skill-acl:bash-->");
+        assert_eq!(clean, "body");
+        assert_eq!(acl, Some(vec!["bash".to_string()]));
+    }
+
+    #[test]
+    fn test_set_and_clear_active_skill_acl() {
+        let mut agent = make_agent(1, 0);
+        assert!(agent.active_skill_acl().is_none());
+        agent.set_active_skill_acl(Some(vec!["bash".to_string()]));
+        assert_eq!(agent.active_skill_acl(), Some(&vec!["bash".to_string()]));
+        agent.clear_active_skill_acl();
+        assert!(agent.active_skill_acl().is_none());
+    }
+
+    #[test]
+    fn test_stream_event_reasoning_delta_serializes() {
+        // `ReasoningDelta` must serialize under the `reasoning` tag so SSE
+        // clients (serve) and TUIs can route it distinctly from `text`.
+        let ev = StreamEvent::ReasoningDelta("let me consider".to_string());
+        let json = serde_json::to_string(&ev).unwrap();
+        assert_eq!(json, r#"{"type":"reasoning","data":"let me consider"}"#);
+    }
+
+    #[test]
+    fn test_stream_event_text_delta_serializes_unchanged() {
+        // Regression: adding `ReasoningDelta` must not perturb the existing
+        // `TextDelta` wire shape — clients key off the `text` tag.
+        let ev = StreamEvent::TextDelta("hi".to_string());
+        let json = serde_json::to_string(&ev).unwrap();
+        assert_eq!(json, r#"{"type":"text","data":"hi"}"#);
+    }
+
+    // ── Turn-end verify nudge tests (对标参仓 agent/verify.rs) ──
+
+    /// Helper: build an agent with a session pre-populated with the given
+    /// messages (in order), plus a marker of edited files. Mirrors the run
+    /// loop's state after a turn that touched some files.
+    fn make_agent_with_turn(messages: Vec<Message>, edited: Vec<String>) -> Agent {
+        let mut agent = make_agent(1, 0);
+        // Disable the step cap so should_verify's near-limit guard doesn't
+        // fire under the test's small step values.
+        agent.config.max_steps = 0;
+        for msg in messages {
+            agent.session.push(msg);
+        }
+        agent.files_edited_this_turn = edited;
+        agent
+    }
+
+    /// No edits this turn → nothing to verify.
+    #[test]
+    fn verify_no_edits_returns_false() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("do something"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"ls"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "ok", false),
+            ],
+            Vec::new(),
+        );
+        assert!(!agent.should_verify(1), "no edits → no verify needed");
+    }
+
+    /// Edit made, then a successful bash afterwards → already verified.
+    #[test]
+    fn verify_successful_bash_after_edit_returns_false() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("fix the bug"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "edited", false),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "2".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"cargo check"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("2", "all good", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(
+            !agent.should_verify(1),
+            "successful bash after edit → already verified"
+        );
+    }
+
+    /// Edit made, then a FAILED bash afterwards → needs verify/fix.
+    #[test]
+    fn verify_failed_bash_after_edit_returns_true() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("fix the bug"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "edited", false),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "2".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"cargo check"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("2", "error: type mismatch", true),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(
+            agent.should_verify(1),
+            "failed bash after edit → needs verify/fix"
+        );
+    }
+
+    /// Edit made, last tool was edit_file (not bash) → hasn't verified.
+    #[test]
+    fn verify_last_tool_is_edit_returns_true() {
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("refactor"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "edited", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(agent.should_verify(1), "edit without bash → needs verify");
+    }
+
+    /// Bash output containing "build failed" keywords → treated as failure.
+    #[test]
+    fn verify_bash_with_build_failed_keyword_returns_true() {
+        // Assistant tool_calls message precedes the tool result (as the run
+        // loop emits); the reverse walk finds the last tool name from the
+        // assistant message and success from the tool result that follows it.
+        let agent = make_agent_with_turn(
+            vec![
+                Message::user("add feature"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"cargo build"}"#.into(),
+                    }],
+                ),
+                // Tool exited 0 but output contains "build failed" — model
+                // may have ignored the output. Treat as needs-verify.
+                Message::tool_result("1", "error: build failed", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        assert!(
+            agent.should_verify(1),
+            "bash output with build failed keyword → needs verify"
+        );
+    }
+
+    /// Already injected a verify prompt this turn → don't re-inject.
+    #[test]
+    fn verify_already_injected_returns_false() {
+        let mut agent = make_agent_with_turn(
+            vec![
+                Message::user("do"),
+                Message::assistant_with_tool_calls(
+                    "",
+                    vec![ToolCall {
+                        id: "1".into(),
+                        name: "edit_file".into(),
+                        arguments: r#"{"path":"x.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("1", "ok", false),
+            ],
+            vec!["x.rs".to_string()],
+        );
+        agent.verify_injected = true;
+        assert!(
+            !agent.should_verify(1),
+            "already injected → don't re-inject"
+        );
+    }
+
+    /// Near step limit (within 2 of cap) → don't waste steps on verify.
+    #[test]
+    fn verify_near_step_limit_returns_false() {
+        let mut agent = make_agent(1, 0);
+        agent.config.max_steps = 10;
+        agent.files_edited_this_turn = vec!["x.rs".to_string()];
+        // Push an assistant+tool pair so the reverse walk finds a last tool
+        // (edit_file) and the near-limit guard is the only thing gating.
+        agent.session.push(Message::assistant_with_tool_calls(
+            "",
+            vec![ToolCall {
+                id: "1".into(),
+                name: "edit_file".into(),
+                arguments: r#"{"path":"x.rs"}"#.into(),
+            }],
+        ));
+        agent.session.push(Message::tool_result("1", "ok", false));
+        // step=8, max=10 → 8 >= 10-2=8 → near cap, skip verify
+        assert!(!agent.should_verify(8), "step 8 with max 10 → near cap");
+        // step=7 → 7 < 8 → ok to verify
+        assert!(agent.should_verify(7), "step 7 with max 10 → ok to verify");
+    }
+
+    /// inject_verify_prompt pushes a user message and sets the flag.
+    #[test]
+    fn inject_verify_prompt_pushes_message_and_sets_flag() {
+        let mut agent = make_agent_with_turn(
+            vec![Message::user("do")],
+            vec!["x.rs".to_string(), "y.rs".to_string()],
+        );
+        assert!(!agent.verify_injected());
+        let before = agent.session.messages().len();
+        agent.inject_verify_prompt();
+        let after = agent.session.messages().len();
+        assert_eq!(after, before + 1, "one user message pushed");
+        assert!(agent.verify_injected(), "flag set after inject");
+        // The pushed message mentions both edited files.
+        let pushed = &agent.session.messages()[after - 1];
+        assert_eq!(pushed.role, crate::message::Role::User);
+        assert!(pushed.content.contains("x.rs"), "mentions x.rs");
+        assert!(pushed.content.contains("y.rs"), "mentions y.rs");
+        // Tech-stack neutral: no npm/cargo/mvn named.
+        assert!(
+            pushed.content.contains("build/check/compile"),
+            "neutral wording"
+        );
+        // Forbids long-running processes.
+        assert!(
+            pushed.content.contains("long-running"),
+            "forbids long-running"
+        );
+    }
+
+    /// files_edited_this_turn getter exposes the tracker.
+    #[test]
+    fn files_edited_this_turn_getter_exposes_tracker() {
+        let agent = make_agent_with_turn(
+            vec![Message::user("do")],
+            vec!["a.rs".to_string(), "b.rs".to_string()],
+        );
+        assert_eq!(agent.files_edited_this_turn(), &["a.rs", "b.rs"]);
     }
 }

@@ -13,12 +13,22 @@ use std::sync::RwLock;
 pub enum Chunk {
     /// A text delta from the model.
     TextDelta(String),
+    /// A reasoning/thinking content delta from the model — emitted
+    /// separately from the final response by thinking models
+    /// (DeepSeek-R1 / GLM-zhipu / Qwen-thinking / Anthropic Claude
+    /// `thinking` block). UIs may optionally surface this in verbose
+    /// mode; the agent loop does NOT fold it into the assistant
+    /// `text` field. Mirrors `StreamEvent::ReasoningDelta`.
+    ReasoningDelta(String),
     /// A complete tool call (accumulated from deltas).
     ToolCall(ToolCall),
     /// Usage stats at the end of the stream.
     Usage {
         prompt_tokens: u32,
         completion_tokens: u32,
+        /// Prompt tokens served from the provider's prompt cache
+        /// (DeepSeek's `prompt_cache_hit_tokens`). 0 when unreported.
+        cached_tokens: u32,
     },
 }
 
@@ -32,6 +42,60 @@ pub struct Request {
     /// Model override for this request (empty = use provider default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Reasoning effort hint (the `/effort` slash command). Translated per
+    /// provider: OpenAI-compatible endpoints get `reasoning_effort`
+    /// (low/medium/high, used by DeepSeek-R1 / OpenAI o-series / Qwen / GLM);
+    /// Anthropic gets `thinking.budget_tokens`. `None` = provider default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+/// How hard the model should think before answering. Mirrors OpenAI's
+/// `reasoning_effort` enum (DeepSeek-R1 / Qwen / GLM all accept the same
+/// field name and values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    Low,
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    /// Parse from a user-facing string (case-insensitive). Used by the
+    /// `/effort low|medium|high` slash command.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "low" | "l" | "min" => Some(Self::Low),
+            "medium" | "med" | "m" => Some(Self::Medium),
+            "high" | "h" | "max" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    /// Lowercase name as expected by OpenAI-compatible `reasoning_effort`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    /// Anthropic `thinking.budget_tokens` mapping. Low≈2k / Medium≈8k /
+    /// High≈20k — enough spread to feel different without blowing the
+    /// `max_tokens` ceiling (8192 default), since Anthropic requires
+    /// `budget_tokens < max_tokens`.
+    #[must_use]
+    pub fn anthropic_budget(self) -> u32 {
+        match self {
+            Self::Low => 2000,
+            Self::Medium => 4000,
+            Self::High => 6000,
+        }
+    }
 }
 
 /// A tool schema for the model's function-calling interface.
@@ -75,16 +139,21 @@ pub trait Provider: Send + Sync {
         let mut rx = self.stream(request).await?;
         let mut text = String::new();
         let mut tool_calls = Vec::new();
-        let mut usage = (0u32, 0u32);
+        let mut usage = (0u32, 0u32, 0u32);
         while let Some(chunk) = rx.recv().await {
             match chunk? {
                 Chunk::TextDelta(delta) => text.push_str(&delta),
+                // `complete` is a one-shot accumulation — reasoning content is a
+                // diagnostics side-channel not part of the assistant response, so
+                // discard it here (callers wanting reasoning use `stream`).
+                Chunk::ReasoningDelta(_) => {}
                 Chunk::ToolCall(tc) => tool_calls.push(tc),
                 Chunk::Usage {
                     prompt_tokens,
                     completion_tokens,
+                    cached_tokens,
                 } => {
-                    usage = (prompt_tokens, completion_tokens);
+                    usage = (prompt_tokens, completion_tokens, cached_tokens);
                 }
             }
         }
@@ -93,6 +162,7 @@ pub trait Provider: Send + Sync {
             tool_calls,
             prompt_tokens: usage.0,
             completion_tokens: usage.1,
+            cached_tokens: usage.2,
         })
     }
 }
@@ -104,6 +174,7 @@ pub struct CompleteResponse {
     pub tool_calls: Vec<ToolCall>,
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
+    pub cached_tokens: u32,
 }
 
 // --- Provider factory registry ---
@@ -137,13 +208,14 @@ pub fn registered_kinds() -> Vec<String> {
 }
 
 /// Testing utilities for providers. **Not for production use.**
-#[allow(dead_code)]
+#[cfg(test)]
 pub mod testing {
     use super::*;
     use crate::error::Result;
     use async_trait::async_trait;
 
     /// A mock provider for testing the registry.
+    #[allow(dead_code)]
     struct MockProvider {
         name: String,
         model: String,
@@ -166,6 +238,7 @@ pub mod testing {
                 .send(Ok(Chunk::Usage {
                     prompt_tokens: 0,
                     completion_tokens: 0,
+                    cached_tokens: 0,
                 }))
                 .await;
             Ok(rx)
@@ -174,13 +247,14 @@ pub mod testing {
 }
 
 /// A mock provider for testing the registry.
-#[allow(dead_code)]
+#[cfg(any(test, feature = "test-utils"))]
 pub struct MockProvider {
     pub name: String,
     pub model: String,
 }
 
 #[async_trait]
+#[cfg(any(test, feature = "test-utils"))]
 impl Provider for MockProvider {
     fn name(&self) -> &str {
         &self.name
@@ -197,12 +271,14 @@ impl Provider for MockProvider {
             .send(Ok(Chunk::Usage {
                 prompt_tokens: 0,
                 completion_tokens: 0,
+                cached_tokens: 0,
             }))
             .await;
         Ok(rx)
     }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 impl MockProvider {
     /// Construct a `MockProvider` with the given name and model.
     pub fn new(name: impl Into<String>, model: impl Into<String>) -> Self {
@@ -284,6 +360,7 @@ mod tests {
                 parameters: serde_json::json!({"type": "object"}),
             }],
             model: Some("deepseek-chat".into()),
+            reasoning_effort: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         let back: Request = serde_json::from_str(&json).unwrap();
@@ -299,8 +376,56 @@ mod tests {
             tool_calls: vec![],
             prompt_tokens: 10,
             completion_tokens: 20,
+            cached_tokens: 0,
         };
         assert_eq!(resp.text, "hello");
         assert_eq!(resp.prompt_tokens, 10);
+    }
+
+    #[test]
+    fn test_reasoning_effort_parse_accepts_aliases() {
+        assert_eq!(ReasoningEffort::parse("low"), Some(ReasoningEffort::Low));
+        assert_eq!(ReasoningEffort::parse("M"), Some(ReasoningEffort::Medium));
+        assert_eq!(ReasoningEffort::parse("MAX"), Some(ReasoningEffort::High));
+        assert_eq!(ReasoningEffort::parse("bogus"), None);
+    }
+
+    #[test]
+    fn test_reasoning_effort_as_str_lowercase() {
+        assert_eq!(ReasoningEffort::Low.as_str(), "low");
+        assert_eq!(ReasoningEffort::Medium.as_str(), "medium");
+        assert_eq!(ReasoningEffort::High.as_str(), "high");
+    }
+
+    #[test]
+    fn test_reasoning_effort_anthropic_budget_under_max_tokens() {
+        // All budgets must stay below the default 8192 max_tokens, otherwise
+        // Anthropic rejects the request ("budget_tokens must be < max_tokens").
+        for e in [
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+        ] {
+            assert!(e.anthropic_budget() < 8192, "{e:?} budget too large");
+        }
+        assert_eq!(ReasoningEffort::Low.anthropic_budget(), 2000);
+        assert!(ReasoningEffort::High.anthropic_budget() > ReasoningEffort::Low.anthropic_budget());
+    }
+
+    #[test]
+    fn test_request_with_reasoning_effort_serde() {
+        let req = Request {
+            messages: vec![Message::user("think hard")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: Some(ReasoningEffort::High),
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(
+            json.contains(r#""reasoning_effort":"high""#),
+            "json: {json}"
+        );
+        let back: Request = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.reasoning_effort, Some(ReasoningEffort::High));
     }
 }

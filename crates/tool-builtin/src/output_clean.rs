@@ -22,8 +22,7 @@ use regex::Regex;
 // ----- L0: ANSI / control-byte stripping -----
 
 /// CSI sequences: `ESC[ ... <final byte>`.
-static ANSI_CSI: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap());
+static ANSI_CSI: Lazy<Regex> = Lazy::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap());
 /// OSC sequences: `ESC] ... BEL` or `ESC] ... ESC\`.
 static ANSI_OSC: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").unwrap());
@@ -37,9 +36,8 @@ static CTRL_BYTES: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]").unwrap());
 
 /// PEM block (multi-line). Replaced wholesale with a placeholder.
-static PEM_BLOCK: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----").unwrap()
-});
+static PEM_BLOCK: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----").unwrap());
 
 // ----- L3: secret redaction (8 inline patterns) -----
 //
@@ -191,7 +189,9 @@ fn strip_ansi(text: &str) -> String {
 
 /// L3: redact PEM blocks then inline secret patterns.
 fn redact(text: &str) -> String {
-    let mut s = PEM_BLOCK.replace_all(text, "<redacted-pem-block>").into_owned();
+    let mut s = PEM_BLOCK
+        .replace_all(text, "<redacted-pem-block>")
+        .into_owned();
     for (re, repl) in REDACT_RULES.iter() {
         s = re.replace_all(&s, *repl).into_owned();
     }
@@ -309,7 +309,8 @@ mod tests {
 
     #[test]
     fn pem_block_redacted() {
-        let dirty = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----";
+        let dirty =
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----";
         let (out, _) = clean_bash_output(dirty);
         assert!(out.contains("<redacted-pem-block>"));
         assert!(!out.contains("MIIEowIBAAKCAQEA"));

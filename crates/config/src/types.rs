@@ -10,6 +10,17 @@ pub struct Config {
     #[serde(default)]
     pub default_model: String,
 
+    /// Vision-capable model reference for image tasks (provider name or
+    /// `provider/model`). Mirrors mimo/OpenCode `vision_model`. If unset, the
+    /// agent auto-selects the first vision-capable provider configured (in-house
+    /// /国产 VL preferred, e.g. glm-4v / qwen-vl-plus / deepseek-vl2 / claude).
+    /// When the active model is NOT vision-capable and a vision model resolves,
+    /// the system prompt injects a `<vision-capability>` notice telling the
+    /// agent it cannot see images and must dispatch a vision subagent for any
+    /// image task.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+
     /// UI language (empty = auto-detect).
     #[serde(default)]
     pub language: Option<String>,
@@ -42,9 +53,51 @@ pub struct Config {
     #[serde(default)]
     pub goal: GoalConfig,
 
+    /// Auto-distill settings (session-start trigger, 对标 MiMo
+    /// `auto-dream.ts`). Manual `/distill` is unaffected.
+    #[serde(default)]
+    pub distill: DistillConfig,
+
     /// Plugin (MCP server) entries.
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
+
+    /// Skills 兼容性配置 — 是否扫描 OpenCode/Claude Code 的 skills 目录。
+    #[serde(default)]
+    pub skill_compat: SkillCompatConfig,
+
+    /// MCP 服务器（从 opencode.json / mcp.json 读取，与 plugins 合并）。
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerEntry>,
+
+    /// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
+    /// 档A 軚量只接 `hooks` 列表;参仓另有 `webhooks`/`async_webhooks` 段(关联
+    /// webhook/async_batcher 重型执行器)留档B 后续重型。
+    #[serde(default)]
+    pub hooks: HooksConfig,
+
+    /// Webhook 通知配置段。工具执行完成后向指定 URL 发送 HTTP POST 通知。
+    /// 对标参仓 `webhooks` 段的轻量子集——只做 outgoing 通知,不做 incoming 路由。
+    #[serde(default)]
+    pub webhooks: WebhooksConfig,
+
+    /// 飞书（Feishu/Lark）Bot 配置。用于 `dtcode feishu` 子命令:
+    /// 接收飞书 Webhook 事件 (`im.message.receive_v1`),将消息发送给 Agent 处理,
+    /// 再通过飞书 API 回复消息。App 凭证优先从环境变量读取:
+    /// `FEISHU_APP_ID` / `FEISHU_APP_SECRET`。
+    #[serde(default)]
+    pub feishu: FeishuConfig,
+}
+
+/// 飞书（Feishu/Lark）Bot 配置。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FeishuConfig {
+    /// 飞书应用 App ID（飞书开放平台管理后台获取）。
+    #[serde(default)]
+    pub app_id: String,
+    /// 飞书应用 App Secret（飞书开放平台管理后台获取）。
+    #[serde(default)]
+    pub app_secret: String,
 }
 
 /// A provider entry in config.
@@ -150,10 +203,34 @@ pub struct AgentConfig {
     /// Reasoning language: auto|zh|en.
     #[serde(default = "default_reasoning_language")]
     pub reasoning_language: String,
+    /// Maximum nesting depth for the `subagent` tool (qwen-style nested
+    /// sub-agents). 0 = subagent tool disabled; 1 = single layer (the
+    /// historical behaviour, a sub-agent cannot spawn its own sub-agent);
+    /// N>=2 = a sub-agent may spawn sub-agents up to N levels deep. The
+    /// top-level agent runs at depth 0, so `max_subagent_depth=2` allows
+    /// `agent → subagent → subagent` but blocks a third spawn.
+    #[serde(default = "default_max_subagent_depth")]
+    pub max_subagent_depth: u32,
+    /// Effective token budget for the active provider (0 = use a 32K defensive
+    /// floor). Drives tool-output truncation in the agent run loop — the
+    /// universal char ceiling is `(ctx/8).min(32K).max(8K)` and the per-turn
+    /// budget is `(ctx/4).min(64K).max(4K)`. 0 falls back to 32K so truncation
+    /// still protects long sessions when the provider hasn't reported a window
+    /// (对标参仓 `DefaultCtx::ctx_window` clamp).
+    #[serde(default)]
+    pub context_window: u32,
+    /// Auto mode: continuously self-evaluate and continue until task is complete.
+    /// Default false preserves the original step-by-step behaviour.
+    #[serde(default)]
+    pub auto_mode: bool,
 }
 
 fn default_reasoning_language() -> String {
     "auto".to_string()
+}
+
+fn default_max_subagent_depth() -> u32 {
+    1
 }
 
 impl Default for AgentConfig {
@@ -163,6 +240,9 @@ impl Default for AgentConfig {
             planner_model: None,
             planner_max_steps: 0,
             reasoning_language: "auto".to_string(),
+            max_subagent_depth: 1,
+            context_window: 0,
+            auto_mode: false,
         }
     }
 }
@@ -228,6 +308,100 @@ pub struct GoalConfig {
     pub judge_model: String,
 }
 
+/// Auto-distill settings (对标 MiMo `auto-dream.ts` 的 `shouldAutoDistill`).
+///
+/// "Auto" here is **not** a cron scheduler — MiMo itself notes "mimocode has
+/// no built-in scheduler" (`distill.txt` Phase 5). The trigger is checked once
+/// at session start: if `auto` is on AND the last auto-distill session is older
+/// than `interval_days` AND the project has enough history to be worth
+/// consolidating, a background distill task is spawned. Otherwise skipped
+/// silently. Manual `/distill` is unaffected by these settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DistillConfig {
+    /// Enable the session-start auto-distill trigger. `false` (default) =
+    /// only manual `/distill` runs, as before this field existed.
+    #[serde(default)]
+    pub auto: bool,
+    /// Minimum days between two auto-distill runs (对标 MiMo
+    /// `DEFAULT_DISTILL_INTERVAL_DAYS = 30`). The first auto-run also
+    /// requires the project to be at least this old, so a fresh checkout
+    /// does not immediately burn a distill pass on near-empty history.
+    #[serde(default = "default_distill_interval_days")]
+    pub interval_days: u32,
+}
+
+fn default_distill_interval_days() -> u32 {
+    30
+}
+
+impl Default for DistillConfig {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            interval_days: default_distill_interval_days(),
+        }
+    }
+}
+
+/// Skills 兼容性配置 — 控制是否扫描外部生态的 skills 目录。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillCompatConfig {
+    /// 是否扫描 .opencode/skills/ 目录
+    #[serde(default = "default_true")]
+    pub opencode: bool,
+    /// 是否扫描 .claude/skills/ 目录
+    #[serde(default = "default_true")]
+    pub claude: bool,
+    /// 是否扫描 .agents/skills/ 目录
+    #[serde(default = "default_true")]
+    pub agents: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for SkillCompatConfig {
+    fn default() -> Self {
+        Self {
+            opencode: true,
+            claude: true,
+            agents: true,
+        }
+    }
+}
+
+/// MCP 服务器配置（兼容 opencode.json / cursor / mcp.json 格式）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpServerEntry {
+    pub name: String,
+    /// Transport type: "stdio" (default) or "http".
+    #[serde(default = "default_mcp_transport")]
+    pub transport: String,
+    /// Command to launch (stdio transport).
+    #[serde(default)]
+    pub command: String,
+    /// Args for the command.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Environment variables.
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+    /// URL (http transport).
+    #[serde(default)]
+    pub url: String,
+    /// Static headers (http transport).
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    /// Per-server MCP call timeout.
+    #[serde(default)]
+    pub call_timeout_seconds: Option<u64>,
+}
+
+fn default_mcp_transport() -> String {
+    "stdio".to_string()
+}
+
 /// A plugin (MCP server) entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginEntry {
@@ -262,10 +436,103 @@ fn default_plugin_type() -> String {
     "stdio".to_string()
 }
 
+/// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
+///
+/// 档A 軚量只接 `hooks` 列表(对标参仓 `HooksConfig.hooks`);参仓另有
+/// `webhooks` / `async_webhooks` 段(关联 webhook / async_batcher 重型执行器)
+/// 留档B 后续重型。本段镜像 `core::hook::HooksConfig` 但独立定义在 config crate
+/// ——config 不依赖 core(依赖方向 core → config 反向),两份手动同步。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HooksConfig {
+    /// 启用的钩子列表(对标参仓 `HooksConfig.hooks`).
+    #[serde(default)]
+    pub hooks: Vec<HookConfig>,
+}
+
+/// A single hook definition from the user's configuration.
+///
+/// 对标参仓 AtomCode `hook::HookConfig`. `plugin_root` 字段(参仓有,关联
+/// plugin crate)留档B 后续重型——本档軚量不接 plugin install dir 关联。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookConfig {
+    /// Lifecycle event that triggers this hook. Snake-case name(对标参仓 serde rename):
+    /// `pre_tool_use` / `post_tool_use` / `session_start` / `session_end` /
+    /// `notification` / `user_prompt_submit`.
+    pub event: String,
+    /// Optional glob pattern to match against tool names. Only meaningful
+    /// for `pre_tool_use` and `post_tool_use` events. Supported patterns:
+    /// - empty / unset — matches everything (no filter)
+    /// - `"*"` — matches everything (explicit wildcard)
+    /// - `"foo"` — exact match
+    /// - `"foo_*"` — prefix wildcard
+    #[serde(default)]
+    pub matcher: Option<String>,
+    /// Shell command to execute when the hook fires.
+    pub command: String,
+    /// Maximum time (in milliseconds) the hook command may run before being
+    /// killed. 对标参仓 `default_timeout_ms` = 10_000.
+    #[serde(default = "default_hook_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_hook_timeout_ms() -> u64 {
+    10_000
+}
+
+/// Webhook 通知配置段(对标参仓 `webhooks` 段的轻量子集).
+/// 只做 outgoing HTTP POST 通知,不做 incoming 路由。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WebhooksConfig {
+    /// 启用的 webhook 通知列表。
+    #[serde(default)]
+    pub webhooks: Vec<WebhookEntry>,
+}
+
+/// 单个 webhook 通知条目。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookEntry {
+    /// Webhook URL (支持 Slack/钉钉/Discord/自定义)。
+    pub url: String,
+    /// 可选的事件过滤器: `post_tool_use` / `session_start` / `session_end`。
+    /// 为空则匹配所有事件。
+    #[serde(default)]
+    pub on: Option<String>,
+    /// 可选的工具名匹配模式(仅对 `post_tool_use` 有效)。
+    #[serde(default)]
+    pub matcher: Option<String>,
+}
+
 /// Resolve the API key from the environment variable named in `api_key_env`.
 #[must_use]
 pub fn resolve_api_key(api_key_env: &str) -> Option<String> {
     std::env::var(api_key_env).ok()
+}
+
+/// Resolve Feishu credentials from environment variables.
+/// Priority: environment variables > config file values.
+/// Returns `Some((app_id, app_secret))` when both are configured.
+pub fn resolve_feishu_creds(
+    app_id: &str,
+    app_secret: &str,
+) -> Option<(String, String)> {
+    let id = std::env::var("FEISHU_APP_ID").or_else(|_| {
+        if app_id.is_empty() {
+            Err(std::env::VarError::NotPresent)
+        } else {
+            Ok(app_id.to_string())
+        }
+    });
+    let secret = std::env::var("FEISHU_APP_SECRET").or_else(|_| {
+        if app_secret.is_empty() {
+            Err(std::env::VarError::NotPresent)
+        } else {
+            Ok(app_secret.to_string())
+        }
+    });
+    match (id, secret) {
+        (Ok(id), Ok(secret)) if !id.is_empty() && !secret.is_empty() => Some((id, secret)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -305,5 +572,166 @@ judge_enabled = true
 "#;
         let c: Config = toml::from_str(toml_text).unwrap();
         assert!(c.goal.judge_enabled);
+    }
+
+    #[test]
+    fn distill_config_defaults_to_disabled() {
+        let d = DistillConfig::default();
+        assert!(!d.auto);
+        assert_eq!(d.interval_days, 30);
+    }
+
+    #[test]
+    fn distill_config_parses_from_toml() {
+        let toml_text = r#"
+auto = true
+interval_days = 7
+"#;
+        let d: DistillConfig = toml::from_str(toml_text).unwrap();
+        assert!(d.auto);
+        assert_eq!(d.interval_days, 7);
+    }
+
+    #[test]
+    fn distill_config_empty_toml_uses_defaults() {
+        let d: DistillConfig = toml::from_str("").unwrap();
+        assert!(!d.auto);
+        assert_eq!(d.interval_days, 30);
+    }
+
+    #[test]
+    fn config_includes_distill_section() {
+        let toml_text = r#"
+[distill]
+auto = true
+"#;
+        let c: Config = toml::from_str(toml_text).unwrap();
+        assert!(c.distill.auto);
+    }
+
+    // ── HooksConfig 段(对标参仓 AtomCode hook/config_loader) ──────
+
+    #[test]
+    fn hooks_config_defaults_to_empty() {
+        let h = HooksConfig::default();
+        assert!(h.hooks.is_empty());
+    }
+
+    #[test]
+    fn hooks_config_parses_from_toml() {
+        let toml_text = r#"
+[[hooks]]
+event = "pre_tool_use"
+matcher = "bash"
+command = "echo pre"
+timeout_ms = 5000
+
+[[hooks]]
+event = "session_start"
+command = "echo hi"
+"#;
+        let h: HooksConfig = toml::from_str(toml_text).unwrap();
+        assert_eq!(h.hooks.len(), 2);
+        assert_eq!(h.hooks[0].event, "pre_tool_use");
+        assert_eq!(h.hooks[0].matcher.as_deref(), Some("bash"));
+        assert_eq!(h.hooks[0].command, "echo pre");
+        assert_eq!(h.hooks[0].timeout_ms, 5000);
+        assert_eq!(h.hooks[1].event, "session_start");
+        assert!(h.hooks[1].matcher.is_none());
+        assert_eq!(h.hooks[1].timeout_ms, 10_000); // default
+    }
+
+    #[test]
+    fn hooks_config_empty_toml_uses_defaults() {
+        let h: HooksConfig = toml::from_str("").unwrap();
+        assert!(h.hooks.is_empty());
+    }
+
+    #[test]
+    fn config_includes_hooks_section() {
+        let toml_text = r#"
+[hooks]
+[[hooks.hooks]]
+event = "session_end"
+command = "echo bye"
+"#;
+        let c: Config = toml::from_str(toml_text).unwrap();
+        assert_eq!(c.hooks.hooks.len(), 1);
+        assert_eq!(c.hooks.hooks[0].event, "session_end");
+        assert_eq!(c.hooks.hooks[0].command, "echo bye");
+    }
+
+    #[test]
+    fn feishu_config_defaults_to_empty() {
+        let f = FeishuConfig::default();
+        assert!(f.app_id.is_empty());
+        assert!(f.app_secret.is_empty());
+    }
+
+    #[test]
+    fn feishu_config_parses_from_toml() {
+        let toml_text = r#"
+app_id = "cli_123"
+app_secret = "secret123"
+"#;
+        let f: FeishuConfig = toml::from_str(toml_text).unwrap();
+        assert_eq!(f.app_id, "cli_123");
+        assert_eq!(f.app_secret, "secret123");
+    }
+
+    #[test]
+    fn config_includes_feishu_section() {
+        let toml_text = r#"
+[feishu]
+app_id = "cli_456"
+app_secret = "secret456"
+"#;
+        let c: Config = toml::from_str(toml_text).unwrap();
+        assert_eq!(c.feishu.app_id, "cli_456");
+        assert_eq!(c.feishu.app_secret, "secret456");
+    }
+
+    #[test]
+    fn feishu_creds_resolve_from_env() {
+        std::env::set_var("FEISHU_APP_ID", "env_id");
+        std::env::set_var("FEISHU_APP_SECRET", "env_secret");
+        let creds = resolve_feishu_creds("", "");
+        assert!(creds.is_some());
+        let (id, secret) = creds.unwrap();
+        assert_eq!(id, "env_id");
+        assert_eq!(secret, "env_secret");
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
+    }
+
+    #[test]
+    fn feishu_creds_resolve_from_config_fallback() {
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
+        let creds = resolve_feishu_creds("cfg_id", "cfg_secret");
+        assert!(creds.is_some());
+        let (id, secret) = creds.unwrap();
+        assert_eq!(id, "cfg_id");
+        assert_eq!(secret, "cfg_secret");
+    }
+
+    #[test]
+    fn feishu_creds_missing_is_none() {
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
+        let creds = resolve_feishu_creds("", "");
+        assert!(creds.is_none());
+    }
+
+    #[test]
+    fn feishu_creds_env_overrides_config() {
+        std::env::set_var("FEISHU_APP_ID", "env_id");
+        std::env::set_var("FEISHU_APP_SECRET", "env_secret");
+        let creds = resolve_feishu_creds("cfg_id", "cfg_secret");
+        let (id, secret) = creds.unwrap();
+        assert_eq!(id, "env_id");
+        assert_eq!(secret, "env_secret");
+        std::env::remove_var("FEISHU_APP_ID");
+        std::env::remove_var("FEISHU_APP_SECRET");
     }
 }

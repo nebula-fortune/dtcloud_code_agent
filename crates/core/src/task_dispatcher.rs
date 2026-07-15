@@ -1,0 +1,236 @@
+//! Task Dispatcher + Watcher: inotify-based cross-process task coordination.
+//!
+//! - `TaskDispatcher`: singleton that watches `~/.dtcode-task-queue/tasks/` for
+//!   new task files and forks `dtcode task-run --task-id <uuid>` on each.
+//! - `TaskWatcher`: watches `~/.dtcode-task-queue/inbox/<parent-task-id>/` for
+//!   completion/error/blocked event files and yields them through an async channel.
+
+use crate::task_registry;
+use notify::{Event as NotifyEvent, RecursiveMode, Watcher};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tokio::sync::mpsc;
+use tracing::{error, info, warn};
+
+const TASKS_DIR: &str = "tasks";
+const INBOX_DIR: &str = "inbox";
+
+fn get_base_dir() -> PathBuf {
+    std::env::home_dir()
+        .map(|h| h.join(".dtcode-task-queue"))
+        .unwrap_or_else(|| PathBuf::from("/tmp/dtcode-task-queue"))
+}
+
+/// Get the path to the tasks directory.
+pub fn get_tasks_dir() -> PathBuf {
+    get_base_dir().join(TASKS_DIR)
+}
+
+fn ensure_dir(path: &Path) {
+    let _ = std::fs::create_dir_all(path);
+}
+
+fn get_self_exe() -> String {
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "dtcode".to_string())
+}
+
+fn is_new_file_event(event: &NotifyEvent) -> bool {
+    matches!(event.kind, notify::EventKind::Create(_))
+}
+
+fn read_event_file(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+/// TaskDispatcher: singleton inotify watcher on tasks/ directory,
+/// forks `dtcode task-run --task-id <uuid>` on new task files.
+pub struct TaskDispatcher {
+    base_dir: PathBuf,
+}
+
+impl TaskDispatcher {
+    fn new_inner() -> Result<Self, Box<dyn std::error::Error>> {
+        let base_dir = get_base_dir();
+        ensure_dir(&base_dir.join(TASKS_DIR));
+        Ok(Self { base_dir })
+    }
+
+    /// Start the dispatcher — spawns a blocking thread that watches for new task files.
+    /// Must be called once per process. Safe to call multiple times (idempotent).
+    pub fn start(self) {
+        let tasks_path = self.base_dir.join(TASKS_DIR);
+        std::thread::spawn(move || {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<NotifyEvent>(64);
+            let tx_clone = tx.clone();
+
+            let mut watcher = match notify::recommended_watcher(move |res| {
+                if let Ok(e) = res {
+                    let _ = tx_clone.send(e);
+                }
+            }) {
+                Ok(w) => w,
+                Err(e) => {
+                    error!("Failed to create watcher: {e}");
+                    return;
+                }
+            };
+
+            if let Err(e) = watcher.watch(&tasks_path, RecursiveMode::NonRecursive) {
+                error!("Failed to watch tasks dir {:?}: {e}", tasks_path);
+                return;
+            }
+
+            while let Ok(event) = rx.recv() {
+                if !is_new_file_event(&event) {
+                    continue;
+                }
+                for path in event.paths {
+                    handle_task_file(&path);
+                }
+            }
+        });
+    }
+}
+
+fn handle_task_file(path: &Path) {
+    let filename = match path.file_name().and_then(|s| s.to_str()) {
+        Some(s) => s,
+        None => return,
+    };
+    if !filename.ends_with(".json") {
+        return;
+    }
+    let task_id = filename.trim_end_matches(".json").to_string();
+
+    let content = match std::fs::read_to_string(path) {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("Failed to read task file {:?}: {e}", path);
+            return;
+        }
+    };
+    let task: serde_json::Value = match serde_json::from_str(&content) {
+        Ok(t) => t,
+        Err(e) => {
+            warn!("Failed to parse task file {:?}: {e}", path);
+            return;
+        }
+    };
+
+    let status = task.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
+    if status != "pending" {
+        return;
+    }
+
+    // Check if already running in registry (double-fork protection)
+    // Each call creates its own SQLite connection (rusqlite::Connection is !Send)
+    let current_status = match task_registry::init_registry() {
+        Ok(conn) => match task_registry::get_task(&conn, &task_id) {
+            Ok(Some(t)) => t.status,
+            _ => "pending".to_string(),
+        },
+        Err(e) => {
+            warn!("Failed to open registry: {e}");
+            return;
+        }
+    };
+
+    if current_status != "pending" {
+        return;
+    }
+
+    // Mark as running
+    if let Ok(conn) = task_registry::init_registry() {
+        if let Err(e) = task_registry::update_status(&conn, &task_id, "running") {
+            warn!("Failed to mark task {task_id} as running: {e}");
+        }
+    }
+
+    // Fork task-runner process
+    let exe = get_self_exe();
+    info!("Forking task-runner for task {task_id}: {exe} task-run --task-id {task_id}");
+    let mut cmd = Command::new(&exe);
+    cmd.arg("task-run").arg("--task-id").arg(&task_id);
+    if let Err(e) = cmd.spawn() {
+        error!("Failed to spawn task-runner for {task_id}: {e}");
+        if let Ok(conn) = task_registry::init_registry() {
+            if let Err(e) = task_registry::update_status(&conn, &task_id, "error") {
+                warn!("Failed to mark task error: {e}");
+            }
+        }
+    }
+}
+
+// Lazy singleton: first call to ensure_dispatcher_started() creates and starts the dispatcher.
+static DISPATCHER_INIT: once_cell::sync::Lazy<std::sync::Mutex<Option<()>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+
+/// Ensure the TaskDispatcher singleton is started.
+/// Safe to call multiple times — only the first call starts the watcher.
+pub fn ensure_dispatcher_started() {
+    let mut guard = DISPATCHER_INIT.lock().unwrap();
+    if guard.is_some() {
+        return;
+    }
+    guard.replace(());
+    if let Ok(dispatcher) = TaskDispatcher::new_inner() {
+        dispatcher.start();
+        info!("TaskDispatcher started, watching {:?}", get_tasks_dir());
+    } else {
+        error!("Failed to init TaskDispatcher");
+    }
+}
+
+/// TaskWatcher: inotify watcher on inbox/<parent-task-id>/ directory,
+/// yields done/error/blocked events through an async channel.
+pub struct TaskWatcher {
+    event_rx: mpsc::UnboundedReceiver<String>,
+}
+
+impl TaskWatcher {
+    pub fn new(parent_task_id: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let base_dir = get_base_dir();
+        let inbox_path = base_dir.join(INBOX_DIR).join(parent_task_id);
+        ensure_dir(&inbox_path);
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (notify_tx, notify_rx) = std::sync::mpsc::sync_channel::<NotifyEvent>(64);
+        let notify_tx_clone = notify_tx.clone();
+
+        let mut watcher = notify::recommended_watcher(move |res| {
+            if let Ok(e) = res {
+                let _ = notify_tx_clone.send(e);
+            }
+        })
+        .map_err(|e| format!("Failed to create watcher: {e}"))?;
+
+        watcher.watch(&inbox_path, RecursiveMode::NonRecursive)
+            .map_err(|e| format!("Failed to watch inbox dir: {e}"))?;
+
+        let _base_dir = base_dir.clone(); // keep directory alive
+        tokio::task::spawn_blocking(move || {
+            while let Ok(event) = notify_rx.recv() {
+                if !is_new_file_event(&event) {
+                    continue;
+                }
+                for path in event.paths {
+                    if let Some(content) = read_event_file(&path) {
+                        let _ = tx.send(content);
+                    }
+                }
+            }
+        });
+
+        Ok(Self { event_rx: rx })
+    }
+
+    /// Poll for an event with timeout. Returns Some(event_json) or None on timeout.
+    pub async fn poll_event(&mut self, timeout: std::time::Duration) -> Option<String> {
+        tokio::time::timeout(timeout, self.event_rx.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+}

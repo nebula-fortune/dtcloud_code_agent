@@ -6,29 +6,25 @@
 use crate::message::Message;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 /// Monotonic counter to guarantee uniqueness within the same nanosecond.
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Base data directory.
-fn data_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = PathBuf::from(home).join(".dtcloud-code");
-    std::fs::create_dir_all(&dir).ok();
-    dir
-}
+/// 全局缓存的 SQLite 连接 + schema 初始化标记。
+///
+/// 之前每次 `with_db` 都 `Connection::open` + 跑 CREATE TABLE/ALTER，
+/// 在 agent 的 hot loop（persist_message 每条消息一次）里开销很大。
+/// 改为 OnceCell 缓存一个 Connection，schema 只在首次打开时初始化。
+static DB: std::sync::OnceLock<Mutex<rusqlite::Connection>> = std::sync::OnceLock::new();
 
-/// Path to the `SQLite` database.
-fn db_path() -> PathBuf {
-    data_dir().join("sessions.db")
-}
-
-/// Run a closure with a fresh `SQLite` connection (schema created on first use).
-fn with_db<F, T>(f: F) -> Result<T, Box<dyn std::error::Error>>
-where
-    F: FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
-{
-    let conn = rusqlite::Connection::open(db_path())?;
+/// 获取或创建全局缓存的 SQLite 连接（首次调用时初始化 schema）。
+fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
+    if let Some(m) = DB.get() {
+        return Ok(m);
+    }
+    let conn = rusqlite::Connection::open(db_path())
+        .map_err(|e| format!("open db failed: {e}"))?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS sessions (
             id          TEXT NOT NULL,
@@ -41,26 +37,42 @@ where
             created_at  TEXT NOT NULL DEFAULT (datetime('now')),
             PRIMARY KEY (id, seq)
         );
-        CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);
-        -- Archived (compacted-out) messages. Written by compaction.rs when the
-        -- context window fills and old turns are folded into a digest. Storing
-        -- them in the same SQLite DB (instead of loose .jsonl files under
-        -- ~/.dtcloud-code/archive/) gives us a single source of truth, indexed
-        -- lookup by session id, and atomic transactions.
-        CREATE TABLE IF NOT EXISTS archived_messages (
-            session_id  TEXT NOT NULL,
-            seq         INTEGER NOT NULL,
-            role        TEXT NOT NULL,
-            content     TEXT NOT NULL,
-            tool_calls  TEXT NOT NULL DEFAULT '[]',
-            tool_call_id TEXT,
-            is_error    INTEGER NOT NULL DEFAULT 0,
-            archived_at TEXT NOT NULL DEFAULT (datetime('now')),
-            PRIMARY KEY (session_id, seq)
-        );
-        CREATE INDEX IF NOT EXISTS idx_archived_session ON archived_messages(session_id);",
-    )?;
-    f(&conn).map_err(std::convert::Into::into)
+        CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);",
+    ).map_err(|e| format!("init schema failed: {e}"))?;
+    // Schema migration: ADD COLUMN has no IF NOT EXISTS in SQLite — must
+    // run each as a separate statement (execute_batch is atomic: if the
+    // first fails the second never runs).
+    conn.execute("ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''", []).ok();
+    conn.execute("ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0", []).ok();
+    // get_or_try_init 是 unstable，用 set + get 两步走（set 失败说明并发竞争，
+    // 直接 get 即可）。
+    let _ = DB.set(Mutex::new(conn));
+    Ok(DB.get().expect("db connection just initialized"))
+}
+
+/// Run a closure with the cached `SQLite` connection (schema created on first
+/// use only). The connection is shared across all callers via a global
+/// `OnceLock<Mutex<Connection>>`; each call locks for the duration of `f`.
+fn with_db<F, T>(f: F) -> Result<T, Box<dyn std::error::Error>>
+where
+    F: FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<T>,
+{
+    let mutex = db_connection().map_err(Box::<dyn std::error::Error>::from)?;
+    let mut conn = mutex.lock().map_err(|e| format!("db lock poisoned: {e}"))?;
+    f(&mut conn).map_err(std::convert::Into::into)
+}
+
+/// Base data directory.
+fn data_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let dir = PathBuf::from(home).join(".dtcloud-code");
+    std::fs::create_dir_all(&dir).ok();
+    dir
+}
+
+/// Path to the `SQLite` database.
+fn db_path() -> PathBuf {
+    data_dir().join("sessions.db")
 }
 
 /// Generate a session ID.
@@ -91,8 +103,12 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
         crate::message::Role::System => "system",
     };
 
-    let seq: i64 = with_db(|conn| {
-        let max: Option<i64> = conn
+    // 查 max(seq) + INSERT 合并到单次 with_db 调用（单连接单事务），
+    // 消除原来两次独立 with_db 之间的 TOCTOU 竞态——并发 append_message
+    // 时两个调用可能拿到相同的 seq 导致 PRIMARY KEY 冲突。
+    with_db(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let max: Option<i64> = tx
             .query_row(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM sessions WHERE id = ?1",
                 rusqlite::params![id],
@@ -100,12 +116,8 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
             )
             .ok()
             .flatten();
-        Ok(max.unwrap_or(1))
-    })
-    .map_err(|e| std::io::Error::other(e.to_string()))?;
-
-    with_db(|conn| {
-        conn.execute(
+        let seq = max.unwrap_or(1);
+        tx.execute(
             "INSERT INTO sessions (id, seq, role, content, tool_calls, tool_call_id, is_error)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
@@ -117,7 +129,9 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
                 msg.tool_call_id.as_deref().unwrap_or(""),
                 is_error,
             ],
-        )
+        )?;
+        tx.commit()?;
+        Ok(())
     })
     .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(())
@@ -166,6 +180,11 @@ pub struct SessionInfo {
     pub id: String,
     pub message_count: usize,
     pub preview: String,
+    /// AI-generated title, if any. Empty string = not yet titled.
+    pub title: String,
+    /// Whether this session has already been AI-named (prevents re-naming
+    /// on reconnect/resume).
+    pub ai_named: bool,
 }
 
 /// List all saved sessions (newest first).
@@ -173,10 +192,12 @@ pub struct SessionInfo {
 pub fn list_sessions() -> Vec<SessionInfo> {
     with_db(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, cnt, preview FROM (
+            "SELECT id, cnt, preview, title, ai_named FROM (
                 SELECT s.id,
                        (SELECT COUNT(*) FROM sessions WHERE id = s.id) AS cnt,
-                       COALESCE((SELECT content FROM sessions WHERE id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1), '') AS preview
+                       COALESCE((SELECT content FROM sessions WHERE id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1), '') AS preview,
+                       COALESCE((SELECT title FROM sessions WHERE id = s.id LIMIT 1), '') AS title,
+                       COALESCE((SELECT ai_named FROM sessions WHERE id = s.id LIMIT 1), 0) AS ai_named
                 FROM (SELECT DISTINCT id FROM sessions) s
             ) ORDER BY id DESC",
         )?;
@@ -185,10 +206,14 @@ pub fn list_sessions() -> Vec<SessionInfo> {
                 let id: String = row.get(0)?;
                 let cnt: i64 = row.get(1)?;
                 let preview: String = row.get(2)?;
+                let title: String = row.get(3)?;
+                let ai_named: i32 = row.get(4)?;
                 Ok(SessionInfo {
                     id,
                     message_count: cnt as usize,
                     preview: preview.chars().take(80).collect(),
+                    title,
+                    ai_named: ai_named != 0,
                 })
             })?
             .collect::<rusqlite::Result<Vec<SessionInfo>>>()
@@ -196,6 +221,19 @@ pub fn list_sessions() -> Vec<SessionInfo> {
         Ok(sessions)
     })
     .unwrap_or_default()
+}
+
+/// Set the AI-generated title for a session. Idempotent.
+pub fn set_session_title(id: &str, title: &str) -> std::io::Result<()> {
+    with_db(|conn| {
+        conn.execute(
+            "UPDATE sessions SET title = ?1, ai_named = 1 WHERE id = ?2",
+            rusqlite::params![title, id],
+        )?;
+        Ok(())
+    })
+    .map_err(|e: Box<dyn std::error::Error>| std::io::Error::other(e.to_string()))?;
+    Ok(())
 }
 
 /// Delete a session.
@@ -211,85 +249,89 @@ pub fn delete_session(id: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Archive a batch of messages that were folded out by context compaction.
-/// Replaces the legacy `.jsonl` file write in `compaction.rs::archive_messages`.
-/// The messages are stored with their original 0-based index in `seq` so the
-/// archive preserves intra-session ordering. Writes are batched in a single
-/// transaction for atomicity.
-pub fn archive_messages_batch(session_id: &str, messages: &[Message]) -> std::io::Result<()> {
-    if messages.is_empty() {
-        return Ok(());
-    }
-    with_db(|conn| {
-        let tx = conn.unchecked_transaction()?;
-        for (i, msg) in messages.iter().enumerate() {
-            let tool_calls = serde_json::to_string(&msg.tool_calls).unwrap_or_default();
-            let is_error = i32::from(msg.is_error.unwrap_or(false));
-            let role_str = match msg.role {
-                crate::message::Role::User => "user",
-                crate::message::Role::Assistant => "assistant",
-                crate::message::Role::Tool => "tool",
-                crate::message::Role::System => "system",
-            };
-            tx.execute(
-                "INSERT INTO archived_messages
-                    (session_id, seq, role, content, tool_calls, tool_call_id, is_error)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                rusqlite::params![
-                    session_id,
-                    i as i64,
-                    role_str,
-                    &msg.content,
-                    &tool_calls,
-                    msg.tool_call_id.as_deref().unwrap_or(""),
-                    is_error,
-                ],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    })
-    .map_err(|e| std::io::Error::other(e.to_string()))?;
-    Ok(())
+/// Path to the per-project "last session" pointer. A single JSON file maps
+/// canonicalized project roots → most-recent session id, so multiple projects
+/// don't clobber each other and `dtcode` launched in a given directory can
+/// always find the conversation that was last active there.
+fn last_session_path() -> PathBuf {
+    data_dir().join("last_session.json")
 }
 
-/// Load all archived (compacted-out) messages for a session, oldest first.
-/// Mirrors `load_session` but reads from `archived_messages`. Useful for
-/// auditing what was dropped during compaction.
-pub fn load_archived(session_id: &str) -> std::io::Result<Vec<Message>> {
+/// Record the most recent session for a project (typically the canonicalized
+/// cwd). Idempotent and cheap (one small JSON file); safe to call after every
+/// turn so the pointer tracks the active session even if the process is
+/// killed mid-conversation. The message history itself is already persisted
+/// in real time by [`append_message`] / `Agent::persist_message`; this file
+/// only holds the "which session was I in" pointer.
+pub fn save_last_session(project_key: &str, session_id: &str) -> std::io::Result<()> {
+    let path = last_session_path();
+    let mut map: std::collections::HashMap<String, String> = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    map.insert(project_key.to_string(), session_id.to_string());
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let bytes =
+        serde_json::to_vec_pretty(&map).map_err(|e| std::io::Error::other(e.to_string()))?;
+    std::fs::write(&path, bytes)
+}
+
+/// Look up the most recent session id for a project, if any. Returns `None`
+/// when there's no pointer file yet or this project has no recorded session.
+#[must_use]
+pub fn load_last_session(project_key: &str) -> Option<String> {
+    let bytes = std::fs::read(last_session_path()).ok()?;
+    let map: std::collections::HashMap<String, String> = serde_json::from_slice(&bytes).ok()?;
+    map.get(project_key).cloned()
+}
+
+/// Look up the `created_at` of the most recent session whose id starts with
+/// `id_prefix`, returned as seconds since the UNIX epoch. `None` if no such
+/// session exists yet. 对标 MiMo `auto-dream.ts` querying `MAX(time_created)
+/// WHERE title = 'Auto Distill'` — 本仓 `sessions` 表无 title 列,用 id
+/// 前缀标识 auto 跑(见 `distill::AUTO_DISTILL_ID_PREFIX`).
+///
+/// `created_at` 是 SQLite `datetime('now')` 格式(UTC `YYYY-MM-DD HH:MM:SS`),
+/// 我们用 `strftime('%s', created_at)` 转回 epoch 秒整返.
+#[must_use]
+pub fn last_session_epoch_for_prefix(id_prefix: &str) -> Option<i64> {
     with_db(|conn| {
-        let mut stmt = conn.prepare(
-            "SELECT role, content, tool_calls, tool_call_id, is_error
-             FROM archived_messages WHERE session_id = ?1 ORDER BY seq ASC",
-        )?;
-        let messages = stmt
-            .query_map(rusqlite::params![session_id], |row| {
-                let role_str: String = row.get(0)?;
-                let content: String = row.get(1)?;
-                let tc_str: String = row.get(2)?;
-                let tcid: String = row.get::<_, String>(3).unwrap_or_default();
-                let err: i32 = row.get(4)?;
-
-                let role = match role_str.as_str() {
-                    "user" => crate::message::Role::User,
-                    "assistant" => crate::message::Role::Assistant,
-                    _ => crate::message::Role::Tool,
-                };
-                let tool_calls = serde_json::from_str(&tc_str).unwrap_or_default();
-                let tool_call_id = if tcid.is_empty() { None } else { Some(tcid) };
-
-                Ok(Message {
-                    role,
-                    content,
-                    tool_calls,
-                    tool_call_id,
-                    is_error: Some(err != 0),
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<Message>>>()?;
-        Ok(messages)
+        let epoch: Option<i64> = conn
+            .query_row(
+                "SELECT MAX(strftime('%s', created_at)) FROM sessions \
+                 WHERE id LIKE ?1 || '%'",
+                rusqlite::params![id_prefix],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        Ok(epoch)
     })
-    .map_err(|e| std::io::Error::other(e.to_string()))
+    .ok()
+    .flatten()
+}
+
+/// Look up the `created_at` of the earliest session ever recorded, as
+/// seconds since the UNIX epoch. `None` if the DB has no sessions. 对标
+/// MiMo `shouldAutoRun` "first time ever" branch —— 用项目最早会话作
+/// 项目起点判断是否值得首次 auto 跑.
+#[must_use]
+pub fn earliest_session_epoch() -> Option<i64> {
+    with_db(|conn| {
+        let epoch: Option<i64> = conn
+            .query_row(
+                "SELECT MIN(strftime('%s', created_at)) FROM sessions",
+                [],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        Ok(epoch)
+    })
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]

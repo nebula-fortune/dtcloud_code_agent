@@ -78,10 +78,7 @@ impl Lang {
                 tree_sitter_typescript::LANGUAGE_TSX.into(),
                 tree_sitter_typescript::TAGS_QUERY,
             ),
-            Lang::Go => (
-                tree_sitter_go::LANGUAGE.into(),
-                tree_sitter_go::TAGS_QUERY,
-            ),
+            Lang::Go => (tree_sitter_go::LANGUAGE.into(), tree_sitter_go::TAGS_QUERY),
         }
     }
 }
@@ -123,10 +120,9 @@ fn classify_capture(capture: &str) -> Option<(&'static str, bool)> {
     // grammatical construct, the reference suffix is the usage kind.
     let (rest, is_def) = if let Some(r) = capture.strip_prefix("definition.") {
         (r, true)
-    } else if let Some(r) = capture.strip_prefix("reference.") {
-        (r, false)
     } else {
-        return None; // the `name` capture is handled by the caller, others ignored
+        let r = capture.strip_prefix("reference.")?;
+        (r, false)
     };
     let kind = match rest {
         // definition suffixes
@@ -287,7 +283,10 @@ fn pagerank(tags: &[Tag], damping: f64, iters: usize, tol: f64) -> Vec<f64> {
     let mut tags_by_file: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut defs_by_name: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, t) in tags.iter().enumerate() {
-        tags_by_file.entry(t.rel_fname.as_str()).or_default().push(i);
+        tags_by_file
+            .entry(t.rel_fname.as_str())
+            .or_default()
+            .push(i);
         if t.is_def {
             defs_by_name
                 .entry(t.name.to_lowercase())
@@ -347,11 +346,7 @@ fn pagerank(tags: &[Tag], damping: f64, iters: usize, tol: f64) -> Vec<f64> {
             }
         }
 
-        let delta: f64 = new_rank
-            .iter()
-            .zip(&rank)
-            .map(|(a, b)| (a - b).abs())
-            .sum();
+        let delta: f64 = new_rank.iter().zip(&rank).map(|(a, b)| (a - b).abs()).sum();
         std::mem::swap(&mut rank, &mut new_rank);
         if delta < tol {
             break;
@@ -405,11 +400,7 @@ fn render_map(tags: &[Tag], scores: &[f64], max_tokens: usize) -> String {
         }
         out.push('\n');
     }
-    out.push_str(&format!(
-        "({} symbols, ~{} tokens)",
-        count,
-        used / 4
-    ));
+    out.push_str(&format!("({} symbols, ~{} tokens)", count, used / 4));
     out
 }
 
@@ -585,7 +576,11 @@ const K: i32 = 5;
 "#,
             Lang::Rust,
         );
-        let defs: Vec<&str> = tags.iter().filter(|t| t.is_def).map(|t| t.name.as_str()).collect();
+        let defs: Vec<&str> = tags
+            .iter()
+            .filter(|t| t.is_def)
+            .map(|t| t.name.as_str())
+            .collect();
         assert!(defs.contains(&"Foo"), "defs={defs:?}");
         assert!(defs.contains(&"bar"), "defs={defs:?}");
         assert!(defs.contains(&"T"), "defs={defs:?}");
@@ -605,7 +600,11 @@ def baz():
 "#,
             Lang::Python,
         );
-        let defs: Vec<&str> = tags.iter().filter(|t| t.is_def).map(|t| t.name.as_str()).collect();
+        let defs: Vec<&str> = tags
+            .iter()
+            .filter(|t| t.is_def)
+            .map(|t| t.name.as_str())
+            .collect();
         assert!(defs.contains(&"Foo"), "defs={defs:?}");
         assert!(defs.contains(&"baz"), "defs={defs:?}");
     }
@@ -621,7 +620,11 @@ const baz = () => {};
 "#,
             Lang::Javascript,
         );
-        let defs: Vec<&str> = tags.iter().filter(|t| t.is_def).map(|t| t.name.as_str()).collect();
+        let defs: Vec<&str> = tags
+            .iter()
+            .filter(|t| t.is_def)
+            .map(|t| t.name.as_str())
+            .collect();
         assert!(defs.contains(&"foo"), "defs={defs:?}");
         assert!(defs.contains(&"Bar"), "defs={defs:?}");
     }
@@ -639,7 +642,11 @@ type Bar struct { X int }
 "#,
             Lang::Go,
         );
-        let defs: Vec<&str> = tags.iter().filter(|t| t.is_def).map(|t| t.name.as_str()).collect();
+        let defs: Vec<&str> = tags
+            .iter()
+            .filter(|t| t.is_def)
+            .map(|t| t.name.as_str())
+            .collect();
         assert!(defs.contains(&"foo"), "defs={defs:?}");
         assert!(defs.contains(&"Bar"), "defs={defs:?}");
     }
@@ -659,20 +666,29 @@ class Baz {}
 "#,
             Lang::Typescript,
         );
-        let defs: Vec<&str> = tags.iter().filter(|t| t.is_def).map(|t| t.name.as_str()).collect();
+        let defs: Vec<&str> = tags
+            .iter()
+            .filter(|t| t.is_def)
+            .map(|t| t.name.as_str())
+            .collect();
         assert!(defs.contains(&"Foo"), "defs={defs:?}");
     }
 
     #[test]
     fn pagerank_empty_single() {
         assert_eq!(pagerank(&[], 0.85, 10, 1e-6), Vec::<f64>::new());
-        let one = pagerank(&[Tag {
-            rel_fname: "a".into(),
-            line: 0,
-            name: "x".into(),
-            kind: "function",
-            is_def: true,
-        }], 0.85, 10, 1e-6);
+        let one = pagerank(
+            &[Tag {
+                rel_fname: "a".into(),
+                line: 0,
+                name: "x".into(),
+                kind: "function",
+                is_def: true,
+            }],
+            0.85,
+            10,
+            1e-6,
+        );
         assert_eq!(one, vec![1.0]);
     }
 
@@ -682,25 +698,82 @@ class Baz {}
         // b() defined in a.rs, never referenced.
         // Expect a's score > b's score.
         let tags = vec![
-            Tag { rel_fname: "a.rs".into(), line: 0, name: "a".into(), kind: "function", is_def: true },
-            Tag { rel_fname: "a.rs".into(), line: 1, name: "b".into(), kind: "function", is_def: true },
-            Tag { rel_fname: "b.rs".into(), line: 0, name: "caller1".into(), kind: "function", is_def: true },
-            Tag { rel_fname: "b.rs".into(), line: 1, name: "a".into(), kind: "function", is_def: false },
-            Tag { rel_fname: "c.rs".into(), line: 0, name: "caller2".into(), kind: "function", is_def: true },
-            Tag { rel_fname: "c.rs".into(), line: 1, name: "a".into(), kind: "function", is_def: false },
+            Tag {
+                rel_fname: "a.rs".into(),
+                line: 0,
+                name: "a".into(),
+                kind: "function",
+                is_def: true,
+            },
+            Tag {
+                rel_fname: "a.rs".into(),
+                line: 1,
+                name: "b".into(),
+                kind: "function",
+                is_def: true,
+            },
+            Tag {
+                rel_fname: "b.rs".into(),
+                line: 0,
+                name: "caller1".into(),
+                kind: "function",
+                is_def: true,
+            },
+            Tag {
+                rel_fname: "b.rs".into(),
+                line: 1,
+                name: "a".into(),
+                kind: "function",
+                is_def: false,
+            },
+            Tag {
+                rel_fname: "c.rs".into(),
+                line: 0,
+                name: "caller2".into(),
+                kind: "function",
+                is_def: true,
+            },
+            Tag {
+                rel_fname: "c.rs".into(),
+                line: 1,
+                name: "a".into(),
+                kind: "function",
+                is_def: false,
+            },
         ];
         let s = pagerank(&tags, 0.85, 200, 1e-6);
         let a_score = s[0];
         let b_score = s[1];
-        assert!(a_score > b_score, "a ({a_score}) should outrank b ({b_score})");
+        assert!(
+            a_score > b_score,
+            "a ({a_score}) should outrank b ({b_score})"
+        );
     }
 
     #[test]
     fn render_map_respects_budget() {
         let tags = vec![
-            Tag { rel_fname: "a.rs".into(), line: 0, name: "aaaa".into(), kind: "function", is_def: true },
-            Tag { rel_fname: "a.rs".into(), line: 1, name: "bbbb".into(), kind: "function", is_def: true },
-            Tag { rel_fname: "a.rs".into(), line: 2, name: "cccc".into(), kind: "function", is_def: true },
+            Tag {
+                rel_fname: "a.rs".into(),
+                line: 0,
+                name: "aaaa".into(),
+                kind: "function",
+                is_def: true,
+            },
+            Tag {
+                rel_fname: "a.rs".into(),
+                line: 1,
+                name: "bbbb".into(),
+                kind: "function",
+                is_def: true,
+            },
+            Tag {
+                rel_fname: "a.rs".into(),
+                line: 2,
+                name: "cccc".into(),
+                kind: "function",
+                is_def: true,
+            },
         ];
         let scores = vec![0.5, 0.3, 0.2];
         let out = render_map(&tags, &scores, 5); // tiny budget → at least 1 symbol
@@ -710,11 +783,20 @@ class Baz {}
 
     #[test]
     fn classify_capture_known() {
-        assert_eq!(classify_capture("definition.function"), Some(("function", true)));
-        assert_eq!(classify_capture("reference.call"), Some(("function", false)));
+        assert_eq!(
+            classify_capture("definition.function"),
+            Some(("function", true))
+        );
+        assert_eq!(
+            classify_capture("reference.call"),
+            Some(("function", false))
+        );
         assert_eq!(classify_capture("definition.class"), Some(("class", true)));
         assert_eq!(classify_capture("name"), None);
-        assert_eq!(classify_capture("definition.unknown"), Some(("symbol", true)));
+        assert_eq!(
+            classify_capture("definition.unknown"),
+            Some(("symbol", true))
+        );
     }
 
     #[test]

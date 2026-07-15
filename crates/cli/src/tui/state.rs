@@ -1,13 +1,127 @@
 //! TUI state: application state, chat entries, mode, and file picker.
 
+use chrono::Local;
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::Instant;
+
+/// A wall-clock timestamp (local time) captured when a message is created,
+/// formatted as "HH:MM" for display in the message header.
+fn now_ts() -> String {
+    Local::now().format("%H:%M").to_string()
+}
+
+/// Cross-process task status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskStatus {
+    Running,
+    Done,
+    Blocked,
+    Error,
+}
+
+impl TaskStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            TaskStatus::Running => "⏳ running",
+            TaskStatus::Done => "✓ done",
+            TaskStatus::Blocked => "⚠ blocked",
+            TaskStatus::Error => "✗ error",
+        }
+    }
+}
+
+/// A single task in the task chain tree.
+#[derive(Debug, Clone)]
+pub struct TaskNode {
+    pub task_id: String,
+    pub description: String,
+    pub status: TaskStatus,
+    pub start_time: Option<Instant>,
+    pub parent_id: Option<String>,
+}
+
+impl TaskNode {
+    pub fn new(task_id: String, description: String) -> Self {
+        Self {
+            task_id,
+            description,
+            status: TaskStatus::Running,
+            start_time: Some(Instant::now()),
+            parent_id: None,
+        }
+    }
+
+    /// Format elapsed time since start, or "?" if not started.
+    pub fn elapsed_str(&self) -> String {
+        if let Some(start) = self.start_time {
+            let elapsed = start.elapsed();
+            if elapsed.as_secs() < 60 {
+                format!("({:02}:{:02})", 0, elapsed.as_secs())
+            } else {
+                format!("({:02}:{:02})", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
+            }
+        } else {
+            "?".to_string()
+        }
+    }
+}
 
 /// A chat entry in the transcript.
 #[derive(Debug, Clone)]
 pub enum ChatEntry {
-    User(String),
-    Assistant(String),
+    User {
+        content: String,
+        ts: String,
+    },
+    Assistant {
+        content: String,
+        ts: String,
+    },
     System(String),
+    /// Post-turn summary line (the "✓ Done · N 轮 · …" footer). Rendered as a
+    /// single centered dashed rule, never wrapped.
+    Summary {
+        rounds: u32,
+        tools: u32,
+        duration: std::time::Duration,
+        tokens: u32,
+        cached_pct: u8,
+    },
+    /// Cross-process task chain event (spawn, done, blocked, error).
+    TaskEvent {
+        task_id: String,
+        status: TaskStatus,
+        message: String,
+        ts: String,
+    },
+    /// Agent is thinking/processing — shows elapsed time.
+    Thinking {
+        start_time: std::time::Instant,
+    },
+}
+
+impl ChatEntry {
+    /// Convenience constructor for user messages.
+
+impl ChatEntry {
+    /// Convenience constructor: a user message stamped with the current time.
+    pub fn user(content: impl Into<String>) -> Self {
+        Self::User {
+            content: content.into(),
+            ts: now_ts(),
+        }
+    }
+
+    /// Convenience constructor: an assistant message stamped with the current
+    /// time. Accepts the content string (the caller has already fetched the
+    /// final assistant text from the session).
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self::Assistant {
+            content: content.into(),
+            ts: now_ts(),
+        }
+    }
 }
 
 /// Agent mode: Plan (read-only) or Build (full tools).
@@ -43,6 +157,10 @@ pub enum ChangesView {
     /// Unified diff of working tree vs HEAD.
     #[default]
     Diff,
+    /// Per-file list (Edit History): each changed file one row, select with
+    /// ↑↓, `d` discards the selected file's changes (restore to HEAD / delete
+    /// untracked), `a` accepts (no-op, just clears highlight). Tab cycles.
+    Files,
     /// Recent auto-commit log.
     Log,
 }
@@ -97,12 +215,98 @@ impl Default for FilePicker {
     }
 }
 
+/// Skill picker state for Ctrl+K skill panel.
+#[derive(Debug, Clone)]
+pub struct SkillPicker {
+    /// All user-invocable skills, loaded once.
+    pub skills: Vec<dtcloud_code_core::skills::Skill>,
+    /// Currently highlighted index.
+    pub selected: usize,
+    /// Whether the picker is open.
+    pub active: bool,
+}
+
+impl SkillPicker {
+    pub fn new() -> Self {
+        Self {
+            skills: Vec::new(),
+            selected: 0,
+            active: false,
+        }
+    }
+
+    /// Load skills from registries.
+    pub fn refresh(&mut self) {
+        let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+        registry.load_all();
+        self.skills = registry
+            .list()
+            .into_iter()
+            .filter(|s| s.user_invocable)
+            .cloned()
+            .collect();
+        self.selected = 0;
+    }
+
+    /// Select the currently highlighted skill name, if any.
+    pub fn selected_name(&self) -> Option<String> {
+        self.skills.get(self.selected).map(|s| s.name.clone())
+    }
+
+    /// Build the agent input for the selected skill: `/skill <name> [hint]`.
+    /// Returns empty string if no skill is selected.
+    pub fn build_input(&self) -> String {
+        self.selected_name()
+            .map(|name| {
+                let hint = self.skills[self.selected]
+                    .argument_hint
+                    .as_deref()
+                    .unwrap_or("");
+                format!("/skill {name} {hint}").trim().to_string()
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl Default for SkillPicker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Help panel state for Ctrl+H help overlay.
+#[derive(Debug, Clone)]
+pub struct HelpPanel {
+    /// Whether the help panel is open.
+    pub active: bool,
+    /// Scroll offset for the help content.
+    pub scroll: usize,
+}
+
+impl HelpPanel {
+    pub fn new() -> Self {
+        Self {
+            active: false,
+            scroll: 0,
+        }
+    }
+}
+
+impl Default for HelpPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,
     pub input: String,
     pub cursor_pos: usize,
     pub input_focused: bool,
+    /// Vertical scroll offset of the chat transcript (0 = tail / newest).
+    /// Increases as the user scrolls up through history (mouse wheel / PgUp).
+    pub chat_scroll: usize,
     pub should_quit: bool,
     pub mode: Mode,
     pub file_picker: FilePicker,
@@ -121,8 +325,42 @@ pub struct App {
     pub diff_text: String,
     /// Vertical scroll offset within the changes panel.
     pub diff_scroll: usize,
+    /// Per-file change list for the Files view (Edit History). Populated when
+    /// entering the Files view (`git diff --name-only` + untracked). Each entry
+    /// is one path relative to the repo root.
+    pub files_list: Vec<String>,
+    /// Which row of `files_list` is highlighted (↑↓).Clamped against the list
+    /// length when rendered so stale indices never overflow.
+    pub files_selected: usize,
+    /// Pending discard operation message from the Files view (`d` key), shown
+    /// once in the chat transcript then cleared. Empty = no pending op.
+    pub files_pending_msg: String,
     /// Recent file changes (formatted strings, newest first).
     pub recent_changes: Vec<String>,
+    /// Model name for the status bar (provider.model() snapshot at startup).
+    pub model_name: String,
+    /// Current working directory display string for the status bar.
+    pub cwd: String,
+    /// Total tokens used this session (prompt + completion), refreshed before
+    /// each frame from `agent.token_usage()`. Mirrors Hermes' token counter.
+    pub tokens_used: u32,
+    /// Session start instant, for the elapsed-time field.
+    pub session_start: Option<std::time::Instant>,
+    /// Current git branch (empty when not a git repo). Cached; refreshed at
+    /// startup and after each turn (commits may change branch).
+    pub git_branch: String,
+    /// YOLO mode (auto-approve, no gate). Drives the conditional `⚠ YOLO`
+    /// badge — high priority so it stays visible even on narrow terminals.
+    pub yolo: bool,
+    /// Skill picker (Ctrl+K): overlay that lists user-invocable skills.
+    pub skill_picker: SkillPicker,
+    /// Help panel (Ctrl+H): overlay showing all slash commands.
+    pub help_panel: HelpPanel,
+    /// Cross-process task chain tree. Each entry is a task node; parent_id links
+    /// child tasks to their parent. Rendered in the sidebar when non-empty.
+    pub task_tree: HashMap<String, TaskNode>,
+    /// Whether the task tree sidebar section is collapsed.
+    pub task_tree_collapsed: bool,
 }
 
 impl Default for App {
@@ -134,12 +372,11 @@ impl Default for App {
 impl App {
     pub fn new() -> Self {
         Self {
-            entries: vec![ChatEntry::System(
-                "DTCloud Code Agent — DeepSeek-native AI coding assistant".to_string(),
-            )],
+            entries: Vec::new(),
             input: String::new(),
             cursor_pos: 0,
             input_focused: true,
+            chat_scroll: 0,
             should_quit: false,
             mode: Mode::Build,
             file_picker: FilePicker::new(),
@@ -149,7 +386,105 @@ impl App {
             changes_view: ChangesView::Diff,
             diff_text: String::new(),
             diff_scroll: 0,
+            files_list: Vec::new(),
+            files_selected: 0,
+            files_pending_msg: String::new(),
             recent_changes: Vec::new(),
+            model_name: String::new(),
+            cwd: String::new(),
+            tokens_used: 0,
+            session_start: None,
+            git_branch: String::new(),
+            yolo: false,
+            skill_picker: SkillPicker::new(),
+            help_panel: HelpPanel::new(),
+            task_tree: HashMap::new(),
+            task_tree_collapsed: true,
+        }
+    }
+
+    /// Add or update a task in the task chain tree.
+    /// Returns the ChatEntry to append if this is a new task.
+    pub fn upsert_task(&mut self, task_id: &str, description: &str) -> Option<ChatEntry> {
+        let is_new = !self.task_tree.contains_key(task_id);
+        let node = self.task_tree.entry(task_id.to_string()).or_insert_with(|| {
+            TaskNode::new(task_id.to_string(), description.to_string())
+        });
+        // Update description if provided
+        if !description.is_empty() {
+            node.description = description.to_string();
+        }
+        if is_new {
+            Some(ChatEntry::TaskEvent {
+                task_id: task_id.to_string(),
+                status: TaskStatus::Running,
+                message: format!("[task {task_id}] ⏳ running — {description}"),
+                ts: now_ts(),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Update a task's status. Returns ChatEntry to append.
+    pub fn update_task_status(&mut self, task_id: &str, status: TaskStatus, message: &str) -> Option<ChatEntry> {
+        if let Some(node) = self.task_tree.get_mut(task_id) {
+            node.status = status;
+            Some(ChatEntry::TaskEvent {
+                task_id: task_id.to_string(),
+                status,
+                message: format!("[task {task_id}] {status_msg} {msg}", status_msg = status.label(), msg = message),
+                ts: now_ts(),
+            })
+        } else {
+            // Task not in tree yet; create it
+            let node = TaskNode::new(task_id.to_string(), message.to_string());
+            let entry = ChatEntry::TaskEvent {
+                task_id: task_id.to_string(),
+                status,
+                message: format!("[task {task_id}] {status_msg} {msg}", status_msg = status.label(), msg = message),
+                ts: now_ts(),
+            };
+            self.task_tree.insert(task_id.to_string(), node);
+            Some(entry)
+        }
+    }
+
+    /// Set parent-child relationship for a task.
+    pub fn set_task_parent(&mut self, task_id: &str, parent_id: &str) {
+        if let Some(node) = self.task_tree.get_mut(task_id) {
+            node.parent_id = Some(parent_id.to_string());
+        }
+    }
+
+    /// Load task chain state from the shared SQLite registry.
+    /// Merges with existing tree (preserves running-state tasks not yet in registry).
+    pub fn refresh_task_tree(&mut self) {
+        let Ok(conn) = dtcloud_code_core::task_registry::init_registry() else {
+            return;
+        };
+        let Ok(tasks) = dtcloud_code_core::task_registry::list_tasks(&conn, None) else {
+            return;
+        };
+        for t in tasks {
+            let status = match t.status.as_str() {
+                "running" => TaskStatus::Running,
+                "done" => TaskStatus::Done,
+                "blocked" => TaskStatus::Blocked,
+                "error" => TaskStatus::Error,
+                _ => continue,
+            };
+            let entry = self.task_tree.entry(t.id.clone()).or_insert_with(|| {
+                let desc = serde_json::from_str::<serde_json::Value>(&t.payload)
+                    .ok()
+                    .and_then(|p| p.get("task").map(|v| v.as_str().unwrap_or("").to_string()))
+                    .unwrap_or_default();
+                TaskNode::new(t.id.clone(), desc)
+            });
+            entry.status = status;
+            if let Some(pid) = &t.parent_id {
+                entry.parent_id = Some(pid.clone());
+            }
         }
     }
 

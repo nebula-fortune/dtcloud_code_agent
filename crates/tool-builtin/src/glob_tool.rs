@@ -2,10 +2,38 @@
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
+use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
+use std::sync::Arc;
 
-pub struct Glob;
+///档B remote workspace: when `remote` is `Some`, globs over SSH
+/// (`ssh host 'find base -name pattern'`) instead of the local `glob` crate.
+/// `find -name` accepts the same `*` / `?` / `[...]` metachars the agent
+/// already uses, so no pattern translation is needed. `**` (cross-directory)
+/// is handled by `find` walking recursively by default.
+pub struct Glob {
+    remote: Option<Arc<RemoteTarget>>,
+}
+
+impl Glob {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { remote: None }
+    }
+
+    #[must_use]
+    pub fn with_remote(mut self, target: Arc<RemoteTarget>) -> Self {
+        self.remote = Some(target);
+        self
+    }
+}
+
+impl Default for Glob {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -44,8 +72,26 @@ impl Tool for Glob {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
-        let _base = args.path.unwrap_or_else(|| ".".to_string());
+        let base = args.path.unwrap_or_else(|| ".".to_string());
         let pattern = args.pattern;
+
+        //档B remote workspace: `find base -name pattern`. `find` walks recursively
+        // (matching `**` semantics) and `-name` accepts the same glob metachars
+        // the agent already writes. We quote both args for spaces/metachars.
+        if let Some(remote) = &self.remote {
+            let cmd = format!(
+                "find {} -name {}",
+                crate::remote_fs::shell_quote(&base),
+                crate::remote_fs::shell_quote(&pattern),
+            );
+            let out = crate::remote_fs::execute_ssh(remote, &cmd).await?;
+            // find prints paths verbatim; an empty result means no matches.
+            return Ok(if out.trim().is_empty() {
+                "No files found".to_string()
+            } else {
+                out
+            });
+        }
 
         let paths: Vec<_> = glob::glob_with(
             &pattern,
@@ -96,7 +142,7 @@ mod tests {
         std::fs::write(dir.join("b.rs"), "").unwrap();
         std::fs::write(dir.join("c.txt"), "").unwrap();
         let pattern = format!("{}/*.rs", dir.to_str().unwrap());
-        let out = Glob
+        let out = Glob::new()
             .execute(serde_json::json!({ "pattern": pattern }))
             .await
             .unwrap();
@@ -110,7 +156,7 @@ mod tests {
 
     #[tokio::test]
     async fn glob_no_match_returns_no_files() {
-        let out = Glob
+        let out = Glob::new()
             .execute(serde_json::json!({
                 "pattern": "/tmp/dtcloud-glob-definitely-no-match-zzzz/*.xyz"
             }))
@@ -121,10 +167,15 @@ mod tests {
 
     #[tokio::test]
     async fn glob_invalid_args_errors() {
-        let err = Glob
+        let err = Glob::new()
             .execute(serde_json::json!({ "wrong": "field" }))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid args"));
+    }
+
+    #[test]
+    fn default_is_local_only() {
+        assert!(Glob::default().remote.is_none());
     }
 }

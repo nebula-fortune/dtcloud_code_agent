@@ -2,6 +2,136 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [0.2.1] — 2026-07-15
+
+### DTCloud 模块开发工具链
+
+完整的 DTCloud 模块开发工具链——从项目脚手架到验证、热重载服务器、多端代码生成。
+
+#### 新增工具（共 27 个内置工具）
+
+- **`dtcloud_modules`** — 查询可复用的 DTCloud 模块（list / detail / models / search 关键词搜索）
+- **`dtcloud_scaffold`** — 一次调用生成完整模块骨架：
+  - 后端：`__manifest__.py`、模型、视图（列表/表单/搜索）、权限（access + groups）、Controller（JSON-RPC CRUD）、测试
+  - 可选 Vue3 前端（DTCloud-Plus）：API 模块 + ProTable 页面
+  - 可选 Flutter 移动端：Dart API 客户端 + 实体模型
+  - 自动 `_rec_name`、`active` 字段、异常导入、manifest data 注册
+- **`dtcloud_validate`** — 通过 `odoo-bin` 安装/更新/测试模块，自动处理 venv + addons-path + 数据库，manifest 语法预检，300s 超时保护，server 运行状态感知
+- **`dtcloud_server`** — 管理常驻 dev server，`--dev=reload,qweb,xml` 热重载（start / stop / restart / status / logs）
+
+#### Agent 核心优化
+
+- 抽取 `reject_tool` 消除 3 处重复代码（~60 行）
+- 修复 `auto_mode` 自评估逻辑：解析 YES/NO 响应（之前被忽略，循环到 max_steps）
+- Webhook 客户端复用（`OnceCell<reqreq::Client>`）
+- `should_verify` DTCloud 感知：编辑 `addons_ai/` 文件后提示 `dtcloud_validate(update)`
+- `should_verify` 关键字收紧：移除过宽的 `"failed"` / `"error:"` 匹配
+
+#### DTCloud 框架集成
+
+- 框架检测 + system prompt 注入（路径/venv/addons_ai/数据库状态/模块复用表/9步开发流程）
+- `addons_ai/` 目录区分 AI 生成的模块与官方 `addons/`
+- PostgreSQL 全生命周期：检测/自动安装(apt/yum/brew)/创建用户和数据库
+- DTCloud-Plus 前端框架接入：检测 + Vue3/Element Plus 开发规范注入
+- Controller/API 规范：JSON-RPC 路由模板、URL 命名、认证模式、错误处理
+
+#### Bug 修复
+
+- `--goal` CLI 参数冲突 panic
+- UTF-8 字节截断 panic ×6（compaction/auto_fix/chat_send）
+- `task_create` `.unwrap()` panic
+- `ChatPanel.vue` 定时器泄漏
+- `session_store` schema 迁移 bug + TOCTOU 竞态 + 连接复用
+
+#### UI 重设计
+
+- TUI：标题栏 + 侧边栏 + 语义配色体系
+- 桌面版：VS Code 风格布局（活动栏 + 可折叠侧边栏 + 可拖拽面板）
+- 设计令牌：完整的 CSS 变量系统（暗色/亮色主题）
+
+#### 文档
+
+- AGENTS.md（87 → 1120 行）：基于 Odoo 18 源码验证的完整 DTCloud 开发规范
+
+## [0.4.0] — 2026-07-12
+
+### 桌面 GUI（Tauri v2 + React）
+
+- **全新桌面应用**（`desktop/`）：Tauri v2 + React 18 + Tailwind CSS，VSCode 风格界面。
+- **TitleBar**：自定义标题栏，显示当前 Provider/Model，支持切换，深色/浅色主题。
+- **ActivityBar**：左侧活动栏，7 个面板入口（Chat/Files/Terminal/Git/Skills/Tools/Settings）。
+- **ChatPanel**：AI 对话面板，支持流式输出、Markdown 渲染、代码高亮。
+- **CodeEditor**：Monaco Editor 集成（语法高亮 + Diff 视图）。
+- **TerminalPanel**：xterm.js 多终端，SSH 集成（支持密码/密钥认证）。
+- **FileExplorer**：文件树浏览 + 搜索 + 文件内容预览。
+- **GitPanel**：Git 状态查看（status/diff/log）。
+- **SearchPanel**：全局内容搜索。
+- **CommandPalette**：Ctrl+Shift+P 快捷键面板。
+- **Toast 系统**：全局通知组件（success/error/warning/info）。
+- **面板拖拽调整**：可调整面板宽度。
+- **设计系统**：`packages/design-tokens/` 共享设计令牌（DTCloud primary `#71639e`）。
+
+### 多 Provider 管理
+
+- **多 Provider 支持**：`config.toml` 支持 `[[providers]]` 数组，per-provider 模型列表。
+- **SettingsPanel 重写**：多 Provider CRUD（预设+自定义），per-provider 模型选择。
+- **`/model` 命令**：聊天中浏览 Provider 并切换模型（支持 `provider/model` 格式）。
+- **TitleBar 模型显示**：显示 `provider/model` 格式，点击可切换。
+
+### 内置技能（Builtin Skills）
+
+- **4 个预装技能**：通过 `rust_embed` 编译时嵌入（DTCloud 模块开发、代码审查、安全审查、最佳实践）。
+- **Skills 引擎**：`SkillRegistry` 扫描 builtin → compat → user 目录，同名覆盖。
+- **SkillsPanel**：技能列表展示、创建/删除自定义技能。
+- **`/skill` 命令**：聊天中列出/调用技能。
+
+### MCP 集成
+
+- **`McpProcessManager`**：MCP 子进程管理器，自动启动/停止。
+- **插件加载**：从 `opencode.json` / `mcp.json` + `config.toml` 插件配置加载。
+- **工具注册**：MCP 工具以 `mcp__<server>__<tool>` 形式注册到 Agent。
+- **McpPanel**：MCP 插件管理界面。
+
+### DTCloud 面板
+
+- **独立 DTCloudPanel**：模块管理面板（创建/删除/详情查看）。
+- **Chat 命令**：`/create-module`、`/delete-module`、`/list-modules` 斜杠命令。
+
+### SSH 管理
+
+- **密码+密钥双认证**：支持密码（sshpass）和 SSH 密钥认证。
+- **多连接管理**：保存/切换/删除 SSH 连接配置，存储在 `.dtcloud-code/ssh/`。
+- **路径遍历保护**：`ssh_delete`、`dtcloud_delete_module` 添加路径遍历验证。
+
+### 安全修复
+
+- **TOML 注入防护**：`build_providers_toml` 中对特殊字符转义（`escape_toml_string`）。
+- **路径遍历保护**：`ssh_delete`、`dtcloud_delete_module` 验证路径不包含 `..`。
+
+### UI 优化
+
+- **14 项优化**：代码分割、面板拖拽、XSS 加固、LoadingSkeleton、浅色主题、搜索高亮、多终端、Toast 系统等。
+- **品牌重命名**："DTCloud Code Agent" → "DTCloud 编程智能体"。
+
+### Bug 修复
+
+- **`handleDeleteProvider`**：删除 Provider 时重置 `defaultModel`。
+- **Spec 生成器移除**：清理 UI、后端命令、死代码。
+
+### 统计
+
+- 桌面应用：React + TypeScript，约 1108+ 测试通过。
+- Rust 后端：0 个 clippy 警告，0 个 tsc 错误。
+
+## [0.3.0] — 2026-07-11
+
+### DTCloud 项目初始化
+
+- **新增 `dtcloud` 模块**（`core/src/dtcloud.rs`，730 行，17 测试）：DTCloud 项目检测、从 Gitee 克隆框架、Python 虚拟环境搭建 + 依赖安装、企业级AI规范加载。
+- **新增 CLI 子命令 `dtcode new dtcloud <name>`**：创建完整 DTCloud 项目，含模块骨架（`__manifest__.py`、models、views、security、tests、i18n、静态资源）。
+- **增强 `dtcode init dtcloud`**：交互式 3 步向导，在当前目录初始化 DTCloud 环境。
+- **企业级AI规范自动加载**：`~/.dtcloud-code/company-ai-rules/` 自动加载为系统提示层（Global → Enterprise AI → Workspace），提供来自 `https://gitee.com/open_product/company-ai-rules.git` 的企业级 AI 编码规范。
+
 ## [0.3.0] — 2026-07-02
 
 ### 架构

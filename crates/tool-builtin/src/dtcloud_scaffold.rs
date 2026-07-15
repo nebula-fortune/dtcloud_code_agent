@@ -1,0 +1,1049 @@
+//! `dtcloud_scaffold` 工具：一次性生成完整 DTCloud 模块骨架。
+//!
+//! 替代 agent 逐个 write_file 创建 6-8 个文件的低效流程。
+//! 支持定义多个模型和字段，自动生成全部标准文件：
+//! __manifest__.py / __init__.py / models/ / views/ / security/ / tests/
+
+use dtcloud_code_core::dtcloud;
+use dtcloud_code_core::error::{CoreError, Result};
+use serde::Deserialize;
+use std::path::PathBuf;
+
+/// DTCloud 模块骨架生成工具。
+pub struct DtcloudScaffold;
+
+impl DtcloudScaffold {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for DtcloudScaffold {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Deserialize)]
+struct Args {
+    /// 模块技术名（全小写下划线，如 library_book）。
+    name: String,
+    /// 模块显示名（如 图书管理）。
+    #[serde(default)]
+    summary: String,
+    /// 依赖模块列表（默认 ["base"]）。
+    #[serde(default)]
+    depends: Vec<String>,
+    /// 模型定义列表。
+    models: Vec<ModelDef>,
+    /// 是否包含 mail.thread mixin（消息追踪），默认 false。
+    #[serde(default)]
+    mail_thread: bool,
+    /// 是否生成 DTCloud 前端代码（DTCloud-Plus），默认 false。
+    #[serde(default)]
+    generate_vue: bool,
+    /// 是否生成 Flutter 移动端 API 代码，默认 false。
+    #[serde(default)]
+    generate_mobile_api: bool,
+}
+
+#[derive(Deserialize)]
+struct ModelDef {
+    /// 模型技术名（如 library.book）。
+    name: String,
+    /// 模型描述（如 图书）。
+    description: String,
+    /// 字段列表。
+    fields: Vec<FieldDef>,
+}
+
+#[derive(Deserialize)]
+struct FieldDef {
+    /// 字段技术名（如 name, author_id）。
+    name: String,
+    /// 字段类型（Char/Text/Integer/Float/Monetary/Boolean/Date/Datetime/
+    /// Selection/Many2one/One2many/Many2many/Html/Binary）。
+    #[serde(rename = "type")]
+    field_type: String,
+    /// 字段标签（如 书名）。
+    #[serde(default)]
+    label: String,
+    /// 是否必填。
+    #[serde(default)]
+    required: bool,
+    /// Many2one 的目标模型（如 res.partner）。
+    #[serde(default)]
+    comodel: Option<String>,
+    /// Selection 的选项列表（如 ["draft","done"]）。
+    #[serde(default)]
+    selection: Vec<String>,
+}
+
+#[async_trait::async_trait]
+impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
+    fn name(&self) -> &str {
+        "dtcloud_scaffold"
+    }
+
+    fn description(&self) -> &str {
+        "Generate a complete DTCloud module skeleton in one call. \
+         Creates __manifest__.py, __init__.py, models/, views/, security/, \
+         and tests/ with all standard files. Define models and fields, and \
+         the tool generates properly formatted Python + XML automatically. \
+         Modules are placed in addons_ai/ directory. \
+         Optional: generate_vue=true also creates DTCloud pages for DTCloud-Plus; \
+         generate_mobile_api=true also creates Flutter (Dart) API client code."
+    }
+
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Module technical name (lowercase with underscores, e.g. library_book)"
+                },
+                "summary": {
+                    "type": "string",
+                    "description": "Module display name / summary"
+                },
+                "depends": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Dependency modules (default: [\"base\"])"
+                },
+                "mail_thread": {
+                    "type": "boolean",
+                    "description": "Include mail.thread mixin (message tracking)"
+                },
+                "generate_vue": {
+                    "type": "boolean",
+                    "description": "Generate DTCloud frontend code for DTCloud-Plus (pages + API modules)"
+                },
+                "generate_mobile_api": {
+                    "type": "boolean",
+                    "description": "Generate Flutter (Dart) mobile API client code"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "Model technical name (e.g. library.book)"},
+                            "description": {"type": "string", "description": "Model description (e.g. 图书)"},
+                            "fields": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {"type": "string"},
+                                        "type": {"type": "string", "description": "Char/Text/Integer/Float/Boolean/Date/Selection/Many2one/..."},
+                                        "label": {"type": "string"},
+                                        "required": {"type": "boolean"},
+                                        "comodel": {"type": "string", "description": "For Many2one: target model"},
+                                        "selection": {"type": "array", "items": {"type": "string"}}
+                                    },
+                                    "required": ["name", "type"]
+                                }
+                            }
+                        },
+                        "required": ["name", "fields"]
+                    }
+                }
+            },
+            "required": ["name", "models"]
+        })
+    }
+
+    fn read_only(&self) -> bool {
+        false
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<String> {
+        let args: Args = serde_json::from_value(args)
+            .map_err(|e| CoreError::ToolError(format!("invalid args: {e}")))?;
+
+        if !dtcloud::detect_dtcloud() {
+            return Err(CoreError::ToolError(
+                "DTCloud framework not installed. Run `dtcode init dtcloud` first.".into(),
+            ));
+        }
+
+        // 验证模块名
+        let module_name = args.name.trim();
+        if module_name.is_empty() || !module_name.chars().all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit()) {
+            return Err(CoreError::ToolError(format!(
+                "模块名 '{module_name}' 不合法（仅允许小写字母、数字、下划线）"
+            )));
+        }
+
+        let addons_ai = dtcloud::dtcloud_addons_ai_dir();
+        let module_dir: PathBuf = addons_ai.join(module_name);
+
+        // 检查模块是否已存在
+        if module_dir.join("__manifest__.py").exists() {
+            return Err(CoreError::ToolError(format!(
+                "模块 '{module_name}' 已存在于 {}，请先删除或改名",
+                module_dir.display()
+            )));
+        }
+
+        let depends = if args.depends.is_empty() {
+            vec!["base".to_string()]
+        } else {
+            args.depends.clone()
+        };
+
+        // 创建目录结构
+        let dirs = ["models", "views", "security", "tests", "data", "i18n", "controllers", "static/description"];
+        for d in &dirs {
+            std::fs::create_dir_all(module_dir.join(d))
+                .map_err(|e| CoreError::ToolError(format!("创建目录失败: {e}")))?;
+        }
+
+        let mut created_files: Vec<String> = Vec::new();
+
+        // 1. __manifest__.py
+        let manifest = generate_manifest(module_name, &args.summary, &depends, &args.models);
+        write_file(&module_dir, "__manifest__.py", &manifest, &mut created_files)?;
+
+        // 2. __init__.py（在第 4c 步写入完整版本，含 controllers 导入）
+
+        // 3. models/__init__.py
+        let model_imports: Vec<String> = args.models.iter()
+            .map(|m| {
+                // library.book → library_book（取最后一段，替换 . 为 _）
+                let file_name = m.name.split('.').last().unwrap_or("model").replace('.', "_");
+                format!("from . import {file_name}")
+            })
+            .collect();
+        write_file(&module_dir.join("models"), "__init__.py", &format!("{}\n", model_imports.join("\n")), &mut created_files)?;
+
+        // 4. 每个 model 的 Python 文件 + 视图 + 权限
+        for model in &args.models {
+            let file_name = model.name.split('.').last().unwrap_or("model").replace('.', "_");
+            let class_name = to_pascal_case(&file_name);
+
+            // models/xxx.py
+            let py = generate_model_py(model, &class_name, args.mail_thread);
+            write_file(&module_dir.join("models"), &format!("{file_name}.py"), &py, &mut created_files)?;
+
+            // views/xxx_views.xml
+            let xml = generate_views_xml(model);
+            write_file(&module_dir.join("views"), &format!("{file_name}_views.xml"), &xml, &mut created_files)?;
+        }
+
+        // 4b. controllers/ — 生成 JSON-RPC Controller（对外 API）
+        let controller_py = generate_controller_py(module_name, &args.models);
+        write_file(&module_dir.join("controllers"), "controllers.py", &controller_py, &mut created_files)?;
+        write_file(&module_dir.join("controllers"), "__init__.py", "from . import controllers\n", &mut created_files)?;
+
+        // 4c. 更新 __init__.py 加入 controllers 导入
+        write_file(&module_dir, "__init__.py", "from . import models\nfrom . import controllers\n", &mut created_files)?;
+
+        // 5. views/menus.xml（如果有多于一个模型或有 summary）
+        if !args.models.is_empty() {
+            let menus = generate_menus_xml(module_name, &args.summary, &args.models);
+            write_file(&module_dir.join("views"), "menus.xml", &menus, &mut created_files)?;
+        }
+
+        // 6. security/ir.model.access.csv
+        let csv = generate_access_csv(&args.models);
+        write_file(&module_dir.join("security"), "ir.model.access.csv", &csv, &mut created_files)?;
+
+        // 7. tests/__init__.py + test file
+        write_file(&module_dir.join("tests"), "__init__.py", "from . import test_module\n", &mut created_files)?;
+        let test_py = generate_test_py(&args.models);
+        write_file(&module_dir.join("tests"), "test_module.py", &test_py, &mut created_files)?;
+
+        // 8. static/description/icon.png placeholder（跳过二进制，只创建目录已够）
+
+        // 9. 可选：生成 Vue3 前端代码（DTCloud-Plus）
+        let mut frontend_note = String::new();
+        if args.generate_vue {
+            if let Some(vue_files) = generate_vue_files(module_name, &args.summary, &args.models) {
+                let plus_dir = dtcloud::dtcloud_plus_path();
+                for (rel_path, content) in &vue_files {
+                    let full_path = plus_dir.join(rel_path);
+                    if let Some(parent) = full_path.parent() {
+                        std::fs::create_dir_all(parent).ok();
+                    }
+                    std::fs::write(&full_path, content).ok();
+                }
+                frontend_note = format!("\n✅ DTCloud 前端代码已生成到 DTCloud-Plus（{} 个文件）", vue_files.len());
+            }
+        }
+
+        // 10. 可选：生成 Flutter 移动端 API 代码
+        let mut mobile_note = String::new();
+        if args.generate_mobile_api {
+            if let Some(dart_files) = generate_dart_api_files(module_name, &args.summary, &args.models) {
+                let app_dir = dtcloud::dtcloud_code_dir().join("dtcloud_app");
+                for (rel_path, content) in &dart_files {
+                    let full_path = app_dir.join(rel_path);
+                    if let Some(parent) = full_path.parent() {
+                        std::fs::create_dir_all(parent).ok();
+                    }
+                    std::fs::write(&full_path, content).ok();
+                }
+                mobile_note = format!("\n✅ Flutter 移动端 API 代码已生成（{} 个文件）", dart_files.len());
+            }
+        }
+
+        let file_list: String = created_files.iter()
+            .map(|f| format!("  ✅ {f}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        Ok(format!(
+            "模块 '{module_name}' 骨架已生成（{count} 个文件）:\n{file_list}\n\n\
+             路径: {module_path}\n\n\
+             下一步:\n\
+             1. 编辑模型字段、视图 XML 满足具体需求\n\
+             2. 运行 `dtcloud_validate(action=\"install\", module=\"{module_name}\")` 安装模块\n\
+             3. 运行 `dtcloud_validate(action=\"test\", module=\"{module_name}\")` 测试模块{frontend_note}{mobile_note}",
+            count = created_files.len(),
+            module_path = module_dir.display(),
+        ))
+    }
+}
+
+// ── 生成函数 ──
+
+fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[ModelDef]) -> String {
+    let display_name = if summary.is_empty() {
+        name.to_string()
+    } else {
+        summary.to_string()
+    };
+    let deps_str = depends.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(", ");
+
+    // 构建 data 列表：security + 每个模型的视图 + 菜单
+    let mut data_entries: Vec<String> = vec![
+        "'security/ir.model.access.csv'".to_string(),
+    ];
+    for model in models {
+        let file_name = model.name.split('.').last().unwrap_or("model").replace('.', "_");
+        data_entries.push(format!("'views/{file_name}_views.xml'"));
+    }
+    data_entries.push("'views/menus.xml'".to_string());
+    let data_str = data_entries.iter()
+        .map(|d| format!("        {d},"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        r#"# -*- coding: utf-8 -*-
+# Part of DTCloud. See LICENSE file for full copyright and licensing details.
+
+{{
+    'name': '{display_name}',
+    'version': '1.0.0',
+    'summary': '{display_name}',
+    'description': """{display_name}""",
+    'author': 'DTCloud',
+    'website': 'https://www.dtcloud360.com',
+    'license': 'LGPL-3',
+    'category': 'Uncategorized',
+    'depends': [{deps_str}],
+    'data': [
+{data_str}
+    ],
+    'installable': True,
+    'application': True,
+}}
+"#
+    )
+}
+
+fn generate_model_py(model: &ModelDef, class_name: &str, mail_thread: bool) -> String {
+    let mut inherits = String::new();
+    if mail_thread {
+        inherits.push_str("    _inherit = ['mail.thread', 'mail.activity.mixin']\n");
+    }
+
+    // 如果模型有 name 字段，自动设 _rec_name = 'name'
+    let rec_name = if model.fields.iter().any(|f| f.name == "name") {
+        "    _rec_name = 'name'\n"
+    } else {
+        ""
+    };
+
+    let mut fields_code = String::new();
+    for f in &model.fields {
+        fields_code.push_str(&generate_field_py(f));
+        fields_code.push('\n');
+    }
+
+    // 追加 active 字段（归档支持）
+    if !model.fields.iter().any(|f| f.name == "active") {
+        fields_code.push_str("    active = fields.Boolean(string='启用', default=True)\n");
+    }
+
+    format!(
+        r#"# -*- coding: utf-8 -*-
+# Part of DTCloud. See LICENSE file for full copyright and licensing details.
+
+from dtcloud import models, fields, api
+from dtcloud.exceptions import UserError, ValidationError
+
+
+class {class_name}(models.Model):
+    """{desc}"""
+
+    _name = '{name}'
+    _description = '{desc}'
+    _order = 'id desc'
+{rec_name}{inherits}
+{fields_code}
+"#
+        , desc = model.description
+        , name = model.name
+    )
+}
+
+fn generate_field_py(f: &FieldDef) -> String {
+    let required = if f.required { ", required=True" } else { "" };
+    let label = if f.label.is_empty() {
+        f.name.clone()
+    } else {
+        f.label.clone()
+    };
+
+    match f.field_type.as_str() {
+        "Many2one" | "Many2oneReference" => {
+            let comodel = f.comodel.as_deref().unwrap_or("res.partner");
+            format!("    {name} = fields.{ftype}('{comodel}', string='{label}'{required})", name = f.name, ftype = f.field_type, comodel = comodel, label = label, required = required)
+        }
+        "One2many" => {
+            let comodel = f.comodel.as_deref().unwrap_or("res.partner");
+            format!("    {name} = fields.One2many('{comodel}', '{name}_id', string='{label}')", name = f.name, comodel = comodel, label = label)
+        }
+        "Many2many" => {
+            let comodel = f.comodel.as_deref().unwrap_or("res.partner");
+            format!("    {name} = fields.Many2many('{comodel}', string='{label}')", name = f.name, comodel = comodel, label = label)
+        }
+        "Selection" => {
+            let opts: String = f.selection.iter()
+                .map(|s| format!("('{s}', '{s}')"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if opts.is_empty() {
+                format!("    {name} = fields.Selection([('draft', '草稿')], string='{label}'{required})", name = f.name, label = label, required = required)
+            } else {
+                format!("    {name} = fields.Selection([{opts}], string='{label}'{required})", name = f.name, opts = opts, label = label, required = required)
+            }
+        }
+        _ => {
+            format!("    {name} = fields.{ftype}(string='{label}'{required})", name = f.name, ftype = f.field_type, label = label, required = required)
+        }
+    }
+}
+
+fn generate_views_xml(model: &ModelDef) -> String {
+    let model_name = &model.name;
+    let file_name = model_name.split('.').last().unwrap_or("model");
+    let _label = if model.description.is_empty() { file_name } else { &model.description };
+
+    // 收集简单字段用于 tree/form 视图
+    let simple_fields: Vec<&FieldDef> = model.fields.iter()
+        .filter(|f| !matches!(f.field_type.as_str(), "One2many" | "Many2many" | "Html" | "Binary"))
+        .take(6)
+        .collect();
+
+    let tree_fields: String = simple_fields.iter()
+        .map(|f| format!("                    <field name=\"{}\"/>", f.name))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let form_fields: String = simple_fields.iter()
+        .map(|f| format!("                        <field name=\"{}\"/>", f.name))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let o2m_fields: String = model.fields.iter()
+        .filter(|f| matches!(f.field_type.as_str(), "One2many"))
+        .map(|f| format!(
+            "                        <notebook><page name=\"{name}\" string=\"{label}\"><field name=\"{name}\"/></page></notebook>",
+            name = f.name,
+            label = if f.label.is_empty() { &f.name } else { &f.label }
+        ))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- 列表视图 -->
+    <record id="view_{mod}_tree" model="ir.ui.view">
+        <field name="name">{mod}.tree</field>
+        <field name="model">{model}</field>
+        <field name="arch" type="xml">
+            <tree>
+{tree_fields}
+            </tree>
+        </field>
+    </record>
+
+    <!-- 表单视图 -->
+    <record id="view_{mod}_form" model="ir.ui.view">
+        <field name="name">{mod}.form</field>
+        <field name="model">{model}</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+{form_fields}
+                    </group>
+{o2m_fields}
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- 搜索视图 -->
+    <record id="view_{mod}_search" model="ir.ui.view">
+        <field name="name">{mod}.search</field>
+        <field name="model">{model}</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+            </search>
+        </field>
+    </record>
+</odoo>
+"#,
+        mod = file_name,
+        model = model_name,
+        tree_fields = tree_fields,
+        form_fields = form_fields,
+        o2m_fields = if o2m_fields.is_empty() { String::new() } else { format!("\n{o2m_fields}\n") },
+    )
+}
+
+fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> String {
+    let root_id = format!("menu_{module}_root");
+
+    let mut menu_items = String::new();
+    for model in models {
+        let mod_short = model.name.split('.').last().unwrap_or("model");
+        let label = if model.description.is_empty() { mod_short } else { &model.description };
+        let action_id = format!("action_{mod_short}");
+        let menu_id = format!("menu_{mod_short}");
+
+        menu_items.push_str(&format!(
+            r#"    <record id="{action_id}" model="ir.actions.act_window">
+        <field name="name">{label}</field>
+        <field name="res_model">{model_name}</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+    <menuitem id="{menu_id}" name="{label}" parent="{root_id}" action="{action_id}" sequence="10"/>
+
+"#,
+            action_id = action_id,
+            label = label,
+            model_name = model.name,
+            menu_id = menu_id,
+            root_id = root_id,
+        ));
+    }
+
+    let root_label = if _summary.is_empty() { module } else { _summary };
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="{root_id}" name="{root_label}" sequence="10"/>
+
+{menu_items}</odoo>
+"#,
+        root_id = root_id,
+        root_label = root_label,
+        menu_items = menu_items,
+    )
+}
+
+fn generate_access_csv(models: &[ModelDef]) -> String {
+    let mut rows = String::from("id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n");
+    for model in models {
+        let mod_short = model.name.split('.').last().unwrap_or("model");
+        let model_xml_id = model.name.replace('.', "_");
+        rows.push_str(&format!(
+            "access_{mod_short}_user,{mod_short} user,model_{model_xml_id},base.group_user,1,0,0,0\n",
+            mod_short = mod_short,
+            model_xml_id = model_xml_id,
+        ));
+        rows.push_str(&format!(
+            "access_{mod_short}_manager,{mod_short} manager,model_{model_xml_id},base.group_system,1,1,1,1\n",
+            mod_short = mod_short,
+            model_xml_id = model_xml_id,
+        ));
+    }
+    rows
+}
+
+/// 生成 JSON-RPC Controller（对外 API），与 Vue/Dart API 模块对应。
+///
+/// 为每个模型生成 CRUD 路由：list / create / write / unlink + 业务方法占位。
+fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> String {
+    let pascal = to_pascal_case(module_name);
+    let mut routes = String::new();
+
+    for model in models {
+        let model_dot = &model.name;
+        let mod_short = model_dot.split('.').last().unwrap_or("model");
+        // URL 基路径包含模型短名，避免多模型路由冲突：
+        // /api/library/management/book/list vs /api/library/management/loan/list
+        let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
+        let label = if model.description.is_empty() { mod_short } else { &model.description };
+
+        // 收集字段名（排除 One2many/Many2many 关系字段）
+        let field_names: Vec<&str> = model.fields.iter()
+            .filter(|f| !matches!(f.field_type.as_str(), "One2many" | "Many2many"))
+            .map(|f| f.name.as_str())
+            .collect();
+        let fields_py = field_names.iter()
+            .map(|f| format!("'{f}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        routes.push_str(&format!(
+            r#"    # === {label} CRUD ===
+    @http.route('{base}/list', type='json', auth='user')
+    def {short}_list(self, **kw):
+        """获取{label}列表（分页）"""
+        page = kw.get('page', 1)
+        limit = kw.get('limit', 20)
+        domain = kw.get('domain', [])
+        Model = request.env['{dot}']
+        total = Model.search_count(domain)
+        records = Model.search(domain, offset=(page - 1) * limit, limit=limit, order='id desc')
+        data = records.read([{fields}])
+        return {{"list": data, "total": total}}
+
+    @http.route('{base}/create', type='json', auth='user')
+    def {short}_create(self, **kw):
+        """创建{label}"""
+        record = request.env['{dot}'].create(kw)
+        return {{"id": record.id}}
+
+    @http.route('{base}/write', type='json', auth='user')
+    def {short}_write(self, **kw):
+        """更新{label}"""
+        rec_id = kw.pop('id', None)
+        request.env['{dot}'].browse(rec_id).write(kw)
+        return {{"success": True}}
+
+    @http.route('{base}/unlink', type='json', auth='user')
+    def {short}_unlink(self, **kw):
+        """删除{label}"""
+        request.env['{dot}'].browse(kw.get('id')).unlink()
+        return {{"success": True}}
+
+"#,
+            base = api_base,
+            short = mod_short.replace('.', "_"),
+            dot = model_dot,
+            label = label,
+            fields = fields_py,
+        ));
+    }
+
+    format!(
+        r#"# -*- coding: utf-8 -*-
+# Part of DTCloud. See LICENSE file for full copyright and licensing details.
+
+import logging
+from dtcloud import http
+from dtcloud.http import request
+
+_logger = logging.getLogger(__name__)
+
+
+class {Pascal}Controller(http.Controller):
+    """{module_name} 模块对外 API（JSON-RPC）
+
+    与前端 DTCloud / Flutter 移动端 API 模块对应。
+    URL 规范: /api/<模块名>/<模型名>/<操作>
+    """
+
+{routes}
+"#,
+        Pascal = pascal,
+        module_name = module_name,
+        routes = routes,
+    )
+}
+
+fn generate_test_py(models: &[ModelDef]) -> String {
+    if models.is_empty() {
+        return "# -*- coding: utf-8 -*-\nfrom dtcloud.tests.common import TransactionCase\n".to_string();
+    }
+    let model = &models[0];
+    let model_name = &model.name;
+    let file_name = model_name.split('.').last().unwrap_or("model");
+    let class_name = to_pascal_case(file_name);
+
+    format!(
+        r#"# -*- coding: utf-8 -*-
+from dtcloud.tests.common import TransactionCase
+
+
+class Test{ClassName}(TransactionCase):
+    """{model_name} 模型测试"""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.{file_name} = cls.env['{model_name}'].create({{
+            'name': '测试记录',
+        }})
+
+    def test_create(self):
+        """测试创建记录"""
+        self.assertEqual(self.{file_name}.name, '测试记录')
+"#,
+        ClassName = class_name,
+        model_name = model_name,
+        file_name = file_name,
+    )
+}
+
+// ── 工具函数 ──
+
+fn to_pascal_case(s: &str) -> String {
+    s.split('_')
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect()
+}
+
+fn write_file(dir: &PathBuf, name: &str, content: &str, created: &mut Vec<String>) -> Result<()> {
+    let path = dir.join(name);
+    std::fs::write(&path, content)
+        .map_err(|e| CoreError::ToolError(format!("写入 {} 失败: {e}", path.display())))?;
+    let rel = path.strip_prefix(dtcloud::dtcloud_addons_ai_dir())
+        .unwrap_or(&path)
+        .display()
+        .to_string();
+    created.push(rel);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// DTCloud 前端代码生成（DTCloud-Plus）
+// ---------------------------------------------------------------------------
+
+/// 生成 DTCloud 前端代码（页面 + API 模块），返回 (相对路径, 内容) 列表。
+fn generate_vue_files(
+    module_name: &str,
+    _summary: &str,
+    models: &[ModelDef],
+) -> Option<Vec<(String, String)>> {
+    if models.is_empty() {
+        return None;
+    }
+
+    let view_name = to_camel_case(module_name); // library_book → libraryBook
+    let mut files = Vec::new();
+
+    // 1. API 模块: src/api/modules/<module>.ts — 为每个模型生成 CRUD API
+    let mut api_entries = Vec::new();
+    for model in models {
+        let mod_short = model.name.split('.').last().unwrap_or("model");
+        let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
+        let label = if model.description.is_empty() { mod_short } else { &model.description };
+
+        api_entries.push(format!(
+            r#"// 获取{label}列表
+export const get{View}ListApi = (params: any) => {{
+  return http.post("{api_base}/list", params);
+}};
+
+// 创建{label}
+export const create{View}Api = (params: any) => {{
+  return http.post("{api_base}/create", params);
+}};
+
+// 更新{label}
+export const edit{View}Api = (params: any) => {{
+  return http.post("{api_base}/write", params);
+}};
+
+// 删除{label}
+export const delete{View}Api = (id: number) => {{
+  return http.post("{api_base}/unlink", {{ id }});
+}};
+"#,
+            View = to_pascal_case(mod_short),
+            api_base = api_base,
+            label = label,
+        ));
+    }
+    let api_ts = format!("import http from \"@/api\";\n\n{}", api_entries.join("\n"));
+    files.push((format!("src/api/modules/{module_name}.ts"), api_ts));
+
+    // 2. 页面: src/views/<module>/index.vue — 用第一个模型的主视图
+    let primary_model = &models[0];
+    let columns: String = {
+        let mut cols = Vec::new();
+        for f in primary_model.fields.iter().take(6) {
+            let label = if f.label.is_empty() { &f.name } else { &f.label };
+            cols.push(format!(r#"    {{ prop: "{name}", label: "{label}" }},"#, name = f.name, label = label));
+        }
+        cols.push(r#"    { prop: "operation", label: "操作", width: 180, fixed: "right" },"#.to_string());
+        cols.join("\n")
+    };
+
+    let vue_file = format!(
+        r#"<template>
+  <div class="main-box">
+    <ProTable
+      ref="proTable"
+      :columns="columns"
+      :request-api="getListApi"
+    >
+      <template #tableHeader>
+        <el-button type="primary" :icon="CirclePlus" @click="openDrawer('新增')">新增</el-button>
+      </template>
+      <template #operation="scope">
+        <el-button type="primary" link :icon="EditPen" @click="openDrawer('编辑', scope.row)">编辑</el-button>
+        <el-button type="primary" link :icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
+      </template>
+    </ProTable>
+  </div>
+</template>
+
+<script setup lang="ts" name="{view_name}">
+import {{ ref, reactive }} from "vue";
+import {{ ElMessage, ElMessageBox }} from "element-plus";
+import ProTable from "@/components/ProTable/index.vue";
+import {{ ColumnProps }} from "@/components/ProTable/interface";
+import {{ CirclePlus, Delete, EditPen }} from "@element-plus/icons-vue";
+import {{ get{PascalModel}ListApi, delete{PascalModel}Api }} from "@/api/modules/{module_name}";
+
+// ProTable 实例
+const proTable = ref();
+
+// 表格配置
+const columns = reactive<ColumnProps[]>([
+{columns}
+]);
+
+// 删除
+const handleDelete = async (row: any) => {{
+  await ElMessageBox.confirm("确认删除该记录？", "提示");
+  await delete{PascalModel}Api(row.id);
+  ElMessage.success("删除成功");
+  proTable.value?.getTableList();
+}};
+
+// 新增/编辑弹窗（简化版，实际用 Drawer/Dialog 组件）
+const openDrawer = (type: string, row?: any) => {{
+  ElMessage.info(type + "功能待实现");
+}};
+</script>
+"#,
+        view_name = view_name,
+        PascalModel = to_pascal_case(primary_model.name.split('.').last().unwrap_or("model")),
+        module_name = module_name,
+        columns = columns,
+    );
+    files.push((format!("src/views/{view_name}/index.vue"), vue_file));
+
+    Some(files)
+}
+
+// ---------------------------------------------------------------------------
+// Flutter 移动端 API 代码生成（Dart）
+// ---------------------------------------------------------------------------
+
+/// 生成 Flutter (Dart) API 客户端代码，返回 (相对路径, 内容) 列表。
+fn generate_dart_api_files(
+    module_name: &str,
+    summary: &str,
+    models: &[ModelDef],
+) -> Option<Vec<(String, String)>> {
+    if models.is_empty() {
+        return None;
+    }
+
+    let pascal = to_pascal_case(module_name); // LibraryBook
+    let _model_dot = &models[0].name; // library.book
+    let mod_short = _model_dot.split('.').last().unwrap_or("model");
+    let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
+
+    let mut files = Vec::new();
+
+    // 1. API 类: lib/common/api/<module>.dart
+    let api_dart = format!(
+        r#"/// {summary} API
+/// 自动生成——与后端 Controller JSON-RPC 接口对应。
+
+import 'package:dio/dio.dart';
+import 'package:flutter_base/common/services/ai_http.dart';
+import 'package:flutter_base/global.dart';
+import '../models/api/{module_name}/{module_name}_model.dart';
+
+class {Pascal}Api {{
+  static final _http = Global.getIt<AiHttp>();
+
+  /// 获取{summary}列表（分页）
+  static Future<{Pascal}PageResult> list({{
+    int page = 1,
+    int limit = 20,
+    List<dynamic>? domain,
+  }}) async {{
+    final res = await _http.post('{api_base}/list', data: {{
+      'page': page,
+      'limit': limit,
+      if (domain != null) 'domain': domain,
+    }});
+    return {Pascal}PageResult.fromJson(res.data ?? {{}});
+  }}
+
+  /// 创建{summary}
+  static Future<int> create(Map<String, dynamic> values) async {{
+    final res = await _http.post('{api_base}/create', data: values);
+    return res.data?['id'] ?? 0;
+  }}
+
+  /// 更新{summary}
+  static Future<bool> write(int id, Map<String, dynamic> values) async {{
+    values['id'] = id;
+    await _http.post('{api_base}/write', data: values);
+    return true;
+  }}
+
+  /// 删除{summary}
+  static Future<bool> unlink(int id) async {{
+    await _http.post('{api_base}/unlink', data: {{'id': id}});
+    return true;
+  }}
+}}
+"#,
+        Pascal = pascal,
+        module_name = module_name,
+        summary = summary,
+        api_base = api_base,
+    );
+    files.push((format!("lib/common/api/{module_name}.dart"), api_dart));
+
+    // 2. Model 类: lib/common/models/api/<module>/<module>_model.dart
+    let fields_dart: String = {
+        let mut lines = Vec::new();
+        for f in &models[0].fields {
+            let dart_type = match f.field_type.as_str() {
+                "Integer" | "Float" | "Monetary" => "int?",
+                "Boolean" => "bool?",
+                "Many2one" | "Many2oneReference" => "int?",
+                _ => "String?",
+            };
+            lines.push(format!("  final {dart_type} {name};", dart_type = dart_type, name = f.name));
+        }
+        lines.join("\n")
+    };
+
+    let from_json: String = {
+        let mut lines = Vec::new();
+        for f in &models[0].fields {
+            let dart_type = match f.field_type.as_str() {
+                "Integer" | "Float" | "Monetary" => "int?",
+                "Boolean" => "bool?",
+                "Many2one" | "Many2oneReference" => "int?",
+                _ => "String?",
+            };
+            lines.push(format!("      {name}: json['{name}'] as {dart_type},", name = f.name, dart_type = dart_type));
+        }
+        lines.join("\n")
+    };
+
+    let to_json: String = {
+        let mut lines = Vec::new();
+        for f in &models[0].fields {
+            lines.push(format!("        '{name}': {name},", name = f.name));
+        }
+        lines.join("\n")
+    };
+
+    let model_dart = format!(
+        r#"/// {summary} 数据模型
+/// 自动生成。
+
+class {Pascal}Model {{
+{fields}
+
+  {Pascal}Model({{
+{constructor_args}
+  }});
+
+  factory {Pascal}Model.fromJson(Map<String, dynamic> json) {{
+    return {Pascal}Model(
+{from_json}
+    );
+  }}
+
+  Map<String, dynamic> toJson() => {{
+{to_json}
+  }};
+}}
+
+/// 分页结果
+class {Pascal}PageResult {{
+  final List<{Pascal}Model> list;
+  final int total;
+  final int page;
+  final int limit;
+
+  {Pascal}PageResult({{
+    required this.list,
+    required this.total,
+    required this.page,
+    required this.limit,
+  }});
+
+  factory {Pascal}PageResult.fromJson(Map<String, dynamic> json) {{
+    final rawList = json['list'] as List? ?? [];
+    return {Pascal}PageResult(
+      list: rawList.map((e) => {Pascal}Model.fromJson(e as Map<String, dynamic>)).toList(),
+      total: json['total'] as int? ?? 0,
+      page: json['page'] as int? ?? 1,
+      limit: json['limit'] as int? ?? 20,
+    );
+  }}
+}}
+"#,
+        Pascal = pascal,
+        fields = fields_dart,
+        constructor_args = models[0].fields.iter()
+            .map(|f| format!("    this.{name},", name = f.name))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        from_json = from_json,
+        to_json = to_json,
+    );
+    files.push((format!("lib/common/models/api/{module_name}/{module_name}_model.dart"), model_dart));
+
+    Some(files)
+}
+
+/// snake_case → camelCase（library_book → libraryBook）
+fn to_camel_case(s: &str) -> String {
+    let mut result = String::new();
+    let mut upper_next = false;
+    for ch in s.chars() {
+        if ch == '_' {
+            upper_next = true;
+        } else if upper_next {
+            result.push(ch.to_ascii_uppercase());
+            upper_next = false;
+        } else {
+            result.push(ch);
+        }
+    }
+    result
+}

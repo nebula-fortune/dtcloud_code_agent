@@ -86,20 +86,30 @@ impl OpenAiProvider {
             body["tools"] = serde_json::json!(tools);
         }
 
+        // Reasoning effort hint (the `/effort` slash command). OpenAI-compatible
+        // endpoints (DeepSeek-R1 / OpenAI o-series / Qwen / GLM) accept the
+        // `reasoning_effort` field with lowercase low/medium/high values.
+        if let Some(effort) = request.reasoning_effort {
+            body["reasoning_effort"] = serde_json::json!(effort.as_str());
+        }
+
         body
     }
 
     fn serialize_message(&self, msg: &dtcloud_code_core::message::Message) -> serde_json::Value {
         use dtcloud_code_core::message::Role;
+        let role_str = |r: &Role| -> &'static str {
+            match r {
+                Role::System => "system",
+                Role::User => "user",
+                Role::Assistant => "assistant",
+                Role::Tool => "tool",
+            }
+        };
         match msg.role {
             Role::System | Role::User | Role::Assistant => {
                 let mut val = serde_json::json!({
-                    "role": match msg.role {
-                        Role::System => "system",
-                        Role::User => "user",
-                        Role::Assistant => "assistant",
-                        _ => unreachable!(),
-                    },
+                    "role": role_str(&msg.role),
                     "content": msg.content,
                 });
                 if !msg.tool_calls.is_empty() {
@@ -222,6 +232,7 @@ mod tests {
             messages: vec![Message::user("hello")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         };
         let body = p.build_body(&req, true);
         assert_eq!(body["model"], "test-model");
@@ -240,6 +251,7 @@ mod tests {
                 parameters: serde_json::json!({"type": "object"}),
             }],
             model: None,
+            reasoning_effort: None,
         };
         let body = p.build_body(&req, true);
         assert!(body.get("tools").is_some());
@@ -255,6 +267,7 @@ mod tests {
             messages: vec![Message::user("hi")],
             tools: vec![],
             model: Some("deepseek-reasoner".into()),
+            reasoning_effort: None,
         };
         let body = p.build_body(&req, true);
         assert_eq!(body["model"], "deepseek-reasoner");
@@ -267,9 +280,37 @@ mod tests {
             messages: vec![Message::user("hi")],
             tools: vec![],
             model: None,
+            reasoning_effort: None,
         };
         let body = p.build_body(&req, true);
         assert_eq!(body["model"], "test-model");
+    }
+
+    #[test]
+    fn test_build_body_reasoning_effort_emitted_when_set() {
+        use dtcloud_code_core::provider::ReasoningEffort;
+        let p = test_provider();
+        let req = Request {
+            messages: vec![Message::user("think")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: Some(ReasoningEffort::High),
+        };
+        let body = p.build_body(&req, true);
+        assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn test_build_body_omits_reasoning_effort_when_none() {
+        let p = test_provider();
+        let req = Request {
+            messages: vec![Message::user("hi")],
+            tools: vec![],
+            model: None,
+            reasoning_effort: None,
+        };
+        let body = p.build_body(&req, true);
+        assert!(body.get("reasoning_effort").is_none());
     }
 
     #[test]

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+test-utils = []
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -15,4 +18,12 @@ once_cell = { workspace = true }
 tracing = { workspace = true }
 tokio-util = "0.7"
 rusqlite = { version = "0.31", features = ["bundled"] }
+reqwest = { workspace = true }
+rust-embed = { version = "8", features = ["interpolate-folder-path"] }
+notify = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
 

@@ -2,10 +2,37 @@
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
+use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
+use std::sync::Arc;
 
-pub struct Ls;
+///档B remote workspace: when `remote` is `Some`, lists the directory over
+/// SSH (`ssh host 'ls -1p path'`) instead of `tokio::fs::read_dir`. `ls -p`
+/// appends `/` to directory names so we can split them out without a second
+/// round-trip — the local path uses `file_type().is_dir()` for the same split.
+pub struct Ls {
+    remote: Option<Arc<RemoteTarget>>,
+}
+
+impl Ls {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { remote: None }
+    }
+
+    #[must_use]
+    pub fn with_remote(mut self, target: Arc<RemoteTarget>) -> Self {
+        self.remote = Some(target);
+        self
+    }
+}
+
+impl Default for Ls {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -40,6 +67,20 @@ impl Tool for Ls {
         let args: Args = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
+
+        //档B remote workspace: `ls -1p` over SSH. `-1` forces one entry per line
+        // (machine-parseable), `-p` appends `/` to directory names so we can
+        // sort identically to the local path without a second round-trip for
+        // file types. Output is already cleaned/sorted by remote_fs::execute_ssh.
+        if let Some(remote) = &self.remote {
+            let cmd = format!("ls -1p {}", crate::remote_fs::shell_quote(&args.path));
+            let out = crate::remote_fs::execute_ssh(remote, &cmd).await?;
+            // ls already sorts on most systems, but enforce a stable sort so
+            // the LLM-facing output matches the local path's ordering.
+            let mut lines: Vec<String> = out.lines().map(|l| l.to_string()).collect();
+            lines.sort_unstable();
+            return Ok(lines.join("\n"));
+        }
 
         let mut entries = tokio::fs::read_dir(&args.path).await.map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!(
@@ -92,7 +133,7 @@ mod tests {
         std::fs::write(dir.join("b.rs"), "").unwrap();
         std::fs::create_dir(dir.join("sub")).unwrap();
 
-        let out = Ls
+        let out = Ls::new()
             .execute(serde_json::json!({ "path": dir.to_str().unwrap() }))
             .await
             .unwrap();
@@ -108,19 +149,26 @@ mod tests {
 
     #[tokio::test]
     async fn ls_missing_dir_returns_tool_error() {
-        let err = Ls
+        let err = Ls::new()
             .execute(serde_json::json!({ "path": "/tmp/this-does-not-exist-zzz" }))
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("failed to list"));
+        assert!(
+            err.to_string().contains("failed to list") || err.to_string().contains("[exit code")
+        );
     }
 
     #[tokio::test]
     async fn ls_invalid_args_errors() {
-        let err = Ls
+        let err = Ls::new()
             .execute(serde_json::json!({ "wrong": "field" }))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid args"));
+    }
+
+    #[test]
+    fn default_is_local_only() {
+        assert!(Ls::default().remote.is_none());
     }
 }

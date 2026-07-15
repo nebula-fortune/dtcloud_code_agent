@@ -1,4 +1,4 @@
-//! `dtcloudcode login` / `dtcloudcode logout` — `OAuth2` Authorization Code flow.
+//! `dtcode login` / `dtcode logout` — `OAuth2` Authorization Code flow.
 //!
 //! Flow:
 //! 1. Bind a local callback HTTP server on 127.0.0.1 (ephemeral port, or
@@ -121,7 +121,7 @@ pub async fn login(
         }),
     );
 
-    eprintln!("\x1b[1mDTCloud Code Agent login — {}\x1b[0m", cfg.name);
+    eprintln!("\x1b[1mDTCloud 编程智能体 login — {}\x1b[0m", cfg.name);
     eprintln!("回调监听中: http://127.0.0.1:{local_port}");
 
     // 4. Open the browser (best-effort). If we can't, print the URL.
@@ -212,12 +212,14 @@ struct CallbackQuery {
     error_description: Option<String>,
 }
 
+/// Shared channel type for the OAuth callback handler.
+type CodeTx = Arc<Mutex<Option<oneshot::Sender<Result<(String, String), String>>>>>;
+
 /// Handle the `/callback` hit. Validates state, captures code (or error),
 /// returns a tiny HTML page to the browser, and signals the waiting login.
-#[allow(clippy::type_complexity)]
 async fn handle_callback(
     q: axum::extract::Query<CallbackQuery>,
-    code_tx: Arc<Mutex<Option<oneshot::Sender<Result<(String, String), String>>>>>,
+    code_tx: CodeTx,
     expected_state: String,
 ) -> axum::response::Html<String> {
     let (body, signal) = if let Some(err) = &q.error {
@@ -230,7 +232,7 @@ async fn handle_callback(
         (html, Err(format!("issuer error: {err} — {desc}")))
     } else if let (Some(code), Some(state)) = (q.code.clone(), q.state.clone()) {
         if state == expected_state {
-            let html = "<html><body><h2>Authorized ✓</h2><p>You can close this tab and return to DTCloud Code Agent.</p></body></html>".to_string();
+            let html = "<html><body><h2>Authorized ✓</h2><p>You can close this tab and return to DTCloud 编程智能体.</p></body></html>".to_string();
             (html, Ok((code, state)))
         } else {
             let html = "<html><body><h2>State mismatch</h2><p>CSRF check failed. Aborting.</p></body></html>".to_string();

@@ -277,6 +277,7 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
         messages: vec![Message::user(&prompt)],
         tools: Vec::new(),
         model: None,
+        reasoning_effort: None,
     };
 
     let response = provider.complete(request).await?;
@@ -284,9 +285,11 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
 
     // Truncate summary if it exceeds budget (rough estimate: 4 chars ≈ 1 token).
     // The actual calculation is done post-hoc since the provider doesn't return
-    // summary token counts separately.
-    if text.len() > 2000 {
-        Ok(format!("{}…", &text[..2000]))
+    // summary token counts separately. 按字符(非字节)截断，避免多字节 UTF-8
+    // 字符中间切断导致 panic（中文/emoji summary）。
+    if text.chars().count() > 2000 {
+        let truncated: String = text.chars().take(2000).collect();
+        Ok(format!("{truncated}…"))
     } else {
         Ok(text)
     }

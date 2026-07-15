@@ -26,7 +26,7 @@ mod tests {
     fn make_state() -> AppState {
         let provider = Arc::new(MockProvider::new("mock", "mock-model"));
         let mut registry = Registry::new();
-        for tool in all_builtins() {
+        for tool in all_builtins(None) {
             registry.register(tool);
         }
         let registry = Arc::new(registry);
@@ -64,7 +64,7 @@ mod tests {
             .get("_raw")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        assert!(html.contains("DTCloud Code Agent"));
+        assert!(html.contains("DTCloud 编程智能体"));
     }
 
     #[tokio::test]
@@ -187,7 +187,12 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(resp.status(), StatusCode::OK);
+        // NOTE: unknown routes now return 200 (the webui SPA fallback serves
+        // index.html for client-side routing), not 404. The fallback was added
+        // with the `/webui` feature. If the embedded SPA dist is missing, the
+        // fallback is the inline INDEX_HTML. Either way, a non-API path should
+        // get a web page, not an error.
     }
 
     #[tokio::test]

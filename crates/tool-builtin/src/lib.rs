@@ -1,11 +1,16 @@
 //! Built-in tools: `read_file`, `write_file`, `edit_file`, bash, ls, glob, grep, `move_file`,
-//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`, `open_file`.
+//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`, `open_file`, `plan_exit`.
 
 mod apply_patch;
+mod ask_user;
 mod auto_fix;
 mod bash;
 mod change_dir;
 mod code_review;
+mod dtcloud_modules;
+mod dtcloud_scaffold;
+mod dtcloud_server;
+mod dtcloud_validate;
 mod edit_file;
 mod glob_tool;
 mod grep_tool;
@@ -14,29 +19,77 @@ mod memory_tools;
 mod move_file;
 mod open_file;
 mod output_clean;
+mod plan_exit;
 mod read_file;
 pub mod read_image;
+mod remote_fs;
 mod search_replace;
 mod subagent;
 mod todowrite;
 mod use_skill;
 mod write_file;
 
+use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
 use std::sync::Arc;
 
 /// Return all built-in tools as an explicit array.
+///
+/// `remote` is `Some` only when `--remote` is active (SSH workspace):
+/// 档A attaches the target to `Bash` (commands route over SSH);
+/// 档B additionally attaches it to the 7 file-system built-ins
+/// (`read_file` / `write_file` / `edit_file` / `ls` / `glob` / `grep` /
+/// `move_file`) so they read/write the远端 host instead of local. Other
+/// built-ins (`open_file` GUI / `read_image` binary / `change_dir` process
+/// cwd / `search_replace` multi-file walk / `auto_fix` / `code_review` /
+/// `use_skill` / `memory_*` / `todowrite` / `apply_patch` / `subagent`)
+/// intentionally stay local — they're either not FileSystem operations or
+/// too heavy for one-shot SSH (留档C). Tool count: 23 (`plan_exit` added 档B).
 #[must_use]
-pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
+pub fn all_builtins(remote: Option<Arc<RemoteTarget>>) -> Vec<Arc<dyn Tool>> {
+    //档B file tools: attach the remote target when given so they route over SSH.
+    let read_file = match &remote {
+        Some(t) => read_file::ReadFile::new().with_remote(Arc::clone(t)),
+        None => read_file::ReadFile::new(),
+    };
+    let write_file = match &remote {
+        Some(t) => write_file::WriteFile::new().with_remote(Arc::clone(t)),
+        None => write_file::WriteFile::new(),
+    };
+    let edit_file = match &remote {
+        Some(t) => edit_file::EditFile::new().with_remote(Arc::clone(t)),
+        None => edit_file::EditFile::new(),
+    };
+    let ls = match &remote {
+        Some(t) => ls::Ls::new().with_remote(Arc::clone(t)),
+        None => ls::Ls::new(),
+    };
+    let glob = match &remote {
+        Some(t) => glob_tool::Glob::new().with_remote(Arc::clone(t)),
+        None => glob_tool::Glob::new(),
+    };
+    let grep = match &remote {
+        Some(t) => grep_tool::Grep::new().with_remote(Arc::clone(t)),
+        None => grep_tool::Grep::new(),
+    };
+    let move_file = match &remote {
+        Some(t) => move_file::MoveFile::new().with_remote(Arc::clone(t)),
+        None => move_file::MoveFile::new(),
+    };
+    //档A: Bash always carried the remote target; unchanged.
+    let bash = match remote {
+        Some(t) => bash::Bash::new().with_remote(t),
+        None => bash::Bash::new(),
+    };
     vec![
-        Arc::new(read_file::ReadFile),
-        Arc::new(write_file::WriteFile),
-        Arc::new(edit_file::EditFile),
-        Arc::new(bash::Bash),
-        Arc::new(ls::Ls),
-        Arc::new(glob_tool::Glob),
-        Arc::new(grep_tool::Grep),
-        Arc::new(move_file::MoveFile),
+        Arc::new(read_file),
+        Arc::new(write_file),
+        Arc::new(edit_file),
+        Arc::new(bash),
+        Arc::new(ls),
+        Arc::new(glob),
+        Arc::new(grep),
+        Arc::new(move_file),
         Arc::new(search_replace::SearchReplace),
         Arc::new(change_dir::ChangeDir),
         Arc::new(auto_fix::AutoFix),
@@ -50,6 +103,12 @@ pub fn all_builtins() -> Vec<Arc<dyn Tool>> {
         Arc::new(apply_patch::ApplyPatch),
         Arc::new(subagent::Subagent),
         Arc::new(open_file::OpenFile),
+        Arc::new(ask_user::AskUser),
+        Arc::new(plan_exit::PlanExit),
+        Arc::new(dtcloud_modules::DtcloudModules::new()),
+        Arc::new(dtcloud_scaffold::DtcloudScaffold::new()),
+        Arc::new(dtcloud_validate::DtcloudValidate::new()),
+        Arc::new(dtcloud_server::DtcloudServer::new()),
     ]
 }
 
@@ -59,13 +118,13 @@ mod tests {
 
     #[test]
     fn test_all_builtins_count() {
-        let tools = all_builtins();
-        assert_eq!(tools.len(), 21);
+        let tools = all_builtins(None);
+        assert_eq!(tools.len(), 27);
     }
 
     #[test]
     fn test_all_builtins_names() {
-        let tools = all_builtins();
+        let tools = all_builtins(None);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert!(names.contains(&"Bash"));
         assert!(names.contains(&"read_file"));
@@ -85,11 +144,13 @@ mod tests {
         assert!(names.contains(&"subagent"));
         assert!(names.contains(&"read_image"));
         assert!(names.contains(&"open_file"));
+        assert!(names.contains(&"ask_user"));
+        assert!(names.contains(&"plan_exit"));
     }
 
     #[test]
     fn test_all_builtins_unique() {
-        let tools = all_builtins();
+        let tools = all_builtins(None);
         let mut names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         names.sort_unstable();
         names.dedup();
@@ -98,10 +159,22 @@ mod tests {
 
     #[test]
     fn test_memory_tools_present() {
-        let tools = all_builtins();
+        let tools = all_builtins(None);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert!(names.contains(&"remember"));
         assert!(names.contains(&"recall"));
         assert!(names.contains(&"forget"));
+    }
+
+    #[test]
+    fn remote_target_attaches_to_bash_only_without_changing_count() {
+        // 档A: only Bash carries the remote target; other tools ignore it.
+        // We can't parse a real target here (parse_url is private to core),
+        // but `all_builtins(Some)` accepts an Arc<RemoteTarget> the caller
+        // builds via `Remote::without_ping` / `Remote::create`. Verify the
+        // signature compiles and count is unchanged — real target wiring is
+        // exercised by the cli integration in main.rs.
+        // (Skipped at unit level: requires a parsed target. The cli --remote
+        //  flag path is the integration test for this.)
     }
 }

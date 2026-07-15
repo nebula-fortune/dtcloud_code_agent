@@ -9,13 +9,40 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 ## Features
 
 - **Config-driven.** Providers, the agent, enabled tools, and plugins are all declared in `dtcloud-code.toml`. No hardcoded models.
-- **Multi-model & composable.** DeepSeek ships as a preset; any OpenAI-compatible endpoint is a config entry, not new code.
+- **Multi-model & composable.** DeepSeek ships as a preset; any OpenAI-compatible endpoint is a config entry, not new code. Anthropic Claude has a dedicated crate (`provider-claude`) for the native Messages API.
 - **Plugin-driven.** External tools run as subprocesses over stdio JSON-RPC (MCP-compatible). Built-in tools self-register via explicit arrays.
-- **Zero-friction distribution.** Single static binary (7MB); `cargo build --release` produces a self-contained executable with no runtime dependencies.
+- **Zero-friction distribution.** Single static binary; `cargo build --release` produces a self-contained executable with no runtime dependencies.
 - **Rust performance.** Memory-safe, zero-cost abstractions, async I/O with tokio, streaming SSE with back-pressure.
-- **Two-model collaboration.** Planner + executor in separate sessions, prefix-cache-stable.
-- **Context compaction.** Auto-summarize when context fills, keeping user turns verbatim.
-- **Permission & sandbox.** Per-call gate: deny > ask > allow > fallback. File-write confinement, forbidden reads, bash safety.
+- **Two-model collaboration.** Planner + executor in separate sessions, prefix-cache-stable. Optional Goal Mode (`--goal`) persists checkpoints across turns/restarts in `~/.dtcloud-code/goals.db`, with an independent judge model that verifies stop conditions.
+- **Context compaction.** Auto-summarize when context fills, keeping user turns verbatim. Per-tool output truncation caps verbose tool output (`read_file` exempt, `bash` universal caps, `web_fetch` 150-line) + per-turn budget enforcement.
+- **Permission & sandbox.** Per-call gate: deny > ask > allow > fallback. File-write confinement, forbidden reads, bash safety. **Dual-axis approval** (ZCode Auto Edit: edits auto-apply, commands still ask). **Runtime hot-swap** via `/mode` slash. **Per-agent identity** (`/agent`) switches full ruleset+prompt+model.
+- **git-centric workflow.** Auto-commit after every write-tool call, `/undo`=`git reset`, `/diff`=`git diff`, `/changes`=`git log`. Optional `--worktree` isolation runs the agent in a throwaway branch.
+- **Skills system.** `SKILL.md` with frontmatter, loaded from `~/.dtcloud-code/skills/` + `.dtcloud-code/skills/`. `use_skill` tool + `/skill` slash menu. 6-stage expand protocol (`$ARGUMENTS[N]` / `$N` / `${CLAUDE_SESSION_ID}` / `${CLAUDE_SKILL_DIR}` / `` !`cmd` `` shell pre-injection). per-skill tool ACL whitelist.
+- **TUI (Terminal UI).** ratatui-based rich terminal interface with Ctrl+K skill picker, Ctrl+H help panel, Ctrl+O changes panel (Diff/Files/Log), file picker (`@file`), status bar with model/cwd/tokens/git branch.
+- **Reasoning control.** `/effort [low|medium|high]` adjusts reasoning budget for DeepSeek-R1 / Claude thinking / OpenAI o-series. Streams `reasoning_content` side-channel for thinking models.
+- **Plan/Build dual agent.** `/plan [task]` enters read-only plan mode with plan file drop to `.dtcloud-code/plans/`. `plan_exit` tool asks user to switch to build mode. Explore subagent allowed in plan mode.
+- **Agent identity.** `/agent [name]` switches full ruleset+prompt+model in one command (build/plan/general/explore/compaction + custom agents from `.dtcloud-code/agents/*.md`).
+- **Plugins.** `/plugin install|list|remove` manages MCP-based plugins from git repos. Plugin marketplace at `https://atomgit.com/atomgit_atomcode/atomcode-plugins-official`.
+- **Background sessions.** `/bg [task]` spawns a background agent; `/bg list`, `/bg drop N` manage sessions.
+- **Session management.** `/sessions` lists all sessions, `/resume <id>` restores a previous session. Auto-generated session titles on first exchange.
+- **Edit History.** `/discard [path]` reverts a single file to HEAD. TUI Files view (Tab cycle) shows changed files with `d`/`a` keys for discard/accept.
+- **Distill workflow.** `/distill [focus]` auto-extracts high-confidence patterns into reusable skills/commands. Optional auto-distill on session start.
+- **ask_user tool.** Agent can prompt the user for clarification during execution with options or free-form input.
+- **Self-verify.** After editing files, agent automatically runs build/check/compile commands to verify changes before declaring completion.
+- **Cross-batch loop guard.** Detects a model emitting the same `(tool, arguments)` pair across many sequential LLM batches with no progress — the stuck-agent spam pattern. Hard cap (6 identical-key repeats) + soft cap (3 identical repeats) + intervening state-change resets.
+- **Runaway detector.** Monitors streaming reasoning content for self-repetition loops; emits an error and breaks the stream to save tokens.
+- **Hook system.** PreToolUse and PostToolUse hooks automate actions (format, lint, test, block sensitive files). Configured in `.atomcode/settings.json`.
+- **Token Efficient Mode.** bash output sanitization pipeline (ANSI/OSC strip, progress-bar fold, secret redaction, long-line compression) — never-worse guard keeps original if sanitization doesn't shrink.
+- **Remote workspace.** `--remote ssh://[user@]host[:port]` proxies `bash` + 7 FileSystem tools over SSH (档A+B); reuses user's `~/.ssh/config`.
+- **Project instructions.** Multi-layer `AGENTS.md` (global `~/.dtcloud-code/AGENTS.md` + workspace `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md`), ecology-standard compatible (Codex/Cursor/Cline/ZCode/OpenCode).
+- **Persistent memory.** SQLite + FTS5 BM25 retrieval, cross-session `remember`/`recall`/`forget` tools. Session history in `sessions.db`.
+- **Vision support.** Auto-selects 国产 VL model (glm-4v / qwen-vl-plus / deepseek-vl2) when active model isn't vision-capable; `<vision-capability>` notice tells agent to dispatch a vision subagent.
+- **DTCloud project initialization.** `dtcode new dtcloud <project-name>` creates a complete DTCloud project: auto-clones the DTCloud framework from Gitee, sets up Python venv + dependencies, generates `AGENTS.md` with DTCloud conventions, and creates a full addon module skeleton (`__manifest__.py`, models, views, security, tests, i18n, static assets). `dtcode init dtcloud` initializes DTCloud in the current directory.
+- **Enterprise AI rules.** `~/.dtcloud-code/company-ai-rules/` is automatically loaded as a system prompt layer (Global → Enterprise AI → Workspace), providing enterprise-level AI coding conventions for DTCloud development.
+- **DTCloud module development toolkit.** 4 specialized tools (`dtcloud_modules` / `dtcloud_scaffold` / `dtcloud_validate` / `dtcloud_server`) covering the complete module lifecycle: search reusable modules → generate skeleton (Python + XML + Controller + Vue3 + Flutter) → install/update/test → hot-reload dev server. `addons_ai/` directory separates AI-generated modules from official `addons/`.
+- **PostgreSQL lifecycle.** Auto-detect, auto-install (apt/yum/brew), create database user + database. Database status injected into system prompt.
+- **DTCloud-Plus frontend integration.** Optional Vue3 + Element Plus frontend framework support — `dtcloud_scaffold(generate_vue=true)` generates pages + API modules.
+- **Flutter mobile API.** Optional Dart API client generation — `dtcloud_scaffold(generate_mobile_api=true)` generates API class + entity model.
 
 ## Quick Start
 
@@ -32,41 +59,58 @@ make install
 
 # Option C: Manual build
 cargo build --release
-cp target/release/dtcloudcode ~/.local/bin/
+cp target/release/dtcode ~/.local/bin/
 ```
 
 ### Configure & Run
 
 ```bash
 # Setup (creates dtcloud-code.toml)
-dtcloudcode setup
+dtcode setup
 
 # Set your API key
 export DEEPSEEK_API_KEY=sk-...
 
 # AtomCode-style: just pass a prompt
-dtcloudcode "explain the main.rs file"
+dtcode "explain the main.rs file"
 
 # Interactive chat
-dtcloudcode --chat
+dtcode --chat
 
 # Web frontend
-dtcloudcode serve
+dtcode serve
 ```
 
 ## Commands
 
 | Command | Description |
 |---------|-------------|
-| `dtcloudcode setup` | Interactive setup wizard (3-step: language + provider + confirm) |
-| `dtcloudcode run "prompt"` | One-shot prompt execution |
-| `dtcloudcode chat` | Interactive multi-turn conversation (TUI by default; `--simple` for line UI) |
-| `dtcloudcode serve` | Local web frontend (default: http://127.0.0.1:8787; real agent wired) |
-| `dtcloudcode plugin install <git-url>` | Clone a plugin repo, surface skills/commands/MCP |
-| `dtcloudcode plugin list` | List installed plugins (with skills/cmds/mcp markers) |
-| `dtcloudcode plugin remove <name>` | Remove an installed plugin |
-| `dtcloudcode login [--issuer atomgit]` | OAuth Authorization Code login (browser + callback server) |
-| `dtcloudcode logout [--issuer atomgit]` | Drop a stored OAuth token |
+| `dtcode setup` | Interactive setup wizard (3-step: language + provider + confirm) |
+| `dtcode "prompt"` | One-shot prompt execution (AtomCode-style, default with positional prompt) |
+| `dtcode run "prompt"` | Explicit one-shot subcommand |
+| `dtcode chat` / `dtcode --chat` | Interactive multi-turn conversation (TUI by default; `--simple` for line UI) |
+| `dtcode serve` | Local web frontend (default: http://127.0.0.1:8787; SSE streaming + real agent wired) |
+| `dtcode webui` | Local web frontend with one-time token auth + browser auto-open (default: 127.0.0.1:18787) |
+| `dtcode init` | Analyze project and generate `AGENTS.md` conventions file |
+| `dtcode init dtcloud` | Initialize DTCloud project in current directory (clone framework, Python env, generate AGENTS.md) |
+| `dtcode new dtcloud <name>` | Create a complete DTCloud project with module skeleton |
+| `dtcode plugin install <git-url>` / `list` / `remove <name>` | Manage MCP plugins |
+| `dtcode login [--issuer atomgit]` / `logout` | OAuth Authorization Code login/logout |
+
+### Common flags (combinable, all global)
+
+| Flag | Description |
+|------|-------------|
+| `--model <ref>` | Switch model (provider name or `provider/model`) |
+| `--max-steps <N>` | Limit tool-call rounds (0 = unlimited) |
+| `--yolo` | Skip all approvals (= `--sandbox danger-full-access --ask-for-approval never`) |
+| `--sandbox <mode>` | `read-only` | `workspace-write` | `danger-full-access` |
+| `--ask-for-approval <policy>` | `untrusted` | `on-request` | `never` |
+| `--planner` | Enable planner+executor two-model coordination |
+| `--goal "objective"` / `--resume <id>` | Start/resume a Goal Mode task (persists across turns/restarts) |
+| `--worktree` / `--worktree-discard` | Run in an isolated git worktree branched from HEAD |
+| `--remote ssh://[user@]host[:port]` | Proxy `bash` + 7 FileSystem tools over SSH |
+| `--simple` | Use line-based UI instead of TUI |
 
 ## Configuration
 
@@ -94,25 +138,35 @@ allow = []
 
 Resolution order: **flag > `./dtcloud-code.toml` > `~/.dtcloud-code/config.toml` > built-in defaults**.
 
+Optional `[agent]` section (controls truncation + subagent depth):
+
+```toml
+[agent]
+max_steps = 0                  # 0 = unlimited
+max_subagent_depth = 1         # 0 disable / 1 single layer / N nested
+context_window = 128000        # 0 = use 32K defensive floor; truncates tool output per (ctx/8) char cap + (ctx/4) per-turn budget
+```
+
 ## Architecture
 
 ```
 crates/
-├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction, auth, memory, skills, plugin_install, bg_session
+├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction, auth, memory, skills, bg_session, git_workflow, worktree, hook, loop_guard, truncate, distill, plan, goal, goal_judge, remote, vision
 ├── config/                 # TOML loading & resolution
 ├── provider-openai/        # OpenAI-compatible streaming impl (SSE)
-├── tool-builtin/           # 19 built-in tools
-├── tool-codegraph/         # 11 code-intelligence tools
-├── permission/             # Policy, Gate, Sandbox, Approver, BashSafety
+├── provider-claude/        # Anthropic Messages API native impl (SSE)
+├── tool-builtin/           # 23 built-in tools (read/write/edit/shell + ask_user/plan_exit/use_skill/todowrite/code_review/memory/...)
+├── tool-codegraph/         # 11 code-intelligence tools (list_symbols/read_symbol/find_references/trace_*/file_deps/blast_radius/web_*/repo_map/lsp_query)
+├── permission/             # Policy, Gate, Sandbox, Approver, BashSafety, modes (4 presets), identity (5 native agents), identity_file (custom agents)
 ├── plugin/                 # MCP client (stdio + streamable-http), ToolAdapter
-└── cli/                    # main.rs, subcommands: setup/run/chat/serve/plugin/login/logout
+└── cli/                    # main.rs, subcommands: setup/run/chat/serve/webui/plugin/login/logout/init + tui + webui
 ```
 
-Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provider}`.
+Dependency direction (acyclic): `cli → {core, plugin, config, permission} → {tool, provider}`. `provider-claude` is a sibling of `provider-openai`.
 
 ### Built-in Tools
 
-24 built-in tools across two crates:
+23 built-in tools across two crates:
 
 **Core file/shell tools** (`tool-builtin`):
 
@@ -127,17 +181,23 @@ Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provi
 | `glob` | Find files by glob pattern | ✅ |
 | `grep` | Search file contents by regex | ✅ |
 | `search_replace` | Multi-file batch replace (regex + capture groups) | ❌ |
+| `apply_patch` | Apply unified diff patch (hunk locate + fuzzy match) | ❌ |
 | `change_dir` | Switch agent working directory | ❌ |
+| `open_file` | Open file/dir in OS default app (xdg-open/open/wslview) | ✅ |
 | `auto_fix` | Run lint/typecheck → parse errors → iterate fixes | ❌ |
 | `read_image` | Read image → base64 + metadata (vision models) | ✅ |
-| `remember`/`recall`/`forget` | Persistent cross-session memory | ❌ |
+| `remember`/`recall`/`forget` | Persistent cross-session memory (SQLite + FTS5) | ❌/✅/❌ |
 | `use_skill` | Invoke a named skill template | ✅ |
+| `ask_user` | Ask user a question (render + resolve options) | ✅ |
+| `plan_exit` | Plan mode: ask user to switch to build agent | ✅ |
+| `todowrite` | Tree-structured todo tracking, persisted | ❌ |
+| `code_review` | Review git diff with 3-priority framework | ✅ |
 
 **Code-graph + web tools** (`tool-codegraph`):
 
 | Tool | Description | Read-only |
 |------|-------------|-----------|
-| `list_symbols` | List symbols in a file (regex/text matching; `repo_map` uses real tree-sitter AST) | ✅ |
+| `list_symbols` | List symbols in a file (regex/text matching) | ✅ |
 | `read_symbol` | Read a single symbol's full source | ✅ |
 | `find_references` | Find all references to a symbol | ✅ |
 | `trace_callers` | Reverse call graph BFS | ✅ |
@@ -147,6 +207,8 @@ Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provi
 | `blast_radius` | Change impact analysis (transitive closure) | ✅ |
 | `web_search` | Web search | ✅ |
 | `web_fetch` | Fetch URL → Markdown | ✅ |
+| `repo_map` | Repo outline via tree-sitter + PageRank (token-budgeted) | ✅ |
+| `lsp_query` | LSP stdio client: definition/hover/references/call_hierarchy/diagnostic | ✅ |
 
 ### Slash Commands (in `chat`)
 
@@ -155,10 +217,24 @@ Dependency direction (acyclic): `cli → {core, plugin, config} → {tool, provi
 | `/help`, `/h` | Show available commands |
 | `/quit`, `/q` | Quit |
 | `/clear` | Clear conversation history |
+| `/compact` | Manually trigger context compaction |
+| `/cost` | Show accumulated token statistics |
+| `/context` | Show context stats |
 | `/image <path>` | Read an image (metadata + base64) |
-| `/plugin install <git-url>` | Install a plugin repo |
-| `/plugin list` | List installed plugins |
-| `/plugin remove <name>` | Remove a plugin |
+| `/mode [plan|build|auto|yolo]` | Runtime hot-swap sandbox+approval preset |
+| `/agent [name]` | Switch native agent identity (build/plan/general/explore/compaction + custom) |
+| `/effort [low|medium|high]` | reasoning effort control |
+| `/model [ref]` | Switch model (provider name or `provider/model`) |
+| `/plan [task]` / `/plan exit` | Enter/exit Plan mode (read-only + plan file drop) |
+| `/skill [name] [args]` | Invoke skill (no args = list menu) |
+| `/bg [task]` / `/bg list` / `/bg drop N` | Background session management |
+| `/distill [focus]` | Auto-distill recent workflows into skill/command |
+| `/undo` | git reset rollback (whole turn) |
+| `/discard [path]` | Single-file rollback to HEAD |
+| `/diff` `/changes` `/log` | git diff / log / changes view |
+| `/add-dir <path>` | Add writable directory |
+| `/plugin install <url>` / `list` / `remove <name>` | Manage plugins |
+| `/webui` / `/webui stop` | Start/stop webui side-frontend inside TUI |
 
 ### Permission Rules
 
@@ -182,15 +258,76 @@ Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` expanded 
 
 ## Roadmap
 
-See [ROADMAP.md](./ROADMAP.md) for the full plan based on gap analysis with AtomCode.
+See [ROADMAP.md](./ROADMAP.md) for the full plan based on gap analysis with 7 reference agents (AtomCode/OpenCode/MiMo-Code/Qwen-Code/Aider/Codex v3/Plandex).
 
-| Phase | Priority | Description |
-|-------|----------|-------------|
-| Phase 1 | 🔴 P0 | Code graph tools (8) + Web tools (2) |
-| Phase 2 | 🔴 P0 | Session persistence, search_replace, auto_fix |
-| Phase 3 | 🟡 P1 | Skills, project instructions, memory, multi-provider |
-| Phase 4 | 🟢 P2 | Background sessions, bash background, wizard, plugin install |
-| Phase 5 | 🔵 | SSE streaming serve, `/bg` chat wiring, memory BM25, planner+executor |
+| Phase | Priority | Description | Status |
+|-------|----------|-------------|--------|
+| Phase 1 | 🔴 P0 | Code graph tools (8) + Web tools (2) | ✅ |
+| Phase 2 | 🔴 P0 | Session persistence, search_replace, auto_fix | ✅ |
+| Phase 3 | 🟡 P1 | Skills, project instructions, memory, multi-provider | ✅ |
+| Phase 4 | 🟢 P2 | Background sessions, bash background, wizard, plugin install | ✅ |
+| Phase 5 | 🔵 | SSE streaming serve, `/bg` chat wiring, memory BM25, planner+executor | ✅ |
+| Phase 6a | 🔵 | Plan/Build TUI switch, `@file`, `todowrite`, `/undo` | ✅ |
+| Phase 6b/6c | 🔵 | LSP integration, subagent, SQLite persistence, repo_map | ✅ |
+| Phase 7-28 | — | Multi-provider (Claude/Ollama), `/effort`, vision auto-select, nested subagent, git-centric workflow, worktree isolation, bash arity, Token Efficient Mode, dual-axis approval, runtime `/mode` switch, Goal Mode + judge, `/distill`, auto-distill, Plan/Build dual agent, ask_user, Edit History discard, LSP diagnostic, per-agent identity, agent-as-config file, Hook engine, cross-batch loop guard, Skill expand protocol, Skill frontmatter+namespace, per-skill tool ACL, reasoning_content streaming, agent self-verify, `/skill` menu UI, tool output truncation | ✅ |
+
+## Web UI
+
+DTCloud Code Agent 附带一个基于 **Preact + Vite + Tailwind CSS** 的 Web 界面（SPA），支持对话、工具调用、Streaming SSE 实时响应。
+
+### 启动方式
+
+**方式一：TUI 内启动**
+```
+/webui              # 启动 web UI（默认 http://127.0.0.1:18787）
+/webui stop         # 停止 web UI
+```
+
+**方式二：独立 CLI 子命令**
+```bash
+dtcode webui                    # 默认 http://127.0.0.1:18787
+dtcode webui --addr 0.0.0.0:8787  # 自定义地址
+```
+
+### 认证流程
+
+1. 服务端生成一次性 UUID token
+2. 自动打开浏览器：`http://127.0.0.1:18787/?token=<uuid>`
+3. 后端验证 token → 设置 HttpOnly cookie → 重定向到 `/`
+4. 后续请求凭 cookie 自动认证
+5. `/webui stop` 清除 token 并停止服务器
+
+### 开发模式
+
+设置环境变量 `DTCODE_WEBUI_DEV=http://localhost:5173` 可将所有 webui 请求重定向到 Vite dev server（热重载）：
+
+```bash
+DTCODE_WEBUI_DEV=http://localhost:5173 dtcode webui
+```
+
+### 技术栈
+
+| 层 | 技术 |
+|----|------|
+| 前端框架 | Preact 10.x |
+| 构建工具 | Vite 6.x |
+| 样式 | Tailwind CSS 3.x |
+| Markdown | marked + DOMPurify |
+| 后端框架 | Axum (Rust) |
+| 静态资源 | rust-embed 编译时嵌入 |
+| 端口 | 18787（TUI 内嵌）/ 8787（独立 serve） |
+
+### 构建
+
+前端 SPA 在 `webui/` 目录下，`build.rs` 在编译 Rust 时自动执行：
+
+```bash
+cd webui/
+npm install
+npm run build     # 输出到 webui/dist/
+```
+
+`rust-embed` 在编译时将 `dist/` 目录嵌入二进制，运行时无需额外文件。
 
 ## Development
 

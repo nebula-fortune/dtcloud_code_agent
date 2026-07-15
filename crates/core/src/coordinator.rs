@@ -7,20 +7,26 @@
 use crate::agent::{Agent, AgentConfig, PermissionGate};
 use crate::error::{CoreError, Result};
 use crate::goal_judge::{self, GoalJudgement};
+use crate::network::NetworkSandbox;
 use crate::provider::Provider;
 use crate::sandbox::FileSandbox;
-use crate::network::NetworkSandbox;
 use crate::tool::Registry;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// Coordinator configuration.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CoordinatorConfig {
     /// Planner model agent config.
     pub planner_config: AgentConfig,
     /// Executor model agent config.
     pub executor_config: AgentConfig,
+    /// Optional permission gate shared by both agents.
+    pub permission_gate: Option<Arc<dyn PermissionGate>>,
+    /// Optional file sandbox shared by both agents.
+    pub sandbox: Option<Arc<dyn FileSandbox>>,
+    /// Optional network sandbox shared by both agents.
+    pub network_sandbox: Option<Arc<dyn NetworkSandbox>>,
 }
 
 /// Coordinator: orchestrates two models (planner + executor) for complex tasks.
@@ -53,39 +59,14 @@ impl Coordinator {
         executor_tools: Arc<Registry>,
         config: CoordinatorConfig,
     ) -> Self {
-        Self::with_gates(
-            planner_provider,
-            executor_provider,
-            planner_tools,
-            executor_tools,
-            config,
-            None,
-            None,
-            None,
-        )
-    }
-
-    /// Create a coordinator with a permission gate, file sandbox, and network
-    /// sandbox that are shared by both the planner and executor agents.
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_gates(
-        planner_provider: Arc<dyn Provider>,
-        executor_provider: Arc<dyn Provider>,
-        planner_tools: Arc<Registry>,
-        executor_tools: Arc<Registry>,
-        config: CoordinatorConfig,
-        permission_gate: Option<Arc<PermissionGate>>,
-        sandbox: Option<Arc<dyn FileSandbox>>,
-        network_sandbox: Option<Arc<dyn NetworkSandbox>>,
-    ) -> Self {
         let planner = Agent::new(planner_provider, planner_tools, config.planner_config)
-            .with_permission_gate_arc(permission_gate.clone())
-            .with_sandbox(sandbox.clone())
-            .with_network_sandbox(network_sandbox.clone());
+            .with_permission_gate_arc(config.permission_gate.clone())
+            .with_sandbox(config.sandbox.clone())
+            .with_network_sandbox(config.network_sandbox.clone());
         let executor = Agent::new(executor_provider, executor_tools, config.executor_config)
-            .with_permission_gate_arc(permission_gate)
-            .with_sandbox(sandbox)
-            .with_network_sandbox(network_sandbox);
+            .with_permission_gate_arc(config.permission_gate)
+            .with_sandbox(config.sandbox)
+            .with_network_sandbox(config.network_sandbox);
         let cancel = CancellationToken::new();
 
         Self {
@@ -228,7 +209,9 @@ impl Coordinator {
             return Err(CoreError::Cancelled);
         }
 
-        let plan = self.last_assistant_content(&self.planner).unwrap_or_default();
+        let plan = self
+            .last_assistant_content(&self.planner)
+            .unwrap_or_default();
         if plan.is_empty() {
             tracing::warn!("goal planner produced no output, falling back to direct execution");
             return self.executor.run(&goal_context).await;
@@ -270,21 +253,36 @@ impl Coordinator {
         if let Some(judge) = self.judge_provider.clone() {
             if new_checkpoint_summary.is_some() {
                 match Self::evaluate_goal(&judge, &goal).await {
-                    Ok(GoalJudgement { satisfied: true, reason }) => {
+                    Ok(GoalJudgement {
+                        satisfied: true,
+                        reason,
+                    }) => {
                         if render {
                             eprintln!(
                                 "\n\x1b[1;32m✓ Goal judged COMPLETE: {}\x1b[0m",
-                                if reason.is_empty() { "(no reason given)" } else { &reason }
+                                if reason.is_empty() {
+                                    "(no reason given)"
+                                } else {
+                                    &reason
+                                }
                             );
                         }
-                        let _ = crate::goal::set_goal_status(goal_id, crate::goal::GoalStatus::Done);
+                        let _ =
+                            crate::goal::set_goal_status(goal_id, crate::goal::GoalStatus::Done);
                         tracing::info!(goal_id, reason, "goal judged complete");
                     }
-                    Ok(GoalJudgement { satisfied: false, reason }) => {
+                    Ok(GoalJudgement {
+                        satisfied: false,
+                        reason,
+                    }) => {
                         if render {
                             eprintln!(
                                 "\n\x1b[1;33m⏳ Goal not yet complete: {}\x1b[0m",
-                                if reason.is_empty() { "(no reason given)" } else { &reason }
+                                if reason.is_empty() {
+                                    "(no reason given)"
+                                } else {
+                                    &reason
+                                }
                             );
                         }
                     }
@@ -337,16 +335,27 @@ mod tests {
                 max_steps: 3,
                 system_prompt: "plan".into(),
                 session_id: "s1".into(),
+                max_subagent_depth: 1,
+                context_window: 0,
+            auto_mode: false,
             },
             executor_config: AgentConfig {
                 max_steps: 10,
                 system_prompt: "exec".into(),
                 session_id: "s2".into(),
+                max_subagent_depth: 1,
+                context_window: 0,
+            auto_mode: false,
             },
+            permission_gate: None,
+            sandbox: None,
+            network_sandbox: None,
         };
-        let debug = format!("{cfg:?}");
-        assert!(debug.contains("s1"));
-        assert!(debug.contains("s2"));
+        assert_eq!(cfg.planner_config.session_id, "s1");
+        assert_eq!(cfg.executor_config.session_id, "s2");
+        assert!(cfg.permission_gate.is_none());
+        assert!(cfg.sandbox.is_none());
+        assert!(cfg.network_sandbox.is_none());
     }
 
     #[test]
@@ -401,12 +410,21 @@ mod tests {
                 max_steps: 1,
                 system_prompt: "p".into(),
                 session_id: "p".into(),
+                max_subagent_depth: 1,
+                context_window: 0,
+            auto_mode: false,
             },
             executor_config: AgentConfig {
                 max_steps: 1,
                 system_prompt: "e".into(),
                 session_id: "e".into(),
+                max_subagent_depth: 1,
+                context_window: 0,
+            auto_mode: false,
             },
+            permission_gate: None,
+            sandbox: None,
+            network_sandbox: None,
         };
 
         let coord = Coordinator::new(provider.clone(), provider, tools.clone(), tools, config);

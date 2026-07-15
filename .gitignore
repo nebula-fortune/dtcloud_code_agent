@@ -15,3 +15,17 @@ Thumbs.db
 # Env
 .env
 dtcloud-code.toml
+
+# WebUI frontend
+webui/node_modules/
+webui/dist/
+
+# AtomCode local-scope configs (machine-specific)
+.atomcode/local/
+desktop/src-tauri/target/
+desktop/node_modules/
+desktop/dist/
+
+# Windows cross-compile build output (scripts/build-windows.sh)
+dist-windows/
+dtcode-v*-windows-*.zip

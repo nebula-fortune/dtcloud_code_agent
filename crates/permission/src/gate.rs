@@ -12,9 +12,18 @@
 //! 3. The Gate struct, `prompt_approval` and `SessionGrants` were previously dead
 //!    code — CLI built inline closures instead. Gate now exposes
 //!    `into_permission_gate()` to unify those three call sites.
+//!
+//! As of the async-trait conversion, [`Gate`] implements
+//! [`PermissionGate`](dtcloud_code_core::agent::PermissionGate) directly. The
+//! `interactive: bool` flag was replaced with an injected
+//! [`Approver`](crate::approver::Approver): `StdinApprover` for `--simple` chat
+//! (blocking stdin read moved onto `spawn_blocking`), a TUI approver for the
+//! default ratatui UI (renders a modal in the alternate screen). Non-interactive
+//! callers (`serve`, `run`) pass `None` and an `Ask` decision fails closed.
 
-use crate::approver::{prompt_approval, Approval, SessionGrants};
+use crate::approver::{Approval, Approver, SessionGrants, StdinApprover};
 use crate::policy::{Decision, Policy};
+use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 
 /// Canonical tool family names used by user-facing permission rules.
@@ -87,35 +96,65 @@ pub fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
 
 /// The permission gate: decides whether a tool call is allowed.
 ///
-/// `interactive` controls how `Decision::Ask` is resolved:
-/// - `true`  → prompt the user via the approver; remember the grant for the
-///   rest of the session (so we don't re-prompt on every call).
-/// - `false` → deny. Auto-allowing an `ask` decision silently defeats the
-///   entire policy (the previous behaviour).
+/// `approver` controls how `Decision::Ask` is resolved:
+/// - `Some(approver)` → delegate the prompt to the approver (the TUI renders a
+///   modal; `StdinApprover` blocks on a TTY). Grants remembered for the
+///   session via [`SessionGrants`] so we don't re-prompt on every call.
+/// - `None` → deny. Auto-allowing an `ask` decision silently defeats the
+///   entire policy, so the fail-closed path is the only safe default for
+///   non-interactive hosts (`serve`, `run`).
 pub struct Gate {
     policy: Policy,
-    interactive: bool,
+    approver: Option<Arc<dyn Approver>>,
     grants: Arc<Mutex<SessionGrants>>,
 }
 
 impl Gate {
+    /// Build a non-interactive gate. `Ask` decisions fail closed — used by
+    /// `serve` / `run` where there is no TTY to prompt against.
     #[must_use]
-    pub fn new(policy: Policy, interactive: bool) -> Self {
+    pub fn new(policy: Policy) -> Self {
+        Self::with_approver(policy, None)
+    }
+
+    /// Build an interactive gate backed by a given approver. The `--simple`
+    /// chat path passes `Some(Arc::new(StdinApprover))`; the TUI passes its
+    /// own modal-based approver.
+    #[must_use]
+    pub fn with_approver(policy: Policy, approver: Option<Arc<dyn Approver>>) -> Self {
         Self {
             policy,
-            interactive,
+            approver,
             grants: Arc::new(Mutex::new(SessionGrants::new())),
         }
     }
 
-    /// Whether this gate will prompt on `Ask` decisions.
+    /// Back-compat constructor preserving the old `(policy, interactive)`
+    /// shape. `interactive=true` wires up [`StdinApprover`]; `false` is
+    /// equivalent to [`Gate::new`]. Internal callers should prefer the
+    /// explicit `with_approver` form.
+    #[must_use]
+    pub fn new_stdin(policy: Policy, interactive: bool) -> Self {
+        if interactive {
+            Self::with_approver(policy, Some(Arc::new(StdinApprover)))
+        } else {
+            Self::new(policy)
+        }
+    }
+
+    /// Whether this gate has any way to prompt on `Ask` decisions.
     #[must_use]
     pub fn is_interactive(&self) -> bool {
-        self.interactive
+        self.approver.is_some()
     }
 
     /// Check whether a tool call is permitted.
-    pub fn check(
+    ///
+    /// Kept as an inherent `async fn` (not part of the trait) so the unit
+    /// tests can exercise the policy path directly. The
+    /// [`PermissionGate`](dtcloud_code_core::agent::PermissionGate) impl below
+    /// is a one-line delegation.
+    pub async fn check(
         &self,
         tool_name: &str,
         read_only: bool,
@@ -148,9 +187,9 @@ impl Gate {
         match decision {
             Decision::Allow => Ok(()),
             Decision::Deny => Err(format!("tool '{tool_name}' is denied by permission policy")),
-            Decision::Ask => {
-                if self.interactive {
-                    let approval = prompt_approval(tool_name, &subject, read_only);
+            Decision::Ask => match &self.approver {
+                Some(approver) => {
+                    let approval = approver.prompt(tool_name, &subject, read_only).await;
                     match approval {
                         Approval::AllowOnce => Ok(()),
                         Approval::AllowSession => {
@@ -169,27 +208,36 @@ impl Gate {
                         }
                         Approval::Deny => Err(format!("tool '{tool_name}' denied by user")),
                     }
-                } else {
-                    // Non-interactive (serve / run / --simple): an explicit
-                    // `ask` policy must NOT silently become allow. Default to
-                    // deny with a clear reason.
-                    Err(format!(
-                        "tool '{tool_name}' requires approval (policy=ask) but no interactive prompt is available"
-                    ))
                 }
-            }
+                None => Err(format!(
+                    "tool '{tool_name}' requires approval (policy=ask) but no interactive prompt is available"
+                )),
+            },
         }
     }
+}
 
-    /// Adapt this gate into the boxed-closure shape the Agent expects, so the
-    /// CLI can build one Gate and hand it to `Agent::with_permission_gate`.
-    #[must_use]
-    pub fn into_permission_gate(self) -> dtcloud_code_core::agent::PermissionGate {
-        // Wrap in Arc so every invocation shares one Policy + SessionGrants
-        // instead of cloning the Policy on each tool call.
-        let this = Arc::new(self);
-        Box::new(move |tool_name, read_only, args| this.check(tool_name, read_only, args))
+#[async_trait]
+impl dtcloud_code_core::agent::PermissionGate for Gate {
+    async fn check(
+        &self,
+        tool_name: &str,
+        read_only: bool,
+        args: &serde_json::Value,
+    ) -> std::result::Result<(), String> {
+        // Delegate to the inherent async fn so the policy + grant logic has
+        // exactly one implementation, shared with the unit tests.
+        Gate::check(self, tool_name, read_only, args).await
     }
+}
+
+/// Convenience: wrap a [`Gate`] in `Arc<dyn PermissionGate>` — the shape
+/// `Agent::with_permission_gate_arc` expects. Replaces the old
+/// `into_permission_gate` (which returned a `Box<dyn Fn>`); the explicit
+/// `Arc` makes the sharing semantics visible at the call site.
+#[must_use]
+pub fn gate_arc(gate: Gate) -> Arc<dyn dtcloud_code_core::agent::PermissionGate> {
+    Arc::new(gate)
 }
 
 /// Pick the more restrictive of two decisions (Deny > Ask > Allow).
@@ -201,32 +249,35 @@ mod tests {
         crate::policy::policy_from_config(mode, &[], &[], &[])
     }
 
-    #[test]
-    fn non_interactive_ask_denies() {
+    #[tokio::test]
+    async fn non_interactive_ask_denies() {
         // Regression: previously Ask returned Ok(()) unconditionally.
-        let gate = Gate::new(policy("ask"), false);
-        let res = gate.check("Bash", false, &serde_json::json!({ "command": "ls" }));
+        let gate = Gate::new(policy("ask"));
+        let res = gate
+            .check("Bash", false, &serde_json::json!({ "command": "ls" }))
+            .await;
         assert!(res.is_err(), "non-interactive ask must deny, got {res:?}");
     }
 
-    #[test]
-    fn deny_rule_blocks() {
+    #[tokio::test]
+    async fn deny_rule_blocks() {
         // Note: bash commands are arity-normalized before rule matching, so
         // `rm -rf /tmp/x` becomes `rm` (rm has arity 1). The deny rule must be
         // written against the normalized form — `Bash(rm:*)` matches any `rm`.
-        let p =
-            crate::policy::policy_from_config("allow", &["Bash(rm:*)".to_string()], &[], &[]);
-        let gate = Gate::new(p, false);
-        let res = gate.check(
-            "Bash",
-            false,
-            &serde_json::json!({ "command": "rm -rf /tmp/x" }),
-        );
+        let p = crate::policy::policy_from_config("allow", &["Bash(rm:*)".to_string()], &[], &[]);
+        let gate = Gate::new(p);
+        let res = gate
+            .check(
+                "Bash",
+                false,
+                &serde_json::json!({ "command": "rm -rf /tmp/x" }),
+            )
+            .await;
         assert!(res.is_err());
     }
 
-    #[test]
-    fn bash_arity_normalization_lets_prefix_rule_match_flagged_command() {
+    #[tokio::test]
+    async fn bash_arity_normalization_lets_prefix_rule_match_flagged_command() {
         // Regression / value test for arity normalization (OpenCode port):
         // `npm run dev --force` normalizes to `npm run dev`, so a prefix rule
         // `Bash(npm run:*)` matches without the user enumerating every flag.
@@ -235,42 +286,44 @@ mod tests {
         // actually it does start with it, but flags in the *middle* or a
         // different order would break; the canonical win is that the rule
         // matches the *arity-canonical* form).
-        let p = crate::policy::policy_from_config(
-            "deny",
-            &[],
-            &["Bash(npm run:*)".to_string()],
-            &[],
-        );
-        let gate = Gate::new(p, false);
-        let res = gate.check(
-            "Bash",
-            false,
-            &serde_json::json!({ "command": "npm run dev -- --force" }),
-        );
+        let p =
+            crate::policy::policy_from_config("deny", &[], &["Bash(npm run:*)".to_string()], &[]);
+        let gate = Gate::new(p);
+        let res = gate
+            .check(
+                "Bash",
+                false,
+                &serde_json::json!({ "command": "npm run dev -- --force" }),
+            )
+            .await;
         assert!(res.is_ok(), "normalized prefix rule should match: {res:?}");
     }
 
-    #[test]
-    fn read_only_tools_default_allow() {
-        let gate = Gate::new(policy("ask"), false);
-        let res = gate.check(
-            "read_file",
-            true,
-            &serde_json::json!({ "file_path": "/etc/hosts" }),
-        );
+    #[tokio::test]
+    async fn read_only_tools_default_allow() {
+        let gate = Gate::new(policy("ask"));
+        let res = gate
+            .check(
+                "read_file",
+                true,
+                &serde_json::json!({ "file_path": "/etc/hosts" }),
+            )
+            .await;
         assert!(res.is_ok(), "read-only should be allowed: {res:?}");
     }
 
-    #[test]
-    fn family_alias_matches_edit_rule() {
+    #[tokio::test]
+    async fn family_alias_matches_edit_rule() {
         // README documents `Edit(docs/**)`; the real tool is `edit_file`.
         let p = crate::policy::policy_from_config("deny", &[], &["Edit(docs/**)".to_string()], &[]);
-        let gate = Gate::new(p, false);
-        let res = gate.check(
-            "edit_file",
-            false,
-            &serde_json::json!({ "file_path": "docs/readme.md" }),
-        );
+        let gate = Gate::new(p);
+        let res = gate
+            .check(
+                "edit_file",
+                false,
+                &serde_json::json!({ "file_path": "docs/readme.md" }),
+            )
+            .await;
         assert!(res.is_ok(), "Edit rule should match edit_file: {res:?}");
     }
 }

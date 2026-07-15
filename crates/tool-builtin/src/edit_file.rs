@@ -2,10 +2,41 @@
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
+use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
+use std::sync::Arc;
 
-pub struct EditFile;
+///档B remote workspace: when `remote` is `Some`, edits over SSH by reading
+/// the远端 file (`cat`), computing the replacement locally (same match-count
+/// validation as the local path), then writing the new content back over the
+/// SSH stdin (`tee > path`). This keeps the安全-by-construction match checks
+/// (`old_string` unique, count == 0 → error) identical to local — the agent
+/// sees the same errors regardless of where the file lives. Multi-file
+/// `search_replace` over SSH is intentionally refused (留档C, too many
+/// round-trips for one-shot SSH); `edit_file` is single-file so it's proxied.
+pub struct EditFile {
+    remote: Option<Arc<RemoteTarget>>,
+}
+
+impl EditFile {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { remote: None }
+    }
+
+    #[must_use]
+    pub fn with_remote(mut self, target: Arc<RemoteTarget>) -> Self {
+        self.remote = Some(target);
+        self
+    }
+}
+
+impl Default for EditFile {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -47,6 +78,51 @@ impl Tool for EditFile {
         let args: Args = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
+
+        //档B remote workspace: read远端 → compute replacement locally → write
+        // back远端. We reuse the local match-count validation unchanged so the
+        // agent sees identical errors regardless of file location. `tee` writes
+        // stdin to the path atomically (no partial-write risk mid-stream).
+        if let Some(remote) = &self.remote {
+            let read_cmd = format!("cat {}", crate::remote_fs::shell_quote(&args.path));
+            let content = crate::remote_fs::execute_ssh(remote, &read_cmd).await?;
+            // Strip the trailing render noise (exit code etc.) — `cat` success
+            // is silent, so `content` here is the file's bytes verbatim.
+
+            let count = content.matches(&args.old_string).count();
+            if count == 0 {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "old_string not found in {}",
+                    args.path
+                )));
+            }
+            if count > 1 && !args.replace_all {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "old_string found {} times in {}; set replace_all=true or make old_string unique",
+                    count, args.path
+                )));
+            }
+            let new_content = if args.replace_all {
+                content.replace(&args.old_string, &args.new_string)
+            } else {
+                content.replacen(&args.old_string, &args.new_string, 1)
+            };
+
+            let write_cmd = format!(
+                "tee {} > /dev/null",
+                crate::remote_fs::shell_quote(&args.path)
+            );
+            let out =
+                crate::remote_fs::execute_ssh_stdin(remote, &write_cmd, new_content.as_bytes())
+                    .await?;
+            if out.contains("[exit code:") && !out.contains("[exit code: 0]") {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "failed to write {}: {}",
+                    args.path, out
+                )));
+            }
+            return Ok(format!("Replaced {} occurrence(s) in {}", count, args.path));
+        }
 
         let content = tokio::fs::read_to_string(&args.path).await.map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!(
@@ -112,7 +188,7 @@ mod tests {
         tokio::fs::write(&path, "hello world\nfoo bar\n")
             .await
             .unwrap();
-        let out = EditFile
+        let out = EditFile::new()
             .execute(serde_json::json!({
                 "path": path.to_str().unwrap(),
                 "old_string": "world",
@@ -130,7 +206,7 @@ mod tests {
     async fn edit_ambiguous_match_without_replace_all_errors() {
         let path = unique_tmp_path("ambig.txt");
         tokio::fs::write(&path, "foo foo foo\n").await.unwrap();
-        let err = EditFile
+        let err = EditFile::new()
             .execute(serde_json::json!({
                 "path": path.to_str().unwrap(),
                 "old_string": "foo",
@@ -150,7 +226,7 @@ mod tests {
     async fn edit_replace_all_replaces_every_occurrence() {
         let path = unique_tmp_path("all.txt");
         tokio::fs::write(&path, "foo foo foo\n").await.unwrap();
-        let out = EditFile
+        let out = EditFile::new()
             .execute(serde_json::json!({
                 "path": path.to_str().unwrap(),
                 "old_string": "foo",
@@ -169,7 +245,7 @@ mod tests {
     async fn edit_old_string_not_found_errors() {
         let path = unique_tmp_path("missing.txt");
         tokio::fs::write(&path, "hello\n").await.unwrap();
-        let err = EditFile
+        let err = EditFile::new()
             .execute(serde_json::json!({
                 "path": path.to_str().unwrap(),
                 "old_string": "absent",
@@ -183,10 +259,15 @@ mod tests {
 
     #[tokio::test]
     async fn edit_invalid_args_errors() {
-        let err = EditFile
+        let err = EditFile::new()
             .execute(serde_json::json!({ "path": "/tmp/x" }))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid args"));
+    }
+
+    #[test]
+    fn default_is_local_only() {
+        assert!(EditFile::default().remote.is_none());
     }
 }

@@ -1,5 +1,16 @@
 //! Interactive approver: prompts the user for permission decisions.
+//!
+//! Two implementations live elsewhere:
+//! - [`StdinApprover`] (below) — used by the `--simple` chat path and any
+//!   context with a line-buffered TTY. It wraps the legacy blocking
+//!   [`prompt_approval`] in `spawn_blocking` so an `async` runtime stays free.
+//! - The TUI's own approver (in `crates/cli/src/tui/approver.rs`) — renders a
+//!   modal in the alternate screen and awaits a keypress channel.
+//!
+//! Both implement the async [`Approver`] trait; [`Gate`](crate::Gate) is
+//! agnostic to which one it gets.
 
+use async_trait::async_trait;
 use std::io::{self, BufRead, Write};
 
 /// The user's choice for a permission prompt.
@@ -15,24 +26,55 @@ pub enum Approval {
     Deny,
 }
 
+/// Async approver: how a [`Gate`](crate::Gate) resolves a policy `Ask`.
+///
+/// Implementations own whatever I/O they need (a TTY, a TUI channel, an HTTP
+/// round-trip) and never block the caller's runtime — slow prompts are
+/// expected to `.await` internally.
+#[async_trait]
+pub trait Approver: Send + Sync {
+    /// Ask the user whether a tool call may proceed.
+    async fn prompt(&self, tool_name: &str, subject: &str, read_only: bool) -> Approval;
+}
+
+/// Approver that talks to a line-buffered TTY via the legacy blocking
+/// [`prompt_approval`]. Used by the `--simple` chat path; the blocking stdin
+/// read is moved onto a blocking thread so the tokio runtime is not stalled.
+pub struct StdinApprover;
+
+#[async_trait]
+impl Approver for StdinApprover {
+    async fn prompt(&self, tool_name: &str, subject: &str, read_only: bool) -> Approval {
+        let tool_name = tool_name.to_owned();
+        let subject = subject.to_owned();
+        tokio::task::spawn_blocking(move || prompt_approval(&tool_name, &subject, read_only))
+            .await
+            .unwrap_or(Approval::Deny)
+    }
+}
+
 /// Prompt the user for a tool approval decision (interactive mode).
+///
+/// Legacy blocking entry point. New code should go through the async
+/// [`Approver`] trait (e.g. [`StdinApprover`]); this `fn` is kept so the
+/// `spawn_blocking` wrapper can reuse the exact prompt text and behaviour.
 #[must_use]
 pub fn prompt_approval(tool_name: &str, subject: &str, read_only: bool) -> Approval {
     eprintln!();
     if read_only {
-        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (read-only)");
+        eprintln!("\x1b[1;33m⚠ 需要授权:\x1b[0m \x1b[1m{tool_name}\x1b[0m（只读）");
     } else {
-        eprintln!("\x1b[1;33m⚠ Permission needed:\x1b[0m \x1b[1m{tool_name}\x1b[0m (writes)");
+        eprintln!("\x1b[1;33m⚠ 需要授权:\x1b[0m \x1b[1m{tool_name}\x1b[0m（写入）");
     }
     if !subject.is_empty() {
-        eprintln!("  Subject: {subject}");
+        eprintln!("  操作: {subject}");
     }
     eprintln!();
-    eprintln!("  \x1b[1m1\x1b[0m) Allow once");
-    eprintln!("  \x1b[1m2\x1b[0m) Allow for session");
-    eprintln!("  \x1b[1m3\x1b[0m) Always allow (persist)");
-    eprintln!("  \x1b[1m4\x1b[0m) Deny");
-    eprint!("\n  Choice [1]: ");
+    eprintln!("  \x1b[1m1\x1b[0m) 允许一次");
+    eprintln!("  \x1b[1m2\x1b[0m) 本次会话允许");
+    eprintln!("  \x1b[1m3\x1b[0m) 始终允许（持久化）");
+    eprintln!("  \x1b[1m4\x1b[0m) 拒绝");
+    eprint!("\n  选择 [1]: ");
 
     io::stderr().flush().ok();
 

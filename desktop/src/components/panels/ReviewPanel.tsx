@@ -1,0 +1,63 @@
+import { useState, useEffect, useRef } from "react";
+import { tauriCodeReview, onReviewEvent } from "../../lib/tauri";
+import { Icon } from "../common/Icons";
+import { renderMarkdown } from "../../lib/markdown";
+
+export function ReviewPanel() {
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState("");
+  const unlistenRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => { if (unlistenRef.current) unlistenRef.current(); };
+  }, []);
+
+  const handleReview = async () => {
+    setRunning(true);
+    setResult("");
+    try {
+      const unlisten = await onReviewEvent((data) => {
+        if (data === "__DONE__") {
+          setRunning(false);
+          if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
+        } else if (data === "__ERROR__") {
+          setRunning(false);
+          if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
+        } else {
+          setResult((prev) => prev + data);
+        }
+      });
+      unlistenRef.current = unlisten;
+      await tauriCodeReview();
+    } catch {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
+        <Icon name="review" size={16} className="text-primary" />
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">AI 代码审查</span>
+        <button onClick={handleReview} disabled={running}
+          className="ml-auto px-3 py-1 text-white rounded text-xs disabled:opacity-50"
+          style={{ background: "var(--color-primary)" }}>
+          {running ? "审查中..." : "开始审查"}
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4">
+        {result ? (
+          <div className="md-content text-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(result) }} />
+        ) : (
+          <div className="flex items-center justify-center h-full text-muted text-sm">
+            <div className="text-center">
+              <Icon name="review" size={32} className="mx-auto mb-2 opacity-50" />
+              <p>点击"开始审查"进行 AI 代码审查</p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

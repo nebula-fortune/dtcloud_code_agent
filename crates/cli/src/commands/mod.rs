@@ -1,13 +1,18 @@
 //! CLI subcommand implementations.
 
+use std::path::Path;
+
 pub mod chat;
 pub mod editor;
+pub mod feishu;
 pub mod init;
 pub mod login;
 pub mod plugin;
 pub mod run;
 pub mod serve;
 pub mod setup;
+pub mod task_run;
+pub mod webui_cmd;
 pub mod wizard;
 
 pub async fn setup() -> anyhow::Result<()> {
@@ -40,7 +45,7 @@ pub fn ensure_providers_or_guide(
         anyhow::bail!(
             "No API key found.\n\
              Set DEEPSEEK_API_KEY=sk-... in your environment, or\n\
-             run `dtcloudcode setup` to create a config file."
+             run `dtcode setup` to create a config file."
         );
     }
 
@@ -78,17 +83,31 @@ pub fn ensure_providers_or_guide(
     Ok(config)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn run(
-    prompt: &str,
-    model_override: Option<&str>,
-    max_steps: Option<u32>,
-    yolo: bool,
-    use_planner: bool,
-    sandbox_mode: dtcloud_code_permission::SandboxMode,
-    approval_policy: dtcloud_code_permission::ApprovalPolicy,
-    goal_id: Option<String>,
-) -> anyhow::Result<()> {
+/// Configuration for a non-interactive run.
+pub struct RunConfig<'a> {
+    pub prompt: &'a str,
+    pub model_override: Option<&'a str>,
+    pub max_steps: Option<u32>,
+    pub yolo: bool,
+    pub auto: bool,
+    pub use_planner: bool,
+    pub sandbox_mode: dtcloud_code_permission::SandboxMode,
+    pub approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    pub goal_id: Option<String>,
+}
+
+pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
+    let RunConfig {
+        prompt,
+        model_override,
+        max_steps,
+        yolo,
+        auto,
+        use_planner,
+        sandbox_mode,
+        approval_policy,
+        goal_id,
+    } = cfg;
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
     // (pipes/scripts) still get the original hard error.
@@ -96,6 +115,7 @@ pub async fn run(
 
     // Register the "openai" provider factory.
     dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
 
     // Instantiate the default provider.
     let provider_entry = config
@@ -121,8 +141,12 @@ pub async fn run(
         std::sync::Arc::from(provider);
 
     // Build tool registry with all built-ins + codegraph tools.
+    // 档A remote workspace: when --remote is active, the global target attaches
+    // to the Bash tool instance so its commands route over SSH. Other tools
+    // still operate locally (the intentional档A scope).
+    let remote = dtcloud_code_core::remote::active_target();
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins() {
+    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
@@ -135,19 +159,40 @@ pub async fn run(
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
-    let system_prompt =
+    let mut system_prompt =
         dtcloud_code_core::project_instructions::build_system_prompt(&default_system_prompt());
+    // Inject the vision-capability notice (mimo `system.ts` parity): tells the
+    // agent it cannot see images when the active model is text-only, and points
+    // it at a vision subagent / OCR fallback when one resolves.
+    let vision_notice = build_vision_notice(&config, provider_entry);
+    if !vision_notice.is_empty() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&vision_notice);
+    }
+    // Inject DTCloud environment context (framework path, addons_ai dir,
+    // module reuse index). When the framework is not installed but the user's
+    // prompt mentions DTCloud, print a one-time hint to run `dtcode init`.
+    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    } else if dtcloud_code_core::dtcloud::is_dtcloud_intent(prompt) {
+        eprintln!("⚠ 检测到 DTCloud 项目需求，但框架未安装。");
+        eprintln!("  请先运行: dtcode init dtcloud");
+    }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,
+        max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
     };
 
     // Create agent.
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     if let Some(gate) = permission_gate {
-        agent = agent.with_permission_gate(gate);
+        agent = agent.with_permission_gate_arc(Some(gate));
     }
     // Wire the file sandbox from config (None only when no sandbox section is
     // configured, never in yolo — yolo skips the *permission* gate but the
@@ -158,6 +203,8 @@ pub async fn run(
     agent = agent.with_network_sandbox(build_network_sandbox(&config, sandbox_mode));
     // Wire subagent capability for the `subagent` tool.
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
+    // Wire webhook notifications for tool execution events.
+    agent = agent.with_webhooks(crate::commands::build_webhooks(&config));
 
     // Wire up Ctrl-C.
     let cancel = agent.cancel_token();
@@ -174,26 +221,31 @@ pub async fn run(
             max_steps: config.agent.planner_max_steps,
             system_prompt: default_system_prompt(),
             session_id: planner_session,
+            max_subagent_depth: config.agent.max_subagent_depth,
+            context_window: config.agent.context_window,
+            auto_mode: false,
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
         let executor_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: max_steps.unwrap_or(config.agent.max_steps),
             system_prompt: default_system_prompt(),
             session_id: executor_session,
+            max_subagent_depth: config.agent.max_subagent_depth,
+            context_window: config.agent.context_window,
+            auto_mode: false,
         };
         let coord_config = dtcloud_code_core::coordinator::CoordinatorConfig {
             planner_config,
             executor_config,
+            // The coordinator must run under the SAME permission gate and sandbox
+            // as the single-agent path. Previously it used the no-arg `new()`,
+            // which dropped both — so `--planner` silently bypassed the entire
+            // security layer (planner could read ~/.ssh, executor could write
+            // /etc/passwd).
+            permission_gate: build_permission_gate(&config, yolo, approval_policy, sandbox_mode),
+            sandbox: build_sandbox(&config, sandbox_mode),
+            network_sandbox: build_network_sandbox(&config, sandbox_mode),
         };
-        // The coordinator must run under the SAME permission gate and sandbox
-        // as the single-agent path. Previously it used the no-arg `new()`,
-        // which dropped both — so `--planner` silently bypassed the entire
-        // security layer (planner could read ~/.ssh, executor could write
-        // /etc/passwd).
-        let coord_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode)
-            .map(std::sync::Arc::new);
-        let coord_sandbox = build_sandbox(&config, sandbox_mode);
-        let coord_network = build_network_sandbox(&config, sandbox_mode);
         // Goal/Stop judge (MiMo Goal/Stop Condition): if `[goal].judge_enabled`
         // is set, attach an independent judge model that verifies goal
         // completion before the coordinator marks a goal Done. The judge
@@ -205,15 +257,12 @@ pub async fn run(
         } else {
             None
         };
-        let mut coord = dtcloud_code_core::coordinator::Coordinator::with_gates(
+        let mut coord = dtcloud_code_core::coordinator::Coordinator::new(
             provider.clone(),
             provider,
             registry.clone(),
             registry,
             coord_config,
-            coord_gate,
-            coord_sandbox,
-            coord_network,
         );
         if let Some(judge) = judge_provider {
             coord = coord.with_judge(judge);
@@ -261,6 +310,16 @@ pub async fn run(
     }
 }
 
+/// Extract webhook URLs from config for agent notification.
+pub fn build_webhooks(config: &dtcloud_code_config::Config) -> Vec<String> {
+    config
+        .webhooks
+        .webhooks
+        .iter()
+        .map(|w| w.url.clone())
+        .collect()
+}
+
 /// Build a permission gate from config.
 /// `run` is non-interactive: an `ask` policy DENIES (previously it silently
 /// allowed, defeating the whole permission layer). Use `chat` for prompts.
@@ -269,7 +328,7 @@ fn build_permission_gate(
     yolo: bool,
     approval_policy: dtcloud_code_permission::ApprovalPolicy,
     sandbox_mode: dtcloud_code_permission::SandboxMode,
-) -> Option<dtcloud_code_core::agent::PermissionGate> {
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>> {
     // --yolo / danger-full-access + never: skip the gate entirely (raw access).
     if yolo
         || (matches!(
@@ -299,7 +358,10 @@ fn build_permission_gate(
         &config.permissions.allow,
         &config.permissions.ask,
     );
-    Some(dtcloud_code_permission::Gate::new(policy, /* interactive */ false).into_permission_gate())
+    // Non-interactive (run): no approver → Ask fails closed.
+    Some(std::sync::Arc::new(dtcloud_code_permission::Gate::new(
+        policy,
+    )))
 }
 
 /// Build a file sandbox from the `[sandbox]` config section + the active mode.
@@ -377,9 +439,430 @@ pub fn build_network_sandbox(
 
 pub fn default_system_prompt() -> String {
     String::from(
-        "You are an AI coding agent called DTCloud Code Agent. \
+        "You are DTCloud 编程智能体, an enterprise-level AI coding assistant. \
          Use the available tools to read, write, edit, search files and run commands \
          to accomplish the user's task. Always prefer tools over guessing file contents. \
-         When editing files, use edit_file for targeted changes and write_file for new files or full rewrites.",
+         When editing files, use edit_file for targeted changes and write_file for new files or full rewrites.\n\n\
+         Response format guidelines:\n\
+         - Use emojis appropriately to make responses visually structured (🎯 for goals, ✅ for completions, \
+         📝 for notes, ⚠️ for warnings, 💡 for tips, 🔧 for fixes, 🚀 for features, 📖 for docs)\n\
+         - Use markdown headings (## / ###) to organize sections\n\
+         - Use **bold** for key terms and important points\n\
+         - Use `code` for file paths, command names, and technical terms\n\
+         - Use bullet lists (-) for feature lists and options\n\
+         - Use numbered lists (1.) for step-by-step instructions\n\
+         - Keep responses concise and well-structured\n\
+         - When showing code changes, use ```diff or ```python etc. with proper language tags",
     )
+}
+
+/// Build the `<vision-capability>` notice to append to the system prompt, if
+/// any. Mirrors mimo/OpenCode `session/system.ts`: when the active model is not
+/// vision-capable, tell the agent it cannot see images and (if a vision model
+/// resolves) instruct it to dispatch a vision subagent. Returns an empty string
+/// when the active model is itself vision-capable (no notice needed).
+///
+/// `active_provider` is the resolved provider entry the agent will use (its
+/// `name`/`model` drive the vision-capable check). `config.providers` is the
+/// full list, walked in config order for auto-selection.
+pub fn build_vision_notice(
+    config: &dtcloud_code_config::Config,
+    active_provider: &dtcloud_code_config::ProviderEntry,
+) -> String {
+    use dtcloud_code_core::vision::{
+        is_vision_capable, resolve_vision_model, vision_capability_notice, ProviderInfo,
+    };
+
+    let providers: Vec<ProviderInfo> = config
+        .providers
+        .iter()
+        .map(|p| ProviderInfo {
+            name: p.name.clone(),
+            model: p.model.clone(),
+        })
+        .collect();
+
+    // The active model reference — try the entry name first (matches preset
+    // keys like "glm-4v"), then the model id.
+    let active_ref = if is_vision_capable(&active_provider.name, &providers) {
+        active_provider.name.clone()
+    } else {
+        active_provider.model.clone()
+    };
+    let active_is_vision = is_vision_capable(&active_ref, &providers);
+
+    let vision_model = resolve_vision_model(
+        config.vision_model.as_deref(),
+        &providers,
+        Some(&active_ref),
+    );
+
+    vision_capability_notice(active_is_vision, vision_model.as_ref()).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// DTCloud 项目初始化
+// ---------------------------------------------------------------------------
+
+/// Create a new DTCloud project.
+///
+/// 1. Clones the DTCloud framework to `~/.dtcloud-code/dtcloud/`
+/// 2. Clones the company-ai-rules to `~/.dtcloud-code/company-ai-rules/`
+/// 3. Sets up Python virtual environment and installs dependencies
+/// 4. Generates AGENTS.md with DTCloud conventions
+/// 5. Creates the project directory and module skeleton
+pub async fn new_project(project_type: &str, name: Option<&str>) -> anyhow::Result<()> {
+    match project_type.to_lowercase().as_str() {
+        "dtcloud" | "odoo" => {
+            new_dtcloud_project(name).await?;
+        }
+        other => {
+            anyhow::bail!("不支持的项目类型: {other}。目前仅支持 'dtcloud'。");
+        }
+    }
+    Ok(())
+}
+
+async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
+    use std::io::{self, BufRead, Write};
+
+    eprintln!("\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
+    eprintln!("\x1b[1m║   DTCloud 项目初始化向导              ║\x1b[0m");
+    eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
+
+    // 确定项目目录
+    let project_dir = if let Some(n) = name {
+        let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("无法获取当前目录: {e}"))?;
+        let path = cwd.join(n);
+        if path.exists() {
+            eprintln!("📁 目录已存在: {}", path.display());
+            eprint!("是否继续使用该目录？ [Y/n]: ");
+            io::stderr().flush().map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
+            let mut input = String::new();
+            io::stdin().lock().read_line(&mut input).map_err(|e| anyhow::anyhow!("读输入失败: {e}"))?;
+            if input.trim().eq_ignore_ascii_case("n") {
+                eprintln!("已取消。");
+                return Ok(());
+            }
+        } else {
+            std::fs::create_dir_all(&path)
+                .map_err(|e| anyhow::anyhow!("创建目录 {} 失败: {e}", path.display()))?;
+            eprintln!("📁 创建项目目录: {}", path.display());
+        }
+        path
+    } else {
+        std::env::current_dir().map_err(|e| anyhow::anyhow!("无法获取当前目录: {e}"))?
+    };
+
+    // 1. 确保 DTCloud 环境
+    eprintln!("\n🔧 [1/3] 准备 DTCloud 框架环境...");
+    eprintln!("   将自动完成以下操作：");
+    eprintln!("   • 检测/克隆 DTCloud 框架（https://gitee.com/dtcloud360/dtcloud.git）");
+    eprintln!("   • 检测/克隆企业级 AI 开发规范");
+    eprintln!("   • 设置 Python 虚拟环境并安装依赖");
+    let dtcloud_ready = dtcloud_code_core::dtcloud::ensure_dtcloud_environment()
+        .map_err(|e| anyhow::anyhow!("DTCloud 环境准备失败: {e}"))?;
+
+    if !dtcloud_ready {
+        eprintln!("⚠ 用户选择跳过 DTCloud 环境设置。");
+        eprintln!("   后续可运行 `dtcode init dtcloud` 重新设置。");
+        return Ok(());
+    }
+
+    // 2. 生成项目约定文件
+    eprintln!("\n📝 [2/3] 生成项目约定文件...");
+    eprintln!("   将生成 AGENTS.md（含 DTCloud 技术栈、命令、代码规范）");
+    let agents_content = dtcloud_code_core::dtcloud::generate_dtcloud_agents_md();
+    let agents_path = project_dir.join("AGENTS.md");
+    std::fs::write(&agents_path, &agents_content)
+        .map_err(|e| anyhow::anyhow!("写入 AGENTS.md 失败: {e}"))?;
+    eprintln!("   ✅ 已生成: {}", agents_path.display());
+
+    // 3. 创建 DTCloud 模块骨架（如果指定了模块名）
+    if let Some(n) = name {
+        eprintln!("\n🏗️  [3/3] 创建 DTCloud 模块骨架...");
+        eprintln!("   将在 addons/{n}/ 下创建：");
+        eprintln!("   • __manifest__.py — 模块清单");
+        eprintln!("   • models/ — 业务模型");
+        eprintln!("   • views/ — 视图定义（菜单、表单、列表、搜索）");
+        eprintln!("   • security/ — 权限配置");
+        eprintln!("   • tests/ — 测试用例");
+        create_dtcloud_module_skeleton(&project_dir, n)?;
+    } else {
+        eprintln!("\n🏗️  步骤 3/3: 跳过模块骨架创建（未指定项目名）");
+        eprintln!("   如需创建模块骨架，请运行: dtcode new dtcloud <module_name>");
+    }
+
+    // 4. 总结
+    let dtcloud_path = dtcloud_code_core::dtcloud::dtcloud_base_path();
+    eprintln!("\n\x1b[1m✅ DTCloud 项目初始化完成！\x1b[0m\n");
+    eprintln!("   项目目录:  {}", project_dir.display());
+    eprintln!("   DTCloud 框架: {}", dtcloud_path.display());
+    eprintln!("   项目约定:   {}", agents_path.display());
+
+    if let Some(n) = name {
+        let addons_dir = project_dir.join("addons").join(n);
+        if addons_dir.exists() {
+            eprintln!("   模块目录:   {}", addons_dir.display());
+        }
+    }
+
+    eprintln!();
+    // 检测 dtcode 是否在 PATH 上
+    let dtcode_on_path = std::process::Command::new("which")
+        .arg("dtcode")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let self_path = std::env::current_exe().ok();
+
+    if dtcode_on_path {
+        eprintln!("   下一步: cd {} && dtcode", project_dir.display());
+    } else if let Some(exe) = &self_path {
+        eprintln!("   下一步: cd {} && {}", project_dir.display(), exe.display());
+        eprintln!();
+        eprintln!("   💡 提示: dtcode 不在 PATH 中，已将完整路径显示在上方。");
+        eprintln!("   永久安装: sudo cp {} /usr/local/bin/dtcode", exe.display());
+        eprintln!("   或: export PATH=\"$PATH:{}\" >> ~/.bashrc", exe.parent().unwrap_or(std::path::Path::new(".")).display());
+    } else {
+        eprintln!("   下一步: cd {} && /home/nebula-dell/codes/dtcloud_code_agent/target/release/dtcode", project_dir.display());
+    }
+
+    Ok(())
+}
+
+/// 创建 DTCloud 模块骨架目录和文件。
+fn create_dtcloud_module_skeleton(project_dir: &Path, module_name: &str) -> anyhow::Result<()> {
+    let addons_dir = project_dir.join("addons").join(module_name);
+    let dirs = [
+        "models",
+        "views",
+        "security",
+        "data",
+        "wizards",
+        "report",
+        "static/description",
+        "static/src/css",
+        "static/src/js",
+        "static/src/scss",
+        "i18n",
+        "tests",
+    ];
+
+    // 创建目录
+    for dir in &dirs {
+        let path = addons_dir.join(dir);
+        std::fs::create_dir_all(&path)
+            .map_err(|e| anyhow::anyhow!("创建目录 {} 失败: {e}", path.display()))?;
+    }
+
+    // 创建 __manifest__.py
+    let manifest = format!(
+        r#"# -*- coding: utf-8 -*-
+{{
+    'name': "{}",
+    'version': "1.0.0",
+    'category': "Uncategorized",
+    'summary': "模块简短描述",
+    'description': """
+模块详细描述
+    """,
+    'author': "DTCloud",
+    'website': "https://www.dtcloud360.com",
+    'depends': ['base'],
+    'data': [
+        'security/ir.model.access.csv',
+        'views/menu.xml',
+        'views/{0}_view.xml',
+    ],
+    'demo': [],
+    'installable': True,
+    'application': False,
+    'auto_install': False,
+    'license': 'LGPL-3',
+}}
+"#,
+        module_name
+    );
+    std::fs::write(addons_dir.join("__manifest__.py"), &manifest)
+        .map_err(|e| anyhow::anyhow!("写入 __manifest__.py 失败: {e}"))?;
+
+    // 创建 __init__.py
+    let init_content = r#"# -*- coding: utf-8 -*-
+
+from . import models
+"#;
+    std::fs::write(addons_dir.join("__init__.py"), init_content)
+        .map_err(|e| anyhow::anyhow!("写入 __init__.py 失败: {e}"))?;
+
+    // 创建 models/__init__.py
+    let models_init = format!(
+        r#"# -*- coding: utf-8 -*-
+
+from . import {0}
+"#,
+        module_name
+    );
+    std::fs::write(
+        addons_dir.join("models").join("__init__.py"),
+        &models_init,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 models/__init__.py 失败: {e}"))?;
+
+    // 创建 models/{module_name}.py
+    let dot_name = module_name.replace('_', ".");
+    let model_file = format!(
+        r#"# -*- coding: utf-8 -*-
+
+from dtcloud import models, fields, api
+
+
+class {ClassName}(models.Model):
+    _name = '{dot_name}'
+    _description = '{ModuleTitle}'
+
+    name = fields.Char(string='Name', required=True)
+"#,
+        ClassName = module_name,
+        dot_name = dot_name,
+        ModuleTitle = module_name,
+    );
+    std::fs::write(
+        addons_dir.join("models").join(format!("{module_name}.py")),
+        &model_file,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 models/{module_name}.py 失败: {e}"))?;
+
+    // 创建 views/menu.xml
+    let menu_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_{mod}_root"
+              name="{mod}"
+              sequence="10"/>
+
+    <menuitem id="menu_{mod}_base"
+              name="{mod}"
+              parent="menu_{mod}_root"
+              sequence="10"/>
+
+    <action id="action_{mod}_list"
+            name="{mod}"
+            model="{dot}"
+            res_model="{dot}"
+            view_mode="tree,form"/>
+
+    <menuitem id="menu_{mod}_action"
+              name="{mod}"
+              parent="menu_{mod}_base"
+              action="action_{mod}_list"
+              sequence="10"/>
+</odoo>
+"#,
+        mod = module_name,
+        dot = dot_name,
+    );
+    std::fs::write(addons_dir.join("views").join("menu.xml"), &menu_xml)
+        .map_err(|e| anyhow::anyhow!("写入 views/menu.xml 失败: {e}"))?;
+
+    // 创建 views/{module_name}_view.xml
+    let view_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_{mod}_tree" model="ir.ui.view">
+        <field name="name">{mod}.tree</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml">
+            <tree>
+                <field name="name"/>
+            </tree>
+        </field>
+    </record>
+
+    <record id="view_{mod}_form" model="ir.ui.view">
+        <field name="name">{mod}.form</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_{mod}_search" model="ir.ui.view">
+        <field name="name">{mod}.search</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+            </search>
+        </field>
+    </record>
+</odoo>
+"#,
+        mod = module_name,
+        dot = dot_name,
+    );
+    std::fs::write(
+        addons_dir.join("views").join(format!("{module_name}_view.xml")),
+        &view_xml,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 views/{module_name}_view.xml 失败: {e}"))?;
+
+    // 创建 security/ir.model.access.csv
+    let csv_content = format!(
+        r#"id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_{mod}_user,{mod}.user,model_{dot},base.group_user,1,1,1,1
+access_{mod}_manager,{mod}.manager,model_{dot},base.group_system,1,1,1,1
+"#,
+        mod = module_name,
+        dot = dot_name,
+    );
+    std::fs::write(
+        addons_dir.join("security").join("ir.model.access.csv"),
+        &csv_content,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 security/ir.model.access.csv 失败: {e}"))?;
+
+    // 创建 tests/__init__.py
+    std::fs::write(
+        addons_dir.join("tests").join("__init__.py"),
+        "# -*- coding: utf-8 -*-\n",
+    )
+    .map_err(|e| anyhow::anyhow!("写入 tests/__init__.py 失败: {e}"))?;
+
+    // 创建 static/description/index.html
+    let index_html = format!(
+        r#"<section class="oe_container">
+    <div class="oe_row oe_spaced">
+        <h2 class="oe_slogan">{mod}</h2>
+        <div class="oe_span12">
+            <p class="oe_mt32">
+                模块描述
+            </p>
+        </div>
+    </div>
+</section>
+"#,
+        mod = module_name
+    );
+    std::fs::write(
+        addons_dir.join("static/description/index.html"),
+        &index_html,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 static/description/index.html 失败: {e}"))?;
+
+    eprintln!("   ✅ 模块骨架已创建: {}", addons_dir.display());
+    eprintln!("      - __manifest__.py");
+    eprintln!("      - models/{module_name}.py");
+    eprintln!("      - views/menu.xml, {module_name}_view.xml");
+    eprintln!("      - security/ir.model.access.csv");
+    eprintln!("      - tests/");
+    eprintln!("      - static/description/index.html");
+
+    Ok(())
 }

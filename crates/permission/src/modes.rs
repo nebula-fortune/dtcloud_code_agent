@@ -14,8 +14,7 @@
 use std::str::FromStr;
 
 /// Filesystem access level the agent operates under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxMode {
     /// Agent can read files but every write is blocked. Ideal for planning,
@@ -82,8 +81,7 @@ impl FromStr for SandboxMode {
 /// write" — it means "auto-apply edits, still ask before bash". See
 /// [`ApprovalPolicy::dual_legacy_modes`] for the per-axis breakdown the gate
 /// consumes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalPolicy {
     /// Treat the working directory as untrusted. Ask before any non-read-only
@@ -200,25 +198,25 @@ impl ModePreset {
                 name: "plan",
                 sandbox: SandboxMode::ReadOnly,
                 approval: ApprovalPolicy::Untrusted,
-                desc: "read-only + ask: safe review/exploration",
+                desc: "只读 + 询问：安全审查/探索",
             },
             ModePreset {
                 name: "build",
                 sandbox: SandboxMode::WorkspaceWrite,
                 approval: ApprovalPolicy::OnRequest,
-                desc: "workspace-write + Auto Edit: edits apply, commands still ask",
+                desc: "工作区写入 + 自动编辑：编辑生效，命令仍需确认",
             },
             ModePreset {
                 name: "auto",
                 sandbox: SandboxMode::WorkspaceWrite,
                 approval: ApprovalPolicy::Never,
-                desc: "workspace-write + never ask: hands-off automation",
+                desc: "工作区写入 + 从不询问：全自动执行",
             },
             ModePreset {
                 name: "yolo",
                 sandbox: SandboxMode::DangerFullAccess,
                 approval: ApprovalPolicy::Never,
-                desc: "full access + never ask: isolated env only",
+                desc: "完全访问 + 从不询问：仅限隔离环境",
             },
         ]
     }
@@ -235,7 +233,7 @@ impl ModePreset {
     /// rendering trivially auditable.
     #[must_use]
     pub fn help_text() -> String {
-        let mut s = String::from("Available modes (name -> sandbox + approval):\n");
+        let mut s = String::from("可用模式 (名称 -> 沙箱 + 审批):\n");
         for p in Self::all() {
             s.push_str("  /mode ");
             s.push_str(p.name);
@@ -247,7 +245,7 @@ impl ModePreset {
             s.push_str(p.desc);
             s.push('\n');
         }
-        s.push_str("\nSwitch with: /mode <name>   (example: /mode plan)");
+        s.push_str("\n切换方式: /mode <名称>   (例如: /mode plan)");
         s
     }
 
@@ -277,9 +275,9 @@ pub fn parse_mode_command(args: &str) -> Result<Option<ModePreset>, String> {
     match ModePreset::by_name(args) {
         Some(p) => Ok(Some(p)),
         None => {
-            let mut msg = String::from("unknown mode '");
+            let mut msg = String::from("未知模式 '");
             msg.push_str(args);
-            msg.push_str("'.\n");
+            msg.push_str("'\n");
             msg.push_str(&ModePreset::help_text());
             Err(msg)
         }
@@ -353,7 +351,10 @@ mod tests {
         assert_eq!("read-only".parse(), Ok(SandboxMode::ReadOnly));
         assert_eq!("readonly".parse(), Ok(SandboxMode::ReadOnly));
         assert_eq!("workspace-write".parse(), Ok(SandboxMode::WorkspaceWrite));
-        assert_eq!("danger-full-access".parse(), Ok(SandboxMode::DangerFullAccess));
+        assert_eq!(
+            "danger-full-access".parse(),
+            Ok(SandboxMode::DangerFullAccess)
+        );
     }
 
     #[test]
@@ -418,8 +419,7 @@ mod tests {
     #[test]
     fn resolve_dual_modes_config_overrides_axis() {
         // Config pins bash=deny → overrides the OnRequest default (ask).
-        let (gen, edit, bash) =
-            resolve_dual_modes(ApprovalPolicy::OnRequest, "", "deny");
+        let (gen, edit, bash) = resolve_dual_modes(ApprovalPolicy::OnRequest, "", "deny");
         assert_eq!(gen, "ask");
         assert_eq!(edit, Some("allow")); // edit still auto (policy default)
         assert_eq!(bash, Some("deny")); // bash pinned deny by config
@@ -467,7 +467,10 @@ mod tests {
     fn preset_by_name_case_insensitive() {
         assert_eq!(ModePreset::by_name("plan").map(|p| p.name), Some("plan"));
         assert_eq!(ModePreset::by_name("BUILD").map(|p| p.name), Some("build"));
-        assert_eq!(ModePreset::by_name("  Yolo  ").map(|p| p.name), Some("yolo"));
+        assert_eq!(
+            ModePreset::by_name("  Yolo  ").map(|p| p.name),
+            Some("yolo")
+        );
         assert!(ModePreset::by_name("nonsense").is_none());
     }
 
@@ -488,7 +491,7 @@ mod tests {
     #[test]
     fn parse_mode_command_unknown_returns_helpful_error() {
         let err = parse_mode_command("bogus").unwrap_err();
-        assert!(err.contains("unknown mode 'bogus'"));
+        assert!(err.contains("未知模式 'bogus'"));
         assert!(err.contains("/mode plan"));
     }
 

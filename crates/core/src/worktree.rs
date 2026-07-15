@@ -71,7 +71,11 @@ impl Worktree {
     /// The worktree is created under `~/.dtcloud-code/worktrees/<branch-basename>/`.
     /// We deliberately do **not** create it inside the source repo (git forbids
     /// nested worktrees anyway and it would pollute the user's tree).
-    #[allow(clippy::missing_errors_doc)]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorktreeError`] if the repository cannot be resolved, the
+    /// branch already exists, or git worktree creation fails.
     pub fn create(source_repo: &Path, branch: &str) -> Result<Self, WorktreeError> {
         // Resolve the main repo root from wherever the user is. `git rev-parse
         // --show-toplevel` returns the canonical top-level for both the main
@@ -87,11 +91,7 @@ impl Worktree {
         // Place the worktree under ~/.dtcloud-code/worktrees/<basename>. Using
         // the branch basename (after the last `/`) keeps paths short while
         // staying unique because branch names are unique.
-        let basename = branch
-            .rsplit('/')
-            .next()
-            .unwrap_or(branch)
-            .to_string();
+        let basename = branch.rsplit('/').next().unwrap_or(branch).to_string();
         let parent = worktree_root_dir();
         std::fs::create_dir_all(&parent).ok();
         let path = parent.join(basename);
@@ -100,7 +100,14 @@ impl Worktree {
         // and check it out in the new worktree.
         Self::git_in(
             &main_repo,
-            &["worktree", "add", "-b", branch, &path.to_string_lossy(), "HEAD"],
+            &[
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                &path.to_string_lossy(),
+                "HEAD",
+            ],
         )?;
 
         Ok(Self {
@@ -233,7 +240,12 @@ fn branch_exists(repo: &Path, branch: &str) -> Result<bool, WorktreeError> {
     let out = Command::new("git")
         .args(["-C"])
         .arg(repo)
-        .args(["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ])
         .output()
         .map_err(|e| WorktreeError::Spawn(e.to_string()))?;
     // git exits 0 if the ref exists, non-zero otherwise.
@@ -279,7 +291,11 @@ mod tests {
             // Unique-ish: pid + counter + prefix.
             static C: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let n = C.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            p.push(format!("dtcloud-wt-test-{prefix}-{}-{}", std::process::id(), n));
+            p.push(format!(
+                "dtcloud-wt-test-{prefix}-{}-{}",
+                std::process::id(),
+                n
+            ));
             std::fs::create_dir_all(&p).unwrap();
             Self(p)
         }
@@ -359,7 +375,15 @@ mod tests {
         let list = run_git(&repo.0, &["worktree", "list"]);
         assert!(list.contains(&*wt.path().to_string_lossy()));
         // Clean up explicitly so the TempDir drop doesn't race with git locks.
-        let _ = run_git(&repo.0, &["worktree", "remove", "--force", &wt.path().to_string_lossy()]);
+        let _ = run_git(
+            &repo.0,
+            &[
+                "worktree",
+                "remove",
+                "--force",
+                &wt.path().to_string_lossy(),
+            ],
+        );
         let _ = run_git(&repo.0, &["branch", "-D", &branch]);
     }
 
@@ -379,8 +403,19 @@ mod tests {
         let _ = run_git(&repo.0, &["branch", "-D", &branch]);
         let wt = Worktree::create(&repo.0, &branch).unwrap();
         let err = Worktree::create(&repo.0, &branch).unwrap_err();
-        assert!(matches!(err, WorktreeError::BranchExists(_)), "got: {err:?}");
-        let _ = run_git(&repo.0, &["worktree", "remove", "--force", &wt.path().to_string_lossy()]);
+        assert!(
+            matches!(err, WorktreeError::BranchExists(_)),
+            "got: {err:?}"
+        );
+        let _ = run_git(
+            &repo.0,
+            &[
+                "worktree",
+                "remove",
+                "--force",
+                &wt.path().to_string_lossy(),
+            ],
+        );
         let _ = run_git(&repo.0, &["branch", "-D", &branch]);
     }
 
@@ -404,7 +439,10 @@ mod tests {
             "kept branch must still exist"
         );
         // Manual cleanup.
-        let _ = run_git(&repo.0, &["worktree", "remove", "--force", &path.to_string_lossy()]);
+        let _ = run_git(
+            &repo.0,
+            &["worktree", "remove", "--force", &path.to_string_lossy()],
+        );
         let _ = run_git(&repo.0, &["branch", "-D", &branch]);
     }
 
@@ -442,7 +480,15 @@ mod tests {
         assert!(notice.contains("merge"), "got: {notice}");
         assert!(notice.contains("worktree remove"), "got: {notice}");
         assert!(notice.contains(&branch), "got: {notice}");
-        let _ = run_git(&repo.0, &["worktree", "remove", "--force", &wt.path().to_string_lossy()]);
+        let _ = run_git(
+            &repo.0,
+            &[
+                "worktree",
+                "remove",
+                "--force",
+                &wt.path().to_string_lossy(),
+            ],
+        );
         let _ = run_git(&repo.0, &["branch", "-D", &branch]);
     }
 

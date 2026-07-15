@@ -6,7 +6,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_FILE_PATH\"; case \"$f\" in *.rs) cd /opt/DeepSeek-Rust && rustfmt \"$f\" 2>/dev/null; cargo clippy --quiet 2>&1 | head -20 ;; esac"
+            "command": "f=\"$CLAUDE_FILE_PATH\"; case \"$f\" in *.rs) rustfmt \"$f\" 2>/dev/null; cargo clippy --quiet 2>&1 | head -20 ;; esac"
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_FILE_PATH\"; case \"$f\" in */tests/*|*_test.rs) crate_dir=$(echo \"$f\" | grep -oP 'crates/[^/]+' | head -1); [ -n \"$crate_dir\" ] && { crate_name=$(echo \"$crate_dir\" | sed 's|crates/|dtcloud-code-|'); cargo test -p \"$crate_name\" --quiet 2>&1 | tail -10; } ;; esac"
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_FILE_PATH\"; case \"$f\" in */Cargo.toml|*.rs) cargo check --workspace --quiet 2>&1 | head -20 ;; esac"
           }
         ]
       }
@@ -17,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "case \"$CLAUDE_FILE_PATH\" in */Cargo.lock|*/reasonix.toml) echo 'BLOCKED: lock/core config — 请人工确认后再改' >&2; exit 2 ;; esac"
+            "command": "case \"$CLAUDE_FILE_PATH\" in */Cargo.lock|*/reasonix.toml|*/.env|*/.env.*) echo 'BLOCKED: secrets/lock/config — 请人工确认后再改' >&2; exit 2 ;; esac"
           }
         ]
       }

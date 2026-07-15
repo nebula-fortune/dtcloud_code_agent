@@ -19,8 +19,7 @@ use regex::Regex;
 use std::str::FromStr;
 
 /// Coarse network egress preset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NetworkMode {
     /// All egress permitted. **Default** — preserves the pre-network-sandbox
@@ -146,16 +145,15 @@ impl NetworkPolicy {
     pub fn check_url(&self, raw: &str) -> Result<(), String> {
         match self.mode {
             NetworkMode::Enabled => Ok(()),
-            NetworkMode::Disabled => Err(format!(
-                "network egress disabled by sandbox (url: {raw})"
-            )),
+            NetworkMode::Disabled => {
+                Err(format!("network egress disabled by sandbox (url: {raw})"))
+            }
             NetworkMode::Restricted => self.check_url_restricted(raw),
         }
     }
 
     fn check_url_restricted(&self, raw: &str) -> Result<(), String> {
-        let (scheme, host) = parse_url_host(raw)
-            .ok_or_else(|| format!("malformed URL: {raw}"))?;
+        let (scheme, host) = parse_url_host(raw).ok_or_else(|| format!("malformed URL: {raw}"))?;
 
         // Scheme allow-list.
         if !self
@@ -230,7 +228,11 @@ impl NetworkSandbox for NetworkPolicy {
 fn parse_url_host(raw: &str) -> Option<(String, String)> {
     let idx = raw.find("://")?;
     let scheme = raw[..idx].trim().to_ascii_lowercase();
-    if scheme.is_empty() || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.') {
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+    {
         return None;
     }
     let rest = &raw[idx + 3..];
@@ -244,7 +246,11 @@ fn parse_url_host(raw: &str) -> Option<(String, String)> {
     // we accept it as host.
     let host = if let Some(stripped) = host_part.strip_prefix('[') {
         // IPv6 literal.
-        stripped.split(']').next().unwrap_or(stripped).to_ascii_lowercase()
+        stripped
+            .split(']')
+            .next()
+            .unwrap_or(stripped)
+            .to_ascii_lowercase()
     } else {
         host_part
             .rsplit_once(':')
@@ -325,7 +331,8 @@ fn contains_bare_network_client(cmd: &str) -> bool {
                 } else {
                     lower.as_bytes()[after_idx]
                 };
-                let boundary_before = matches!(before, b' ' | b'\t' | b';' | b'|' | b'&' | b'(' | b'`');
+                let boundary_before =
+                    matches!(before, b' ' | b'\t' | b';' | b'|' | b'&' | b'(' | b'`');
                 let boundary_after = matches!(after, b' ' | b'\t' | b'\n' | b';' | b'|' | b'&');
                 if boundary_before && boundary_after {
                     return true;
@@ -338,37 +345,46 @@ fn contains_bare_network_client(cmd: &str) -> bool {
 
 /// `scheme://...` — capture the whole URL up to the next whitespace. The
 /// scheme must be at least 1 alphabetic char (no leading digit).
-static URL_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'"`]+"#).expect("URL_RE")
-});
+static URL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'"`]+"#).expect("URL_RE"));
 
 /// Matches a known ssh-style client keyword anywhere in the command (word
 /// boundary on both sides so `scp` doesn't match inside `myscript.sh`).
 static SSH_CLIENT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|[\s;|&(/])(?:ssh|scp|rsync|sftp)\b")
-        .expect("SSH_CLIENT_RE")
+    Regex::new(r"(?i)(?:^|[\s;|&(/])(?:ssh|scp|rsync|sftp)\b").expect("SSH_CLIENT_RE")
 });
 
 /// Matches a git subcommand that commonly implies network transport
 /// (`git clone|pull|push|fetch|remote`) — used as a gate before scanning for
 /// `user@host` shorthand (the `git@github.com:repo` ssh-transport form).
 static GIT_SSH_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|[\s;|&])git\s+(?:clone|pull|push|fetch|remote)\b")
-        .expect("GIT_SSH_RE")
+    Regex::new(r"(?i)(?:^|[\s;|&])git\s+(?:clone|pull|push|fetch|remote)\b").expect("GIT_SSH_RE")
 });
 
 /// `user@host` — captures (1) user, (2) host. Applied only when a network
 /// client keyword is present, so email addresses in unrelated commands don't
 /// false-positive.
-static USER_HOST_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"([A-Za-z0-9_][\w.-]*)@([A-Za-z0-9][\w.-]+)").expect("USER_HOST_RE")
-});
+static USER_HOST_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"([A-Za-z0-9_][\w.-]*)@([A-Za-z0-9][\w.-]+)").expect("USER_HOST_RE"));
 
 /// Network clients whose presence in a command, even without a parseable URL,
 /// indicates egress intent. Used only by the `Disabled` backstop.
 const BARE_NET_CLIENTS: &[&str] = &[
-    "nc", "ncat", "netcat", "telnet", "ftp", "tftp", "dig", "nslookup", "host",
-    "ping", "traceroute", "tracepath", "whois", "nmap", "socat",
+    "nc",
+    "ncat",
+    "netcat",
+    "telnet",
+    "ftp",
+    "tftp",
+    "dig",
+    "nslookup",
+    "host",
+    "ping",
+    "traceroute",
+    "tracepath",
+    "whois",
+    "nmap",
+    "socat",
 ];
 
 #[cfg(test)]
@@ -484,7 +500,9 @@ mod tests {
             allowed_hosts: vec!["api.github.com".into()],
             denied_hosts: Vec::new(),
         };
-        assert!(p.check_url("https://user:pass@api.github.com:8443/v3").is_ok());
+        assert!(p
+            .check_url("https://user:pass@api.github.com:8443/v3")
+            .is_ok());
     }
 
     // ---- check_command (bash egress sniffing) ----
@@ -544,9 +562,7 @@ mod tests {
         assert!(p
             .check_command("curl -sSL https://api.github.com/repos/x/y")
             .is_ok());
-        let err = p
-            .check_command("curl -sSL https://evil.com/x")
-            .unwrap_err();
+        let err = p.check_command("curl -sSL https://evil.com/x").unwrap_err();
         assert!(err.contains("allow-list"), "got: {err}");
     }
 
@@ -568,9 +584,7 @@ mod tests {
         // the command is allowed. We test the explicit ssh form below.
         let _ = err;
         // Explicit ssh invocation IS caught.
-        let err2 = p
-            .check_command("ssh git@github.com 'status'")
-            .unwrap_err();
+        let err2 = p.check_command("ssh git@github.com 'status'").unwrap_err();
         assert!(err2.contains("scheme"), "got: {err2}");
     }
 

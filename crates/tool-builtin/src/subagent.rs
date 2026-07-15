@@ -18,7 +18,7 @@ impl Tool for Subagent {
     }
 
     fn description(&self) -> &'static str {
-        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (general|explore|scout|reviewer), 'task' (the prompt), and optional 'bg' (true to run in background). The sub-agent shares recent conversation context and returns results. Background sub-agents return a tracking ID."
+        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (general|explore|scout|reviewer), 'task' (the prompt), 'mode' (inline|cross_process), and optional 'bg' (true to run in background). The sub-agent shares recent conversation context and returns results. Background sub-agents return a tracking ID."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -37,6 +37,12 @@ impl Tool for Subagent {
                 "bg": {
                     "type": "boolean",
                     "description": "Run in background (returns tracking ID instead of waiting)"
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["inline", "cross_process"],
+                    "default": "inline",
+                    "description": "Execution mode: 'inline' (same process, default), 'cross_process' (fork independent dtcode process for environment tasks)"
                 }
             },
             "required": ["task"]

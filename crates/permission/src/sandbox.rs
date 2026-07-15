@@ -92,9 +92,19 @@ impl Sandbox {
 
         // ReadOnly: reject every write before path checks. The error mentions
         // the preset so the model can surface a useful hint to the user.
+        // EXCEPTION: the plan directory `<workspace>/.dtcloud-code/plans/` is
+        // writable under ReadOnly (对标 OpenCode plan agent's Ruleset
+        // `edit: { "*": "deny", ".opencode/plans/*.md": "allow" }`). This is
+        // the plan agent's落盘 path — `/plan` writes the plan file there so the
+        // user can review/approve before switching to build mode.
         if matches!(self.mode, SandboxMode::ReadOnly) {
+            let plans_dir = self.workspace_root.join(".dtcloud-code").join("plans");
+            let plans_resolved = plans_dir.canonicalize().unwrap_or(plans_dir);
+            if resolved.starts_with(&plans_resolved) {
+                return Ok(());
+            }
             return Err(format!(
-                "write to '{}' blocked by read-only sandbox (switch to --sandbox workspace-write to allow writes)",
+                "write to '{}' blocked by read-only sandbox (switch to --sandbox workspace-write to allow writes; only .dtcloud-code/plans/ is writable under plan mode)",
                 path.display()
             ));
         }
@@ -286,6 +296,23 @@ impl FileSandbox for Sandbox {
     fn check_read(&self, path: &Path) -> std::result::Result<(), String> {
         Sandbox::check_read(self, path)
     }
+
+    /// Plan mode = ReadOnly sandbox (对标 OpenCode plan agent's read-only Ruleset).
+    /// The agent checks this to refuse sub-agent spawns under plan mode.
+    fn is_plan_mode(&self) -> bool {
+        matches!(self.mode, SandboxMode::ReadOnly)
+    }
+
+    /// Plan mode 下放行只读 `explore` 子代理；`general` 子代理全模式放行。
+    /// 对齐需求：SDD 等编排场景需要 general subagent 在 WorkspaceWrite 等模式下也能被 spawn。
+    fn allow_subagent_role(&self, role: &str) -> bool {
+        // general 子代理所有模式都放行（通过 depth budget 控制嵌套层数）
+        if role.eq_ignore_ascii_case("general") {
+            return true;
+        }
+        // explore 子代理在 ReadOnly 模式下放行（计划模式 Phase 1 探查）
+        matches!(self.mode, SandboxMode::ReadOnly) && role.eq_ignore_ascii_case("explore")
+    }
 }
 
 #[cfg(test)]
@@ -410,6 +437,113 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 
+    /// Regression for `/plan` plan-dir exception (对标 OpenCode plan agent's
+    /// `.opencode/plans/*.md: allow` under `edit: "*": "deny"`). ReadOnly sandbox
+    /// must allow writes to `<workspace>/.dtcloud-code/plans/` so the plan agent
+    /// can落盘 its plan, while still blocking every other write.
+    #[test]
+    fn read_only_allows_plans_dir_but_blocks_elsewhere() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_plan");
+        std::fs::create_dir_all(&tmp).unwrap();
+        // Pre-create the plans dir so canonicalize resolves (the exception
+        // canonicalizes lazily; a non-existent dir still matches lexically via
+        // the unwrap_or fallback, but creating it exercises the canonical path).
+        std::fs::create_dir_all(tmp.join(".dtcloud-code").join("plans")).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::ReadOnly);
+
+        // Write to the plans dir is allowed.
+        let plan_file = tmp.join(".dtcloud-code").join("plans").join("fix-bug-1.md");
+        assert!(
+            sb.check_write(&plan_file).is_ok(),
+            "plan dir writes must be allowed under ReadOnly"
+        );
+
+        // Every other write is still blocked.
+        let elsewhere = tmp.join("src.rs");
+        let res = sb.check_write(&elsewhere);
+        let err = res.unwrap_err();
+        assert!(
+            err.contains("plan mode"),
+            "error should hint plan mode, got: {err}"
+        );
+
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn read_only_plans_exception_only_within_workspace() {
+        // A plans dir OUTSIDE the workspace must not be writable even though
+        // it's named `.dtcloud-code/plans` — the exception is scoped to the
+        // workspace root, matching OpenCode's relative-path Ruleset.
+        let tmp = std::env::temp_dir().join("dtcloud_sb_plan_scope");
+        let other = std::env::temp_dir().join("dtcloud_sb_plan_other");
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::create_dir_all(other.join(".dtcloud-code").join("plans")).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::ReadOnly);
+        let outside_plan = other.join(".dtcloud-code").join("plans").join("x.md");
+        let res = sb.check_write(&outside_plan);
+        assert!(
+            res.is_err(),
+            "plans dir outside workspace must not be writable"
+        );
+        std::fs::remove_dir_all(&tmp).ok();
+        std::fs::remove_dir_all(&other).ok();
+    }
+
+    ///档B 軅量 regression:plan mode (ReadOnly) 放行只读 `explore` 子代理对标
+    /// OpenCode plan-mode workflow Phase 1,其余 role 仍拒对标 `task.general: deny`。
+    ///档A 全拒子代理过严,档B 放行 explore 解锁 Phase 1 探查。
+    #[test]
+    fn read_only_allows_explore_subagent_but_blocks_other_roles() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_plan_explore");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sb = sandbox_in(&tmp).with_mode(SandboxMode::ReadOnly);
+        // explore role 放行对标 OpenCode Phase 1
+        assert!(
+            sb.allow_subagent_role("explore"),
+            "ReadOnly must allow 'explore' subagent (档B Phase 1)"
+        );
+        // 大小写无关
+        assert!(
+            sb.allow_subagent_role("EXPLORE"),
+            "allow_subagent_role is case-insensitive"
+        );
+        // general 子代理全模式放行（depth budget 控制嵌套）
+        assert!(
+            sb.allow_subagent_role("general"),
+            "general must be allowed in all modes"
+        );
+        assert!(
+            !sb.allow_subagent_role("scout"),
+            "ReadOnly must deny 'scout' subagent"
+        );
+        assert!(
+            !sb.allow_subagent_role("reviewer"),
+            "ReadOnly must deny 'reviewer' subagent"
+        );
+        assert!(!sb.allow_subagent_role(""), "empty role must be denied");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// regression:非 ReadOnly 模式下 general 放行（depth budget 控制），explore 仍拒。
+    #[test]
+    fn non_read_only_modes_allow_general_but_deny_explore() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_no_explore");
+        std::fs::create_dir_all(&tmp).unwrap();
+        for mode in [SandboxMode::WorkspaceWrite, SandboxMode::DangerFullAccess] {
+            let sb = sandbox_in(&tmp).with_mode(mode);
+            assert!(
+                !sb.allow_subagent_role("explore"),
+                "{mode:?} must not allow explore via this hook (depth budget governs)"
+            );
+            assert!(
+                sb.allow_subagent_role("general"),
+                "{mode:?} must allow general subagent"
+            );
+        }
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
     #[test]
     fn danger_full_access_allows_outside_workspace() {
         let tmp = std::env::temp_dir().join("dtcloud_sb_danger");
@@ -427,8 +561,8 @@ mod tests {
         let git_dir = tmp.join(".git");
         std::fs::create_dir_all(&git_dir).unwrap();
         let sb = sandbox_in(&tmp); // default WorkspaceWrite
-        // A write inside .git/ must be rejected even though .git/ is inside
-        // the workspace root.
+                                   // A write inside .git/ must be rejected even though .git/ is inside
+                                   // the workspace root.
         let res = sb.check_write(&git_dir.join("config"));
         assert!(res.is_err(), ".git must be read-only: {res:?}");
         assert!(
@@ -545,7 +679,10 @@ mod tests {
         )
         .with_mode(SandboxMode::WorkspaceWrite);
         let res = sb.check_write(&abs);
-        assert!(res.is_err(), "read_only_paths via config must block: {res:?}");
+        assert!(
+            res.is_err(),
+            "read_only_paths via config must block: {res:?}"
+        );
         std::fs::remove_dir_all(&tmp).ok();
     }
 

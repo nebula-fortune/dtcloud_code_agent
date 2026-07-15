@@ -339,4 +339,84 @@ mod tests {
         m.remember("key", "updated");
         assert_eq!(m.recall("key"), Some("updated".to_string()));
     }
+
+    #[test]
+    fn test_chinese_text_storage() {
+        let mut m = test_memory();
+        let text = "Rust 是一门系统编程语言，注重安全和性能。";
+        m.remember("zh", text);
+        // Verify storage and retrieval work for Chinese text
+        assert_eq!(m.recall("zh"), Some(text.to_string()));
+        // FTS5 default tokenizer doesn't segment CJK, but the key lookup works
+        assert!(m.recall("zh").unwrap().contains("编程语言"));
+    }
+
+    #[test]
+    fn test_empty_key_remember() {
+        let mut m = test_memory();
+        m.remember("", "empty key value");
+        assert_eq!(m.recall(""), Some("empty key value".to_string()));
+    }
+
+    #[test]
+    fn test_empty_value_remember() {
+        let mut m = test_memory();
+        m.remember("empty-val", "");
+        assert_eq!(m.recall("empty-val"), Some("".to_string()));
+    }
+
+    #[test]
+    fn test_special_characters_in_key() {
+        let mut m = test_memory();
+        m.remember("key-with-dashes", "value1");
+        m.remember("key.with.dots", "value2");
+        m.remember("key/with/slashes", "value3");
+        assert_eq!(m.recall("key-with-dashes"), Some("value1".to_string()));
+        assert_eq!(m.recall("key.with.dots"), Some("value2".to_string()));
+        assert_eq!(m.recall("key/with/slashes"), Some("value3".to_string()));
+    }
+
+    #[test]
+    fn test_large_value_storage() {
+        let mut m = test_memory();
+        let large = "A".repeat(10000);
+        m.remember("large", &large);
+        let stored = m.recall("large").unwrap();
+        assert_eq!(stored.len(), 10000);
+        assert_eq!(stored, large);
+    }
+
+    #[test]
+    fn test_multiple_entries_and_search_ranking() {
+        let mut m = test_memory();
+        m.remember("k1", "Rust async programming with tokio");
+        m.remember("k2", "Rust systems programming");
+        m.remember("k3", "Python async programming");
+        // Search for "rust" should find k1 and k2 but not k3
+        let results = m.search("rust");
+        let keys: Vec<&str> = results.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"k1"), "k1 should match");
+        assert!(keys.contains(&"k2"), "k2 should match");
+        assert!(!keys.contains(&"k3"), "k3 should not match");
+    }
+
+    #[test]
+    fn test_forget_nonexistent_key() {
+        let mut m = test_memory();
+        assert!(!m.forget("i-dont-exist"));
+    }
+
+    #[test]
+    fn test_remember_overwrite_updates_fts() {
+        let mut m = test_memory();
+        m.remember("key", "original content");
+        // Search should find it
+        assert!(!m.search("original").is_empty());
+        // Overwrite
+        m.remember("key", "completely different");
+        // Old content should no longer be searchable
+        assert!(m.search("original").is_empty(), "FTS should reflect new content");
+        // New content should be searchable
+        assert!(!m.search("different").is_empty(), "FTS should find new content");
+    }
 }

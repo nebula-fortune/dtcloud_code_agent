@@ -1,0 +1,241 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { FileNode, GitInfo, SearchResult, ChatEvent, ModelConfig } from "../types";
+
+// ── File Operations ──
+export const tauriListDirectory = (path: string) =>
+  invoke<FileNode[]>("list_directory", { path });
+
+export const tauriReadFile = (path: string) =>
+  invoke<string>("read_file", { path });
+
+export const tauriWriteFile = (path: string, content: string) =>
+  invoke<void>("write_file", { path, content });
+
+export const tauriDeleteFile = (path: string) =>
+  invoke<void>("delete_file", { path });
+
+export const tauriRenameFile = (oldPath: string, newPath: string) =>
+  invoke<void>("rename_file", { oldPath, newPath });
+
+export const tauriSearchFiles = (rootPath: string, query: string) =>
+  invoke<FileNode[]>("search_files", { rootPath, query });
+
+export const tauriGetProjectPath = () =>
+  invoke<string>("get_project_path");
+
+// ── Chat ──
+export const tauriChatSend = (message: string) =>
+  invoke<void>("chat_send", { message });
+
+export const tauriChatCancel = () =>
+  invoke<void>("chat_cancel");
+
+export const tauriChatHistory = () =>
+  invoke<Array<{ role: string; content: string }>>("chat_history");
+
+// ── Terminal ──
+export const tauriTerminalCreate = (cwd?: string) =>
+  invoke<number>("terminal_create", { cwd: cwd ?? null });
+
+export const tauriTerminalWrite = (id: number, data: string) =>
+  invoke<void>("terminal_write", { id, data });
+
+export const tauriTerminalResize = (id: number, cols: number, rows: number) =>
+  invoke<void>("terminal_resize", { id, cols, rows });
+
+export const tauriTerminalKill = (id: number) =>
+  invoke<void>("terminal_kill", { id });
+
+// ── Git ──
+export const tauriGitInfo = () =>
+  invoke<GitInfo>("git_info");
+
+export const tauriGitCommit = (message: string) =>
+  invoke<void>("git_commit", { message });
+
+// ── Code Completion ──
+export const tauriCodeCompletion = (
+  filePath: string, prefix: string, suffix: string, language: string
+) =>
+  invoke<string>("code_completion", { filePath, prefix, suffix, language });
+
+// ── Global Search ──
+export const tauriGlobalSearch = (
+  rootPath: string, query: string, caseSensitive: boolean, regexMode: boolean
+) =>
+  invoke<SearchResult[]>("global_search", { rootPath, query, caseSensitive, regexMode });
+
+// ── Event Listeners ──
+export function onChatEvent(handler: (event: ChatEvent) => void): Promise<UnlistenFn> {
+  return listen<ChatEvent>("chat-event", (e) => handler(e.payload));
+}
+
+export function onTerminalOutput(handler: (data: { id: number; data: string }) => void): Promise<UnlistenFn> {
+  return listen<{ id: number; data: string }>("terminal-output", (e) => handler(e.payload));
+}
+
+// ── Model / Config ──
+export const tauriGetModelConfig = () =>
+  invoke<ModelConfig>("get_model_config");
+
+export const tauriSetModelConfig = (config: ModelConfig) =>
+  invoke<void>("set_model_config", { config });
+
+export const tauriSwitchModel = (modelName: string) =>
+  invoke<string>("switch_model", { modelName });
+
+// ── Git Diff ──
+export const tauriGitDiff = (path: string) =>
+  invoke<string>("git_diff", { path });
+
+export const tauriGitStatus = () =>
+  invoke<Record<string, string>>("git_status");
+
+// ── Review ──
+export const tauriCodeReview = () =>
+  invoke<void>("code_review");
+
+// ── Solo ──
+export const tauriSoloStart = (prompt: string) =>
+  invoke<void>("solo_start", { prompt });
+
+export const tauriSoloConfirm = () =>
+  invoke<void>("solo_confirm");
+
+export const tauriSoloCancel = () =>
+  invoke<void>("solo_cancel");
+
+// ── Tasks ──
+export const tauriTaskCreate = (title: string, prompt: string) =>
+  invoke<string>("task_create", { title, prompt });
+
+export const tauriListTasks = () =>
+  invoke<Array<{ id: string; title: string; status: string }>>("list_tasks");
+
+export const tauriDeleteTask = (id: string) =>
+  invoke<void>("delete_task", { id });
+
+// ── Agents ──
+export const tauriListAgents = () =>
+  invoke<Array<{ name: string; description: string; model?: string; builtin: boolean }>>("list_agents");
+
+export const tauriCreateAgent = (name: string, description: string, systemPrompt: string, model?: string) =>
+  invoke<void>("create_agent", { name, description, systemPrompt, model: model ?? null });
+
+export const tauriDeleteAgent = (name: string) =>
+  invoke<void>("delete_agent", { name });
+
+export const tauriListSubagents = () =>
+  invoke<Array<Record<string, unknown>>>("list_subagents");
+
+export const tauriSubagentRun = (agentName: string, task: string) =>
+  invoke<void>("subagent_run", { agentName, task });
+
+// ── Skills ──
+export const tauriListSkills = () =>
+  invoke<Array<{ name: string; description: string; source: string }>>("list_skills");
+
+export const tauriCreateSkill = (name: string, description: string, content: string) =>
+  invoke<void>("create_skill", { name, description, content });
+
+export const tauriDeleteSkill = (name: string) =>
+  invoke<void>("delete_skill", { name });
+
+// ── Rules ──
+export const tauriListRules = () =>
+  invoke<Array<{ path: string; name: string; content: string }>>("list_rules");
+
+export const tauriSaveRule = (path: string, content: string) =>
+  invoke<void>("save_rule", { path, content });
+
+export const tauriCreateRule = (name: string, content: string) =>
+  invoke<void>("create_rule", { name, content });
+
+export const tauriDeleteRule = (path: string) =>
+  invoke<void>("delete_rule", { path });
+
+// ── Memories ──
+export const tauriListMemories = () =>
+  invoke<Array<{ key: string; value: string }>>("list_memories");
+
+export const tauriSetMemory = (key: string, value: string) =>
+  invoke<void>("set_memory", { key, value });
+
+export const tauriDeleteMemory = (key: string) =>
+  invoke<void>("delete_memory", { key });
+
+// ── MCP ──
+export interface McpServer {
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  source: string;
+}
+
+export const tauriListMcpServers = () =>
+  invoke<McpServer[]>("list_mcp_servers");
+
+export const tauriInstallMcpServer = (gitUrl: string, name?: string) =>
+  invoke<void>("install_mcp_server", { gitUrl, name: name ?? null });
+
+export const tauriUninstallMcpServer = (name: string) =>
+  invoke<void>("uninstall_mcp_server", { name });
+
+// ── Figma ──
+export const tauriFigmaToCode = (figmaUrl: string, framework: string, componentOnly: boolean) =>
+  invoke<void>("figma_to_code", { figmaUrl, framework, componentOnly });
+
+// ── SSH ──
+export const tauriSshTest = (host: string, port: number, user: string, password?: string) =>
+  invoke<string>("ssh_test", { host, port, user, password: password ?? null });
+
+export const tauriSshSave = (name: string, host: string, port: number, user: string) =>
+  invoke<void>("ssh_save", { name, host, port, user });
+
+export const tauriSshDelete = (name: string) =>
+  invoke<void>("ssh_delete", { name });
+
+export const tauriSshList = () =>
+  invoke<Array<{ name: string; host: string; port: number; user: string }>>("ssh_list");
+
+// ── DTCloud ──
+export const tauriDtcloudCreateModule = (moduleName: string, targetDir?: string) =>
+  invoke<string>("dtcloud_create_module", { moduleName, targetDir: targetDir ?? null });
+
+export const tauriDtcloudDeleteModule = (moduleName: string) =>
+  invoke<void>("dtcloud_delete_module", { moduleName });
+
+export const tauriDtcloudListModules = () =>
+  invoke<Array<{ name: string; path: string; version?: string; description?: string }>>("dtcloud_list_modules");
+
+export const tauriDtcloudParseManifest = (modulePath: string) =>
+  invoke<Record<string, unknown>>("dtcloud_parse_manifest", { modulePath });
+
+// ── Additional Event Listeners ──
+export function onReviewEvent(handler: (data: string) => void): Promise<UnlistenFn> {
+  return listen<string>("review-event", (e) => handler(e.payload));
+}
+
+export function onSoloEvent(handler: (data: { event_type: string; data: string }) => void): Promise<UnlistenFn> {
+  return listen<{ event_type: string; data: string }>("solo-event", (e) => handler(e.payload));
+}
+
+export function onTaskEvent(handler: (data: { id: string; status: string; title: string }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; status: string; title: string }>("task-event", (e) => handler(e.payload));
+}
+
+export function onSubagentEvent(handler: (data: string) => void): Promise<UnlistenFn> {
+  return listen<string>("subagent-event", (e) => handler(e.payload));
+}
+
+export function onFigmaEvent(handler: (data: string) => void): Promise<UnlistenFn> {
+  return listen<string>("figma-event", (e) => handler(e.payload));
+}
+
+// ── Window Controls ──
+export const windowMinimize = () => getCurrentWindow().minimize();
+export const windowToggleMaximize = () => getCurrentWindow().toggleMaximize();
+export const windowClose = () => getCurrentWindow().close();

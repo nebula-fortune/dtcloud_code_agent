@@ -50,6 +50,14 @@ impl Session {
         &self.messages
     }
 
+    /// Mutably borrow all messages. Used by the agent run loop to atomically
+    /// swap in a truncated message vec after `truncate::post_process_tool_results`
+    /// — keeps the swap atomic so the next LLM round sees uniform caps applied
+    /// rather than a mix of pre/post-truncation content.
+    pub fn messages_mut(&mut self) -> &mut Vec<Message> {
+        &mut self.messages
+    }
+
     /// Take all messages (for building a request).
     pub fn take_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.messages)
