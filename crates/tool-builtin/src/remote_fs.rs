@@ -22,6 +22,17 @@
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::remote::RemoteTarget;
 
+/// Wall-clock bound (seconds) for a single remote SSH command.
+///
+/// The file-tool SSH helpers (`execute_ssh` / `execute_ssh_raw` /
+/// `execute_ssh_stdin`) wrap their `ssh` await in `tokio::time::timeout` with
+/// this duration so a hung remote (dead host, stalled ControlMaster, frozen
+/// `cat`/`tee`) surfaces as a tool error instead of blocking the agent loop
+/// forever. `ConnectTimeout=10` only bounds TCP connect; this bounds the whole
+/// call. File tools carry no per-call `timeout_seconds` arg (unlike `bash.rs`),
+/// so a module-level default is the right granularity.
+const REMOTE_SSH_TIMEOUT: u64 = 60;
+
 /// Render a remote command's stdout/stderr into a single LLM-facing string,
 /// reusing the bash Token-Efficient cleaner for consistency with档A.
 ///
@@ -107,10 +118,15 @@ pub async fn execute_ssh(target: &RemoteTarget, command: &str) -> Result<String>
         ssh.arg("-p").arg(port.to_string());
     }
     ssh.arg(target.host_arg()).arg(command);
-    let output = ssh
-        .output()
-        .await
-        .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(REMOTE_SSH_TIMEOUT),
+        ssh.output(),
+    )
+    .await
+    .map_err(|_| {
+        CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s"))
+    })?
+    .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
     Ok(render(&output.stdout, &output.stderr, output.status))
 }
 
@@ -137,10 +153,15 @@ pub async fn execute_ssh_raw(target: &RemoteTarget, command: &str) -> Result<Str
         ssh.arg("-p").arg(port.to_string());
     }
     ssh.arg(target.host_arg()).arg(command);
-    let output = ssh
-        .output()
-        .await
-        .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(REMOTE_SSH_TIMEOUT),
+        ssh.output(),
+    )
+    .await
+    .map_err(|_| {
+        CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s"))
+    })?
+    .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
     Ok(render_raw(&output.stdout, &output.stderr, output.status))
 }
 
@@ -190,10 +211,15 @@ pub async fn execute_ssh_stdin(
             .map_err(|e| CoreError::ToolError(format!("failed to close remote stdin: {e}")))?;
     }
 
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|e| CoreError::ToolError(format!("failed to await remote command: {e}")))?;
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(REMOTE_SSH_TIMEOUT),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| {
+        CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s"))
+    })?
+    .map_err(|e| CoreError::ToolError(format!("failed to await remote command: {e}")))?;
     Ok(render(&output.stdout, &output.stderr, output.status))
 }
 

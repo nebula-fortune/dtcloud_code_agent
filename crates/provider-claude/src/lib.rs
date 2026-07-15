@@ -10,10 +10,15 @@
 //! - Tool calls: `tool_use` content blocks; results go back as `tool_result`
 //!   blocks inside a `user` turn (not a `tool` role).
 
+use std::time::Duration;
+
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::message::{Message, Role};
 use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
 use reqwest::Client;
+
+/// 限制连接建立（握手）阶段的挂起，不限制流式响应的整体时长。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub mod streaming;
 
@@ -52,6 +57,12 @@ impl ClaudeProvider {
 
         let base_url = cfg.base_url.trim_end_matches('/').to_string();
 
+        let client = Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .tcp_nodelay(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+
         let max_tokens = cfg
             .extra
             .get("max_tokens")
@@ -65,7 +76,7 @@ impl ClaudeProvider {
             base_url,
             api_key,
             max_tokens,
-            client: Client::new(),
+            client,
         })
     }
 
@@ -105,12 +116,14 @@ impl ClaudeProvider {
         }
         // Reasoning effort hint (the `/effort` slash command). Anthropic uses
         // `thinking.budget_tokens` instead of OpenAI's `reasoning_effort`. The
-        // budget must be < max_tokens; the mapping in `anthropic_budget()`
-        // keeps Low/Medium/High safely under our 8192 default.
+        // budget must be < max_tokens, so clamp it in case a user lowered
+        // `max_tokens` below the default mapping (e.g. 2048 + High=6000 would
+        // otherwise trigger an HTTP 400).
         if let Some(effort) = request.reasoning_effort {
+            let budget_tokens = effort.anthropic_budget().min(self.max_tokens.saturating_sub(1));
             body["thinking"] = serde_json::json!({
                 "type": "enabled",
-                "budget_tokens": effort.anthropic_budget()
+                "budget_tokens": budget_tokens,
             });
         }
         if !request.tools.is_empty() {

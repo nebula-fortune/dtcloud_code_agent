@@ -233,7 +233,7 @@ where
         _state: &S,
     ) -> Result<Self, Self::Rejection> {
         let response_url = extract_response_url(&req);
-        let body_bytes = axum::body::to_bytes(req.into_body(), usize::MAX).await.map_err(|e| {
+        let body_bytes = axum::body::to_bytes(req.into_body(), 1024 * 1024).await.map_err(|e| {
             tracing::error!("Failed to read request body: {}", e);
             axum::Json(serde_json::json!({ "error": "failed to read body" }))
         }).unwrap_or_default();

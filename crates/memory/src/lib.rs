@@ -10,7 +10,9 @@ use std::path::PathBuf;
 /// Memory store: key-value pairs persisted to SQLite with FTS5 full-text search.
 #[derive(Debug)]
 pub struct Memory {
-    db: Connection,
+    /// `None` 表示记忆不可用（DB 打开失败），此时所有方法静默 no-op，
+    /// 绝不让 agent 因记忆子系统崩溃而 panic。
+    db: Option<Connection>,
 }
 
 impl Default for Memory {
@@ -28,13 +30,14 @@ impl Memory {
             std::fs::create_dir_all(parent).ok();
         }
 
-        let db = Connection::open(&path).unwrap_or_else(|e| {
+        let db = Connection::open(&path).or_else(|e| {
             tracing::warn!(error = %e, "failed to open memory db, using in-memory fallback");
-            Connection::open_in_memory().expect("failed to open in-memory SQLite — out of memory?")
+            Connection::open_in_memory()
         });
-
-        // Create tables if they don't exist.
-        db.execute_batch(
+        let db = match db {
+            Ok(db) => {
+                // Create tables if they don't exist.
+                db.execute_batch(
             "CREATE TABLE IF NOT EXISTS entries (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -58,8 +61,16 @@ impl Memory {
             tracing::warn!(error = %e, "failed to create memory schema");
         });
 
-        // Migrate from legacy .md files if they exist.
-        Self::migrate_legacy(&db);
+                // Migrate from legacy .md files if they exist.
+                Self::migrate_legacy(&db);
+                Some(db)
+            }
+            Err(e) => {
+                // 任何 DB 都打不开时进入禁用态，绝不 panic 整个 agent。
+                tracing::error!(error = %e, "failed to open any memory db; memory disabled (no-op)");
+                None
+            }
+        };
 
         Self { db }
     }
@@ -110,8 +121,8 @@ impl Memory {
 
     /// Remember a key-value pair.
     pub fn remember(&mut self, key: &str, value: &str) {
-        if let Err(e) = self
-            .db
+        let Some(db) = &mut self.db else { return };
+        if let Err(e) = db
             .execute(
                 "INSERT OR REPLACE INTO entries (key, value, updated_at) VALUES (?1, ?2, datetime('now'))",
                 params![key, value],
@@ -124,8 +135,8 @@ impl Memory {
     /// Forget a key.
     /// Returns true if the key existed and was removed.
     pub fn forget(&mut self, key: &str) -> bool {
-        self.db
-            .execute("DELETE FROM entries WHERE key = ?1", params![key])
+        let Some(db) = &mut self.db else { return false };
+        db.execute("DELETE FROM entries WHERE key = ?1", params![key])
             .unwrap_or(0)
             > 0
     }
@@ -133,13 +144,13 @@ impl Memory {
     /// Recall a value by key.
     #[must_use]
     pub fn recall(&self, key: &str) -> Option<String> {
-        self.db
-            .query_row(
-                "SELECT value FROM entries WHERE key = ?1",
-                params![key],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
+        let Some(db) = &self.db else { return None };
+        db.query_row(
+            "SELECT value FROM entries WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
     }
 
     /// Search memory by query using FTS5 full-text search.
@@ -170,7 +181,8 @@ impl Memory {
             .collect::<Vec<_>>()
             .join(" AND ");
 
-        let mut stmt = match self.db.prepare(
+        let Some(db) = &self.db else { return Vec::new() };
+        let mut stmt = match db.prepare(
             "SELECT e.key, e.value
              FROM entries e
              JOIN entries_fts f ON e.rowid = f.rowid
@@ -194,8 +206,8 @@ impl Memory {
 
     /// Return the most recent k entries (by updated_at).
     fn recent_k(&self, k: usize) -> Vec<(String, String)> {
-        let mut stmt = match self
-            .db
+        let Some(db) = &self.db else { return Vec::new() };
+        let mut stmt = match db
             .prepare("SELECT key, value FROM entries ORDER BY updated_at DESC LIMIT ?1")
         {
             Ok(s) => s,
@@ -215,10 +227,8 @@ impl Memory {
     /// List all memory entries, sorted by key.
     #[must_use]
     pub fn list(&self) -> Vec<(String, String)> {
-        let mut stmt = match self
-            .db
-            .prepare("SELECT key, value FROM entries ORDER BY key")
-        {
+        let Some(db) = &self.db else { return Vec::new() };
+        let mut stmt = match db.prepare("SELECT key, value FROM entries ORDER BY key") {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -268,7 +278,7 @@ mod tests {
             END;",
         )
         .unwrap();
-        Memory { db }
+        Memory { db: Some(db) }
     }
 
     #[test]

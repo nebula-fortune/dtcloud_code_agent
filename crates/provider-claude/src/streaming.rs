@@ -167,6 +167,22 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
                         .await;
                     return Ok(());
                 }
+                "error" => {
+                    // Anthropic emits `error` events mid-stream for rate
+                    // limits / overload / server errors. Surface them to the
+                    // caller and stop instead of silently dropping them.
+                    let msg = match &ev.error {
+                        Some(e) if !e.message.is_empty() => format!("{}: {}", e.type_, e.message),
+                        Some(e) => e.type_.clone(),
+                        None => "unknown error".to_string(),
+                    };
+                    let _ = tx
+                        .send(Err(CoreError::ProviderError(format!(
+                            "Anthropic stream error: {msg}"
+                        ))))
+                        .await;
+                    return Ok(());
+                }
                 _ => {}
             }
         }
@@ -208,6 +224,9 @@ struct AnthropicEvent {
     message: Option<MessageStart>,
     #[serde(default)]
     usage: Option<DeltaUsage>,
+    /// Present on `error` events (rate limits, overload, etc.).
+    #[serde(default)]
+    error: Option<ErrorPayload>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,6 +273,15 @@ struct MessageStartUsage {
 struct DeltaUsage {
     #[serde(default)]
     output_tokens: u32,
+}
+
+/// Payload of an Anthropic `error` stream event.
+#[derive(Debug, Deserialize)]
+struct ErrorPayload {
+    #[serde(rename = "type")]
+    type_: String,
+    #[serde(default)]
+    message: String,
 }
 
 #[cfg(test)]

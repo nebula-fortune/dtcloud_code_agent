@@ -74,6 +74,15 @@ impl Tool for ReadImage {
         );
 
         if !args.metadata_only {
+            // Cap at 20 MB to avoid blowing up context. Check before reading
+            // the file into memory (a multi-GB image would OOM otherwise).
+            if file_size > 20 * 1024 * 1024 {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "image too large ({} bytes, max 20 MB)",
+                    file_size
+                )));
+            }
+
             // Read and base64-encode.
             let data = std::fs::read(path).map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
@@ -81,14 +90,6 @@ impl Tool for ReadImage {
                     args.path, e
                 ))
             })?;
-
-            // Cap at 20 MB to avoid blowing up context.
-            if data.len() > 20 * 1024 * 1024 {
-                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "image too large ({} bytes, max 20 MB)",
-                    data.len()
-                )));
-            }
 
             use base64::Engine;
             let b64 = base64::engine::general_purpose::STANDARD.encode(&data);

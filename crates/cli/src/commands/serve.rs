@@ -9,6 +9,8 @@ use tokio::sync::Mutex;
 pub struct AppState {
     pub agent: Arc<Mutex<dtcloud_code_core::agent::Agent>>,
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
+    /// 模式切换等 handler 需要它来正确重建 sandbox / gate / network。
+    pub config: Arc<dtcloud_code_config::Config>,
 }
 
 /// Run the web server.
@@ -96,7 +98,7 @@ pub async fn serve(
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     let agent = Arc::new(Mutex::new(agent));
 
-    let state = AppState { agent, registry };
+    let state = AppState { agent, registry, config: Arc::new(config) };
 
     // Parse address.
     let addr: SocketAddr = addr
@@ -196,16 +198,23 @@ async fn post_mode_handler(
     match dtcloud_code_permission::parse_mode_command(mode_name) {
         Ok(Some(preset)) => {
             let mut agent = state.agent.lock().await;
-            let cwd = std::env::current_dir()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| ".".to_string());
-            let sb = dtcloud_code_permission::Sandbox::from_config(
-                &cwd,
-                &[],
-                &[],
-                &[],
-            );
-            agent.set_sandbox(Some(std::sync::Arc::new(sb)));
+            // 完整重建三层（与 serve() 初始装配一致）。此前仅用
+            // Sandbox::from_config(&cwd,&[],&[],&[]) 重建一个空沙箱，会丢弃
+            // config 的工作区根与可写目录，且不重建 permission gate / network
+            // sandbox —— 切一次模式后写入被限制在 cwd、审批策略未变。
+            if let Some(gate) = super::build_permission_gate(
+                &state.config,
+                false,
+                preset.approval,
+                preset.sandbox,
+            ) {
+                agent.set_permission_gate(Some(gate));
+            }
+            agent.set_sandbox(super::build_sandbox(&state.config, preset.sandbox));
+            agent.set_network_sandbox(super::build_network_sandbox(
+                &state.config,
+                preset.sandbox,
+            ));
             axum::Json(serde_json::json!({
                 "ok": true,
                 "mode": preset.name,

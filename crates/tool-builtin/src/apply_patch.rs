@@ -194,9 +194,14 @@ fn apply_hunk(lines: &[String], hunk_lines: &[&str], fuzzy: bool) -> IResult<Vec
         }
         let c = line.chars().next().unwrap();
         if c == ' ' || c == '-' || c == '+' {
+            let rest = line
+                .char_indices()
+                .nth(1)
+                .map(|(i, _)| &line[i..])
+                .unwrap_or("");
             entries.push(Entry {
                 kind: c,
-                text: line[1..].to_string(),
+                text: rest.to_string(),
             });
         }
     }

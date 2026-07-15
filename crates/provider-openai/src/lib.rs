@@ -2,9 +2,14 @@
 
 mod streaming;
 
+use std::time::Duration;
+
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
 use reqwest::Client;
+
+/// 限制连接建立（握手）阶段的挂起，不限制流式响应的整体时长。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Register the "openai" provider factory.
 pub fn register() {
@@ -38,12 +43,18 @@ impl OpenAiProvider {
 
         let base_url = cfg.base_url.trim_end_matches('/').to_string();
 
+        let client = Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .tcp_nodelay(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+
         Ok(Self {
             name: cfg.name,
             model: cfg.model,
             base_url,
             api_key,
-            client: Client::new(),
+            client,
         })
     }
 

@@ -94,7 +94,7 @@ pub async fn webui(
         .parse()
         .map_err(|e| anyhow::anyhow!("invalid address: {e}"))?;
 
-    let state = crate::commands::serve::AppState { agent, registry };
+    let state = crate::commands::serve::AppState { agent, registry, config: std::sync::Arc::new(config) };
     let app = crate::commands::serve::build_app(state);
 
     // Bind and start serving.

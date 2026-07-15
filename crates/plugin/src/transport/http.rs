@@ -107,7 +107,7 @@ impl Transport for HttpTransport {
             format!(
                 "parse error: {} (body: {})",
                 e,
-                &body[..body.len().min(200)]
+                body.get(..body.len().min(200)).unwrap_or(&body)
             )
         })?;
 

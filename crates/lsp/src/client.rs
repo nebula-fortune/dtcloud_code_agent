@@ -391,7 +391,9 @@ impl LspClient {
             .map_err(|_| {
                 // The reader is responsible for cleaning up the slot on EOF;
                 // for a timeout we drop the sender ourselves.
-                let _ = self.inner.pending.try_lock();
+                if let Ok(mut pending) = self.inner.pending.try_lock() {
+                    pending.remove(&id);
+                }
                 CoreError::ToolError(format!(
                     "LSP request '{method}' (id={id}) timed out after {REQUEST_TIMEOUT_SECS}s"
                 ))

@@ -947,6 +947,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 crate::commands::serve::AppState {
                                     agent: agent_arc,
                                     registry: registry.clone(),
+                                    config: Arc::new(config.clone()),
                                 }
                             };
 

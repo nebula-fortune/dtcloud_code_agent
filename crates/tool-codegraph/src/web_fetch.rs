@@ -100,11 +100,14 @@ impl Tool for WebFetch {
 
         // Apply max_chars limit.
         match args.max_chars {
-            Some(max) if result.len() > max => Ok(format!(
-                "{}…\n(truncated, {} chars total)",
-                &result[..max],
-                result.len()
-            )),
+            Some(max) if result.chars().count() > max => {
+                let head: String = result.chars().take(max).collect();
+                Ok(format!(
+                    "{}…\n(truncated, {} chars total)",
+                    head,
+                    result.chars().count()
+                ))
+            }
             _ => Ok(result),
         }
     }
