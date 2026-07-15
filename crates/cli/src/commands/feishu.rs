@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 // ── Shared state for the Feishu webhook server ───────────────────────────────
 
 /// Feishu app credentials.
+#[allow(dead_code)] // 飞书 tenant-token 回复路径（WIP，当前仅用 response_url）
 #[derive(Debug, Clone)]
 pub struct FeishuCreds {
     pub app_id: String,
@@ -32,16 +33,19 @@ pub struct FeishuCreds {
 #[derive(Clone)]
 pub struct FeishuAppState {
     pub agent: Arc<Mutex<dtcloud_code_core::agent::Agent>>,
+    #[allow(dead_code)] // 飞书 tenant-token 回复路径（WIP）
     pub creds: FeishuCreds,
     pub client: reqwest::Client,
 }
 
 // ── Feishu API helpers ────────────────────────────────────────────────────────
 
+#[allow(dead_code)] // 飞书 tenant-token 回复路径（WIP）
 const FEISHU_BASE_URL: &str = "https://open.feishu.cn/open-apis";
 
 /// Fetch a tenant_access_token using app_id + app_secret.
 /// Returns the token string on success.
+#[allow(dead_code)] // 飞书 tenant-token 回复路径（WIP，当前仅用 response_url）
 pub async fn fetch_tenant_token(
     client: &reqwest::Client,
     creds: &FeishuCreds,
@@ -112,6 +116,7 @@ struct FeishuEvent {
     /// The message type (e.g. "text", "image", "file", "post").
     pub msg_type: String,
     /// The message_id (for reply via messages API if response_url unavailable).
+    #[allow(dead_code)] // 飞书 tenant-token 回复路径（WIP）
     pub message_id: Option<String>,
 }
 

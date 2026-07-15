@@ -379,9 +379,9 @@ async fn main() -> anyhow::Result<()> {
                 // (equivalent to `--chat`). `--chat` flag is accepted but now
                 // redundant; explicit setup is via the `setup` subcommand.
                 if cli.simple {
-                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto).await?;
+                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto, None).await?;
                 } else {
-                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto).await?;
+                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto, None).await?;
                 }
             }
         }
@@ -442,9 +442,9 @@ async fn main() -> anyhow::Result<()> {
             let max_steps = max_steps.or(cli.max_steps);
             let yolo = yolo || cli.yolo;
             if simple || cli.simple {
-                commands::chat::chat(model.as_deref(), max_steps, yolo, cli.auto).await?;
+                commands::chat::chat(model.as_deref(), max_steps, yolo, cli.auto, resume.as_deref()).await?;
             } else {
-                commands::chat::chat_tui(model.as_deref(), max_steps, yolo, cli.auto).await?;
+                commands::chat::chat_tui(model.as_deref(), max_steps, yolo, cli.auto, resume.as_deref()).await?;
             }
         }
         Some(Commands::Serve {

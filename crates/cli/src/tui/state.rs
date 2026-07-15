@@ -21,6 +21,7 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
+    #[allow(dead_code)] // 跨进程 task-chain TUI 特性（WIP，尚未接入渲染）
     pub fn label(&self) -> &'static str {
         match self {
             TaskStatus::Running => "⏳ running",
@@ -34,6 +35,7 @@ impl TaskStatus {
 /// A single task in the task chain tree.
 #[derive(Debug, Clone)]
 pub struct TaskNode {
+    #[allow(dead_code)]
     pub task_id: String,
     pub description: String,
     pub status: TaskStatus,
@@ -53,6 +55,7 @@ impl TaskNode {
     }
 
     /// Format elapsed time since start, or "?" if not started.
+    #[allow(dead_code)] // task-chain TUI WIP
     pub fn elapsed_str(&self) -> String {
         if let Some(start) = self.start_time {
             let elapsed = start.elapsed();
@@ -89,6 +92,7 @@ pub enum ChatEntry {
         cached_pct: u8,
     },
     /// Cross-process task chain event (spawn, done, blocked, error).
+    #[allow(dead_code)] // task-chain TUI WIP
     TaskEvent {
         task_id: String,
         status: TaskStatus,
@@ -96,6 +100,7 @@ pub enum ChatEntry {
         ts: String,
     },
     /// Agent is thinking/processing — shows elapsed time.
+    #[allow(dead_code)] // task-chain TUI WIP
     Thinking {
         start_time: std::time::Instant,
     },
@@ -357,6 +362,7 @@ pub struct App {
     /// child tasks to their parent. Rendered in the sidebar when non-empty.
     pub task_tree: HashMap<String, TaskNode>,
     /// Whether the task tree sidebar section is collapsed.
+    #[allow(dead_code)] // task-chain TUI WIP
     pub task_tree_collapsed: bool,
 }
 
@@ -402,6 +408,7 @@ impl App {
 
     /// Add or update a task in the task chain tree.
     /// Returns the ChatEntry to append if this is a new task.
+    #[allow(dead_code)] // task-chain TUI WIP
     pub fn upsert_task(&mut self, task_id: &str, description: &str) -> Option<ChatEntry> {
         let is_new = !self.task_tree.contains_key(task_id);
         let node = self.task_tree.entry(task_id.to_string()).or_insert_with(|| {
@@ -424,6 +431,7 @@ impl App {
     }
 
     /// Update a task's status. Returns ChatEntry to append.
+    #[allow(dead_code)] // task-chain TUI WIP
     pub fn update_task_status(&mut self, task_id: &str, status: TaskStatus, message: &str) -> Option<ChatEntry> {
         if let Some(node) = self.task_tree.get_mut(task_id) {
             node.status = status;
@@ -448,6 +456,7 @@ impl App {
     }
 
     /// Set parent-child relationship for a task.
+    #[allow(dead_code)] // task-chain TUI WIP
     pub fn set_task_parent(&mut self, task_id: &str, parent_id: &str) {
         if let Some(node) = self.task_tree.get_mut(task_id) {
             node.parent_id = Some(parent_id.to_string());

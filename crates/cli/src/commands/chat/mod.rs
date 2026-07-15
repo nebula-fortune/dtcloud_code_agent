@@ -7,12 +7,26 @@ mod handlers;
 
 pub use handlers::{handle_slash_command, SlashCommandResult};
 
+/// 校验要恢复的会话 id 是否存在；不存在则给出友好错误。
+fn ensure_session_exists(id: &str) -> anyhow::Result<()> {
+    let exists = dtcloud_code_core::session_store::list_sessions()
+        .iter()
+        .any(|s| s.id == id);
+    if !exists {
+        anyhow::bail!(
+            "找不到会话 \x1b[33m{id}\x1b[0m。会话 id 可在启动横幅或 TUI 的 /sessions 中查看。"
+        );
+    }
+    Ok(())
+}
+
 /// Run an interactive chat loop.
 pub async fn chat(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     yolo: bool,
     auto: bool,
+    resume: Option<&str>,
 ) -> anyhow::Result<()> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing.
@@ -65,7 +79,13 @@ pub async fn chat(
     let permission_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
 
     // Build agent config with session persistence and project instructions.
-    let session_id = dtcloud_code_core::session_store::new_session_id();
+    let session_id = match resume {
+        Some(id) => {
+            ensure_session_exists(id)?;
+            id.to_string()
+        }
+        None => dtcloud_code_core::session_store::new_session_id(),
+    };
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
@@ -112,6 +132,13 @@ pub async fn chat(
         agent = agent.with_git_workflow(std::sync::Arc::new(
             dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
+    }
+    // 恢复历史会话：把磁盘上的历史消息载入内存 session。
+    // restore_session 只读取，不会重复持久化（仅新消息走 persist_message）。
+    if resume.is_some() {
+        if let Err(e) = agent.restore_session() {
+            eprintln!("⚠ 恢复会话失败: {e}");
+        }
     }
     let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));
@@ -901,6 +928,7 @@ pub async fn chat_tui(
     max_steps: Option<u32>,
     _yolo: bool,
     auto: bool,
+    resume: Option<&str>,
 ) -> anyhow::Result<()> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing.
@@ -951,8 +979,14 @@ pub async fn chat_tui(
         .and_then(|p| p.canonicalize().ok())
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| ".".to_string());
-    let session_id = dtcloud_code_core::session_store::load_last_session(&project_key)
-        .unwrap_or_else(dtcloud_code_core::session_store::new_session_id);
+    let session_id = match resume {
+        Some(id) => {
+            ensure_session_exists(id)?;
+            id.to_string()
+        }
+        None => dtcloud_code_core::session_store::load_last_session(&project_key)
+            .unwrap_or_else(dtcloud_code_core::session_store::new_session_id),
+    };
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
