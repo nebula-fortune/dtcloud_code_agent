@@ -178,16 +178,36 @@ impl Rule {
         if self.specifier.is_empty() {
             return true;
         }
+        // For bash, the subject is arity-normalized by `extract_subject`
+        // (e.g. `rm -rf /` → `rm`, dropping flags). The rule's specifier must
+        // be normalized the same way, or a deny rule like `Bash(rm -rf:*)`
+        // would never match the flag-stripped subject `rm` — silently
+        // defeating the rule. If normalization yields empty (specifier was
+        // all flags, e.g. `Bash(-rf:*)`), fall back to the raw specifier to
+        // avoid matching every bash call.
+        let is_bash = self.tool.eq_ignore_ascii_case("bash");
+        let norm_spec = |s: &str| -> String {
+            if is_bash {
+                let n = crate::arity::normalize_bash_command(s);
+                if n.is_empty() {
+                    s.to_string()
+                } else {
+                    n
+                }
+            } else {
+                s.to_string()
+            }
+        };
         if self.is_prefix {
             // Prefix match: "go test:*" matches "go test ./..."
             let prefix = self.specifier.trim_end_matches(":*");
-            subject.starts_with(prefix)
+            subject.starts_with(&norm_spec(prefix))
         } else {
             // Glob-style match: "docs/**" matches any path under docs/.
             if self.specifier.contains('*') || self.specifier.contains('?') {
                 glob_match(&self.specifier, subject)
             } else {
-                subject == self.specifier
+                subject == norm_spec(&self.specifier)
             }
         }
     }
@@ -360,6 +380,28 @@ mod tests {
         assert!(r.matches("Edit", "src/main.rs"));
         assert!(r.matches("Edit", "src/lib/mod.rs"));
         assert!(!r.matches("Edit", "other/file.rs"));
+    }
+
+    #[test]
+    fn bash_prefix_specifier_is_normalized_like_subject() {
+        // 回归: bash 的 subject 被 arity 归一化去掉 flag（`rm -rf /` → `rm`），
+        // 规则 specifier 必须同样归一化，否则 `Bash(rm -rf:*)` 永远匹配不上 `rm`，
+        // deny 规则静默失效。
+        let r = Rule::from_str("Bash(rm -rf:*)").unwrap();
+        assert!(r.matches("Bash", "rm"), "rm -rf:* should match normalized rm");
+        assert!(!r.matches("Bash", "ls"), "should not match unrelated command");
+        // `git push:*` 仍正常匹配 `git push`（无 flag 时归一化保持原样）。
+        let r2 = Rule::from_str("Bash(git push:*)").unwrap();
+        assert!(r2.matches("Bash", "git push"));
+        assert!(!r2.matches("Bash", "git"));
+    }
+
+    #[test]
+    fn bash_exact_specifier_is_normalized_like_subject() {
+        // 精确形式同样要对齐归一化。
+        let r = Rule::from_str("Bash(rm -rf)").unwrap();
+        assert!(r.matches("Bash", "rm"));
+        assert!(!r.matches("Bash", "rmdir"));
     }
 
     #[test]

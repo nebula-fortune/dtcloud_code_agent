@@ -135,7 +135,7 @@ bash_timeout_seconds = 120
 
 [permissions]
 mode  = "ask"
-deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
+deny  = ["Bash(rm:*)", "Bash(git push:*)"]
 allow = []
 "#
     );
