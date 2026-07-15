@@ -893,7 +893,7 @@ pub async fn chat(
                 let prompt = dtcloud_code_core::session_title::session_title_prompt(&convo);
                 let title_req = dtcloud_code_core::provider::Request {
                     messages: vec![dtcloud_code_core::message::Message::user(&prompt)],
-                    tools: Vec::new(),
+                    tools: std::sync::Arc::new(Vec::new()),
                     model: None,
                     reasoning_effort: None,
                 };

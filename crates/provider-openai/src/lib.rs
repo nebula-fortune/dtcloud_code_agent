@@ -209,6 +209,7 @@ impl Provider for OpenAiProvider {
 mod tests {
     use super::*;
     use dtcloud_code_core::message::{Message, ToolCall};
+    use std::sync::Arc;
 
     fn test_provider() -> OpenAiProvider {
         OpenAiProvider {
@@ -241,7 +242,7 @@ mod tests {
         let p = test_provider();
         let req = Request {
             messages: vec![Message::user("hello")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         };
@@ -256,11 +257,11 @@ mod tests {
         let p = test_provider();
         let req = Request {
             messages: vec![Message::user("hello")],
-            tools: vec![dtcloud_code_core::provider::ToolSchema {
+            tools: Arc::new(vec![dtcloud_code_core::provider::ToolSchema {
                 name: "bash".into(),
                 description: "Shell".into(),
                 parameters: serde_json::json!({"type": "object"}),
-            }],
+            }]),
             model: None,
             reasoning_effort: None,
         };
@@ -276,7 +277,7 @@ mod tests {
         let p = test_provider();
         let req = Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: Some("deepseek-reasoner".into()),
             reasoning_effort: None,
         };
@@ -289,7 +290,7 @@ mod tests {
         let p = test_provider();
         let req = Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         };
@@ -303,7 +304,7 @@ mod tests {
         let p = test_provider();
         let req = Request {
             messages: vec![Message::user("think")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
         };
@@ -316,7 +317,7 @@ mod tests {
         let p = test_provider();
         let req = Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         };

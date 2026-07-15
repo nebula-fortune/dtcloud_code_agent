@@ -139,9 +139,47 @@ fn classify_capture(capture: &str) -> Option<(&'static str, bool)> {
     Some((kind, is_def))
 }
 
+/// Compile-once, process-level cache of each grammar's `TAGS_QUERY`.
+///
+/// `Query::new` is the expensive step in `extract_tags` (it builds the query's
+/// internal state machine); the grammar-bundled query source is static per
+/// language, so we compile each one at most once per process and reuse the
+/// result across every file. `Query: Send + Sync`, so a plain `once_cell`
+/// static gives a safe `&'static Query`.
+fn lang_query(lang: Lang) -> std::result::Result<&'static Query, &'static tree_sitter::QueryError> {
+    use once_cell::sync::Lazy;
+    type Q = std::result::Result<Query, tree_sitter::QueryError>;
+    fn compile(lang: Lang) -> Q {
+        let (language, query_src) = lang.language_and_query();
+        Query::new(&language, query_src)
+    }
+    static Q_RUST: Lazy<Q> = Lazy::new(|| compile(Lang::Rust));
+    static Q_PYTHON: Lazy<Q> = Lazy::new(|| compile(Lang::Python));
+    static Q_JAVASCRIPT: Lazy<Q> = Lazy::new(|| compile(Lang::Javascript));
+    static Q_TYPESCRIPT: Lazy<Q> = Lazy::new(|| compile(Lang::Typescript));
+    static Q_TSX: Lazy<Q> = Lazy::new(|| compile(Lang::Tsx));
+    static Q_GO: Lazy<Q> = Lazy::new(|| compile(Lang::Go));
+    let res: &'static Q = match lang {
+        Lang::Rust => &Q_RUST,
+        Lang::Python => &Q_PYTHON,
+        Lang::Javascript => &Q_JAVASCRIPT,
+        Lang::Typescript => &Q_TYPESCRIPT,
+        Lang::Tsx => &Q_TSX,
+        Lang::Go => &Q_GO,
+    };
+    res.as_ref()
+}
+
 /// Extract tags from one source file via tree-sitter + the language's TAGS_QUERY.
 fn extract_tags(rel_fname: &str, source: &str, lang: Lang) -> Vec<Tag> {
-    let (language, query_src) = lang.language_and_query();
+    let language = lang.language_and_query().0;
+    let query = match lang_query(lang) {
+        Ok(q) => q,
+        Err(e) => {
+            tracing::warn!(error = %e, lang = ?lang, "TAGS_QUERY compile failed");
+            return Vec::new();
+        }
+    };
     let mut parser = Parser::new();
     if let Err(e) = parser.set_language(&language) {
         tracing::warn!(error = %e, lang = ?lang, "tree-sitter set_language failed");
@@ -150,13 +188,6 @@ fn extract_tags(rel_fname: &str, source: &str, lang: Lang) -> Vec<Tag> {
     let tree = match parser.parse(source, None) {
         Some(t) => t,
         None => return Vec::new(),
-    };
-    let query = match Query::new(&language, query_src) {
-        Ok(q) => q,
-        Err(e) => {
-            tracing::warn!(error = %e, lang = ?lang, "TAGS_QUERY compile failed");
-            return Vec::new();
-        }
     };
     let cap_names: Vec<&str> = query.capture_names().to_vec();
     let name_idx = cap_names.iter().position(|c| *c == "name");

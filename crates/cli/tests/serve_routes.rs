@@ -35,6 +35,7 @@ mod tests {
         AppState {
             agent: Arc::new(Mutex::new(agent)),
             registry,
+            config: Arc::new(dtcloud_code_config::Config::default()),
         }
     }
 

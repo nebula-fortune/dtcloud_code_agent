@@ -7,6 +7,8 @@
 //! - SSE `[DONE]` sentinel + accumulated tool calls
 //! - Bearer auth header presence
 
+use std::sync::Arc;
+
 use dtcloud_code_core::message::{Message, ToolCall};
 use dtcloud_code_core::provider::{Provider, ProviderConfig, Request, ToolSchema};
 use dtcloud_code_provider_openai::OpenAiProvider;
@@ -53,7 +55,7 @@ async fn stream_text_deltas_are_emitted() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -94,7 +96,7 @@ async fn stream_data_line_without_space_is_accepted() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -144,7 +146,7 @@ async fn stream_sends_bearer_auth_header() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -182,7 +184,7 @@ async fn stream_401_returns_provider_error() {
     let result = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -207,7 +209,7 @@ async fn stream_500_returns_provider_error() {
     let result = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -242,11 +244,11 @@ async fn stream_accumulates_tool_call_deltas() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![ToolSchema {
+            tools: Arc::new(vec![ToolSchema {
                 name: "read_file".into(),
                 description: String::new(),
                 parameters: serde_json::json!({}),
-            }],
+            }]),
             model: None,
             reasoning_effort: None,
         })
@@ -284,7 +286,7 @@ async fn stream_empty_done_only_closes_channel_cleanly() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })

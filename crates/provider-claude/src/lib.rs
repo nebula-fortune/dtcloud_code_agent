@@ -296,6 +296,7 @@ impl Provider for ClaudeProvider {
 mod tests {
     use super::*;
     use dtcloud_code_core::message::{Message, ToolCall};
+    use std::sync::Arc;
     use dtcloud_code_core::provider::ToolSchema;
 
     fn test_provider() -> ClaudeProvider {
@@ -327,7 +328,7 @@ mod tests {
         let p = test_provider();
         let body = p.build_body(&Request {
             messages: vec![Message::system("you are helpful"), Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });
@@ -362,7 +363,7 @@ mod tests {
                 Message::tool_result("t1", "a.txt", false),
                 Message::tool_result("t2", "b.txt", false),
             ],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });
@@ -391,7 +392,7 @@ mod tests {
                     }],
                 ),
             ],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });
@@ -408,11 +409,11 @@ mod tests {
         let p = test_provider();
         let body = p.build_body(&Request {
             messages: vec![Message::user("hi")],
-            tools: vec![ToolSchema {
+            tools: Arc::new(vec![ToolSchema {
                 name: "ls".into(),
                 description: "list dir".into(),
                 parameters: serde_json::json!({"type": "object"}),
-            }],
+            }]),
             model: None,
             reasoning_effort: None,
         });
@@ -429,7 +430,7 @@ mod tests {
         let p = test_provider();
         let body = p.build_body(&Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: Some("claude-3-5-haiku-test".into()),
             reasoning_effort: None,
         });
@@ -441,7 +442,7 @@ mod tests {
         let p = test_provider();
         let body = p.build_body(&Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });
@@ -463,7 +464,7 @@ mod tests {
                 ),
                 Message::tool_result("t1", "boom", true),
             ],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });
@@ -491,7 +492,7 @@ mod tests {
 
         let body = p.build_body(&Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });
@@ -507,7 +508,7 @@ mod tests {
                 Message::system("rule two"),
                 Message::user("hi"),
             ],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });
@@ -520,7 +521,7 @@ mod tests {
         let p = test_provider();
         let body = p.build_body(&Request {
             messages: vec![Message::user("think hard")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
         });
@@ -539,7 +540,7 @@ mod tests {
         let p = test_provider();
         let body = p.build_body(&Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         });

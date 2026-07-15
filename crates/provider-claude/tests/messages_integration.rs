@@ -8,6 +8,8 @@
 //! - Error responses (401, 500)
 //! - Usage accounting from `message_start` + `message_delta`
 
+use std::sync::Arc;
+
 use dtcloud_code_core::message::{Message, ToolCall};
 use dtcloud_code_core::provider::{Provider, ProviderConfig, Request, ToolSchema};
 use dtcloud_code_provider_claude::ClaudeProvider;
@@ -68,7 +70,7 @@ async fn stream_text_deltas_are_emitted() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("hi")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -133,11 +135,11 @@ async fn stream_accumulates_tool_use_across_json_deltas() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("read x")],
-            tools: vec![ToolSchema {
+            tools: Arc::new(vec![ToolSchema {
                 name: "read_file".into(),
                 description: String::new(),
                 parameters: serde_json::json!({}),
-            }],
+            }]),
             model: None,
             reasoning_effort: None,
         })
@@ -178,7 +180,7 @@ async fn stream_401_returns_provider_error() {
     let result = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -206,7 +208,7 @@ async fn stream_500_returns_provider_error() {
     let result = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })
@@ -243,7 +245,7 @@ async fn stream_reports_cache_read_tokens_when_present() {
     let rx = provider
         .stream(Request {
             messages: vec![Message::user("x")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
         })

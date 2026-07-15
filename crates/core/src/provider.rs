@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::RwLock;
 
 /// A chunk of streaming response from the provider.
@@ -37,8 +38,12 @@ pub enum Chunk {
 pub struct Request {
     pub messages: Vec<Message>,
     /// Tool schemas to include in the request.
+    ///
+    /// Stored as an `Arc<Vec<_>>` so the agent can hand off a cached snapshot
+    /// (built once per tool-set change) to each round without cloning every
+    /// `ToolSchema` (each holds a `serde_json::Value`) on the hot path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<ToolSchema>,
+    pub tools: Arc<Vec<ToolSchema>>,
     /// Model override for this request (empty = use provider default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -354,11 +359,11 @@ mod tests {
     fn test_request_serde_roundtrip() {
         let req = Request {
             messages: vec![Message::user("hello")],
-            tools: vec![ToolSchema {
+            tools: Arc::new(vec![ToolSchema {
                 name: "bash".into(),
                 description: "Shell".into(),
                 parameters: serde_json::json!({"type": "object"}),
-            }],
+            }]),
             model: Some("deepseek-chat".into()),
             reasoning_effort: None,
         };
@@ -416,7 +421,7 @@ mod tests {
     fn test_request_with_reasoning_effort_serde() {
         let req = Request {
             messages: vec![Message::user("think hard")],
-            tools: vec![],
+            tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
         };

@@ -2,6 +2,7 @@
 
 use crate::error::Result;
 use async_trait::async_trait;
+use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -31,6 +32,11 @@ pub trait Tool: Send + Sync {
 #[derive(Default)]
 pub struct Registry {
     tools: HashMap<String, Arc<dyn Tool>>,
+    // 惰性构建并缓存的 schema 快照。仅在 `register` 改变工具集时失效，
+    // 下次 `schemas()` 调用时重建。以 `Arc` 缓存，使得每个 LLM round 仅做
+    // 一次原子引用计数自增，而不必重新执行每个工具的 `schema()`（会重建
+    // 一棵新的 `serde_json::Value`）以及对 name/description 的 `to_string`。
+    schemas_cache: OnceCell<Arc<Vec<crate::provider::ToolSchema>>>,
 }
 
 impl Registry {
@@ -43,6 +49,8 @@ impl Registry {
     /// Register a tool.
     pub fn register(&mut self, tool: Arc<dyn Tool>) {
         self.tools.insert(tool.name().to_string(), tool);
+        // 工具集已变，令缓存失效，下次 `schemas()` 重建。
+        self.schemas_cache = OnceCell::new();
     }
 
     /// Look up a tool by name.
@@ -74,16 +82,28 @@ impl Registry {
     }
 
     /// Build tool schemas for inclusion in a provider request.
+    ///
+    /// Returns a cheaply-clonable [`Arc`] handle into a cached snapshot.
+    /// The snapshot is built once (lazily, on first call after a `register`)
+    /// and reused across every LLM round, so the per-tool `schema()` rebuild
+    /// and `name`/`description` allocations happen at most once per tool set
+    /// change instead of every round.
     #[must_use]
-    pub fn schemas(&self) -> Vec<crate::provider::ToolSchema> {
-        self.tools
-            .values()
-            .map(|t| crate::provider::ToolSchema {
-                name: t.name().to_string(),
-                description: t.description().to_string(),
-                parameters: t.schema(),
+    pub fn schemas(&self) -> Arc<Vec<crate::provider::ToolSchema>> {
+        self.schemas_cache
+            .get_or_init(|| {
+                Arc::new(
+                    self.tools
+                        .values()
+                        .map(|t| crate::provider::ToolSchema {
+                            name: t.name().to_string(),
+                            description: t.description().to_string(),
+                            parameters: t.schema(),
+                        })
+                        .collect(),
+                )
             })
-            .collect()
+            .clone()
     }
 
     /// Number of registered tools.

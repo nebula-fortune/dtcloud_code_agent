@@ -92,11 +92,15 @@ impl Tool for AutoFix {
                 log.push(format!("  {err}"));
             }
 
-            // Truncate log if too long.
-            if log.len() > 100 {
-                log.push("\n... (output truncated, too many iterations)".to_string());
-                break;
-            }
+            // 自动修复尚未实现——当前仅诊断。不重新运行 check：由于没有应用任何
+            // 修复，下一次迭代会产出完全相同的错误，只是白白重跑（可能是 `cargo
+            // check` 这类重命令）最多 max_iterations 次。保留循环结构以便未来接入
+            // edit/apply_patch 真正迭代修复。
+            log.push(
+                "auto-fix not yet implemented; reported errors without re-running check."
+                    .to_string(),
+            );
+            break;
         }
 
         Ok(log.join("\n"))

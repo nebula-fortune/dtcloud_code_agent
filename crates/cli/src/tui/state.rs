@@ -508,10 +508,35 @@ impl App {
         ) else {
             return;
         };
+        // 排除常见重目录/无关目录，避免遍历整个工作树导致启动卡顿。
+        const EXCLUDED_DIRS: &[&str] = &[
+            "target",
+            "node_modules",
+            ".git",
+            "dist",
+            "build",
+            ".next",
+            ".cache",
+            ".venv",
+            "venv",
+            "__pycache__",
+            ".opencode",
+        ];
+        let is_excluded = |rel: &Path| -> bool {
+            rel.components().any(|c| match c {
+                std::path::Component::Normal(seg) => seg
+                    .to_str()
+                    .map(|s| EXCLUDED_DIRS.contains(&s))
+                    .unwrap_or(false),
+                _ => false,
+            })
+        };
         let mut paths: Vec<String> = entries
             .filter_map(std::result::Result::ok)
             .filter(|p| p.is_file())
-            .map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string())
+            .map(|p| p.strip_prefix(&base).unwrap_or(&p).to_path_buf())
+            .filter(|rel| !is_excluded(rel))
+            .map(|p| p.display().to_string())
             .collect();
         paths.sort();
         self.all_files = paths;
