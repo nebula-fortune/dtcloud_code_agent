@@ -81,9 +81,12 @@ impl Tool for ReadFile {
         // 档B remote workspace: route the read over SSH. `cat` streams the
         // file to stdout; we reuse the local line-number rendering afterward
         // so offset/limit keep working and the LLM-facing shape is unchanged.
+        // NB: raw variant — the bytes ARE the file's source, so we must NOT
+        // run secret-redaction (an `api_key=` in a config we just read would
+        // be corrupted in the LLM's view of the file).
         let content = if let Some(remote) = &self.remote {
             let cmd = format!("cat {}", crate::remote_fs::shell_quote(&args.path));
-            let out = crate::remote_fs::execute_ssh(remote, &cmd).await?;
+            let out = crate::remote_fs::execute_ssh_raw(remote, &cmd).await?;
             out
         } else {
             tokio::fs::read_to_string(&args.path).await.map_err(|e| {

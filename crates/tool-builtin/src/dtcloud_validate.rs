@@ -127,12 +127,11 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
         // DTCloud 的 manifest 是 Python dict，用 ast.parse 检查语法。
         let manifest_path = module_path.join("__manifest__.py");
         if manifest_path.exists() {
+            // 通过环境变量传入路径，避免路径含单引号时破坏 Python 字面量（命令注入）
             let check = Command::new(&venv_python)
                 .arg("-c")
-                .arg(format!(
-                    "import ast; ast.parse(open('{}').read()); print('OK')",
-                    manifest_path.to_string_lossy()
-                ))
+                .arg("import ast, os; ast.parse(open(os.environ['DT_MANIFEST']).read()); print('OK')")
+                .env("DT_MANIFEST", &manifest_path)
                 .output()
                 .await;
             if let Ok(out) = check {

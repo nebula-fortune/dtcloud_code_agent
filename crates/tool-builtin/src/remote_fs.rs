@@ -52,6 +52,36 @@ fn render(stdout: &[u8], stderr: &[u8], status: std::process::ExitStatus) -> Str
     result
 }
 
+/// Like [`render`] but returns the **raw** stdout/stderr without running
+/// `clean_bash_output` — no secret redaction, no ANSI stripping, just
+/// UTF-8-lossy conversion and the same stderr/exit-code framing.
+///
+/// Used by the file-*content* tools (`read_file`, `edit_file`) where the
+/// remote `cat` output IS the file's literal bytes: redacting an
+/// `api_key=…` / JWT / PEM block inside a config or source file we just read
+/// would corrupt it in memory, and `edit_file` would then write that
+/// corruption back to disk.
+fn render_raw(stdout: &[u8], stderr: &[u8], status: std::process::ExitStatus) -> String {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stderr = String::from_utf8_lossy(stderr);
+
+    let mut result = String::new();
+    if !stdout.is_empty() {
+        result.push_str(&stdout);
+    }
+    if !stderr.is_empty() {
+        if !result.is_empty() {
+            result.push('\n');
+        }
+        result.push_str("[stderr] ");
+        result.push_str(&stderr);
+    }
+    if !status.success() {
+        result.push_str(&format!("\n[exit code: {}]", status.code().unwrap_or(-1)));
+    }
+    result
+}
+
 /// Run `command` on the remote host via SSH, returning the cleaned
 /// stdout+stderr as a single string. The caller chooses the command
 /// (e.g. `cat /path`, `ls -1p /path`, `find … -name …`).
@@ -82,6 +112,36 @@ pub async fn execute_ssh(target: &RemoteTarget, command: &str) -> Result<String>
         .await
         .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
     Ok(render(&output.stdout, &output.stderr, output.status))
+}
+
+/// Like [`execute_ssh`] but returns the **raw** stdout without the
+/// `clean_bash_output` pass — no secret redaction, no ANSI stripping.
+///
+/// The cleaned variant (`execute_ssh`) is right for *command output* (bash,
+/// ls, grep, glob, …) where an `api_key=` or token printed by a command
+/// should be redacted before reaching the LLM. But the file-content tools
+/// `read_file` / `edit_file` treat the remote `cat` output as the file's
+/// literal bytes: redacting `api_key=…` inside a just-read source file
+/// corrupts it in memory, and `edit_file` would then *write* that
+/// corruption back to disk. Those tools call this raw variant instead.
+///
+/// # Errors
+///
+/// Same error shape as [`execute_ssh`].
+pub async fn execute_ssh_raw(target: &RemoteTarget, command: &str) -> Result<String> {
+    let mut ssh = tokio::process::Command::new("ssh");
+    ssh.args(["-o", "BatchMode=yes"]);
+    ssh.args(["-o", "ConnectTimeout=10"]);
+    ssh.args(["-o", "StrictHostKeyChecking=accept-new"]);
+    if let Some(port) = target.port() {
+        ssh.arg("-p").arg(port.to_string());
+    }
+    ssh.arg(target.host_arg()).arg(command);
+    let output = ssh
+        .output()
+        .await
+        .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
+    Ok(render_raw(&output.stdout, &output.stderr, output.status))
 }
 
 /// Like [`execute_ssh`] but pipes `stdin_bytes` to the remote command's

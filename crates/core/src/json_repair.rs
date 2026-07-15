@@ -148,10 +148,73 @@ fn remove_trailing_commas(s: &str) -> String {
 }
 
 /// Replace Python-style `None` / `True` / `False` with JSON equivalents.
+///
+/// Only replaces them when they appear as standalone identifiers **outside**
+/// string literals; word boundaries (non-identifier neighbours) are required so
+/// that values like `"NotNone"`, `"True story"` or a key `Trueness` are left
+/// untouched. Mirrors the string-literal-skipping scan used by
+/// `remove_trailing_commas`.
 fn fix_python_literals(s: &str) -> String {
-    s.replace("None", "null")
-        .replace("True", "true")
-        .replace("False", "false")
+    fn is_ident(c: char) -> bool {
+        c.is_ascii_alphanumeric() || c == '_'
+    }
+
+    let chars: Vec<char> = s.chars().collect();
+    let n = chars.len();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+
+    const LITERALS: [(&[char], &str); 3] = [
+        (&['N', 'o', 'n', 'e'], "null"),
+        (&['T', 'r', 'u', 'e'], "true"),
+        (&['F', 'a', 'l', 's', 'e'], "false"),
+    ];
+
+    while i < n {
+        let c = chars[i];
+        // 字符串字面量：原样复制（含转义），内部不做任何替换。
+        if c == '"' || c == '\'' {
+            let quote = c;
+            out.push(c);
+            i += 1;
+            while i < n {
+                out.push(chars[i]);
+                if chars[i] == '\\' && i + 1 < n {
+                    i += 1;
+                    out.push(chars[i]);
+                    i += 1;
+                    continue;
+                }
+                if chars[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+
+        // 字符串外：尝试匹配作为完整标识符的 None / True / False。
+        let prev_is_ident = i > 0 && is_ident(chars[i - 1]);
+        if !prev_is_ident && (c.is_ascii_alphabetic() || c == '_') {
+            if let Some((lit, repl)) = LITERALS
+                .iter()
+                .find(|(lit, _)| chars[i..].starts_with(lit))
+            {
+                let end = i + lit.len();
+                let next_is_ident = end < n && is_ident(chars[end]);
+                if !next_is_ident {
+                    out.push_str(repl);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 /// Try to quote bare unquoted keys (alpha-only words before `:`).
@@ -635,6 +698,37 @@ mod tests {
         let v: Value = serde_json::from_str(&result).unwrap();
         assert_eq!(v["a"], true);
         assert_eq!(v["b"], false);
+    }
+
+    #[test]
+    fn preserves_string_content_looking_like_literals() {
+        // 字符串字面量内的 None/True/False 不得被替换。
+        let args = r#"{"name": "None", "v": "NotNone", "s": "True story"}"#;
+        let result = repair_tool_args("bash", args);
+        let v: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(v["name"], "None");
+        assert_eq!(v["v"], "NotNone");
+        assert_eq!(v["s"], "True story");
+    }
+
+    #[test]
+    fn preserves_single_quoted_string_literals() {
+        // 单引号字符串内的 True 也不替换，但外层的 False 要替换。
+        let args = r#"{'note': 'True is not False', 'flag': False}"#;
+        let result = repair_tool_args("bash", args);
+        let v: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(v["note"], "True is not False");
+        assert_eq!(v["flag"], false);
+    }
+
+    #[test]
+    fn does_not_replace_partial_identifiers() {
+        // Trueness / Noneness 这类更长标识符不得被破坏。
+        let args = r#"{"k": Trueness}"#;
+        let result = repair_tool_args("bash", args);
+        // Trueness 不是合法 JSON 值，但关键是它不应被改成 "trueness" 之类；
+        // 这里只断言未被错误替换为 true + 残留。
+        assert!(!result.contains("true"), "Trueness should not become true: {result}");
     }
 
     // ── unquoted keys ──

@@ -144,10 +144,18 @@ pub async fn chat(
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));
 
     // Wire up Ctrl-C (use a dedicated token; agent is behind the mutex now).
+    // 同时取出 agent 的取消令牌：Ctrl-C 既要打断当前 turn（agent 运行循环），
+    // 也要在下一轮 REPL 检查本地 cancel 跳出。此前仅置位本地 flag，agent
+    // turn 仍会跑完 → 用户感觉 "Ctrl-C 没反应"。
+    let agent_cancel = {
+        let a = agent.lock().await;
+        a.cancel_token()
+    };
     let cancel = tokio_util::sync::CancellationToken::new();
     let cancel_clone = cancel.clone();
     ctrlc::set_handler(move || {
         cancel_clone.cancel();
+        agent_cancel.cancel();
     })?;
 
     // Background session manager + completion notifications.

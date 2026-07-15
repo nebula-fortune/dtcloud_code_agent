@@ -83,9 +83,12 @@ impl Tool for EditFile {
         // back远端. We reuse the local match-count validation unchanged so the
         // agent sees identical errors regardless of file location. `tee` writes
         // stdin to the path atomically (no partial-write risk mid-stream).
+        // NB: read uses the *raw* SSH path — the file's bytes are source, and
+        // redacting a secret inside them here would then be written back to
+        // disk by `tee` below, permanently corrupting the file.
         if let Some(remote) = &self.remote {
             let read_cmd = format!("cat {}", crate::remote_fs::shell_quote(&args.path));
-            let content = crate::remote_fs::execute_ssh(remote, &read_cmd).await?;
+            let content = crate::remote_fs::execute_ssh_raw(remote, &read_cmd).await?;
             // Strip the trailing render noise (exit code etc.) — `cat` success
             // is silent, so `content` here is the file's bytes verbatim.
 

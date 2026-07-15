@@ -105,6 +105,19 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     );
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
 
+    // Wire sandbox / permission gate / network sandbox (non-interactive, like
+    // feishu.rs). task-run reads arbitrary prompts from the queue dir, so it
+    // must NOT run with raw disk + bash access and no approval.
+    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
+    if let Some(gate) =
+        super::build_permission_gate(&config, false, approval_policy, sandbox_mode)
+    {
+        agent = agent.with_permission_gate_arc(Some(gate));
+    }
+    agent = agent.with_sandbox(super::build_sandbox(&config, sandbox_mode));
+    agent = agent.with_network_sandbox(super::build_network_sandbox(&config, sandbox_mode));
+
     eprintln!("🚀 Task {task_id} starting (parent: {parent_task_id})");
 
     // Execute the task

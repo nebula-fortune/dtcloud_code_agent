@@ -136,27 +136,45 @@ pub fn get_task(conn: &RegistryConn, task_id: &str) -> Result<Option<TaskRecord>
 
 /// List all tasks, optionally filtered by status.
 pub fn list_tasks(conn: &RegistryConn, status: Option<&str>) -> Result<Vec<TaskRecord>> {
-    let sql = if let Some(s) = status {
-        format!("SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at FROM tasks WHERE status = '{s}'")
-    } else {
-        "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at FROM tasks".to_string()
-    };
-    let mut stmt = conn.prepare(&sql)?;
     let mut tasks = Vec::new();
-    for row in stmt.query_map([], |r| {
-        Ok(TaskRecord {
-            id: r.get(0)?,
-            type_name: r.get(1)?,
-            status: r.get(2)?,
-            payload: r.get(3)?,
-            parent_id: r.get(4)?,
-            session_id: r.get(5)?,
-            error: r.get(6)?,
-            created_at: r.get(7)?,
-            finished_at: r.get(8)?,
-        })
-    })? {
-        tasks.push(row?);
+    if let Some(s) = status {
+        let mut stmt = conn.prepare(
+            "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at FROM tasks WHERE status = ?1",
+        )?;
+        for row in stmt.query_map(rusqlite::params![s], |r| {
+            Ok(TaskRecord {
+                id: r.get(0)?,
+                type_name: r.get(1)?,
+                status: r.get(2)?,
+                payload: r.get(3)?,
+                parent_id: r.get(4)?,
+                session_id: r.get(5)?,
+                error: r.get(6)?,
+                created_at: r.get(7)?,
+                finished_at: r.get(8)?,
+            })
+        })? {
+            tasks.push(row?);
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at FROM tasks",
+        )?;
+        for row in stmt.query_map([], |r| {
+            Ok(TaskRecord {
+                id: r.get(0)?,
+                type_name: r.get(1)?,
+                status: r.get(2)?,
+                payload: r.get(3)?,
+                parent_id: r.get(4)?,
+                session_id: r.get(5)?,
+                error: r.get(6)?,
+                created_at: r.get(7)?,
+                finished_at: r.get(8)?,
+            })
+        })? {
+            tasks.push(row?);
+        }
     }
     Ok(tasks)
 }

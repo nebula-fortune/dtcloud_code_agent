@@ -147,6 +147,21 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
         }
     }
 
+    // Stream ended without a `[DONE]` sentinel (server closed the connection
+    // early, network drop, etc.). Flush any tool calls accumulated so far so
+    // the agent doesn't lose them — same drain as the `[DONE]` path above.
+    for (_, ptc) in tool_call_accum.drain() {
+        if !ptc.name.is_empty() {
+            let _ = tx
+                .send(Ok(Chunk::ToolCall(ToolCall {
+                    id: ptc.id,
+                    name: ptc.name,
+                    arguments: ptc.arguments,
+                })))
+                .await;
+        }
+    }
+
     Ok(())
 }
 
