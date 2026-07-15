@@ -39,6 +39,10 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Vision support.** Auto-selects 国产 VL model (glm-4v / qwen-vl-plus / deepseek-vl2) when active model isn't vision-capable; `<vision-capability>` notice tells agent to dispatch a vision subagent.
 - **DTCloud project initialization.** `dtcode new dtcloud <project-name>` creates a complete DTCloud project: auto-clones the DTCloud framework from Gitee, sets up Python venv + dependencies, generates `AGENTS.md` with DTCloud conventions, and creates a full addon module skeleton (`__manifest__.py`, models, views, security, tests, i18n, static assets). `dtcode init dtcloud` initializes DTCloud in the current directory.
 - **Enterprise AI rules.** `~/.dtcloud-code/company-ai-rules/` is automatically loaded as a system prompt layer (Global → Enterprise AI → Workspace), providing enterprise-level AI coding conventions for DTCloud development.
+- **DTCloud module development toolkit.** 4 specialized tools (`dtcloud_modules` / `dtcloud_scaffold` / `dtcloud_validate` / `dtcloud_server`) covering the complete module lifecycle: search reusable modules → generate skeleton (Python + XML + Controller + Vue3 + Flutter) → install/update/test → hot-reload dev server. `addons_ai/` directory separates AI-generated modules from official `addons/`.
+- **PostgreSQL lifecycle.** Auto-detect, auto-install (apt/yum/brew), create database user + database. Database status injected into system prompt.
+- **DTCloud-Plus frontend integration.** Optional Vue3 + Element Plus frontend framework support — `dtcloud_scaffold(generate_vue=true)` generates pages + API modules.
+- **Flutter mobile API.** Optional Dart API client generation — `dtcloud_scaffold(generate_mobile_api=true)` generates API class + entity model.
 
 ## Quick Start
 

@@ -2,6 +2,66 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] — 2026-07-15
+
+### DTCloud Module Development Toolkit
+
+Complete DTCloud module development toolchain — from project scaffolding to validation, hot-reload server, and multi-platform code generation.
+
+#### New Tools (27 built-in tools total)
+
+- **`dtcloud_modules`** — Query available DTCloud modules for reuse (list / detail / models / search by keyword)
+- **`dtcloud_scaffold`** — Generate complete module skeleton in one call:
+  - Backend: `__manifest__.py`, models, views (tree/form/search), security (access + groups), controllers (JSON-RPC CRUD), tests
+  - Optional Vue3 frontend (DTCloud-Plus): API module + ProTable page
+  - Optional Flutter mobile: Dart API client + entity model
+  - Automatic `_rec_name`, `active` field, exception imports, manifest data registration
+- **`dtcloud_validate`** — Install / update / test modules via `odoo-bin` with automatic venv + addons-path + database handling, manifest syntax pre-check, 300s timeout protection, server status awareness
+- **`dtcloud_server`** — Manage persistent dev server with `--dev=reload,qweb,xml` hot-reload (start / stop / restart / status / logs)
+
+#### Agent Core Improvements
+
+- **`reject_tool` extraction** — Eliminated 3 duplicate tool-rejection code blocks (~60 lines)
+- **`auto_mode` self-evaluation fix** — Parse model YES/NO response (was ignored, looped until max_steps)
+- **Webhook client reuse** — `OnceCell<reqwest::Client>` replaces per-call construction
+- **`should_verify` DTCloud-aware** — Editing `addons_ai/` files triggers `dtcloud_validate(update)` nudge instead of generic build command
+- **`should_verify` keyword fix** — Removed overly broad `"failed"` / `"error:"` matching that caused false verify triggers
+
+#### DTCloud Framework Integration
+
+- **Framework detection** — `detect_dtcloud()` + `build_dtcloud_context()` injects framework path, venv path, addons_ai path, database status, module reuse table, 9-step development workflow into system prompt
+- **`addons_ai/` directory** — AI-generated modules separated from official `addons/`, loaded via `--addons-path=addons,addons_ai`
+- **PostgreSQL lifecycle** — `detect_database()` + `ensure_database()` + auto-install (apt/yum/brew) + user/database creation + `database_info()` injection
+- **DTCloud-Plus frontend** — `detect_dtcloud_plus()` + `clone_dtcloud_plus()` + Vue3/Element Plus development conventions injection
+- **Controller/API conventions** — Complete JSON-RPC controller template, URL naming (`/api/<module>/<model>/<action>`), auth modes, error handling, Vue/Flutter client patterns
+
+#### Bug Fixes
+
+- `--goal` CLI parameter conflict panic (global vs subcommand same name)
+- UTF-8 byte truncation panics ×6 (compaction summary, auto_fix output, chat_send message/result truncation)
+- `task_create` `.unwrap()` panic on empty providers
+- `ChatPanel.vue` interval leak on unmount (timer + doneChecker)
+- `session_store` schema migration: `ALTER TABLE` batch atomicity bug (second column never added)
+- `session_store` TOCTOU race: `append_message` seq query + insert merged to single transaction
+- `session_store` connection reuse: `OnceLock<Mutex<Connection>>` replaces per-call `Connection::open`
+
+#### UI Redesigns
+
+- **TUI** — Title bar + sidebar (wide screen) + chat + bottom status bar, semantic color system
+- **Desktop** — VS Code-style layout: activity bar + collapsible sidebar + editor + resizable AI panel + bottom panel tabs
+- **Design tokens** — Complete CSS variable system (4-layer backgrounds, role colors, spacing, shadows, radii) for dark/light themes
+
+#### Documentation
+
+- **AGENTS.md** (87 → 1120 lines): DTCloud vs Odoo differences, model/field/view/security/test/controller conventions, field widget table, action types, onchange patterns, read_group, venv management, complete development workflow
+- **Odoo 18 source verification** — All feature annotations verified against DTCloud 18 source code (not Odoo 19 assumptions)
+
+### Stats
+
+- 11 crates, ~60,000 lines Rust + TypeScript/Vue/Dart
+- 27 built-in tools (4 DTCloud-specific)
+- AGENTS.md: 1120 lines of verified DTCloud development conventions
+
 ## [0.2.0] — 2026-07-11
 
 ### DTCloud Project Initialization

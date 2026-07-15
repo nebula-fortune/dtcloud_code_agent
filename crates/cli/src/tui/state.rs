@@ -95,7 +95,14 @@ pub enum ChatEntry {
         message: String,
         ts: String,
     },
+    /// Agent is thinking/processing — shows elapsed time.
+    Thinking {
+        start_time: std::time::Instant,
+    },
 }
+
+impl ChatEntry {
+    /// Convenience constructor for user messages.
 
 impl ChatEntry {
     /// Convenience constructor: a user message stamped with the current time.

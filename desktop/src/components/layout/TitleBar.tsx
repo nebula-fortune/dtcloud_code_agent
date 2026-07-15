@@ -56,7 +56,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           }}
         />
         <span className="text-sm font-bold text-content" data-tauri-drag-region>
-          DTCloud编程智能体
+          DTCloud 编程智能体
         </span>
         {projectName && (
           <span className="text-xs text-muted" data-tauri-drag-region>

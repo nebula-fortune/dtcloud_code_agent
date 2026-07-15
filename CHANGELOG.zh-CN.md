@@ -2,6 +2,57 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [0.2.1] — 2026-07-15
+
+### DTCloud 模块开发工具链
+
+完整的 DTCloud 模块开发工具链——从项目脚手架到验证、热重载服务器、多端代码生成。
+
+#### 新增工具（共 27 个内置工具）
+
+- **`dtcloud_modules`** — 查询可复用的 DTCloud 模块（list / detail / models / search 关键词搜索）
+- **`dtcloud_scaffold`** — 一次调用生成完整模块骨架：
+  - 后端：`__manifest__.py`、模型、视图（列表/表单/搜索）、权限（access + groups）、Controller（JSON-RPC CRUD）、测试
+  - 可选 Vue3 前端（DTCloud-Plus）：API 模块 + ProTable 页面
+  - 可选 Flutter 移动端：Dart API 客户端 + 实体模型
+  - 自动 `_rec_name`、`active` 字段、异常导入、manifest data 注册
+- **`dtcloud_validate`** — 通过 `odoo-bin` 安装/更新/测试模块，自动处理 venv + addons-path + 数据库，manifest 语法预检，300s 超时保护，server 运行状态感知
+- **`dtcloud_server`** — 管理常驻 dev server，`--dev=reload,qweb,xml` 热重载（start / stop / restart / status / logs）
+
+#### Agent 核心优化
+
+- 抽取 `reject_tool` 消除 3 处重复代码（~60 行）
+- 修复 `auto_mode` 自评估逻辑：解析 YES/NO 响应（之前被忽略，循环到 max_steps）
+- Webhook 客户端复用（`OnceCell<reqreq::Client>`）
+- `should_verify` DTCloud 感知：编辑 `addons_ai/` 文件后提示 `dtcloud_validate(update)`
+- `should_verify` 关键字收紧：移除过宽的 `"failed"` / `"error:"` 匹配
+
+#### DTCloud 框架集成
+
+- 框架检测 + system prompt 注入（路径/venv/addons_ai/数据库状态/模块复用表/9步开发流程）
+- `addons_ai/` 目录区分 AI 生成的模块与官方 `addons/`
+- PostgreSQL 全生命周期：检测/自动安装(apt/yum/brew)/创建用户和数据库
+- DTCloud-Plus 前端框架接入：检测 + Vue3/Element Plus 开发规范注入
+- Controller/API 规范：JSON-RPC 路由模板、URL 命名、认证模式、错误处理
+
+#### Bug 修复
+
+- `--goal` CLI 参数冲突 panic
+- UTF-8 字节截断 panic ×6（compaction/auto_fix/chat_send）
+- `task_create` `.unwrap()` panic
+- `ChatPanel.vue` 定时器泄漏
+- `session_store` schema 迁移 bug + TOCTOU 竞态 + 连接复用
+
+#### UI 重设计
+
+- TUI：标题栏 + 侧边栏 + 语义配色体系
+- 桌面版：VS Code 风格布局（活动栏 + 可折叠侧边栏 + 可拖拽面板）
+- 设计令牌：完整的 CSS 变量系统（暗色/亮色主题）
+
+#### 文档
+
+- AGENTS.md（87 → 1120 行）：基于 Odoo 18 源码验证的完整 DTCloud 开发规范
+
 ## [0.4.0] — 2026-07-12
 
 ### 桌面 GUI（Tauri v2 + React）

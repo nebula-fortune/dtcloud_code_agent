@@ -145,6 +145,10 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 lines.push(render_task_event(task_id, *status, message, ts, inner_width));
                 lines.push(Line::from(""));
             }
+            ChatEntry::Thinking { start_time } => {
+                lines.push(render_thinking_line(start_time));
+                lines.push(Line::from(""));
+            }
             ChatEntry::Summary {
                 rounds,
                 tools,
@@ -709,6 +713,20 @@ fn fmt_tokens_precise(n: u32) -> String {
     } else {
         n.to_string()
     }
+}
+
+/// Thinking indicator: "🤔 思考中... 0:05" with yellow fg.
+fn render_thinking_line(start_time: &std::time::Instant) -> Line<'static> {
+    let elapsed = start_time.elapsed();
+    let time_str = if elapsed.as_secs() < 60 {
+        format!("0:{:02}", elapsed.as_secs())
+    } else {
+        format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
+    };
+    Line::from(vec![
+        Span::styled("🤔 思考中...", Style::default().fg(Color::Yellow)),
+        Span::styled(&time_str, Style::default().fg(Color::Yellow)),
+    ])
 }
 
 /// Task chain event line: `[task abc-123] ⏳ running — install postgresql`

@@ -273,6 +273,24 @@ type    = "stdio"              # 或 "http" 并添加 url = "..."
 | Phase 4 | 🟢 P2 | 后台会话、Bash 后台、向导、插件安装 |
 | Phase 5 | 🔵 | SSE 流式 serve、`/bg` chat 接入、记忆 BM25、planner+executor |
 
+## DTCloud 模块开发工具链
+
+本智能体专门为 DTCloud 模块开发提供了 4 个专用工具（共 27 个内置工具）：
+
+| 工具 | 功能 |
+|------|------|
+| `dtcloud_modules` | 查询可复用模块（list/detail/models/search） |
+| `dtcloud_scaffold` | 一次生成完整模块骨架（Python+XML+Controller+Vue3+Flutter） |
+| `dtcloud_validate` | 安装/更新/测试模块（自动 venv/addons-path/数据库） |
+| `dtcloud_server` | 常驻 dev server + 热重载（--dev=reload,qweb,xml） |
+
+完整开发流程：
+```
+search → scaffold → start → install → edit → update → test → logs → stop
+```
+
+支持三端代码生成：后端 Controller + Vue3 Web 前端 + Flutter 移动端 API，URL 统一为 `/api/<模块>/<模型>/<操作>`。
+
 ## 开发
 
 ```bash
