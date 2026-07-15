@@ -37,7 +37,7 @@ impl StdioTransport {
         cmd.args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::null());
 
         // Set environment variables (expanded).
         for (k, v) in &config.env {

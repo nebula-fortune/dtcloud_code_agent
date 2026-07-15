@@ -84,22 +84,33 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     // No config found — try auto-config from environment.
     let mut config = Config::default();
 
-    // Try common API key env vars.
+    // Try common API key env vars. The 4th tuple element is the provider
+    // `kind`: OpenAI-compatible endpoints use "openai", while Anthropic's
+    // Messages API (incompatible wire protocol: x-api-key auth, top-level
+    // `system`, `input_schema` tools) must use "claude" so it routes to
+    // `crates/provider-claude` instead of the OpenAI client.
     let env_vars = [
         (
             "DEEPSEEK_API_KEY",
             "deepseek-chat",
             "https://api.deepseek.com",
+            "openai",
         ),
-        ("OPENAI_API_KEY", "gpt-4o", "https://api.openai.com/v1"),
+        (
+            "OPENAI_API_KEY",
+            "gpt-4o",
+            "https://api.openai.com/v1",
+            "openai",
+        ),
         (
             "ANTHROPIC_API_KEY",
             "claude-sonnet-4-20250514",
             "https://api.anthropic.com/v1",
+            "claude",
         ),
     ];
 
-    for (key_var, default_model, base_url) in &env_vars {
+    for (key_var, default_model, base_url, kind) in &env_vars {
         if let Ok(api_key) = std::env::var(key_var) {
             if !api_key.is_empty() && api_key != "***" {
                 config.default_model = if let Some(m) = model_override {
@@ -107,17 +118,17 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
                 } else {
                     default_model.to_string()
                 };
-                // All presets use the "openai"-compatible factory.
-                config.providers.push(crate::types::ProviderEntry {
+                let provider = crate::types::ProviderEntry {
                     name: config.default_model.clone(),
-                    kind: "openai".to_string(),
+                    kind: kind.to_string(),
                     base_url: base_url.to_string(),
                     model: default_model.to_string(),
                     api_key: api_key.clone(),
                     api_key_env: String::new(),
                     models: vec![],
                     extra: std::collections::HashMap::new(),
-                });
+                };
+                config.providers.push(provider);
                 return config;
             }
         }
@@ -177,8 +188,26 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if overlay.tools.bash_timeout_seconds != 120 {
         base.tools.bash_timeout_seconds = overlay.tools.bash_timeout_seconds;
     }
-    if !overlay.permissions.mode.is_empty() {
-        base.permissions = overlay.permissions;
+    // permissions: merge element-wise so overlay's deny/allow/ask lists extend
+    // (rather than replace) base's. The `mode` field keeps "overlay wins"
+    // semantics. Note: `default_permission_mode()` returns "ask" (non-empty),
+    // so gating on `!overlay.permissions.mode.is_empty()` would be a tautology
+    // and clobber base's lists — we must merge explicitly.
+    {
+        let bp = &mut base.permissions;
+        let op = &overlay.permissions;
+        if !op.mode.is_empty() {
+            bp.mode = op.mode.clone();
+        }
+        if !op.edit_mode.is_empty() {
+            bp.edit_mode = op.edit_mode.clone();
+        }
+        if !op.command_mode.is_empty() {
+            bp.command_mode = op.command_mode.clone();
+        }
+        bp.deny = merge_str_vecs(&bp.deny, &op.deny);
+        bp.allow = merge_str_vecs(&bp.allow, &op.allow);
+        bp.ask = merge_str_vecs(&bp.ask, &op.ask);
     }
     if overlay.agent.max_steps != 0 {
         base.agent.max_steps = overlay.agent.max_steps;
@@ -209,6 +238,17 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if !overlay.skill_compat.opencode || !overlay.skill_compat.claude || !overlay.skill_compat.agents {
         base.skill_compat = overlay.skill_compat;
     }
+}
+
+/// Concatenate `overlay` onto `base`, dropping duplicates (base entries first).
+fn merge_str_vecs(base: &[String], overlay: &[String]) -> Vec<String> {
+    let mut out = base.to_vec();
+    for s in overlay {
+        if !out.iter().any(|b| b == s) {
+            out.push(s.clone());
+        }
+    }
+    out
 }
 
 /// 从 opencode.json 或 mcp.json 读取 MCP 服务器配置。

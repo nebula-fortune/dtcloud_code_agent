@@ -81,7 +81,7 @@ impl Tool for SearchReplace {
             total_replacements: &mut total_replacements,
             total_files: &mut total_files,
         })
-        .await;
+        .await?;
 
         if results.is_empty() {
             Ok("No matches found".to_string())
@@ -113,7 +113,7 @@ struct SearchContext<'a> {
     total_files: &'a mut usize,
 }
 
-async fn search_and_replace_dir(ctx: SearchContext<'_>) {
+async fn search_and_replace_dir(ctx: SearchContext<'_>) -> Result<()> {
     let SearchContext {
         dir,
         re,
@@ -126,7 +126,7 @@ async fn search_and_replace_dir(ctx: SearchContext<'_>) {
     } = ctx;
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(e) => e,
-        Err(_) => return,
+        Err(_) => return Ok(()),
     };
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
@@ -154,13 +154,17 @@ async fn search_and_replace_dir(ctx: SearchContext<'_>) {
                 total_replacements,
                 total_files,
             }))
-            .await;
+            .await?;
         } else if ft.is_file() {
-            // Check glob filter.
+            // Check glob filter: match against the file name so that patterns
+            // like `*.rs` work regardless of how deep the file is nested.
             if let Some(pattern) = glob_pattern {
                 if let Ok(glob) = glob::Pattern::new(pattern) {
-                    let rel = path.to_string_lossy();
-                    if !glob.matches(&rel) {
+                    let matches_name = path
+                        .file_name()
+                        .map(|name| glob.matches(&name.to_string_lossy()))
+                        .unwrap_or(false);
+                    if !matches_name {
                         continue;
                     }
                 }
@@ -174,9 +178,10 @@ async fn search_and_replace_dir(ctx: SearchContext<'_>) {
                 total_replacements,
                 total_files,
             )
-            .await;
+            .await?;
         }
     }
+    Ok(())
 }
 
 async fn process_file(
@@ -187,10 +192,10 @@ async fn process_file(
     results: &mut Vec<String>,
     total_replacements: &mut usize,
     total_files: &mut usize,
-) {
+) -> Result<()> {
     let content = match tokio::fs::read_to_string(path).await {
         Ok(c) => c,
-        Err(_) => return,
+        Err(_) => return Ok(()),
     };
 
     let mut file_replacements = 0usize;
@@ -215,7 +220,7 @@ async fn process_file(
     }
 
     if file_replacements == 0 {
-        return;
+        return Ok(());
     }
 
     new_content.push_str(&content[last_end..]);
@@ -229,8 +234,14 @@ async fn process_file(
     *total_files += 1;
 
     if !dry_run {
-        let _ = tokio::fs::write(path, &new_content).await;
+        tokio::fs::write(path, &new_content)
+            .await
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to write {}: {e}",
+                path.display()
+            )))?;
     }
+    Ok(())
 }
 
 #[cfg(test)]

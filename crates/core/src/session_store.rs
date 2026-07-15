@@ -202,15 +202,29 @@ pub struct SessionInfo {
 #[must_use]
 pub fn list_sessions() -> Vec<SessionInfo> {
     with_db(|conn| {
+        // 单条聚合查询：一次 GROUP BY 算出消息数 / 标题 / ai_named 以及第一条
+        // user 消息的 seq，再 self-join 取该条 content 作预览。从原来的 N 行 × 4
+        // 个相关子查询 (O(N²)) 降到常数次扫描 (O(N))。title / ai_named 在同一
+        // session 的所有行上取值一致（set_session_title 按 id 整体 UPDATE），
+        // 故 MAX() 可安全取值。
         let mut stmt = conn.prepare(
-            "SELECT id, cnt, preview, title, ai_named FROM (
-                SELECT s.id,
-                       (SELECT COUNT(*) FROM sessions WHERE id = s.id) AS cnt,
-                       COALESCE((SELECT content FROM sessions WHERE id = s.id AND role = 'user' ORDER BY seq ASC LIMIT 1), '') AS preview,
-                       COALESCE((SELECT title FROM sessions WHERE id = s.id LIMIT 1), '') AS title,
-                       COALESCE((SELECT ai_named FROM sessions WHERE id = s.id LIMIT 1), 0) AS ai_named
-                FROM (SELECT DISTINCT id FROM sessions) s
-            ) ORDER BY id DESC",
+            "SELECT a.id,
+                    a.cnt,
+                    COALESCE(p.content, '') AS preview,
+                    a.title,
+                    a.ai_named
+             FROM (
+                 SELECT id,
+                        COUNT(*) AS cnt,
+                        MAX(title) AS title,
+                        MAX(ai_named) AS ai_named,
+                        MIN(CASE WHEN role = 'user' THEN seq END) AS first_user_seq
+                 FROM sessions
+                 GROUP BY id
+             ) a
+             LEFT JOIN sessions p
+                    ON p.id = a.id AND p.seq = a.first_user_seq
+             ORDER BY a.id DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {

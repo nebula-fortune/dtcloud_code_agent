@@ -87,6 +87,7 @@ impl Tool for ApplyPatch {
             ))
         })?;
 
+        let had_trailing_nl = content.ends_with('\n');
         let lines: Vec<&str> = content.lines().collect();
         let patch_lines: Vec<&str> = args.patch.lines().collect();
 
@@ -108,7 +109,10 @@ impl Tool for ApplyPatch {
 
         match apply_patch_internal(&lines, &patch_lines, args.fuzzy) {
             Ok(new_lines) => {
-                let modified = new_lines.join("\n");
+                let mut modified = new_lines.join("\n");
+                if had_trailing_nl {
+                    modified.push('\n');
+                }
                 if modified != content {
                     std::fs::write(file_path, &modified).map_err(|e| {
                         dtcloud_code_core::error::CoreError::ToolError(format!(

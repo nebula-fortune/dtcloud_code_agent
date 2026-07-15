@@ -93,8 +93,16 @@ impl Tool for Glob {
             });
         }
 
+        //本地分支: 以 `base` 作为 glob 根，用 `Path::join` 跨平台拼接
+        // pattern。base 与 pattern 都是 UTF-8 String，join 后 to_str 必为 Some。
+        let full_pattern = std::path::Path::new(&base)
+            .join(&pattern)
+            .to_str()
+            .unwrap_or("")
+            .to_string();
+
         let paths: Vec<_> = glob::glob_with(
-            &pattern,
+            &full_pattern,
             glob::MatchOptions {
                 case_sensitive: true,
                 require_literal_separator: false,

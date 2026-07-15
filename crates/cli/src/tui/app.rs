@@ -347,6 +347,19 @@ pub struct TuiConfig {
 /// Set by `/webui`, cleared by `/webui stop`.
 static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
+/// RAII 守卫：在 Drop 时恢复终端（关闭 raw mode + 退出备用屏）。
+/// 这样 run_tui 中任一 `?` 提前返回也会还原用户 shell，不会停留在
+/// raw 模式 + 备用屏。注意：release 构建为 panic=abort，Drop 无法兜住
+/// panic，但能覆盖所有 `?` 提前返回路径。
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
+    }
+}
+
 pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     let TuiConfig {
         provider,
@@ -360,6 +373,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     crossterm::execute!(stdout, EnterAlternateScreen)?;
+    let _guard = TerminalGuard; // 守卫在作用域结束（含 ? 提前返回）时还原终端
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -1435,9 +1449,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         }
     }
 
-    disable_raw_mode()?;
-    crossterm::execute!(std::io::stdout(), LeaveAlternateScreen)?;
-
+    // 终端还原由 _guard 的 Drop 保证。
     Ok(())
 }
 
