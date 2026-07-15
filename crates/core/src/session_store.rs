@@ -37,7 +37,18 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
             created_at  TEXT NOT NULL DEFAULT (datetime('now')),
             PRIMARY KEY (id, seq)
         );
-        CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);",
+        CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);
+        CREATE TABLE IF NOT EXISTS archived_messages (
+            session_id  TEXT NOT NULL,
+            seq         INTEGER NOT NULL,
+            role        TEXT NOT NULL,
+            content     TEXT NOT NULL,
+            tool_calls  TEXT NOT NULL DEFAULT '[]',
+            tool_call_id TEXT,
+            is_error    INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (session_id, seq)
+        );
+        CREATE INDEX IF NOT EXISTS idx_archived_session ON archived_messages(session_id);",
     ).map_err(|e| format!("init schema failed: {e}"))?;
     // Schema migration: ADD COLUMN has no IF NOT EXISTS in SQLite — must
     // run each as a separate statement (execute_batch is atomic: if the
@@ -234,6 +245,87 @@ pub fn set_session_title(id: &str, title: &str) -> std::io::Result<()> {
     })
     .map_err(|e: Box<dyn std::error::Error>| std::io::Error::other(e.to_string()))?;
     Ok(())
+}
+
+/// Archive a batch of messages (compacted-out) for a session into SQLite.
+/// Replaces the legacy `.jsonl` file write in `compaction.rs::archive_messages`.
+/// The messages are stored with their original 0-based index in `seq` so the
+/// archive preserves intra-session ordering. Writes are batched in a single
+/// transaction for atomicity.
+pub fn archive_messages_batch(session_id: &str, messages: &[Message]) -> std::io::Result<()> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+    with_db(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        for (i, msg) in messages.iter().enumerate() {
+            let tool_calls = serde_json::to_string(&msg.tool_calls).unwrap_or_default();
+            let is_error = i32::from(msg.is_error.unwrap_or(false));
+            let role_str = match msg.role {
+                crate::message::Role::User => "user",
+                crate::message::Role::Assistant => "assistant",
+                crate::message::Role::Tool => "tool",
+                crate::message::Role::System => "system",
+            };
+            tx.execute(
+                "INSERT INTO archived_messages
+                    (session_id, seq, role, content, tool_calls, tool_call_id, is_error)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    session_id,
+                    i as i64,
+                    role_str,
+                    &msg.content,
+                    &tool_calls,
+                    msg.tool_call_id.as_deref().unwrap_or(""),
+                    is_error,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(())
+}
+
+/// Load all archived (compacted-out) messages for a session, oldest first.
+/// Mirrors `load_session` but reads from `archived_messages`. Useful for
+/// auditing what was dropped during compaction.
+pub fn load_archived(session_id: &str) -> std::io::Result<Vec<Message>> {
+    with_db(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT role, content, tool_calls, tool_call_id, is_error
+             FROM archived_messages WHERE session_id = ?1 ORDER BY seq ASC",
+        )?;
+        let messages = stmt
+            .query_map(rusqlite::params![session_id], |row| {
+                let role_str: String = row.get(0)?;
+                let content: String = row.get(1)?;
+                let tc_str: String = row.get(2)?;
+                let tcid: String = row.get::<_, String>(3).unwrap_or_default();
+                let err: i32 = row.get(4)?;
+
+                let role = match role_str.as_str() {
+                    "user" => crate::message::Role::User,
+                    "assistant" => crate::message::Role::Assistant,
+                    _ => crate::message::Role::Tool,
+                };
+                let tool_calls = serde_json::from_str(&tc_str).unwrap_or_default();
+                let tool_call_id = if tcid.is_empty() { None } else { Some(tcid) };
+
+                Ok(Message {
+                    role,
+                    content,
+                    tool_calls,
+                    tool_call_id,
+                    is_error: Some(err != 0),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<Message>>>()?;
+        Ok(messages)
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))
 }
 
 /// Delete a session.

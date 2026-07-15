@@ -113,20 +113,6 @@ pub async fn chat(
             dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
     }
-    // Resume an existing session if requested: load its messages from SQLite
-    // into the agent's session. Falls back to a fresh session if the id has no
-    // stored messages (matches "fresh session" semantics).
-    let resumed_count = if resume.is_some() {
-        match agent.resume_from(&session_id) {
-            Ok(n) => n,
-            Err(e) => {
-                eprintln!("\x1b[33m警告: 加载 session {session_id} 失败 ({e})，启动新会话。\x1b[0m");
-                0
-            }
-        }
-    } else {
-        0
-    };
     let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(agent));
 

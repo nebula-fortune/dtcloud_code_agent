@@ -102,9 +102,6 @@ pub enum ChatEntry {
 }
 
 impl ChatEntry {
-    /// Convenience constructor for user messages.
-
-impl ChatEntry {
     /// Convenience constructor: a user message stamped with the current time.
     pub fn user(content: impl Into<String>) -> Self {
         Self::User {

@@ -73,6 +73,7 @@ impl Provider for ScriptedProvider {
                 .send(Ok(Chunk::Usage {
                     prompt_tokens: 0,
                     completion_tokens: 0,
+                    cached_tokens: 0,
                 }))
                 .await;
         });
@@ -176,6 +177,9 @@ async fn agent_commit_subject_taken_from_model_text() {
             max_steps: 5,
             system_prompt: "test".into(),
             session_id: String::new(),
+            max_subagent_depth: 1,
+            context_window: 0,
+            auto_mode: false,
         },
     );
     let mut agent = agent.with_git_workflow(wf.clone());
@@ -240,6 +244,9 @@ async fn agent_commit_falls_back_when_model_gives_no_prose() {
             max_steps: 5,
             system_prompt: "test".into(),
             session_id: String::new(),
+            max_subagent_depth: 1,
+            context_window: 0,
+            auto_mode: false,
         },
     );
     let mut agent = agent.with_git_workflow(wf.clone());

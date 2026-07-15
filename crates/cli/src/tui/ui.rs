@@ -725,7 +725,7 @@ fn render_thinking_line(start_time: &std::time::Instant) -> Line<'static> {
     };
     Line::from(vec![
         Span::styled("🤔 思考中...", Style::default().fg(Color::Yellow)),
-        Span::styled(&time_str, Style::default().fg(Color::Yellow)),
+        Span::styled(time_str, Style::default().fg(Color::Yellow)),
     ])
 }
 
