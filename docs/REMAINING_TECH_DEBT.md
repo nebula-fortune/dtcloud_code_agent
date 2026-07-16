@@ -33,12 +33,20 @@ CLI `/compact` handler（`handlers.rs`）改为：持锁取 plan + clone provide
 原样保留在 digest 之后，**绝不丢消息**。已加单测 `apply_plan_preserves_messages_appended_after_partition`
 覆盖。并发行为本身需人工验证。
 
-### 1-b. serve / `/bg` 的 run-lock 解耦 — 待办（高风险）
+### 1-b. serve / `/bg` 的 run-lock 解耦 — P1(core 池)已完成；P2-P4(运行时接线)待办
 
-需把 chat 循环改为不在外层锁内 `await run()`——但 `run(&mut self)` 全程需独占访问
-session/token 计数，解耦需重构 agent 状态模型，务必单独评审。
+**P1（core 共享池）— ✅ 已完成**（commits `5b1acc7..363f783`）：新增 `core::session_manager`
+的 `SessionManager`（`HashMap<SessionId, Arc<Mutex<Agent>>>` + `AgentFactory`），
+`get_or_create`/`create_new`/`ids`/`evict`/`delete` + 空闲 LRU 上限。每 session 一把锁 →
+跨会话真并发，同会话内仍串行；`run(&mut self)` 未改。纯增量：净 diff 仅 `lib.rs(+1)` +
+新 `session_manager.rs`，`session_store`/`agent` 未动。10 个确定性单测覆盖身份/竞态去重/
+复活/create_new/驱逐空闲-忙/容量超限/跨会话不争用/同会话串行/turn 跨越 evict。
+建+复活走 `spawn_blocking`（不在 async 线程做同步 SQLite）。
 
-`run` 内部已持 `&mut self`，不依赖外层锁保证一致性。
+**P2-P4（运行时接线）— 待办**：把 serve/feishu/chat 各自从全局 `Arc<Mutex<Agent>>` 切到
+`SessionManager`（按 session_id 路由）。每个运行时各自独立 spec/PR。需重构的不再是 agent
+状态模型（已规避），而是各运行时的 session 寻址与单 turn→多 turn 注册（如 serve 的全局
+`webui::CURRENT_TURN` 改为按 session 管理）。
 
 ## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已修复
 
