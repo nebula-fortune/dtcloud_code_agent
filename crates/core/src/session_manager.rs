@@ -155,7 +155,6 @@ mod tests {
     use crate::provider::{MockProvider, Provider};
     use crate::tool::Registry;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::Mutex as StdMutex;
     use std::time::Duration;
 
     /// Test factory: builds a minimal mock agent, counts builds for the race test.
@@ -235,74 +234,33 @@ mod tests {
         assert!(factory.builds() >= 1, "at least one build happened");
     }
 
-    // Serialize HOME override across tests so the temp session_store DB doesn't race.
-    static HOME_LOCK: StdMutex<()> = StdMutex::new(());
-
-    struct ScopedHome {
-        _guard: std::sync::MutexGuard<'static, ()>,
-        prev: Option<String>,
-        path: std::path::PathBuf,
-    }
-
-    impl ScopedHome {
-        fn new(label: &str) -> Self {
-            let guard = HOME_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-            let mut p = std::env::temp_dir().join(format!(
-                "dtcloud-sm-{}-{}-{}",
-                label,
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            let _ = std::fs::create_dir_all(&p);
-            p.push(".dtcloud-code");
-            let _ = std::fs::create_dir_all(&p);
-            let prev = std::env::var("HOME").ok();
-            std::env::set_var("HOME", &p);
-            // Drop any cached session_store connection so the next store op
-            // opens against THIS test's HOME (the cache otherwise pins the
-            // first HOME seen process-wide).
-            crate::session_store::reset_db_cache_for_tests();
-            Self {
-                _guard: guard,
-                prev,
-                path: p,
-            }
-        }
-    }
-
-    impl Drop for ScopedHome {
-        fn drop(&mut self) {
-            match &self.prev {
-                Some(v) => std::env::set_var("HOME", v),
-                None => std::env::remove_var("HOME"),
-            }
-            let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
-        }
-    }
-
     #[tokio::test]
     async fn get_or_create_revives_persisted_history() {
-        let _h = ScopedHome::new("revive");
-        // Pre-seed session_store for id "persisted".
-        crate::session_store::append_message("persisted", &Message::user("hello-from-store"))
-            .unwrap();
-
+        // Use a unique id against the real session_store (no HOME mutation —
+        // mutating process-global HOME races with session_store's own tests).
+        // Clean up the seeded row afterward.
+        let sid = format!("sm-revive-{}", crate::session_store::new_session_id());
+        crate::session_store::append_message(&sid, &Message::user("hello-from-store"))
+            .expect("seed append");
         let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
-        let agent = mgr.get_or_create("persisted").await.unwrap();
+        let agent = mgr.get_or_create(&sid).await.unwrap();
         let g = agent.lock().await;
-        let contents: Vec<&str> = g.session().messages().iter().map(|m| m.content.as_str()).collect();
+        let contents: Vec<&str> = g
+            .session()
+            .messages()
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect();
         assert!(
             contents.contains(&"hello-from-store"),
             "revived session must contain the persisted message: {contents:?}"
         );
+        drop(g);
+        let _ = crate::session_store::delete_session(&sid);
     }
 
     #[tokio::test]
     async fn create_new_returns_distinct_ids_and_agents() {
-        let _h = ScopedHome::new("create");
         let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
         let (id1, a1) = mgr.create_new().await.unwrap();
         let (id2, a2) = mgr.create_new().await.unwrap();
@@ -313,7 +271,6 @@ mod tests {
 
     #[tokio::test]
     async fn evict_idle_session_succeeds() {
-        let _h = ScopedHome::new("evict-idle");
         let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
         let _ = mgr.get_or_create("idle").await.unwrap();
         assert!(mgr.evict("idle").await, "idle session must evict");
@@ -322,7 +279,6 @@ mod tests {
 
     #[tokio::test]
     async fn evict_busy_session_is_skipped() {
-        let _h = ScopedHome::new("evict-busy");
         let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
         let agent = mgr.get_or_create("busy").await.unwrap();
         let _guard = agent.lock().await; // simulate a live turn
@@ -332,7 +288,6 @@ mod tests {
 
     #[tokio::test]
     async fn capacity_evicts_oldest_idle_and_allows_overshoot_when_busy() {
-        let _h = ScopedHome::new("capacity");
         let mgr = SessionManager::with_max_sessions(Arc::new(CountingFactory::new()), 2);
 
         // Fill to capacity with idle sessions.
@@ -358,7 +313,6 @@ mod tests {
 
     #[tokio::test]
     async fn different_sessions_do_not_contend() {
-        let _h = ScopedHome::new("xsession");
         let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
         let a = mgr.get_or_create("a").await.unwrap();
         let b = mgr.get_or_create("b").await.unwrap();
@@ -373,7 +327,6 @@ mod tests {
 
     #[tokio::test]
     async fn same_session_serializes() {
-        let _h = ScopedHome::new("ssession");
         let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
         let a = mgr.get_or_create("a").await.unwrap();
 
@@ -388,7 +341,6 @@ mod tests {
     #[tokio::test]
     async fn turn_outlives_evict_via_arc_clone() {
         // A live turn holds an Arc clone; evict must not drop the agent mid-turn.
-        let _h = ScopedHome::new("outlive");
         let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
         let agent = mgr.get_or_create("live").await.unwrap();
         let _guard = agent.lock().await; // turn in progress
