@@ -136,11 +136,13 @@ fn todos_dir() -> std::path::PathBuf {
     base.join(".dtcloud-code").join("todos")
 }
 
-/// Return a session ID from the environment (set by `AgentConfig` when session
-/// persistence is active), or "default" as fallback.
+/// Return a session ID: prefer the `SESSION_ID` task_local (set by `Agent::run`,
+/// concurrent-safe), fall back to the `DTCLOUD_CODE_SESSION_ID` env var (set by
+/// AgentConfig at startup), or "default".
 fn current_session_id() -> String {
-    // The agent sets this env var from AgentConfig.session_id at startup.
-    std::env::var("DTCLOUD_CODE_SESSION_ID").unwrap_or_else(|_| "default".to_string())
+    dtcloud_code_core::SESSION_ID.try_get().unwrap_or_else(|_| {
+        std::env::var("DTCLOUD_CODE_SESSION_ID").unwrap_or_else(|_| "default".to_string())
+    })
 }
 
 /// Return true iff `child` is a (direct or transitive) subtask of `parent`.

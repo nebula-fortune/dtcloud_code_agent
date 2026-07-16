@@ -1,5 +1,13 @@
 //! `DTCloud Code Agent` core: Provider/Tool traits, Session, Agent, and type definitions.
 
+// 当前 agent 的 session_id，供工具（如 todowrite）在 `Agent::run()` 期间读取。
+// 替代进程级 `DTCLOUD_CODE_SESSION_ID` env var——后者在并发 agent（serve 多租户）
+// 下会互相覆盖，且 POSIX setenv/getenv 并发存在数据竞态。`Agent::run` 会在该
+// task_local 作用域内执行；`/skill` 等非 run 路径仍回退到 env。
+tokio::task_local! {
+    pub static SESSION_ID: String;
+}
+
 pub mod agent;
 pub mod agent_utils;
 pub mod auth;

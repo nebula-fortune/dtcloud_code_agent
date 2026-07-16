@@ -511,6 +511,13 @@ impl Agent {
 
     /// Run the agent loop with a user prompt.
     pub async fn run(&mut self, input: &str) -> Result<()> {
+        // 在 task_local 作用域内执行本轮对话，使 todowrite / skills 等能读到
+        // 当前 agent 的 session_id（替代进程级 env var，消除并发竞态）。
+        let session_id = self.config.session_id.clone();
+        crate::SESSION_ID.scope(session_id, self.run_inner(input)).await
+    }
+
+    async fn run_inner(&mut self, input: &str) -> Result<()> {
         let mut user_msg = Message::user(input);
         // ── UserPromptSubmit hook gate ──
         // Allows hooks bound to `user_prompt_submit` to inject context, block

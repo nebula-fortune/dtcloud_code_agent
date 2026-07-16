@@ -380,8 +380,8 @@ impl SkillRegistry {
     }
 
     /// Resolve a skill with arguments using the full expansion protocol
-    /// (对标参仓 `Skill::expand`)。Reads `DTCLOUD_CODE_SESSION_ID` env var
-    /// for `${CLAUDE_SESSION_ID}` substitution (agent exports it on run).
+    /// (对标参仓 `Skill::expand`)。session_id 优先取 task_local（`Agent::run`
+    /// 作用域内），回退 `DTCLOUD_CODE_SESSION_ID` env var，用于 `${CLAUDE_SESSION_ID}` 替换。
     ///
     /// Versus legacy `resolve_legacy`: this supports `$ARGUMENTS[N]` positional,
     /// `$N` shorthand, `${CLAUDE_SESSION_ID}`, `${CLAUDE_SKILL_DIR}`, and
@@ -389,12 +389,24 @@ impl SkillRegistry {
     /// Lookup goes through `get` (normalize + namespace suffix fallback).
     #[must_use]
     pub fn resolve(&self, name: &str, arguments: &str) -> Option<String> {
+        let session_id = current_session_id();
+        self.resolve_with_session(name, arguments, &session_id)
+    }
+
+    /// 与 [`resolve`](Self::resolve) 相同，但 session_id 由调用方显式提供。
+    /// 供 `resolve_async` 在离开 task_local 作用域前捕获后传入 spawn_blocking。
+    #[must_use]
+    pub fn resolve_with_session(
+        &self,
+        name: &str,
+        arguments: &str,
+        session_id: &str,
+    ) -> Option<String> {
         let skill = self.get(name)?;
-        let session_id = std::env::var("DTCLOUD_CODE_SESSION_ID").unwrap_or_default();
         Some(expand_template(
             &skill.template,
             arguments,
-            &session_id,
+            session_id,
             &skill.skill_dir,
         ))
     }
@@ -406,14 +418,18 @@ impl SkillRegistry {
     /// whole runtime). We offload `resolve` to `spawn_blocking` and cap it at
     /// 15 s so a hung command can't wedge the agent.
     pub async fn resolve_async(&self, name: &str, arguments: &str) -> Option<String> {
+        // 在离开 task_local 作用域前捕获 session_id（spawn_blocking 不继承 task_local）。
+        let session_id = current_session_id();
         let this = self.clone();
         let name = name.to_string();
         let arguments = arguments.to_string();
         tokio::time::timeout(std::time::Duration::from_secs(15), async move {
-            tokio::task::spawn_blocking(move || this.resolve(&name, &arguments))
-                .await
-                .ok()
-                .flatten()
+            tokio::task::spawn_blocking(move || {
+                this.resolve_with_session(&name, &arguments, &session_id)
+            })
+            .await
+            .ok()
+            .flatten()
         })
         .await
         .ok()
@@ -440,6 +456,14 @@ impl SkillRegistry {
             .filter(|s| !s.disable_model_invocation)
             .collect()
     }
+}
+
+/// 读取当前 session_id：优先 task_local（`Agent::run` 作用域内），回退 env var。
+/// 替代各处直接读 `DTCLOUD_CODE_SESSION_ID`，统一并发安全的行为。
+fn current_session_id() -> String {
+    crate::SESSION_ID
+        .try_get()
+        .unwrap_or_else(|_| std::env::var("DTCLOUD_CODE_SESSION_ID").unwrap_or_default())
 }
 
 /// Extract a description from the first non-empty paragraph of the template
@@ -1229,6 +1253,33 @@ mod tests {
                 "{name} 的 argument_hint 未被解析（检查 frontmatter 是否用连字符形式）"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_resolve_uses_task_local_session_id() {
+        // task_local 应优先于 env var 提供 session_id（消除并发 agent 竞态）
+        std::env::remove_var("DTCLOUD_CODE_SESSION_ID");
+        let mut reg = SkillRegistry::new();
+        reg.skills.insert(
+            "skills:sidtest".into(),
+            Skill {
+                name: "skills:sidtest".into(),
+                description: String::new(),
+                template: "sid=${CLAUDE_SESSION_ID}".into(),
+                skill_dir: PathBuf::from("."),
+                disable_model_invocation: false,
+                user_invocable: true,
+                argument_hint: None,
+                allowed_tools: Vec::new(),
+            },
+        );
+        // 在 task_local 作用域内 resolve 应读到 task_local 的值（env 已被移除）
+        let out = crate::SESSION_ID
+            .scope("tasklocal-sid-123".to_string(), async {
+                reg.resolve("sidtest", "")
+            })
+            .await;
+        assert_eq!(out.as_deref(), Some("sid=tasklocal-sid-123"));
     }
 
     #[test]
