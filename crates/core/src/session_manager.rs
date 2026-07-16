@@ -156,6 +156,7 @@ mod tests {
     use crate::tool::Registry;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Mutex as StdMutex;
+    use std::time::Duration;
 
     /// Test factory: builds a minimal mock agent, counts builds for the race test.
     struct CountingFactory {
@@ -353,5 +354,47 @@ mod tests {
             mgr.ids().await.len() >= 3,
             "temporary overshoot allowed when all sessions busy"
         );
+    }
+
+    #[tokio::test]
+    async fn different_sessions_do_not_contend() {
+        let _h = ScopedHome::new("xsession");
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let a = mgr.get_or_create("a").await.unwrap();
+        let b = mgr.get_or_create("b").await.unwrap();
+
+        // Hold session A's lock (simulate a live turn)…
+        let _a_guard = a.lock().await;
+        // …session B's lock must be acquirable without delay (no global contention).
+        let b_guard =
+            tokio::time::timeout(Duration::from_millis(50), b.lock()).await;
+        assert!(b_guard.is_ok(), "different sessions must not contend on one another");
+    }
+
+    #[tokio::test]
+    async fn same_session_serializes() {
+        let _h = ScopedHome::new("ssession");
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let a = mgr.get_or_create("a").await.unwrap();
+
+        // Hold the lock…
+        let _a_guard = a.lock().await;
+        // …a second acquire on the SAME session must wait (time out).
+        let again =
+            tokio::time::timeout(Duration::from_millis(50), a.lock()).await;
+        assert!(again.is_err(), "same session must serialize (second lock should wait)");
+    }
+
+    #[tokio::test]
+    async fn turn_outlives_evict_via_arc_clone() {
+        // A live turn holds an Arc clone; evict must not drop the agent mid-turn.
+        let _h = ScopedHome::new("outlive");
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let agent = mgr.get_or_create("live").await.unwrap();
+        let _guard = agent.lock().await; // turn in progress
+        assert!(!mgr.evict("live").await, "can't evict mid-turn");
+        // The Arc clone keeps the agent alive regardless:
+        drop(_guard);
+        assert!(mgr.evict("live").await, "evictable once idle");
     }
 }
