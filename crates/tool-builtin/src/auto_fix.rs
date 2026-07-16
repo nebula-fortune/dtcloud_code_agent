@@ -12,6 +12,7 @@ struct Args {
     #[serde(default = "default_check_command")]
     check_command: String,
     #[serde(default = "default_max_iterations")]
+    #[allow(dead_code)] // 保留供 schema/未来迭代修复；当前仅单次诊断
     max_iterations: u32,
 }
 
@@ -48,59 +49,40 @@ impl Tool for AutoFix {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
-        let mut iteration = 0u32;
         let mut log = Vec::new();
+        log.push(format!("Running: {}", args.check_command));
 
-        loop {
-            iteration += 1;
-            if iteration > args.max_iterations {
-                log.push(format!(
-                    "Reached max iterations ({}) — stopping.",
-                    args.max_iterations
-                ));
-                break;
-            }
+        // 自动修复尚未实现——当前仅诊断：运行一次 check、解析并报告错误。
+        // 不循环：没有应用任何修复，重跑只会产出相同错误、白白重跑（可能是
+        // `cargo check` 这类重命令）。未来接入 edit/apply_patch 后再恢复迭代。
+        let output = tokio::process::Command::new("bash")
+            .arg("-c")
+            .arg(&args.check_command)
+            .output()
+            .await
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "failed to run check: {e}"
+                ))
+            })?;
 
-            log.push(format!("\n--- Iteration {iteration} ---"));
-            log.push(format!("Running: {}", args.check_command));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let combined = format!("{stdout}{stderr}");
 
-            // Run the check command.
-            let output = tokio::process::Command::new("bash")
-                .arg("-c")
-                .arg(&args.check_command)
-                .output()
-                .await
-                .map_err(|e| {
-                    dtcloud_code_core::error::CoreError::ToolError(format!(
-                        "failed to run check: {e}"
-                    ))
-                })?;
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let combined = format!("{stdout}{stderr}");
-
-            if output.status.success() {
-                log.push("✓ Check passed — no errors!".to_string());
-                break;
-            }
-
+        if output.status.success() {
+            log.push("✓ Check passed — no errors!".to_string());
+        } else {
             // Parse errors from the output.
             let errors = parse_errors(&combined);
             log.push(format!("Found {} error(s):", errors.len()));
             for err in &errors {
                 log.push(format!("  {err}"));
             }
-
-            // 自动修复尚未实现——当前仅诊断。不重新运行 check：由于没有应用任何
-            // 修复，下一次迭代会产出完全相同的错误，只是白白重跑（可能是 `cargo
-            // check` 这类重命令）最多 max_iterations 次。保留循环结构以便未来接入
-            // edit/apply_patch 真正迭代修复。
             log.push(
                 "auto-fix not yet implemented; reported errors without re-running check."
                     .to_string(),
             );
-            break;
         }
 
         Ok(log.join("\n"))
@@ -228,13 +210,13 @@ mod tests {
             }))
             .await
             .unwrap();
-        assert!(out.contains("Iteration 1"), "got: {out}");
+        assert!(out.contains("Found 1 error"), "got: {out}");
         assert!(out.contains("simulated failure"), "got: {out}");
     }
 
     #[tokio::test]
-    async fn auto_fix_stops_at_max_iterations() {
-        // Always fails, but max_iterations=1 → stops after one iteration.
+    async fn auto_fix_reports_errors_without_looping() {
+        // 自动修复尚未实现——仅单次诊断：运行一次、报告错误、不再重跑。
         let out = AutoFix
             .execute(serde_json::json!({
                 "check_command": "echo 'error: keep failing' >&2; exit 1",
@@ -242,12 +224,10 @@ mod tests {
             }))
             .await
             .unwrap();
-        assert!(
-            out.contains("Reached max iterations (1)") || out.contains("Iteration 1"),
-            "got: {out}"
-        );
-        // Must not loop forever.
-        assert!(out.lines().filter(|l| l.contains("Iteration")).count() <= 2);
+        assert!(out.contains("keep failing"), "got: {out}");
+        assert!(out.contains("auto-fix not yet implemented"), "got: {out}");
+        // 只运行一次（不应出现多次 "Running:"）。
+        assert_eq!(out.lines().filter(|l| l.contains("Running:")).count(), 1);
     }
 
     #[tokio::test]

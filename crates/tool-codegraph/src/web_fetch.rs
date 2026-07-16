@@ -48,25 +48,10 @@ impl Tool for WebFetch {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
-        // Validate URL.
-        if !args.url.starts_with("http://") && !args.url.starts_with("https://") {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                "Only http/https URLs are allowed".to_string(),
-            ));
-        }
-
-        let client = reqwest::Client::new();
-        let resp = client
-            .get(&args.url)
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (compatible; DTCloud Code Agent/0.1)",
-            )
-            .send()
-            .await
-            .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!("request failed: {e}"))
-            })?;
+        // SSRF 校验 + 手动重定向跟随（重定向目标会重新校验）。
+        // 协议/主机校验全部由 `fetch_following_redirects` 内部的
+        // `validate_url_ssrf` 完成（含 http/https 协议检查）。
+        let resp = crate::web_http::fetch_following_redirects(&args.url).await?;
 
         if !resp.status().is_success() {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
@@ -82,12 +67,13 @@ impl Tool for WebFetch {
             .unwrap_or("")
             .to_string();
 
-        let body = resp.text().await.map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {e}"))
-        })?;
+        // 流式读取响应体，最多 MAX_BODY_BYTES 字节，避免超大响应导致 OOM。
+        let body_resp = crate::web_http::read_body_capped(resp, crate::web_http::MAX_BODY_BYTES)
+            .await?;
+        let body = String::from_utf8_lossy(&body_resp.bytes).into_owned();
 
         // Convert based on content type and format.
-        let result = if content_type.contains("text/html") {
+        let mut result = if content_type.contains("text/html") {
             if args.format == "markdown" {
                 html_to_markdown(&body)
             } else {
@@ -97,6 +83,14 @@ impl Tool for WebFetch {
             // Plain text, JSON, etc — return as-is.
             body
         };
+
+        // 标记响应体是否在字节上限处被截断。
+        if body_resp.truncated {
+            result.push_str(&format!(
+                "\n…\n[response body truncated at {} bytes]",
+                crate::web_http::MAX_BODY_BYTES
+            ));
+        }
 
         // Apply max_chars limit.
         match args.max_chars {
@@ -169,6 +163,51 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid args"));
+    }
+
+    #[tokio::test]
+    async fn web_fetch_blocks_cloud_metadata_endpoint() {
+        // 经典 SSRF 目标：AWS/GCP 云元数据。IP 字面量在发请求前即被拦截。
+        let err = WebFetch
+            .execute(serde_json::json!({
+                "url": "http://169.254.169.254/latest/meta-data/iam/security-credentials/"
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("access denied"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_blocks_loopback() {
+        let err = WebFetch
+            .execute(serde_json::json!({ "url": "http://127.0.0.1/admin" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("access denied"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_blocks_private_ranges() {
+        for url in [
+            "http://10.0.0.1/",
+            "http://172.16.0.1/",
+            "http://192.168.1.1/",
+        ] {
+            let err = WebFetch
+                .execute(serde_json::json!({ "url": url }))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("access denied"), "{url}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn web_fetch_blocks_ipv6_loopback_literal() {
+        let err = WebFetch
+            .execute(serde_json::json!({ "url": "http://[::1]/" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("access denied"), "got: {err}");
     }
 
     #[test]

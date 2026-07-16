@@ -316,17 +316,19 @@ fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[Mo
     } else {
         summary.to_string()
     };
-    let deps_str = depends.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(", ");
+    // 显示名拼入 Python 字符串字面量，用 py_str 转义防注入
+    let display_lit = py_str(&display_name);
+    let deps_str = depends.iter().map(|d| py_str(d)).collect::<Vec<_>>().join(", ");
 
     // 构建 data 列表：security + 每个模型的视图 + 菜单
     let mut data_entries: Vec<String> = vec![
-        "'security/ir.model.access.csv'".to_string(),
+        py_str("security/ir.model.access.csv"),
     ];
     for model in models {
         let file_name = model.name.split('.').last().unwrap_or("model").replace('.', "_");
-        data_entries.push(format!("'views/{file_name}_views.xml'"));
+        data_entries.push(py_str(&format!("views/{file_name}_views.xml")));
     }
-    data_entries.push("'views/menus.xml'".to_string());
+    data_entries.push(py_str("views/menus.xml"));
     let data_str = data_entries.iter()
         .map(|d| format!("        {d},"))
         .collect::<Vec<_>>()
@@ -337,10 +339,10 @@ fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[Mo
 # Part of DTCloud. See LICENSE file for full copyright and licensing details.
 
 {{
-    'name': '{display_name}',
+    'name': {display_lit},
     'version': '1.0.0',
-    'summary': '{display_name}',
-    'description': """{display_name}""",
+    'summary': {display_lit},
+    'description': {display_lit},
     'author': 'DTCloud',
     'website': 'https://www.dtcloud360.com',
     'license': 'LGPL-3',
@@ -352,7 +354,10 @@ fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[Mo
     'installable': True,
     'application': True,
 }}
-"#
+"#,
+        display_lit = display_lit,
+        deps_str = deps_str,
+        data_str = data_str,
     )
 }
 
@@ -389,53 +394,61 @@ from dtcloud.exceptions import UserError, ValidationError
 
 
 class {class_name}(models.Model):
-    """{desc}"""
+    """{desc_doc}"""
 
-    _name = '{name}'
-    _description = '{desc}'
+    _name = {name_lit}
+    _description = {desc_lit}
     _order = 'id desc'
 {rec_name}{inherits}
 {fields_code}
-"#
-        , desc = model.description
-        , name = model.name
+"#,
+        class_name = class_name,
+        desc_doc = py_text(&model.description),
+        name_lit = py_str(&model.name),
+        desc_lit = py_str(&model.description),
+        rec_name = rec_name,
+        inherits = inherits,
+        fields_code = fields_code,
     )
 }
 
 fn generate_field_py(f: &FieldDef) -> String {
     let required = if f.required { ", required=True" } else { "" };
-    let label = if f.label.is_empty() {
+    let label_raw = if f.label.is_empty() {
         f.name.clone()
     } else {
         f.label.clone()
     };
+    // 标签拼入 Python 字符串字面量，用 py_str 转义防注入
+    let label = py_str(&label_raw);
 
     match f.field_type.as_str() {
         "Many2one" | "Many2oneReference" => {
-            let comodel = f.comodel.as_deref().unwrap_or("res.partner");
-            format!("    {name} = fields.{ftype}('{comodel}', string='{label}'{required})", name = f.name, ftype = f.field_type, comodel = comodel, label = label, required = required)
+            let comodel = py_str(f.comodel.as_deref().unwrap_or("res.partner"));
+            format!("    {name} = fields.{ftype}({comodel}, string={label}{required})", name = f.name, ftype = f.field_type, comodel = comodel, label = label, required = required)
         }
         "One2many" => {
-            let comodel = f.comodel.as_deref().unwrap_or("res.partner");
-            format!("    {name} = fields.One2many('{comodel}', '{name}_id', string='{label}')", name = f.name, comodel = comodel, label = label)
+            let comodel = py_str(f.comodel.as_deref().unwrap_or("res.partner"));
+            let inverse = py_str(&format!("{}_id", f.name));
+            format!("    {name} = fields.One2many({comodel}, {inverse}, string={label})", name = f.name, comodel = comodel, inverse = inverse, label = label)
         }
         "Many2many" => {
-            let comodel = f.comodel.as_deref().unwrap_or("res.partner");
-            format!("    {name} = fields.Many2many('{comodel}', string='{label}')", name = f.name, comodel = comodel, label = label)
+            let comodel = py_str(f.comodel.as_deref().unwrap_or("res.partner"));
+            format!("    {name} = fields.Many2many({comodel}, string={label})", name = f.name, comodel = comodel, label = label)
         }
         "Selection" => {
             let opts: String = f.selection.iter()
-                .map(|s| format!("('{s}', '{s}')"))
+                .map(|s| format!("({}, {})", py_str(s), py_str(s)))
                 .collect::<Vec<_>>()
                 .join(", ");
             if opts.is_empty() {
-                format!("    {name} = fields.Selection([('draft', '草稿')], string='{label}'{required})", name = f.name, label = label, required = required)
+                format!("    {name} = fields.Selection([(\"draft\", \"草稿\")], string={label}{required})", name = f.name, label = label, required = required)
             } else {
-                format!("    {name} = fields.Selection([{opts}], string='{label}'{required})", name = f.name, opts = opts, label = label, required = required)
+                format!("    {name} = fields.Selection([{opts}], string={label}{required})", name = f.name, opts = opts, label = label, required = required)
             }
         }
         _ => {
-            format!("    {name} = fields.{ftype}(string='{label}'{required})", name = f.name, ftype = f.field_type, label = label, required = required)
+            format!("    {name} = fields.{ftype}(string={label}{required})", name = f.name, ftype = f.field_type, label = label, required = required)
         }
     }
 }
@@ -452,22 +465,25 @@ fn generate_views_xml(model: &ModelDef) -> String {
         .collect();
 
     let tree_fields: String = simple_fields.iter()
-        .map(|f| format!("                    <field name=\"{}\"/>", f.name))
+        .map(|f| format!("                    <field name=\"{}\"/>", xml_escape(&f.name)))
         .collect::<Vec<_>>()
         .join("\n");
 
     let form_fields: String = simple_fields.iter()
-        .map(|f| format!("                        <field name=\"{}\"/>", f.name))
+        .map(|f| format!("                        <field name=\"{}\"/>", xml_escape(&f.name)))
         .collect::<Vec<_>>()
         .join("\n");
 
     let o2m_fields: String = model.fields.iter()
         .filter(|f| matches!(f.field_type.as_str(), "One2many"))
-        .map(|f| format!(
-            "                        <notebook><page name=\"{name}\" string=\"{label}\"><field name=\"{name}\"/></page></notebook>",
-            name = f.name,
-            label = if f.label.is_empty() { &f.name } else { &f.label }
-        ))
+        .map(|f| {
+            let label = if f.label.is_empty() { f.name.clone() } else { f.label.clone() };
+            format!(
+                "                        <notebook><page name=\"{name}\" string=\"{label}\"><field name=\"{name}\"/></page></notebook>",
+                name = xml_escape(&f.name),
+                label = xml_escape(&label),
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
 
@@ -513,8 +529,8 @@ fn generate_views_xml(model: &ModelDef) -> String {
     </record>
 </odoo>
 "#,
-        mod = file_name,
-        model = model_name,
+        mod = xml_escape(file_name),
+        model = xml_escape(model_name),
         tree_fields = tree_fields,
         form_fields = form_fields,
         o2m_fields = if o2m_fields.is_empty() { String::new() } else { format!("\n{o2m_fields}\n") },
@@ -527,7 +543,7 @@ fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> Stri
     let mut menu_items = String::new();
     for model in models {
         let mod_short = model.name.split('.').last().unwrap_or("model");
-        let label = if model.description.is_empty() { mod_short } else { &model.description };
+        let label_raw = if model.description.is_empty() { mod_short.to_string() } else { model.description.clone() };
         let action_id = format!("action_{mod_short}");
         let menu_id = format!("menu_{mod_short}");
 
@@ -540,15 +556,15 @@ fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> Stri
     <menuitem id="{menu_id}" name="{label}" parent="{root_id}" action="{action_id}" sequence="10"/>
 
 "#,
-            action_id = action_id,
-            label = label,
-            model_name = model.name,
-            menu_id = menu_id,
-            root_id = root_id,
+            action_id = xml_escape(&action_id),
+            label = xml_escape(&label_raw),
+            model_name = xml_escape(&model.name),
+            menu_id = xml_escape(&menu_id),
+            root_id = xml_escape(&root_id),
         ));
     }
 
-    let root_label = if _summary.is_empty() { module } else { _summary };
+    let root_label_raw = if _summary.is_empty() { module.to_string() } else { _summary.to_string() };
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <odoo>
@@ -556,8 +572,8 @@ fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> Stri
 
 {menu_items}</odoo>
 "#,
-        root_id = root_id,
-        root_label = root_label,
+        root_id = xml_escape(&root_id),
+        root_label = xml_escape(&root_label_raw),
         menu_items = menu_items,
     )
 }
@@ -594,7 +610,9 @@ fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> String {
         // URL 基路径包含模型短名，避免多模型路由冲突：
         // /api/library/management/book/list vs /api/library/management/loan/list
         let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
-        let label = if model.description.is_empty() { mod_short } else { &model.description };
+        let label_raw = if model.description.is_empty() { mod_short.to_string() } else { model.description.clone() };
+        // 标签用于 Python 注释 / 文档字符串，用 py_text 转义防越界
+        let label = py_text(&label_raw);
 
         // 收集字段名（排除 One2many/Many2many 关系字段）
         let field_names: Vec<&str> = model.fields.iter()
@@ -602,47 +620,57 @@ fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> String {
             .map(|f| f.name.as_str())
             .collect();
         let fields_py = field_names.iter()
-            .map(|f| format!("'{f}'"))
+            .map(|f| py_str(f))
             .collect::<Vec<_>>()
             .join(", ");
 
+        // 路由路径 / 模型名拼入 Python 字符串字面量，用 py_str 转义防注入
+        let route_list = py_str(&format!("{}/list", api_base));
+        let route_create = py_str(&format!("{}/create", api_base));
+        let route_write = py_str(&format!("{}/write", api_base));
+        let route_unlink = py_str(&format!("{}/unlink", api_base));
+        let dot = py_str(model_dot);
+
         routes.push_str(&format!(
             r#"    # === {label} CRUD ===
-    @http.route('{base}/list', type='json', auth='user')
+    @http.route({route_list}, type='json', auth='user')
     def {short}_list(self, **kw):
         """获取{label}列表（分页）"""
         page = kw.get('page', 1)
         limit = kw.get('limit', 20)
         domain = kw.get('domain', [])
-        Model = request.env['{dot}']
+        Model = request.env[{dot}]
         total = Model.search_count(domain)
         records = Model.search(domain, offset=(page - 1) * limit, limit=limit, order='id desc')
         data = records.read([{fields}])
         return {{"list": data, "total": total}}
 
-    @http.route('{base}/create', type='json', auth='user')
+    @http.route({route_create}, type='json', auth='user')
     def {short}_create(self, **kw):
         """创建{label}"""
-        record = request.env['{dot}'].create(kw)
+        record = request.env[{dot}].create(kw)
         return {{"id": record.id}}
 
-    @http.route('{base}/write', type='json', auth='user')
+    @http.route({route_write}, type='json', auth='user')
     def {short}_write(self, **kw):
         """更新{label}"""
         rec_id = kw.pop('id', None)
-        request.env['{dot}'].browse(rec_id).write(kw)
+        request.env[{dot}].browse(rec_id).write(kw)
         return {{"success": True}}
 
-    @http.route('{base}/unlink', type='json', auth='user')
+    @http.route({route_unlink}, type='json', auth='user')
     def {short}_unlink(self, **kw):
         """删除{label}"""
-        request.env['{dot}'].browse(kw.get('id')).unlink()
+        request.env[{dot}].browse(kw.get('id')).unlink()
         return {{"success": True}}
 
 "#,
-            base = api_base,
+            route_list = route_list,
+            route_create = route_create,
+            route_write = route_write,
+            route_unlink = route_unlink,
             short = mod_short.replace('.', "_"),
-            dot = model_dot,
+            dot = dot,
             label = label,
             fields = fields_py,
         ));
@@ -689,12 +717,12 @@ from dtcloud.tests.common import TransactionCase
 
 
 class Test{ClassName}(TransactionCase):
-    """{model_name} 模型测试"""
+    """{model_doc} 模型测试"""
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.{file_name} = cls.env['{model_name}'].create({{
+        cls.{file_name} = cls.env[{model_lit}].create({{
             'name': '测试记录',
         }})
 
@@ -703,12 +731,69 @@ class Test{ClassName}(TransactionCase):
         self.assertEqual(self.{file_name}.name, '测试记录')
 "#,
         ClassName = class_name,
-        model_name = model_name,
+        model_doc = py_text(model_name),
+        model_lit = py_str(model_name),
         file_name = file_name,
     )
 }
 
 // ── 工具函数 ──
+
+// ── 转义辅助：防止用户可控串注入到生成的代码（Python / XML / TS / Dart）中 ──
+
+/// 生成双引号字符串字面量（JSON 编码）。
+/// JSON 字符串同时也是合法的 Python / TypeScript / JavaScript 双引号字符串字面量，
+/// 可彻底消除引号 / 反斜杠 / 换行造成的代码注入。
+fn py_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// 转义用户串，使其可安全出现在 Python 注释（`#`）或三引号文档字符串正文中：
+/// 转义反斜杠、中和三引号、移除换行（防止注释越界或文档字符串提前结束）。
+fn py_text(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace("\"\"\"", "\\\"\\\"\\\"")
+        .replace('\n', " ")
+        .replace('\r', " ")
+}
+
+/// 转义用户串使其可安全出现在单行注释（TS `//` / Dart `///`）中：仅移除换行。
+fn comment_text(s: &str) -> String {
+    s.replace('\n', " ").replace('\r', " ")
+}
+
+/// 生成单引号字符串字面量（Dart），转义反斜杠 / 单引号 / 控制字符。
+fn dart_str(s: &str) -> String {
+    let mut out = String::from("'");
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// XML 属性值 / 文本节点转义（`&` 必须最先转义）。
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
 
 fn to_pascal_case(s: &str) -> String {
     s.split('_')
@@ -756,31 +841,41 @@ fn generate_vue_files(
     for model in models {
         let mod_short = model.name.split('.').last().unwrap_or("model");
         let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
-        let label = if model.description.is_empty() { mod_short } else { &model.description };
+        let label_raw = if model.description.is_empty() { mod_short.to_string() } else { model.description.clone() };
+        // 标签用于 TS 单行注释，用 comment_text 转义防越界
+        let label = comment_text(&label_raw);
+        // 路由路径拼入 TS 双引号字符串，用 py_str（JSON 串）转义防注入
+        let route_list = py_str(&format!("{}/list", api_base));
+        let route_create = py_str(&format!("{}/create", api_base));
+        let route_write = py_str(&format!("{}/write", api_base));
+        let route_unlink = py_str(&format!("{}/unlink", api_base));
 
         api_entries.push(format!(
             r#"// 获取{label}列表
 export const get{View}ListApi = (params: any) => {{
-  return http.post("{api_base}/list", params);
+  return http.post({route_list}, params);
 }};
 
 // 创建{label}
 export const create{View}Api = (params: any) => {{
-  return http.post("{api_base}/create", params);
+  return http.post({route_create}, params);
 }};
 
 // 更新{label}
 export const edit{View}Api = (params: any) => {{
-  return http.post("{api_base}/write", params);
+  return http.post({route_write}, params);
 }};
 
 // 删除{label}
 export const delete{View}Api = (id: number) => {{
-  return http.post("{api_base}/unlink", {{ id }});
+  return http.post({route_unlink}, {{ id }});
 }};
 "#,
             View = to_pascal_case(mod_short),
-            api_base = api_base,
+            route_list = route_list,
+            route_create = route_create,
+            route_write = route_write,
+            route_unlink = route_unlink,
             label = label,
         ));
     }
@@ -792,8 +887,13 @@ export const delete{View}Api = (id: number) => {{
     let columns: String = {
         let mut cols = Vec::new();
         for f in primary_model.fields.iter().take(6) {
-            let label = if f.label.is_empty() { &f.name } else { &f.label };
-            cols.push(format!(r#"    {{ prop: "{name}", label: "{label}" }},"#, name = f.name, label = label));
+            let label_raw = if f.label.is_empty() { f.name.clone() } else { f.label.clone() };
+            // 字段名 / 标签拼入 TS 双引号字符串，用 py_str 转义防注入
+            cols.push(format!(
+                r#"    {{ prop: {name}, label: {label} }},"#,
+                name = py_str(&f.name),
+                label = py_str(&label_raw),
+            ));
         }
         cols.push(r#"    { prop: "operation", label: "操作", width: 180, fixed: "right" },"#.to_string());
         cols.join("\n")
@@ -880,8 +980,16 @@ fn generate_dart_api_files(
     let mut files = Vec::new();
 
     // 1. API 类: lib/common/api/<module>.dart
+    // summary 用于 Dart 文档注释（///），用 comment_text 转义防越界
+    let summary_doc = comment_text(summary);
+    // 路由路径拼入 Dart 单引号字符串，用 dart_str 转义防注入
+    let route_list = dart_str(&format!("{}/list", api_base));
+    let route_create = dart_str(&format!("{}/create", api_base));
+    let route_write = dart_str(&format!("{}/write", api_base));
+    let route_unlink = dart_str(&format!("{}/unlink", api_base));
+
     let api_dart = format!(
-        r#"/// {summary} API
+        r#"/// {summary_doc} API
 /// 自动生成——与后端 Controller JSON-RPC 接口对应。
 
 import 'package:dio/dio.dart';
@@ -892,13 +1000,13 @@ import '../models/api/{module_name}/{module_name}_model.dart';
 class {Pascal}Api {{
   static final _http = Global.getIt<AiHttp>();
 
-  /// 获取{summary}列表（分页）
+  /// 获取{summary_doc}列表（分页）
   static Future<{Pascal}PageResult> list({{
     int page = 1,
     int limit = 20,
     List<dynamic>? domain,
   }}) async {{
-    final res = await _http.post('{api_base}/list', data: {{
+    final res = await _http.post({route_list}, data: {{
       'page': page,
       'limit': limit,
       if (domain != null) 'domain': domain,
@@ -906,30 +1014,33 @@ class {Pascal}Api {{
     return {Pascal}PageResult.fromJson(res.data ?? {{}});
   }}
 
-  /// 创建{summary}
+  /// 创建{summary_doc}
   static Future<int> create(Map<String, dynamic> values) async {{
-    final res = await _http.post('{api_base}/create', data: values);
+    final res = await _http.post({route_create}, data: values);
     return res.data?['id'] ?? 0;
   }}
 
-  /// 更新{summary}
+  /// 更新{summary_doc}
   static Future<bool> write(int id, Map<String, dynamic> values) async {{
     values['id'] = id;
-    await _http.post('{api_base}/write', data: values);
+    await _http.post({route_write}, data: values);
     return true;
   }}
 
-  /// 删除{summary}
+  /// 删除{summary_doc}
   static Future<bool> unlink(int id) async {{
-    await _http.post('{api_base}/unlink', data: {{'id': id}});
+    await _http.post({route_unlink}, data: {{'id': id}});
     return true;
   }}
 }}
 "#,
         Pascal = pascal,
         module_name = module_name,
-        summary = summary,
-        api_base = api_base,
+        summary_doc = summary_doc,
+        route_list = route_list,
+        route_create = route_create,
+        route_write = route_write,
+        route_unlink = route_unlink,
     );
     files.push((format!("lib/common/api/{module_name}.dart"), api_dart));
 
@@ -957,7 +1068,9 @@ class {Pascal}Api {{
                 "Many2one" | "Many2oneReference" => "int?",
                 _ => "String?",
             };
-            lines.push(format!("      {name}: json['{name}'] as {dart_type},", name = f.name, dart_type = dart_type));
+            // 字段名拼入 Dart 单引号字符串字面量，用 dart_str 转义防注入
+            let name_lit = dart_str(&f.name);
+            lines.push(format!("      {name}: json[{name_lit}] as {dart_type},", name = f.name, name_lit = name_lit, dart_type = dart_type));
         }
         lines.join("\n")
     };
@@ -965,13 +1078,14 @@ class {Pascal}Api {{
     let to_json: String = {
         let mut lines = Vec::new();
         for f in &models[0].fields {
-            lines.push(format!("        '{name}': {name},", name = f.name));
+            let name_lit = dart_str(&f.name);
+            lines.push(format!("        {name_lit}: {name},", name_lit = name_lit, name = f.name));
         }
         lines.join("\n")
     };
 
     let model_dart = format!(
-        r#"/// {summary} 数据模型
+        r#"/// {summary_doc} 数据模型
 /// 自动生成。
 
 class {Pascal}Model {{
@@ -1018,6 +1132,7 @@ class {Pascal}PageResult {{
 }}
 "#,
         Pascal = pascal,
+        summary_doc = summary_doc,
         fields = fields_dart,
         constructor_args = models[0].fields.iter()
             .map(|f| format!("    this.{name},", name = f.name))

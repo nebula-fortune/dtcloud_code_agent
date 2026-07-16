@@ -53,20 +53,8 @@ impl Tool for WebSearch {
             urlencoding::encode(&args.query)
         );
 
-        let client = reqwest::Client::new();
-        let resp = client
-            .get(&url)
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (compatible; DTCloud Code Agent/0.1)",
-            )
-            .send()
-            .await
-            .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "search request failed: {e}"
-                ))
-            })?;
+        // 复用共享客户端（带超时、禁用自动重定向）+ SSRF 校验 + 重定向跟随。
+        let resp = crate::web_http::fetch_following_redirects(&url).await?;
 
         if !resp.status().is_success() {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
@@ -75,9 +63,10 @@ impl Tool for WebSearch {
             )));
         }
 
-        let html = resp.text().await.map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("read body failed: {e}"))
-        })?;
+        // 流式读取响应体，最多 MAX_BODY_BYTES 字节，避免超大响应导致 OOM。
+        let body_resp = crate::web_http::read_body_capped(resp, crate::web_http::MAX_BODY_BYTES)
+            .await?;
+        let html = String::from_utf8_lossy(&body_resp.bytes).into_owned();
 
         // Parse results from DDG HTML.
         let results = parse_ddg_results(&html, args.max_results);

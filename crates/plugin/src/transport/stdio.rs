@@ -6,10 +6,15 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::Mutex;
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{oneshot, Mutex};
 use tracing;
+
+/// 单次 JSON-RPC 请求的超时时间（秒）。超时后请求失败，避免永久挂起。
+const REQUEST_TIMEOUT_SECS: u64 = 30;
 
 /// Stdio transport configuration.
 #[derive(Debug, Clone)]
@@ -20,11 +25,24 @@ pub struct StdioConfig {
 }
 
 /// Stdio transport: one JSON message per line over the child's stdin/stdout.
+///
+/// 读写模型：传输层是一条双工流，因此写侧用 `Mutex<ChildStdin>` 串行化，
+/// 每条请求按其 JSON-RPC `id` 与对应响应配对（经 `oneshot` 通道）。服务端
+/// 主动推送的 notification（进度、资源更新等）由后台 reader task 读取后仅记录
+/// 日志并丢弃，不再被误当成某次 `call` 的响应消费；这也杜绝了并发请求错配。
+/// 一个后台 reader task 持续排空 stdout，读侧永远不会阻塞写侧。
 pub struct StdioTransport {
-    child: Mutex<Option<Child>>,
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    /// 写锁：仅在 `write_all` 期间持有。
     stdin: Mutex<ChildStdin>,
-    stdout: Mutex<BufReader<ChildStdout>>,
+    /// 请求 `id` → 等待其响应的 oneshot sender。
+    pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     next_id: AtomicU64,
+    /// 子进程句柄，保留以便 `close` 时 kill；`kill_on_drop` 作为兜底。
+    child: Mutex<Option<Child>>,
 }
 
 impl StdioTransport {
@@ -37,7 +55,8 @@ impl StdioTransport {
         cmd.args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
 
         // Set environment variables (expanded).
         for (k, v) in &config.env {
@@ -57,29 +76,115 @@ impl StdioTransport {
             .take()
             .ok_or_else(|| "child has no stdout".to_string())?;
 
-        Ok(Self {
-            child: Mutex::new(Some(child)),
+        let inner = Arc::new(Inner {
             stdin: Mutex::new(stdin),
-            stdout: Mutex::new(BufReader::new(stdout)),
+            pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
-        })
+            child: Mutex::new(Some(child)),
+        });
+
+        // Spawn reader pump。它持 *Weak*，不构成循环引用泄漏子进程：当所有
+        // `StdioTransport` 克隆 drop 后 `Inner` 析构 → 子进程 `kill_on_drop`
+        // 触发 → 服务端退出 → stdout EOF → reader 退出。（若在此持强 Arc 会
+        // 形成循环，使子进程在整个进程生命周期内泄漏。）
+        let inner_weak = Arc::downgrade(&inner);
+        tokio::spawn(async move {
+            reader_pump(BufReader::new(stdout), inner_weak).await;
+        });
+
+        Ok(Self { inner })
+    }
+}
+
+/// 后台 reader：逐行读取 stdout，按 JSON-RPC `id` 路由响应，notification 仅记录。
+async fn reader_pump<R>(mut reader: R, inner: Weak<Inner>)
+where
+    R: AsyncBufReadExt + Unpin,
+{
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line).await {
+            Ok(0) => break, // EOF
+            Ok(_) => {}
+            Err(e) => {
+                tracing::debug!(error = %e, "MCP stdout read error");
+                break;
+            }
+        }
+
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let msg: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(error = %e, "MCP: dropping unparseable line");
+                continue;
+            }
+        };
+
+        // 每条消息前 upgrade：若所有 transport 已 drop 则停止排空。
+        let Some(inner) = inner.upgrade() else { return };
+        dispatch(&inner, msg).await;
     }
 
-    fn next_id(&self) -> u64 {
-        self.next_id.fetch_add(1, Ordering::Relaxed)
+    // 流关闭：清空所有 pending，让等待者收到错误而非永久挂起。
+    // （清理动作本身通过 drop oneshot sender 实现：等待方 await 会收到 RecvError。）
+    if let Some(inner) = inner.upgrade() {
+        let mut pending = inner.pending.lock().await;
+        pending.clear();
+    }
+}
+
+/// 派发单条入站消息：响应（含 `id`）路由到对应请求；notification（无 `id`）仅记录。
+async fn dispatch(inner: &Inner, msg: Value) {
+    match msg.get("id") {
+        Some(id_val) => {
+            let id = match id_val.as_u64() {
+                Some(n) => n,
+                None => {
+                    tracing::warn!(id = ?id_val, "MCP response with non-integer id, dropping");
+                    return;
+                }
+            };
+            let mut pending = inner.pending.lock().await;
+            if let Some(tx) = pending.remove(&id) {
+                let _ = tx.send(msg);
+            } else {
+                tracing::debug!(
+                    id,
+                    "MCP response with no waiter (timed out or duplicate), dropping"
+                );
+            }
+        }
+        None => {
+            let method = msg
+                .get("method")
+                .and_then(|v| v.as_str())
+                .unwrap_or("<unknown>");
+            tracing::debug!(%method, "MCP notification (ignored)");
+        }
     }
 }
 
 #[async_trait]
 impl Transport for StdioTransport {
     async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.next_id();
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut pending = self.inner.pending.lock().await;
+            pending.insert(id, tx);
+        }
+
         let request = make_request(id, method, params);
         let line = serde_json::to_string(&request).map_err(|e| format!("serialize error: {e}"))?;
 
         // Write request.
         {
-            let mut stdin = self.stdin.lock().await;
+            let mut stdin = self.inner.stdin.lock().await;
             stdin
                 .write_all(line.as_bytes())
                 .await
@@ -96,23 +201,33 @@ impl Transport for StdioTransport {
 
         tracing::debug!(method, id, "sent JSON-RPC request");
 
-        // Read response.
-        let mut line = String::new();
+        // 等待 reader 按 id 路由回来的响应，带超时。
+        let response = match tokio::time::timeout(
+            Duration::from_secs(REQUEST_TIMEOUT_SECS),
+            rx,
+        )
+        .await
         {
-            let mut stdout = self.stdout.lock().await;
-            stdout
-                .read_line(&mut line)
-                .await
-                .map_err(|e| format!("read error: {e}"))?;
-        }
-
-        let line = line.trim();
-        if line.is_empty() {
-            return Err("empty response from MCP server".to_string());
-        }
-
-        let response: Value =
-            serde_json::from_str(line).map_err(|e| format!("parse error: {e} (line: {line})"))?;
+            Ok(Ok(value)) => value,
+            Ok(Err(_)) => {
+                // reader 通道关闭（stdout EOF）：清理 slot。
+                if let Ok(mut pending) = self.inner.pending.try_lock() {
+                    pending.remove(&id);
+                }
+                return Err(format!(
+                    "MCP connection closed before response for '{method}' (id={id})"
+                ));
+            }
+            Err(_) => {
+                // 超时：移除 pending slot，避免 reader 派发到已失效的等待者。
+                if let Ok(mut pending) = self.inner.pending.try_lock() {
+                    pending.remove(&id);
+                }
+                return Err(format!(
+                    "MCP request '{method}' (id={id}) timed out after {REQUEST_TIMEOUT_SECS}s"
+                ));
+            }
+        };
 
         // Check for JSON-RPC error.
         if let Some(error) = response.get("error") {
@@ -136,7 +251,7 @@ impl Transport for StdioTransport {
         let line =
             serde_json::to_string(&notification).map_err(|e| format!("serialize error: {e}"))?;
 
-        let mut stdin = self.stdin.lock().await;
+        let mut stdin = self.inner.stdin.lock().await;
         stdin
             .write_all(line.as_bytes())
             .await
@@ -155,7 +270,7 @@ impl Transport for StdioTransport {
     }
 
     async fn close(&self) -> Result<(), String> {
-        let mut child = self.child.lock().await;
+        let mut child = self.inner.child.lock().await;
         if let Some(mut child) = child.take() {
             let _ = child.kill().await;
         }

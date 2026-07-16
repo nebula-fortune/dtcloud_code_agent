@@ -18,6 +18,7 @@ pub mod trace_callees;
 pub mod trace_callers;
 pub mod trace_chain;
 pub mod web_fetch;
+pub mod web_http;
 pub mod web_search;
 
 use dtcloud_code_core::tool::Tool;
