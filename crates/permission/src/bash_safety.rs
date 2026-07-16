@@ -5,6 +5,25 @@ const SHELL_OPERATORS: &[&str] = &[
     "&&", "||", ";", "|", "&", "$(", "`", ">", ">>", "<", "<<", "$((", "#", "!", "~",
 ];
 
+/// Operators that introduce a *new* command (command separators / command
+/// substitution). Used by the gate to decide whether a prefix-allowed bash
+/// command still needs explicit approval — without this, prompt-injection can
+/// ride an allow rule like `Bash(npm run:*)` to run `npm run && rm -rf /`.
+///
+/// We deliberately exclude bare `&`/`>`/`<` here (common in `2>&1`, redirects)
+/// and focus on the execution-introducing separators. Naive substring match
+/// (does not skip string literals) — consistent with `check_bash_prefix_safety`
+/// and erring on the side of caution: a quoted `&&` triggers an extra prompt,
+/// which is safe if occasionally annoying.
+const COMMAND_SEPARATORS: &[&str] = &["&&", "||", ";", "|", "$(", "`"];
+
+/// Whether a raw bash command string introduces additional commands via shell
+/// separators / command substitution.
+#[must_use]
+pub fn has_command_separator(command: &str) -> bool {
+    COMMAND_SEPARATORS.iter().any(|op| command.contains(op))
+}
+
 /// Check if a command introduces shell operators beyond the approved prefix.
 ///
 /// When a user approves a prefix like `go test:*`, we need to ensure that
@@ -70,6 +89,18 @@ pub fn check_dangerous_command(command: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_command_separator_detection() {
+        assert!(has_command_separator("npm run dev && rm -rf tmp"));
+        assert!(has_command_separator("go test; cat /etc/passwd"));
+        assert!(has_command_separator("ls | grep foo"));
+        assert!(has_command_separator("echo $(whoami)"));
+        assert!(has_command_separator("echo `whoami`"));
+        assert!(!has_command_separator("cargo build"));
+        assert!(!has_command_separator("npm run dev"));
+        assert!(!has_command_separator("git commit -m 'a'"));
+    }
 
     #[test]
     fn test_prefix_safety_clean() {

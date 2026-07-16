@@ -163,11 +163,25 @@ impl Gate {
         let subject = extract_subject(tool_name, args);
         let family = canonical_family(tool_name);
 
+        // Compound bash commands (with shell separators / command substitution)
+        // must NOT be auto-allowed by a prefix rule or a prior session grant:
+        // prompt-injection could otherwise ride `Bash(npm run:*)` to execute
+        // `npm run && rm -rf /`. Such commands always require an explicit Ask.
+        let is_compound_bash = family == "bash"
+            && args
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(crate::bash_safety::has_command_separator)
+                .unwrap_or(false);
+
         // 0. Session-grant short-circuit: if the user already approved this
         //    tool+subject during this session, don't re-prompt / re-deny.
-        if let Ok(g) = self.grants.lock() {
-            if g.is_granted(&family, &subject) {
-                return Ok(());
+        //    Skipped for compound bash (see above).
+        if !is_compound_bash {
+            if let Ok(g) = self.grants.lock() {
+                if g.is_granted(&family, &subject) {
+                    return Ok(());
+                }
             }
         }
 
@@ -182,7 +196,13 @@ impl Gate {
         // matches the family `edit` but not the raw name `edit_file`, so the
         // raw decision would fall through to the policy fallback and
         // (`min_decision`) wrongly override a legitimate allow.
-        let decision = self.policy.decide(&family, read_only, &subject);
+        let mut decision = self.policy.decide(&family, read_only, &subject);
+
+        // A prefix-allowed compound bash command downgrades to Ask (it can't be
+        // auto-run safely; the user must approve the specific compound command).
+        if is_compound_bash && matches!(decision, Decision::Allow) {
+            decision = Decision::Ask;
+        }
 
         match decision {
             Decision::Allow => Ok(()),
