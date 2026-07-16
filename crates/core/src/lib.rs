@@ -36,6 +36,7 @@ pub mod remote;
 pub mod runaway;
 pub mod sandbox;
 pub mod session;
+pub mod session_manager;
 pub mod session_store;
 pub mod session_title;
 pub mod skills;
