@@ -101,20 +101,36 @@ impl Tool for Glob {
             .unwrap_or("")
             .to_string();
 
-        let paths: Vec<_> = glob::glob_with(
-            &full_pattern,
-            glob::MatchOptions {
-                case_sensitive: true,
-                require_literal_separator: false,
-                require_literal_leading_dot: false,
-            },
-        )
-        .map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid glob pattern: {e}"))
-        })?
-        .filter_map(std::result::Result::ok)
-        .map(|p| p.display().to_string())
-        .collect();
+        // glob crate 的目录遍历是同步阻塞的，大仓库可秒级卡住 tokio worker。
+        // 放进 spawn_blocking 让它跑在阻塞线程池里，不拖住异步运行时。
+        let paths: Vec<String> = match tokio::task::spawn_blocking(move || {
+            glob::glob_with(
+                &full_pattern,
+                glob::MatchOptions {
+                    case_sensitive: true,
+                    require_literal_separator: false,
+                    require_literal_leading_dot: false,
+                },
+            )
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!("invalid glob pattern: {e}"))
+            })
+            .map(|iter| {
+                iter.filter_map(std::result::Result::ok)
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<String>>()
+            })
+        })
+        .await
+        {
+            Ok(Ok(paths)) => paths,
+            Ok(Err(e)) => return Err(e),
+            Err(e) => {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "glob task failed: {e}"
+                )))
+            }
+        };
 
         if paths.is_empty() {
             Ok("No files found".to_string())
