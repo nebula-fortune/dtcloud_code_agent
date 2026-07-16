@@ -110,14 +110,17 @@ impl Tool for WriteFile {
             })?;
         }
 
-        tokio::fs::write(&args.path, &args.content)
-            .await
-            .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to write {}: {}",
-                    args.path, e
-                ))
-            })?;
+        crate::fs_atomic::atomic_write(
+            std::path::Path::new(&args.path),
+            args.content.as_bytes(),
+        )
+        .await
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to write {}: {}",
+                args.path, e
+            ))
+        })?;
 
         Ok(format!("Wrote {} bytes to {}", bytes, args.path))
     }

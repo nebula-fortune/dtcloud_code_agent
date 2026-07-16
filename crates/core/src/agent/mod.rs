@@ -659,6 +659,41 @@ impl Agent {
                 eprintln!();
             }
 
+            // ── 自动上下文压缩 ──
+            // 本轮 Usage 已累计进 total_prompt_tokens，据此检查是否越过压缩
+            // 阈值。越过则就地 fold 历史为摘要，下一轮 LLM 调用自然使用压缩后
+            // 的历史（对标参仓 handle_context_overflow）。仅当配置了真实的
+            // context_window 时启用；手动 `/compact`（compact_session）不受
+            // 影响，它走独立的强制压缩路径。
+            if self.config.context_window > 0 {
+                let compaction_cfg = crate::compaction::CompactionConfig {
+                    context_window: self.config.context_window,
+                    compact_ratio: 0.8,
+                    archive_dir: crate::compaction::default_archive_dir(),
+                    max_summary_tokens: 500,
+                    keep_recent: 6,
+                };
+                if compaction_cfg.should_compact(self.total_prompt_tokens) {
+                    tracing::info!(
+                        prompt_tokens = self.total_prompt_tokens,
+                        threshold = compaction_cfg.threshold(),
+                        "auto-compaction triggered",
+                    );
+                    crate::compaction::compact_with_session_id(
+                        &mut self.session,
+                        &*self.provider,
+                        &compaction_cfg,
+                        Some(&self.config.session_id),
+                    )
+                    .await?;
+                    // 压缩后重置累计 prompt token 计数：should_compact 以累计值
+                    // 为门控，若不重置，下一轮累计值仍超阈值会反复触发（即使上下
+                    // 文已被折叠）。重置为 0 后，下一轮 Usage 会用压缩后的实际上
+                    // 下文大小重新累计，避免无限压缩循环。
+                    self.total_prompt_tokens = 0;
+                }
+            }
+
             if tool_calls.is_empty() {
                 // Turn-end verify nudge: if the model edited files this turn
                 // but never ran a successful bash/build command afterwards, ask

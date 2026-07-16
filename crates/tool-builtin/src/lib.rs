@@ -12,6 +12,7 @@ mod dtcloud_scaffold;
 mod dtcloud_server;
 mod dtcloud_validate;
 mod edit_file;
+mod fs_atomic;
 mod glob_tool;
 mod grep_tool;
 mod ls;

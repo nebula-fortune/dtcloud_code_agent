@@ -154,14 +154,17 @@ impl Tool for EditFile {
             content.replacen(&args.old_string, &args.new_string, 1)
         };
 
-        tokio::fs::write(&args.path, &new_content)
-            .await
-            .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to write {}: {}",
-                    args.path, e
-                ))
-            })?;
+        crate::fs_atomic::atomic_write(
+            std::path::Path::new(&args.path),
+            new_content.as_bytes(),
+        )
+        .await
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to write {}: {}",
+                args.path, e
+            ))
+        })?;
 
         Ok(format!("Replaced {} occurrence(s) in {}", count, args.path))
     }

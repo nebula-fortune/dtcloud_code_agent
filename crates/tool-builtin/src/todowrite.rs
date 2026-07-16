@@ -56,7 +56,7 @@ impl TaskList {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(format!("{session_id}.json"));
         if let Ok(data) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(&path, data);
+            let _ = crate::fs_atomic::atomic_write_sync(&path, data.as_bytes());
         }
     }
 

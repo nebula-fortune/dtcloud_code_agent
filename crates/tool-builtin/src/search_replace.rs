@@ -234,7 +234,7 @@ async fn process_file(
     *total_files += 1;
 
     if !dry_run {
-        tokio::fs::write(path, &new_content)
+        crate::fs_atomic::atomic_write(path, new_content.as_bytes())
             .await
             .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!(
                 "failed to write {}: {e}",

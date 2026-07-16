@@ -114,12 +114,13 @@ impl Tool for ApplyPatch {
                     modified.push('\n');
                 }
                 if modified != content {
-                    std::fs::write(file_path, &modified).map_err(|e| {
-                        dtcloud_code_core::error::CoreError::ToolError(format!(
-                            "Cannot write {}: {}",
-                            args.path, e
-                        ))
-                    })?;
+                    crate::fs_atomic::atomic_write_sync(file_path, modified.as_bytes())
+                        .map_err(|e| {
+                            dtcloud_code_core::error::CoreError::ToolError(format!(
+                                "Cannot write {}: {}",
+                                args.path, e
+                            ))
+                        })?;
                 }
                 Ok(format!(
                     "✅ Patch applied to {}. {} lines → {} lines.",
