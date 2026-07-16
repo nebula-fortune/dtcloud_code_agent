@@ -3,7 +3,7 @@
 //! See `docs/superpowers/specs/2026-07-16-session-manager-design.md`.
 
 use crate::agent::Agent;
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -62,14 +62,22 @@ impl SessionManager {
             }
         }
         // Slow path (rare — once per session lifetime): build outside the lock.
-        let mut agent = self.factory.build(session_id)?;
-        // Revive persisted history for this session (best-effort: a store error
-        // degrades to a fresh session, never fails get_or_create). Mirrors the
-        // existing `/resume` path. Creation is rare, so one sync read here is
-        // acceptable; load_session_from is no-op on an empty store.
-        if let Err(e) = agent.load_session_from(session_id) {
-            tracing::warn!(error = %e, session_id, "session history revive failed; starting fresh");
-        }
+        // Build + revive off the async worker: factory.build is cheap, but
+        // load_session_from does blocking SQLite I/O (session_store). Run both
+        // on spawn_blocking so concurrent first-touches of distinct ids don't
+        // stall tokio workers on the shared connection mutex.
+        let factory = Arc::clone(&self.factory);
+        let id_owned = session_id.to_string();
+        let agent = tokio::task::spawn_blocking(move || -> Result<Agent> {
+            let mut agent = factory.build(&id_owned)?;
+            if let Err(e) = agent.load_session_from(&id_owned) {
+                tracing::warn!(error = %e, session_id = %id_owned, "session history revive failed; starting fresh");
+            }
+            Ok(agent)
+        })
+        .await
+        .map_err(|e| CoreError::ToolError(format!("session build task failed: {e}")))?;
+        let agent = agent?;
         let arc = Arc::new(Mutex::new(agent));
         // Re-check: a concurrent creator may have inserted one already.
         let mut state = self.state.lock().await;
@@ -122,6 +130,9 @@ impl SessionManager {
     /// store). Returns false if the session is absent or a turn is live on it.
     /// Live turns hold their own Arc clone, so a turn finishing after evict
     /// keeps its agent alive until it drops — evict never drops a live agent.
+    /// "Busy" means no lock is currently held — a caller holding an `Arc` but
+    /// not yet locked is considered idle (a sub-µs window; persistence stays
+    /// safe via transactional appends).
     pub async fn evict(&self, session_id: &str) -> bool {
         let mut state = self.state.lock().await;
         if let Some(arc) = state.agents.get(session_id) {
@@ -136,6 +147,8 @@ impl SessionManager {
 
     /// Fully remove a session: evict from the pool and delete its persisted
     /// history. Returns false (and deletes nothing) if a turn is live on it.
+    /// Best-effort under concurrent access: a racing get_or_create could
+    /// rebuild the agent between evict and the store delete.
     pub async fn delete(&self, session_id: &str) -> bool {
         if !self.evict(session_id).await {
             return false; // busy or absent — caller may retry
