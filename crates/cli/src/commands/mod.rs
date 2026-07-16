@@ -223,7 +223,12 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // Inject DTCloud environment context (framework path, addons_ai dir,
     // module reuse index). When the framework is not installed but the user's
     // prompt mentions DTCloud, print a one-time hint to run `dtcode init`.
-    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+    if let Some(ctx) = tokio::task::spawn_blocking(
+        dtcloud_code_core::dtcloud::build_dtcloud_context,
+    )
+    .await
+    .ok()
+    .flatten() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
     } else if dtcloud_code_core::dtcloud::is_dtcloud_intent(prompt) {

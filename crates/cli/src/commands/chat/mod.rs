@@ -65,7 +65,12 @@ pub async fn chat(
     }
     // Inject DTCloud environment context (framework path, addons_ai dir,
     // module reuse index). Non-DTCloud projects: no-op.
-    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+    if let Some(ctx) = tokio::task::spawn_blocking(
+        dtcloud_code_core::dtcloud::build_dtcloud_context,
+    )
+    .await
+    .ok()
+    .flatten() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
     }
@@ -945,7 +950,12 @@ pub async fn chat_tui(
     }
     // Inject DTCloud environment context (framework path, addons_ai dir,
     // module reuse index). Non-DTCloud projects: no-op.
-    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+    if let Some(ctx) = tokio::task::spawn_blocking(
+        dtcloud_code_core::dtcloud::build_dtcloud_context,
+    )
+    .await
+    .ok()
+    .flatten() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
     }
