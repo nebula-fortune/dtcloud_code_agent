@@ -15,6 +15,7 @@
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::message::ToolCall;
 use dtcloud_code_core::provider::Chunk;
+use dtcloud_code_core::sse::sse_line_stream;
 use reqwest::Response;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -34,157 +35,141 @@ pub fn stream_sse(resp: Response) -> Result<mpsc::Receiver<Result<Chunk>>> {
 async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) -> Result<()> {
     use futures::StreamExt;
 
-    let mut stream = resp.bytes_stream();
-    // Accumulate raw bytes; decode to UTF-8 only on complete SSE lines so a
-    // multi-byte char split across network chunks is never lossy.
-    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+    // Byte buffering + `\n` splitting + UTF-8 fallback live in core's
+    // `sse_line_stream`; this loop only does Anthropic-specific event parsing.
+    let mut lines = sse_line_stream(resp.bytes_stream());
 
     let mut blocks: HashMap<u32, BlockAccum> = HashMap::new();
     let mut input_tokens: u32 = 0;
     let mut output_tokens: u32 = 0;
     let mut cache_read_tokens: u32 = 0;
 
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| CoreError::ProviderError(format!("stream error: {e}")))?;
-        buf.extend_from_slice(&bytes);
+    while let Some(item) = lines.next().await {
+        let line = match item {
+            Ok(line) => line,
+            Err(e) => return Err(e),
+        };
+        // Blank lines, comments, and `event:` lines carry no payload.
+        if line.is_empty() || line.starts_with(':') || line.starts_with("event:") {
+            continue;
+        }
 
-        while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
-            let line_end = if nl > 0 && buf[nl - 1] == b'\r' {
-                nl - 1
-            } else {
-                nl
-            };
-            let line_bytes: Vec<u8> = buf.drain(..=nl).collect();
+        let data = line
+            .strip_prefix("data: ")
+            .or_else(|| line.strip_prefix("data:"));
+        let Some(data) = data else { continue };
 
-            let line = match std::str::from_utf8(&line_bytes[..line_end]) {
-                Ok(s) => s.trim(),
-                Err(_) => {
-                    tracing::warn!(len = line_bytes.len(), "skipping non-utf8 SSE line");
-                    continue;
+        let Ok(ev) = serde_json::from_str::<AnthropicEvent>(data) else {
+            tracing::warn!(data = %data, "skipping unparseable anthropic SSE data line");
+            continue;
+        };
+
+        match ev.type_.as_str() {
+            "message_start" => {
+                if let Some(msg) = ev.message {
+                    input_tokens = msg.usage.input_tokens;
+                    cache_read_tokens = msg.usage.cache_read_input_tokens;
                 }
-            };
-            // Blank lines, comments, and `event:` lines carry no payload.
-            if line.is_empty() || line.starts_with(':') || line.starts_with("event:") {
-                continue;
             }
-
-            let data = line
-                .strip_prefix("data: ")
-                .or_else(|| line.strip_prefix("data:"));
-            let Some(data) = data else { continue };
-
-            let Ok(ev) = serde_json::from_str::<AnthropicEvent>(data) else {
-                tracing::warn!(data = %data, "skipping unparseable anthropic SSE data line");
-                continue;
-            };
-
-            match ev.type_.as_str() {
-                "message_start" => {
-                    if let Some(msg) = ev.message {
-                        input_tokens = msg.usage.input_tokens;
-                        cache_read_tokens = msg.usage.cache_read_input_tokens;
+            "content_block_start" => {
+                if let (Some(idx), Some(block)) = (ev.index, ev.content_block) {
+                    let entry = blocks.entry(idx).or_default();
+                    entry.kind = block.type_.clone();
+                    if block.type_ == "tool_use" {
+                        entry.tool_id = block.id.unwrap_or_default();
+                        entry.tool_name = block.name.unwrap_or_default();
                     }
                 }
-                "content_block_start" => {
-                    if let (Some(idx), Some(block)) = (ev.index, ev.content_block) {
-                        let entry = blocks.entry(idx).or_default();
-                        entry.kind = block.type_.clone();
-                        if block.type_ == "tool_use" {
-                            entry.tool_id = block.id.unwrap_or_default();
-                            entry.tool_name = block.name.unwrap_or_default();
+            }
+            "content_block_delta" => {
+                if let (Some(idx), Some(delta)) = (ev.index, ev.delta) {
+                    let entry = blocks.entry(idx).or_default();
+                    match delta.type_.as_str() {
+                        "text_delta" => {
+                            if !delta.text.is_empty() {
+                                let _ = tx.send(Ok(Chunk::TextDelta(delta.text.clone()))).await;
+                            }
+                            if entry.kind.is_empty() {
+                                entry.kind = "text".to_string();
+                            }
                         }
-                    }
-                }
-                "content_block_delta" => {
-                    if let (Some(idx), Some(delta)) = (ev.index, ev.delta) {
-                        let entry = blocks.entry(idx).or_default();
-                        match delta.type_.as_str() {
-                            "text_delta" => {
-                                if !delta.text.is_empty() {
-                                    let _ = tx.send(Ok(Chunk::TextDelta(delta.text.clone()))).await;
-                                }
-                                if entry.kind.is_empty() {
-                                    entry.kind = "text".to_string();
-                                }
-                            }
-                            // Partial reasoning text from a `thinking` block
-                            // (Anthropic's extended-thinking mechanism, gated
-                            // by the `thinking: {type: "enabled", budget_tokens}`
-                            // request field). Forward as `Chunk::ReasoningDelta`
-                            // so callers can surface it in verbose mode.
-                            "thinking_delta" => {
-                                if !delta.thinking.is_empty() {
-                                    let _ = tx
-                                        .send(Ok(Chunk::ReasoningDelta(delta.thinking.clone())))
-                                        .await;
-                                }
-                                if entry.kind.is_empty() {
-                                    entry.kind = "thinking".to_string();
-                                }
-                            }
-                            "input_json_delta" => {
-                                entry.tool_input.push_str(&delta.partial_json);
-                                if entry.kind.is_empty() {
-                                    entry.kind = "tool_use".to_string();
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                "content_block_stop" => {
-                    if let Some(idx) = ev.index {
-                        if let Some(entry) = blocks.remove(&idx) {
-                            if entry.kind == "tool_use" && !entry.tool_name.is_empty() {
-                                let args = if entry.tool_input.trim().is_empty() {
-                                    "{}".to_string()
-                                } else {
-                                    entry.tool_input
-                                };
+                        // Partial reasoning text from a `thinking` block
+                        // (Anthropic's extended-thinking mechanism, gated
+                        // by the `thinking: {type: "enabled", budget_tokens}`
+                        // request field). Forward as `Chunk::ReasoningDelta`
+                        // so callers can surface it in verbose mode.
+                        "thinking_delta" => {
+                            if !delta.thinking.is_empty() {
                                 let _ = tx
-                                    .send(Ok(Chunk::ToolCall(ToolCall {
-                                        id: entry.tool_id,
-                                        name: entry.tool_name,
-                                        arguments: args,
-                                    })))
+                                    .send(Ok(Chunk::ReasoningDelta(delta.thinking.clone())))
                                     .await;
                             }
+                            if entry.kind.is_empty() {
+                                entry.kind = "thinking".to_string();
+                            }
+                        }
+                        "input_json_delta" => {
+                            entry.tool_input.push_str(&delta.partial_json);
+                            if entry.kind.is_empty() {
+                                entry.kind = "tool_use".to_string();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "content_block_stop" => {
+                if let Some(idx) = ev.index {
+                    if let Some(entry) = blocks.remove(&idx) {
+                        if entry.kind == "tool_use" && !entry.tool_name.is_empty() {
+                            let args = if entry.tool_input.trim().is_empty() {
+                                "{}".to_string()
+                            } else {
+                                entry.tool_input
+                            };
+                            let _ = tx
+                                .send(Ok(Chunk::ToolCall(ToolCall {
+                                    id: entry.tool_id,
+                                    name: entry.tool_name,
+                                    arguments: args,
+                                })))
+                                .await;
                         }
                     }
                 }
-                "message_delta" => {
-                    if let Some(usage) = ev.usage {
-                        output_tokens = usage.output_tokens;
-                    }
-                }
-                "message_stop" => {
-                    let _ = tx
-                        .send(Ok(Chunk::Usage {
-                            prompt_tokens: input_tokens,
-                            completion_tokens: output_tokens,
-                            cached_tokens: cache_read_tokens,
-                        }))
-                        .await;
-                    return Ok(());
-                }
-                "error" => {
-                    // Anthropic emits `error` events mid-stream for rate
-                    // limits / overload / server errors. Surface them to the
-                    // caller and stop instead of silently dropping them.
-                    let msg = match &ev.error {
-                        Some(e) if !e.message.is_empty() => format!("{}: {}", e.type_, e.message),
-                        Some(e) => e.type_.clone(),
-                        None => "unknown error".to_string(),
-                    };
-                    let _ = tx
-                        .send(Err(CoreError::ProviderError(format!(
-                            "Anthropic stream error: {msg}"
-                        ))))
-                        .await;
-                    return Ok(());
-                }
-                _ => {}
             }
+            "message_delta" => {
+                if let Some(usage) = ev.usage {
+                    output_tokens = usage.output_tokens;
+                }
+            }
+            "message_stop" => {
+                let _ = tx
+                    .send(Ok(Chunk::Usage {
+                        prompt_tokens: input_tokens,
+                        completion_tokens: output_tokens,
+                        cached_tokens: cache_read_tokens,
+                    }))
+                    .await;
+                return Ok(());
+            }
+            "error" => {
+                // Anthropic emits `error` events mid-stream for rate
+                // limits / overload / server errors. Surface them to the
+                // caller and stop instead of silently dropping them.
+                let msg = match &ev.error {
+                    Some(e) if !e.message.is_empty() => format!("{}: {}", e.type_, e.message),
+                    Some(e) => e.type_.clone(),
+                    None => "unknown error".to_string(),
+                };
+                let _ = tx
+                    .send(Err(CoreError::ProviderError(format!(
+                        "Anthropic stream error: {msg}"
+                    ))))
+                    .await;
+                return Ok(());
+            }
+            _ => {}
         }
     }
 

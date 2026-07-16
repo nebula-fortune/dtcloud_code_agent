@@ -31,6 +31,7 @@ pub mod session;
 pub mod session_store;
 pub mod session_title;
 pub mod skills;
+pub mod sse;
 pub mod slash_command;
 pub mod tool;
 pub mod truncate;

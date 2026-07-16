@@ -83,37 +83,45 @@ pub fn ensure_providers_or_guide(
     Ok(config)
 }
 
-/// Configuration for a non-interactive run.
-pub struct RunConfig<'a> {
-    pub prompt: &'a str,
-    pub model_override: Option<&'a str>,
-    pub max_steps: Option<u32>,
-    pub yolo: bool,
-    pub auto: bool,
-    pub use_planner: bool,
-    pub sandbox_mode: dtcloud_code_permission::SandboxMode,
-    pub approval_policy: dtcloud_code_permission::ApprovalPolicy,
-    pub goal_id: Option<String>,
+/// The shared agent prelude assembled by [`setup_provider_and_registry`]:
+/// the wired-up provider handle, the populated tool registry, and the resolved
+/// provider entry. Carries exactly the pieces every command used to build by
+/// hand, so per-command wiring (system prompt, sandbox, gate, network,
+/// subagent) can stay where the genuine differences live.
+pub struct ProviderSetup {
+    /// The instantiated default provider.
+    pub provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider>,
+    /// Tool registry with all built-ins + codegraph tools registered.
+    pub registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
+    /// The resolved provider entry (owned clone). Used by `build_vision_notice`
+    /// and per-command model menus.
+    pub provider_entry: dtcloud_code_config::ProviderEntry,
 }
 
-pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
-    let RunConfig {
-        prompt,
-        model_override,
-        max_steps,
-        yolo,
-        auto,
-        use_planner,
-        sandbox_mode,
-        approval_policy,
-        goal_id,
-    } = cfg;
-    // Load config; if no API key is configured and we're on a TTY, guide the
-    // user through entering one instead of bailing. Non-interactive calls
-    // (pipes/scripts) still get the original hard error.
-    let config = ensure_providers_or_guide(model_override)?;
-
-    // Register the "openai" provider factory.
+/// Assemble the agent prelude shared by every command:
+///
+/// 1. Register the `openai` + `claude` provider factories (idempotent).
+/// 2. Resolve the active provider entry (`config.default_model`, else first).
+/// 3. Build a [`ProviderConfig`] from it and instantiate the provider (`Arc`).
+/// 4. Build the tool registry (`all_builtins(remote)` + `all_codegraph_tools`).
+///
+/// `remote` is the active `--remote` workspace target for SSH-routed Bash. Pass
+/// [`dtcloud_code_core::remote::active_target()`] for interactive commands, or
+/// `None` for detached background runners (e.g. `task_run`).
+///
+/// This replaces ~30 lines of near-verbatim prelude that used to drift between
+/// `run`, `chat`, `chat_tui`, `serve`, `feishu`, `webui`, and `task_run` — the
+/// drift itself caused real bugs (`task_run` once dropped the sandbox, `serve`
+/// dropped the DTCloud context). The prelude is now single-sourced here.
+///
+/// System-prompt assembly is intentionally left to each caller: it varies
+/// (vision notice / DTCloud context / task-runner prompt) and unifying it would
+/// change behaviour, which this refactor forbids.
+pub fn setup_provider_and_registry(
+    config: &dtcloud_code_config::Config,
+    remote: Option<std::sync::Arc<dtcloud_code_core::remote::RemoteTarget>>,
+) -> anyhow::Result<ProviderSetup> {
+    // Register the "openai" + "claude" provider factories (idempotent).
     dtcloud_code_provider_openai::register();
     dtcloud_code_provider_claude::register();
 
@@ -144,7 +152,6 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // 档A remote workspace: when --remote is active, the global target attaches
     // to the Bash tool instance so its commands route over SSH. Other tools
     // still operate locally (the intentional档A scope).
-    let remote = dtcloud_code_core::remote::active_target();
     let mut registry = dtcloud_code_core::tool::Registry::new();
     for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
         registry.register(tool);
@@ -153,6 +160,50 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         registry.register(tool);
     }
     let registry = std::sync::Arc::new(registry);
+
+    Ok(ProviderSetup {
+        provider,
+        registry,
+        provider_entry: provider_entry.clone(),
+    })
+}
+
+/// Configuration for a non-interactive run.
+pub struct RunConfig<'a> {
+    pub prompt: &'a str,
+    pub model_override: Option<&'a str>,
+    pub max_steps: Option<u32>,
+    pub yolo: bool,
+    pub auto: bool,
+    pub use_planner: bool,
+    pub sandbox_mode: dtcloud_code_permission::SandboxMode,
+    pub approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    pub goal_id: Option<String>,
+}
+
+pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
+    let RunConfig {
+        prompt,
+        model_override,
+        max_steps,
+        yolo,
+        auto,
+        use_planner,
+        sandbox_mode,
+        approval_policy,
+        goal_id,
+    } = cfg;
+    // Load config; if no API key is configured and we're on a TTY, guide the
+    // user through entering one instead of bailing. Non-interactive calls
+    // (pipes/scripts) still get the original hard error.
+    let config = ensure_providers_or_guide(model_override)?;
+
+    // Shared agent prelude: register providers → resolve provider entry →
+    // instantiate provider → build tool registry (built-ins + codegraph).
+    let setup = setup_provider_and_registry(&config, dtcloud_code_core::remote::active_target())?;
+    let provider = setup.provider;
+    let registry = setup.registry;
+    let provider_entry = setup.provider_entry;
 
     // Build permission gate.
     let permission_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
@@ -164,7 +215,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // Inject the vision-capability notice (mimo `system.ts` parity): tells the
     // agent it cannot see images when the active model is text-only, and points
     // it at a vision subagent / OCR fallback when one resolves.
-    let vision_notice = build_vision_notice(&config, provider_entry);
+    let vision_notice = build_vision_notice(&config, &provider_entry);
     if !vision_notice.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);

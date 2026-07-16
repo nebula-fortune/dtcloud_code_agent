@@ -32,44 +32,12 @@ pub async fn chat(
     // user through entering one instead of bailing.
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
 
-    // Register the "openai" provider factory.
-    dtcloud_code_provider_openai::register();
-    dtcloud_code_provider_claude::register();
-
-    // Instantiate the default provider.
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
-        std::sync::Arc::from(provider);
-
-    // Build tool registry with all built-ins + codegraph tools.
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    // 档A remote workspace: attach active --remote target to Bash (SSH routing).
-    let remote = dtcloud_code_core::remote::active_target();
-    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-    let registry = std::sync::Arc::new(registry);
+    // Shared agent prelude (see `commands::setup_provider_and_registry`).
+    let setup =
+        super::setup_provider_and_registry(&config, dtcloud_code_core::remote::active_target())?;
+    let provider = setup.provider;
+    let registry = setup.registry;
+    let provider_entry = setup.provider_entry;
 
     // Build permission gate. Chat is interactive, so an `ask` policy prompts
     // (with session-grant memoization). Defaults to Codex-style workspace-write
@@ -90,7 +58,7 @@ pub async fn chat(
         &super::default_system_prompt(),
     );
     // Inject the vision-capability notice (mimo `system.ts` parity).
-    let vision_notice = super::build_vision_notice(&config, provider_entry);
+    let vision_notice = super::build_vision_notice(&config, &provider_entry);
     if !vision_notice.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);
@@ -942,41 +910,12 @@ pub async fn chat_tui(
     // user through entering one instead of bailing.
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
 
-    dtcloud_code_provider_openai::register();
-    dtcloud_code_provider_claude::register();
-
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
-        std::sync::Arc::from(provider);
-
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    // 档A remote workspace: attach active --remote target to Bash (SSH routing).
-    let remote = dtcloud_code_core::remote::active_target();
-    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-    let registry = std::sync::Arc::new(registry);
+    // Shared agent prelude (see `commands::setup_provider_and_registry`).
+    let setup =
+        super::setup_provider_and_registry(&config, dtcloud_code_core::remote::active_target())?;
+    let provider = setup.provider;
+    let registry = setup.registry;
+    let provider_entry = setup.provider_entry;
 
     // Session resume: look up the most recent session for this project. If a
     // pointer exists, reuse that id so the agent restores the prior
@@ -999,7 +938,7 @@ pub async fn chat_tui(
         &super::default_system_prompt(),
     );
     // Inject the vision-capability notice (mimo `system.ts` parity).
-    let vision_notice = super::build_vision_notice(&config, provider_entry);
+    let vision_notice = super::build_vision_notice(&config, &provider_entry);
     if !vision_notice.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);

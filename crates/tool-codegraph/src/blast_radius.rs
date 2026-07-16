@@ -56,8 +56,10 @@ impl Tool for BlastRadius {
             }
         }
 
-        // BFS from target.
-        let target_str = target.display().to_string();
+        // BFS from target. Normalize to a canonical key (file basename) so the
+        // lookup matches rev_graph keys, which are basenamed import strings.
+        let target_display = target.display().to_string();
+        let target_str = normalize_key(&target_display);
         let mut depth1 = Vec::new();
         let mut depth2 = Vec::new();
         let mut depth3 = Vec::new();
@@ -99,7 +101,7 @@ impl Tool for BlastRadius {
         }
 
         let mut result = String::new();
-        result.push_str(&format!("Blast radius for: {target_str}\n\n"));
+        result.push_str(&format!("Blast radius for: {target_display}\n\n"));
         result.push_str(&format!("Direct dependents (depth 1): {}\n", depth1.len()));
         for f in &depth1 {
             result.push_str(&format!("  → {f}\n"));
@@ -131,6 +133,20 @@ impl Tool for BlastRadius {
 
         Ok(result)
     }
+}
+
+/// Canonical graph key: reduce any path or import string to its file name
+/// (basename). Import strings vary by language (`foo.rs`, `pkg/mod.py`,
+/// `./utils.js`, `../shared`); `file_name()` collapses all of them — and a
+/// file's full path reduced the same way — onto the same basename, which is
+/// what lets `rev_graph.get(&target_str)` actually hit. Falls back to the
+/// original string when no basename can be derived.
+fn normalize_key(s: &str) -> String {
+    Path::new(s)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| s.to_string())
 }
 
 async fn build_dep_graph(dir: &Path) -> HashMap<String, Vec<String>> {
@@ -180,10 +196,18 @@ async fn scan_dir(dir: &Path, graph: &mut HashMap<String, Vec<String>>) {
                 Err(_) => continue,
             };
             let file_str = path.display().to_string();
+            let file_key = normalize_key(&file_str);
             // Find imports that reference other local files.
             for line in content.lines() {
                 for dep in extract_local_imports(line, ext) {
-                    graph.entry(file_str.clone()).or_default().push(dep);
+                    // Normalize the import string to the same basename form as
+                    // the file key, so the reversed graph can be keyed by the
+                    // dependee's canonical name (e.g. "foo.rs" matches both a
+                    // Rust `use foo::..` dep and the file `foo.rs`).
+                    graph
+                        .entry(file_key.clone())
+                        .or_default()
+                        .push(normalize_key(&dep));
                 }
             }
         }
@@ -361,5 +385,87 @@ mod tests {
     fn extract_local_imports_unsupported_ext_returns_empty() {
         assert!(extract_local_imports("use foo;", "c").is_empty());
         assert!(extract_local_imports("use foo;", "hpp").is_empty());
+    }
+
+    #[test]
+    fn normalize_key_collapses_paths_and_imports_to_basename() {
+        // Full path, bare filename, and dotted/relative import strings all
+        // reduce to the same basename — the core invariant the bug fix relies on.
+        assert_eq!(normalize_key("/abs/path/foo.rs"), "foo.rs");
+        assert_eq!(normalize_key("foo.rs"), "foo.rs");
+        assert_eq!(normalize_key("pkg/mod.py"), "mod.py");
+        assert_eq!(normalize_key("./utils.js"), "utils.js");
+        assert_eq!(normalize_key("../shared"), "shared");
+    }
+
+    fn unique_tmp_dir(label: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-blast-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn blast_radius_counts_transitive_dependents() {
+        // Chain: top.rs → mid.rs → leaf.rs. Changing leaf should ripple to
+        // mid (depth 1) and top (depth 2). Before the key-normalization fix,
+        // rev_graph keys were raw import strings (e.g. "leaf.rs") while the
+        // lookup used the target's full path, so depth1/2/3 were always 0.
+        let dir = unique_tmp_dir("chain");
+        std::fs::write(dir.join("leaf.rs"), "pub fn leaf() {}\n").unwrap();
+        std::fs::write(
+            dir.join("mid.rs"),
+            "use leaf::leaf;\nmod leaf;\npub fn mid() { leaf(); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("top.rs"),
+            "use mid::mid;\nmod mid;\npub fn top() { mid(); }\n",
+        )
+        .unwrap();
+
+        let out = BlastRadius
+            .execute(serde_json::json!({
+                "file": dir.join("leaf.rs").to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+
+        assert!(out.contains("Direct dependents (depth 1): 1"), "got: {out}");
+        assert!(out.contains("→ mid.rs"), "got: {out}");
+        assert!(out.contains("Indirect dependents (depth 2): 1"), "got: {out}");
+        assert!(out.contains("→ top.rs"), "got: {out}");
+        assert!(out.contains("Deeper dependents (depth 3): 0"), "got: {out}");
+        assert!(out.contains("Total impacted files: 2"), "got: {out}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn blast_radius_no_dependents_for_orphan() {
+        // Negative case: a file nothing imports must report zero impact.
+        let dir = unique_tmp_dir("orphan");
+        std::fs::write(dir.join("lonely.rs"), "fn x() {}\n").unwrap();
+        std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
+
+        let out = BlastRadius
+            .execute(serde_json::json!({
+                "file": dir.join("lonely.rs").to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+
+        assert!(out.contains("Direct dependents (depth 1): 0"), "got: {out}");
+        assert!(out.contains("Total impacted files: 0"), "got: {out}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

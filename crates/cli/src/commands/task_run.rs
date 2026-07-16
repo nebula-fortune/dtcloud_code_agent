@@ -45,45 +45,13 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     dtcloud_code_core::task_registry::update_status(&conn, task_id, "running")
         .map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
 
-    // Load config (non-interactive; fail loud if no API key)
+    // Load config (non-interactive; fail loud if no API key) + shared agent
+    // prelude (see `commands::setup_provider_and_registry`). Detached task
+    // runner: pass `None` for remote — no --remote SSH routing in background.
     let config = crate::commands::ensure_providers_or_guide(None)?;
-
-    // Register provider factories
-    dtcloud_code_provider_openai::register();
-    dtcloud_code_provider_claude::register();
-
-    // Instantiate the default provider
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
-        std::sync::Arc::from(provider);
-
-    // Build tool registry
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-    let registry = std::sync::Arc::new(registry);
+    let setup = crate::commands::setup_provider_and_registry(&config, None)?;
+    let provider = setup.provider;
+    let registry = setup.registry;
 
     // Build agent config for task execution
     let agent_config = dtcloud_code_core::agent::AgentConfig {

@@ -49,16 +49,28 @@ pub fn get_secret(
             tracing::debug!(service = %service, account = %account, "using secret from keyring");
             Ok(password)
         }
-        Err(keyring::Error::NoEntry) => Err(SecretsError::NotFound {
-            service: service.to_string(),
-            account: account.to_string(),
-            sources: vec![
-                "direct".to_string(),
-                env_var.to_string(),
-                "keyring".to_string(),
-            ],
-        }),
-        Err(e) => Err(SecretsError::Keyring(e.to_string())),
+        Err(keyring::Error::NoEntry) => Err(not_found(service, account, env_var)),
+        Err(e) => {
+            // Store 不可达（如 headless Linux 无 secret-service 守护进程）时，
+            // get_password 返回平台/dbus 错误而非 NoEntry。对调用方而言该密钥
+            // "取不到"等价于未配置，归为 NotFound（带 warn 便于诊断），而不是
+            // 把内部平台错误冒泡成致命错误。
+            tracing::warn!(error = %e, service = %service, account = %account, "keyring get failed; treating as not found");
+            Err(not_found(service, account, env_var))
+        }
+    }
+}
+
+/// Build the canonical "not found across all sources" error.
+fn not_found(service: &str, account: &str, env_var: &str) -> SecretsError {
+    SecretsError::NotFound {
+        service: service.to_string(),
+        account: account.to_string(),
+        sources: vec![
+            "direct".to_string(),
+            env_var.to_string(),
+            "keyring".to_string(),
+        ],
     }
 }
 
