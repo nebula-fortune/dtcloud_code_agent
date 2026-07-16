@@ -227,6 +227,10 @@ export function onSpecEvent(handler: (data: string) => void): Promise<UnlistenFn
   return listen<string>("spec-event", (e) => handler(e.payload));
 }
 
+export function onModelChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("model-changed", () => handler());
+}
+
 export function onSoloEvent(handler: (data: { event_type: string; data: string }) => void): Promise<UnlistenFn> {
   return listen<{ event_type: string; data: string }>("solo-event", (e) => handler(e.payload));
 }

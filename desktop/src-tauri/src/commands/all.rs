@@ -452,9 +452,15 @@ fn escape_toml_string(s: &str) -> String {
 
 /// 保存模型配置（支持多个 provider）。
 #[tauri::command]
-pub async fn set_model_config(config: serde_json::Value) -> Result<(), String> {
-    let default_model = config["defaultModel"].as_str().unwrap_or("deepseek").to_string();
+pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Result<(), String> {
     let mut providers = config["providers"].as_array().cloned().unwrap_or_default();
+    // 缺省 defaultModel 时回退到第一个 provider 名（而非硬编码 "deepseek"）
+    let default_model = config["defaultModel"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| providers.first().and_then(|p| p["name"].as_str().map(String::from)))
+        .unwrap_or_default();
 
     // 保留未在 UI 中重新输入的 API key：get_model_config 会把 key 掩码成 "****"，
     // 用户若未重新输入，前端会回传 "****"（或空串）。若直接写回会导致真实 key 永久
@@ -495,12 +501,13 @@ pub async fn set_model_config(config: serde_json::Value) -> Result<(), String> {
             }
         }
     }
+    let _ = app.emit("model-changed", ());
     Ok(())
 }
 
 /// 切换当前使用的模型（持久化到 config.toml）。
 #[tauri::command]
-pub async fn switch_model(model_name: String) -> Result<String, String> {
+pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, String> {
     let mut config = dtcloud_code_config::loader::load_or_auto(None);
 
     // 支持 "provider/model" 格式（如 "deepseek/deepseek-coder"）
@@ -563,6 +570,7 @@ pub async fn switch_model(model_name: String) -> Result<String, String> {
         })
     }).collect();
     write_config_toml(&config.default_model, &providers_json)?;
+    let _ = app.emit("model-changed", ());
 
     let display_model = model_id.unwrap_or_else(|| config.providers.iter().find(|p| p.name == provider_name).map(|p| p.model.clone()).unwrap_or_default());
     Ok(format!("已切换到: {provider_name}/{display_model}"))

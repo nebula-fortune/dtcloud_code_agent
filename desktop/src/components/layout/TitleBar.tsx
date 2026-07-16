@@ -7,6 +7,7 @@ import {
   windowClose,
   tauriGetProjectPath,
   tauriGetModelConfig,
+  onModelChanged,
 } from "../../lib/tauri";
 import type { AppMode } from "../../types";
 
@@ -21,13 +22,8 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
   const [projectName, setProjectName] = useState("");
   const [currentModel, setCurrentModel] = useState(model || "");
 
-  useEffect(() => {
-    tauriGetProjectPath()
-      .then((p) => {
-        const parts = p.split("/");
-        setProjectName(parts[parts.length - 1] || p);
-      })
-      .catch(() => {});
+  // 拉取当前激活模型并刷新显示（切换模型后也会被调用）
+  const fetchModel = () => {
     tauriGetModelConfig()
       .then((config) => {
         const provider = config.providers.find((p) => p.name === config.defaultModel);
@@ -38,6 +34,21 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
         }
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    tauriGetProjectPath()
+      .then((p) => {
+        const parts = p.split("/");
+        setProjectName(parts[parts.length - 1] || p);
+      })
+      .catch(() => {});
+    fetchModel();
+    // 订阅后端 model-changed 事件：set_model_config / switch_model 后实时刷新
+    const promise = onModelChanged(() => fetchModel());
+    return () => {
+      promise.then((unlisten) => unlisten());
+    };
   }, []);
 
   return (

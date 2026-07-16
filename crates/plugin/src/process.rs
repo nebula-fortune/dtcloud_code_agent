@@ -25,6 +25,8 @@ struct McpProcess {
     #[allow(dead_code)]
     client: Arc<McpClient>,
     tools: Vec<Arc<dyn Tool>>,
+    command: String,
+    args: Vec<String>,
 }
 
 impl McpProcessManager {
@@ -69,7 +71,9 @@ impl McpProcessManager {
             name.to_string(),
             McpProcess {
                 client,
-                tools: tools.iter().cloned().collect(),
+                tools: tools.clone(),
+                command: command.to_string(),
+                args: args.to_vec(),
             },
         );
 
@@ -100,8 +104,8 @@ impl McpProcessManager {
             .iter()
             .map(|(name, p)| McpProcessInfo {
                 name: name.clone(),
-                command: String::new(),
-                args: Vec::new(),
+                command: p.command.clone(),
+                args: p.args.clone(),
                 tools_count: p.tools.len(),
                 running: true,
             })
