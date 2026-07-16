@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -138,7 +138,8 @@ pub async fn write_file(path: String, content: String) -> Result<(), String> {
 /// subagent_run / code_completion / code_review / figma_to_code /
 /// spec_generate / dtcloud_create_module 等命令中重复的初始化逻辑。
 /// 任何需要创建 Agent 的命令都应调用此函数而非内联重复。
-fn build_agent_components(
+async fn build_agent_components(
+    mcp_manager: &Mutex<dtcloud_code_plugin::process::McpProcessManager>,
 ) -> Result<(Arc<dyn dtcloud_code_core::provider::Provider>, Arc<dtcloud_code_core::tool::Registry>), String>
 {
     let config = dtcloud_code_config::loader::load_or_auto(None);
@@ -177,6 +178,11 @@ fn build_agent_components(
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
+
+    // 注册 MCP 工具（在包装为 Arc 之前）——确保所有 agent 构建路径
+    // （主聊天 / SOLO 规划 / 子代理 / 后台任务）都能使用 MCP 工具。
+    register_mcp_tools(mcp_manager, &mut registry).await;
+
     let registry = Arc::new(registry);
 
     Ok((provider, registry))
@@ -448,7 +454,33 @@ fn escape_toml_string(s: &str) -> String {
 #[tauri::command]
 pub async fn set_model_config(config: serde_json::Value) -> Result<(), String> {
     let default_model = config["defaultModel"].as_str().unwrap_or("deepseek").to_string();
-    let providers = config["providers"].as_array().cloned().unwrap_or_default();
+    let mut providers = config["providers"].as_array().cloned().unwrap_or_default();
+
+    // 保留未在 UI 中重新输入的 API key：get_model_config 会把 key 掩码成 "****"，
+    // 用户若未重新输入，前端会回传 "****"（或空串）。若直接写回会导致真实 key 永久
+    // 丢失（build_providers_toml 会跳过空/"****" 的 key）。这里从磁盘现有配置读回
+    // 真实 key 填补，确保往返不丢数据。
+    let existing = dtcloud_code_config::loader::load_or_auto(None);
+    let existing_keys: std::collections::HashMap<String, String> = existing
+        .providers
+        .iter()
+        .map(|p| (p.name.clone(), p.api_key.clone()))
+        .collect();
+    for p in providers.iter_mut() {
+        let masked = p["apiKey"]
+            .as_str()
+            .map(|s| s.is_empty() || s == "****")
+            .unwrap_or(true);
+        if masked {
+            if let Some(name) = p["name"].as_str() {
+                if let Some(real_key) = existing_keys.get(name) {
+                    if !real_key.is_empty() {
+                        p["apiKey"] = serde_json::Value::from(real_key.clone());
+                    }
+                }
+            }
+        }
+    }
 
     // 写入 config.toml
     write_config_toml(&default_model, &providers)?;
@@ -1119,7 +1151,8 @@ async fn run_solo_planning(
 ) -> Result<(), String> {
     use dtcloud_code_core::agent::StreamEvent;
 
-    let (provider, registry) = build_agent_components()?;
+    let state = app.state::<AppState>();
+    let (provider, registry) = build_agent_components(&state.mcp_manager).await?;
 
     // SOLO 系统提示
     let solo_prompt = format!(
@@ -2397,7 +2430,8 @@ pub async fn subagent_run(
         _ => "You are a helpful subagent. Complete the assigned task.",
     };
 
-    let (provider, registry) = build_agent_components()?;
+    let state = app.state::<AppState>();
+    let (provider, registry) = build_agent_components(&state.mcp_manager).await?;
 
     let session_id = dtcloud_code_core::session_store::new_session_id();
     let full_prompt = dtcloud_code_core::project_instructions::build_system_prompt(system_prompt);
@@ -2957,7 +2991,8 @@ pub async fn task_create(
     let app_clone = app.clone();
 
     tokio::spawn(async move {
-        let (provider, registry) = match build_agent_components() {
+        let state = app_clone.state::<AppState>();
+        let (provider, registry) = match build_agent_components(&state.mcp_manager).await {
             Ok(v) => v,
             Err(e) => {
                 update_task_status(&task_id, "error", 0.0).await;

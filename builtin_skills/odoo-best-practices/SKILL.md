@@ -1,7 +1,7 @@
 ---
 name: odoo-best-practices
 description: Odoo/DTCloud 开发最佳实践速查
-user_invocable: true
+user-invocable: true
 ---
 
 ## DTCloud 开发最佳实践

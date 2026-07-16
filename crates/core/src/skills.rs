@@ -90,6 +90,19 @@ impl SkillRegistry {
     /// Exists so tests can pass a temp `HOME` and `cwd` instead of mutating
     /// the process-global env (which is racy across parallel test binaries).
     pub fn load_all_from(&mut self, home: &Path, cwd: &Path) {
+        // 无 config 调用方：兼容目录全开（保持旧行为）
+        self.load_all_from_with_compat(home, cwd, &dtcloud_code_config::SkillCompatConfig::default());
+    }
+
+    /// 与 `load_all_from` 相同，但按 `SkillCompatConfig` 的开关决定是否扫描
+    /// 外部生态（OpenCode / Claude / Agents）的 skills 目录。用户在 config.toml
+    /// 里设 `[skill_compat] opencode = false` 等即可关闭对应目录的扫描。
+    pub fn load_all_from_with_compat(
+        &mut self,
+        home: &Path,
+        cwd: &Path,
+        compat: &dtcloud_code_config::SkillCompatConfig,
+    ) {
         // 1. 先加载预装 skills（builtin: 命名空间）
         self.load_builtin();
 
@@ -100,8 +113,8 @@ impl SkillRegistry {
         let project_dir = cwd.join(".dtcloud-code").join("skills");
         self.load_from_dir(&project_dir, LOOSE_NS);
 
-        // 3. 兼容 OpenCode/Claude Code/Agents 目录
-        self.load_compat_dirs(home, cwd);
+        // 3. 兼容 OpenCode/Claude Code/Agents 目录（受 skill_compat 开关控制）
+        self.load_compat_dirs(home, cwd, compat);
     }
 
     /// 从编译时嵌入的 builtin_skills/ 加载预装 skills。
@@ -113,9 +126,10 @@ impl SkillRegistry {
 
         for (path, content) in BuiltinSkills::get_all() {
             // 路径格式: "dtcloud-module-dev/SKILL.md"
-            // 提取 skill 目录名作为 name_from_file
+            // 提取 skill 目录名作为 name_from_file（目录即 skill 名）
             let name_from_file = Path::new(&path)
-                .file_stem()
+                .parent()
+                .and_then(|p| p.file_name())
                 .and_then(|s| s.to_str())
                 .unwrap_or("unknown");
 
@@ -141,27 +155,40 @@ impl SkillRegistry {
     }
 
     /// 扫描外部生态的 skills 目录（OpenCode / Claude Code / Agents）。
-    fn load_compat_dirs(&mut self, home: &Path, cwd: &Path) {
+    /// 每类目录受 `SkillCompatConfig` 对应开关控制（默认全开）。
+    fn load_compat_dirs(
+        &mut self,
+        home: &Path,
+        cwd: &Path,
+        compat: &dtcloud_code_config::SkillCompatConfig,
+    ) {
         const LOOSE_NS: Option<&str> = Some("skills");
 
         // 项目级兼容目录
-        let project_compat = [
-            cwd.join(".opencode").join("skills"),
-            cwd.join(".claude").join("skills"),
-            cwd.join(".agents").join("skills"),
+        let project_compat: [(PathBuf, bool); 3] = [
+            (cwd.join(".opencode").join("skills"), compat.opencode),
+            (cwd.join(".claude").join("skills"), compat.claude),
+            (cwd.join(".agents").join("skills"), compat.agents),
         ];
-        for dir in &project_compat {
-            self.load_from_dir(dir, LOOSE_NS);
+        for (dir, enabled) in &project_compat {
+            if *enabled {
+                self.load_from_dir(dir, LOOSE_NS);
+            }
         }
 
         // 全局兼容目录
-        let global_compat = [
-            home.join(".config").join("opencode").join("skills"),
-            home.join(".claude").join("skills"),
-            home.join(".agents").join("skills"),
+        let global_compat: [(PathBuf, bool); 3] = [
+            (
+                home.join(".config").join("opencode").join("skills"),
+                compat.opencode,
+            ),
+            (home.join(".claude").join("skills"), compat.claude),
+            (home.join(".agents").join("skills"), compat.agents),
         ];
-        for dir in &global_compat {
-            self.load_from_dir(dir, LOOSE_NS);
+        for (dir, enabled) in &global_compat {
+            if *enabled {
+                self.load_from_dir(dir, LOOSE_NS);
+            }
         }
     }
 
@@ -173,7 +200,9 @@ impl SkillRegistry {
             .unwrap_or_else(|| PathBuf::from("."));
         // Project: .dtcloud-code/skills/ (relative to cwd)
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        self.load_all_from(&home, &cwd);
+        // 读取 config.toml 的 [skill_compat] 开关，控制是否扫描外部生态目录。
+        let compat = dtcloud_code_config::loader::load_or_auto(None).skill_compat;
+        self.load_all_from_with_compat(&home, &cwd, &compat);
     }
 
     /// Load skills from a directory of SKILL.md files, applying a namespace
@@ -1188,6 +1217,61 @@ mod tests {
         assert!(skill.user_invocable);
         assert!(skill.argument_hint.as_deref() == Some("<module-name>"));
         assert!(!skill.disable_model_invocation);
+
+        // 回归守卫：这两个 skill 的 frontmatter 曾用下划线 argument_hint（解析器只认连字符），
+        // 导致 argument_hint 被静默丢弃。确保连字符形式被正确解析。
+        for name in ["security-reviewer", "code-review"] {
+            let s = reg.get(name).unwrap_or_else(|| panic!("{name} not found"));
+            assert!(s.user_invocable, "{name} 应可由用户调用");
+            assert_eq!(
+                s.argument_hint.as_deref(),
+                Some("[file-or-diff]"),
+                "{name} 的 argument_hint 未被解析（检查 frontmatter 是否用连字符形式）"
+            );
+        }
+    }
+
+    #[test]
+    fn test_skill_compat_flags_gate_compat_dirs() {
+        use dtcloud_code_config::SkillCompatConfig;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = tmp.path();
+
+        // 在 .opencode/skills 和 .claude/skills 下各放一个 skill（子目录 + SKILL.md）
+        let oc_dir = home.join(".opencode").join("skills").join("ocskill");
+        std::fs::create_dir_all(&oc_dir).unwrap();
+        std::fs::write(
+            oc_dir.join("SKILL.md"),
+            "---\nname: oc-skill\ndescription: d\n---\nbody\n",
+        )
+        .unwrap();
+
+        let cl_dir = home.join(".claude").join("skills").join("clskill");
+        std::fs::create_dir_all(&cl_dir).unwrap();
+        std::fs::write(
+            cl_dir.join("SKILL.md"),
+            "---\nname: cl-skill\ndescription: d\n---\nbody\n",
+        )
+        .unwrap();
+
+        // opencode=false → oc-skill 不应被扫描；claude=true → cl-skill 应被扫描
+        let mut reg = SkillRegistry::new();
+        let compat = SkillCompatConfig {
+            opencode: false,
+            claude: true,
+            agents: true,
+        };
+        reg.load_all_from_with_compat(home, std::path::Path::new("/nonexistent-cwd"), &compat);
+
+        let names: Vec<&str> = reg.list().iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            !names.iter().any(|n| n.contains("oc-skill")),
+            "opencode=false 时不应加载 oc-skill, got: {names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n.contains("cl-skill")),
+            "claude=true 时应加载 cl-skill, got: {names:?}"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 ---
 name: dtcloud-module-dev
 description: DTCloud 模块开发向导 — 从零创建符合 DTCloud 规范的模块
-user_invocable: true
+user-invocable: true
 argument-hint: "<module-name>"
 ---
 
