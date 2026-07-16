@@ -47,6 +47,8 @@ pub fn run() {
             commands::code_completion,
             // 智能代码审查
             commands::code_review,
+            // 需求规格生成
+            commands::spec_generate,
             // 代码索引
             commands::build_index,
             commands::search_symbols,

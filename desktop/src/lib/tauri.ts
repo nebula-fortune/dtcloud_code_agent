@@ -97,6 +97,10 @@ export const tauriGitStatus = () =>
 export const tauriCodeReview = () =>
   invoke<void>("code_review");
 
+// ── Spec ──
+export const tauriSpecGenerate = (requirement: string) =>
+  invoke<void>("spec_generate", { requirement });
+
 // ── Solo ──
 export const tauriSoloStart = (prompt: string) =>
   invoke<void>("solo_start", { prompt });
@@ -217,6 +221,10 @@ export const tauriDtcloudParseManifest = (modulePath: string) =>
 // ── Additional Event Listeners ──
 export function onReviewEvent(handler: (data: string) => void): Promise<UnlistenFn> {
   return listen<string>("review-event", (e) => handler(e.payload));
+}
+
+export function onSpecEvent(handler: (data: string) => void): Promise<UnlistenFn> {
+  return listen<string>("spec-event", (e) => handler(e.payload));
 }
 
 export function onSoloEvent(handler: (data: { event_type: string; data: string }) => void): Promise<UnlistenFn> {

@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   tauriSshTest, tauriSshSave, tauriSshList, tauriSshDelete,
+  tauriSpecGenerate, onSpecEvent,
 } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
@@ -52,6 +54,30 @@ export function ToolsPanel() {
     setSshUser(config.user);
   };
 
+  // Spec 规格生成器
+  const [specReq, setSpecReq] = useState("");
+  const [specResult, setSpecResult] = useState("");
+  const [specRunning, setSpecRunning] = useState(false);
+
+  const handleSpec = async () => {
+    if (!specReq.trim()) return;
+    setSpecRunning(true);
+    setSpecResult("");
+    // 先注册监听，再发起调用，确保捕获结果事件
+    let unlisten: UnlistenFn | undefined;
+    try {
+      unlisten = await onSpecEvent((data) => {
+        setSpecResult((prev) => prev + data);
+      });
+      await tauriSpecGenerate(specReq);
+    } catch (e) {
+      setSpecResult(`生成失败: ${e}`);
+    } finally {
+      setSpecRunning(false);
+      unlisten?.();
+    }
+  };
+
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
@@ -94,6 +120,25 @@ export function ToolsPanel() {
                   </div>
                 ))}
               </div>
+            )}
+          </div>
+        </section>
+
+        {/* Spec Generator */}
+        <section>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">Spec 规格生成器</h3>
+          <div className="space-y-2">
+            <textarea value={specReq} onChange={(e) => setSpecReq(e.target.value)}
+              placeholder="描述你的需求，AI 将生成结构化技术规格..."
+              rows={3}
+              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none resize-y" />
+            <button onClick={handleSpec} disabled={specRunning}
+              className="px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
+              style={{ background: "var(--color-primary)" }}>
+              {specRunning ? "生成中..." : "生成规格"}
+            </button>
+            {specResult && (
+              <pre className="mt-2 p-2 bg-base rounded text-xs text-content-2 font-mono whitespace-pre-wrap max-h-40 overflow-y-auto">{specResult}</pre>
             )}
           </div>
         </section>
