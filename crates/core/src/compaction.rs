@@ -213,7 +213,7 @@ pub async fn compact_with_session_id(
     }
 
     // Summarize the folded content.
-    let summary = summarize(&to_fold, provider).await?;
+    let summary = summarize(&to_fold, provider, config.max_summary_tokens).await?;
 
     // Build the compacted session.
     let digest = Message {
@@ -250,7 +250,11 @@ fn is_digest(msg: &Message) -> bool {
 }
 
 /// Summarize folded messages using the provider.
-async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<String> {
+async fn summarize(
+    messages: &[Message],
+    provider: &dyn Provider,
+    max_summary_tokens: u32,
+) -> Result<String> {
     let context: Vec<String> = messages
         .iter()
         .map(|m| {
@@ -284,11 +288,11 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
     let text = response.text;
 
     // Truncate summary if it exceeds budget (rough estimate: 4 chars ≈ 1 token).
-    // The actual calculation is done post-hoc since the provider doesn't return
-    // summary token counts separately. 按字符(非字节)截断，避免多字节 UTF-8
+    // `max_summary_tokens == 0` 表示不限。按字符(非字节)截断，避免多字节 UTF-8
     // 字符中间切断导致 panic（中文/emoji summary）。
-    if text.chars().count() > 2000 {
-        let truncated: String = text.chars().take(2000).collect();
+    let budget_chars = (max_summary_tokens as usize).saturating_mul(4);
+    if budget_chars > 0 && text.chars().count() > budget_chars {
+        let truncated: String = text.chars().take(budget_chars).collect();
         Ok(format!("{truncated}…"))
     } else {
         Ok(text)

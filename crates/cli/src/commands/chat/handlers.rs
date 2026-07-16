@@ -74,8 +74,16 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/undo" => {
-            let agent_lock = agent.lock().await;
-            let result = agent_lock.git_workflow.as_ref().and_then(|wf| wf.undo());
+            let wf = agent.lock().await.git_workflow.clone();
+            let result = match wf {
+                Some(wf) => {
+                    tokio::task::spawn_blocking(move || wf.undo())
+                        .await
+                        .ok()
+                        .flatten()
+                }
+                None => None,
+            };
             match result {
                 Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
                 None => eprintln!("\x1b[33m没有可撤销的提交（已到仓库根）。\x1b[0m"),
@@ -83,12 +91,13 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/diff" => {
-            let agent_lock = agent.lock().await;
-            let diff = agent_lock
-                .git_workflow
-                .as_ref()
-                .map(|wf| wf.diff())
-                .unwrap_or_default();
+            let wf = agent.lock().await.git_workflow.clone();
+            let diff = match wf {
+                Some(wf) => tokio::task::spawn_blocking(move || wf.diff())
+                    .await
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
             if diff.trim().is_empty() {
                 eprintln!("\x1b[33m工作区与 HEAD 一致（无未提交差异）。\x1b[0m");
             } else {
@@ -97,12 +106,13 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/changes" => {
-            let agent_lock = agent.lock().await;
-            let log = agent_lock
-                .git_workflow
-                .as_ref()
-                .map(|wf| wf.log(10))
-                .unwrap_or_default();
+            let wf = agent.lock().await.git_workflow.clone();
+            let log = match wf {
+                Some(wf) => tokio::task::spawn_blocking(move || wf.log(10))
+                    .await
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            };
             if log.is_empty() {
                 eprintln!("\x1b[33m暂无自动提交历史。\x1b[0m");
             } else {
@@ -117,10 +127,14 @@ pub async fn handle_slash_command(
             // `/discard <path>` — per-file revert to HEAD (Edit History 档A).
             // Without an arg, list the changed files so the user can pick.
             let arg = s.strip_prefix("/discard").unwrap_or("").trim();
-            let agent_lock = agent.lock().await;
-            let wf = agent_lock.git_workflow.as_ref();
+            let wf = agent.lock().await.git_workflow.clone();
             if arg.is_empty() {
-                let list = wf.map(|wf| wf.changed_files()).unwrap_or_default();
+                let list = match wf {
+                    Some(wf) => tokio::task::spawn_blocking(move || wf.changed_files())
+                        .await
+                        .unwrap_or_default(),
+                    None => Vec::new(),
+                };
                 if list.is_empty() {
                     eprintln!("\x1b[33m工作区与 HEAD 一致（无文件可 discard）。\x1b[0m");
                 } else {
@@ -134,10 +148,15 @@ pub async fn handle_slash_command(
             }
             let path = std::path::PathBuf::from(arg);
             match wf {
-                Some(wf) => match wf.discard_file(&path) {
-                    Ok(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
-                    Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
-                },
+                Some(wf) => {
+                    let res = tokio::task::spawn_blocking(move || wf.discard_file(&path))
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()));
+                    match res {
+                        Ok(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
+                        Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
+                    }
+                }
                 None => eprintln!("\x1b[31mgit workflow 未配置。\x1b[0m"),
             }
             SlashCommandResult::Continue
@@ -205,7 +224,11 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/sessions" => {
-            let sessions = dtcloud_code_core::session_store::list_sessions();
+            let sessions = tokio::task::spawn_blocking(
+                dtcloud_code_core::session_store::list_sessions,
+            )
+            .await
+            .unwrap_or_default();
             if sessions.is_empty() {
                 eprintln!("\x1b[33m没有保存的会话。\x1b[0m");
             } else {
@@ -233,7 +256,14 @@ pub async fn handle_slash_command(
                 eprintln!("\x1b[33m用法:\x1b[0m /resume <session-id>   (用 /sessions 列出)");
                 return SlashCommandResult::Continue;
             }
-            let msgs = dtcloud_code_core::session_store::load_session(id);
+            let id_owned = id.to_string();
+            let msgs = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::session_store::load_session(&id_owned)
+            })
+            .await
+            .unwrap_or_else(|e| {
+                Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+            });
             match msgs {
                 Ok(msgs) if msgs.is_empty() => {
                     eprintln!("\x1b[33m会话 {id} 不存在或为空。\x1b[0m");

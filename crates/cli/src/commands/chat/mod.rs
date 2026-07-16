@@ -161,14 +161,25 @@ pub async fn chat(
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let secs_per_day: i64 = 86400;
-        let last_run_age = dtcloud_code_core::session_store::last_session_epoch_for_prefix(
-            dtcloud_code_core::distill::AUTO_DISTILL_ID_PREFIX,
-        )
+        let last_run_age = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::last_session_epoch_for_prefix(
+                dtcloud_code_core::distill::AUTO_DISTILL_ID_PREFIX,
+            )
+        })
+        .await
+        .ok()
+        .flatten()
         .map(|ep| {
             let elapsed = now_epoch.saturating_sub(ep).max(0);
             (elapsed / secs_per_day) as u32
         });
-        let earliest_age = dtcloud_code_core::session_store::earliest_session_epoch().map(|ep| {
+        let earliest_age = tokio::task::spawn_blocking(
+            dtcloud_code_core::session_store::earliest_session_epoch,
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|ep| {
             let elapsed = now_epoch.saturating_sub(ep).max(0);
             (elapsed / secs_per_day) as u32
         });
@@ -894,7 +905,10 @@ pub async fn chat(
                 if let Some(title) =
                     dtcloud_code_core::session_title::sanitize_generated_title(&title_text)
                 {
-                    let _ = dtcloud_code_core::session_store::set_session_title(&sid, &title);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        dtcloud_code_core::session_store::set_session_title(&sid, &title)
+                    })
+                    .await;
                 }
                 session_titled = true;
             }

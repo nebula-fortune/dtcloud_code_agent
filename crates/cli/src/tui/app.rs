@@ -1007,17 +1007,25 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             || user_input.starts_with("/discard ")
                         {
                             let handled = match user_input.as_str() {
-                                "/undo" => agent
-                                    .git_workflow
-                                    .as_ref()
-                                    .and_then(|wf| wf.undo())
-                                    .unwrap_or_else(|| "无可回退（已在仓库根节点）".to_string()),
+                                "/undo" => match agent.git_workflow.clone() {
+                                    Some(wf) => tokio::task::spawn_blocking(move || wf.undo())
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                        .unwrap_or_else(|| {
+                                            "无可回退（已在仓库根节点）".to_string()
+                                        }),
+                                    None => "无可回退（已在仓库根节点）".to_string(),
+                                },
                                 "/diff" => {
-                                    let d = agent
-                                        .git_workflow
-                                        .as_ref()
-                                        .map(|wf| wf.diff())
-                                        .unwrap_or_default();
+                                    let d = match agent.git_workflow.clone() {
+                                        Some(wf) => {
+                                            tokio::task::spawn_blocking(move || wf.diff())
+                                                .await
+                                                .unwrap_or_default()
+                                        }
+                                        None => String::new(),
+                                    };
                                     if d.trim().is_empty() {
                                         "Working tree clean — no diff vs HEAD.".to_string()
                                     } else {
@@ -1025,11 +1033,14 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     }
                                 }
                                 "/changes" => {
-                                    let log = agent
-                                        .git_workflow
-                                        .as_ref()
-                                        .map(|wf| wf.log(20))
-                                        .unwrap_or_default();
+                                    let log = match agent.git_workflow.clone() {
+                                        Some(wf) => {
+                                            tokio::task::spawn_blocking(move || wf.log(20))
+                                                .await
+                                                .unwrap_or_default()
+                                        }
+                                        None => Vec::new(),
+                                    };
                                     if log.is_empty() {
                                         "No auto-commits yet.".to_string()
                                     } else {
@@ -1044,10 +1055,18 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 // revert to HEAD (Edit History 档A).
                                 s if s == "/discard" || s.starts_with("/discard ") => {
                                     let arg = s.strip_prefix("/discard").unwrap_or("").trim();
-                                    let wf_opt = agent.git_workflow.as_ref();
+                                    let wf_opt = agent.git_workflow.clone();
                                     if arg.is_empty() {
-                                        let list =
-                                            wf_opt.map(|wf| wf.changed_files()).unwrap_or_default();
+                                        let list = match wf_opt {
+                                            Some(wf) => {
+                                                tokio::task::spawn_blocking(move || {
+                                                    wf.changed_files()
+                                                })
+                                                .await
+                                                .unwrap_or_default()
+                                            }
+                                            None => Vec::new(),
+                                        };
                                         if list.is_empty() {
                                             "工作区与 HEAD 一致（无文件可 discard）。".to_string()
                                         } else {
@@ -1062,10 +1081,17 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     } else {
                                         let path = std::path::PathBuf::from(arg);
                                         match wf_opt {
-                                            Some(wf) => match wf.discard_file(&path) {
-                                                Ok(msg) => msg,
-                                                Err(e) => format!("[discard failed: {e}]"),
-                                            },
+                                            Some(wf) => {
+                                                let res = tokio::task::spawn_blocking(move || {
+                                                    wf.discard_file(&path)
+                                                })
+                                                .await
+                                                .unwrap_or_else(|e| Err(e.to_string()));
+                                                match res {
+                                                    Ok(msg) => msg,
+                                                    Err(e) => format!("[discard failed: {e}]"),
+                                                }
+                                            }
                                             None => "git workflow 未配置.".to_string(),
                                         }
                                     }
@@ -1160,8 +1186,11 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     }
                                 }
                                 "/sessions" => {
-                                    let sessions =
-                                        dtcloud_code_core::session_store::list_sessions();
+                                    let sessions = tokio::task::spawn_blocking(
+                                        dtcloud_code_core::session_store::list_sessions,
+                                    )
+                                    .await
+                                    .unwrap_or_default();
                                     if sessions.is_empty() {
                                         "没有保存的会话。".to_string()
                                     } else {
@@ -1191,8 +1220,17 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                         "用法: /resume <session-id>  (用 /sessions 列出)"
                                             .to_string()
                                     } else {
-                                        let msgs =
-                                            dtcloud_code_core::session_store::load_session(id);
+                                        let id_owned = id.to_string();
+                                        let msgs = tokio::task::spawn_blocking(move || {
+                                            dtcloud_code_core::session_store::load_session(&id_owned)
+                                        })
+                                        .await
+                                        .unwrap_or_else(|e| {
+                                            Err(std::io::Error::new(
+                                                std::io::ErrorKind::Other,
+                                                e.to_string(),
+                                            ))
+                                        });
                                         match msgs {
                                             Ok(msgs) if msgs.is_empty() => {
                                                 format!("会话 {id} 不存在或为空。")

@@ -59,6 +59,84 @@ fn is_definition_line(line: &str, name: &str) -> bool {
         .any(|&pos| has_def_keyword_before(line, pos))
 }
 
+/// 判断文件是否为 Python（按扩展名 `.py`，大小写不敏感）。
+fn is_python_file(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .map(|ext| ext.eq_ignore_ascii_case("py"))
+        .unwrap_or(false)
+}
+
+/// 计算行的缩进：前导空格/制表符数量（同文件内风格一致即可正确比较）。
+fn leading_indent(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .count()
+}
+
+/// 判断是否为空行（仅空白）。
+fn is_blank_line(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+/// 判断是否为纯注释行（Python：忽略前导空白后以 `#` 开头）。
+fn is_comment_line(line: &str) -> bool {
+    line.trim_start().starts_with('#')
+}
+
+/// Python 缩进块结束行判定：
+/// - 记录 `start`（def/class 行）的缩进；
+/// - 向后扫描，缩进 **大于** 该缩进的实义语句属于函数体，更新 `end`；
+/// - 遇到第一个缩进 **<=** 该缩进的非空、非注释行即到边界（含同级装饰器）；
+/// - 空行与纯注释行在比较时跳过（既不作边界，也不计入正文末行，
+///   从而自动剔除函数体尾部的空行/注释）；
+/// - 扫到文件末尾仍未遇边界，则结束 = 末尾。
+fn python_block_end(lines: &[&str], start: usize) -> usize {
+    let def_indent = leading_indent(lines[start]);
+    let mut end = start;
+    for i in (start + 1)..lines.len() {
+        let line = lines[i];
+        if is_blank_line(line) || is_comment_line(line) {
+            continue;
+        }
+        if leading_indent(line) <= def_indent {
+            break;
+        }
+        end = i;
+    }
+    end
+}
+
+/// 花括号块结束行判定（Rust/JS/Go/C/Java 等有花括号语言）：
+/// 跟踪 `{`/`}` 深度，深度回到 0 时结束；若无任何花括号则只返回首行。
+fn brace_block_end(lines: &[&str], start: usize) -> usize {
+    let mut end = start;
+    let mut brace_depth = 0u32;
+    let mut found_open = false;
+    for (i, line) in lines.iter().enumerate().skip(start) {
+        for ch in line.chars() {
+            match ch {
+                '{' => {
+                    brace_depth += 1;
+                    found_open = true;
+                }
+                '}' => {
+                    brace_depth = brace_depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        end = i;
+        if found_open && brace_depth == 0 {
+            break;
+        }
+    }
+    if !found_open {
+        end = start;
+    }
+    end
+}
+
 #[derive(Deserialize)]
 struct Args {
     file_path: String,
@@ -136,34 +214,14 @@ impl Tool for ReadSymbol {
             }
         };
 
-        // Determine the end of the symbol by tracking brace depth.
-        let mut end = start;
-        let mut brace_depth = 0u32;
-        let mut found_open = false;
-
-        for (i, line) in lines.iter().enumerate().skip(start) {
-            for ch in line.chars() {
-                match ch {
-                    '{' => {
-                        brace_depth += 1;
-                        found_open = true;
-                    }
-                    '}' => {
-                        brace_depth = brace_depth.saturating_sub(1);
-                    }
-                    _ => {}
-                }
-            }
-            end = i;
-            if found_open && brace_depth == 0 {
-                break;
-            }
-        }
-
-        // If no braces found, just return the single line.
-        if !found_open {
-            end = start;
-        }
+        // Determine the end of the symbol.
+        // 对 Python（无花括号、靠缩进界定块）按缩进块判定结束行；
+        // 其它语言沿用花括号深度。
+        let end = if is_python_file(&args.file_path) {
+            python_block_end(&lines, start)
+        } else {
+            brace_block_end(&lines, start)
+        };
 
         let result: Vec<String> = (start..=end)
             .map(|i| format!("{:>6}\t{}", i + 1, lines[i]))
@@ -191,6 +249,23 @@ mod tests {
         p
     }
 
+    // 与 unique_tmp_path 类似，但把扩展名放在文件名最末，保证
+    // Path::extension() 能正确识别（如 `.py`），用于按语言分流的用例。
+    fn unique_tmp_path_ext(label: &str, ext: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "dtcloud-rdsym-{}-{}-{}.{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            ext
+        ));
+        p
+    }
+
     #[tokio::test]
     async fn read_symbol_braces_returns_block_with_line_numbers() {
         let p = unique_tmp_path("sample.rs");
@@ -213,6 +288,57 @@ mod tests {
         assert!(out.contains("let y = 2;"), "got: {out}");
         // Should NOT include beta's body.
         assert!(!out.contains("\"hi\""), "got: {out}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn read_symbol_python_def_returns_full_body() {
+        // Python 靠缩进界定函数体：应返回 def 签名 + 全部缩进体，
+        // 并在下一个同级 def（含前导空行/装饰器）处截断。
+        let p = unique_tmp_path_ext("defbody", "py");
+        std::fs::write(
+            &p,
+            "def alpha():\n    x = 1\n    y = 2\n    return x + y\n\n\n\ndef beta():\n    print(\"hi\")\n",
+        )
+        .unwrap();
+        let out = ReadSymbol
+            .execute(serde_json::json!({
+                "file_path": p.to_str().unwrap(),
+                "symbol_name": "alpha",
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("def alpha()"), "got: {out}");
+        assert!(out.contains("x = 1"), "got: {out}");
+        assert!(out.contains("y = 2"), "got: {out}");
+        assert!(out.contains("return x + y"), "got: {out}");
+        // 不应包含尾部空行后的 beta 内容。
+        assert!(!out.contains("def beta()"), "got: {out}");
+        assert!(!out.contains("print(\"hi\")"), "got: {out}");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn read_symbol_python_method_with_decorator_boundary() {
+        // 缩进方法体：同级装饰器行应作为结束边界。
+        let p = unique_tmp_path_ext("method", "py");
+        std::fs::write(
+            &p,
+            "class C:\n    def foo(self):\n        a = 1\n        b = 2\n\n    @staticmethod\n    def bar():\n        return 3\n",
+        )
+        .unwrap();
+        let out = ReadSymbol
+            .execute(serde_json::json!({
+                "file_path": p.to_str().unwrap(),
+                "symbol_name": "foo",
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("def foo(self)"), "got: {out}");
+        assert!(out.contains("a = 1"), "got: {out}");
+        assert!(out.contains("b = 2"), "got: {out}");
+        assert!(!out.contains("@staticmethod"), "got: {out}");
+        assert!(!out.contains("def bar()"), "got: {out}");
         let _ = std::fs::remove_file(&p);
     }
 
