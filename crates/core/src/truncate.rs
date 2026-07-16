@@ -166,17 +166,22 @@ pub fn truncate_generic(
 /// Mirrors the reference agent `post_process_tool_results`. The reference
 /// agent's version mutates `Vec<Message>` in place; this version returns a new
 /// `Vec<Message>` so the caller (`Agent::run`) can swap it in atomically.
-#[must_use]
+///
+/// Operates **in place** on `messages`: only the trailing `tool_count`
+/// Tool-role messages are mutated (truncated / budgeted); the head is
+/// untouched. This avoids cloning the entire conversation history every
+/// LLM round (the previous `&[Message] -> Vec<Message>` form did a full
+/// `to_vec()` of the history each turn — O(n²) over a long session).
 pub fn post_process_tool_results(
-    messages: &[Message],
+    messages: &mut [Message],
     tool_count: usize,
     current_tool_name: &str,
     context_window: usize,
-) -> Vec<Message> {
+) {
     let len = messages.len();
     let start = len.saturating_sub(tool_count);
     if start >= len {
-        return messages.to_vec();
+        return;
     }
 
     // Build call_id → real tool_name lookup so each ToolResult is truncated
@@ -195,8 +200,7 @@ pub fn post_process_tool_results(
     // Pass 1: per-result truncation, keyed by each result's real tool.
     // `current_tool_name` is the fallback for results with no paired
     // ATC in the message vec (e.g. orphaned test fixtures).
-    let mut out: Vec<Message> = messages.to_vec();
-    for msg in out[start..len].iter_mut() {
+    for msg in messages[start..len].iter_mut() {
         let tool_name = msg
             .tool_call_id
             .as_deref()
@@ -221,7 +225,7 @@ pub fn post_process_tool_results(
     // couldn't correlate them. Now: ctx/4 with cap at 64K chars, floor 4K.
     let turn_budget = (context_window / 4).clamp(4_000, 64_000);
     let mut total_chars: usize = 0;
-    for msg in out[start..len].iter() {
+    for msg in messages[start..len].iter() {
         if msg.role == Role::Tool {
             total_chars += msg.content.len();
         }
@@ -229,7 +233,7 @@ pub fn post_process_tool_results(
 
     if total_chars > turn_budget {
         let ratio = turn_budget as f64 / total_chars as f64;
-        for msg in out[start..len].iter_mut() {
+        for msg in messages[start..len].iter_mut() {
             if msg.role != Role::Tool {
                 continue;
             }
@@ -245,8 +249,6 @@ pub fn post_process_tool_results(
             }
         }
     }
-
-    out
 }
 
 #[cfg(test)]
@@ -442,18 +444,18 @@ mod tests {
 
     #[test]
     fn post_process_empty_messages_unchanged() {
-        let msgs: Vec<Message> = vec![];
-        let out = post_process_tool_results(&msgs, 0, "bash", 128_000);
-        assert!(out.is_empty());
+        let mut msgs: Vec<Message> = vec![];
+        post_process_tool_results(&mut msgs, 0, "bash", 128_000);
+        assert!(msgs.is_empty());
     }
 
     #[test]
     fn post_process_no_tool_messages_unchanged() {
-        let msgs = vec![make_user("hello"), make_user("world")];
-        let out = post_process_tool_results(&msgs, 0, "bash", 128_000);
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].content, "hello");
-        assert_eq!(out[1].content, "world");
+        let mut msgs = vec![make_user("hello"), make_user("world")];
+        post_process_tool_results(&mut msgs, 0, "bash", 128_000);
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].content, "hello");
+        assert_eq!(msgs[1].content, "world");
     }
 
     #[test]
@@ -472,18 +474,18 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let msgs = vec![
+        let mut msgs = vec![
             make_atc(read_call_id, "read_file"),
             make_atc(bash_call_id, "bash"),
             make_tool_result(read_call_id, &read_huge),
             make_tool_result(bash_call_id, &bash_huge),
         ];
         // 2 tool results this round:
-        let out = post_process_tool_results(&msgs, 2, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 2, "bash", 128_000);
         // read_file result exempt → unchanged
-        assert_eq!(out[2].content, read_huge);
+        assert_eq!(msgs[2].content, read_huge);
         // bash result hit universal 300-line cap
-        assert!(out[3].content.contains("universal 300-line cap"));
+        assert!(msgs[3].content.contains("universal 300-line cap"));
     }
 
     #[test]
@@ -497,14 +499,14 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let msgs = vec![
+        let mut msgs = vec![
             make_atc(read_call_id, "read_file"),
             // current_tool_name passed as "bash" — but read_call_id maps to read_file
             make_tool_result(read_call_id, &read_huge),
         ];
-        let out = post_process_tool_results(&msgs, 1, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 1, "bash", 128_000);
         // read_file keyed → exempt → unchanged
-        assert_eq!(out[1].content, read_huge);
+        assert_eq!(msgs[1].content, read_huge);
     }
 
     #[test]
@@ -515,45 +517,45 @@ mod tests {
         // shrunk to ~2000 chars (above the 200-char floor).
         let r1: String = "a".repeat(2500);
         let r2: String = "b".repeat(2500);
-        let msgs = vec![
+        let mut msgs = vec![
             make_atc("c1", "bash"),
             make_atc("c2", "bash"),
             make_tool_result("c1", &r1),
             make_tool_result("c2", &r2),
         ];
-        let out = post_process_tool_results(&msgs, 2, "bash", 0);
-        assert!(out[2].content.contains("trimmed to fit turn budget"));
-        assert!(out[3].content.contains("trimmed to fit turn budget"));
+        post_process_tool_results(&mut msgs, 2, "bash", 0);
+        assert!(msgs[2].content.contains("trimmed to fit turn budget"));
+        assert!(msgs[3].content.contains("trimmed to fit turn budget"));
         // Each shrunk: content < original 2500
-        assert!(out[2].content.len() < 2500);
-        assert!(out[3].content.len() < 2500);
+        assert!(msgs[2].content.len() < 2500);
+        assert!(msgs[3].content.len() < 2500);
         // Head/tail preserved (b's tail should survive)
-        assert!(out[2].content.starts_with('a'));
-        assert!(out[3].content.contains('b'));
+        assert!(msgs[2].content.starts_with('a'));
+        assert!(msgs[3].content.contains('b'));
     }
 
     #[test]
     fn post_process_small_results_unchanged() {
-        let msgs = vec![
+        let mut msgs = vec![
             make_atc("c1", "bash"),
             make_tool_result("c1", "small output"),
         ];
-        let out = post_process_tool_results(&msgs, 1, "bash", 128_000);
-        assert_eq!(out[1].content, "small output");
+        post_process_tool_results(&mut msgs, 1, "bash", 128_000);
+        assert_eq!(msgs[1].content, "small output");
     }
 
     #[test]
     fn post_process_skips_non_tool_messages_in_tail() {
         // Defensive: if a caller accidentally included a non-Tool message in
         // the tail, we must not corrupt it (treat it as already-truncated).
-        let msgs = vec![
+        let mut msgs = vec![
             make_atc("c1", "bash"),
             make_tool_result("c1", "tool output"),
             make_user("interleaved user msg"), // shouldn't be here but defensive
         ];
-        let out = post_process_tool_results(&msgs, 2, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 2, "bash", 128_000);
         // The user msg should survive verbatim (not treated as a Tool result)
-        assert_eq!(out[2].role, Role::User);
-        assert_eq!(out[2].content, "interleaved user msg");
+        assert_eq!(msgs[2].role, Role::User);
+        assert_eq!(msgs[2].content, "interleaved user msg");
     }
 }

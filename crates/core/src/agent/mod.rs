@@ -985,13 +985,12 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 // paired ATC in the vec (defensive — shouldn't happen in the
                 // run loop but truncate must not panic on it).
                 let current_tool_name = tool_calls.last().map(|tc| tc.name.as_str()).unwrap_or("");
-                let truncated = crate::truncate::post_process_tool_results(
-                    self.session.messages(),
+                crate::truncate::post_process_tool_results(
+                    self.session.messages_mut(),
                     tool_calls.len(),
                     current_tool_name,
                     ctx_window,
                 );
-                *self.session.messages_mut() = truncated;
             }
             if render {
                 eprintln!();
