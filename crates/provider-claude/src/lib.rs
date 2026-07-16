@@ -19,6 +19,12 @@ use reqwest::Client;
 
 /// 限制连接建立（握手）阶段的挂起，不限制流式响应的整体时长。
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// 最多重试次数（不含首次尝试），即可重试错误最多再重试这么多次。
+const MAX_RETRIES: u32 = 3;
+/// 指数退避基准（毫秒），实际退避为 `base_ms * 2^(attempt-1)`。
+const RETRY_BASE_MS: u64 = 500;
+/// 指数退避封顶（毫秒）。
+const RETRY_MAX_MS: u64 = 8_000;
 
 pub mod streaming;
 
@@ -268,24 +274,48 @@ impl Provider for ClaudeProvider {
 
             tracing::debug!(url = %url, "claude streaming request");
 
-            let resp = self
-                .client
-                .post(&url)
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", "2023-06-01")
-                .header("content-type", "application/json")
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| CoreError::ProviderError(format!("HTTP request failed: {e}")))?;
-
-            if !resp.status().is_success() {
-                let status = resp.status();
-                let text = resp.text().await.unwrap_or_default();
-                return Err(CoreError::ProviderError(format!(
-                    "Anthropic API error {status}: {text}"
-                )));
-            }
+            // 只对"建立请求/拿到响应头"阶段重试：连接级错误、429、5xx。
+            // 一旦拿到 2xx Response 交给 stream_sse 后不再重试（无法恢复半截流）。
+            let resp = {
+                let mut attempt: u32 = 0;
+                loop {
+                    attempt += 1;
+                    match self
+                        .client
+                        .post(&url)
+                        .header("x-api-key", &self.api_key)
+                        .header("anthropic-version", "2023-06-01")
+                        .header("content-type", "application/json")
+                        .json(&body)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => break r,
+                        Ok(r) => {
+                            let status = r.status();
+                            // 429（限流）或 5xx（服务端错）才重试；其它 4xx 立即返回。
+                            let retryable = status.as_u16() == 429 || status.is_server_error();
+                            if !retryable || attempt > MAX_RETRIES {
+                                let text = r.text().await.unwrap_or_default();
+                                return Err(CoreError::ProviderError(format!(
+                                    "Anthropic API error {status}: {text}"
+                                )));
+                            }
+                            tracing::warn!(%status, attempt, "可重试的 API 错误，指数退避后重试");
+                        }
+                        Err(e) => {
+                            if attempt > MAX_RETRIES {
+                                return Err(CoreError::ProviderError(format!(
+                                    "HTTP request failed: {e}"
+                                )));
+                            }
+                            tracing::warn!(error = %e, attempt, "连接级错误，指数退避后重试");
+                        }
+                    }
+                    let backoff_ms = (RETRY_BASE_MS * 2u64.pow(attempt - 1)).min(RETRY_MAX_MS);
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                }
+            };
 
             streaming::stream_sse(resp)
         })
