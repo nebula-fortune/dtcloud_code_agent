@@ -136,6 +136,7 @@ impl Tool for Bash {
                 ));
             }
             let mut ssh = tokio::process::Command::new("ssh");
+            ssh.kill_on_drop(true);
             ssh.args(["-o", "BatchMode=yes"]);
             ssh.args(["-o", "ConnectTimeout=10"]);
             ssh.args(["-o", "StrictHostKeyChecking=accept-new"]);
@@ -168,6 +169,7 @@ impl Tool for Bash {
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(args.timeout_seconds),
             tokio::process::Command::new("bash")
+                .kill_on_drop(true)
                 .arg("-c")
                 .arg(&args.command)
                 .output(),

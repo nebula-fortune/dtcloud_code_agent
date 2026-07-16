@@ -611,18 +611,21 @@ impl HookExecutor {
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
+        // On timeout the wait_with_output future (which owns the child) is
+        // dropped; kill_on_drop ensures the process is actually SIGKILL'd.
+        cmd.kill_on_drop(true);
 
         let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
         let mut stdin = child.stdin.take().ok_or("stdin pipe failed")?;
         let payload =
             serde_json::to_string(ctx).map_err(|e| format!("ctx serialize failed: {e}"))?;
-        // Take stdout/stderr so we can read them after wait; child stays
-        // owned by us so we can kill on timeout (wait_with_output moves
-        // the child, preventing kill — so we use wait() + manual read).
-        let stdout = child.stdout.take().ok_or("stdout pipe failed")?;
-        let _stderr = child.stderr.take();
 
-        // Pipe stdin in a side task so it doesn't block the wait.
+        // Leave stdout/stderr attached to the child so wait_with_output can
+        // drain BOTH pipes concurrently to EOF before reaping. The previous
+        // flow (wait() first, then read stdout; stderr never read) deadlocks
+        // once a hook writes more than the OS pipe buffer (~64KB): the child
+        // blocks in write() while we block in wait(), forcing a spurious
+        // timeout that kills an otherwise-healthy hook.
         tokio::spawn(async move {
             let _ = tokio::io::AsyncWriteExt::write_all(&mut stdin, payload.as_bytes()).await;
             // Drop stdin to send EOF so the hook can flush.
@@ -630,24 +633,27 @@ impl HookExecutor {
         });
 
         let timeout = Duration::from_millis(hook.timeout_ms);
-        match tokio::time::timeout(timeout, child.wait()).await {
-            Ok(Ok(status)) => {
-                // Read stdout (stderr ignored — advisory only).
-                let mut buf = Vec::new();
-                use tokio::io::AsyncReadExt;
-                let mut stdout = stdout;
-                let _ = stdout.read_to_end(&mut buf).await;
-                if status.success() {
-                    Ok(String::from_utf8_lossy(&buf).to_string())
+        match tokio::time::timeout(timeout, child.wait_with_output()).await {
+            Ok(Ok(output)) => {
+                // Surface stderr for diagnostics (advisory, non-fatal).
+                if !output.stderr.is_empty() {
+                    tracing::debug!(
+                        target: "dtcloud_code_core::hook",
+                        stderr = %String::from_utf8_lossy(&output.stderr),
+                        "hook emitted stderr",
+                    );
+                }
+                if output.status.success() {
+                    Ok(String::from_utf8_lossy(&output.stdout).to_string())
                 } else {
-                    let code = status.code().unwrap_or(-1);
+                    let code = output.status.code().unwrap_or(-1);
                     Err(format!("hook exit code {code}"))
                 }
             }
             Ok(Err(e)) => Err(format!("wait failed: {e}")),
             Err(_) => {
-                // Timeout: kill the child (best-effort), then return error.
-                let _ = child.kill().await;
+                // Timeout: the dropped wait_with_output future dropped the
+                // child, and kill_on_drop already reaped it.
                 Err("hook timeout".to_string())
             }
         }

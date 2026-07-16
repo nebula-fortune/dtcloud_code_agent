@@ -1209,15 +1209,19 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
         sub_agent.subagent_depth = child_depth;
 
         if bg {
-            // Background: track via a simple spawned task.
-            // Note: Agent::run is not Send, so we use spawn_blocking via a
-            // channel. For now, indicate that background will run.
-            Ok(format!(
-                "[subagent:{role} depth={child_depth}] Background execution started"
+            // 后台子代理执行尚未实现（Agent::run 非 Send，无法直接 spawn）。
+            // 此前返回"Background execution started"假成功，模型以为任务已分派、
+            // 实际被静默丢弃——属数据丢失。改为明确报错，让模型/用户知晓未执行。
+            Err(CoreError::ToolError(
+                "background subagent execution (bg:true) is not yet implemented; run without bg or use cross_process mode".to_string(),
             ))
         } else {
-            // Foreground execution.
-            let result = Box::pin(sub_agent.run(task)).await;
+            // Foreground execution. 包一层 select：父 agent 取消（Ctrl-C）时
+            // 立即中断子代理 run，而不是等它跑完自己的 max_steps。
+            let result = tokio::select! {
+                r = Box::pin(sub_agent.run(task)) => r,
+                () = self.cancel.cancelled() => Err(CoreError::Cancelled),
+            };
             match result {
                 Ok(()) => {
                     let messages = sub_agent.session().messages();

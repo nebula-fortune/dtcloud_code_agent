@@ -124,12 +124,17 @@ fn handle_task_file(path: &Path) {
         return;
     }
 
-    // Check if already running in registry (double-fork protection)
-    // Each call creates its own SQLite connection (rusqlite::Connection is !Send)
-    let current_status = match task_registry::init_registry() {
-        Ok(conn) => match task_registry::get_task(&conn, &task_id) {
-            Ok(Some(t)) => t.status,
-            _ => "pending".to_string(),
+    // Atomically claim the task: a single `UPDATE ... WHERE status='pending'`
+    // guarantees only one worker (across processes / duplicate inotify events)
+    // can flip `pending` → `running`. Replaces the old check-then-update race
+    // where two processes both read `pending` and double-fork `task-run`.
+    let claimed = match task_registry::init_registry() {
+        Ok(conn) => match task_registry::claim_task(&conn, &task_id) {
+            Ok(claimed) => claimed,
+            Err(e) => {
+                warn!("Failed to claim task {task_id}: {e}");
+                return;
+            }
         },
         Err(e) => {
             warn!("Failed to open registry: {e}");
@@ -137,15 +142,9 @@ fn handle_task_file(path: &Path) {
         }
     };
 
-    if current_status != "pending" {
+    if !claimed {
+        // Already claimed/running/terminal by another worker — do not spawn.
         return;
-    }
-
-    // Mark as running
-    if let Ok(conn) = task_registry::init_registry() {
-        if let Err(e) = task_registry::update_status(&conn, &task_id, "running") {
-            warn!("Failed to mark task {task_id} as running: {e}");
-        }
     }
 
     // Fork task-runner process

@@ -111,6 +111,24 @@ pub fn update_status(conn: &RegistryConn, task_id: &str, status: &str) -> Result
     Ok(())
 }
 
+/// Atomically claim a pending task: transitions status from `"pending"` to
+/// `"running"` in a single `UPDATE ... WHERE status = 'pending'` statement.
+///
+/// Returns `true` when exactly one row was affected (this caller won the
+/// claim), or `false` when the task was already claimed/running/terminal.
+///
+/// This collapses the old check-then-update (`get_task` + `update_status`)
+/// into one atomic statement, eliminating the TOCTOU race in which two
+/// processes (or duplicate inotify `Create` events) both observe `pending`
+/// and double-fork `task-run`.
+pub fn claim_task(conn: &RegistryConn, task_id: &str) -> Result<bool> {
+    let rows = conn.execute(
+        "UPDATE tasks SET status = 'running', finished_at = NULL WHERE id = ?1 AND status = 'pending'",
+        (task_id,),
+    )?;
+    Ok(rows == 1)
+}
+
 /// Retrieve a task by ID.
 pub fn get_task(conn: &RegistryConn, task_id: &str) -> Result<Option<TaskRecord>> {
     let mut stmt = conn.prepare(
@@ -246,6 +264,38 @@ mod tests {
         let t = get_task(&conn, "test-002").expect("get").unwrap();
         assert_eq!(t.status, "done");
         assert!(t.finished_at.is_some(), "done should set finished_at");
+    }
+
+    #[test]
+    fn test_claim_task_atomic() {
+        let conn = test_conn();
+        let mk = |id: &str, status: &str| TaskRecord {
+            id: id.to_string(),
+            type_name: "install".to_string(),
+            status: status.to_string(),
+            payload: "".to_string(),
+            parent_id: None,
+            session_id: None,
+            error: None,
+            created_at: now_iso(),
+            finished_at: None,
+        };
+
+        create_task(&conn, &mk("claim-001", "pending")).expect("create pending");
+        create_task(&conn, &mk("claim-002", "done")).expect("create done");
+
+        // First claim on a pending task wins.
+        assert!(claim_task(&conn, "claim-001").expect("claim 1"));
+        assert_eq!(get_task(&conn, "claim-001").unwrap().unwrap().status, "running");
+
+        // Second claim on the same task loses (no longer pending).
+        assert!(!claim_task(&conn, "claim-001").expect("claim 2"));
+
+        // Claiming a terminal (done) task loses.
+        assert!(!claim_task(&conn, "claim-002").expect("claim done"));
+
+        // Claiming a non-existent task loses (no row affected).
+        assert!(!claim_task(&conn, "nope").expect("claim missing"));
     }
 
     #[test]
