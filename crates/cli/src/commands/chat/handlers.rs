@@ -58,7 +58,7 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         s if s.starts_with("/image") => {
-            handle_image_command(s);
+            handle_image_command(s).await;
             SlashCommandResult::Continue
         }
         s if s.starts_with("/plugin") => {
@@ -501,7 +501,7 @@ async fn handle_skill_command(input: &str) {
 }
 
 /// Handle `/image <path>` — read an image and print metadata + base64 summary.
-pub fn handle_image_command(input: &str) {
+pub async fn handle_image_command(input: &str) {
     let rest = input.trim().strip_prefix("/image").unwrap_or("").trim();
     if rest.is_empty() {
         eprintln!("\x1b[33m用法:\x1b[0m /image <图片路径>");
@@ -510,9 +510,7 @@ pub fn handle_image_command(input: &str) {
     // Use the read_image tool's execute directly.
     let tool = dtcloud_code_tool_builtin::read_image::ReadImage;
     let args = serde_json::json!({ "path": rest, "metadata_only": false });
-    // We can't await here (not async), so run in a blocking context.
-    let rt = tokio::runtime::Handle::current();
-    match rt.block_on(dtcloud_code_core::tool::Tool::execute(&tool, args)) {
+    match dtcloud_code_core::tool::Tool::execute(&tool, args).await {
         Ok(output) => {
             // Print a truncated version — the base64 payload can be huge.
             let lines: Vec<&str> = output.lines().collect();

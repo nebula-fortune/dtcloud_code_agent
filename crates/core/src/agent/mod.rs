@@ -642,9 +642,9 @@ impl Agent {
                                     tool_calls.push(tc);
                                 }
                                 Chunk::Usage { prompt_tokens, completion_tokens, cached_tokens } => {
-                                    self.total_prompt_tokens += prompt_tokens;
-                                    self.total_completion_tokens += completion_tokens;
-                                    self.total_cached_tokens += cached_tokens;
+                                    self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(prompt_tokens);
+                                    self.total_completion_tokens = self.total_completion_tokens.saturating_add(completion_tokens);
+                                    self.total_cached_tokens = self.total_cached_tokens.saturating_add(cached_tokens);
                                 }
                             },
                             None => break,

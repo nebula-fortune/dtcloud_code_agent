@@ -122,14 +122,31 @@ impl Tool for LspQuery {
             String::new()
         };
 
-        if needs_pos {
-            let _line = args.line.ok_or_else(|| {
-                CoreError::ToolError(format!("query '{}' requires line", args.query))
-            })?;
-            let _col = args
-                .column
-                .ok_or_else(|| CoreError::ToolError(format!("query '{}' requires column", args.query)))?;
-        }
+        // Position-bearing queries need both `line` and `column`. Validate
+        // once up front and bind the validated values; the branches below use
+        // these locals instead of unwrapping `Option`s (which the JSON schema
+        // leaves optional), so a missing coordinate yields a clean `Err`
+        // rather than a panic that crashes the agent process.
+        let line = if needs_pos {
+            args.line.ok_or_else(|| {
+                CoreError::ToolError(format!(
+                    "lsp_query: line and column are required for '{}' queries",
+                    args.query
+                ))
+            })?
+        } else {
+            0
+        };
+        let column = if needs_pos {
+            args.column.ok_or_else(|| {
+                CoreError::ToolError(format!(
+                    "lsp_query: line and column are required for '{}' queries",
+                    args.query
+                ))
+            })?
+        } else {
+            0
+        };
 
         // Boot the LSP client for this file's language.
         let client = if needs_file {
@@ -143,7 +160,7 @@ impl Tool for LspQuery {
         let out = match args.query.as_str() {
             "definition" => {
                 let locs = client
-                    .definition(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .definition(&file_path, line, column)
                     .await?;
                 if locs.is_empty() {
                     "No definition found.".to_string()
@@ -153,7 +170,7 @@ impl Tool for LspQuery {
             }
             "typeDefinition" => {
                 let locs = client
-                    .type_definition(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .type_definition(&file_path, line, column)
                     .await?;
                 if locs.is_empty() {
                     "No type definition found.".to_string()
@@ -163,7 +180,7 @@ impl Tool for LspQuery {
             }
             "implementation" => {
                 let locs = client
-                    .implementation(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .implementation(&file_path, line, column)
                     .await?;
                 if locs.is_empty() {
                     "No implementations found.".to_string()
@@ -173,7 +190,7 @@ impl Tool for LspQuery {
             }
             "references" => {
                 let locs = client
-                    .references(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .references(&file_path, line, column)
                     .await?;
                 if locs.is_empty() {
                     "No references found.".to_string()
@@ -182,7 +199,7 @@ impl Tool for LspQuery {
                 }
             }
             "hover" => match client
-                .hover(&file_path, args.line.unwrap(), args.column.unwrap())
+                .hover(&file_path, line, column)
                 .await?
             {
                 Some(text) => text,
@@ -225,7 +242,7 @@ impl Tool for LspQuery {
             }
             "incomingCalls" => {
                 let items = client
-                    .incoming_calls(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .incoming_calls(&file_path, line, column)
                     .await?;
                 if items.is_empty() {
                     "No incoming calls.".to_string()
@@ -239,7 +256,7 @@ impl Tool for LspQuery {
             }
             "outgoingCalls" => {
                 let items = client
-                    .outgoing_calls(&file_path, args.line.unwrap(), args.column.unwrap())
+                    .outgoing_calls(&file_path, line, column)
                     .await?;
                 if items.is_empty() {
                     "No outgoing calls.".to_string()

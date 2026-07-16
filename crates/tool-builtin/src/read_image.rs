@@ -138,12 +138,32 @@ fn format_to_mime(format: &str) -> String {
     }
 }
 
+/// Read at most `max` bytes from the start of `path`.
+///
+/// Memory usage is strictly bounded regardless of file size, so this is safe
+/// to call on arbitrarily large files — a multi-GB image, or a giant blob
+/// renamed to `.png`, cannot OOM the process here.
+fn read_file_prefix(path: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(max).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
 /// Best-effort dimension guess from PNG/JPEG headers (no image dep needed).
 /// Returns (0, 0) if the format is unknown or the header can't be parsed.
+///
+/// Only a small, bounded prefix of the file is examined — never the whole
+/// file — so this never triggers an OOM on huge inputs.
 fn guess_dimensions(path: &Path) -> (u32, u32) {
-    let data = match std::fs::read(path) {
-        Ok(d) => d,
-        Err(_) => return (0, 0),
+    // PNG dimensions live in the first 24 bytes; JPEG dimensions live in a SOF
+    // marker that may follow APPn/EXIF segments. 64 KiB comfortably covers
+    // normal headers while keeping memory usage strictly bounded.
+    const HEADER_PEEK: u64 = 64 * 1024;
+    let data = match read_file_prefix(path, HEADER_PEEK) {
+        Some(d) => d,
+        None => return (0, 0),
     };
 
     // PNG: bytes 16-23 are width + height (big-endian u32 each).

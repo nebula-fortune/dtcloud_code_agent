@@ -222,6 +222,21 @@ pub(crate) fn glob_match(pattern: &str, subject: &str) -> bool {
     }
 }
 
+/// Parse a slice of rule strings into [`Rule`]s, logging and dropping any
+/// that fail to parse instead of silently discarding them.
+fn parse_rules(rules: &[String]) -> Vec<Rule> {
+    rules
+        .iter()
+        .filter_map(|s| match Rule::from_str(s) {
+            Ok(rule) => Some(rule),
+            Err(e) => {
+                tracing::warn!(rule = %s, err = %e, "dropping invalid permission rule");
+                None
+            }
+        })
+        .collect()
+}
+
 /// Build a Policy from config strings.
 #[must_use]
 pub fn policy_from_config(mode: &str, deny: &[String], allow: &[String], ask: &[String]) -> Policy {
@@ -231,12 +246,9 @@ pub fn policy_from_config(mode: &str, deny: &[String], allow: &[String], ask: &[
         mode,
         edit_mode: None,
         bash_mode: None,
-        allow: allow
-            .iter()
-            .filter_map(|s| Rule::from_str(s).ok())
-            .collect(),
-        ask: ask.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
-        deny: deny.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
+        allow: parse_rules(allow),
+        ask: parse_rules(ask),
+        deny: parse_rules(deny),
     }
 }
 
@@ -257,12 +269,9 @@ pub fn policy_from_config_dual(
         mode: decision_from_mode_str(mode),
         edit_mode: edit_mode.map(decision_from_mode_str),
         bash_mode: bash_mode.map(decision_from_mode_str),
-        allow: allow
-            .iter()
-            .filter_map(|s| Rule::from_str(s).ok())
-            .collect(),
-        ask: ask.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
-        deny: deny.iter().filter_map(|s| Rule::from_str(s).ok()).collect(),
+        allow: parse_rules(allow),
+        ask: parse_rules(ask),
+        deny: parse_rules(deny),
     }
 }
 

@@ -132,7 +132,7 @@ bash_timeout_seconds = 120
 
 [permissions]
 mode  = "ask"                 # ask|allow|deny
-deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
+deny  = ["Bash(rm:*)", "Bash(git push:*)"]
 allow = []
 ```
 
@@ -241,7 +241,7 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 Rules follow the pattern `Tool(specifier)`:
 - `Bash(go test:*)` — allow any command starting with `go test`
 - `Edit(docs/**)` — allow edits under the `docs/` directory
-- `Bash(rm -rf*)` — deny dangerous commands
+- `Bash(rm:*)` — deny dangerous commands
 
 Priority: `deny > ask > allow > fallback`. Read-only tools default to `Allow`.
 

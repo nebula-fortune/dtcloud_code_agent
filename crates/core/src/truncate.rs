@@ -165,8 +165,6 @@ pub fn truncate_generic(
 ///
 /// Mirrors the reference agent `post_process_tool_results`. The reference
 /// agent's version mutates `Vec<Message>` in place; this version returns a new
-/// `Vec<Message>` so the caller (`Agent::run`) can swap it in atomically.
-///
 /// Operates **in place** on `messages`: only the trailing `tool_count`
 /// Tool-role messages are mutated (truncated / budgeted); the head is
 /// untouched. This avoids cloning the entire conversation history every

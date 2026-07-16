@@ -54,7 +54,8 @@ impl Tool for UseSkill {
             // default no-skill-acl state means "all tools permitted" 对标参仓
             // turn/runner.rs `allowed_tools = None` semantics).
             let prompt = registry
-                .resolve(&args.name, &args.arguments)
+                .resolve_async(&args.name, &args.arguments)
+                .await
                 .unwrap_or_default();
             if skill.allowed_tools.is_empty() {
                 Ok(prompt)
@@ -139,7 +140,7 @@ mod tests {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
-        if let Some(prompt) = registry.resolve(&args.name, &args.arguments) {
+        if let Some(prompt) = registry.resolve_async(&args.name, &args.arguments).await {
             Ok(prompt)
         } else {
             let available: Vec<String> = registry

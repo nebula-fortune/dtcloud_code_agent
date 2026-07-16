@@ -173,8 +173,26 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
         }
     }
 
-    // Stream ended without `message_stop` (connection drop). Emit best-effort
-    // usage so callers still get token accounting.
+    // Stream ended without `message_stop` (connection drop). Flush any
+    // tool_use blocks still accumulated in `blocks` so partial tool calls
+    // aren't silently lost (mirrors OpenAI's stream-end drain), then emit
+    // best-effort usage so callers still get token accounting.
+    for (_, entry) in blocks.drain() {
+        if entry.kind == "tool_use" && !entry.tool_name.is_empty() {
+            let args = if entry.tool_input.trim().is_empty() {
+                "{}".to_string()
+            } else {
+                entry.tool_input
+            };
+            let _ = tx
+                .send(Ok(Chunk::ToolCall(ToolCall {
+                    id: entry.tool_id,
+                    name: entry.tool_name,
+                    arguments: args,
+                })))
+                .await;
+        }
+    }
     let _ = tx
         .send(Ok(Chunk::Usage {
             prompt_tokens: input_tokens,

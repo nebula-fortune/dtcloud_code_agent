@@ -15,7 +15,11 @@ const SHELL_OPERATORS: &[&str] = &[
 /// (does not skip string literals) — consistent with `check_bash_prefix_safety`
 /// and erring on the side of caution: a quoted `&&` triggers an extra prompt,
 /// which is safe if occasionally annoying.
-const COMMAND_SEPARATORS: &[&str] = &["&&", "||", ";", "|", "$(", "`"];
+///
+/// **Includes `\n`/`\r`**: bash treats a newline as a command separator, so
+/// `ls\nrm -rf /` must be treated as compound just like `ls && rm -rf /` —
+/// otherwise the guard is trivially bypassed by swapping `&&` for a newline.
+const COMMAND_SEPARATORS: &[&str] = &["&&", "||", ";", "|", "$(", "`", "\n", "\r"];
 
 /// Whether a raw bash command string introduces additional commands via shell
 /// separators / command substitution.
