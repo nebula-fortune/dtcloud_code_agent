@@ -260,6 +260,10 @@ mod tests {
             let _ = std::fs::create_dir_all(&p);
             let prev = std::env::var("HOME").ok();
             std::env::set_var("HOME", &p);
+            // Drop any cached session_store connection so the next store op
+            // opens against THIS test's HOME (the cache otherwise pins the
+            // first HOME seen process-wide).
+            crate::session_store::reset_db_cache_for_tests();
             Self {
                 _guard: guard,
                 prev,
