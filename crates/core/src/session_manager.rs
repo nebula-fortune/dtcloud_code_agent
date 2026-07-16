@@ -76,6 +76,7 @@ impl SessionManager {
         if let Some(existing) = state.agents.get(session_id) {
             return Ok(Arc::clone(existing)); // discard our build
         }
+        self.ensure_capacity(&mut state).await;
         state
             .agents
             .insert(session_id.to_string(), Arc::clone(&arc));
@@ -91,6 +92,58 @@ impl SessionManager {
         let id = crate::session_store::new_session_id();
         let arc = self.get_or_create(&id).await?;
         Ok((id, arc))
+    }
+
+    /// If the pool is at capacity, evict the oldest *idle* (lockable) session.
+    /// All-busy ⇒ allow a temporary overshoot rather than interrupting a live turn.
+    async fn ensure_capacity(&self, state: &mut PoolState) {
+        let Some(max) = self.max_sessions else {
+            return;
+        };
+        while state.agents.len() >= max {
+            // Oldest session whose agent is currently lockable (idle).
+            let victim = state
+                .last_access
+                .iter()
+                .filter(|(id, _)| state.agents.get(*id).map_or(false, |a| a.try_lock().is_ok()))
+                .min_by_key(|(_, t)| *t)
+                .map(|(id, _)| id.clone());
+            match victim {
+                Some(id) => {
+                    state.agents.remove(&id);
+                    state.last_access.remove(&id);
+                }
+                None => break, // everyone busy → tolerate overshoot
+            }
+        }
+    }
+
+    /// Drop an idle session from the pool (keeps its persisted history in the
+    /// store). Returns false if the session is absent or a turn is live on it.
+    /// Live turns hold their own Arc clone, so a turn finishing after evict
+    /// keeps its agent alive until it drops — evict never drops a live agent.
+    pub async fn evict(&self, session_id: &str) -> bool {
+        let mut state = self.state.lock().await;
+        if let Some(arc) = state.agents.get(session_id) {
+            if arc.try_lock().is_ok() {
+                state.agents.remove(session_id);
+                state.last_access.remove(session_id);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Fully remove a session: evict from the pool and delete its persisted
+    /// history. Returns false (and deletes nothing) if a turn is live on it.
+    pub async fn delete(&self, session_id: &str) -> bool {
+        if !self.evict(session_id).await {
+            return false; // busy or absent — caller may retry
+        }
+        let id = session_id.to_string();
+        let _ = tokio::task::spawn_blocking(move || crate::session_store::delete_session(&id))
+            .await;
+        true
     }
 }
 
@@ -251,5 +304,50 @@ mod tests {
         assert_ne!(id1, id2, "new sessions get distinct ids");
         assert!(!Arc::ptr_eq(&a1, &a2), "new sessions get distinct agents");
         assert_eq!(mgr.ids().await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn evict_idle_session_succeeds() {
+        let _h = ScopedHome::new("evict-idle");
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let _ = mgr.get_or_create("idle").await.unwrap();
+        assert!(mgr.evict("idle").await, "idle session must evict");
+        assert!(mgr.ids().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn evict_busy_session_is_skipped() {
+        let _h = ScopedHome::new("evict-busy");
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let agent = mgr.get_or_create("busy").await.unwrap();
+        let _guard = agent.lock().await; // simulate a live turn
+        assert!(!mgr.evict("busy").await, "busy session must not evict");
+        assert_eq!(mgr.ids().await.len(), 1, "busy session stays in pool");
+    }
+
+    #[tokio::test]
+    async fn capacity_evicts_oldest_idle_and_allows_overshoot_when_busy() {
+        let _h = ScopedHome::new("capacity");
+        let mgr = SessionManager::with_max_sessions(Arc::new(CountingFactory::new()), 2);
+
+        // Fill to capacity with idle sessions.
+        let _ = mgr.get_or_create("a").await.unwrap();
+        let _ = mgr.get_or_create("b").await.unwrap();
+        // Adding a third evicts the oldest idle ("a").
+        let _ = mgr.get_or_create("c").await.unwrap();
+        let ids = mgr.ids().await;
+        assert!(ids.contains(&"c".to_string()), "new session present");
+        assert!(!ids.contains(&"a".to_string()), "oldest idle evicted");
+
+        // Now hold locks on the two present sessions and add a fourth while busy.
+        let b = mgr.get_or_create("b").await.unwrap();
+        let c = mgr.get_or_create("c").await.unwrap();
+        let _b_guard = b.lock().await;
+        let _c_guard = c.lock().await;
+        let _ = mgr.get_or_create("d").await.unwrap(); // nothing idle to evict
+        assert!(
+            mgr.ids().await.len() >= 3,
+            "temporary overshoot allowed when all sessions busy"
+        );
     }
 }
