@@ -107,7 +107,12 @@ impl LspClient {
         });
 
         // Spawn the reader pump. It owns the stdout and dispatches responses.
-        let inner_for_reader = Arc::clone(&inner);
+        // It holds a *Weak* so it doesn't keep `Inner` (and thus the child)
+        // alive: when all `LspClient` clones drop, `Inner` drops, the child's
+        // `kill_on_drop` fires, the server exits, stdout EOFs, and the reader
+        // exits. (A strong Arc here would form a cycle that leaks the server
+        // process for the whole process lifetime.)
+        let inner_for_reader = Arc::downgrade(&inner);
         tokio::spawn(async move {
             reader_pump(stdout, inner_for_reader).await;
         });
@@ -132,7 +137,7 @@ impl LspClient {
             tracing::debug!(server = %name, "LSP initialized");
         }
 
-        client.notify(Notification::new("initialized", serde_json::json!({})))?;
+        client.notify(Notification::new("initialized", serde_json::json!({}))).await?;
 
         Ok(client)
     }
@@ -170,7 +175,7 @@ impl LspClient {
                     "text": text,
                 }
             }),
-        ))
+        )).await
     }
 
     /// `textDocument/definition` — go-to-definition. Returns zero or more locations.
@@ -413,17 +418,16 @@ impl LspClient {
         Ok(response)
     }
 
-    /// Fire-and-forget notification.
-    fn notify(&self, n: Notification) -> Result<()> {
-        let inner = Arc::clone(&self.inner);
+    /// Fire-and-forget notification. Awaited inline (locks the shared stdin and
+    /// writes before returning) so that a subsequent `request_raw` is
+    /// guaranteed to reach the server *after* this notification — e.g. the
+    /// `definition` request always follows `initialized` / `didOpen`. The
+    /// previous fire-and-forget `spawn` could reorder these and break queries.
+    async fn notify(&self, n: Notification) -> Result<()> {
         let n_value = serde_json::to_value(&n)
             .map_err(|e| CoreError::ToolError(format!("LSP serialize notification: {e}")))?;
-        // We can't `.await` here without making this async, but notifications
-        // don't need a response — spawn a blocking send on the runtime.
-        tokio::spawn(async move {
-            let mut stdin = inner.stdin.lock().await;
-            let _ = transport::write_message(&mut *stdin, &n_value).await;
-        });
+        let mut stdin = self.inner.stdin.lock().await;
+        transport::write_message(&mut *stdin, &n_value).await?;
         Ok(())
     }
 
@@ -432,7 +436,7 @@ impl LspClient {
         let _ = self
             .request_raw("shutdown", serde_json::json!(null))
             .await;
-        let _ = self.notify(Notification::new("exit", serde_json::json!(null)));
+        let _ = self.notify(Notification::new("exit", serde_json::json!(null))).await;
     }
 }
 
@@ -448,7 +452,7 @@ impl Drop for Inner {
 const REQUEST_TIMEOUT_SECS: u64 = 60;
 
 /// Background reader: reads messages off stdout and routes them.
-async fn reader_pump<R>(stdout: R, inner: Arc<Inner>)
+async fn reader_pump<R>(stdout: R, inner: std::sync::Weak<Inner>)
 where
     R: tokio::io::AsyncRead + Unpin,
 {
@@ -473,6 +477,9 @@ where
             match take_one_message(&buf) {
                 Ok(Some((msg, consumed))) => {
                     buf.drain(..consumed);
+                    // Upgrade per message: if all LspClient clones are gone,
+                    // Inner has dropped — stop draining.
+                    let Some(inner) = inner.upgrade() else { return };
                     dispatch(&inner, msg).await;
                 }
                 Ok(None) => break,          // need more bytes
@@ -486,8 +493,10 @@ where
     }
 
     // Stream closed — fail every still-pending request so callers don't hang.
-    let mut pending = inner.pending.lock().await;
-    pending.clear();
+    if let Some(inner) = inner.upgrade() {
+        let mut pending = inner.pending.lock().await;
+        pending.clear();
+    }
 }
 
 /// Dispatch one inbound message: responses go to the waiting request; server
