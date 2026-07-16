@@ -62,7 +62,14 @@ impl SessionManager {
             }
         }
         // Slow path (rare — once per session lifetime): build outside the lock.
-        let agent = self.factory.build(session_id)?;
+        let mut agent = self.factory.build(session_id)?;
+        // Revive persisted history for this session (best-effort: a store error
+        // degrades to a fresh session, never fails get_or_create). Mirrors the
+        // existing `/resume` path. Creation is rare, so one sync read here is
+        // acceptable; load_session_from is no-op on an empty store.
+        if let Err(e) = agent.load_session_from(session_id) {
+            tracing::warn!(error = %e, session_id, "session history revive failed; starting fresh");
+        }
         let arc = Arc::new(Mutex::new(agent));
         // Re-check: a concurrent creator may have inserted one already.
         let mut state = self.state.lock().await;
@@ -77,15 +84,25 @@ impl SessionManager {
             .insert(session_id.to_string(), Instant::now());
         Ok(arc)
     }
+
+    /// Create a brand-new session: generate a fresh random id, build + pool the
+    /// agent, and return `(id, agent)`. The caller (web UI / REPL) keeps the id.
+    pub async fn create_new(&self) -> Result<(String, Arc<Mutex<Agent>>)> {
+        let id = crate::session_store::new_session_id();
+        let arc = self.get_or_create(&id).await?;
+        Ok((id, arc))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::agent::AgentConfig;
+    use crate::message::Message;
     use crate::provider::{MockProvider, Provider};
     use crate::tool::Registry;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Mutex as StdMutex;
 
     /// Test factory: builds a minimal mock agent, counts builds for the race test.
     struct CountingFactory {
@@ -162,5 +179,77 @@ mod tests {
         }
         assert_eq!(mgr.ids().await.len(), 1, "exactly one session in the pool");
         assert!(factory.builds() >= 1, "at least one build happened");
+    }
+
+    // Serialize HOME override across tests so the temp session_store DB doesn't race.
+    static HOME_LOCK: StdMutex<()> = StdMutex::new(());
+
+    struct ScopedHome {
+        _guard: std::sync::MutexGuard<'static, ()>,
+        prev: Option<String>,
+        path: std::path::PathBuf,
+    }
+
+    impl ScopedHome {
+        fn new(label: &str) -> Self {
+            let guard = HOME_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            let mut p = std::env::temp_dir().join(format!(
+                "dtcloud-sm-{}-{}-{}",
+                label,
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let _ = std::fs::create_dir_all(&p);
+            p.push(".dtcloud-code");
+            let _ = std::fs::create_dir_all(&p);
+            let prev = std::env::var("HOME").ok();
+            std::env::set_var("HOME", &p);
+            Self {
+                _guard: guard,
+                prev,
+                path: p,
+            }
+        }
+    }
+
+    impl Drop for ScopedHome {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
+            }
+            let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn get_or_create_revives_persisted_history() {
+        let _h = ScopedHome::new("revive");
+        // Pre-seed session_store for id "persisted".
+        crate::session_store::append_message("persisted", &Message::user("hello-from-store"))
+            .unwrap();
+
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let agent = mgr.get_or_create("persisted").await.unwrap();
+        let g = agent.lock().await;
+        let contents: Vec<&str> = g.session().messages().iter().map(|m| m.content.as_str()).collect();
+        assert!(
+            contents.contains(&"hello-from-store"),
+            "revived session must contain the persisted message: {contents:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_new_returns_distinct_ids_and_agents() {
+        let _h = ScopedHome::new("create");
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let (id1, a1) = mgr.create_new().await.unwrap();
+        let (id2, a2) = mgr.create_new().await.unwrap();
+        assert_ne!(id1, id2, "new sessions get distinct ids");
+        assert!(!Arc::ptr_eq(&a1, &a2), "new sessions get distinct agents");
+        assert_eq!(mgr.ids().await.len(), 2);
     }
 }
