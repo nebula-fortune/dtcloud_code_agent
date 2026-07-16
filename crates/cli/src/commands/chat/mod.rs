@@ -698,7 +698,7 @@ pub async fn chat(
                 Some(pos) => (&args[..pos], args[pos + 1..].trim()),
                 None => (args, ""),
             };
-            match registry.resolve(name, skill_args) {
+            match registry.resolve_async(name, skill_args).await {
                 Some(resolved) => {
                     let desc = registry
                         .get(name)

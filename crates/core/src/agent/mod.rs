@@ -1062,15 +1062,23 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
         // "tool: paths" template in commit_auto when the assistant gave no
         // usable prose.
         if result.is_ok() && !write_paths.is_empty() {
-            if let Some(ref wf) = self.git_workflow {
+            if let Some(wf) = self.git_workflow.clone() {
+                let tool_name = tool.name().to_string();
+                let paths = write_paths.clone();
                 let summary = self
                     .session
                     .messages()
                     .iter()
                     .rev()
                     .find(|m| m.role == crate::message::Role::Assistant)
-                    .map(|m| m.content.as_str());
-                let _ = wf.commit_auto(tool.name(), &write_paths, summary);
+                    .map(|m| m.content.clone());
+                // commit_auto 同步跑多次 git 子进程（fork+exec+wait）。
+                // 放到 spawn_blocking 上，避免阻塞 tokio worker 运行时——这在
+                // serve 多 agent 并发时尤其关键。
+                let _ = tokio::task::spawn_blocking(move || {
+                    wf.commit_auto(&tool_name, &paths, summary.as_deref())
+                })
+                .await;
             }
         }
 

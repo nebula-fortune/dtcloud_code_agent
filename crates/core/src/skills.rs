@@ -70,7 +70,7 @@ fn default_user_invocable() -> bool {
 /// keeps the prompt prefix byte-identical across process launches, which is
 /// required for provider-side prompt-prefix caching to hit (对标参仓
 /// `skill_iteration_is_deterministic_sorted_order`).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SkillRegistry {
     skills: BTreeMap<String, Skill>,
 }
@@ -368,6 +368,27 @@ impl SkillRegistry {
             &session_id,
             &skill.skill_dir,
         ))
+    }
+
+    /// Async variant of [`resolve`](Self::resolve). Skill templates may embed
+    /// `` !`cmd` `` shell pre-injections, which run a child process
+    /// synchronously inside `expand_template`. That would block the tokio
+    /// worker thread for the duration of `cmd` (a `` !`sleep 60` `` stalls the
+    /// whole runtime). We offload `resolve` to `spawn_blocking` and cap it at
+    /// 15 s so a hung command can't wedge the agent.
+    pub async fn resolve_async(&self, name: &str, arguments: &str) -> Option<String> {
+        let this = self.clone();
+        let name = name.to_string();
+        let arguments = arguments.to_string();
+        tokio::time::timeout(std::time::Duration::from_secs(15), async move {
+            tokio::task::spawn_blocking(move || this.resolve(&name, &arguments))
+                .await
+                .ok()
+                .flatten()
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// List all skills (sorted by name — `BTreeMap` gives deterministic order).

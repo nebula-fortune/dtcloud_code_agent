@@ -66,7 +66,7 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         s if s == "/skill" || s.starts_with("/skill ") => {
-            handle_skill_command(s);
+            handle_skill_command(s).await;
             SlashCommandResult::Continue
         }
         s if s.starts_with("/bg") => {
@@ -455,7 +455,7 @@ pub async fn handle_plugin_command(input: &str) {
 }
 
 /// Handle `/skill [name] [args]` — list or invoke skill templates.
-fn handle_skill_command(input: &str) {
+async fn handle_skill_command(input: &str) {
     let rest = input.trim().strip_prefix("/skill").unwrap_or("").trim();
     if rest.is_empty() {
         // 列出所有可用技能
@@ -487,7 +487,7 @@ fn handle_skill_command(input: &str) {
 
     let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
     registry.load_all();
-    match registry.resolve(name, args) {
+    match registry.resolve_async(name, args).await {
         Some(expanded) => {
             eprintln!("\x1b[90m--- 技能 {name} 展开 ---\x1b[0m");
             eprintln!("{expanded}");
