@@ -204,23 +204,50 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/compact" => {
-            let mut agent_lock = agent.lock().await;
             eprintln!("\x1b[90m正在压缩上下文...\x1b[0m");
-            match agent_lock.compact_session().await {
-                Ok(folded) => {
-                    if folded == 0 {
-                        eprintln!("\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m");
-                    } else {
-                        let (msgs, tokens) = agent_lock.context_stats();
+            // Split compaction into three phases so the slow LLM summarize
+            // runs WITHOUT the agent lock: phase 1 (partition+archive) and
+            // phase 3 (apply) each briefly take the lock, but phase 2 (the
+            // LLM call) drops it — letting concurrent `/bg`/serve callers
+            // proceed instead of freezing for a whole turn. apply preserves
+            // messages appended during the window, so no data is lost.
+            //
+            // Phase 1: partition + archive + clone the provider Arc.
+            let (plan, provider) = {
+                let agent_lock = agent.lock().await;
+                match agent_lock.compact_plan().await {
+                    Ok(Some(p)) => (p, agent_lock.provider().clone()),
+                    Ok(None) => {
                         eprintln!(
-                            "\x1b[1;36m已压缩 {folded} 条消息。当前: {msgs} 消息 / ~{tokens} tokens\x1b[0m"
+                            "\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m"
                         );
+                        return SlashCommandResult::Continue;
+                    }
+                    Err(e) => {
+                        eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+                        return SlashCommandResult::Continue;
                     }
                 }
-                Err(e) => {
-                    eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
-                }
-            }
+            };
+            // Phase 2: summarize WITHOUT the lock (the slow LLM call).
+            let summary =
+                match dtcloud_code_core::compaction::summarize_folded(&plan, &*provider).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+                        return SlashCommandResult::Continue;
+                    }
+                };
+            // Phase 3: apply under the lock; preserve concurrent appends.
+            let (folded, msgs, tokens) = {
+                let mut agent_lock = agent.lock().await;
+                let folded = agent_lock.compact_apply(&plan, summary);
+                let (msgs, tokens) = agent_lock.context_stats();
+                (folded, msgs, tokens)
+            };
+            eprintln!(
+                "\x1b[1;36m已压缩 {folded} 条消息。当前: {msgs} 消息 / ~{tokens} tokens\x1b[0m"
+            );
             SlashCommandResult::Continue
         }
         "/sessions" => {

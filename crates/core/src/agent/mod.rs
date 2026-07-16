@@ -1749,17 +1749,11 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
     }
 
     /// Manually trigger context compaction. Returns the number of messages
-    /// folded into the summary digest. Exposed for the `/compact` slash command.
+    /// folded into the summary digest. Exposed for the `/compact` slash command
+    /// (atomic variant; the CLI `/compact` handler uses the lock-split
+    /// [`compact_plan`] / [`compact_apply`] pair instead).
     pub async fn compact_session(&mut self) -> Result<u32> {
-        let config = crate::compaction::CompactionConfig {
-            // Non-zero context_window => enabled. The threshold check is
-            // bypassed because `compact()` does not call `should_compact`.
-            context_window: 1,
-            compact_ratio: 0.0,
-            archive_dir: crate::compaction::default_archive_dir(),
-            max_summary_tokens: 512,
-            keep_recent: 6,
-        };
+        let config = crate::compaction::manual_config();
         crate::compaction::compact_with_session_id(
             &mut self.session,
             &*self.provider,
@@ -1767,6 +1761,30 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
             Some(&self.config.session_id),
         )
         .await
+    }
+
+    /// Phase 1 of the lock-split `/compact` flow: partition the session and
+    /// archive the foldable messages under the current lock. The returned
+    /// plan is self-contained so the handler can drop the lock, run the LLM
+    /// summarize via [`crate::compaction::summarize_folded`] with a cloned
+    /// provider Arc, then re-lock and call [`Agent::compact_apply`].
+    pub async fn compact_plan(
+        &self,
+    ) -> Result<Option<crate::compaction::CompactionPlan>> {
+        let config = crate::compaction::manual_config();
+        crate::compaction::plan_and_archive(&self.session, &config, Some(&self.config.session_id))
+            .await
+    }
+
+    /// Phase 3 of the lock-split `/compact` flow: apply the digest under the
+    /// lock. Messages appended by concurrent writers during the lock-free
+    /// summarize window are preserved (see [`crate::compaction::apply_plan`]).
+    pub fn compact_apply(
+        &mut self,
+        plan: &crate::compaction::CompactionPlan,
+        summary: String,
+    ) -> u32 {
+        crate::compaction::apply_plan(&mut self.session, plan, summary)
     }
 
     /// Approximate context usage for the `/context` slash command.

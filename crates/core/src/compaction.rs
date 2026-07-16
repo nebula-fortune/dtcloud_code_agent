@@ -140,24 +140,56 @@ pub async fn compact(
     compact_with_session_id(session, provider, config, None).await
 }
 
-/// Same as [`compact`] but also records the `session_id` on archived messages
-/// so they can be looked up later via [`session_store::load_archived`]. When
-/// `session_id` is `None`, falls back to a legacy `.jsonl` archive file (the
-/// pre-6.11 behavior) for backward compatibility with callers that don't have
-/// a session id at hand.
-pub async fn compact_with_session_id(
-    session: &mut Session,
-    provider: &dyn Provider,
+/// Configuration used by the manual `/compact` slash command: forces
+/// compaction regardless of token thresholds (`context_window: 1` ⇒ enabled;
+/// the phased entry points below bypass `should_compact`).
+#[must_use]
+pub fn manual_config() -> CompactionConfig {
+    CompactionConfig {
+        context_window: 1,
+        compact_ratio: 0.0,
+        archive_dir: default_archive_dir(),
+        max_summary_tokens: 512,
+        keep_recent: 6,
+    }
+}
+
+/// A compaction plan produced by [`plan_and_archive`].
+///
+/// Carries everything the lock-free [`summarize_folded`] and the final
+/// [`apply_plan`] need, so the slow LLM summarize call can run **without**
+/// holding the agent lock — the `/compact` handler splits compaction into
+/// three phases precisely to avoid freezing concurrent callers (`/bg`, serve)
+/// for a whole LLM turn.
+pub struct CompactionPlan {
+    /// Messages to keep verbatim (system/user/digests + the recent window).
+    pub kept: Vec<Message>,
+    /// Messages folded into the summary.
+    pub to_fold: Vec<Message>,
+    /// Total message count at partition time. [`apply_plan`] preserves any
+    /// messages appended by concurrent writers past this index, so dropping
+    /// the lock during summarize never loses data.
+    pub partition_len: usize,
+    /// Token budget the summary must respect (carried so [`summarize_folded`]
+    /// needs no extra config).
+    pub max_summary_tokens: u32,
+}
+
+/// Phase 1 (hold the agent lock): partition the session into kept/folded and
+/// archive the folded messages. Returns `None` when there is nothing to fold
+/// (compaction disabled, too few messages, or nothing eligible).
+pub async fn plan_and_archive(
+    session: &Session,
     config: &CompactionConfig,
     session_id: Option<&str>,
-) -> Result<u32> {
+) -> Result<Option<CompactionPlan>> {
     if !config.enabled() {
-        return Ok(0);
+        return Ok(None);
     }
 
     let messages = session.messages();
     if messages.len() <= 4 {
-        return Ok(0); // Too few messages to compact
+        return Ok(None); // Too few messages to compact
     }
 
     tracing::info!(messages = messages.len(), "starting context compaction");
@@ -192,8 +224,9 @@ pub async fn compact_with_session_id(
     }
 
     if to_fold.is_empty() {
-        return Ok(0);
+        return Ok(None);
     }
+    let partition_len = messages.len();
 
     // Archive the folded messages.
     if let Some(sid) = session_id {
@@ -212,10 +245,27 @@ pub async fn compact_with_session_id(
         archive_messages(&to_fold, &config.archive_dir).await?;
     }
 
-    // Summarize the folded content.
-    let summary = summarize(&to_fold, provider, config.max_summary_tokens).await?;
+    Ok(Some(CompactionPlan {
+        kept,
+        to_fold,
+        partition_len,
+        max_summary_tokens: config.max_summary_tokens,
+    }))
+}
 
-    // Build the compacted session.
+/// Phase 2 (**no agent lock**): summarize the folded messages via the provider.
+/// This is the slow LLM call; running it lock-free lets concurrent callers
+/// (`/bg`, serve) proceed instead of freezing for the whole turn.
+pub async fn summarize_folded(plan: &CompactionPlan, provider: &dyn Provider) -> Result<String> {
+    summarize(&plan.to_fold, provider, plan.max_summary_tokens).await
+}
+
+/// Phase 3 (hold the agent lock): replace the folded prefix with a digest.
+///
+/// Messages appended by concurrent writers after
+/// [`CompactionPlan::partition_len`] are preserved verbatim after the digest,
+/// so the lock-free summarize window never causes data loss.
+pub fn apply_plan(session: &mut Session, plan: &CompactionPlan, summary: String) -> u32 {
     let digest = Message {
         role: Role::Assistant,
         content: format!("[Compacted] {summary}"),
@@ -224,14 +274,36 @@ pub async fn compact_with_session_id(
         is_error: None,
     };
 
-    kept.push(digest);
+    let mut final_msgs = plan.kept.clone();
+    final_msgs.push(digest);
+    // Preserve any messages appended by concurrent writers (e.g. `/bg` tasks)
+    // during the lock-free summarize window — never lose them.
+    if let Some(tail) = session.messages().get(plan.partition_len..) {
+        final_msgs.extend(tail.iter().cloned());
+    }
+    *session = Session::from_messages(final_msgs);
 
-    // Replace session messages.
-    *session = Session::from_messages(kept);
-
-    let folded_count = to_fold.len() as u32;
+    let folded_count = plan.to_fold.len() as u32;
     tracing::info!(folded = folded_count, "compaction complete");
-    Ok(folded_count)
+    folded_count
+}
+
+/// Same as [`compact`] but also records the `session_id` on archived messages
+/// so they can be looked up later via [`session_store::load_archived`]. When
+/// `session_id` is `None`, falls back to a legacy `.jsonl` archive file (the
+/// pre-6.11 behavior) for backward compatibility with callers that don't have
+/// a session id at hand.
+pub async fn compact_with_session_id(
+    session: &mut Session,
+    provider: &dyn Provider,
+    config: &CompactionConfig,
+    session_id: Option<&str>,
+) -> Result<u32> {
+    let Some(plan) = plan_and_archive(session, config, session_id).await? else {
+        return Ok(0);
+    };
+    let summary = summarize_folded(&plan, provider).await?;
+    Ok(apply_plan(session, &plan, summary))
 }
 
 /// Check if an assistant message is a digest from prior compaction.
@@ -344,5 +416,89 @@ mod dirs {
         } else {
             PathBuf::from(".dtcloud-code")
         }
+    }
+}
+
+#[cfg(test)]
+mod lock_split_tests {
+    use super::*;
+
+    /// `n` alternating user/assistant messages; non-recent assistant turns
+    /// become foldable.
+    fn alt_session(n: usize) -> Session {
+        let mut msgs = Vec::new();
+        for i in 0..n {
+            if i % 2 == 0 {
+                msgs.push(Message::user(format!("u{i}")));
+            } else {
+                msgs.push(Message::assistant(format!("a{i}")));
+            }
+        }
+        Session::from_messages(msgs)
+    }
+
+    fn temp_config() -> CompactionConfig {
+        CompactionConfig {
+            context_window: 1,
+            compact_ratio: 0.0,
+            archive_dir: std::env::temp_dir().join(format!(
+                "dtcloud-compact-test-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            )),
+            max_summary_tokens: 512,
+            keep_recent: 6,
+        }
+    }
+
+    #[tokio::test]
+    async fn apply_plan_preserves_messages_appended_after_partition() {
+        // 10 messages, keep_recent=6 → indices [0,4) foldable, so the two
+        // non-recent assistant turns (at 1 and 3) fold. partition_len = 10.
+        let cfg = temp_config();
+        let mut session = alt_session(10);
+        let plan = plan_and_archive(&session, &cfg, None)
+            .await
+            .expect("plan ok")
+            .expect("something to fold");
+        assert_eq!(plan.partition_len, 10);
+        assert_eq!(plan.to_fold.len(), 2);
+
+        // Simulate a concurrent writer (e.g. a `/bg` task) appending two
+        // messages during the lock-free summarize window.
+        session.messages_mut().push(Message::user("concurrent-1"));
+        session.messages_mut().push(Message::user("concurrent-2"));
+
+        let folded = apply_plan(&mut session, &plan, "SUM".to_string());
+        assert_eq!(folded, 2);
+
+        let msgs = session.messages();
+        // The digest replaces the folded prefix…
+        let digest_idx = msgs
+            .iter()
+            .position(|m| m.content == "[Compacted] SUM")
+            .expect("digest present");
+        // …and the two concurrently-appended messages survive, in order,
+        // after it. This is the key invariant: dropping the lock during the
+        // LLM summarize must never lose concurrent writes.
+        let tail: Vec<String> = msgs[digest_idx + 1..]
+            .iter()
+            .map(|m| m.content.clone())
+            .collect();
+        assert_eq!(tail, vec!["concurrent-1", "concurrent-2"]);
+
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+    }
+
+    #[tokio::test]
+    async fn plan_returns_none_when_too_few_messages() {
+        let cfg = temp_config();
+        // 4 messages hits the "<= 4 ⇒ too few" boundary.
+        let session = alt_session(4);
+        assert!(plan_and_archive(&session, &cfg, None).await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
     }
 }

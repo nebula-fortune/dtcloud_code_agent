@@ -4,32 +4,39 @@
 > ~70 处问题（安全 / 正确性 / 性能 / 异步阻塞），状态稳定；以下各项**风险或
 > 体积较大**，建议各自作为独立 PR、单独评审与充分验证，不要在快速批次里赶。
 
-## 1. `tokio::Mutex<Agent>` 跨整轮持锁（高风险 / 架构性）— 待办
+## 1. `tokio::Mutex<Agent>` 跨整轮持锁 — `/compact` 已解冻；`run()` 解耦待办
 
 `Agent` 以 `Arc<tokio::sync::Mutex<Agent>>` 共享，在多处锁跨越整个
 `agent.run().await`（一次 turn 含多轮 LLM + 工具调用，可达数十秒~分钟），
-导致后台 / 并发请求退化为排队串行，compaction 期间完全冻结。
+导致后台 / 并发请求退化为排队串行。
 
 **持锁点**：
 - `crates/cli/src/commands/chat/mod.rs`（chat REPL 主循环 `run()`、`/plan`、`/skill`）
 - `crates/cli/src/commands/serve.rs`（`/api/chat`、`/api/chat/stream`）
 - `crates/cli/src/commands/feishu.rs`
 - `crates/core/src/bg_session.rs`（每个 `/bg` 后台任务）
-- `crates/cli/src/commands/chat/handlers.rs`（`/compact`，持锁期间还发一次
-  LLM summarize 请求 → compaction 期间 agent 对所有调用方冻结）
+- ~~`crates/cli/src/commands/chat/handlers.rs`（`/compact`）~~ — ✅ 已解冻
 
 **说明**：CLI 单用户 REPL 主循环持锁跨 `run()` 实际无并发损害（一次只跑一个）；
-真正的损害在 **serve 多客户端**、**`/bg` 后台任务** 与 **`/compact` 冻结**。
+真正的损害在 **serve 多客户端**、**`/bg` 后台任务** 与 ~~**`/compact` 冻结**~~。
 
-**分阶段方案**（建议各自独立 PR + 人工并发场景验证）：
-1. **`/compact` 解冻**（最低风险、最孤立）：把 `compaction::compact_with_session_id`
-   拆为 `partition`(读+归档) → `summarize`(LLM，**不持锁**) → `apply`(写)。
-   handler 改为：持锁 partition → drop 锁 → `summarize`(用 `Agent::provider()` clone
-   出的 Arc) → 持锁 apply。`summarize` 已是独立 fn；`Agent::provider()` 已存在。
-   *注：本项的收益是并发行为（不冻结 /bg），单元测试无法覆盖，需人工并发验证。*
-2. **serve / `/bg` 的 run-lock 解耦**（高风险）：需把 chat 循环改为不在外层锁内
-   `await run()`——但 `run(&mut self)` 全程需独占访问 session/token 计数，解耦需
-   重构 agent 状态模型，务必单独评审。
+### 1-a. ~~`/compact` 解冻~~ — ✅ 已完成
+
+把 `compaction` 拆为三阶段（`compaction.rs`）：`plan_and_archive`（持锁：分区+归档）
+→ `summarize_folded`（**不持锁**：LLM 摘要）→ `apply_plan`（持锁：写回 digest）。
+CLI `/compact` handler（`handlers.rs`）改为：持锁取 plan + clone provider Arc → drop 锁
+做 summarize → 持锁 apply。`Agent` 暴露 `compact_plan`/`compact_apply`，`compact_session`
+（TUI 用）与 run() 自动压缩走原子 `compact_with_session_id`（内部复用三阶段）。
+
+**关键正确性**：`apply_plan` 用「捕获-重放」——partition 记 `partition_len`，apply 时把
+`session.messages()[partition_len..]`（summarize 窗口期内 `/bg` 等并发写者追加的消息）
+原样保留在 digest 之后，**绝不丢消息**。已加单测 `apply_plan_preserves_messages_appended_after_partition`
+覆盖。并发行为本身需人工验证。
+
+### 1-b. serve / `/bg` 的 run-lock 解耦 — 待办（高风险）
+
+需把 chat 循环改为不在外层锁内 `await run()`——但 `run(&mut self)` 全程需独占访问
+session/token 计数，解耦需重构 agent 状态模型，务必单独评审。
 
 `run` 内部已持 `&mut self`，不依赖外层锁保证一致性。
 
