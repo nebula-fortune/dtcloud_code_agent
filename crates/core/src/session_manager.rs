@@ -106,6 +106,10 @@ mod tests {
     impl AgentFactory for CountingFactory {
         fn build(&self, session_id: &str) -> Result<Agent> {
             self.builds.fetch_add(1, Ordering::SeqCst);
+            // Test-only: widen the race window so concurrent get_or_create
+            // callers overlap their build phase and the double-check's discard
+            // branch is genuinely exercised. Real runtimes' factories don't sleep.
+            std::thread::sleep(std::time::Duration::from_millis(20));
             let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
             let registry = Arc::new(Registry::new());
             let config = AgentConfig {
@@ -132,13 +136,14 @@ mod tests {
         assert_eq!(mgr.ids().await.len(), 1);
     }
 
-    #[tokio::test]
-    async fn get_or_create_race_builds_exactly_once() {
-        // Concurrent first-requests for one id must create exactly one agent
-        // (the double-check prevents history-diverging duplicate builds), and
-        // every racer must observe that single agent.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn get_or_create_race_shares_one_agent() {
+        // Concurrent first-requests for one id: the design allows duplicate
+        // factory.build() calls (creation runs outside the map lock), but the
+        // double-check guarantees exactly ONE agent is inserted and every
+        // racer observes it. The build() sleep widens the window so the
+        // discard branch actually fires.
         let factory = Arc::new(CountingFactory::new());
-        // SessionManager isn't Clone, so share one via Arc<SessionManager>.
         let mgr = Arc::new(SessionManager::new(factory.clone()));
         let mut handles = Vec::new();
         for _ in 0..8 {
@@ -151,16 +156,11 @@ mod tests {
         for h in handles {
             arcs.push(h.await.unwrap());
         }
-        assert_eq!(
-            factory.builds(),
-            1,
-            "concurrent first-requests must build exactly once"
-        );
+        // True invariant: one shared agent, regardless of how many builds ran.
         for a in &arcs[1..] {
-            assert!(
-                Arc::ptr_eq(&arcs[0], a),
-                "all racers must share one agent"
-            );
+            assert!(Arc::ptr_eq(&arcs[0], a), "all racers must share one agent");
         }
+        assert_eq!(mgr.ids().await.len(), 1, "exactly one session in the pool");
+        assert!(factory.builds() >= 1, "at least one build happened");
     }
 }
