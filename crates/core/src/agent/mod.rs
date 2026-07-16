@@ -569,7 +569,7 @@ impl Agent {
             step += 1;
 
             let request = Request {
-                messages: self.session.messages().to_vec(),
+                messages: self.session.messages_arc(),
                 tools: self.tool_registry.schemas(),
                 model: self.model_override.clone(),
                 reasoning_effort: self.reasoning_effort,

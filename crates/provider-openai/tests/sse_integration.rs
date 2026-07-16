@@ -54,7 +54,7 @@ async fn stream_text_deltas_are_emitted() {
     let provider = test_provider(server.uri());
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -95,7 +95,7 @@ async fn stream_data_line_without_space_is_accepted() {
     let provider = test_provider(server.uri());
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -145,7 +145,7 @@ async fn stream_sends_bearer_auth_header() {
 
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -183,7 +183,7 @@ async fn stream_401_returns_provider_error() {
     // not through the channel.
     let result = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -208,7 +208,7 @@ async fn stream_500_returns_provider_error() {
     let provider = test_provider(server.uri());
     let result = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -243,7 +243,7 @@ async fn stream_accumulates_tool_call_deltas() {
     let provider = test_provider(server.uri());
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![ToolSchema {
                 name: "read_file".into(),
                 description: String::new(),
@@ -285,7 +285,7 @@ async fn stream_empty_done_only_closes_channel_cleanly() {
     let provider = test_provider(server.uri());
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,

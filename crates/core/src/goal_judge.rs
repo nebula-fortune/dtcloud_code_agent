@@ -60,7 +60,7 @@ pub async fn judge_goal_satisfied(
 ) -> Result<GoalJudgement> {
     let user_prompt = build_user_prompt(goal, checkpoints);
     let request = Request {
-        messages: vec![Message::system(JUDGE_SYSTEM), Message::user(user_prompt)],
+        messages: Arc::new(vec![Message::system(JUDGE_SYSTEM), Message::user(user_prompt)]),
         tools: Arc::new(Vec::new()),
         model: None,
         reasoning_effort: None,

@@ -241,7 +241,7 @@ mod tests {
     fn test_build_body_simple() {
         let p = test_provider();
         let req = Request {
-            messages: vec![Message::user("hello")],
+            messages: Arc::new(vec![Message::user("hello")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -256,7 +256,7 @@ mod tests {
     fn test_build_body_with_tools() {
         let p = test_provider();
         let req = Request {
-            messages: vec![Message::user("hello")],
+            messages: Arc::new(vec![Message::user("hello")]),
             tools: Arc::new(vec![dtcloud_code_core::provider::ToolSchema {
                 name: "bash".into(),
                 description: "Shell".into(),
@@ -276,7 +276,7 @@ mod tests {
         // configured default model in the outgoing JSON body.
         let p = test_provider();
         let req = Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: Some("deepseek-reasoner".into()),
             reasoning_effort: None,
@@ -289,7 +289,7 @@ mod tests {
     fn test_build_body_falls_back_to_provider_model_when_no_override() {
         let p = test_provider();
         let req = Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -303,7 +303,7 @@ mod tests {
         use dtcloud_code_core::provider::ReasoningEffort;
         let p = test_provider();
         let req = Request {
-            messages: vec![Message::user("think")],
+            messages: Arc::new(vec![Message::user("think")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
@@ -316,7 +316,7 @@ mod tests {
     fn test_build_body_omits_reasoning_effort_when_none() {
         let p = test_provider();
         let req = Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,

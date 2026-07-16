@@ -1,11 +1,19 @@
 //! Session: holds conversation messages.
 
 use crate::message::Message;
+use std::sync::Arc;
 
 /// A conversation session.
+///
+/// Messages are stored in an `Arc<Vec<Message>>` so that building a provider
+/// `Request` (`messages_arc`) is an O(1) refcount bump rather than cloning the
+/// entire history every LLM round — the dominant O(n²) cost over a long
+/// session. Mutations (`push`, `extend`, truncation) use `Arc::make_mut`
+/// (copy-on-write): since a `Request` is consumed/dropped before the next
+/// mutation, the COW clone rarely fires, keeping appends amortized O(1).
 #[derive(Debug, Clone, Default)]
 pub struct Session {
-    messages: Vec<Message>,
+    messages: Arc<Vec<Message>>,
 }
 
 impl Session {
@@ -18,7 +26,7 @@ impl Session {
     /// Create a session with an initial system prompt.
     pub fn with_system(system: impl Into<String>) -> Self {
         let mut s = Self::new();
-        s.messages.push(Message::system(system));
+        s.push(Message::system(system));
         s
     }
 
@@ -28,20 +36,20 @@ impl Session {
     /// rest of the conversation history.
     pub fn replace_system_message(&mut self, system: impl Into<String>) {
         let msg = Message::system(system);
-        if self
-            .messages
+        let msgs = Arc::make_mut(&mut self.messages);
+        if msgs
             .first()
             .is_some_and(|m| m.role == crate::message::Role::System)
         {
-            self.messages[0] = msg;
+            msgs[0] = msg;
         } else {
-            self.messages.insert(0, msg);
+            msgs.insert(0, msg);
         }
     }
 
     /// Add a message to the session.
     pub fn push(&mut self, msg: Message) {
-        self.messages.push(msg);
+        Arc::make_mut(&mut self.messages).push(msg);
     }
 
     /// Get all messages.
@@ -50,17 +58,29 @@ impl Session {
         &self.messages
     }
 
-    /// Mutably borrow all messages. Used by the agent run loop to atomically
-    /// swap in a truncated message vec after `truncate::post_process_tool_results`
-    /// — keeps the swap atomic so the next LLM round sees uniform caps applied
-    /// rather than a mix of pre/post-truncation content.
+    /// Cheap O(1) snapshot of all messages as a shared `Arc` — for building a
+    /// provider `Request` without cloning the whole history each round.
+    #[must_use]
+    pub fn messages_arc(&self) -> Arc<Vec<Message>> {
+        Arc::clone(&self.messages)
+    }
+
+    /// Mutably borrow all messages. Used by the agent run loop to truncate tool
+    /// results in place after `truncate::post_process_tool_results` — keeps the
+    /// edit atomic so the next LLM round sees uniform caps applied rather than a
+    /// mix of pre/post-truncation content.
     pub fn messages_mut(&mut self) -> &mut Vec<Message> {
-        &mut self.messages
+        Arc::make_mut(&mut self.messages)
     }
 
     /// Take all messages (for building a request).
     pub fn take_messages(&mut self) -> Vec<Message> {
-        std::mem::take(&mut self.messages)
+        let arc = std::mem::take(&mut self.messages); // self.messages ← empty
+        match Arc::try_unwrap(arc) {
+            Ok(v) => v,
+            // A Request elsewhere still holds a clone — copy out.
+            Err(shared) => (*shared).clone(),
+        }
     }
 
     /// Number of messages.
@@ -83,13 +103,15 @@ impl Session {
 
     /// Clear all messages.
     pub fn clear(&mut self) {
-        self.messages.clear();
+        Arc::make_mut(&mut self.messages).clear();
     }
 
     /// Create a session from existing messages (used after compaction).
     #[must_use]
     pub fn from_messages(messages: Vec<Message>) -> Self {
-        Self { messages }
+        Self {
+            messages: Arc::new(messages),
+        }
     }
 
     /// Replace the entire message vector. Used by `/resume` to load a prior
@@ -101,19 +123,22 @@ impl Session {
         let had_system = self.messages.first().is_some_and(|m| m.role == crate::message::Role::System);
         let new_has_system = messages.first().is_some_and(|m| m.role == crate::message::Role::System);
         if had_system && !new_has_system {
-            let sys = self.messages.remove(0);
+            // Pull the existing system message out without cloning the whole vec
+            // when possible (we're about to replace storage anyway).
             let mut combined = Vec::with_capacity(messages.len() + 1);
-            combined.push(sys);
+            if let Some(sys) = self.messages.first().cloned() {
+                combined.push(sys);
+            }
             combined.extend(messages);
-            self.messages = combined;
+            self.messages = Arc::new(combined);
         } else {
-            self.messages = messages;
+            self.messages = Arc::new(messages);
         }
     }
 
     /// Append a batch of messages in order. Convenience over repeated `push`.
     pub fn extend_from(&mut self, messages: impl IntoIterator<Item = Message>) {
-        self.messages.extend(messages);
+        Arc::make_mut(&mut self.messages).extend(messages);
     }
 }
 

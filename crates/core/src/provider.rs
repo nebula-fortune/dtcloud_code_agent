@@ -36,7 +36,7 @@ pub enum Chunk {
 /// A request to send to a provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
-    pub messages: Vec<Message>,
+    pub messages: Arc<Vec<Message>>,
     /// Tool schemas to include in the request.
     ///
     /// Stored as an `Arc<Vec<_>>` so the agent can hand off a cached snapshot
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn test_request_serde_roundtrip() {
         let req = Request {
-            messages: vec![Message::user("hello")],
+            messages: Arc::new(vec![Message::user("hello")]),
             tools: Arc::new(vec![ToolSchema {
                 name: "bash".into(),
                 description: "Shell".into(),
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn test_request_with_reasoning_effort_serde() {
         let req = Request {
-            messages: vec![Message::user("think hard")],
+            messages: Arc::new(vec![Message::user("think hard")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),

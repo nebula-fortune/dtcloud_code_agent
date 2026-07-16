@@ -274,7 +274,7 @@ async fn summarize(messages: &[Message], provider: &dyn Provider) -> Result<Stri
     );
 
     let request = Request {
-        messages: vec![Message::user(&prompt)],
+        messages: std::sync::Arc::new(vec![Message::user(&prompt)]),
         tools: std::sync::Arc::new(Vec::new()),
         model: None,
         reasoning_effort: None,

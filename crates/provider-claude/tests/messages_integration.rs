@@ -69,7 +69,7 @@ async fn stream_text_deltas_are_emitted() {
     let provider = test_provider(server.uri());
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -134,7 +134,7 @@ async fn stream_accumulates_tool_use_across_json_deltas() {
     let provider = test_provider(server.uri());
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("read x")],
+            messages: Arc::new(vec![Message::user("read x")]),
             tools: Arc::new(vec![ToolSchema {
                 name: "read_file".into(),
                 description: String::new(),
@@ -179,7 +179,7 @@ async fn stream_401_returns_provider_error() {
     let provider = test_provider(server.uri());
     let result = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -207,7 +207,7 @@ async fn stream_500_returns_provider_error() {
     let provider = test_provider(server.uri());
     let result = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -244,7 +244,7 @@ async fn stream_reports_cache_read_tokens_when_present() {
     let provider = test_provider(server.uri());
     let rx = provider
         .stream(Request {
-            messages: vec![Message::user("x")],
+            messages: Arc::new(vec![Message::user("x")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,

@@ -95,7 +95,7 @@ impl ClaudeProvider {
 
         let mut system_parts: Vec<String> = Vec::new();
         let mut turns: Vec<Turn> = Vec::new();
-        for msg in &request.messages {
+        for msg in request.messages.iter() {
             if msg.role == Role::System {
                 system_parts.push(msg.content.clone());
             } else {
@@ -327,7 +327,7 @@ mod tests {
     fn build_body_system_hoisted_to_toplevel() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![Message::system("you are helpful"), Message::user("hi")],
+            messages: Arc::new(vec![Message::system("you are helpful"), Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -343,7 +343,7 @@ mod tests {
     fn build_body_merges_consecutive_tool_results() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::user("list files"),
                 Message::assistant_with_tool_calls(
                     "",
@@ -362,7 +362,7 @@ mod tests {
                 ),
                 Message::tool_result("t1", "a.txt", false),
                 Message::tool_result("t2", "b.txt", false),
-            ],
+            ]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -381,7 +381,7 @@ mod tests {
     fn build_body_assistant_tool_use_serializes_parsed_input() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::user("read foo"),
                 Message::assistant_with_tool_calls(
                     "let me read it".to_string(),
@@ -391,7 +391,7 @@ mod tests {
                         arguments: r#"{"path":"foo.rs"}"#.into(),
                     }],
                 ),
-            ],
+            ]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -408,7 +408,7 @@ mod tests {
     fn build_body_tools_use_input_schema() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![ToolSchema {
                 name: "ls".into(),
                 description: "list dir".into(),
@@ -429,7 +429,7 @@ mod tests {
     fn build_body_honours_request_model_override() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: Some("claude-3-5-haiku-test".into()),
             reasoning_effort: None,
@@ -441,7 +441,7 @@ mod tests {
     fn build_body_falls_back_to_provider_model() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -453,7 +453,7 @@ mod tests {
     fn build_body_marks_error_tool_results() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::assistant_with_tool_calls(
                     "",
                     vec![ToolCall {
@@ -463,7 +463,7 @@ mod tests {
                     }],
                 ),
                 Message::tool_result("t1", "boom", true),
-            ],
+            ]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(p.max_tokens, 4096);
 
         let body = p.build_body(&Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -503,11 +503,11 @@ mod tests {
     fn build_body_joins_multiple_system_messages() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::system("rule one"),
                 Message::system("rule two"),
                 Message::user("hi"),
-            ],
+            ]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
@@ -520,7 +520,7 @@ mod tests {
         use dtcloud_code_core::provider::ReasoningEffort;
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![Message::user("think hard")],
+            messages: Arc::new(vec![Message::user("think hard")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
@@ -539,7 +539,7 @@ mod tests {
     fn build_body_omits_thinking_when_effort_none() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: vec![Message::user("hi")],
+            messages: Arc::new(vec![Message::user("hi")]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,

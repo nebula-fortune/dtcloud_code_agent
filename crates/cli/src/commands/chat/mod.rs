@@ -860,7 +860,7 @@ pub async fn chat(
             if let Some(convo) = convo {
                 let prompt = dtcloud_code_core::session_title::session_title_prompt(&convo);
                 let title_req = dtcloud_code_core::provider::Request {
-                    messages: vec![dtcloud_code_core::message::Message::user(&prompt)],
+                    messages: std::sync::Arc::new(vec![dtcloud_code_core::message::Message::user(&prompt)]),
                     tools: std::sync::Arc::new(Vec::new()),
                     model: None,
                     reasoning_effort: None,
