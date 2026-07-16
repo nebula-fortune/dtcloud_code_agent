@@ -121,31 +121,32 @@ impl dtcloud_code_core::tool::Tool for DtcloudServer {
 }
 
 /// 读取已运行 server 的 PID（如果存在且进程活着）。
-fn read_running_pid() -> Option<u32> {
-    let pid_str = std::fs::read_to_string(pid_file()).ok()?;
+async fn read_running_pid() -> Option<u32> {
+    let pid_str = tokio::fs::read_to_string(pid_file()).await.ok()?;
     let pid: u32 = pid_str.trim().parse().ok()?;
     // Linux /proc 检测进程是否存在
-    if std::path::Path::new(&format!("/proc/{pid}")).exists() {
+    if tokio::fs::try_exists(format!("/proc/{pid}")).await.unwrap_or(false) {
         return Some(pid);
     }
     // macOS/其他: 尝试 kill -0（标准库不直接支持，用 Command 兜底）
-    let alive = std::process::Command::new("kill")
+    let alive = Command::new("kill")
         .args(["-0", &pid.to_string()])
         .output()
+        .await
         .map(|o| o.status.success())
         .unwrap_or(false);
     if alive {
         return Some(pid);
     }
     // 进程已死，清理 stale PID 文件
-    let _ = std::fs::remove_file(pid_file());
+    let _ = tokio::fs::remove_file(pid_file()).await;
     None
 }
 
 /// 启动 dev server。
 async fn start_server(port: Option<u16>, database: Option<String>) -> Result<String> {
     // 检查是否已有 server 在运行
-    if let Some(pid) = read_running_pid() {
+    if let Some(pid) = read_running_pid().await {
         return Ok(format!(
             "⚠ DTCloud dev server 已在运行 (PID: {pid})。\n\
              先用 `dtcloud_server(action=\"stop\")` 停止，或直接编辑代码（热重载已生效）。"
@@ -156,12 +157,15 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
     let venv_python = framework.join(".venv").join("bin").join("python");
     let odoo_bin = framework.join("odoo-bin");
     let port = port.unwrap_or(8069);
-    let db_name = database.unwrap_or_else(|| {
-        read_db_name().unwrap_or_else(|| "dtcloud_dev".to_string())
-    });
+    let db_name = match database {
+        Some(d) => d,
+        None => read_db_name()
+            .await
+            .unwrap_or_else(|| "dtcloud_dev".to_string()),
+    };
 
     // 清空旧日志
-    let _ = std::fs::write(log_file(), "");
+    let _ = tokio::fs::write(log_file(), "").await;
 
     // 启动参数：--dev=reload,qweb,xml 实现热重载
     let log_path = log_file();
@@ -187,9 +191,10 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
     tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
     // 检查进程是否还活着
-    if std::path::Path::new(&format!("/proc/{pid}")).exists() || pid == 0 {
+    if tokio::fs::try_exists(format!("/proc/{pid}")).await.unwrap_or(false) || pid == 0 {
         // 写入 PID 文件
-        std::fs::write(pid_file(), pid.to_string())
+        tokio::fs::write(pid_file(), pid.to_string())
+            .await
             .map_err(|e| CoreError::ToolError(format!("写入 PID 文件失败: {e}")))?;
 
         // detach 子进程（不 wait）
@@ -211,7 +216,7 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
         ))
     } else {
         // 进程已退出，读取日志
-        let log = std::fs::read_to_string(log_file()).unwrap_or_default();
+        let log = tokio::fs::read_to_string(log_file()).await.unwrap_or_default();
         let tail: String = log.chars().rev().take(2000).collect::<String>().chars().rev().collect();
         Err(CoreError::ToolError(format!(
             "dev server 启动后立即退出 (PID: {pid})。\n\
@@ -223,15 +228,16 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
 
 /// 停止 dev server。
 async fn stop_server() -> Result<String> {
-    match read_running_pid() {
+    match read_running_pid().await {
         Some(pid) => {
             // 用 kill 命令发 SIGTERM（跨平台兼容）
-            let _ = std::process::Command::new("kill")
+            let _ = Command::new("kill")
                 .args(["-TERM", &pid.to_string()])
-                .output();
+                .output()
+                .await;
             // 等待进程退出
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-            let _ = std::fs::remove_file(pid_file());
+            let _ = tokio::fs::remove_file(pid_file()).await;
             Ok(format!("✅ DTCloud dev server 已停止 (PID: {pid})"))
         }
         None => Ok("dev server 未在运行。".to_string()),
@@ -240,9 +246,9 @@ async fn stop_server() -> Result<String> {
 
 /// 查看 server 状态。
 async fn server_status() -> Result<String> {
-    match read_running_pid() {
+    match read_running_pid().await {
         Some(pid) => {
-            let log = std::fs::read_to_string(log_file()).unwrap_or_default();
+            let log = tokio::fs::read_to_string(log_file()).await.unwrap_or_default();
             // 取最后 30 行
             let lines: Vec<&str> = log.lines().collect();
             let tail: String = if lines.len() > 30 {
@@ -271,7 +277,7 @@ async fn server_status() -> Result<String> {
 /// 重启 server（stop + start）。
 async fn restart_server(port: Option<u16>, database: Option<String>) -> Result<String> {
     // 如果 server 正在运行，先停止
-    if read_running_pid().is_some() {
+    if read_running_pid().await.is_some() {
         stop_server().await?;
         tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
     }
@@ -281,7 +287,7 @@ async fn restart_server(port: Option<u16>, database: Option<String>) -> Result<S
 
 /// 查看最近日志（指定行数）。
 async fn server_logs(lines: usize) -> Result<String> {
-    let log = std::fs::read_to_string(log_file()).unwrap_or_default();
+    let log = tokio::fs::read_to_string(log_file()).await.unwrap_or_default();
     let all_lines: Vec<&str> = log.lines().collect();
     let n = lines.min(all_lines.len());
     let tail = if all_lines.len() > n {
@@ -305,8 +311,10 @@ async fn server_logs(lines: usize) -> Result<String> {
 }
 
 /// 从 dtcloud.conf 读取数据库名。
-fn read_db_name() -> Option<String> {
-    let conf = std::fs::read_to_string(dtcloud::dtcloud_base_path().join("dtcloud.conf")).ok()?;
+async fn read_db_name() -> Option<String> {
+    let conf = tokio::fs::read_to_string(dtcloud::dtcloud_base_path().join("dtcloud.conf"))
+        .await
+        .ok()?;
     for line in conf.lines() {
         let line = line.trim();
         if let Some((key, val)) = line.split_once('=') {

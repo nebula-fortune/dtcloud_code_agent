@@ -181,7 +181,10 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
         let module_dir: PathBuf = addons_ai.join(module_name);
 
         // 检查模块是否已存在
-        if module_dir.join("__manifest__.py").exists() {
+        if tokio::fs::try_exists(module_dir.join("__manifest__.py"))
+            .await
+            .unwrap_or(false)
+        {
             return Err(CoreError::ToolError(format!(
                 "模块 '{module_name}' 已存在于 {}，请先删除或改名",
                 module_dir.display()
@@ -197,7 +200,8 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
         // 创建目录结构
         let dirs = ["models", "views", "security", "tests", "data", "i18n", "controllers", "static/description"];
         for d in &dirs {
-            std::fs::create_dir_all(module_dir.join(d))
+            tokio::fs::create_dir_all(module_dir.join(d))
+                .await
                 .map_err(|e| CoreError::ToolError(format!("创建目录失败: {e}")))?;
         }
 
@@ -205,7 +209,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
 
         // 1. __manifest__.py
         let manifest = generate_manifest(module_name, &args.summary, &depends, &args.models);
-        write_file(&module_dir, "__manifest__.py", &manifest, &mut created_files)?;
+        write_file(&module_dir, "__manifest__.py", &manifest, &mut created_files).await?;
 
         // 2. __init__.py（在第 4c 步写入完整版本，含 controllers 导入）
 
@@ -217,7 +221,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
                 format!("from . import {file_name}")
             })
             .collect();
-        write_file(&module_dir.join("models"), "__init__.py", &format!("{}\n", model_imports.join("\n")), &mut created_files)?;
+        write_file(&module_dir.join("models"), "__init__.py", &format!("{}\n", model_imports.join("\n")), &mut created_files).await?;
 
         // 4. 每个 model 的 Python 文件 + 视图 + 权限
         for model in &args.models {
@@ -226,35 +230,35 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
 
             // models/xxx.py
             let py = generate_model_py(model, &class_name, args.mail_thread);
-            write_file(&module_dir.join("models"), &format!("{file_name}.py"), &py, &mut created_files)?;
+            write_file(&module_dir.join("models"), &format!("{file_name}.py"), &py, &mut created_files).await?;
 
             // views/xxx_views.xml
             let xml = generate_views_xml(model);
-            write_file(&module_dir.join("views"), &format!("{file_name}_views.xml"), &xml, &mut created_files)?;
+            write_file(&module_dir.join("views"), &format!("{file_name}_views.xml"), &xml, &mut created_files).await?;
         }
 
         // 4b. controllers/ — 生成 JSON-RPC Controller（对外 API）
         let controller_py = generate_controller_py(module_name, &args.models);
-        write_file(&module_dir.join("controllers"), "controllers.py", &controller_py, &mut created_files)?;
-        write_file(&module_dir.join("controllers"), "__init__.py", "from . import controllers\n", &mut created_files)?;
+        write_file(&module_dir.join("controllers"), "controllers.py", &controller_py, &mut created_files).await?;
+        write_file(&module_dir.join("controllers"), "__init__.py", "from . import controllers\n", &mut created_files).await?;
 
         // 4c. 更新 __init__.py 加入 controllers 导入
-        write_file(&module_dir, "__init__.py", "from . import models\nfrom . import controllers\n", &mut created_files)?;
+        write_file(&module_dir, "__init__.py", "from . import models\nfrom . import controllers\n", &mut created_files).await?;
 
         // 5. views/menus.xml（如果有多于一个模型或有 summary）
         if !args.models.is_empty() {
             let menus = generate_menus_xml(module_name, &args.summary, &args.models);
-            write_file(&module_dir.join("views"), "menus.xml", &menus, &mut created_files)?;
+            write_file(&module_dir.join("views"), "menus.xml", &menus, &mut created_files).await?;
         }
 
         // 6. security/ir.model.access.csv
         let csv = generate_access_csv(&args.models);
-        write_file(&module_dir.join("security"), "ir.model.access.csv", &csv, &mut created_files)?;
+        write_file(&module_dir.join("security"), "ir.model.access.csv", &csv, &mut created_files).await?;
 
         // 7. tests/__init__.py + test file
-        write_file(&module_dir.join("tests"), "__init__.py", "from . import test_module\n", &mut created_files)?;
+        write_file(&module_dir.join("tests"), "__init__.py", "from . import test_module\n", &mut created_files).await?;
         let test_py = generate_test_py(&args.models);
-        write_file(&module_dir.join("tests"), "test_module.py", &test_py, &mut created_files)?;
+        write_file(&module_dir.join("tests"), "test_module.py", &test_py, &mut created_files).await?;
 
         // 8. static/description/icon.png placeholder（跳过二进制，只创建目录已够）
 
@@ -266,9 +270,9 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
                 for (rel_path, content) in &vue_files {
                     let full_path = plus_dir.join(rel_path);
                     if let Some(parent) = full_path.parent() {
-                        std::fs::create_dir_all(parent).ok();
+                        tokio::fs::create_dir_all(parent).await.ok();
                     }
-                    std::fs::write(&full_path, content).ok();
+                    tokio::fs::write(&full_path, content).await.ok();
                 }
                 frontend_note = format!("\n✅ DTCloud 前端代码已生成到 DTCloud-Plus（{} 个文件）", vue_files.len());
             }
@@ -282,9 +286,9 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
                 for (rel_path, content) in &dart_files {
                     let full_path = app_dir.join(rel_path);
                     if let Some(parent) = full_path.parent() {
-                        std::fs::create_dir_all(parent).ok();
+                        tokio::fs::create_dir_all(parent).await.ok();
                     }
-                    std::fs::write(&full_path, content).ok();
+                    tokio::fs::write(&full_path, content).await.ok();
                 }
                 mobile_note = format!("\n✅ Flutter 移动端 API 代码已生成（{} 个文件）", dart_files.len());
             }
@@ -807,9 +811,10 @@ fn to_pascal_case(s: &str) -> String {
         .collect()
 }
 
-fn write_file(dir: &PathBuf, name: &str, content: &str, created: &mut Vec<String>) -> Result<()> {
+async fn write_file(dir: &PathBuf, name: &str, content: &str, created: &mut Vec<String>) -> Result<()> {
     let path = dir.join(name);
-    std::fs::write(&path, content)
+    tokio::fs::write(&path, content)
+        .await
         .map_err(|e| CoreError::ToolError(format!("写入 {} 失败: {e}", path.display())))?;
     let rel = path.strip_prefix(dtcloud::dtcloud_addons_ai_dir())
         .unwrap_or(&path)

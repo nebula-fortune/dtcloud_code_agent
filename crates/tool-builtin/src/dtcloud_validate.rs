@@ -92,9 +92,12 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
         let venv_python = framework.join(".venv").join("bin").join("python");
 
         // 读取数据库配置
-        let db_name = args.database.unwrap_or_else(|| {
-            read_db_name().unwrap_or_else(|| "dtcloud_dev".to_string())
-        });
+        let db_name = match args.database {
+            Some(d) => d,
+            None => read_db_name()
+                .await
+                .unwrap_or_else(|| "dtcloud_dev".to_string()),
+        };
 
         // 构造 odoo-bin 参数
         let addons_path = "addons,addons_ai";
@@ -113,9 +116,15 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
 
         // 检查模块是否存在
         let module_path = framework.join("addons_ai").join(&args.module);
-        if !module_path.join("__manifest__.py").exists() {
+        if !tokio::fs::try_exists(module_path.join("__manifest__.py"))
+            .await
+            .unwrap_or(false)
+        {
             let module_path_official = framework.join("addons").join(&args.module);
-            if !module_path_official.join("__manifest__.py").exists() {
+            if !tokio::fs::try_exists(module_path_official.join("__manifest__.py"))
+                .await
+                .unwrap_or(false)
+            {
                 return Err(CoreError::ToolError(format!(
                     "模块 '{}' 不存在于 addons/ 或 addons_ai/ 中",
                     args.module
@@ -126,7 +135,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
         // manifest 语法预检（用 venv 的 python 解析，避免直接跑 odoo-bin 后才报错）
         // DTCloud 的 manifest 是 Python dict，用 ast.parse 检查语法。
         let manifest_path = module_path.join("__manifest__.py");
-        if manifest_path.exists() {
+        if tokio::fs::try_exists(&manifest_path).await.unwrap_or(false) {
             // 通过环境变量传入路径，避免路径含单引号时破坏 Python 字面量（命令注入）
             let check = Command::new(&venv_python)
                 .arg("-c")
@@ -149,19 +158,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
         // 当模型字段变更、depends 变更、新增模块时，必须用 -u（update）或 -i（install）
         // 才能让数据库 schema 同步。
         let server_pid_file = framework.join(".dtcode-server.pid");
-        let server_running = server_pid_file.exists()
-            && std::fs::read_to_string(&server_pid_file)
-                .ok()
-                .and_then(|s| s.trim().parse::<u32>().ok())
-                .map(|pid| {
-                    std::path::Path::new(&format!("/proc/{pid}")).exists()
-                        || std::process::Command::new("kill")
-                            .args(["-0", &pid.to_string()])
-                            .output()
-                            .map(|o| o.status.success())
-                            .unwrap_or(false)
-                })
-                .unwrap_or(false);
+        let server_running = is_server_running(&server_pid_file).await;
 
         // 构建命令参数
         let mut cmd_args = vec![
@@ -250,9 +247,36 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
     }
 }
 
+/// 检测 dev server PID 文件指向的进程是否还活着。
+async fn is_server_running(pid_file: &std::path::Path) -> bool {
+    let pid_str = match tokio::fs::read_to_string(pid_file).await {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let pid: u32 = match pid_str.trim().parse() {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    if tokio::fs::try_exists(format!("/proc/{pid}"))
+        .await
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    // macOS/其他: kill -0 兜底
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 /// 从 dtcloud.conf 读取数据库名。
-fn read_db_name() -> Option<String> {
-    let conf = std::fs::read_to_string(dtcloud::dtcloud_base_path().join("dtcloud.conf")).ok()?;
+async fn read_db_name() -> Option<String> {
+    let conf = tokio::fs::read_to_string(dtcloud::dtcloud_base_path().join("dtcloud.conf"))
+        .await
+        .ok()?;
     for line in conf.lines() {
         let line = line.trim();
         if let Some((key, val)) = line.split_once('=') {

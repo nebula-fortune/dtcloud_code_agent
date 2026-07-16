@@ -50,14 +50,14 @@ impl Tool for ReadImage {
         })?;
 
         let path = Path::new(&args.path);
-        if !path.exists() {
+        if !tokio::fs::try_exists(path).await.unwrap_or(false) {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
                 "file not found: {}",
                 args.path
             )));
         }
 
-        let metadata = std::fs::metadata(path).map_err(|e| {
+        let metadata = tokio::fs::metadata(path).await.map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!(
                 "cannot stat {}: {}",
                 args.path, e
@@ -66,7 +66,12 @@ impl Tool for ReadImage {
 
         let file_size = metadata.len();
         let format = guess_format(path);
-        let (width, height) = guess_dimensions(path);
+
+        // Read a bounded prefix (64 KiB) for dimension guessing via async IO,
+        // then parse the headers in memory — never reads the whole file, so a
+        // multi-GB image cannot OOM here.
+        let prefix = read_prefix_async(path, 64 * 1024).await.unwrap_or_default();
+        let (width, height) = guess_dimensions_from_bytes(&prefix);
 
         let mut result = format!(
             "path: {}\nformat: {}\nsize: {} bytes\ndimensions: {}x{}",
@@ -84,7 +89,7 @@ impl Tool for ReadImage {
             }
 
             // Read and base64-encode.
-            let data = std::fs::read(path).map_err(|e| {
+            let data = tokio::fs::read(path).await.map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
                     "cannot read {}: {}",
                     args.path, e
@@ -138,33 +143,28 @@ fn format_to_mime(format: &str) -> String {
     }
 }
 
-/// Read at most `max` bytes from the start of `path`.
+/// Read at most `max` bytes from the start of `path` (async).
 ///
 /// Memory usage is strictly bounded regardless of file size, so this is safe
 /// to call on arbitrarily large files — a multi-GB image, or a giant blob
 /// renamed to `.png`, cannot OOM the process here.
-fn read_file_prefix(path: &Path, max: u64) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).ok()?;
+async fn read_prefix_async(path: &Path, max: u64) -> Option<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let file = tokio::fs::File::open(path).await.ok()?;
     let mut buf = Vec::new();
-    file.take(max).read_to_end(&mut buf).ok()?;
+    file.take(max).read_to_end(&mut buf).await.ok()?;
     Some(buf)
 }
 
 /// Best-effort dimension guess from PNG/JPEG headers (no image dep needed).
 /// Returns (0, 0) if the format is unknown or the header can't be parsed.
 ///
-/// Only a small, bounded prefix of the file is examined — never the whole
+/// Only examines a small, bounded prefix of the file — never the whole
 /// file — so this never triggers an OOM on huge inputs.
-fn guess_dimensions(path: &Path) -> (u32, u32) {
+fn guess_dimensions_from_bytes(data: &[u8]) -> (u32, u32) {
     // PNG dimensions live in the first 24 bytes; JPEG dimensions live in a SOF
     // marker that may follow APPn/EXIF segments. 64 KiB comfortably covers
     // normal headers while keeping memory usage strictly bounded.
-    const HEADER_PEEK: u64 = 64 * 1024;
-    let data = match read_file_prefix(path, HEADER_PEEK) {
-        Some(d) => d,
-        None => return (0, 0),
-    };
 
     // PNG: bytes 16-23 are width + height (big-endian u32 each).
     if data.len() >= 24 && &data[0..8] == b"\x89PNG\r\n\x1a\n" {
@@ -265,11 +265,8 @@ mod tests {
         png.extend_from_slice(&1u32.to_be_bytes()); // width = 1
         png.extend_from_slice(&1u32.to_be_bytes()); // height = 1
         png.extend_from_slice(&[0; 100]); // padding
-        let dir = std::env::temp_dir().join("dtcloud_code_test_png.png");
-        std::fs::write(&dir, &png).unwrap();
-        let (w, h) = guess_dimensions(&dir);
+        let (w, h) = guess_dimensions_from_bytes(&png);
         assert_eq!((w, h), (1, 1));
-        let _ = std::fs::remove_file(&dir);
     }
 
     #[test]

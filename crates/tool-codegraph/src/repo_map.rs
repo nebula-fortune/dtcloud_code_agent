@@ -546,40 +546,49 @@ impl Tool for RepoMap {
         let args: Args = serde_json::from_value(args)
             .map_err(|e| CoreError::ToolError(format!("invalid args: {e}")))?;
         let root = args.path.unwrap_or_else(|| ".".to_string());
-        let root_path = PathBuf::from(&root);
-        let canonical = std::fs::canonicalize(&root_path).unwrap_or(root_path);
+        let max_tokens = args.max_tokens;
 
-        let sources = collect_sources(&canonical);
-        if sources.is_empty() {
-            return Ok(format!("No source files found under {root}"));
-        }
+        // Repo walk + per-file parse + pagerank are all filesystem + CPU bound
+        // (walks every source file, parses each, runs 200-iter pagerank). On a
+        // large repo this can run tens of milliseconds to seconds — offload to
+        // a blocking thread so the async runtime's workers stay responsive.
+        tokio::task::spawn_blocking(move || -> Result<String> {
+            let root_path = PathBuf::from(&root);
+            let canonical = std::fs::canonicalize(&root_path).unwrap_or(root_path);
 
-        // Per-file tag extraction (cached). Parse is CPU-bound; for very large
-        // repos this could move to spawn_blocking, but typical repos parse in
-        // well under 100ms total thanks to the cache.
-        let mut all_tags: Vec<Tag> = Vec::new();
-        let mut file_count = 0_usize;
-        for (abs, rel, lang) in &sources {
-            let tags = extract_cached(abs, rel, *lang);
-            if !tags.is_empty() {
-                file_count += 1;
+            let sources = collect_sources(&canonical);
+            if sources.is_empty() {
+                return Ok(format!("No source files found under {root}"));
             }
-            all_tags.extend(tags);
-        }
 
-        if all_tags.is_empty() {
-            return Ok(format!(
-                "No symbols extracted from {} source files under {root}",
-                sources.len()
-            ));
-        }
+            // Per-file tag extraction (cached). Parse is CPU-bound; the cache
+            // keeps repeated runs cheap.
+            let mut all_tags: Vec<Tag> = Vec::new();
+            let mut file_count = 0_usize;
+            for (abs, rel, lang) in &sources {
+                let tags = extract_cached(abs, rel, *lang);
+                if !tags.is_empty() {
+                    file_count += 1;
+                }
+                all_tags.extend(tags);
+            }
 
-        let scores = pagerank(&all_tags, 0.85, 200, 1e-6);
-        let rendered = render_map(&all_tags, &scores, args.max_tokens);
-        Ok(format!(
-            "{rendered}\n\n(scanned {file_count} files, {total} tags)",
-            total = all_tags.len()
-        ))
+            if all_tags.is_empty() {
+                return Ok(format!(
+                    "No symbols extracted from {} source files under {root}",
+                    sources.len()
+                ));
+            }
+
+            let scores = pagerank(&all_tags, 0.85, 200, 1e-6);
+            let rendered = render_map(&all_tags, &scores, max_tokens);
+            Ok(format!(
+                "{rendered}\n\n(scanned {file_count} files, {total} tags)",
+                total = all_tags.len()
+            ))
+        })
+        .await
+        .map_err(|e| CoreError::ToolError(format!("repo_map task failed: {e}")))?
     }
 }
 

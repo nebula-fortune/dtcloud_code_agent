@@ -42,21 +42,22 @@ struct Args {
 }
 
 impl TaskList {
-    fn load(session_id: &str) -> Self {
+    async fn load(session_id: &str) -> Self {
         let path = todos_dir().join(format!("{session_id}.json"));
-        if let Ok(data) = std::fs::read_to_string(&path) {
-            serde_json::from_str(&data).unwrap_or_default()
-        } else {
-            TaskList::default()
+        match tokio::fs::read_to_string(&path).await {
+            Ok(data) => serde_json::from_str(&data).unwrap_or_default(),
+            Err(_) => TaskList::default(),
         }
     }
 
-    fn save(&self, session_id: &str) {
+    async fn save(&self, session_id: &str) {
         let dir = todos_dir();
-        let _ = std::fs::create_dir_all(&dir);
+        if tokio::fs::create_dir_all(&dir).await.is_err() {
+            return;
+        }
         let path = dir.join(format!("{session_id}.json"));
         if let Ok(data) = serde_json::to_string_pretty(self) {
-            let _ = crate::fs_atomic::atomic_write_sync(&path, data.as_bytes());
+            let _ = crate::fs_atomic::atomic_write(&path, data.as_bytes()).await;
         }
     }
 
@@ -239,7 +240,7 @@ impl Tool for TodoWrite {
         })?;
 
         let session = current_session_id();
-        let mut task_list = TaskList::load(&session);
+        let mut task_list = TaskList::load(&session).await;
 
         match args.action.as_str() {
             "add" | "subtask" => {
@@ -273,7 +274,7 @@ impl Tool for TodoWrite {
                     done: false,
                     parent_id,
                 });
-                task_list.save(&session);
+                task_list.save(&session).await;
                 Ok(format!("✅ Task T{} added: {}", id, desc))
             }
 
@@ -295,7 +296,7 @@ impl Tool for TodoWrite {
                         args.id
                     )));
                 }
-                task_list.save(&session);
+                task_list.save(&session).await;
                 Ok(format!("✅ Task T{} completed: {}", args.id, desc))
             }
 
@@ -310,7 +311,7 @@ impl Tool for TodoWrite {
                     .tasks
                     .retain(|t| t.id != args.id && !is_subtask_of(&args.id, &t.id));
                 if task_list.tasks.len() < len_before {
-                    task_list.save(&session);
+                    task_list.save(&session).await;
                     let removed = len_before - task_list.tasks.len();
                     if removed > 1 {
                         Ok(format!(

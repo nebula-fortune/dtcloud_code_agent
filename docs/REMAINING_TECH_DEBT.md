@@ -43,21 +43,37 @@
 `/skill` 等非 run 路径的回退（彻底移除需把 3 处 `/skill` handler 也纳入
 task_local 作用域，留后续）。并发 `run()` 的串台已消除。
 
-## 3. `std::fs` / 同步阻塞 sweep（大 / 机械）— 部分完成
+## 3. `std::fs` / 同步阻塞 sweep（大 / 机械）— ✅ 已完成
 
 `async fn execute` 内直接用 `std::fs` / `std::process::Command` 同步 IO 会阻塞
 tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write_file.rs`(tokio::fs)。
 
-**已完成**：
-- ✅ `glob_tool.rs`（commit `c842d98`）：`glob::glob_with` 同步遍历改 `spawn_blocking`。
-- ✅ `grep_tool.rs`：经核查**早已是异步**（全程 `tokio::fs`），原清单描述过时，无需改。
+**已完成（本轮）**：
+- ✅ `apply_patch.rs`：`std::fs::read_to_string` / `exists` → `tokio::fs`；
+  `atomic_write_sync` → 异步 `atomic_write`。
+- ✅ `read_image.rs`：`metadata` / `read` → `tokio::fs`；尺寸猜测改为「tokio 读
+  有界前缀 → 内存解析」（`guess_dimensions_from_bytes`），不再路径读。
+- ✅ `todowrite.rs`：`TaskList::load/save` 改异步（`tokio::fs` + 异步 `atomic_write`）。
+- ✅ `memory_tools.rs`（remember/recall/forget）：`Memory::load`（rusqlite，`Connection`
+  非 Send）整段包 `spawn_blocking`，绝不在 async 上下文持同步 DB 连接。
+- ✅ `dtcloud_server.rs`：全部 `std::fs` → `tokio::fs`，`kill` → `tokio::process::Command`，
+  `read_running_pid` / `read_db_name` 改异步。
+- ✅ `dtcloud_validate.rs`：manifest/pid/conf 的 `exists`/`read_to_string` → `tokio::fs`；
+  抽 `is_server_running` 异步 helper（含 `kill -0`）。
+- ✅ `dtcloud_scaffold.rs`：`write_file` 改异步 + `create_dir_all`/vue/dart 写入 → `tokio::fs`。
+- ✅ `tool-codegraph/repo_map.rs`：全仓 walk + 逐文件 parse + pagerank 整段包
+  `spawn_blocking`（大仓可跑数秒）。
 
-**仍待办**（纯文件读写换 `tokio::fs`；CPU/遍历密集块包 `spawn_blocking`）：
-`search_replace.rs`、`apply_patch.rs`、`ls.rs`、`read_image.rs`、`todowrite.rs`、
-`use_skill.rs`、`memory_tools.rs`、`dtcloud_scaffold.rs` / `dtcloud_server.rs` /
-`dtcloud_validate.rs`、`crates/tool-codegraph/src/{list_symbols,read_symbol,
-find_references,trace_callers,trace_callees,trace_chain,blast_radius,file_deps,
-lsp_query,repo_map}.rs`
+**核查后确认本就异步、无需改**（原清单过时）：
+- `search_replace.rs`、`ls.rs`：生产路径已是 `tokio::fs`（仅测试用 `std::fs`）。
+- `use_skill.rs`：execute 委托 `core::skills` 异步加载；本文件无生产同步 IO。
+- codegraph：`trace_chain`/`trace_callers`/`trace_callees`/`find_references`/
+  `file_deps`/`blast_radius`/`read_symbol`/`list_symbols` 均已是 `tokio::fs`。
+- `lsp_query.rs`：LSP 子进程已用 `tokio::process`（`LspClient`）；`pick_anchor` 是
+  作者刻意的单层浅扫（开销可忽略），保留。
+
+**残留（非 execute 路径，低优先级）**：`read_image.rs::save_clipboard_image`
+（独立同步 helper，由剪贴板同步调用方使用）仍用 `std::fs`，按需保留。
 
 ---
 

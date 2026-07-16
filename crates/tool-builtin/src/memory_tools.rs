@@ -41,9 +41,20 @@ impl Tool for Remember {
         let args: RememberArgs = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
-        let mut mem = dtcloud_code_memory::Memory::load();
-        mem.remember(&args.key, &args.value);
-        Ok(format!("Remembered: {} = {}", args.key, args.value))
+        let key = args.key.clone();
+        let value = args.value.clone();
+        // Memory::load opens a synchronous rusqlite connection (Connection is
+        // !Send) — run load + op on a blocking thread so we never hold it
+        // across an await or block the async runtime.
+        tokio::task::spawn_blocking(move || {
+            let mut mem = dtcloud_code_memory::Memory::load();
+            mem.remember(&args.key, &args.value);
+        })
+        .await
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("memory task failed: {e}"))
+        })?;
+        Ok(format!("Remembered: {} = {}", key, value))
     }
 }
 
@@ -81,18 +92,26 @@ impl Tool for Recall {
         let args: RecallArgs = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
-        let mem = dtcloud_code_memory::Memory::load();
-        if let Some(value) = mem.recall(&args.key) {
-            Ok(value.to_string())
-        } else {
-            let results = mem.search(&args.key);
-            if results.is_empty() {
-                Ok(format!("No memory found for '{}'", args.key))
+        // rusqlite is synchronous + !Send → run on a blocking thread.
+        tokio::task::spawn_blocking(move || {
+            let mem = dtcloud_code_memory::Memory::load();
+            if let Some(value) = mem.recall(&args.key) {
+                value
             } else {
-                let lines: Vec<String> = results.iter().map(|(k, v)| format!("{k}: {v}")).collect();
-                Ok(format!("Search results:\n{}", lines.join("\n")))
+                let results = mem.search(&args.key);
+                if results.is_empty() {
+                    format!("No memory found for '{}'", args.key)
+                } else {
+                    let lines: Vec<String> =
+                        results.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+                    format!("Search results:\n{}", lines.join("\n"))
+                }
             }
-        }
+        })
+        .await
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("memory task failed: {e}"))
+        })
     }
 }
 
@@ -130,12 +149,19 @@ impl Tool for Forget {
         let args: ForgetArgs = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
-        let mut mem = dtcloud_code_memory::Memory::load();
-        if mem.forget(&args.key) {
-            Ok(format!("Forgot: {}", args.key))
-        } else {
-            Ok(format!("Key '{}' not found in memory", args.key))
-        }
+        // rusqlite is synchronous + !Send → run on a blocking thread.
+        tokio::task::spawn_blocking(move || {
+            let mut mem = dtcloud_code_memory::Memory::load();
+            if mem.forget(&args.key) {
+                format!("Forgot: {}", args.key)
+            } else {
+                format!("Key '{}' not found in memory", args.key)
+            }
+        })
+        .await
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("memory task failed: {e}"))
+        })
     }
 }
 

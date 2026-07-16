@@ -73,14 +73,14 @@ impl Tool for ApplyPatch {
         })?;
 
         let file_path = Path::new(&args.path);
-        if !file_path.exists() {
+        if !tokio::fs::try_exists(file_path).await.unwrap_or(false) {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
                 "File not found: {}",
                 args.path
             )));
         }
 
-        let content = std::fs::read_to_string(file_path).map_err(|e| {
+        let content = tokio::fs::read_to_string(file_path).await.map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!(
                 "Cannot read {}: {}",
                 args.path, e
@@ -114,7 +114,8 @@ impl Tool for ApplyPatch {
                     modified.push('\n');
                 }
                 if modified != content {
-                    crate::fs_atomic::atomic_write_sync(file_path, modified.as_bytes())
+                    crate::fs_atomic::atomic_write(file_path, modified.as_bytes())
+                        .await
                         .map_err(|e| {
                             dtcloud_code_core::error::CoreError::ToolError(format!(
                                 "Cannot write {}: {}",
