@@ -6,7 +6,7 @@ pub enum SlashCommandResult {
 pub async fn handle_slash_command(
     input: &str,
     bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
-    agent: &std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>,
+    state: &std::sync::Arc<super::ReplState>,
     bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
 ) -> SlashCommandResult {
     match input {
@@ -51,10 +51,12 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/clear" => {
-            let mut agent_lock = agent.lock().await;
-            agent_lock.clear_session();
-            drop(agent_lock);
-            eprintln!("\x1b[36m对话已清除。\x1b[0m");
+            // Create a fresh foreground session (decoupled from the prior
+            // conversation). History stays on disk under the old id.
+            match state.new_foreground().await {
+                Ok(_) => eprintln!("\x1b[36m对话已清除（新会话）。\x1b[0m"),
+                Err(e) => eprintln!("\x1b[31m清除失败: {e}\x1b[0m"),
+            }
             SlashCommandResult::Continue
         }
         s if s.starts_with("/image") => {
@@ -70,11 +72,17 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         s if s.starts_with("/bg") => {
-            handle_bg_command(s, bg_manager, agent, bg_tx).await;
+            handle_bg_command(s, bg_manager, state, bg_tx).await;
             SlashCommandResult::Continue
         }
         "/undo" => {
-            let wf = agent.lock().await.git_workflow.clone();
+            let wf = match state.fg_agent().await {
+                Ok(a) => a.lock().await.git_workflow.clone(),
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
             let result = match wf {
                 Some(wf) => {
                     tokio::task::spawn_blocking(move || wf.undo())
@@ -91,7 +99,13 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/diff" => {
-            let wf = agent.lock().await.git_workflow.clone();
+            let wf = match state.fg_agent().await {
+                Ok(a) => a.lock().await.git_workflow.clone(),
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
             let diff = match wf {
                 Some(wf) => tokio::task::spawn_blocking(move || wf.diff())
                     .await
@@ -106,7 +120,13 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/changes" => {
-            let wf = agent.lock().await.git_workflow.clone();
+            let wf = match state.fg_agent().await {
+                Ok(a) => a.lock().await.git_workflow.clone(),
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
             let log = match wf {
                 Some(wf) => tokio::task::spawn_blocking(move || wf.log(10))
                     .await
@@ -127,7 +147,13 @@ pub async fn handle_slash_command(
             // `/discard <path>` — per-file revert to HEAD (Edit History 档A).
             // Without an arg, list the changed files so the user can pick.
             let arg = s.strip_prefix("/discard").unwrap_or("").trim();
-            let wf = agent.lock().await.git_workflow.clone();
+            let wf = match state.fg_agent().await {
+                Ok(a) => a.lock().await.git_workflow.clone(),
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
             if arg.is_empty() {
                 let list = match wf {
                     Some(wf) => tokio::task::spawn_blocking(move || wf.changed_files())
@@ -162,6 +188,13 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/cost" => {
+            let agent = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
             let agent_lock = agent.lock().await;
             let (prompt, completion) = agent_lock.token_usage();
             let total = prompt + completion;
@@ -172,6 +205,13 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/context" => {
+            let agent = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
             let agent_lock = agent.lock().await;
             let (msgs, tokens) = agent_lock.context_stats();
             drop(agent_lock);
@@ -199,12 +239,32 @@ pub async fn handle_slash_command(
                 dtcloud_code_core::distill::distill_prompt(),
                 dtcloud_code_core::distill::distill_task(focus),
             );
-            let id = bg_manager.spawn(task, agent.clone(), bg_tx.clone());
+            // Fresh session so the background distill runs decoupled from the
+            // foreground (doesn't block the REPL, doesn't pollute the main
+            // conversation) — same rationale as /bg.
+            let bg_agent = match state.manager.create_new().await {
+                Ok((_id, a)) => a,
+                Err(e) => {
+                    eprintln!("\x1b[31mdistill 创建会话失败: {e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
+            let id = bg_manager.spawn(task, bg_agent, bg_tx.clone());
             eprintln!("\x1b[1;36m[distill bg #{id} spawned]\x1b[0m 回顾近期工作流并打包高置信度候选为 skill/command。用 /bg list 查进度。");
             SlashCommandResult::Continue
         }
         "/compact" => {
             eprintln!("\x1b[90m正在压缩上下文...\x1b[0m");
+            // Resolve the foreground agent once; the three phases below each
+            // briefly take its lock. fg_agent returns a cached Arc after the
+            // first build, so this is cheap.
+            let agent = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
             // Split compaction into three phases so the slow LLM summarize
             // runs WITHOUT the agent lock: phase 1 (partition+archive) and
             // phase 3 (apply) each briefly take the lock, but phase 2 (the
@@ -296,11 +356,11 @@ pub async fn handle_slash_command(
                     eprintln!("\x1b[33m会话 {id} 不存在或为空。\x1b[0m");
                 }
                 Ok(_msgs) => {
-                    let mut a = agent.lock().await;
-                    let _ = a.load_session_from(id);
-                    drop(a);
+                    // Switch the foreground id; the manager revives history on
+                    // the next fg_agent() call (load_session_from under the hood).
+                    state.set_foreground(id).await;
                     eprintln!(
-                        "\x1b[1;36m已恢复会话 {}\x1b[0m  (继续对话)",
+                        "\x1b[36m已切换到会话 {}（历史将按需载入）。\x1b[0m",
                         id.chars().take(16).collect::<String>()
                     );
                 }
@@ -358,7 +418,7 @@ fn print_slash_help() {
 pub async fn handle_bg_command(
     input: &str,
     bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
-    agent: &std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>,
+    state: &std::sync::Arc<super::ReplState>,
     bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
 ) {
     let rest = input.trim().strip_prefix("/bg").unwrap_or("").trim();
@@ -402,7 +462,16 @@ pub async fn handle_bg_command(
         eprintln!("\x1b[31m后台会话已满（最多16个）。请先删除一个。\x1b[0m");
         return;
     }
-    let id = bg_manager.spawn(rest.to_string(), agent.clone(), bg_tx.clone());
+    // Fresh session so the background task runs decoupled from the foreground
+    // (doesn't block the REPL, doesn't pollute the main conversation).
+    let bg_agent = match state.manager.create_new().await {
+        Ok((_id, a)) => a,
+        Err(e) => {
+            eprintln!("\x1b[31mbg 创建会话失败: {e}\x1b[0m");
+            return;
+        }
+    };
+    let id = bg_manager.spawn(rest.to_string(), bg_agent, bg_tx.clone());
     eprintln!("\x1b[1;36m[bg #{id} spawned]\x1b[0m {rest}");
 }
 

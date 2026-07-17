@@ -2,10 +2,87 @@
 
 use crate::commands::editor::edit_with_external_editor;
 use std::io::{self, BufRead, Write};
+use std::sync::Arc;
 
 mod handlers;
 
 pub use handlers::{handle_slash_command, SlashCommandResult};
+
+use dtcloud_code_core::error::Result as CoreResult;
+use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
+
+/// Builds a fully-configured REPL agent per session_id (replicates today's
+/// `chat()` assembly, incl. git_workflow which serve/feishu factories omit).
+pub struct ChatAgentFactory {
+    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    pub registry: Arc<dtcloud_code_core::tool::Registry>,
+    pub config: Arc<dtcloud_code_config::Config>,
+    pub system_prompt: String,
+    pub yolo: bool,
+    pub max_steps: u32,
+    pub max_subagent_depth: u32,
+    pub context_window: u32,
+    pub auto_mode: bool,
+}
+
+impl AgentFactory for ChatAgentFactory {
+    fn build(&self, session_id: &str) -> CoreResult<dtcloud_code_core::agent::Agent> {
+        let agent_config = dtcloud_code_core::agent::AgentConfig {
+            max_steps: self.max_steps,
+            system_prompt: self.system_prompt.clone(),
+            session_id: session_id.to_string(),
+            max_subagent_depth: self.max_subagent_depth,
+            context_window: self.context_window,
+            auto_mode: self.auto_mode,
+        };
+        let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+        let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
+        let mut agent = dtcloud_code_core::agent::Agent::new(
+            self.provider.clone(),
+            self.registry.clone(),
+            agent_config,
+        );
+        if let Some(gate) =
+            super::build_permission_gate(&self.config, self.yolo, approval_policy, sandbox_mode)
+        {
+            agent = agent.with_permission_gate_arc(Some(gate));
+        }
+        agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
+        agent = agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
+        agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        agent = agent.with_git_workflow(std::sync::Arc::new(
+            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
+        ));
+        Ok(agent)
+    }
+}
+
+/// REPL state: a per-session pool + the current foreground session id.
+pub struct ReplState {
+    pub manager: Arc<SessionManager>,
+    pub current_sid: Arc<tokio::sync::Mutex<String>>,
+}
+
+impl ReplState {
+    /// The foreground agent (routed by current_sid; built+revived on first use).
+    pub async fn fg_agent(
+        &self,
+    ) -> CoreResult<Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>> {
+        let sid = self.current_sid.lock().await.clone();
+        self.manager.get_or_create(&sid).await
+    }
+    /// Create a fresh session and make it the foreground (used by /clear).
+    pub async fn new_foreground(&self) -> CoreResult<String> {
+        let (id, _agent) = self.manager.create_new().await?;
+        *self.current_sid.lock().await = id.clone();
+        Ok(id)
+    }
+    /// Switch foreground to an existing session id (/resume).
+    pub async fn set_foreground(&self, id: &str) {
+        *self.current_sid.lock().await = id.to_string();
+    }
+}
 
 /// 校验要恢复的会话 id 是否存在；不存在则给出友好错误。
 fn ensure_session_exists(id: &str) -> anyhow::Result<()> {
@@ -39,96 +116,71 @@ pub async fn chat(
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
 
-    // Build permission gate. Chat is interactive, so an `ask` policy prompts
-    // (with session-grant memoization). Defaults to Codex-style workspace-write
-    // + untrusted; --yolo still shortcuts to no gate.
-    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-    let permission_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
+    // System prompt (vision notice + DTCloud context) — built once, shared by
+    // every session's agent via the factory.
+    let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+        &super::default_system_prompt(),
+    );
+    let vision_notice = super::build_vision_notice(&config, &provider_entry);
+    if !vision_notice.is_empty() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&vision_notice);
+    }
+    if let Some(ctx) = tokio::task::spawn_blocking(dtcloud_code_core::dtcloud::build_dtcloud_context)
+        .await
+        .ok()
+        .flatten()
+    {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    }
 
-    // Build agent config with session persistence and project instructions.
-    let session_id = match resume {
+    let factory = Arc::new(ChatAgentFactory {
+        provider: provider.clone(),
+        registry: registry.clone(),
+        config: Arc::new(config.clone()),
+        system_prompt,
+        yolo,
+        max_steps: max_steps.unwrap_or(config.agent.max_steps),
+        max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
+    });
+    let manager = Arc::new(SessionManager::new(factory)); // single user: no cap
+
+    // Initial foreground session: resume id, else fresh.
+    let initial_sid = match resume {
         Some(id) => {
             ensure_session_exists(id)?;
             id.to_string()
         }
         None => dtcloud_code_core::session_store::new_session_id(),
     };
-    let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-        &super::default_system_prompt(),
-    );
-    // Inject the vision-capability notice (mimo `system.ts` parity).
-    let vision_notice = super::build_vision_notice(&config, &provider_entry);
-    if !vision_notice.is_empty() {
-        system_prompt.push_str("\n\n");
-        system_prompt.push_str(&vision_notice);
-    }
-    // Inject DTCloud environment context (framework path, addons_ai dir,
-    // module reuse index). Non-DTCloud projects: no-op.
-    if let Some(ctx) = tokio::task::spawn_blocking(
-        dtcloud_code_core::dtcloud::build_dtcloud_context,
-    )
-    .await
-    .ok()
-    .flatten() {
-        system_prompt.push_str("\n\n");
-        system_prompt.push_str(&ctx);
-    }
-    let agent_config = dtcloud_code_core::agent::AgentConfig {
-        max_steps: max_steps.unwrap_or(config.agent.max_steps),
-        system_prompt,
-        session_id,
-        max_subagent_depth: config.agent.max_subagent_depth,
-        context_window: config.agent.context_window,
-        auto_mode: auto || config.agent.auto_mode,
-    };
+    let state = Arc::new(ReplState {
+        manager: manager.clone(),
+        current_sid: Arc::new(tokio::sync::Mutex::new(initial_sid.clone())),
+    });
+    // Prime the foreground agent (build + revive history) so the welcome/title
+    // path has it ready; errors here are non-fatal.
+    let _ = state.fg_agent().await;
 
-    // Create agent (shared via Arc<Mutex> so BgManager can spawn tasks on it).
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    if let Some(gate) = permission_gate {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    agent = agent.with_sandbox(super::build_sandbox(
-        &config,
-        dtcloud_code_permission::SandboxMode::default(),
-    ));
-    agent = agent.with_network_sandbox(super::build_network_sandbox(
-        &config,
-        dtcloud_code_permission::SandboxMode::default(),
-    ));
-    // Wire subagent capability.
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    // Wire git-centric workflow (auto-commit + /undo=git reset, /diff=git diff).
-    {
-        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        agent = agent.with_git_workflow(std::sync::Arc::new(
-            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
-        ));
-    }
-    // 恢复历史会话：把磁盘上的历史消息载入内存 session。
-    // restore_session 只读取，不会重复持久化（仅新消息走 persist_message）。
-    if resume.is_some() {
-        if let Err(e) = agent.restore_session() {
-            eprintln!("⚠ 恢复会话失败: {e}");
-        }
-    }
-    let agent: std::sync::Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>> =
-        std::sync::Arc::new(tokio::sync::Mutex::new(agent));
-
-    // Wire up Ctrl-C (use a dedicated token; agent is behind the mutex now).
-    // 同时取出 agent 的取消令牌：Ctrl-C 既要打断当前 turn（agent 运行循环），
-    // 也要在下一轮 REPL 检查本地 cancel 跳出。此前仅置位本地 flag，agent
-    // turn 仍会跑完 → 用户感觉 "Ctrl-C 没反应"。
-    let agent_cancel = {
-        let a = agent.lock().await;
-        a.cancel_token()
+    // Cancel: a shared mutable slot holding the current foreground agent's
+    // token, refreshed each loop iteration so Ctrl-C works across /clear
+    // switches. `cancel_token()` lives on `Agent`, so we lock to read it.
+    let initial_cancel = match state.fg_agent().await {
+        Ok(a) => a.lock().await.cancel_token(),
+        Err(_) => tokio_util::sync::CancellationToken::new(),
     };
+    let current_cancel: Arc<std::sync::Mutex<tokio_util::sync::CancellationToken>> =
+        Arc::new(std::sync::Mutex::new(initial_cancel));
     let cancel = tokio_util::sync::CancellationToken::new();
     let cancel_clone = cancel.clone();
+    let cc_for_handler = current_cancel.clone();
     ctrlc::set_handler(move || {
         cancel_clone.cancel();
-        agent_cancel.cancel();
+        if let Ok(t) = cc_for_handler.lock() {
+            t.cancel();
+        }
     })?;
 
     // Background session manager + completion notifications.
@@ -192,11 +244,19 @@ pub async fn chat(
             dtcloud_code_core::distill::AutoDistillDecision::Spawn => {
                 if !bg_manager.is_full() {
                     let task = dtcloud_code_core::distill::auto_distill_task();
-                    let id = bg_manager.spawn(task, agent.clone(), bg_tx.clone());
-                    eprintln!(
-                        "\x1b[1;36m[auto-distill bg #{id} spawned]\x1b[0m \x1b[2m(interval {}d, 后台回顾近期工作流并打包高置信度候选为 skill/command;用 /bg list 查进度,改 [distill].auto=false 可关)\x1b[0m",
-                        config.distill.interval_days
-                    );
+                    // Fresh session so the background distill runs decoupled
+                    // from the foreground (doesn't block the REPL, doesn't
+                    // pollute the main conversation).
+                    match state.manager.create_new().await {
+                        Ok((_id, bg_agent)) => {
+                            let id = bg_manager.spawn(task, bg_agent, bg_tx.clone());
+                            eprintln!(
+                                "\x1b[1;36m[auto-distill bg #{id} spawned]\x1b[0m \x1b[2m(interval {}d, 后台回顾近期工作流并打包高置信度候选为 skill/command;用 /bg list 查进度,改 [distill].auto=false 可关)\x1b[0m",
+                                config.distill.interval_days
+                            );
+                        }
+                        Err(e) => eprintln!("\x1b[31mauto-distill 创建会话失败: {e}\x1b[0m"),
+                    }
                 }
             }
             dtcloud_code_core::distill::AutoDistillDecision::Skip(reason) => {
@@ -298,11 +358,19 @@ pub async fn chat(
                         build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
                     let sb = super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
                     let net = super::build_network_sandbox(&config, preset.sandbox);
-                    let mut a = agent.lock().await;
-                    a.set_permission_gate(gate);
-                    a.set_sandbox(sb);
-                    a.set_network_sandbox(net);
-                    drop(a);
+                    {
+                        let fg = match state.fg_agent().await {
+                            Ok(a) => a,
+                            Err(e) => {
+                                eprintln!("\x1b[31m{e}\x1b[0m");
+                                continue;
+                            }
+                        };
+                        let mut a = fg.lock().await;
+                        a.set_permission_gate(gate);
+                        a.set_sandbox(sb);
+                        a.set_network_sandbox(net);
+                    }
                     eprintln!("\x1b[1;36m模式已切换 → {}\x1b[0m", preset.label());
                 }
                 Ok(None) => {
@@ -341,7 +409,14 @@ pub async fn chat(
                         &extra_dirs,
                     );
                     let net = super::build_network_sandbox(&config, identity.preset.sandbox);
-                    let mut a = agent.lock().await;
+                    let fg = match state.fg_agent().await {
+                        Ok(a) => a,
+                        Err(e) => {
+                            eprintln!("\x1b[31m{e}\x1b[0m");
+                            continue;
+                        }
+                    };
+                    let mut a = fg.lock().await;
                     a.set_permission_gate(gate);
                     a.set_sandbox(sb);
                     a.set_network_sandbox(net);
@@ -420,15 +495,20 @@ pub async fn chat(
                     // 对标参仓 documents.info.agents 查 id 后 draft.update。
                     match dtcloud_code_permission::find_owned(&custom_agents, args) {
                         Some(ident) if !ident.hidden => {
-                            apply_owned_identity(
-                                ident,
-                                &config,
-                                yolo,
-                                &extra_dirs,
-                                &agent,
-                                &mut current_sandbox_mode,
-                            )
-                            .await;
+                            match state.fg_agent().await {
+                                Ok(fg) => {
+                                    apply_owned_identity(
+                                        ident,
+                                        &config,
+                                        yolo,
+                                        &extra_dirs,
+                                        &fg,
+                                        &mut current_sandbox_mode,
+                                    )
+                                    .await;
+                                }
+                                Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
+                            }
                         }
                         Some(ident) => {
                             // hidden 自定义 agent = system-only,不可 `/agent` 切。
@@ -485,7 +565,14 @@ pub async fn chat(
                 let gate = build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
                 let sb = super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
                 let net = super::build_network_sandbox(&config, preset.sandbox);
-                let mut a = agent.lock().await;
+                let fg = match state.fg_agent().await {
+                    Ok(a) => a,
+                    Err(e) => {
+                        eprintln!("\x1b[31m{e}\x1b[0m");
+                        continue;
+                    }
+                };
+                let mut a = fg.lock().await;
                 a.set_permission_gate(gate);
                 a.set_sandbox(sb);
                 a.set_network_sandbox(net);
@@ -505,7 +592,14 @@ pub async fn chat(
             let sb = super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
             let net = super::build_network_sandbox(&config, preset.sandbox);
             {
-                let mut a = agent.lock().await;
+                let fg = match state.fg_agent().await {
+                    Ok(a) => a,
+                    Err(e) => {
+                        eprintln!("\x1b[31m{e}\x1b[0m");
+                        continue;
+                    }
+                };
+                let mut a = fg.lock().await;
                 a.set_permission_gate(gate);
                 a.set_sandbox(sb);
                 a.set_network_sandbox(net);
@@ -536,7 +630,14 @@ pub async fn chat(
                 dtcloud_code_core::plan::plan_prompt(),
                 plan_hint,
             );
-            let mut a = agent.lock().await;
+            let fg = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
+                    continue;
+                }
+            };
+            let mut a = fg.lock().await;
             let result = a.run(&run_input).await;
             drop(a);
             match result {
@@ -592,7 +693,14 @@ pub async fn chat(
                                     current_sandbox_mode,
                                     &extra_dirs,
                                 );
-                                agent.lock().await.set_sandbox(sb);
+                                let fg = match state.fg_agent().await {
+                                    Ok(a) => a,
+                                    Err(e) => {
+                                        eprintln!("\x1b[31m{e}\x1b[0m");
+                                        continue;
+                                    }
+                                };
+                                fg.lock().await.set_sandbox(sb);
                                 eprintln!(
                                     "\x1b[1;36m已添加额外可写目录 → {}\x1b[0m  ({} 个额外目录)",
                                     canonical.display(),
@@ -615,9 +723,16 @@ pub async fn chat(
         // as the menu of known siblings.
         if input == "/model" || input.starts_with("/model ") {
             let args = input.strip_prefix("/model").unwrap_or("").trim();
+            let fg = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    continue;
+                }
+            };
             if args.is_empty() {
                 // No arg: show current + available models.
-                let current = agent.lock().await.model_override().map(str::to_string);
+                let current = fg.lock().await.model_override().map(str::to_string);
                 let default = provider.name();
                 eprintln!("\x1b[1;36m/models:\x1b[0m");
                 if let Some(m) = current {
@@ -635,16 +750,13 @@ pub async fn chat(
                 }
                 eprintln!("  用法: /model <name>  |  /model default  (恢复默认)");
             } else if args == "default" || args == "reset" {
-                agent.lock().await.set_model_override(None);
+                fg.lock().await.set_model_override(None);
                 eprintln!(
                     "\x1b[1;36m模型已恢复为 provider 默认: {}\x1b[0m",
                     provider.name()
                 );
             } else {
-                agent
-                    .lock()
-                    .await
-                    .set_model_override(Some(args.to_string()));
+                fg.lock().await.set_model_override(Some(args.to_string()));
                 eprintln!(
                     "\x1b[1;36m模型已切换 → \x1b[33m{args}\x1b[0m  (provider: {})",
                     provider.name()
@@ -658,8 +770,15 @@ pub async fn chat(
         // `reasoning_effort` field; Anthropic → `thinking.budget_tokens`.
         if input == "/effort" || input.starts_with("/effort ") {
             let args = input.strip_prefix("/effort").unwrap_or("").trim();
+            let fg = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\x1b[31m{e}\x1b[0m");
+                    continue;
+                }
+            };
             if args.is_empty() {
-                let current = agent.lock().await.reasoning_effort();
+                let current = fg.lock().await.reasoning_effort();
                 eprintln!("\x1b[1;36m/effort (reasoning 强度):\x1b[0m");
                 match current {
                     Some(e) => eprintln!("  当前: \x1b[33m{}\x1b[0m", e.as_str()),
@@ -668,10 +787,10 @@ pub async fn chat(
                 eprintln!("  可选: low / medium / high");
                 eprintln!("  用法: /effort <level>  |  /effort default  (恢复默认)");
             } else if args == "default" || args == "reset" {
-                agent.lock().await.set_reasoning_effort(None);
+                fg.lock().await.set_reasoning_effort(None);
                 eprintln!("\x1b[1;36mreasoning effort 已恢复为 provider 默认\x1b[0m");
             } else if let Some(e) = dtcloud_code_core::provider::ReasoningEffort::parse(args) {
-                agent.lock().await.set_reasoning_effort(Some(e));
+                fg.lock().await.set_reasoning_effort(Some(e));
                 eprintln!("\x1b[1;36mreasoning effort → \x1b[33m{}\x1b[0m", e.as_str());
             } else {
                 eprintln!("\x1b[31m未知 effort: {args}\x1b[0m  可选: low / medium / high");
@@ -723,7 +842,14 @@ pub async fn chat(
                     eprintln!("\x1b[1;36mRunning skill: {}\x1b[0m  {}", name, desc);
                     // The resolved template becomes the user's prompt — run it
                     // through the agent as if the user typed it directly.
-                    let mut a = agent.lock().await;
+                    let fg = match state.fg_agent().await {
+                        Ok(a) => a,
+                        Err(e) => {
+                            eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
+                            continue;
+                        }
+                    };
+                    let mut a = fg.lock().await;
                     let result = a.run(&resolved).await;
                     drop(a);
                     match result {
@@ -800,7 +926,7 @@ pub async fn chat(
 
         // Handle slash commands.
         if input.starts_with('/') {
-            match handle_slash_command(&input, &mut bg_manager, &agent, &bg_tx).await {
+            match handle_slash_command(&input, &mut bg_manager, &state, &bg_tx).await {
                 SlashCommandResult::Continue => continue,
                 SlashCommandResult::Quit => break,
             }
@@ -808,7 +934,19 @@ pub async fn chat(
 
         // Run agent.
         let (sid_for_title, _run_errored, run_cancelled) = {
-            let mut agent = agent.lock().await;
+            let fg = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\n\x1b[31m错误:\x1b[0m {e}");
+                    continue;
+                }
+            };
+            let mut agent = fg.lock().await;
+            // Refresh the Ctrl-C slot to this turn's agent token so Ctrl-C
+            // always targets the live foreground (correct across /clear switches).
+            if let Ok(mut slot) = current_cancel.lock() {
+                *slot = agent.cancel_token();
+            }
             let start = std::time::Instant::now();
             let spinner = {
                 use std::io::Write;
@@ -871,7 +1009,11 @@ pub async fn chat(
         }
         // Auto-generate session title after the first successful exchange.
         if let Some(sid) = sid_for_title {
-            let msgs = agent.lock().await.session().messages().to_vec();
+            let fg = match state.fg_agent().await {
+                Ok(a) => a,
+                Err(_) => continue,
+            };
+            let msgs = fg.lock().await.session().messages().to_vec();
             let convo = dtcloud_code_core::session_title::first_exchange_text(&msgs);
             if let Some(convo) = convo {
                 let prompt = dtcloud_code_core::session_title::session_title_prompt(&convo);
