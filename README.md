@@ -23,8 +23,9 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Plan/Build dual agent.** `/plan [task]` enters read-only plan mode with plan file drop to `.dtcloud-code/plans/`. `plan_exit` tool asks user to switch to build mode. Explore subagent allowed in plan mode.
 - **Agent identity.** `/agent [name]` switches full ruleset+prompt+model in one command (build/plan/general/explore/compaction + custom agents from `.dtcloud-code/agents/*.md`).
 - **Plugins.** `/plugin install|list|remove` manages MCP-based plugins from git repos. Plugin marketplace at `https://atomgit.com/atomgit_atomcode/atomcode-plugins-official`.
-- **Background sessions.** `/bg [task]` spawns a background agent; `/bg list`, `/bg drop N` manage sessions.
+- **Background sessions.** `/bg [task]` spawns a background agent on its **own session** (decoupled from the foreground — runs concurrently, doesn't block the REPL or pollute the main conversation); `/bg list`, `/bg drop N` manage sessions.
 - **Session management.** `/sessions` lists all sessions, `/resume <id>` restores a previous session. Auto-generated session titles on first exchange.
+- **Multi-session concurrency.** Each runtime routes by session id through a `SessionManager` (one agent lock per session): serve serves concurrent browser tabs independently (`X-Session-Id` header + `POST /api/session/new`); feishu routes by `chat_id` (concurrent chats); the REPL runs `/bg` on fresh sessions. Different sessions' turns run in parallel; same-session turns serialize. `Agent::run` was not modified — the decoupling is pure lock granularity.
 - **Edit History.** `/discard [path]` reverts a single file to HEAD. TUI Files view (Tab cycle) shows changed files with `d`/`a` keys for discard/accept.
 - **Distill workflow.** `/distill [focus]` auto-extracts high-confidence patterns into reusable skills/commands. Optional auto-distill on session start.
 - **ask_user tool.** Agent can prompt the user for clarification during execution with options or free-form input.
@@ -151,7 +152,7 @@ context_window = 128000        # 0 = use 32K defensive floor; truncates tool out
 
 ```
 crates/
-├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction, auth, memory, skills, bg_session, git_workflow, worktree, hook, loop_guard, truncate, distill, plan, goal, goal_judge, remote, vision
+├── core/                   # Provider/Tool traits, Session, Agent, Coordinator, Compaction, SessionManager (per-session pool), auth, memory, skills, bg_session, git_workflow, worktree, hook, loop_guard, truncate, distill, plan, goal, goal_judge, remote, vision
 ├── config/                 # TOML loading & resolution
 ├── provider-openai/        # OpenAI-compatible streaming impl (SSE)
 ├── provider-claude/        # Anthropic Messages API native impl (SSE)

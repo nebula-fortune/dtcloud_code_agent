@@ -22,6 +22,7 @@
 - **MCP 集成。** 自动加载 `opencode.json` / `mcp.json` 插件，MCP 工具注册到 Agent。
 - **SSH 管理。** 密码/密钥双认证，多连接保存/切换/删除，支持 SSH 远程执行。
 - **DTCloud 面板。** 独立模块管理面板，支持创建/删除/详情查看，chat 命令驱动。
+- **多会话并发。** 每个运行时按 session id 经 `SessionManager` 路由（每会话一把锁）：serve 多标签独立服务（`X-Session-Id` 头 + `POST /api/session/new`）、feishu 按 `chat_id` 路由（多群并发）、REPL 的 `/bg` 跑独立会话。不同会话的 turn 真并行，同会话内串行。`Agent::run` 全程未改——纯锁粒度解耦。
 
 ## 快速开始
 
@@ -139,7 +140,7 @@ cargo build --release  # 发布二进制
 crates/
 ├── cli/                    # main.rs，命令：setup/run/chat/serve/plugin/login/logout
 ├── config/                # TOML 加载与解析
-├── core/                  # Agent、Coordinator、Provider/Tool trait、Session、Compaction、auth、bg_session
+├── core/                  # Agent、Coordinator、Provider/Tool trait、Session、Compaction、SessionManager（每会话池）、auth、bg_session
 │   └── src/agent/         # agent/mod.rs（impl）+ agent/types.rs（类型定义）
 ├── memory/                 # 独立 Memory crate（session持久化、BM25检索）
 ├── permission/            # 策略、门控、沙箱、审批器、Bash安全
