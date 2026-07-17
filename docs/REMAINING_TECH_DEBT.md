@@ -52,7 +52,15 @@ CLI `/compact` handler（`handlers.rs`）改为：持锁取 plan + clone provide
 `cargo check --workspace` + cli 测试 + `npm run build` + vitest（12/12）全绿；多会话并发/cancel
 为人工验证项。已知低优先后续：useSession 启动失败无自动重试、`new_session_handler` 失败仍 200。
 
-**P3-P4（运行时接线）— 待办**：feishu（chat_id 路由）、chat REPL（并发多 agent）。各自独立 spec/PR。
+**P3（feishu 接线）— ✅ 已完成**（commit `0b4eb48`）：feishu webhook 切到 `SessionManager`，
+按飞书 `chat_id` 路由（`FeishuEvent.chat_id`，缺失/空回退 `"feishu-default"`）→ 跨群/跨 DM
+并发 turn，同会话串行。`FeishuAgentFactory` 复刻 feishu 装配（含 webhooks）。顺手修了
+`FeishuEvent::parse` 的 latent bug：真实飞书 payload 的 `content` 是 JSON 编码字符串，
+旧 parser 只认 object 形式（取不到文本）。`cargo check --workspace` + cli 测试（81+9+5+7）全绿。
+webhook 内联超时/重试为现存问题，留后续（需 tenant_token + messages API）。
+
+**P4（chat REPL 接线）— 待办**：把 REPL 从全局 `Arc<Mutex<Agent>>` 切到 `SessionManager`
+（`/new`/`/resume` 变真并发多 agent）。独立 spec/PR。
 
 ## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已修复
 
