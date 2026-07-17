@@ -17,7 +17,8 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
+use dtcloud_code_core::error::Result as CoreResult;
 
 // ── Shared state for the Feishu webhook server ───────────────────────────────
 
@@ -29,10 +30,54 @@ pub struct FeishuCreds {
     pub app_secret: String,
 }
 
-/// Shared state for the Feishu webhook server.
+/// Builds a fully-configured agent per chat_id, replicating today's `feishu()`
+/// startup assembly (incl. webhooks, which the serve factory does not carry).
+pub struct FeishuAgentFactory {
+    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    pub registry: Arc<dtcloud_code_core::tool::Registry>,
+    pub config: Arc<dtcloud_code_config::Config>,
+    pub system_prompt: String,
+    pub yolo: bool,
+    pub max_steps: u32,
+    pub max_subagent_depth: u32,
+    pub context_window: u32,
+    pub auto_mode: bool,
+}
+
+impl AgentFactory for FeishuAgentFactory {
+    fn build(&self, session_id: &str) -> CoreResult<dtcloud_code_core::agent::Agent> {
+        let agent_config = dtcloud_code_core::agent::AgentConfig {
+            max_steps: self.max_steps,
+            system_prompt: self.system_prompt.clone(),
+            session_id: session_id.to_string(),
+            max_subagent_depth: self.max_subagent_depth,
+            context_window: self.context_window,
+            auto_mode: self.auto_mode,
+        };
+        let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+        let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
+        let mut agent = dtcloud_code_core::agent::Agent::new(
+            self.provider.clone(),
+            self.registry.clone(),
+            agent_config,
+        );
+        if let Some(gate) =
+            super::build_permission_gate(&self.config, self.yolo, approval_policy, sandbox_mode)
+        {
+            agent = agent.with_permission_gate_arc(Some(gate));
+        }
+        agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
+        agent = agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
+        agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
+        agent = agent.with_webhooks(crate::commands::build_webhooks(&self.config));
+        Ok(agent)
+    }
+}
+
+/// Shared state for the Feishu webhook server: a per-chat agent pool.
 #[derive(Clone)]
 pub struct FeishuAppState {
-    pub agent: Arc<Mutex<dtcloud_code_core::agent::Agent>>,
+    pub manager: Arc<SessionManager>,
     #[allow(dead_code)] // 飞书 tenant-token 回复路径（WIP）
     pub creds: FeishuCreds,
     pub client: reqwest::Client,
@@ -118,6 +163,8 @@ struct FeishuEvent {
     /// The message_id (for reply via messages API if response_url unavailable).
     #[allow(dead_code)] // 飞书 tenant-token 回复路径（WIP）
     pub message_id: Option<String>,
+    /// The chat_id — used as the session key (one agent per Feishu chat/DM).
+    pub chat_id: String,
 }
 
 impl FeishuEvent {
@@ -136,10 +183,25 @@ impl FeishuEvent {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
+        let chat_id = message
+            .get("chat_id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "feishu-default".to_string());
+
         // Extract text content from various message types.
-        let content = message
-            .get("content")
-            .unwrap_or(&serde_json::Value::Null);
+        // Feishu 发送 `content` 为 JSON 编码的字符串（真实线上格式），
+        // 先解码为对象，使字段提取在字符串/对象两种形态下都能工作。
+        let raw_content = message.get("content").unwrap_or(&serde_json::Value::Null);
+        let parsed_content: serde_json::Value;
+        let content = match raw_content {
+            serde_json::Value::String(s) => {
+                parsed_content = serde_json::from_str(s).unwrap_or(serde_json::Value::Null);
+                &parsed_content
+            }
+            other => other,
+        };
         let message_text = if msg_type == "text" {
             // Text message: {"text": "hello"}
             content
@@ -191,6 +253,7 @@ impl FeishuEvent {
             message_text,
             msg_type,
             message_id,
+            chat_id,
         }
     }
 }
@@ -296,8 +359,19 @@ async fn message_handler(
         message
     );
 
-    // Run the agent.
-    let mut agent = state.agent.lock().await;
+    // Route by Feishu chat_id: each chat/DM gets its own agent (cross-chat
+    // concurrent, same-chat serialized). Reply behavior is unchanged.
+    let chat_id = event.chat_id.clone();
+    let agent = match state.manager.get_or_create(&chat_id).await {
+        Ok(a) => a,
+        Err(e) => {
+            return axum::Json(serde_json::json!({
+                "status": "error",
+                "error": format!("session create failed: {e}"),
+            }));
+        }
+    };
+    let mut agent = agent.lock().await;
     let session_id = agent.session_id().to_string();
 
     let result = agent.run(message).await;
@@ -413,8 +487,6 @@ pub async fn feishu(
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
 
-    // Build agent config.
-    let session_id = dtcloud_code_core::session_store::new_session_id();
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
@@ -423,38 +495,23 @@ pub async fn feishu(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);
     }
-    let agent_config = dtcloud_code_core::agent::AgentConfig {
-        max_steps: max_steps.unwrap_or(config.agent.max_steps),
+
+    let factory = Arc::new(FeishuAgentFactory {
+        provider: provider.clone(),
+        registry: registry.clone(),
+        config: Arc::new(config.clone()),
         system_prompt,
-        session_id,
+        yolo,
+        max_steps: max_steps.unwrap_or(config.agent.max_steps),
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
-    };
-
-    // Build the agent. Non-interactive: approval/sandbox follow serve.rs defaults.
-    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-    let mut agent = dtcloud_code_core::agent::Agent::new(
-        provider.clone(),
-        registry.clone(),
-        agent_config,
-    );
-    if let Some(gate) =
-        super::build_permission_gate(&config, yolo, approval_policy, sandbox_mode)
-    {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    agent = agent.with_sandbox(super::build_sandbox(&config, sandbox_mode));
-    agent =
-        agent.with_network_sandbox(super::build_network_sandbox(&config, sandbox_mode));
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    agent = agent.with_webhooks(crate::commands::build_webhooks(&config));
-    let agent = Arc::new(Mutex::new(agent));
+    });
+    let manager = Arc::new(SessionManager::with_max_sessions(factory, 64));
 
     let http_client = reqwest::Client::new();
     let state = FeishuAppState {
-        agent,
+        manager,
         creds: feishu_creds,
         client: http_client,
     };
@@ -483,4 +540,54 @@ pub async fn feishu(
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_extracts_chat_id() {
+        let payload = serde_json::json!({
+            "event": {
+                "message": {
+                    "chat_id": "oc_test_chat_123",
+                    "msg_type": "text",
+                    "content": "{\"text\":\"hello\"}",
+                }
+            }
+        });
+        let ev = FeishuEvent::parse(&payload);
+        assert_eq!(ev.chat_id, "oc_test_chat_123");
+        assert_eq!(ev.message_text, "hello");
+    }
+
+    #[test]
+    fn parse_missing_chat_id_falls_back_to_default() {
+        let payload = serde_json::json!({
+            "event": {
+                "message": {
+                    "msg_type": "text",
+                    "content": "{\"text\":\"hi\"}",
+                }
+            }
+        });
+        let ev = FeishuEvent::parse(&payload);
+        assert_eq!(ev.chat_id, "feishu-default", "missing chat_id must fall back");
+    }
+
+    #[test]
+    fn parse_empty_chat_id_falls_back_to_default() {
+        let payload = serde_json::json!({
+            "event": {
+                "message": {
+                    "chat_id": "",
+                    "msg_type": "text",
+                    "content": "{\"text\":\"hi\"}",
+                }
+            }
+        });
+        let ev = FeishuEvent::parse(&payload);
+        assert_eq!(ev.chat_id, "feishu-default");
+    }
 }
