@@ -176,7 +176,7 @@ In `chat()`, replace the agent-construction block (mod.rs ~42-117, from `let san
         if let Ok(t) = cc_for_handler.lock() { t.cancel(); }
     })?;
 ```
-(`provider`, `registry`, `provider_entry`, `config`, `resume` are bound above this block — keep those. The old `permission_gate`, `session_id`, `agent_config`, `agent`, `agent_cancel` locals are removed; downstream uses of `agent` become `state` uses in the following steps. `unwrap_or_default()` on the token: `CancellationToken::default()` exists — verify; if not, construct via `tokio_util::sync::CancellationToken::new()`.)
+(`provider`, `registry`, `provider_entry`, `config`, `resume` are bound above this block — keep those. The old `permission_gate`, `session_id`, `agent_config`, `agent`, `agent_cancel` locals are removed; downstream uses of `agent` become `state` uses in the following steps. `CancellationToken` has no `Default` impl — the code uses `unwrap_or_else(|| CancellationToken::new())`.)
 
 - [ ] **Step 3: main run loop — use fg_agent + refresh cancel slot**
 
