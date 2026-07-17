@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { fetchHistory, streamChat, cancelChat } from "../lib/api";
 import type { Message, ToolAnnotation } from "../types";
 
-export function useChat() {
+export function useChat(sessionId: string) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState(false);
   const [currentAssistant, setCurrentAssistant] = useState("");
@@ -37,12 +37,13 @@ export function useChat() {
   }, []);
 
   const loadHistory = useCallback(async () => {
-    const history = await fetchHistory();
+    if (!sessionId) return;
+    const history = await fetchHistory(sessionId);
     if (history.length > 0) {
       msgId.current = history.length;
       setMessages(history);
     }
-  }, []);
+  }, [sessionId]);
 
   useEffect(() => {
     loadHistory();
@@ -51,7 +52,7 @@ export function useChat() {
 
   const send = useCallback(
     async (text: string) => {
-      if (streaming || !text.trim()) return;
+      if (streaming || !text.trim() || !sessionId) return;
 
       const userMsg: Message = {
         role: "user",
@@ -72,7 +73,7 @@ export function useChat() {
       abortRef.current = abortController;
 
       try {
-        for await (const event of streamChat(text, abortController.signal)) {
+        for await (const event of streamChat(sessionId, text, abortController.signal)) {
           switch (event.type) {
             case "text":
               assistantText += event.data;
@@ -135,11 +136,11 @@ export function useChat() {
         stopTimer();
       }
     },
-    [streaming, startTimer, stopTimer]
+    [streaming, sessionId, startTimer, stopTimer]
   );
 
   const stop = useCallback(async () => {
-    await cancelChat();
+    await cancelChat(sessionId);
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;
@@ -158,7 +159,7 @@ export function useChat() {
     }
     setCurrentAssistant("");
     setToolAnnotations([]);
-  }, [currentAssistant, stopTimer]);
+  }, [currentAssistant, sessionId, stopTimer]);
 
   return {
     messages,

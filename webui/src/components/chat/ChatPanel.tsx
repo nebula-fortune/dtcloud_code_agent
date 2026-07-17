@@ -5,7 +5,7 @@ import { InputArea } from "./InputArea";
 import { Icon } from "../common/Icons";
 import { renderMarkdown } from "../../lib/markdown";
 
-export function ChatPanel() {
+export function ChatPanel({ sessionId, onNewSession }: { sessionId: string; onNewSession: () => void }) {
   const {
     messages,
     streaming,
@@ -16,7 +16,7 @@ export function ChatPanel() {
     formatElapsed,
     send,
     stop,
-  } = useChat();
+  } = useChat(sessionId);
 
   const chatRef = useRef<HTMLDivElement>(null);
 
@@ -40,6 +40,13 @@ export function ChatPanel() {
         <span className="text-xs font-semibold uppercase tracking-wide text-muted">
           AI Chat
         </span>
+        <button
+          onClick={onNewSession}
+          className="ml-auto text-xs px-2 py-0.5 rounded border border-border text-muted hover:text-content hover:border-primary transition-colors"
+          title="新建会话"
+        >
+          + 新会话
+        </button>
       </div>
 
       {/* Messages */}

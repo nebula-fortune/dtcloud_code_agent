@@ -4,9 +4,20 @@ interface HistoryResponse {
   messages: Array<{ role: string; content: string }>;
 }
 
-export async function fetchHistory(): Promise<Message[]> {
+const SESSION_HEADER = "X-Session-Id";
+
+/** Create a new session on the server. Returns the new session id. */
+export async function newSession(): Promise<string> {
+  const res = await fetch("/api/session/new", { method: "POST" });
+  if (!res.ok) throw new Error(`session/new HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data.session_id) throw new Error("session/new: no session_id");
+  return data.session_id as string;
+}
+
+export async function fetchHistory(sessionId: string): Promise<Message[]> {
   try {
-    const res = await fetch("/api/chat/history");
+    const res = await fetch("/api/chat/history", { headers: { [SESSION_HEADER]: sessionId } });
     if (!res.ok) return [];
     const data: HistoryResponse = await res.json();
     const messages: Message[] = [];
@@ -24,12 +35,13 @@ export async function fetchHistory(): Promise<Message[]> {
 }
 
 export async function* streamChat(
+  sessionId: string,
   message: string,
   signal?: AbortSignal
 ): AsyncGenerator<StreamEvent> {
   const response = await fetch("/api/chat/stream", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
     body: JSON.stringify({ message }),
     signal,
   });
@@ -62,29 +74,20 @@ export async function* streamChat(
       if (!eventType) continue;
 
       switch (eventType) {
-        case "text":
-          yield { type: "text", data };
-          break;
-        case "reasoning":
-          yield { type: "reasoning", data };
-          break;
-        case "tool_call":
-          yield { type: "tool_call", data: JSON.parse(data) };
-          break;
-        case "tool_result":
-          yield { type: "tool_result", data: JSON.parse(data) };
-          break;
-        case "done":
-          yield { type: "done" };
-          break;
-        case "error":
-          yield { type: "error", data };
-          break;
+        case "text": yield { type: "text", data }; break;
+        case "reasoning": yield { type: "reasoning", data }; break;
+        case "tool_call": yield { type: "tool_call", data: JSON.parse(data) }; break;
+        case "tool_result": yield { type: "tool_result", data: JSON.parse(data) }; break;
+        case "done": yield { type: "done" }; break;
+        case "error": yield { type: "error", data }; break;
       }
     }
   }
 }
 
-export async function cancelChat(): Promise<void> {
-  await fetch("/api/chat/cancel", { method: "POST" }).catch(() => {});
+export async function cancelChat(sessionId: string): Promise<void> {
+  await fetch("/api/chat/cancel", {
+    method: "POST",
+    headers: { [SESSION_HEADER]: sessionId },
+  }).catch(() => {});
 }

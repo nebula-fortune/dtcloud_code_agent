@@ -5,12 +5,14 @@ import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
 import { ChatPanel } from "./components/chat/ChatPanel";
 import { useTheme } from "./hooks/useTheme";
+import { useSession } from "./hooks/useSession";
 import type { SidebarPanel, AppMode } from "./types";
 
 export function App() {
   const [mode, setMode] = useState<AppMode>("build");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>("explorer");
   const { theme, toggleTheme } = useTheme();
+  const { sessionId, startNew } = useSession();
 
   const handlePanelClick = (panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
@@ -68,7 +70,7 @@ export function App() {
 
           {/* AI Chat Panel */}
           <aside className="w-96 bg-surface border-l border-border shrink-0 min-w-0">
-            <ChatPanel />
+            <ChatPanel key={sessionId ?? "loading"} sessionId={sessionId ?? ""} onNewSession={startNew} />
           </aside>
         </div>
 
