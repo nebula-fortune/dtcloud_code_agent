@@ -193,7 +193,7 @@ fn extract_tags(rel_fname: &str, source: &str, lang: Lang) -> Vec<Tag> {
     let name_idx = cap_names.iter().position(|c| *c == "name");
 
     let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+    let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
     let mut out = Vec::new();
     while let Some(m) = matches.next() {
         // In each match: locate the `name` capture (the identifier text) and the

@@ -808,7 +808,7 @@ fn render_task_node(
     let children: Vec<_> = all_tasks
         .iter()
         .filter(|(_, child)| {
-            child.parent_id.as_ref().map_or(false, |p| p == task_id)
+            child.parent_id.as_ref().is_some_and(|p| p == task_id)
         })
         .collect();
 

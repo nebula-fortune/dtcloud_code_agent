@@ -152,10 +152,8 @@ fn format_module_list() -> String {
             m.name, display, summary, m.version, deps, m.source
         ));
     }
-    out.push_str(&format!(
-        "\n用 `dtcloud_modules(action=\"detail\", module=\"模块名\")` 查看详情，\n\
-         用 `dtcloud_modules(action=\"models\", module=\"模块名\")` 查看模型清单。"
-    ));
+    out.push_str("\n用 `dtcloud_modules(action=\"detail\", module=\"模块名\")` 查看详情，\n\
+         用 `dtcloud_modules(action=\"models\", module=\"模块名\")` 查看模型清单。");
     out
 }
 

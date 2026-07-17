@@ -21,7 +21,7 @@ fn is_word_boundary_char(c: char) -> bool {
 /// 在 `line` 中查找符号 `name` 的所有"干净"出现位置：
 /// - 前后均为单词边界字符；
 /// - 前一个字符不能是 `.`（排除 `obj.foo` 方法调用）。
-fn symbol_positions<'a>(line: &'a str, name: &str) -> Vec<usize> {
+fn symbol_positions(line: &str, name: &str) -> Vec<usize> {
     let mut positions = Vec::new();
     if name.is_empty() {
         return positions;
@@ -94,8 +94,7 @@ fn is_comment_line(line: &str) -> bool {
 fn python_block_end(lines: &[&str], start: usize) -> usize {
     let def_indent = leading_indent(lines[start]);
     let mut end = start;
-    for i in (start + 1)..lines.len() {
-        let line = lines[i];
+    for (i, &line) in lines.iter().enumerate().skip(start + 1) {
         if is_blank_line(line) || is_comment_line(line) {
             continue;
         }

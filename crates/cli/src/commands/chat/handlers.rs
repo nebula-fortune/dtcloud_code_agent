@@ -353,7 +353,7 @@ pub async fn handle_slash_command(
             })
             .await
             .unwrap_or_else(|e| {
-                Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+                Err(std::io::Error::other(e.to_string()))
             });
             match msgs {
                 Ok(msgs) if msgs.is_empty() => {

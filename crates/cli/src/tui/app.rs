@@ -1205,8 +1205,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                         })
                                         .await
                                         .unwrap_or_else(|e| {
-                                            Err(std::io::Error::new(
-                                                std::io::ErrorKind::Other,
+                                            Err(std::io::Error::other(
                                                 e.to_string(),
                                             ))
                                         });

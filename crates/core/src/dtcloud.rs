@@ -244,10 +244,10 @@ pub fn detect_database() -> DatabaseStatus {
     let user_exists = db_list.lines().any(|line| {
         line.split('|').next().map(|n| n.trim() == user).unwrap_or(false)
     }) || db_list.lines().any(|line| {
-        line.split('|').next().map(|n| n.trim() == &user).unwrap_or(false)
+        line.split('|').next().map(|n| n.trim() == user).unwrap_or(false)
     });
     let database_exists = db_list.lines().any(|line| {
-        line.split('|').next().map(|n| n.trim() == &db_name || n.trim() == "postgres").unwrap_or(false)
+        line.split('|').next().map(|n| n.trim() == db_name || n.trim() == "postgres").unwrap_or(false)
     }) && Command::new("psql")
         .args(["-h", &host, "-p", &port, "-U", &user, "-d", &db_name, "-c", "SELECT 1"])
         .env("PGPASSWORD", &password)
@@ -389,11 +389,10 @@ pub fn ensure_database() -> Result<bool, String> {
 
     // 用户/数据库不存在 → 创建
     let status = detect_database();
-    if status.psql_available && status.service_running && (!status.user_exists || !status.database_exists) {
-        if ask_confirm("是否自动创建 DTCloud 数据库用户和数据库？", true) {
+    if status.psql_available && status.service_running && (!status.user_exists || !status.database_exists)
+        && ask_confirm("是否自动创建 DTCloud 数据库用户和数据库？", true) {
             create_database_user()?;
         }
-    }
 
     let final_status = detect_database();
     if final_status.is_ready() {
@@ -412,14 +411,12 @@ pub fn database_info() -> Option<String> {
         .unwrap_or(("127.0.0.1".into(), "5432".into(), "dtcloud".into(), "dtcloud".into(), "dtcloud_dev".into()));
 
     if !status.psql_available {
-        return Some(format!(
-            "\n## ⚠ 数据库未安装\n\
+        return Some("\n## ⚠ 数据库未安装\n\
              DTCloud 需要 PostgreSQL。请先安装:\n\
              - Ubuntu/Debian: `sudo apt install postgresql`\n\
              - CentOS/RHEL: `sudo yum install postgresql-server`\n\
              - macOS: `brew install postgresql`\n\
-             或运行 `dtcode init dtcloud` 自动安装。"
-        ));
+             或运行 `dtcode init dtcloud` 自动安装。".to_string());
     }
 
     if !status.is_ready() {
@@ -663,7 +660,7 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
                              然后重新运行。"
                         ))?;
                     if get_pip.status.success() {
-                        let pip_status = Command::new(&venv_path.join("bin").join("python"))
+                        let pip_status = Command::new(venv_path.join("bin").join("python"))
                             .stdin(std::process::Stdio::piped())
                             .arg("-")
                             .spawn()
@@ -714,7 +711,7 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
     // 检查 pip 是否存在
     if !pip.exists() {
         eprintln!("   ⚠ pip 未找到，尝试安装...");
-        let status = Command::new(&venv_path.join("bin").join("python"))
+        let status = Command::new(venv_path.join("bin").join("python"))
             .args(["-m", "ensurepip", "--upgrade", "--default-pip"])
             .status()
             .map_err(|e| format!("pip 安装失败: {e}"))?;
@@ -970,11 +967,10 @@ pub fn ensure_dtcloud_environment() -> Result<bool, String> {
         // 确保 Python 虚拟环境就绪
         let dtcloud_path = dtcloud_base_path();
         let venv_path = dtcloud_path.join(".venv");
-        if !venv_path.join("bin").join("python").exists() {
-            if ask_confirm("是否设置 Python 虚拟环境并安装依赖？", true) {
+        if !venv_path.join("bin").join("python").exists()
+            && ask_confirm("是否设置 Python 虚拟环境并安装依赖？", true) {
                 setup_dtcloud_environment(&dtcloud_path)?;
             }
-        }
         // 确保 PostgreSQL 数据库就绪
         ensure_database()?;
         return Ok(true);

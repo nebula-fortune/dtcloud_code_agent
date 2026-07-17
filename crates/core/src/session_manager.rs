@@ -113,7 +113,7 @@ impl SessionManager {
             let victim = state
                 .last_access
                 .iter()
-                .filter(|(id, _)| state.agents.get(*id).map_or(false, |a| a.try_lock().is_ok()))
+                .filter(|(id, _)| state.agents.get(*id).is_some_and(|a| a.try_lock().is_ok()))
                 .min_by_key(|(_, t)| *t)
                 .map(|(id, _)| id.clone());
             match victim {

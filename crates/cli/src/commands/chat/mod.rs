@@ -949,7 +949,6 @@ pub async fn chat(
             let start = std::time::Instant::now();
             let spinner = {
                 use std::io::Write;
-                let start = start;
                 tokio::task::spawn_blocking(move || {
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(1));

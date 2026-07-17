@@ -115,7 +115,7 @@ mod tests {
     /// Feed `chunks` (as Ok byte slices) through [`sse_line_stream`] and
     /// collect the resulting items.
     async fn run(chunks: Vec<&'static [u8]>) -> Vec<Result<String>> {
-        let src = stream::iter(chunks.into_iter().map(|c| Ok::<_, io::Error>(c)));
+        let src = stream::iter(chunks.into_iter().map(Ok::<_, io::Error>));
         sse_line_stream(src).collect::<Vec<_>>().await
     }
 

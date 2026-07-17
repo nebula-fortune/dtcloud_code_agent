@@ -533,7 +533,7 @@ pub async fn feishu(
     );
     eprintln!("订阅事件: im.message.receive_v1（接收消息）");
     eprintln!("所需权限: im:message:send_as_bot（以应用身份发送消息）");
-    eprint!("按 Ctrl-C 停止。\n");
+    eprintln!("按 Ctrl-C 停止。");
 
     // Start the server.
     let listener = tokio::net::TcpListener::bind(addr).await?;

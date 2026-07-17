@@ -217,7 +217,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
         let model_imports: Vec<String> = args.models.iter()
             .map(|m| {
                 // library.book → library_book（取最后一段，替换 . 为 _）
-                let file_name = m.name.split('.').last().unwrap_or("model").replace('.', "_");
+                let file_name = m.name.split('.').next_back().unwrap_or("model").replace('.', "_");
                 format!("from . import {file_name}")
             })
             .collect();
@@ -225,7 +225,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
 
         // 4. 每个 model 的 Python 文件 + 视图 + 权限
         for model in &args.models {
-            let file_name = model.name.split('.').last().unwrap_or("model").replace('.', "_");
+            let file_name = model.name.split('.').next_back().unwrap_or("model").replace('.', "_");
             let class_name = to_pascal_case(&file_name);
 
             // models/xxx.py
@@ -329,7 +329,7 @@ fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[Mo
         py_str("security/ir.model.access.csv"),
     ];
     for model in models {
-        let file_name = model.name.split('.').last().unwrap_or("model").replace('.', "_");
+        let file_name = model.name.split('.').next_back().unwrap_or("model").replace('.', "_");
         data_entries.push(py_str(&format!("views/{file_name}_views.xml")));
     }
     data_entries.push(py_str("views/menus.xml"));
@@ -459,7 +459,7 @@ fn generate_field_py(f: &FieldDef) -> String {
 
 fn generate_views_xml(model: &ModelDef) -> String {
     let model_name = &model.name;
-    let file_name = model_name.split('.').last().unwrap_or("model");
+    let file_name = model_name.split('.').next_back().unwrap_or("model");
     let _label = if model.description.is_empty() { file_name } else { &model.description };
 
     // 收集简单字段用于 tree/form 视图
@@ -546,7 +546,7 @@ fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> Stri
 
     let mut menu_items = String::new();
     for model in models {
-        let mod_short = model.name.split('.').last().unwrap_or("model");
+        let mod_short = model.name.split('.').next_back().unwrap_or("model");
         let label_raw = if model.description.is_empty() { mod_short.to_string() } else { model.description.clone() };
         let action_id = format!("action_{mod_short}");
         let menu_id = format!("menu_{mod_short}");
@@ -585,7 +585,7 @@ fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> Stri
 fn generate_access_csv(models: &[ModelDef]) -> String {
     let mut rows = String::from("id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n");
     for model in models {
-        let mod_short = model.name.split('.').last().unwrap_or("model");
+        let mod_short = model.name.split('.').next_back().unwrap_or("model");
         let model_xml_id = model.name.replace('.', "_");
         rows.push_str(&format!(
             "access_{mod_short}_user,{mod_short} user,model_{model_xml_id},base.group_user,1,0,0,0\n",
@@ -610,7 +610,7 @@ fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> String {
 
     for model in models {
         let model_dot = &model.name;
-        let mod_short = model_dot.split('.').last().unwrap_or("model");
+        let mod_short = model_dot.split('.').next_back().unwrap_or("model");
         // URL 基路径包含模型短名，避免多模型路由冲突：
         // /api/library/management/book/list vs /api/library/management/loan/list
         let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
@@ -712,7 +712,7 @@ fn generate_test_py(models: &[ModelDef]) -> String {
     }
     let model = &models[0];
     let model_name = &model.name;
-    let file_name = model_name.split('.').last().unwrap_or("model");
+    let file_name = model_name.split('.').next_back().unwrap_or("model");
     let class_name = to_pascal_case(file_name);
 
     format!(
@@ -757,13 +757,12 @@ fn py_str(s: &str) -> String {
 fn py_text(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace("\"\"\"", "\\\"\\\"\\\"")
-        .replace('\n', " ")
-        .replace('\r', " ")
+        .replace(['\n', '\r'], " ")
 }
 
 /// 转义用户串使其可安全出现在单行注释（TS `//` / Dart `///`）中：仅移除换行。
 fn comment_text(s: &str) -> String {
-    s.replace('\n', " ").replace('\r', " ")
+    s.replace(['\n', '\r'], " ")
 }
 
 /// 生成单引号字符串字面量（Dart），转义反斜杠 / 单引号 / 控制字符。
@@ -811,7 +810,7 @@ fn to_pascal_case(s: &str) -> String {
         .collect()
 }
 
-async fn write_file(dir: &PathBuf, name: &str, content: &str, created: &mut Vec<String>) -> Result<()> {
+async fn write_file(dir: &std::path::Path, name: &str, content: &str, created: &mut Vec<String>) -> Result<()> {
     let path = dir.join(name);
     tokio::fs::write(&path, content)
         .await
@@ -844,7 +843,7 @@ fn generate_vue_files(
     // 1. API 模块: src/api/modules/<module>.ts — 为每个模型生成 CRUD API
     let mut api_entries = Vec::new();
     for model in models {
-        let mod_short = model.name.split('.').last().unwrap_or("model");
+        let mod_short = model.name.split('.').next_back().unwrap_or("model");
         let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
         let label_raw = if model.description.is_empty() { mod_short.to_string() } else { model.description.clone() };
         // 标签用于 TS 单行注释，用 comment_text 转义防越界
@@ -954,7 +953,7 @@ const openDrawer = (type: string, row?: any) => {{
 </script>
 "#,
         view_name = view_name,
-        PascalModel = to_pascal_case(primary_model.name.split('.').last().unwrap_or("model")),
+        PascalModel = to_pascal_case(primary_model.name.split('.').next_back().unwrap_or("model")),
         module_name = module_name,
         columns = columns,
     );
@@ -979,7 +978,7 @@ fn generate_dart_api_files(
 
     let pascal = to_pascal_case(module_name); // LibraryBook
     let _model_dot = &models[0].name; // library.book
-    let mod_short = _model_dot.split('.').last().unwrap_or("model");
+    let mod_short = _model_dot.split('.').next_back().unwrap_or("model");
     let api_base = format!("/api/{}/{}", module_name.replace('_', "/"), mod_short);
 
     let mut files = Vec::new();
