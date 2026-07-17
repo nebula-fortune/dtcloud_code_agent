@@ -17,6 +17,7 @@
 | **DTCloud Toolkit** | `ea94e68` | **DTCloud 模块开发工具链（4 工具）+ PostgreSQL + DTCloud-Plus + Flutter** |
 | **Agent 优化** | `0d5859a` | reject_tool 去重 / auto_mode 修复 / UTF-8 panic ×6 / session_store 连接复用+竞态修复 |
 | **UI 重设计** | `5d002c5` | TUI 语义配色 + 桌面版 VS Code 风格布局 + 设计令牌系统 |
+| **并发解耦** | `6521fb4..924c4b0` | 异步 IO 扫荡 + `/compact` 三阶段拆锁（summarize 不持锁）+ `SessionManager` 跨会话真并发（P1 core 池 / P2 serve / P3 feishu / P4 chat REPL）。`Agent::run(&mut self)` 全程未改 |
 
 ---
 

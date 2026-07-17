@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased] — 2026-07-17
+
+### Concurrency: per-session agent pool (cross-session concurrent turns)
+
+Eliminated the global `Arc<Mutex<Agent>>` that serialized whole turns across all sessions in every runtime. A new `core::session_manager::SessionManager` hands out one `Arc<Mutex<Agent>>` per session id — different sessions now run turns **concurrently** while each session still serializes internally. **`Agent::run(&mut self)` was not modified at all** — the decoupling came from lock granularity, not a state-model rewrite.
+
+- **P1 core pool** (`core::session_manager`): `SessionManager` + `AgentFactory`; `get_or_create` (double-checked, dedup-on-insert), `create_new`, `evict`/`delete`, idle-LRU capacity guard. Build+revive run on `spawn_blocking`.
+- **P2 serve**: `AppState` → `SessionManager`; `X-Session-Id` header protocol (missing→400, build-failure→500); `POST /api/session/new`; per-session turn/cancel registry (replaces global `CURRENT_TURN`). SPA threads `session_id` (header + localStorage + 「新建会话」 button, key-remount); inline HTML updated.
+- **P3 feishu**: routes by Feishu `chat_id` (cross-chat concurrent). Fixed a latent `FeishuEvent::parse` bug — real Feishu payloads encode `message.content` as a JSON string (old parser only read object form).
+- **P4 chat REPL**: `/bg`, `/distill`, auto-distill now run on a **fresh session** — decoupled from the foreground (no longer blocks the REPL, no longer pollutes the main conversation). `/clear` clears in place (preserves `/mode`/`/agent`/`/model`); `/resume` switches foreground; Ctrl-C uses a shared mutable cancel-token slot refreshed each loop iteration (works across session switches).
+
+### `/compact` unfreeze
+
+Split compaction into three phases so the slow LLM summarize runs **without** the agent lock: `plan_and_archive` (locked) → `summarize_folded` (lock-free) → `apply_plan` (locked). Capture-and-replay preserves any messages appended by concurrent writers during the summarize window — no data loss.
+
+### Async I/O sweep
+
+Converted blocking `std::fs` / `std::process::Command` in tool `execute` paths to `tokio::fs` / `spawn_blocking` / `tokio::process` (apply_patch, read_image, todowrite, memory_tools (SQLite via spawn_blocking), dtcloud_server/validate/scaffold, repo_map). 154+104 built-in/codegraph tests green.
+
+### Fixes
+
+- `POST /api/session/new` now returns 500 (not 200) on failure.
+- webui `useSession` auto-retries the initial session create (local server self-heal) instead of stranding `sessionId=null`.
+- feishu `FeishuEvent::parse` JSON-string content decoding (see P3).
+
+### Verified
+
+`cargo test --workspace` fully green (core 437, permission 164, tool-builtin 154, tool-codegraph 104, lsp 45, memory 16, cli + integration). Manual items (multi-session concurrency, Ctrl-C across switches) noted in `docs/REMAINING_TECH_DEBT.md`.
+
 ## [0.2.1] — 2026-07-15
 
 ### DTCloud Module Development Toolkit

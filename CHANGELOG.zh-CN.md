@@ -2,6 +2,48 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [Unreleased] — 2026-07-17
+
+### 并发：每 session agent 池（跨会话真并发）
+
+消除每个运行时里把整轮 turn 串行化的全局 `Arc<Mutex<Agent>>`。新增 `core::session_manager::SessionManager`
+按 session id 发放独立的 `Arc<Mutex<Agent>>`——不同 session 的 turn **真并发**，同一 session 内仍串行。
+**`Agent::run(&mut self)` 全程未改**——解耦来自锁粒度，而非状态模型重写。
+
+- **P1 core 池**（`core::session_manager`）：`SessionManager` + `AgentFactory`；`get_or_create`（双重检查、插入去重）、
+  `create_new`、`evict`/`delete`、空闲 LRU 容量守护。建+复活走 `spawn_blocking`。
+- **P2 serve**：`AppState` → `SessionManager`；`X-Session-Id` 头协议（缺→400、建会话失败→500）；
+  `POST /api/session/new`；每 session turn/cancel 注册表（替换全局 `CURRENT_TURN`）。SPA 线程化
+  `session_id`（头 + localStorage + 「新建会话」按钮 + key-remount）；内联 HTML 同步更新。
+- **P3 feishu**：按飞书 `chat_id` 路由（跨群并发）。顺带修了 `FeishuEvent::parse` 的 latent bug——
+  真实飞书 payload 的 `message.content` 是 JSON 编码字符串（旧 parser 只认 object 形式）。
+- **P4 chat REPL**：`/bg`、`/distill`、auto-distill 改跑 **fresh session**——解耦前台（不再冻结 REPL、
+  不再污染主会话）。`/clear` 原地清对话（保留 `/mode`/`/agent`/`/model`）；`/resume` 切前台 id；
+  Ctrl-C 用共享可变 cancel-token 槽 + 每轮刷新（跨 session 切换仍能打断）。
+
+### `/compact` 解冻
+
+压缩拆三阶段，让慢的 LLM summarize **不持** agent 锁：`plan_and_create`（持锁）→ `summarize_folded`
+（不持锁）→ `apply_plan`（持锁）。捕获-重放保留 summarize 窗口期内并发写者追加的消息——不丢消息。
+
+### 异步 IO 扫荡
+
+工具 `execute` 路径里的阻塞 `std::fs` / `std::process::Command` 改 `tokio::fs` / `spawn_blocking` /
+`tokio::process`（apply_patch、read_image、todowrite、memory_tools（SQLite 走 spawn_blocking）、
+dtcloud_server/validate/scaffold、repo_map）。tool-builtin 154 + codegraph 104 测试全绿。
+
+### 修复
+
+- `POST /api/session/new` 失败改返回 500（非 200）。
+- webui `useSession` 初始建会话失败自动重试（本地服务器自愈），不再让 `sessionId=null` 卡死。
+- feishu `FeishuEvent::parse` 的 JSON 字符串 content 解析（见 P3）。
+
+### 验证
+
+`cargo test --workspace` 全绿（core 437、permission 164、tool-builtin 154、tool-codegraph 104、
+lsp 45、memory 16、cli + 集成测试）。人工验证项（多会话并发、Ctrl-C 跨切换）见
+`docs/REMAINING_TECH_DEBT.md`。
+
 ## [0.2.1] — 2026-07-15
 
 ### DTCloud 模块开发工具链

@@ -14,6 +14,7 @@
 | M6 | `cda8219` | 压缩，协调器，斜杠命令，serve web |
 | 联调 | `7b2054d` | 真实 DeepSeek API 端到端验证通过 |
 | TUI | `181444a` | ratatui + crossterm 终端聊天界面 |
+| **并发解耦** | `6521fb4..924c4b0` | 异步 IO 扫荡 + `/compact` 三阶段拆锁（summarize 不持锁）+ `SessionManager` 跨会话真并发（P1 core 池 / P2 serve / P3 feishu / P4 chat REPL）。`Agent::run(&mut self)` 全程未改 |
 
 ---
 

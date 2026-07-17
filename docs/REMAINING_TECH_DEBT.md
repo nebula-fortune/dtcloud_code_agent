@@ -1,8 +1,9 @@
-# 待办：剩余架构性改进
+# 技术债：剩余架构性改进
 
-> 本文件记录经两轮深度代码审查后**仍未处理**的大型架构性改进。前两轮已修复
-> ~70 处问题（安全 / 正确性 / 性能 / 异步阻塞），状态稳定；以下各项**风险或
-> 体积较大**，建议各自作为独立 PR、单独评审与充分验证，不要在快速批次里赶。
+> 本文件记录经多轮深度代码审查后的架构性改进。**三大架构项（§1 Mutex 解耦、
+> §2 session_id 竞态、§3 同步阻塞 sweep）已全部完成**（2026-07-17）。
+> 下面保留各项的完成记录 + 仍待处理的低优先级后续（多为人工验证项或需外部联调的增强）。
+> 详见各节内的 ✅ 标记与「残留/后续」说明。
 
 ## 1. ~~`tokio::Mutex<Agent>` 跨整轮持锁~~ — ✅ 全部解决（`/compact` 解冻 + SessionManager 全运行时接线 P1-P4）
 
@@ -71,8 +72,9 @@ Ctrl-C 跨切换为人工验证项。
 
 **§1-b 全部完成**：P1（core 池）+ P2（serve）+ P3（feishu）+ P4（chat REPL）四个运行时均已从
 全局 `Arc<Mutex<Agent>>` 切到 `SessionManager`（每 session 一把锁），`run(&mut self)` 全程未改。
-原 §1-b 项（`tokio::Mutex<Agent>` 跨整轮持锁）在所有持锁点已解决。剩余仅为各运行时标注的低优
-后续（webhook 超时、useSession 重试、`new_session_handler` 状态码等），不再是架构性阻塞。
+原 §1-b 项（`tokio::Mutex<Agent>` 跨整轮持锁）在所有持锁点已解决。**唯一残留**：feishu webhook
+内联超时/重试（需 tenant_token + messages API + 真实飞书应用联调，**已搁置**）；其余低优后续
+（useSession 启动重试、`new_session_handler` 状态码、REPL `/clear` 保留设置、pool 上限）均已处理。
 
 ## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已修复
 
