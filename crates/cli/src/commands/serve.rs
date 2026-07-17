@@ -60,13 +60,20 @@ pub struct AppState {
 const SESSION_HEADER: &str = "x-session-id";
 
 /// Extract the required `X-Session-Id` header, or return a 400 error response.
-fn require_session_id(headers: &axum::http::HeaderMap) -> Result<String, axum::Json<serde_json::Value>> {
+fn require_session_id(
+    headers: &axum::http::HeaderMap,
+) -> Result<String, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
     headers
         .get(SESSION_HEADER)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| axum::Json(serde_json::json!({ "error": "missing X-Session-Id" })))
+        .ok_or_else(|| {
+            (
+                axum::http::StatusCode::BAD_REQUEST,
+                axum::Json(serde_json::json!({ "error": "missing X-Session-Id" })),
+            )
+        })
 }
 
 /// Create a new session. POST /api/session/new -> { "session_id": "..." }.
@@ -217,17 +224,19 @@ async fn post_mode_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
-) -> axum::Json<serde_json::Value> {
-    let session_id = match require_session_id(&headers) {
-        Ok(id) => id,
-        Err(e) => return e,
-    };
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    let session_id = require_session_id(&headers)?;
     let mode_name = body.get("mode").and_then(|v| v.as_str()).unwrap_or("");
     match dtcloud_code_permission::parse_mode_command(mode_name) {
         Ok(Some(preset)) => {
             let agent = match state.manager.get_or_create(&session_id).await {
                 Ok(a) => a,
-                Err(e) => return axum::Json(serde_json::json!({ "ok": false, "error": format!("{e}") })),
+                Err(e) => {
+                    return Err((
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        axum::Json(serde_json::json!({ "ok": false, "error": format!("{e}") })),
+                    ))
+                }
             };
             let mut agent = agent.lock().await;
             if let Some(gate) = super::build_permission_gate(&state.config, false, preset.approval, preset.sandbox) {
@@ -235,10 +244,10 @@ async fn post_mode_handler(
             }
             agent.set_sandbox(super::build_sandbox(&state.config, preset.sandbox));
             agent.set_network_sandbox(super::build_network_sandbox(&state.config, preset.sandbox));
-            axum::Json(serde_json::json!({ "ok": true, "mode": preset.name, "label": preset.label() }))
+            Ok(axum::Json(serde_json::json!({ "ok": true, "mode": preset.name, "label": preset.label() })))
         }
-        Ok(None) => axum::Json(serde_json::json!({ "ok": false, "error": format!("未知模式: {mode_name}，可用: build, plan, auto, yolo") })),
-        Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e })),
+        Ok(None) => Ok(axum::Json(serde_json::json!({ "ok": false, "error": format!("未知模式: {mode_name}，可用: build, plan, auto, yolo") }))),
+        Err(e) => Ok(axum::Json(serde_json::json!({ "ok": false, "error": e }))),
     }
 }
 
@@ -251,18 +260,20 @@ async fn chat_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
-) -> axum::Json<serde_json::Value> {
-    let session_id = match require_session_id(&headers) {
-        Ok(id) => id,
-        Err(e) => return e, // 400-shaped json error
-    };
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    let session_id = require_session_id(&headers)?;
     let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
     if message.trim().is_empty() {
-        return axum::Json(serde_json::json!({ "reply": "", "error": "empty message" }));
+        return Ok(axum::Json(serde_json::json!({ "reply": "", "error": "empty message" })));
     }
     let agent = match state.manager.get_or_create(&session_id).await {
         Ok(a) => a,
-        Err(e) => return axum::Json(serde_json::json!({ "reply": "", "error": format!("{e}") })),
+        Err(e) => {
+            return Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({ "reply": "", "error": format!("{e}") })),
+            ))
+        }
     };
     let mut agent = agent.lock().await;
     let sid = agent.session_id().to_string();
@@ -277,19 +288,19 @@ async fn chat_handler(
                 .map(|m| m.content.clone())
                 .unwrap_or_default();
             let (prompt, completion) = (agent.token_usage().0, agent.token_usage().1);
-            axum::Json(serde_json::json!({
+            Ok(axum::Json(serde_json::json!({
                 "reply": reply,
                 "session_id": sid,
                 "usage": { "prompt_tokens": prompt, "completion_tokens": completion }
-            }))
+            })))
         }
         Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-            axum::Json(serde_json::json!({ "reply": "", "error": "cancelled" }))
+            Ok(axum::Json(serde_json::json!({ "reply": "", "error": "cancelled" })))
         }
         Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
-            axum::Json(serde_json::json!({ "reply": "", "error": "max steps exceeded" }))
+            Ok(axum::Json(serde_json::json!({ "reply": "", "error": "max steps exceeded" })))
         }
-        Err(e) => axum::Json(serde_json::json!({ "reply": "", "error": format!("{e}") })),
+        Err(e) => Ok(axum::Json(serde_json::json!({ "reply": "", "error": format!("{e}") }))),
     }
 }
 
@@ -297,14 +308,16 @@ async fn chat_handler(
 async fn history_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
-) -> axum::Json<serde_json::Value> {
-    let session_id = match require_session_id(&headers) {
-        Ok(id) => id,
-        Err(e) => return e,
-    };
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    let session_id = require_session_id(&headers)?;
     let agent = match state.manager.get_or_create(&session_id).await {
         Ok(a) => a,
-        Err(e) => return axum::Json(serde_json::json!({ "error": format!("{e}") })),
+        Err(e) => {
+            return Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({ "error": format!("{e}") })),
+            ))
+        }
     };
     let agent = agent.lock().await;
     let messages: Vec<serde_json::Value> = agent
@@ -321,7 +334,7 @@ async fn history_handler(
             "content": m.content,
         }))
         .collect();
-    axum::Json(serde_json::json!({ "session_id": agent.session_id(), "messages": messages }))
+    Ok(axum::Json(serde_json::json!({ "session_id": agent.session_id(), "messages": messages })))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.
@@ -329,43 +342,37 @@ async fn chat_stream_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
-) -> axum::response::Sse<
-    std::pin::Pin<
-        Box<
-            dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>
-                + Send,
+) -> Result<
+    axum::response::Sse<
+        std::pin::Pin<
+            Box<
+                dyn futures::Stream<
+                        Item = Result<axum::response::sse::Event, std::convert::Infallible>,
+                    > + Send,
+            >,
         >,
     >,
+    (axum::http::StatusCode, axum::Json<serde_json::Value>),
 > {
     use futures::StreamExt;
 
     let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let session_id = match require_session_id(&headers) {
-        Ok(id) => id,
-        Err(_e) => {
-            let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
-                Box::pin(futures::stream::iter(vec![Ok(
-                    axum::response::sse::Event::default().event("error").data("missing X-Session-Id"),
-                )]));
-            return axum::response::Sse::new(stream);
-        }
-    };
+    let session_id = require_session_id(&headers)?;
     if message.trim().is_empty() {
         let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
             Box::pin(futures::stream::iter(vec![Ok(
                 axum::response::sse::Event::default().event("error").data("empty message"),
             )]));
-        return axum::response::Sse::new(stream);
+        return Ok(axum::response::Sse::new(stream));
     }
 
     let agent = match state.manager.get_or_create(&session_id).await {
         Ok(a) => a,
         Err(e) => {
-            let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
-                Box::pin(futures::stream::iter(vec![Ok(
-                    axum::response::sse::Event::default().event("error").data(e.to_string()),
-                )]));
-            return axum::response::Sse::new(stream);
+            return Err((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({ "error": format!("{e}") })),
+            ))
         }
     };
 
@@ -388,15 +395,16 @@ async fn chat_stream_handler(
             let (event_type, data) = stream_event_to_sse(&event);
             Ok(axum::response::sse::Event::default().event(event_type).data(data))
         }));
-    axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
+    Ok(axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default()))
 }
 
 /// Cancel the currently-running agent turn, if any.
-async fn cancel_handler(headers: axum::http::HeaderMap) -> axum::Json<serde_json::Value> {
-    if let Ok(session_id) = require_session_id(&headers) {
-        crate::webui::abort_turn(&session_id);
-    }
-    axum::Json(serde_json::json!({ "status": "cancelled" }))
+async fn cancel_handler(
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    let session_id = require_session_id(&headers)?;
+    crate::webui::abort_turn(&session_id);
+    Ok(axum::Json(serde_json::json!({ "status": "cancelled" })))
 }
 
 /// Convert a `StreamEvent` to an SSE (event_type, data) pair.
@@ -704,12 +712,14 @@ mod tests {
     #[test]
     fn require_session_id_present_and_missing() {
         let mut h = axum::http::HeaderMap::new();
-        assert!(require_session_id(&h).is_err(), "missing header must error");
+        let err = require_session_id(&h).expect_err("missing header must error");
+        assert_eq!(err.0, axum::http::StatusCode::BAD_REQUEST);
         h.insert("x-session-id", "abc".parse().unwrap());
         assert_eq!(require_session_id(&h).unwrap(), "abc");
         // whitespace-only is treated as missing
         let mut h2 = axum::http::HeaderMap::new();
         h2.insert("x-session-id", "  ".parse().unwrap());
-        assert!(require_session_id(&h2).is_err());
+        let err = require_session_id(&h2).expect_err("whitespace header must error");
+        assert_eq!(err.0, axum::http::StatusCode::BAD_REQUEST);
     }
 }

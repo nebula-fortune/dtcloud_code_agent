@@ -918,6 +918,9 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 // Build a per-session agent factory + pool
                                 // (multi-session: each X-Session-Id gets its
                                 // own agent). Mirrors `serve()`.
+                                // NOTE: web-served turns use a non-interactive gate (ask ⇒ deny),
+                                // consistent with `serve()`. Interactive TUI approvals do not apply
+                                // to the HTTP surface. The TUI's own chat agent is unaffected.
                                 let factory = Arc::new(
                                     crate::commands::serve::ServeAgentFactory {
                                         provider: provider.clone(),
