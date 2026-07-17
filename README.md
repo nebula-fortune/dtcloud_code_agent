@@ -51,10 +51,10 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 
 ```bash
 # Option A: One-liner (Linux / macOS)
-curl -fsSL https://gitee.com/xingyun666666/dtcloud_code_agent/raw/master/install.sh | bash
+curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/raw/master/install.sh | bash
 
 # Option B: Clone & Make
-git clone https://gitee.com/xingyun666666/dtcloud_code_agent.git
+git clone https://gitee.com/dtcloud360/dtcloud_code_agent.git
 cd dtcloud_code_agent
 make install
 

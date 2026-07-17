@@ -5,7 +5,7 @@ set -euo pipefail
 # Usage: curl -fsSL https://your-host/install.sh | bash
 
 APP_NAME="dtcloud-code"
-REPO="xingyun666666/dtcloud_code_agent"
+REPO="dtcloud360/dtcloud_code_agent"
 GITEE_BASE="https://gitee.com"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 INSTALL_DIR="${INSTALL_DIR:-$BIN_DIR}"

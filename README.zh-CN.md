@@ -30,10 +30,10 @@
 
 ```bash
 # 方式一：一行命令安装（Linux / macOS）
-curl -fsSL https://gitee.com/xingyun666666/dtcloud_code_agent/raw/master/install.sh | bash
+curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/raw/master/install.sh | bash
 
 # 方式二：克隆并用 Make
-git clone https://gitee.com/xingyun666666/dtcloud_code_agent.git
+git clone https://gitee.com/dtcloud360/dtcloud_code_agent.git
 cd dtcloud_code_agent
 make install
 
