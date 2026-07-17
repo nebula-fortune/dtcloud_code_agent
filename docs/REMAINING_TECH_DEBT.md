@@ -43,10 +43,16 @@ CLI `/compact` handler（`handlers.rs`）改为：持锁取 plan + clone provide
 复活/create_new/驱逐空闲-忙/容量超限/跨会话不争用/同会话串行/turn 跨越 evict。
 建+复活走 `spawn_blocking`（不在 async 线程做同步 SQLite）。
 
-**P2-P4（运行时接线）— 待办**：把 serve/feishu/chat 各自从全局 `Arc<Mutex<Agent>>` 切到
-`SessionManager`（按 session_id 路由）。每个运行时各自独立 spec/PR。需重构的不再是 agent
-状态模型（已规避），而是各运行时的 session 寻址与单 turn→多 turn 注册（如 serve 的全局
-`webui::CURRENT_TURN` 改为按 session 管理）。
+**P2（serve 接线）— ✅ 已完成**（commits `fe298d7..a04ae23`）：serve 的 `AppState` 切到
+`SessionManager`；`ServeAgentFactory` 按 session_id 建 agent；全局 `webui::CURRENT_TURN` 换成
+每 session `TURNS` 注册表（独立 cancel，跨会话并发 turn）；`X-Session-Id` 头协议（缺→400、
+建会话失败→500）；`POST /api/session/new`。SPA（`api.ts`/`useSession`/`useChat(sessionId)`/
+`ChatPanel` key-remount + 新建会话按钮）+ 内联 HTML 均线程化 session_id（localStorage）。
+`webui_cmd.rs`/`tui/app.rs` 一并迁移（TUI `/webui` 的 web 会话改用非交互 gate，已注释说明）。
+`cargo check --workspace` + cli 测试 + `npm run build` + vitest（12/12）全绿；多会话并发/cancel
+为人工验证项。已知低优先后续：useSession 启动失败无自动重试、`new_session_handler` 失败仍 200。
+
+**P3-P4（运行时接线）— 待办**：feishu（chat_id 路由）、chat REPL（并发多 agent）。各自独立 spec/PR。
 
 ## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已修复
 
