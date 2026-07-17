@@ -2,15 +2,81 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
+use dtcloud_code_core::error::Result as CoreResult;
 
-/// Shared agent state for the web server.
+/// Builds a fully-configured agent per session_id, replicating the assembly
+/// done by today's `serve()` startup. Captured deps are Arc-cloned per agent.
+pub struct ServeAgentFactory {
+    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    pub registry: Arc<dtcloud_code_core::tool::Registry>,
+    pub config: Arc<dtcloud_code_config::Config>,
+    pub system_prompt: String,
+    pub yolo: bool,
+    pub max_steps: u32,
+    pub max_subagent_depth: u32,
+    pub context_window: u32,
+    pub auto_mode: bool,
+}
+
+impl AgentFactory for ServeAgentFactory {
+    fn build(&self, session_id: &str) -> CoreResult<dtcloud_code_core::agent::Agent> {
+        let agent_config = dtcloud_code_core::agent::AgentConfig {
+            max_steps: self.max_steps,
+            system_prompt: self.system_prompt.clone(),
+            session_id: session_id.to_string(),
+            max_subagent_depth: self.max_subagent_depth,
+            context_window: self.context_window,
+            auto_mode: self.auto_mode,
+        };
+        let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+        let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
+        let mut agent = dtcloud_code_core::agent::Agent::new(
+            self.provider.clone(),
+            self.registry.clone(),
+            agent_config,
+        );
+        if let Some(gate) =
+            super::build_permission_gate(&self.config, self.yolo, approval_policy, sandbox_mode)
+        {
+            agent = agent.with_permission_gate_arc(Some(gate));
+        }
+        agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
+        agent = agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
+        agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
+        Ok(agent)
+    }
+}
+
+/// Shared state for the web server: a per-session agent pool (no single global agent).
 #[derive(Clone)]
 pub struct AppState {
-    pub agent: Arc<Mutex<dtcloud_code_core::agent::Agent>>,
+    pub manager: Arc<SessionManager>,
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
-    /// 模式切换等 handler 需要它来正确重建 sandbox / gate / network。
     pub config: Arc<dtcloud_code_config::Config>,
+}
+
+/// Header name carrying the session id for session-bearing endpoints.
+const SESSION_HEADER: &str = "x-session-id";
+
+/// Extract the required `X-Session-Id` header, or return a 400 error response.
+fn require_session_id(headers: &axum::http::HeaderMap) -> Result<String, axum::Json<serde_json::Value>> {
+    headers
+        .get(SESSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| axum::Json(serde_json::json!({ "error": "missing X-Session-Id" })))
+}
+
+/// Create a new session. POST /api/session/new -> { "session_id": "..." }.
+async fn new_session_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    match state.manager.create_new().await {
+        Ok((id, _agent)) => axum::Json(serde_json::json!({ "session_id": id })),
+        Err(e) => axum::Json(serde_json::json!({ "error": format!("{e}") })),
+    }
 }
 
 /// Run the web server.
@@ -32,42 +98,29 @@ pub async fn serve(
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
 
-    let session_id = dtcloud_code_core::session_store::new_session_id();
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
-    // Inject the vision-capability notice (mimo `system.ts` parity).
     let vision_notice = super::build_vision_notice(&config, &provider_entry);
     if !vision_notice.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);
     }
-    let agent_config = dtcloud_code_core::agent::AgentConfig {
-        max_steps: max_steps.unwrap_or(config.agent.max_steps),
+
+    let factory = Arc::new(ServeAgentFactory {
+        provider: provider.clone(),
+        registry: registry.clone(),
+        config: Arc::new(config.clone()),
         system_prompt,
-        session_id,
+        yolo,
+        max_steps: max_steps.unwrap_or(config.agent.max_steps),
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
-    };
+    });
+    let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
 
-    // Build the agent. Approval/sandbox follow the Codex-style defaults
-    // (workspace-write + untrusted). In this non-interactive web context an
-    // `ask` decision DENIES (no stdin to prompt against).
-    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    if let Some(gate) = super::build_permission_gate(&config, yolo, approval_policy, sandbox_mode) {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    agent = agent.with_sandbox(super::build_sandbox(&config, sandbox_mode));
-    agent = agent.with_network_sandbox(super::build_network_sandbox(&config, sandbox_mode));
-    // Wire subagent capability.
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    let agent = Arc::new(Mutex::new(agent));
-
-    let state = AppState { agent, registry, config: Arc::new(config) };
+    let state = AppState { manager, registry, config: Arc::new(config) };
 
     // Parse address.
     let addr: SocketAddr = addr
@@ -103,6 +156,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/chat/cancel", post(cancel_handler))
+        .route("/api/session/new", post(new_session_handler))
         .route("/api/chat/history", get(history_handler))
         .route("/api/tools", get(tools_handler))
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
@@ -161,43 +215,30 @@ async fn list_modes_handler() -> axum::Json<serde_json::Value> {
 /// Switch mode.
 async fn post_mode_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
+    let session_id = match require_session_id(&headers) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
     let mode_name = body.get("mode").and_then(|v| v.as_str()).unwrap_or("");
     match dtcloud_code_permission::parse_mode_command(mode_name) {
         Ok(Some(preset)) => {
-            let mut agent = state.agent.lock().await;
-            // 完整重建三层（与 serve() 初始装配一致）。此前仅用
-            // Sandbox::from_config(&cwd,&[],&[],&[]) 重建一个空沙箱，会丢弃
-            // config 的工作区根与可写目录，且不重建 permission gate / network
-            // sandbox —— 切一次模式后写入被限制在 cwd、审批策略未变。
-            if let Some(gate) = super::build_permission_gate(
-                &state.config,
-                false,
-                preset.approval,
-                preset.sandbox,
-            ) {
+            let agent = match state.manager.get_or_create(&session_id).await {
+                Ok(a) => a,
+                Err(e) => return axum::Json(serde_json::json!({ "ok": false, "error": format!("{e}") })),
+            };
+            let mut agent = agent.lock().await;
+            if let Some(gate) = super::build_permission_gate(&state.config, false, preset.approval, preset.sandbox) {
                 agent.set_permission_gate(Some(gate));
             }
             agent.set_sandbox(super::build_sandbox(&state.config, preset.sandbox));
-            agent.set_network_sandbox(super::build_network_sandbox(
-                &state.config,
-                preset.sandbox,
-            ));
-            axum::Json(serde_json::json!({
-                "ok": true,
-                "mode": preset.name,
-                "label": preset.label(),
-            }))
+            agent.set_network_sandbox(super::build_network_sandbox(&state.config, preset.sandbox));
+            axum::Json(serde_json::json!({ "ok": true, "mode": preset.name, "label": preset.label() }))
         }
-        Ok(None) => axum::Json(serde_json::json!({
-            "ok": false,
-            "error": format!("未知模式: {mode_name}，可用: build, plan, auto, yolo"),
-        })),
-        Err(e) => axum::Json(serde_json::json!({
-            "ok": false,
-            "error": e,
-        })),
+        Ok(None) => axum::Json(serde_json::json!({ "ok": false, "error": format!("未知模式: {mode_name}，可用: build, plan, auto, yolo") })),
+        Err(e) => axum::Json(serde_json::json!({ "ok": false, "error": e })),
     }
 }
 
@@ -208,103 +249,85 @@ async fn post_mode_handler(
 /// session, which `Agent::run` leaves in place after each turn.
 async fn chat_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
 ) -> axum::Json<serde_json::Value> {
+    let session_id = match require_session_id(&headers) {
+        Ok(id) => id,
+        Err(e) => return e, // 400-shaped json error
+    };
     let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
     if message.trim().is_empty() {
-        return axum::Json(serde_json::json!({
-            "reply": "",
-            "error": "empty message"
-        }));
+        return axum::Json(serde_json::json!({ "reply": "", "error": "empty message" }));
     }
-
-    // Run the agent turn. The agent streams deltas to stderr, but the final
-    // assistant message is stored in the session; we read it back as the
-    // HTTP reply. Long-running turns block the request; that's acceptable
-    // for a local single-user frontend.
-    let mut agent = state.agent.lock().await;
-    let session_id = agent.session_id().to_string();
-    let result = agent.run(message).await;
-
-    match result {
+    let agent = match state.manager.get_or_create(&session_id).await {
+        Ok(a) => a,
+        Err(e) => return axum::Json(serde_json::json!({ "reply": "", "error": format!("{e}") })),
+    };
+    let mut agent = agent.lock().await;
+    let sid = agent.session_id().to_string();
+    match agent.run(message).await {
         Ok(()) => {
-            // Pull the last assistant message from the session.
-            let session = agent.session();
-            let reply = session
+            let reply = agent
+                .session()
                 .messages()
                 .iter()
                 .rev()
                 .find(|m| matches!(m.role, dtcloud_code_core::message::Role::Assistant))
                 .map(|m| m.content.clone())
                 .unwrap_or_default();
-
             let (prompt, completion) = (agent.token_usage().0, agent.token_usage().1);
-
             axum::Json(serde_json::json!({
                 "reply": reply,
-                "session_id": session_id,
-                "usage": {
-                    "prompt_tokens": prompt,
-                    "completion_tokens": completion
-                }
+                "session_id": sid,
+                "usage": { "prompt_tokens": prompt, "completion_tokens": completion }
             }))
         }
-        Err(dtcloud_code_core::error::CoreError::Cancelled) => axum::Json(serde_json::json!({
-            "reply": "",
-            "error": "cancelled"
-        })),
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+            axum::Json(serde_json::json!({ "reply": "", "error": "cancelled" }))
+        }
         Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
-            axum::Json(serde_json::json!({
-                "reply": "",
-                "error": "max steps exceeded"
-            }))
+            axum::Json(serde_json::json!({ "reply": "", "error": "max steps exceeded" }))
         }
-        Err(e) => axum::Json(serde_json::json!({
-            "reply": "",
-            "error": format!("{}", e)
-        })),
+        Err(e) => axum::Json(serde_json::json!({ "reply": "", "error": format!("{e}") })),
     }
 }
 
 /// Chat history handler: return the current session's message history.
 async fn history_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
 ) -> axum::Json<serde_json::Value> {
-    let agent = state.agent.lock().await;
-    let session = agent.session();
-    let messages: Vec<serde_json::Value> = session
+    let session_id = match require_session_id(&headers) {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let agent = match state.manager.get_or_create(&session_id).await {
+        Ok(a) => a,
+        Err(e) => return axum::Json(serde_json::json!({ "error": format!("{e}") })),
+    };
+    let agent = agent.lock().await;
+    let messages: Vec<serde_json::Value> = agent
+        .session()
         .messages()
         .iter()
-        .filter(|m| {
-            // Skip system and tool messages — user-facing only.
-            matches!(
-                m.role,
-                dtcloud_code_core::message::Role::User
-                    | dtcloud_code_core::message::Role::Assistant
-            )
-        })
-        .map(|m| {
-            serde_json::json!({
-                "role": match m.role {
-                    dtcloud_code_core::message::Role::User => "user",
-                    dtcloud_code_core::message::Role::Assistant => "assistant",
-                    _ => "system",
-                },
-                "content": m.content,
-            })
-        })
+        .filter(|m| matches!(m.role, dtcloud_code_core::message::Role::User | dtcloud_code_core::message::Role::Assistant))
+        .map(|m| serde_json::json!({
+            "role": match m.role {
+                dtcloud_code_core::message::Role::User => "user",
+                dtcloud_code_core::message::Role::Assistant => "assistant",
+                _ => "system",
+            },
+            "content": m.content,
+        }))
         .collect();
-    let session_id = agent.session_id().to_string();
-    drop(agent);
-    axum::Json(serde_json::json!({
-        "session_id": session_id,
-        "messages": messages,
-    }))
+    axum::Json(serde_json::json!({ "session_id": agent.session_id(), "messages": messages }))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.
 async fn chat_stream_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
 ) -> axum::response::Sse<
     std::pin::Pin<
@@ -316,63 +339,63 @@ async fn chat_stream_handler(
 > {
     use futures::StreamExt;
 
-    let message = body
-        .get("message")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-
+    let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let session_id = match require_session_id(&headers) {
+        Ok(id) => id,
+        Err(_e) => {
+            let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
+                Box::pin(futures::stream::iter(vec![Ok(
+                    axum::response::sse::Event::default().event("error").data("missing X-Session-Id"),
+                )]));
+            return axum::response::Sse::new(stream);
+        }
+    };
     if message.trim().is_empty() {
-        let stream: std::pin::Pin<
-            Box<
-                dyn futures::Stream<
-                        Item = Result<axum::response::sse::Event, std::convert::Infallible>,
-                    > + Send,
-            >,
-        > = Box::pin(futures::stream::iter(vec![Ok(
-            axum::response::sse::Event::default()
-                .event("error")
-                .data("empty message"),
-        )]));
+        let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
+            Box::pin(futures::stream::iter(vec![Ok(
+                axum::response::sse::Event::default().event("error").data("empty message"),
+            )]));
         return axum::response::Sse::new(stream);
     }
 
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    let agent = match state.manager.get_or_create(&session_id).await {
+        Ok(a) => a,
+        Err(e) => {
+            let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
+                Box::pin(futures::stream::iter(vec![Ok(
+                    axum::response::sse::Event::default().event("error").data(e.to_string()),
+                )]));
+            return axum::response::Sse::new(stream);
+        }
+    };
 
-    let agent = state.agent.clone();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    let sid = session_id.clone();
     let handle = tokio::spawn(async move {
         let mut agent = agent.lock().await;
         let _prev_tx = agent.swap_chunk_sender(Some(tx));
         let result = agent.run(&message).await;
         agent.swap_chunk_sender(None);
-        crate::webui::clear_current_turn();
+        crate::webui::clear_turn(&sid);
         if let Err(e) = result {
             eprintln!("\x1b[31mSSE agent error:\x1b[0m {e}");
         }
     });
-    crate::webui::set_current_turn(handle);
+    crate::webui::set_turn(&session_id, handle);
 
-    let stream: std::pin::Pin<
-        Box<
-            dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>
-                + Send,
-        >,
-    > = Box::pin(
-        tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
+    let stream: std::pin::Pin<Box<dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> + Send>> =
+        Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
             let (event_type, data) = stream_event_to_sse(&event);
-            Ok(axum::response::sse::Event::default()
-                .event(event_type)
-                .data(data))
-        }),
-    );
-
+            Ok(axum::response::sse::Event::default().event(event_type).data(data))
+        }));
     axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
 }
 
 /// Cancel the currently-running agent turn, if any.
-async fn cancel_handler() -> axum::Json<serde_json::Value> {
-    use crate::webui;
-    webui::abort_current_turn();
+async fn cancel_handler(headers: axum::http::HeaderMap) -> axum::Json<serde_json::Value> {
+    if let Ok(session_id) = require_session_id(&headers) {
+        crate::webui::abort_turn(&session_id);
+    }
     axum::Json(serde_json::json!({ "status": "cancelled" }))
 }
 
@@ -676,5 +699,17 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(v["name"], "");
         assert_eq!(v["arguments"], "");
+    }
+
+    #[test]
+    fn require_session_id_present_and_missing() {
+        let mut h = axum::http::HeaderMap::new();
+        assert!(require_session_id(&h).is_err(), "missing header must error");
+        h.insert("x-session-id", "abc".parse().unwrap());
+        assert_eq!(require_session_id(&h).unwrap(), "abc");
+        // whitespace-only is treated as missing
+        let mut h2 = axum::http::HeaderMap::new();
+        h2.insert("x-session-id", "  ".parse().unwrap());
+        assert!(require_session_id(&h2).is_err());
     }
 }

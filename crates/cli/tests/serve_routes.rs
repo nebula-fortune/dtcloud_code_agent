@@ -13,14 +13,13 @@ mod tests {
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use dtcloud_code_cli::commands::serve::{build_app, AppState};
-    use dtcloud_code_core::agent::Agent;
+    use dtcloud_code_cli::commands::serve::{build_app, AppState, ServeAgentFactory};
     use dtcloud_code_core::provider::MockProvider;
+    use dtcloud_code_core::session_manager::SessionManager;
     use dtcloud_code_core::tool::Registry;
     use dtcloud_code_tool_builtin::all_builtins;
     use http_body_util::BodyExt;
     use std::sync::Arc;
-    use tokio::sync::Mutex;
     use tower::ServiceExt;
 
     fn make_state() -> AppState {
@@ -30,13 +29,20 @@ mod tests {
             registry.register(tool);
         }
         let registry = Arc::new(registry);
-        let config = dtcloud_code_core::agent::AgentConfig::default();
-        let agent = Agent::new(provider, registry.clone(), config);
-        AppState {
-            agent: Arc::new(Mutex::new(agent)),
-            registry,
-            config: Arc::new(dtcloud_code_config::Config::default()),
-        }
+        let config = Arc::new(dtcloud_code_config::Config::default());
+        let factory = Arc::new(ServeAgentFactory {
+            provider,
+            registry: registry.clone(),
+            config: config.clone(),
+            system_prompt: String::new(),
+            yolo: false,
+            max_steps: 1,
+            max_subagent_depth: 0,
+            context_window: 0,
+            auto_mode: false,
+        });
+        let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
+        AppState { manager, registry, config }
     }
 
     async fn body_json(body: Body) -> serde_json::Value {
@@ -137,6 +143,7 @@ mod tests {
                     .method("POST")
                     .uri("/api/chat")
                     .header("content-type", "application/json")
+                    .header("x-session-id", "test-session")
                     .body(Body::from(r#"{"message":"   "}"#))
                     .unwrap(),
             )
@@ -157,6 +164,7 @@ mod tests {
                     .method("POST")
                     .uri("/api/chat/stream")
                     .header("content-type", "application/json")
+                    .header("x-session-id", "test-session")
                     .body(Body::from(r#"{"message":""}"#))
                     .unwrap(),
             )

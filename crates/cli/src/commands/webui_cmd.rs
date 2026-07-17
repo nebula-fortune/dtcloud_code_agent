@@ -27,36 +27,25 @@ pub async fn webui(
     let provider = setup.provider;
     let registry = setup.registry;
 
-    // Build agent.
-    let session_id = dtcloud_code_core::session_store::new_session_id();
+    // Build a per-session agent factory + pool (multi-session: each
+    // X-Session-Id gets its own agent). Mirrors `serve()`.
     let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &crate::commands::default_system_prompt(),
     );
-    let agent_config = dtcloud_code_core::agent::AgentConfig {
-        max_steps: max_steps.unwrap_or(config.agent.max_steps),
+    let factory = Arc::new(crate::commands::serve::ServeAgentFactory {
+        provider: provider.clone(),
+        registry: registry.clone(),
+        config: Arc::new(config.clone()),
         system_prompt,
-        session_id,
+        yolo,
+        max_steps: max_steps.unwrap_or(config.agent.max_steps),
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
-    };
-
-    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    if let Some(gate) =
-        crate::commands::build_permission_gate(&config, yolo, approval_policy, sandbox_mode)
-    {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    agent = agent.with_sandbox(crate::commands::build_sandbox(&config, sandbox_mode));
-    agent = agent.with_network_sandbox(crate::commands::build_network_sandbox(
-        &config,
-        sandbox_mode,
-    ));
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    let agent = Arc::new(tokio::sync::Mutex::new(agent));
+    });
+    let manager = Arc::new(
+        dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),
+    );
 
     // Generate auth token (enables webui auth mode).
     let token = webui::generate_token();
@@ -65,7 +54,7 @@ pub async fn webui(
         .parse()
         .map_err(|e| anyhow::anyhow!("invalid address: {e}"))?;
 
-    let state = crate::commands::serve::AppState { agent, registry, config: std::sync::Arc::new(config) };
+    let state = crate::commands::serve::AppState { manager, registry, config: Arc::new(config) };
     let app = crate::commands::serve::build_app(state);
 
     // Bind and start serving.

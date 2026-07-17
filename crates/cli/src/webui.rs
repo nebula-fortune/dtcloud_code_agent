@@ -18,7 +18,7 @@ use axum::{
 };
 use rust_embed::RustEmbed;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use uuid::Uuid;
 
 /// Embedded webui SPA assets from `webui/dist/`.
@@ -110,32 +110,34 @@ pub fn consume_token() {
 }
 
 // ---------------------------------------------------------------------------
-// Current turn cancellation (for the SSE streaming chat handler)
+// Per-session turn cancellation (for the SSE streaming chat handler)
 // ---------------------------------------------------------------------------
 
-/// Handle for the currently-running agent turn, if any.
-/// Set by the SSE handler when it spawns the agent task, cleared when the
-/// turn completes or is cancelled. `/api/chat/cancel` triggers abort on this.
-static CURRENT_TURN: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+/// Per-session running-turn handles. Keyed by session_id: each session can have
+/// one in-flight turn; a new turn on a session aborts that session's previous
+/// turn. Other sessions are untouched — this is what lets different sessions
+/// run concurrently while each serializes internally.
+static TURNS: LazyLock<Mutex<HashMap<String, tokio::task::JoinHandle<()>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Record a new turn handle, aborting any previously-running turn.
-pub fn set_current_turn(handle: tokio::task::JoinHandle<()>) {
-    let mut guard = CURRENT_TURN.lock().unwrap();
-    // Abort any previous turn first.
-    if let Some(old) = guard.take() {
+/// Record a new turn for `session_id`, aborting any previous turn for THAT
+/// session only (other sessions keep running).
+pub fn set_turn(session_id: &str, handle: tokio::task::JoinHandle<()>) {
+    let mut guard = TURNS.lock().unwrap();
+    if let Some(old) = guard.remove(session_id) {
         old.abort();
     }
-    *guard = Some(handle);
+    guard.insert(session_id.to_string(), handle);
 }
 
-/// Clear the current turn handle (called when the turn completes).
-pub fn clear_current_turn() {
-    CURRENT_TURN.lock().unwrap().take();
+/// Clear a session's turn handle (called when its turn completes).
+pub fn clear_turn(session_id: &str) {
+    TURNS.lock().unwrap().remove(session_id);
 }
 
-/// Abort the currently-running agent turn, if any.
-pub fn abort_current_turn() {
-    if let Some(handle) = CURRENT_TURN.lock().unwrap().take() {
+/// Abort the in-flight turn for `session_id`, if any (used by /api/chat/cancel).
+pub fn abort_turn(session_id: &str) {
+    if let Some(handle) = TURNS.lock().unwrap().remove(session_id) {
         handle.abort();
     }
 }
@@ -281,6 +283,9 @@ async fn serve_html_or_assets(path: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     #[test]
     fn generates_unique_tokens() {
@@ -359,5 +364,42 @@ mod tests {
         );
         // extract_raw_token returns the raw value regardless of validity.
         assert_eq!(extract_raw_token(&headers), Some("bad-token".to_string()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn same_session_replace_aborts_previous_turn() {
+        // A previous turn on the same session must be aborted when a new one is set.
+        let done1 = Arc::new(AtomicBool::new(false));
+        let d1 = done1.clone();
+        let h1 = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            d1.store(true, Ordering::SeqCst);
+        });
+        super::set_turn("s1", h1);
+        // Give the scheduler a moment, then replace with a no-op handle.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let h2 = tokio::spawn(async {});
+        super::set_turn("s1", h2);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!done1.load(Ordering::SeqCst), "previous same-session turn must have been aborted");
+        super::clear_turn("s1");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn abort_turn_is_session_scoped() {
+        // Aborting session B must not touch session A's running turn.
+        let a_done = Arc::new(AtomicBool::new(false));
+        let a = a_done.clone();
+        let ha = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            a.store(true, Ordering::SeqCst);
+        });
+        super::set_turn("A", ha);
+        let hb = tokio::spawn(async {});
+        super::set_turn("B", hb);
+        super::abort_turn("B"); // cancel only B
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(a_done.load(Ordering::SeqCst), "session A turn must survive abort of session B");
+        super::clear_turn("A");
     }
 }

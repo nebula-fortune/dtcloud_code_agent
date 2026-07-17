@@ -915,51 +915,27 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             // Start the webui server.
                             let token = webui::generate_token();
                             let state = {
-                                // Build a fresh agent for the webui (separate
-                                // session from the TUI agent).
-                                let webui_session_id =
-                                    dtcloud_code_core::session_store::new_session_id();
-                                let webui_agent_config = dtcloud_code_core::agent::AgentConfig {
-                                    max_steps: webui_max_steps,
-                                    system_prompt: base_system_prompt.clone(),
-                                    session_id: webui_session_id,
-                                    max_subagent_depth: webui_max_subagent_depth,
-                                    context_window: webui_context_window,
-            auto_mode: false,
-                                };
-                                let mut webui_agent = dtcloud_code_core::agent::Agent::new(
-                                    provider.clone(),
-                                    registry.clone(),
-                                    webui_agent_config,
+                                // Build a per-session agent factory + pool
+                                // (multi-session: each X-Session-Id gets its
+                                // own agent). Mirrors `serve()`.
+                                let factory = Arc::new(
+                                    crate::commands::serve::ServeAgentFactory {
+                                        provider: provider.clone(),
+                                        registry: registry.clone(),
+                                        config: Arc::new(config.clone()),
+                                        system_prompt: base_system_prompt.clone(),
+                                        yolo,
+                                        max_steps: webui_max_steps,
+                                        max_subagent_depth: webui_max_subagent_depth,
+                                        context_window: webui_context_window,
+                                        auto_mode: false,
+                                    },
                                 );
-                                // Apply the same permission/sandbox setup.
-                                let initial_preset = if yolo {
-                                    dtcloud_code_permission::ModePreset::by_name("yolo")
-                                        .expect("yolo preset exists")
-                                } else {
-                                    dtcloud_code_permission::ModePreset::by_name("build")
-                                        .expect("build preset exists")
-                                };
-                                if let Some(gate) =
-                                    build_gate(&config, yolo, initial_preset, pause.clone())
-                                {
-                                    webui_agent = webui_agent.with_permission_gate_arc(Some(gate));
-                                }
-                                let sb = crate::commands::build_sandbox(
-                                    &config,
-                                    dtcloud_code_permission::SandboxMode::default(),
+                                let manager = Arc::new(
+                                    dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),
                                 );
-                                let net = crate::commands::build_network_sandbox(
-                                    &config,
-                                    dtcloud_code_permission::SandboxMode::default(),
-                                );
-                                webui_agent = webui_agent.with_sandbox(sb);
-                                webui_agent = webui_agent.with_network_sandbox(net);
-                                webui_agent = webui_agent
-                                    .with_subagent_capability(provider.clone(), registry.clone());
-                                let agent_arc = Arc::new(tokio::sync::Mutex::new(webui_agent));
                                 crate::commands::serve::AppState {
-                                    agent: agent_arc,
+                                    manager,
                                     registry: registry.clone(),
                                     config: Arc::new(config.clone()),
                                 }
