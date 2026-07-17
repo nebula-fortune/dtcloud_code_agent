@@ -508,6 +508,14 @@ pub static INDEX_HTML: &str = r#"<!DOCTYPE html>
 <script>
 const chat = document.getElementById('chat');
 const input = document.getElementById('input');
+let sessionId = localStorage.getItem('dtcode_session_id') || '';
+async function ensureSession() {
+  if (sessionId) return;
+  const r = await fetch('/api/session/new', {method:'POST'});
+  const j = await r.json();
+  sessionId = j.session_id || '';
+  if (sessionId) localStorage.setItem('dtcode_session_id', sessionId);
+}
 function parseMd(text) {
   // 提取代码块（避免内部被处理）
   const cbs = []; text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_,l,c) => { cbs.push(c.trimEnd()); return '\x00CB'+(cbs.length-1)+'\x00'; });
@@ -539,10 +547,11 @@ function addMsg(text, cls) {
   return d;
 }
 async function send() {
+  await ensureSession();
   const text = input.value.trim(); if (!text) return;
   input.value = ''; addMsg(text, 'user');
   try {
-    const r = await fetch('/api/chat/stream', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({message:text})});
+    const r = await fetch('/api/chat/stream', {method:'POST', headers:{'Content-Type':'application/json','X-Session-Id':sessionId}, body:JSON.stringify({message:text})});
     const reader = r.body.getReader(); const dec = new TextDecoder();
     let buf = ''; let cur = addMsg('', 'assistant'); let rawText = '';
     function handle(type, data) {
