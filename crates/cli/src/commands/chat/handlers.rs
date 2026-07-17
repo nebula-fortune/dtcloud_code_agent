@@ -51,10 +51,14 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/clear" => {
-            // Create a fresh foreground session (decoupled from the prior
-            // conversation). History stays on disk under the old id.
-            match state.new_foreground().await {
-                Ok(_) => eprintln!("\x1b[36m对话已清除（新会话）。\x1b[0m"),
+            // Clear the conversation in place (same agent) so per-agent
+            // settings (/mode gate, /agent identity, /model, /effort) are
+            // preserved. clear_session() drops messages but keeps those fields.
+            match state.fg_agent().await {
+                Ok(a) => {
+                    a.lock().await.clear_session();
+                    eprintln!("\x1b[36m对话已清除。\x1b[0m");
+                }
                 Err(e) => eprintln!("\x1b[31m清除失败: {e}\x1b[0m"),
             }
             SlashCommandResult::Continue

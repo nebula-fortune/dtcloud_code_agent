@@ -72,12 +72,6 @@ impl ReplState {
         let sid = self.current_sid.lock().await.clone();
         self.manager.get_or_create(&sid).await
     }
-    /// Create a fresh session and make it the foreground (used by /clear).
-    pub async fn new_foreground(&self) -> CoreResult<String> {
-        let (id, _agent) = self.manager.create_new().await?;
-        *self.current_sid.lock().await = id.clone();
-        Ok(id)
-    }
     /// Switch foreground to an existing session id (/resume).
     pub async fn set_foreground(&self, id: &str) {
         *self.current_sid.lock().await = id.to_string();
@@ -146,7 +140,12 @@ pub async fn chat(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
     });
-    let manager = Arc::new(SessionManager::new(factory)); // single user: no cap
+    // Cap the pool so /bg, /distill, and auto-distill (each spawning a fresh
+    // session via create_new) can't grow it unbounded over a long REPL run.
+    // 32 = 1 foreground + up to 16 concurrent bg slots + idle completed bg
+    // sessions that LRU-evict. Foreground is recently-accessed (never the LRU
+    // victim); busy bg sessions aren't evictable; completed ones idle out.
+    let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
 
     // Initial foreground session: resume id, else fresh.
     let initial_sid = match resume {
