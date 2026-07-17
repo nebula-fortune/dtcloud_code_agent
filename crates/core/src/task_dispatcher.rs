@@ -182,7 +182,7 @@ pub fn ensure_dispatcher_started() {
     }
 }
 
-/// TaskWatcher: inotify watcher on inbox/<parent-task-id>/ directory,
+/// TaskWatcher: inotify watcher on inbox/`parent-task-id`/ directory,
 /// yields done/error/blocked events through an async channel.
 pub struct TaskWatcher {
     event_rx: mpsc::UnboundedReceiver<String>,

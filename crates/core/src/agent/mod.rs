@@ -1751,7 +1751,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
     /// Manually trigger context compaction. Returns the number of messages
     /// folded into the summary digest. Exposed for the `/compact` slash command
     /// (atomic variant; the CLI `/compact` handler uses the lock-split
-    /// [`compact_plan`] / [`compact_apply`] pair instead).
+    /// [`Self::compact_plan`] / [`Self::compact_apply`] pair instead).
     pub async fn compact_session(&mut self) -> Result<u32> {
         let config = crate::compaction::manual_config();
         crate::compaction::compact_with_session_id(

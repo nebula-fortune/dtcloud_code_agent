@@ -102,7 +102,7 @@ pub fn plan_body(task: &str, agent_plan: &str, unix_seconds: i64) -> String {
 }
 
 /// The `plan_exit` confirmation prompt shown to the user. 对标 OpenCode `plan-exit.txt`
-/// 工具描述 + `plan_exit` 工具的 `question.ask` "Plan at <path> is complete. Would you
+/// 工具描述 + `plan_exit` 工具的 `question.ask` "Plan at `path` is complete. Would you
 /// like to switch to the build agent and start implementing?"。本仓走 slash `/plan exit`
 /// 由用户主动触发(ReadOnly 下 agent 无法调工具),故这是给用户看的确认语而非工具描述。
 pub fn plan_exit_notice(plan_file: &Path) -> String {

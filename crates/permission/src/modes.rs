@@ -141,7 +141,7 @@ impl ApprovalPolicy {
 
     /// The dual-axis breakdown the gate consumes: returns `(edit_mode, bash_mode)`
     /// as legacy mode strings ("allow"/"ask"/"deny"). Either element may be
-    /// `None` to inherit the generic [`legacy_mode`] fallback (used by
+    /// `None` to inherit the generic [`Self::legacy_mode`] fallback (used by
     /// `Untrusted` and `Never`, which keep a single axis).
     ///
     /// `OnRequest` is the only genuinely dual-axis variant: edit="allow"

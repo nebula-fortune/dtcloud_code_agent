@@ -3,7 +3,7 @@
 //!
 //! ## Why a separate approver (not the main ratatui loop)
 //!
-//! The main event loop in [`crate::app::run_tui`] calls
+//! The main event loop in `crate::app::run_tui` calls
 //! `run_agent_turn(&mut agent, …).await` and stays parked on that future until
 //! the turn finishes — it does NOT drain its `rx` channel while the agent is
 //! running. A permission `Ask` fires from inside that turn (via
@@ -13,7 +13,7 @@
 //! ## Why a pause flag
 //!
 //! Crossterm exposes one global event source on Unix. The spawned event loop
-//! in [`crate::event`] continuously calls `event::poll` / `event::read`. If
+//! in `crate::event` continuously calls `event::poll` / `event::read`. If
 //! this approver polled for a keypress at the same time, the two threads would
 //! race and one of them would silently swallow the event. The shared
 //! [`AtomicBool`] pause flag makes the event loop yield crossterm for the

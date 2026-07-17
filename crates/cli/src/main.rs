@@ -179,8 +179,8 @@ enum Commands {
         action: commands::plugin::PluginAction,
     },
     /// Start a Feishu (Lark) webhook server to receive messages from a Feishu
-    /// Bot and relay them through the Agent. Configure via FEISHU_APP_ID and
-    /// FEISHU_APP_SECRET env vars or the [feishu] config section.
+    /// Bot and relay them through the Agent. Configure via `FEISHU_APP_ID` and
+    /// `FEISHU_APP_SECRET` env vars or the `[feishu]` config section.
     Feishu {
         /// Bind address (default: 0.0.0.0:9898).
         #[arg(long, short, default_value = "0.0.0.0:9898")]

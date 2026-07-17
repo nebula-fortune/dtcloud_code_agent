@@ -194,7 +194,7 @@ pub async fn read_body_capped(mut resp: reqwest::Response, cap: usize) -> Result
 }
 
 /// 对 `start_url` 做 SSRF 校验后发起 GET，并在遇到 3xx 时手动跟随
-/// （最多 [`MAX_REDIRECTS`] 次），每次对 `Location` 目标重新做 SSRF 校验。
+/// （最多 `MAX_REDIRECTS` 次），每次对 `Location` 目标重新做 SSRF 校验。
 ///
 /// 返回非重定向的最终响应（状态码是否成功由调用方判断）。
 pub async fn fetch_following_redirects(start_url: &str) -> Result<reqwest::Response> {

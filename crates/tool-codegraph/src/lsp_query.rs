@@ -6,7 +6,7 @@
 //! ## Backend
 //!
 //! Since ROADMAP **6.9** this tool delegates to the dedicated
-//! [`dtcloud_code_lsp`](::dtcloud_code_lsp) crate, which provides:
+//! [`dtcloud_code_lsp`] crate, which provides:
 //!
 //! - Correct `Content-Length` framing (the old per-line parser here silently
 //!   truncated multi-line JSON bodies emitted by some servers).

@@ -1,7 +1,7 @@
 //! `plan_exit` tool: ask the user to approve the plan and switch to build mode.
 //!
 //! 对标 OpenCode `tool/plan.ts`(`PlanExitTool`)。OpenCode 的 plan agent 在落盘
-//! plan 后调 `plan_exit` 工具,工具内调 `question.ask` 问用户"Plan at <path> is
+//! plan 后调 `plan_exit` 工具,工具内调 `question.ask` 问用户"Plan at `path` is
 //! complete. Would you like to switch to the build agent and start implementing?",
 //! 用户答 "Yes" 则切 build agent,答 "No" 抛 `RejectedError` 留 plan agent。
 //!

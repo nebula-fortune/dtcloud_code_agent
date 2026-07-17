@@ -102,7 +102,7 @@ pub struct ProviderSetup {
 ///
 /// 1. Register the `openai` + `claude` provider factories (idempotent).
 /// 2. Resolve the active provider entry (`config.default_model`, else first).
-/// 3. Build a [`ProviderConfig`] from it and instantiate the provider (`Arc`).
+/// 3. Build a `ProviderConfig` from it and instantiate the provider (`Arc`).
 /// 4. Build the tool registry (`all_builtins(remote)` + `all_codegraph_tools`).
 ///
 /// `remote` is the active `--remote` workspace target for SSH-routed Bash. Pass

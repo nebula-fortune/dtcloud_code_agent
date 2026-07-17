@@ -5,7 +5,7 @@
 //!
 //! ## Why this crate exists
 //!
-//! The legacy [`lsp_query`](::dtcloud_code_tool_codegraph::lsp_query) tool
+//! The legacy `lsp_query` tool
 //! lived in `tool-codegraph` and re-spawned a fresh LSP server on every call,
 //! parsed responses line-by-line (which silently truncated multi-line JSON
 //! bodies that rust-analyzer emits), and supported only three queries

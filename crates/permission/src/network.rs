@@ -184,7 +184,7 @@ impl NetworkPolicy {
     }
 
     /// Check whether a shell command may open an outbound connection.
-    /// Extracts every URL-like / `user@host` target and applies [`check_url`].
+    /// Extracts every URL-like / `user@host` target and applies [`Self::check_url`].
     /// In `Disabled` mode, also blocks bare network clients (`nc`, `telnet`)
     /// that carry no parseable URL.
     pub fn check_command(&self, cmd: &str) -> Result<(), String> {

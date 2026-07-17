@@ -202,7 +202,7 @@ impl AgentIdentity {
 
     /// Look up a native agent by name (case-insensitive). 对标参仓 `Service.get(agent)`.
     /// Returns `None` if not found. Hidden agents are findable by name (system call),
-    /// just not listed in `/agent` menu (use [`natives_visible`]).
+    /// just not listed in `/agent` menu (use [`Self::natives_visible`]).
     /// Lifetime: `natives()` returns `&'static [AgentIdentity]`, so `iter().find()`
     /// yields `&'static AgentIdentity` directly — no clone, no copied() needed.
     #[must_use]

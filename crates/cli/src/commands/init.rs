@@ -14,8 +14,8 @@
 //!
 //! All detection logic is split into pure functions (taking `&[String]` /
 //! `&str`) so they are unit-testable without touching disk; the only I/O
-//! lives in [`init`], [`analyze_project`], [`list_files`] and
-//! [`read_root_text`].
+//! lives in `init`, `analyze_project`, `list_files` and
+//! `read_root_text`.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};

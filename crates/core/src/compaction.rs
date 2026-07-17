@@ -289,7 +289,7 @@ pub fn apply_plan(session: &mut Session, plan: &CompactionPlan, summary: String)
 }
 
 /// Same as [`compact`] but also records the `session_id` on archived messages
-/// so they can be looked up later via [`session_store::load_archived`]. When
+/// so they can be looked up later via [`crate::session_store::load_archived`]. When
 /// `session_id` is `None`, falls back to a legacy `.jsonl` archive file (the
 /// pre-6.11 behavior) for backward compatibility with callers that don't have
 /// a session id at hand.

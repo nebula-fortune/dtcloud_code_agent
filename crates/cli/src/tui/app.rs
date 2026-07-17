@@ -292,7 +292,7 @@ impl App {
         }
     }
 
-    /// Strip the '@<query>' span (anchor..cursor_pos) from input and exit
+    /// Strip the `@<query>` span (anchor..cursor_pos) from input and exit
     /// the picker. Used by Esc and by Backspace-on-empty-query.
     fn exit_picker_strip_query(&mut self) {
         if let Some(anchor) = self.picker_anchor.take() {
@@ -307,7 +307,7 @@ impl App {
         self.file_picker.selected = 0;
     }
 
-    /// Replace the '@<query>' span (anchor..cursor_pos) with `replacement`,
+    /// Replace the `@<query>` span (anchor..cursor_pos) with `replacement`,
     /// place the cursor right after the replacement, and exit the picker.
     /// Used by Enter/Tab when the user picked a file.
     fn splice_picker_with_replacement(&mut self, replacement: &str) {
@@ -1650,7 +1650,7 @@ fn refresh_git_branch(app: &mut App) {
 /// Mirrors `commands::build_permission_gate` but inline (that fn is private to
 /// the commands module). `--yolo` / yolo preset short-circuit to None (no gate).
 ///
-/// Unlike the chat/serve/run paths, the TUI injects a [`TuiApprover`] — the
+/// Unlike the chat/serve/run paths, the TUI injects a `TuiApprover` — the
 /// modal-based approver that coordinates with the event loop via `pause`.
 /// Without this, an `Ask` decision would call the legacy blocking
 /// `prompt_approval` and deadlock against ratatui's raw mode (the original

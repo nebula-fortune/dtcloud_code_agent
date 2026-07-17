@@ -314,7 +314,7 @@ pub struct App {
     pub file_picker: FilePicker,
     /// Byte position in `input` immediately after the '@' that opened the
     /// current picker session. Used to splice in the chosen path (and to
-    /// strip the trailing '@<query>' on cancel). `None` when picker is
+    /// strip the trailing `@<query>` on cancel). `None` when picker is
     /// inactive.
     pub picker_anchor: Option<usize>,
     /// All project file paths (for @ file picker), populated once at startup.

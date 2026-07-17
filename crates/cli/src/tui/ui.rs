@@ -370,7 +370,7 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
 /// Bottom status bar — Hermes-style.
 ///
 /// Segments in priority order (each separated by ` │ `):
-///   ⚕ model │ 🔤 Ntok │ ⏱ duration │ ⎇ branch │ 📁 cwd │ [MODE] │ hints
+///   ⚕ model │ 🔤 Ntok │ ⏱ duration │ ⎇ branch │ 📁 cwd │ `[MODE]` │ hints
 /// Conditional badge (highest priority, always shown if active): `⚠ YOLO`
 ///
 /// Greedy packing by width: always show model + YOLO; add lower-priority

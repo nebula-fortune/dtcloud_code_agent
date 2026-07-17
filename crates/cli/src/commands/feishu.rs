@@ -8,10 +8,10 @@
 //!    or via the messages API using `app_id`/`app_secret`.
 //!
 //! Setup:
-//! - Create a Feishu app in https://open.feishu.cn/app-dev
+//! - Create a Feishu app at `https://open.feishu.cn/app-dev`
 //! - Enable `im:message:send_as_bot` permission (Bot as an app message sender)
 //! - Subscribe to event `im.message.receive_v1`
-//! - Set request URL to your webhook endpoint (e.g. https://example.com/api/feishu/webhook)
+//! - Set request URL to your webhook endpoint (e.g. `https://example.com/api/feishu/webhook`)
 //! - Configure App ID and App Secret via env vars or config:
 //!   FEISHU_APP_ID=cli_xxx FEISHU_APP_SECRET=xxx dtcode feishu
 

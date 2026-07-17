@@ -17,7 +17,7 @@
 //!
 //! This mirrors Codex's `NetworkSandboxPolicy` (Restricted/Enabled) +
 //! `NetworkApprovalContext{host, protocol}`: an independent network axis that
-//! the file-only [`FileSandbox`] does not cover.
+//! the file-only [`crate::sandbox::FileSandbox`] does not cover.
 //!
 //! [`check_url`]: NetworkSandbox::check_url
 //! [`check_command`]: NetworkSandbox::check_command

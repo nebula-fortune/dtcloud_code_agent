@@ -277,7 +277,7 @@ impl Remote {
         Ok(Self { target })
     }
 
-    /// Like [`create`] but does NOT ping — for callers that already know the
+    /// Like [`Self::create`] but does NOT ping — for callers that already know the
     /// host is reachable (e.g. tests, or a retry after the host came up).
     ///
     /// # Errors
