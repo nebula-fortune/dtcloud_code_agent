@@ -79,10 +79,13 @@ fn require_session_id(
 /// Create a new session. POST /api/session/new -> { "session_id": "..." }.
 async fn new_session_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
-) -> axum::Json<serde_json::Value> {
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
     match state.manager.create_new().await {
-        Ok((id, _agent)) => axum::Json(serde_json::json!({ "session_id": id })),
-        Err(e) => axum::Json(serde_json::json!({ "error": format!("{e}") })),
+        Ok((id, _agent)) => Ok(axum::Json(serde_json::json!({ "session_id": id }))),
+        Err(e) => Err((
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": format!("{e}") })),
+        )),
     }
 }
 
