@@ -4,7 +4,7 @@
 > ~70 处问题（安全 / 正确性 / 性能 / 异步阻塞），状态稳定；以下各项**风险或
 > 体积较大**，建议各自作为独立 PR、单独评审与充分验证，不要在快速批次里赶。
 
-## 1. `tokio::Mutex<Agent>` 跨整轮持锁 — `/compact` 已解冻；`run()` 解耦待办
+## 1. ~~`tokio::Mutex<Agent>` 跨整轮持锁~~ — ✅ 全部解决（`/compact` 解冻 + SessionManager 全运行时接线 P1-P4）
 
 `Agent` 以 `Arc<tokio::sync::Mutex<Agent>>` 共享，在多处锁跨越整个
 `agent.run().await`（一次 turn 含多轮 LLM + 工具调用，可达数十秒~分钟），
@@ -59,8 +59,20 @@ CLI `/compact` handler（`handlers.rs`）改为：持锁取 plan + clone provide
 旧 parser 只认 object 形式（取不到文本）。`cargo check --workspace` + cli 测试（81+9+5+7）全绿。
 webhook 内联超时/重试为现存问题，留后续（需 tenant_token + messages API）。
 
-**P4（chat REPL 接线）— 待办**：把 REPL 从全局 `Arc<Mutex<Agent>>` 切到 `SessionManager`
-（`/new`/`/resume` 变真并发多 agent）。独立 spec/PR。
+**P4（chat REPL 接线）— ✅ 已完成**（commit `09f3f77`）：REPL 切到 `ReplState { manager,
+current_sid }`；`ChatAgentFactory`（含 git_workflow）。**核心收益：`/bg`、auto-distill、
+`/distill` 全部跑在 fresh session**（`manager.create_new()`）→ 解耦前台（不再冻结 REPL、不再
+污染主会话）。`/clear` 建新前台会话；`/resume` 切前台 id（manager 复活历史）。Ctrl-C 用共享
+可变 cancel-token 槽，主循环每轮刷新 → 跨 session 切换仍能打断当前 turn。32 处 setter 锁点
+机械改 `fg_agent()`。`cargo check --workspace` + cli 测试（81+9+5+7）全绿。`/bg` 不阻塞/不污染、
+Ctrl-C 跨切换为人工验证项。
+
+---
+
+**§1-b 全部完成**：P1（core 池）+ P2（serve）+ P3（feishu）+ P4（chat REPL）四个运行时均已从
+全局 `Arc<Mutex<Agent>>` 切到 `SessionManager`（每 session 一把锁），`run(&mut self)` 全程未改。
+原 §1-b 项（`tokio::Mutex<Agent>` 跨整轮持锁）在所有持锁点已解决。剩余仅为各运行时标注的低优
+后续（webhook 超时、useSession 重试、`new_session_handler` 状态码等），不再是架构性阻塞。
 
 ## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已修复
 
