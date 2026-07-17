@@ -10,6 +10,8 @@ export function useChat(sessionId: string) {
   const [reasoning, setReasoning] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+  const sidRef = useRef(sessionId);
+  sidRef.current = sessionId;
   const msgId = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef(0);
@@ -49,6 +51,18 @@ export function useChat(sessionId: string) {
     loadHistory();
     return () => stopTimer();
   }, [loadHistory, stopTimer]);
+
+  // On unmount (e.g. New Session remount): abort the local stream and cancel
+  // the old session's server-side turn so it doesn't keep running.
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (sidRef.current) {
+        cancelChat(sidRef.current).catch(() => {});
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const send = useCallback(
     async (text: string) => {

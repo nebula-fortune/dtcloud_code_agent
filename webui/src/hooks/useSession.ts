@@ -23,7 +23,8 @@ export function useSession() {
         localStorage.setItem(STORAGE_KEY, id);
         setSessionId(id);
       } catch {
-        // leave null; UI stays in a waiting state — a retry happens on next interaction
+        // If the initial create fails, sessionId stays null until a page reload
+        // (no auto-retry). The UI renders a waiting state in the meantime.
       }
     })();
     return () => {
@@ -32,9 +33,13 @@ export function useSession() {
   }, [sessionId]);
 
   const startNew = useCallback(async () => {
-    const id = await newSession();
-    localStorage.setItem(STORAGE_KEY, id);
-    setSessionId(id);
+    try {
+      const id = await newSession();
+      localStorage.setItem(STORAGE_KEY, id);
+      setSessionId(id);
+    } catch (e) {
+      console.error("Failed to create new session:", e);
+    }
   }, []);
 
   return { sessionId, startNew };
