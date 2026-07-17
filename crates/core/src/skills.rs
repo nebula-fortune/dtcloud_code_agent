@@ -165,10 +165,11 @@ impl SkillRegistry {
         const LOOSE_NS: Option<&str> = Some("skills");
 
         // 项目级兼容目录
-        let project_compat: [(PathBuf, bool); 3] = [
+        let project_compat: [(PathBuf, bool); 4] = [
             (cwd.join(".opencode").join("skills"), compat.opencode),
             (cwd.join(".claude").join("skills"), compat.claude),
             (cwd.join(".agents").join("skills"), compat.agents),
+            (cwd.join(".atomcode").join("skills"), compat.atomcode),
         ];
         for (dir, enabled) in &project_compat {
             if *enabled {
@@ -177,13 +178,17 @@ impl SkillRegistry {
         }
 
         // 全局兼容目录
-        let global_compat: [(PathBuf, bool); 3] = [
+        let global_compat: [(PathBuf, bool); 4] = [
             (
                 home.join(".config").join("opencode").join("skills"),
                 compat.opencode,
             ),
             (home.join(".claude").join("skills"), compat.claude),
             (home.join(".agents").join("skills"), compat.agents),
+            (
+                home.join(".atomcode").join("skills"),
+                compat.atomcode,
+            ),
         ];
         for (dir, enabled) in &global_compat {
             if *enabled {
@@ -1311,6 +1316,7 @@ mod tests {
             opencode: false,
             claude: true,
             agents: true,
+            atomcode: true,
         };
         reg.load_all_from_with_compat(home, std::path::Path::new("/nonexistent-cwd"), &compat);
 

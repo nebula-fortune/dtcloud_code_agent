@@ -355,6 +355,9 @@ pub struct SkillCompatConfig {
     /// 是否扫描 .agents/skills/ 目录
     #[serde(default = "default_true")]
     pub agents: bool,
+    /// 是否扫描 .atomcode/skills/ 目录
+    #[serde(default = "default_true")]
+    pub atomcode: bool,
 }
 
 fn default_true() -> bool {
@@ -367,6 +370,7 @@ impl Default for SkillCompatConfig {
             opencode: true,
             claude: true,
             agents: true,
+            atomcode: true,
         }
     }
 }
