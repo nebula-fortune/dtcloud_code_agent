@@ -2118,12 +2118,520 @@ fn extract_py_inherit(content: &str) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
+// 受管更新 API（dtcode update）
+//
+// 提供 `update_dtcloud` / `check_dtcloud_update` / `pin_dtcloud` 与对称的
+// `update_company_ai_rules` / `check_company_ai_rules_update` / `pin_company_ai_rules`，
+// 把受管的 DTCloud 与企业 AI 规范仓的版本生命周期纳入本仓库可观测、可钉版本的范围。
+//
+// 所有命令为同步阻塞调用（git 子进程）；如需 async 暴露，CLI 层用
+// `tokio::task::spawn_blocking` 包装。
+// ---------------------------------------------------------------------------
+
+/// 单组件的更新报告，落盘到 `<component_root>/.dtcloud-meta.json`。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct UpdateReport {
+    /// 组件名：`"dtcloud"` 或 `"company-ai-rules"`。
+    pub component: String,
+    /// 框架目录绝对路径。
+    pub path: std::path::PathBuf,
+    /// 仓库 URL。
+    pub source: String,
+    /// 拉取前的本地 commit 短 SHA（fresh 时为 `"unknown"`）。
+    pub local_before: String,
+    /// 拉取后的本地 commit 短 SHA。
+    pub local_after: String,
+    /// `git tag --points-at HEAD` 命中 HEAD 的 tag 列表。
+    pub tags: Vec<String>,
+    /// 更新状态。
+    pub status: UpdateStatus,
+    /// 此次调用是否写入项目级 lock 文件。
+    pub pinned: bool,
+}
+
+/// 更新状态枚举。
+///
+/// `Failed(String)` 携带原始错误信息；`strict=false` 时容忍并写入 meta，
+/// `strict=true` 时上抛 `Err`。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStatus {
+    /// 本地已是最新。
+    UpToDate,
+    /// 成功拉取新 commit。
+    Updated,
+    /// local 与 remote 已分叉（pull 失败：non-fast-forward 等）。
+    Diverged,
+    /// pull 命令本身报错（网络/git 错误）；strict=false 容忍，true 上抛。
+    Failed(String),
+}
+
+fn meta_path_for(component_root: &std::path::Path) -> std::path::PathBuf {
+    component_root.join(".dtcloud-meta.json")
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn read_meta(component_root: &std::path::Path) -> Option<UpdateReport> {
+    let p = meta_path_for(component_root);
+    let data = std::fs::read_to_string(&p).ok()?;
+    serde_json::from_str(&data).ok()
+}
+
+fn write_meta(component_root: &std::path::Path, report: &UpdateReport) -> Result<(), String> {
+    let p = meta_path_for(component_root);
+    let data = serde_json::to_string_pretty(report)
+        .map_err(|e| format!("序列化 meta 失败: {e}"))?;
+    std::fs::write(&p, data).map_err(|e| format!("写 {} 失败: {e}", p.display()))
+}
+
+fn short_sha(s: &str) -> String {
+    s.chars().take(7).collect()
+}
+
+fn current_head(repo: &std::path::Path) -> String {
+    Command::new("git")
+        .args(["-C", &repo.to_string_lossy(), "rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            if o.status.success() {
+                Some(String::from_utf8_lossy(&o.stdout).trim().to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+fn describe_tags(repo: &std::path::Path) -> Vec<String> {
+    Command::new("git")
+        .args(["-C", &repo.to_string_lossy(), "tag", "--points-at", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 受管更新核心逻辑（可复用）。
+///
+/// 已存在则 `git pull --ff-only`；不存在返回 `Err`。`strict=true` 在 pull
+/// 失败时返回 `Err`；否则写 meta 并 warn。
+fn update_at_impl(
+    path: &Path,
+    component: &str,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, String> {
+    if !path.exists() {
+        return Err(format!(
+            "{component} 未安装（{} 不存在）。请先运行 `dtcode init dtcloud`。",
+            path.display()
+        ));
+    }
+    let mut report = UpdateReport {
+        component: component.to_string(),
+        path: path.to_path_buf(),
+        source: source.to_string(),
+        local_before: short_sha(&current_head(path)),
+        local_after: String::new(),
+        tags: Vec::new(),
+        status: UpdateStatus::UpToDate,
+        pinned: false,
+    };
+    let status = Command::new("git")
+        .args(["-C", &path.to_string_lossy(), "pull", "--ff-only"])
+        .status()
+        .map_err(|e| format!("git pull 启动失败: {e}"))?;
+    if !status.success() {
+        let msg = format!("`git pull` 退出码 {:?}", status.code());
+        report.status = UpdateStatus::Failed(msg.clone());
+        let _ = write_meta(path, &report);
+        if strict {
+            return Err(msg);
+        }
+        eprintln!("   ⚠ {msg}，将保持当前版本。");
+        return Ok(report);
+    }
+    report.local_after = short_sha(&current_head(path));
+    report.tags = describe_tags(path);
+    report.status = if report.local_before == report.local_after {
+        UpdateStatus::UpToDate
+    } else {
+        UpdateStatus::Updated
+    };
+    write_meta(path, &report).map_err(|e| format!("写 meta 失败: {e}"))?;
+    Ok(report)
+}
+
+/// 路径参数化的 DTCloud 更新（用于端到端测试）。
+pub fn update_dtcloud_at(path: &Path, source: &str, strict: bool) -> Result<UpdateReport, String> {
+    update_at_impl(path, "dtcloud", source, strict)
+}
+
+/// 路径参数化的企业 AI 规范更新（用于端到端测试）。
+pub fn update_company_ai_rules_at(
+    path: &Path,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, String> {
+    update_at_impl(path, "company-ai-rules", source, strict)
+}
+
+/// 拉取 DTCloud 仓库最新代码。
+///
+/// 已存在则 `git pull --ff-only`；不存在返回 `Err`（首次 install 走
+/// `clone_dtcloud`）。`strict=true` 在 pull 失败时返回 `Err`；否则仅 warn。
+pub fn update_dtcloud(strict: bool) -> Result<UpdateReport, String> {
+    update_dtcloud_at(&dtcloud_base_path(), DTCLOUD_REPO, strict)
+}
+
+/// 检查 DTCloud 更新。
+///
+/// 当前实现为 `update_dtcloud(false)` 的别名，副作用是会执行一次 pull。
+/// 后续可优化为 fetch-only 模式以避免动文件。
+pub fn check_dtcloud_update() -> Result<UpdateReport, String> {
+    update_dtcloud(false)
+}
+
+/// 拉取企业 AI 规范仓库最新代码。
+pub fn update_company_ai_rules(strict: bool) -> Result<UpdateReport, String> {
+    update_company_ai_rules_at(&company_ai_rules_path(), COMPANY_AI_RULES_REPO, strict)
+}
+
+/// 检查企业 AI 规范更新（当前实现为 `update_company_ai_rules(false)` 的别名）。
+pub fn check_company_ai_rules_update() -> Result<UpdateReport, String> {
+    update_company_ai_rules(false)
+}
+
+/// Pin 核心逻辑：checkout → 写项目级 lock + meta 到 `lock_root`。
+///
+/// 注意：pin 后**不**做 `git pull`。理由：checkout 到具体 commit-ish 后
+/// HEAD 已落到目标 commit，再 pull 会进 detached HEAD 且通常失败；
+/// pin 的语义本身就是「锁定到这个 commit」，无需再拉新。
+fn pin_at_impl(
+    path: &Path,
+    component: &str,
+    source: &str,
+    sha_or_tag: &str,
+    lock_root: &Path,
+) -> Result<UpdateReport, String> {
+    if !path.exists() {
+        return Err(format!(
+            "{component} 未安装。请先运行 `dtcode init dtcloud` 或 `dtcode update {component}`。"
+        ));
+    }
+    let before = short_sha(&current_head(path));
+    let status = Command::new("git")
+        .args(["-C", &path.to_string_lossy(), "checkout", sha_or_tag])
+        .status()
+        .map_err(|e| format!("git checkout 启动失败: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "`git checkout {sha_or_tag}` 失败（退出码 {:?}）",
+            status.code()
+        ));
+    }
+    let after = short_sha(&current_head(path));
+    let tags = describe_tags(path);
+    let status_enum = if before == after {
+        UpdateStatus::UpToDate
+    } else {
+        UpdateStatus::Updated
+    };
+    let lock_path = lock_root.join(format!(".{component}.lock"));
+    let lock = serde_json::json!({
+        "commit": &after,
+        "tag": tags.first().cloned().unwrap_or_default(),
+        "pinned_at": chrono_now_iso(),
+        "source": source,
+    });
+    std::fs::write(&lock_path, serde_json::to_string_pretty(&lock).unwrap())
+        .map_err(|e| format!("写 {} 失败: {e}", lock_path.display()))?;
+    let report = UpdateReport {
+        component: component.to_string(),
+        path: path.to_path_buf(),
+        source: source.to_string(),
+        local_before: before,
+        local_after: after,
+        tags,
+        status: status_enum,
+        pinned: true,
+    };
+    let _ = write_meta(path, &report);
+    Ok(report)
+}
+
+/// 路径参数化的 DTCloud pin（lock 写到 cwd，用于端到端测试）。
+pub fn pin_dtcloud_at(path: &Path, source: &str, sha_or_tag: &str) -> Result<UpdateReport, String> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    pin_at_impl(path, "dtcloud", source, sha_or_tag, &cwd)
+}
+
+/// 路径参数化的企业 AI 规范 pin（lock 写到 cwd，用于端到端测试）。
+pub fn pin_company_ai_rules_at(
+    path: &Path,
+    source: &str,
+    sha_or_tag: &str,
+) -> Result<UpdateReport, String> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    pin_at_impl(path, "company-ai-rules", source, sha_or_tag, &cwd)
+}
+
+/// 将 DTCloud 钉到指定 commit-ish（短 SHA / 全 SHA / tag / branch）。
+///
+/// 拉取 → checkout → 写项目级 lock（位于 cwd 下）。后续可增强 `--project-root`。
+pub fn pin_dtcloud(sha_or_tag: &str) -> Result<UpdateReport, String> {
+    pin_dtcloud_at(&dtcloud_base_path(), DTCLOUD_REPO, sha_or_tag)
+}
+
+/// 将企业 AI 规范钉到指定 commit-ish。
+pub fn pin_company_ai_rules(sha_or_tag: &str) -> Result<UpdateReport, String> {
+    pin_company_ai_rules_at(&company_ai_rules_path(), COMPANY_AI_RULES_REPO, sha_or_tag)
+}
+
+fn chrono_now_iso() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{secs}")
+}
+
+// ---------------------------------------------------------------------------
 // 测试
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
+
+    fn make_fake_remote(tmp: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let remote = tmp.join(format!("{name}-remote"));
+        std::fs::create_dir_all(&remote).unwrap();
+        // 初始化裸仓库风格（带 working tree），方便后续 clone。
+        let init = Command::new("git")
+            .args(["init", "-q", "-b", "main", &remote.to_string_lossy()])
+            .status();
+        assert!(init.map(|s| s.success()).unwrap_or(false), "git init failed");
+        // 配置 user（避免 commit 时缺 user.email/user.name）。
+        for kv in [("user.email", "test@test.com"), ("user.name", "Test")] {
+            let _ = Command::new("git")
+                .args(["-C", &remote.to_string_lossy(), "config", kv.0, kv.1])
+                .status();
+        }
+        std::fs::write(remote.join("README.md"), "v1\n").unwrap();
+        let add = Command::new("git")
+            .args(["-C", &remote.to_string_lossy(), "add", "."])
+            .status();
+        assert!(add.map(|s| s.success()).unwrap_or(false), "git add failed");
+        let commit = Command::new("git")
+            .args(["-C", &remote.to_string_lossy(), "commit", "-q", "-m", "v1"])
+            .status();
+        assert!(commit.map(|s| s.success()).unwrap_or(false), "git commit failed");
+        remote
+    }
+
+    fn clone_at(local: &std::path::Path, remote: &std::path::Path) {
+        let s = Command::new("git")
+            .args(["clone", "-q", &remote.to_string_lossy(), &local.to_string_lossy()])
+            .status()
+            .expect("spawn git clone");
+        assert!(s.success(), "git clone failed: {:?}", local);
+        for kv in [("user.email", "test@test.com"), ("user.name", "Test")] {
+            let _ = Command::new("git")
+                .args(["-C", &local.to_string_lossy(), "config", kv.0, kv.1])
+                .status();
+        }
+    }
+
+    fn add_commit(repo: &std::path::Path, msg: &str) {
+        std::fs::write(repo.join("README.md"), format!("{msg}\n")).unwrap();
+        let _ = Command::new("git")
+            .args(["-C", &repo.to_string_lossy(), "add", "."])
+            .status();
+        let s = Command::new("git")
+            .args(["-C", &repo.to_string_lossy(), "commit", "-q", "-m", msg])
+            .status()
+            .expect("spawn git commit");
+        assert!(s.success(), "git commit failed in fixture");
+    }
+
+    fn read_head(repo: &std::path::Path) -> String {
+        let out = Command::new("git")
+            .args(["-C", &repo.to_string_lossy(), "rev-parse", "HEAD"])
+            .output()
+            .expect("git rev-parse");
+        assert!(out.status.success());
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn test_update_dtcloud_at_pulls_new_commit() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+        // 推进 remote 一个新 commit。
+        add_commit(&remote, "v2");
+
+        let report = update_dtcloud_at(&local, "test-remote", false).unwrap();
+        assert_eq!(report.component, "dtcloud");
+        assert_eq!(report.status, UpdateStatus::Updated);
+        assert_ne!(report.local_before, report.local_after);
+        assert!(!report.pinned);
+        assert_eq!(report.source, "test-remote");
+        // meta 文件应当落盘到 component_root。
+        assert!(local.join(".dtcloud-meta.json").exists());
+        let read_back = read_meta(&local).unwrap();
+        assert_eq!(read_back.status, UpdateStatus::Updated);
+    }
+
+    #[test]
+    fn test_update_dtcloud_at_uptodate_when_no_new_commits() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        let report = update_dtcloud_at(&local, "test-remote", false).unwrap();
+        assert_eq!(report.status, UpdateStatus::UpToDate);
+        assert_eq!(report.local_before, report.local_after);
+        // fresh remote 无 tag，应为空。
+        assert!(report.tags.is_empty());
+    }
+
+    #[test]
+    fn test_update_dtcloud_at_errors_when_path_missing() {
+        let tmp = TempDir::new().unwrap();
+        let missing = tmp.path().join("does-not-exist");
+        let result = update_dtcloud_at(&missing, "test-remote", false);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("未安装"));
+    }
+
+    #[test]
+    fn test_update_dtcloud_at_strict_true_does_not_panic_on_success() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        // strict=true 且 pull 成功 → 不应报错。
+        let report = update_dtcloud_at(&local, "test-remote", true).unwrap();
+        assert_eq!(report.status, UpdateStatus::UpToDate);
+    }
+
+    #[test]
+    fn test_update_company_ai_rules_at_pulls_new_commit() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "rules");
+        let local = tmp.path().join("company-ai-rules");
+        clone_at(&local, &remote);
+        add_commit(&remote, "rules-v2");
+
+        let report = update_company_ai_rules_at(&local, "test-remote", false).unwrap();
+        assert_eq!(report.component, "company-ai-rules");
+        assert_eq!(report.status, UpdateStatus::Updated);
+        assert_ne!(report.local_before, report.local_after);
+        assert!(local.join(".dtcloud-meta.json").exists());
+    }
+
+    #[test]
+    fn test_pin_at_writes_lock_file_in_explicit_root() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        // 通过私有 helper 显式传入 lock_root，避免依赖 cwd（测试可并行）。
+        let head = read_head(&local);
+        let report = pin_at_impl(&local, "dtcloud", "test-remote", &head, tmp.path()).unwrap();
+
+        assert!(report.pinned);
+        let lock_path = tmp.path().join(".dtcloud.lock");
+        assert!(lock_path.exists(), "lock 应位于 {}", lock_path.display());
+        let lock_content = std::fs::read_to_string(&lock_path).unwrap();
+        assert!(lock_content.contains("\"commit\""));
+        assert!(lock_content.contains(&head[..7]));
+    }
+
+    #[test]
+    fn test_pin_at_errors_when_path_missing() {
+        let tmp = TempDir::new().unwrap();
+        let missing = tmp.path().join("does-not-exist");
+        let result = pin_at_impl(&missing, "dtcloud", "test-remote", "HEAD", tmp.path());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_pin_dtcloud_at_uses_cwd_for_lock() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        // pin_dtcloud_at 走 cwd —— 把 cwd 切到临时目录再调用。
+        let original_cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(tmp.path()).unwrap();
+        let result = pin_dtcloud_at(&local, "test-remote", "HEAD");
+        // 无论成功失败都先恢复 cwd。
+        std::env::set_current_dir(&original_cwd).unwrap();
+        let report = result.unwrap();
+
+        assert!(report.pinned);
+        assert!(tmp.path().join(".dtcloud.lock").exists());
+    }
+
+    #[test]
+    fn test_short_sha_truncates_to_seven_chars() {
+        assert_eq!(short_sha("abcdef1234567890"), "abcdef1");
+        assert_eq!(short_sha("abc"), "abc");
+        assert_eq!(short_sha(""), "");
+    }
+
+    #[test]
+    fn test_update_status_serde_roundtrip() {
+        let r = UpdateStatus::Failed("boom".to_string());
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains("failed"));
+        let back: UpdateStatus = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, UpdateStatus::Failed("boom".to_string()));
+        assert_eq!(serde_json::to_string(&UpdateStatus::UpToDate).unwrap(), "\"up_to_date\"");
+        assert_eq!(serde_json::to_string(&UpdateStatus::Updated).unwrap(), "\"updated\"");
+        assert_eq!(serde_json::to_string(&UpdateStatus::Diverged).unwrap(), "\"diverged\"");
+    }
+
+    #[test]
+    fn test_meta_roundtrip_preserves_fields() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let report = UpdateReport {
+            component: "dtcloud".to_string(),
+            path: root.to_path_buf(),
+            source: "https://example/repo.git".to_string(),
+            local_before: "aaaaaaa".to_string(),
+            local_after: "bbbbbbb".to_string(),
+            tags: vec!["v1.0".to_string(), "stable".to_string()],
+            status: UpdateStatus::Updated,
+            pinned: true,
+        };
+        write_meta(root, &report).unwrap();
+        let back = read_meta(root).unwrap();
+        assert_eq!(back.component, report.component);
+        assert_eq!(back.source, report.source);
+        assert_eq!(back.tags, report.tags);
+        assert_eq!(back.status, report.status);
+        assert!(back.pinned);
+    }
 
     #[test]
     fn test_dtcloud_code_dir() {
