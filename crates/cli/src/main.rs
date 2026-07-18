@@ -240,6 +240,11 @@ enum Commands {
         /// Implies update + checkout + lock.
         #[arg(long)]
         pin: Option<String>,
+        /// Project root for the .lock file when `--pin` is used. Default: cwd.
+        /// Worktree / monorepo scenarios should pass the persistent root so
+        /// the lock is not lost when cwd is in a throwaway directory.
+        #[arg(long)]
+        project_root: Option<std::path::PathBuf>,
     },
     /// Create a new DTCloud project and set up the development environment.
     New {
@@ -528,12 +533,13 @@ async fn main() -> anyhow::Result<()> {
         Some(Commands::Init { mode, force }) => {
             commands::init::init(mode.as_deref(), force)?
         }
-        Some(Commands::Update { component, check, strict, pin }) => {
+        Some(Commands::Update { component, check, strict, pin, project_root }) => {
             commands::update::run(
                 component.as_deref(),
                 check,
                 strict,
                 pin.as_deref(),
+                project_root.as_deref(),
             ).await?;
         }
         Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,

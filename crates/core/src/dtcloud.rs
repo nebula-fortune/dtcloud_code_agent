@@ -2413,10 +2413,11 @@ pub fn update_dtcloud(strict: bool) -> Result<UpdateReport, UpdateError> {
 ///
 /// 返回 `local_before = HEAD`（当前未变）、`local_after = ""`（不变就不记）、
 /// `remote_ahead = rev-list --count HEAD..@{u}`；`status = UpToDate`。
-/// 若 fetch 失败则 warn 并按 `UpToDate/0` 报告（check 语义是「查询」，不是
-/// 「变更」；网络问题不应升级为错误）。
-pub fn check_dtcloud_update() -> Result<UpdateReport, String> {
-    check_at_impl(&dtcloud_base_path(), "dtcloud", DTCLOUD_REPO)
+/// `strict=false` 时若 fetch 失败则 warn 并按 `UpToDate/0` 报告（check 语义是
+/// 「查询」，不是「变更」；网络问题不应升级为错误）；`strict=true` 时 fetch
+/// 失败 → `Err(UpdateError::Git(msg))`，与 update 路径一致。
+pub fn check_dtcloud_update(strict: bool) -> Result<UpdateReport, UpdateError> {
+    check_at_impl(&dtcloud_base_path(), "dtcloud", DTCLOUD_REPO, strict)
 }
 
 /// 拉取企业 AI 规范仓库最新代码。
@@ -2425,45 +2426,66 @@ pub fn update_company_ai_rules(strict: bool) -> Result<UpdateReport, UpdateError
 }
 
 /// 检查企业 AI 规范更新（**fetch-only**：只 `git fetch`，不 pull，不写 meta）。
-pub fn check_company_ai_rules_update() -> Result<UpdateReport, String> {
-    check_at_impl(&company_ai_rules_path(), "company-ai-rules", COMPANY_AI_RULES_REPO)
+pub fn check_company_ai_rules_update(strict: bool) -> Result<UpdateReport, UpdateError> {
+    check_at_impl(&company_ai_rules_path(), "company-ai-rules", COMPANY_AI_RULES_REPO, strict)
 }
 
 /// 路径参数化的 DTCloud 检查（用于端到端测试）。
-pub fn check_dtcloud_at(path: &Path, source: &str) -> Result<UpdateReport, String> {
-    check_at_impl(path, "dtcloud", source)
+pub fn check_dtcloud_at(path: &Path, source: &str, strict: bool) -> Result<UpdateReport, UpdateError> {
+    check_at_impl(path, "dtcloud", source, strict)
 }
 
 /// 路径参数化的企业 AI 规范检查（用于端到端测试）。
-pub fn check_company_ai_rules_at(path: &Path, source: &str) -> Result<UpdateReport, String> {
-    check_at_impl(path, "company-ai-rules", source)
+pub fn check_company_ai_rules_at(
+    path: &Path,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, UpdateError> {
+    check_at_impl(path, "company-ai-rules", source, strict)
 }
 
 /// 受管 check 核心逻辑（fetch-only）。
 ///
 /// `git fetch` 更新远端 tracking refs（不动 working tree，不动 meta），
-/// 再用 `rev-list --count HEAD..@{u}` 报告远端偏移。fetch 失败时 warn 并按
-/// UpToDate/0 报告：check 的语义是「查询」，网络抖动不应升级为错误。
-fn check_at_impl(repo: &Path, component: &str, source: &str) -> Result<UpdateReport, String> {
+/// 再用 `rev-list --count HEAD..@{u}` 报告远端偏移。`strict=false` 时 fetch
+/// 失败 warn 并按 UpToDate/0 报告（check 的语义是「查询」，网络抖动不应
+/// 升级为错误）；`strict=true` 时 fetch 失败 → `Err(UpdateError::Git(msg))`，
+/// 让 CI 一致 fail。
+fn check_at_impl(
+    repo: &Path,
+    component: &str,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, UpdateError> {
     if !repo.exists() {
-        return Err(format!(
+        return Err(UpdateError::Git(format!(
             "{component} 未安装（{} 不存在）。请先运行 `dtcode init dtcloud`。",
             repo.display()
-        ));
+        )));
     }
     let fetch = Command::new("git")
         .args(["-C", &repo.to_string_lossy(), "fetch", "--quiet"])
         .status()
-        .map_err(|e| format!("git fetch 启动失败: {e}"))?;
-    let remote_ahead = if fetch.success() {
-        rev_count_head_to_upstream(repo).unwrap_or(0) as usize
-    } else {
-        eprintln!(
-            "   ⚠ `git fetch` 退出码 {:?}，按 UpToDate/0 报告。",
-            fetch.code()
-        );
-        0
-    };
+        .map_err(|e| UpdateError::Git(format!("git fetch 启动失败: {e}")))?;
+    if !fetch.success() {
+        let msg = format!("`git fetch` 退出码 {:?}", fetch.code());
+        if strict {
+            return Err(UpdateError::Git(msg));
+        }
+        eprintln!("   ⚠ {msg}，按 UpToDate/0 报告。");
+        return Ok(UpdateReport {
+            component: component.to_string(),
+            path: repo.to_path_buf(),
+            source: source.to_string(),
+            local_before: short_sha(&current_head(repo)),
+            local_after: String::new(),
+            remote_ahead: 0,
+            tags: describe_tags(repo),
+            status: UpdateStatus::UpToDate,
+            pinned: false,
+        });
+    }
+    let remote_ahead = rev_count_head_to_upstream(repo).unwrap_or(0) as usize;
     let local_before = short_sha(&current_head(repo));
     let tags = describe_tags(repo);
     Ok(UpdateReport {
@@ -2560,16 +2582,31 @@ pub fn pin_company_ai_rules_at(
     pin_at_impl(path, "company-ai-rules", source, sha_or_tag, &cwd)
 }
 
-/// 将 DTCloud 钉到指定 commit-ish（短 SHA / 全 SHA / tag / branch）。
+/// 解析 lock 文件目标目录。
 ///
-/// 拉取 → checkout → 写项目级 lock（位于 cwd 下）。后续可增强 `--project-root`。
-pub fn pin_dtcloud(sha_or_tag: &str) -> Result<UpdateReport, UpdateError> {
-    pin_dtcloud_at(&dtcloud_base_path(), DTCLOUD_REPO, sha_or_tag)
+/// `Some(p)` 走指定路径；`None` 回退到 `current_dir()`（保留旧默认行为）。
+/// 用 `unwrap_or_else` 处理 cwd 读取失败（罕见，如 cwd 被删），回退到 `.`。
+fn resolve_lock_root(lock_dir: Option<&Path>) -> PathBuf {
+    match lock_dir {
+        Some(p) => p.to_path_buf(),
+        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    }
 }
 
-/// 将企业 AI 规范钉到指定 commit-ish。
-pub fn pin_company_ai_rules(sha_or_tag: &str) -> Result<UpdateReport, UpdateError> {
-    pin_company_ai_rules_at(&company_ai_rules_path(), COMPANY_AI_RULES_REPO, sha_or_tag)
+/// 将 DTCloud 钉到指定 commit-ish（短 SHA / 全 SHA / tag / branch）。
+///
+/// checkout → 写项目级 lock。lock 写入位置由 `lock_dir` 决定：`Some` 走指定
+/// 目录；`None` 回退到 `current_dir()`（保留旧默认）。CLI 用 `--project-root`
+/// 把 worktree / monorepo 场景的 lock 落到正确位置，避免被丢进临时目录。
+pub fn pin_dtcloud(sha_or_tag: &str, lock_dir: Option<&Path>) -> Result<UpdateReport, UpdateError> {
+    let lock_root = resolve_lock_root(lock_dir);
+    pin_at_impl(&dtcloud_base_path(), "dtcloud", DTCLOUD_REPO, sha_or_tag, &lock_root)
+}
+
+/// 将企业 AI 规范钉到指定 commit-ish。`lock_dir` 语义同 `pin_dtcloud`。
+pub fn pin_company_ai_rules(sha_or_tag: &str, lock_dir: Option<&Path>) -> Result<UpdateReport, UpdateError> {
+    let lock_root = resolve_lock_root(lock_dir);
+    pin_at_impl(&company_ai_rules_path(), "company-ai-rules", COMPANY_AI_RULES_REPO, sha_or_tag, &lock_root)
 }
 
 /// 当前 Unix 纪元秒数（自 `chrono` 风格改为纯 `std::time` —— 不引第三方依赖）。
@@ -2890,7 +2927,7 @@ mod tests {
         add_commit(&remote, "v2");
 
         let before_head = read_head(&local);
-        let report = check_dtcloud_at(&local, "test-remote").unwrap();
+        let report = check_dtcloud_at(&local, "test-remote", false).unwrap();
         let after_head = read_head(&local);
 
         assert_eq!(before_head, after_head, "check 不应改动本地 HEAD");
@@ -2907,6 +2944,46 @@ mod tests {
             !local.join(".dtcloud-meta.json").exists(),
             "check 不应落盘 meta"
         );
+    }
+
+    /// `--strict` 在 check 路径应一致 fail：fetch 不可达时返回
+    /// `UpdateError::Git(msg)`，让 CI 能用同一 flag 拒绝 check 失败。
+    /// 反向断言：`strict=false` 路径下同样 fixture 应 warn + 返 Ok。
+    #[test]
+    fn test_check_dtcloud_at_strict_fetch_failure_returns_git_error() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        // 把 origin 指向一个不存在的路径：fetch 会以「非 git 仓库」失败（exit 128/1）。
+        let bad_remote = tmp.path().join("nonexistent_remote_xyz");
+        let set_url = Command::new("git")
+            .args([
+                "-C",
+                &local.to_string_lossy(),
+                "remote",
+                "set-url",
+                "origin",
+                &bad_remote.to_string_lossy(),
+            ])
+            .status()
+            .expect("spawn git remote set-url");
+        assert!(set_url.success(), "set-url must succeed to set up the fixture");
+
+        // strict=true → Err(UpdateError::Git(...))
+        let result = check_dtcloud_at(&local, "test-remote", true);
+        match result {
+            Err(UpdateError::Git(msg)) => {
+                assert!(msg.contains("git fetch"), "msg 应提及 fetch 失败: {msg}");
+            }
+            other => panic!("strict + fetch 失败应返回 UpdateError::Git，实际: {other:?}"),
+        }
+
+        // 反向：strict=false → Ok(UpToDate/0)（网络抖动降级为查询）。
+        let report = check_dtcloud_at(&local, "test-remote", false).unwrap();
+        assert_eq!(report.status, UpdateStatus::UpToDate);
+        assert_eq!(report.remote_ahead, 0);
     }
 
     #[test]
