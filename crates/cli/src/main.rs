@@ -221,13 +221,16 @@ enum Commands {
     Init {
         /// Optional mode: "dtcloud" for DTCloud project initialization.
         mode: Option<String>,
+        /// Overwrite existing AGENTS.md instead of skipping when it already exists.
+        #[arg(long)]
+        force: bool,
     },
     /// Update managed DTCloud / company-ai-rules to latest (or check / pin).
     Update {
         /// Optional: only update a specific component ("dtcloud" or
         /// "company-ai-rules"). Default updates both.
         component: Option<String>,
-        /// Only report local vs remote; don't pull.
+        /// Report current vs latest; performs a refresh pull to compute the diff.
         #[arg(long)]
         check: bool,
         /// Fail (non-zero exit) if any update fails. For CI.
@@ -522,7 +525,9 @@ async fn main() -> anyhow::Result<()> {
         }) => {
             commands::new_project(&project_type, name.as_deref()).await?;
         }
-        Some(Commands::Init { mode }) => commands::init::init(mode.as_deref())?,
+        Some(Commands::Init { mode, force }) => {
+            commands::init::init(mode.as_deref(), force)?
+        }
         Some(Commands::Update { component, check, strict, pin }) => {
             commands::update::run(
                 component.as_deref(),

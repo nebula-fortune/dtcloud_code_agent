@@ -80,8 +80,8 @@ dtcode serve
 ## 更新 DTCloud
 
 `dtcode update` 可使 DTCloud 框架（以及 company-ai-rules）保持最新。
-默认行为：始终拉取最新版本。添加 `--check` 可检查并报告状态，使用 `--strict` 可进行 CI 严格检查，
-使用 `--pin <sha|tag>` 可按项目固定版本（写入 `./dtcloud.lock`）。
+默认行为：始终拉取最新版本。添加 `--check` 可报告当前与最新版本差异（会执行一次刷新式 pull 以计算差异），
+使用 `--strict` 可进行 CI 严格检查，使用 `--pin <sha|tag>` 可按项目固定版本（写入 `./dtcloud.lock`）。
 
 该工具**不会将 DTCloud 代码置入本仓库**——它会在您的机器上通过 `git pull` 更新
 `~/.dtcloud-code/dtcloud/`，并遵循框架自身的 LGPL-3 许可证。本仓库仍采用 MIT 许可证。

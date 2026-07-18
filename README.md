@@ -101,7 +101,8 @@ dtcode serve
 ## Updating DTCloud
 
 `dtcode update` keeps the DTCloud framework (and company-ai-rules) up to date.
-Default: always pull the latest. Add `--check` to report, `--strict` for CI,
+Default: always pull the latest. Add `--check` to report current vs latest
+(performs a refresh pull to compute the diff), `--strict` for CI,
 `--pin <sha|tag>` to pin a version per project (writes `./dtcloud.lock`).
 
 The tool **does not vendor** DTCloud — it `git pull`s into

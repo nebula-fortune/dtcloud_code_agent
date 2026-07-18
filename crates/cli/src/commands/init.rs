@@ -30,9 +30,12 @@ const LEGACY: &str = ".dtcloud-code.md";
 /// When `mode` is `Some("dtcloud")`, runs the DTCloud project initialization
 /// wizard (clone framework, set up Python env, generate AGENTS.md).
 /// Otherwise, analyzes the current project and generates AGENTS.md.
-pub fn init(mode: Option<&str>) -> anyhow::Result<()> {
+///
+/// `force` overwrites an existing `AGENTS.md`; without it, a pre-existing
+/// `AGENTS.md` is left untouched and a hint to run `dtcode update` is printed.
+pub fn init(mode: Option<&str>, force: bool) -> anyhow::Result<()> {
     match mode {
-        Some("dtcloud") | Some("odoo") => init_dtcloud(),
+        Some("dtcloud") | Some("odoo") => init_dtcloud(force),
         Some(other) => {
             anyhow::bail!("init 不支持的模式: {other}。支持: dtcloud");
         }
@@ -40,14 +43,11 @@ pub fn init(mode: Option<&str>) -> anyhow::Result<()> {
             // Original behavior: analyze project and generate AGENTS.md.
             let cwd = std::env::current_dir()?;
             let target: PathBuf = cwd.join(TARGET);
-            if target.exists() {
-                eprintln!("{TARGET} already exists — overwrite? [y/N] ");
-                let mut line = String::new();
-                std::io::stdin().read_line(&mut line)?;
-                if line.trim().to_lowercase() != "y" {
-                    eprintln!("已取消。");
-                    return Ok(());
-                }
+            if target.exists() && !force {
+                eprintln!(
+                    "{TARGET} 已存在，跳过（加 --force 覆盖，或用 `dtcode update` 单独更新）。"
+                );
+                return Ok(());
             }
 
             let instructions = analyze_project(&cwd);
@@ -70,7 +70,10 @@ pub fn init(mode: Option<&str>) -> anyhow::Result<()> {
 /// Initialize a DTCloud project: ensure framework is available, clone
 /// company-ai-rules, generate AGENTS.md with DTCloud conventions, and
 /// optionally create a module skeleton.
-fn init_dtcloud() -> anyhow::Result<()> {
+///
+/// When `force` is true, an existing `AGENTS.md` is overwritten; otherwise
+/// it is left untouched (the rest of the init flow still runs).
+fn init_dtcloud(force: bool) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
 
     eprintln!("\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
@@ -92,12 +95,23 @@ fn init_dtcloud() -> anyhow::Result<()> {
 
     eprintln!("\n📝 [2/3] 生成项目约定文件...");
     let agents_path = cwd.join(TARGET);
-    if agents_path.exists() {
-        eprintln!("   {TARGET} 已存在，跳过（用 `dtcode update` 单独更新）。");
+    let agents_content = if agents_path.exists() {
+        if !force {
+            eprintln!(
+                "   {TARGET} 已存在，跳过（用 `dtcode update` 单独更新，或加 --force 覆盖）。"
+            );
+            None
+        } else {
+            eprintln!("   {TARGET} 已存在，使用 --force 覆盖。");
+            Some(dtcloud_code_core::dtcloud::generate_dtcloud_agents_md())
+        }
     } else {
         eprintln!("   将生成 AGENTS.md（含 DTCloud 技术栈、命令、代码规范）");
-        let agents_content = dtcloud_code_core::dtcloud::generate_dtcloud_agents_md();
-        std::fs::write(&agents_path, &agents_content)
+        Some(dtcloud_code_core::dtcloud::generate_dtcloud_agents_md())
+    };
+
+    if let Some(content) = agents_content {
+        std::fs::write(&agents_path, &content)
             .map_err(|e| anyhow::anyhow!("写入 {TARGET} 失败: {e}"))?;
         eprintln!("   ✅ 已生成: {}", agents_path.display());
     }
