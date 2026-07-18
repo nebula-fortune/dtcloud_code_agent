@@ -2139,14 +2139,60 @@ pub struct UpdateReport {
     pub source: String,
     /// 拉取前的本地 commit 短 SHA（fresh 时为 `"unknown"`）。
     pub local_before: String,
-    /// 拉取后的本地 commit 短 SHA。
+    /// 拉取后的本地 commit 短 SHA（check 路径留空 —— check 不改本地）。
     pub local_after: String,
+    /// 远端领先本地 HEAD 的 commit 数（`git rev-list --count HEAD..@{u}`）。
+    ///
+    /// - `check_*` 路径：fetch 后统计，本地无变化；
+    /// - `update_*` 成功路径：pull 后 HEAD == @{u}，记 0；
+    /// - `update_*` 失败（Diverged/Failed）路径：保留 fetch 缓存里的上游偏移；
+    /// - `pin_*` 路径：钉到具体 commit 后 HEAD 已脱离 @{u}，记 0（pin 不 fetch）。
+    #[serde(default)]
+    pub remote_ahead: usize,
     /// `git tag --points-at HEAD` 命中 HEAD 的 tag 列表。
     pub tags: Vec<String>,
     /// 更新状态。
     pub status: UpdateStatus,
     /// 此次调用是否写入项目级 lock 文件。
     pub pinned: bool,
+}
+
+/// 受管 update/pin 的失败分类。
+///
+/// 区分 git 操作失败（`Git`）与「本地与远端已分叉」（`Diverged`）——
+/// 分叉时给调用方明确信号（不是 pull 错误，是历史已经分叉），便于上层
+/// 提示「先 commit 或 git pull 后再 update」。
+#[derive(Debug)]
+pub enum UpdateError {
+    /// git 操作失败（pull/fetch/checkout 启动或退出非零；meta 写盘失败等）。
+    Git(String),
+    /// 本地与远端分叉：`git pull --ff-only` 无法 fast-forward。
+    Diverged {
+        /// 本地 HEAD 短 SHA。
+        local: String,
+        /// 远端领先本地 HEAD 的 commit 数（`rev-list HEAD..@{u}`）。
+        remote_ahead: usize,
+    },
+}
+
+impl std::fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UpdateError::Git(msg) => f.write_str(msg),
+            UpdateError::Diverged { local, remote_ahead } => write!(
+                f,
+                "本地分叉（本地 {local}，远端领先 {remote_ahead} 个 commit）。先 commit 或 git pull 后再 update"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UpdateError {}
+
+impl From<String> for UpdateError {
+    fn from(s: String) -> Self {
+        UpdateError::Git(s)
+    }
 }
 
 /// 更新状态枚举。
@@ -2219,12 +2265,11 @@ fn describe_tags(repo: &std::path::Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 检测本地分支是否与远端分叉：`git rev-list --count HEAD..@{u}`。
+/// `git rev-list --count HEAD..@{u}`：远端领先本地 HEAD 的 commit 数。
 ///
-/// - 返回 `Some(true)`：上游领先 N 个 commit（N > 0），即本地分叉。
-/// - 返回 `Some(false)`：上游与本地同步（`@` 与 `@{u}` 同 commit，或本地领先）。
+/// - 返回 `Some(n)`：上游领先 N 个 commit（n == 0 表示同步或本地领先）；
 /// - 返回 `None`：`@{u}` 不可解析、命令失败或 stdout 非数字 —— 视为无法判定。
-fn diverged_from_upstream(repo: &std::path::Path) -> Option<bool> {
+fn rev_count_head_to_upstream(repo: &std::path::Path) -> Option<u64> {
     let out = Command::new("git")
         .args([
             "-C",
@@ -2238,8 +2283,10 @@ fn diverged_from_upstream(repo: &std::path::Path) -> Option<bool> {
     if !out.status.success() {
         return None;
     }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    s.parse::<u64>().ok().map(|n| n > 0)
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<u64>()
+        .ok()
 }
 
 /// 受管更新核心逻辑（可复用）。
@@ -2248,26 +2295,28 @@ fn diverged_from_upstream(repo: &std::path::Path) -> Option<bool> {
 /// 失败时返回 `Err`；否则写 meta 并 warn。
 ///
 /// 失败分类：
-/// - 本地与上游分叉（`rev-list HEAD..@{u}` > 0）→ `UpdateStatus::Diverged`；
-///   spec §3.2 的语义是「pull 失败：non-fast-forward 等」。
-/// - 其他 pull 失败（网络、权限、`@{{u}}` 不可解析等）→ `UpdateStatus::Failed(msg)`。
+/// - 本地与上游分叉（`rev-list HEAD..@{u}` > 0）→ `UpdateStatus::Diverged`，
+///   strict 时返回 `UpdateError::Diverged`；
+/// - 其他 pull 失败（网络、权限、`@{{u}}` 不可解析等）→ `UpdateStatus::Failed(msg)`，
+///   strict 时返回 `UpdateError::Git(msg)`。
 ///
 /// 失败时 `local_after` 与 `local_before` 保持一致（pull 未生效），便于
-/// 调用方直观看出「本地 X、远端在 N 个 commit 之后」。
+/// 调用方直观看出「本地 X、远端在 N 个 commit 之后」。`remote_ahead` 记录
+/// 上游偏移（fetch 缓存里 @{u} 指向的 commit 数）。
 ///
 /// meta 写入失败视为严重错误（meta 是受管状态的唯一来源，丢失会令调用方对
-/// 本地状态的视图错位），与成功路径一致：失败时 `?` 上抛。
+/// 本地状态的视图错位），与成功路径一致：失败时 `?` 上抛（→ `UpdateError::Git`）。
 fn update_at_impl(
     path: &Path,
     component: &str,
     source: &str,
     strict: bool,
-) -> Result<UpdateReport, String> {
+) -> Result<UpdateReport, UpdateError> {
     if !path.exists() {
-        return Err(format!(
+        return Err(UpdateError::Git(format!(
             "{component} 未安装（{} 不存在）。请先运行 `dtcode init dtcloud`。",
             path.display()
-        ));
+        )));
     }
     let mut report = UpdateReport {
         component: component.to_string(),
@@ -2275,6 +2324,7 @@ fn update_at_impl(
         source: source.to_string(),
         local_before: short_sha(&current_head(path)),
         local_after: String::new(),
+        remote_ahead: 0,
         tags: Vec::new(),
         status: UpdateStatus::UpToDate,
         pinned: false,
@@ -2282,22 +2332,32 @@ fn update_at_impl(
     let status = Command::new("git")
         .args(["-C", &path.to_string_lossy(), "pull", "--ff-only"])
         .status()
-        .map_err(|e| format!("git pull 启动失败: {e}"))?;
+        .map_err(|e| UpdateError::Git(format!("git pull 启动失败: {e}")))?;
     if !status.success() {
         let msg = format!("`git pull` 退出码 {:?}", status.code());
         // 区分分叉 vs 网络/git 错误：分叉时上游领先 N 个 commit（N > 0），
         // rev-list 返回正数；其他情形（rev-list 失败或返回 0）保持 Failed。
-        report.status = match diverged_from_upstream(path) {
-            Some(true) => UpdateStatus::Diverged,
-            _ => UpdateStatus::Failed(msg.clone()),
+        let remote_ahead = rev_count_head_to_upstream(path).unwrap_or(0);
+        report.status = if remote_ahead > 0 {
+            UpdateStatus::Diverged
+        } else {
+            UpdateStatus::Failed(msg.clone())
         };
         // pull 未生效，本地 HEAD 不变；明确把 local_after 设为 local_before
         // 而不是留空，方便调用方对比。
         report.local_after = report.local_before.clone();
+        report.remote_ahead = remote_ahead as usize;
         // meta 写入失败与成功路径一致上抛：受管状态丢了 = 异常，调用方必须知晓。
-        write_meta(path, &report).map_err(|e| format!("写 meta 失败: {e}"))?;
+        write_meta(path, &report)?;
         if strict {
-            return Err(msg);
+            return Err(match report.status {
+                UpdateStatus::Diverged => UpdateError::Diverged {
+                    local: report.local_before.clone(),
+                    remote_ahead: report.remote_ahead,
+                },
+                UpdateStatus::Failed(m) => UpdateError::Git(m),
+                _ => unreachable!(),
+            });
         }
         match &report.status {
             UpdateStatus::Diverged => {
@@ -2312,17 +2372,23 @@ fn update_at_impl(
     }
     report.local_after = short_sha(&current_head(path));
     report.tags = describe_tags(path);
+    // pull 成功，HEAD 已与 @{u} 同步。
+    report.remote_ahead = 0;
     report.status = if report.local_before == report.local_after {
         UpdateStatus::UpToDate
     } else {
         UpdateStatus::Updated
     };
-    write_meta(path, &report).map_err(|e| format!("写 meta 失败: {e}"))?;
+    write_meta(path, &report)?;
     Ok(report)
 }
 
 /// 路径参数化的 DTCloud 更新（用于端到端测试）。
-pub fn update_dtcloud_at(path: &Path, source: &str, strict: bool) -> Result<UpdateReport, String> {
+pub fn update_dtcloud_at(
+    path: &Path,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, UpdateError> {
     update_at_impl(path, "dtcloud", source, strict)
 }
 
@@ -2331,7 +2397,7 @@ pub fn update_company_ai_rules_at(
     path: &Path,
     source: &str,
     strict: bool,
-) -> Result<UpdateReport, String> {
+) -> Result<UpdateReport, UpdateError> {
     update_at_impl(path, "company-ai-rules", source, strict)
 }
 
@@ -2339,26 +2405,78 @@ pub fn update_company_ai_rules_at(
 ///
 /// 已存在则 `git pull --ff-only`；不存在返回 `Err`（首次 install 走
 /// `clone_dtcloud`）。`strict=true` 在 pull 失败时返回 `Err`；否则仅 warn。
-pub fn update_dtcloud(strict: bool) -> Result<UpdateReport, String> {
+pub fn update_dtcloud(strict: bool) -> Result<UpdateReport, UpdateError> {
     update_dtcloud_at(&dtcloud_base_path(), DTCLOUD_REPO, strict)
 }
 
-/// 检查 DTCloud 更新。
+/// 检查 DTCloud 更新（**fetch-only**：只 `git fetch`，不 pull，不写 meta）。
 ///
-/// 当前实现为 `update_dtcloud(false)` 的别名，副作用是会执行一次 pull。
-/// 后续可优化为 fetch-only 模式以避免动文件。
+/// 返回 `local_before = HEAD`（当前未变）、`local_after = ""`（不变就不记）、
+/// `remote_ahead = rev-list --count HEAD..@{u}`；`status = UpToDate`。
+/// 若 fetch 失败则 warn 并按 `UpToDate/0` 报告（check 语义是「查询」，不是
+/// 「变更」；网络问题不应升级为错误）。
 pub fn check_dtcloud_update() -> Result<UpdateReport, String> {
-    update_dtcloud(false)
+    check_at_impl(&dtcloud_base_path(), "dtcloud", DTCLOUD_REPO)
 }
 
 /// 拉取企业 AI 规范仓库最新代码。
-pub fn update_company_ai_rules(strict: bool) -> Result<UpdateReport, String> {
+pub fn update_company_ai_rules(strict: bool) -> Result<UpdateReport, UpdateError> {
     update_company_ai_rules_at(&company_ai_rules_path(), COMPANY_AI_RULES_REPO, strict)
 }
 
-/// 检查企业 AI 规范更新（当前实现为 `update_company_ai_rules(false)` 的别名）。
+/// 检查企业 AI 规范更新（**fetch-only**：只 `git fetch`，不 pull，不写 meta）。
 pub fn check_company_ai_rules_update() -> Result<UpdateReport, String> {
-    update_company_ai_rules(false)
+    check_at_impl(&company_ai_rules_path(), "company-ai-rules", COMPANY_AI_RULES_REPO)
+}
+
+/// 路径参数化的 DTCloud 检查（用于端到端测试）。
+pub fn check_dtcloud_at(path: &Path, source: &str) -> Result<UpdateReport, String> {
+    check_at_impl(path, "dtcloud", source)
+}
+
+/// 路径参数化的企业 AI 规范检查（用于端到端测试）。
+pub fn check_company_ai_rules_at(path: &Path, source: &str) -> Result<UpdateReport, String> {
+    check_at_impl(path, "company-ai-rules", source)
+}
+
+/// 受管 check 核心逻辑（fetch-only）。
+///
+/// `git fetch` 更新远端 tracking refs（不动 working tree，不动 meta），
+/// 再用 `rev-list --count HEAD..@{u}` 报告远端偏移。fetch 失败时 warn 并按
+/// UpToDate/0 报告：check 的语义是「查询」，网络抖动不应升级为错误。
+fn check_at_impl(repo: &Path, component: &str, source: &str) -> Result<UpdateReport, String> {
+    if !repo.exists() {
+        return Err(format!(
+            "{component} 未安装（{} 不存在）。请先运行 `dtcode init dtcloud`。",
+            repo.display()
+        ));
+    }
+    let fetch = Command::new("git")
+        .args(["-C", &repo.to_string_lossy(), "fetch", "--quiet"])
+        .status()
+        .map_err(|e| format!("git fetch 启动失败: {e}"))?;
+    let remote_ahead = if fetch.success() {
+        rev_count_head_to_upstream(repo).unwrap_or(0) as usize
+    } else {
+        eprintln!(
+            "   ⚠ `git fetch` 退出码 {:?}，按 UpToDate/0 报告。",
+            fetch.code()
+        );
+        0
+    };
+    let local_before = short_sha(&current_head(repo));
+    let tags = describe_tags(repo);
+    Ok(UpdateReport {
+        component: component.to_string(),
+        path: repo.to_path_buf(),
+        source: source.to_string(),
+        local_before,
+        local_after: String::new(), // check 不改本地，留空表示「无变化」
+        remote_ahead,
+        tags,
+        status: UpdateStatus::UpToDate,
+        pinned: false,
+    })
 }
 
 /// Pin 核心逻辑：checkout → 写项目级 lock + meta 到 `lock_root`。
@@ -2366,28 +2484,30 @@ pub fn check_company_ai_rules_update() -> Result<UpdateReport, String> {
 /// 注意：pin 后**不**做 `git pull`。理由：checkout 到具体 commit-ish 后
 /// HEAD 已落到目标 commit，再 pull 会进 detached HEAD 且通常失败；
 /// pin 的语义本身就是「锁定到这个 commit」，无需再拉新。
+///
+/// meta 写盘失败与 update 路径一致上抛：受管状态丢了 = 异常，调用方必须知晓。
 fn pin_at_impl(
     path: &Path,
     component: &str,
     source: &str,
     sha_or_tag: &str,
     lock_root: &Path,
-) -> Result<UpdateReport, String> {
+) -> Result<UpdateReport, UpdateError> {
     if !path.exists() {
-        return Err(format!(
+        return Err(UpdateError::Git(format!(
             "{component} 未安装。请先运行 `dtcode init dtcloud` 或 `dtcode update {component}`。"
-        ));
+        )));
     }
     let before = short_sha(&current_head(path));
     let status = Command::new("git")
         .args(["-C", &path.to_string_lossy(), "checkout", sha_or_tag])
         .status()
-        .map_err(|e| format!("git checkout 启动失败: {e}"))?;
+        .map_err(|e| UpdateError::Git(format!("git checkout 启动失败: {e}")))?;
     if !status.success() {
-        return Err(format!(
+        return Err(UpdateError::Git(format!(
             "`git checkout {sha_or_tag}` 失败（退出码 {:?}）",
             status.code()
-        ));
+        )));
     }
     let after = short_sha(&current_head(path));
     let tags = describe_tags(path);
@@ -2400,27 +2520,32 @@ fn pin_at_impl(
     let lock = serde_json::json!({
         "commit": &after,
         "tag": tags.first().cloned().unwrap_or_default(),
-        "pinned_at": chrono_now_iso(),
+        "pinned_at": now_unix_secs(),
         "source": source,
     });
     std::fs::write(&lock_path, serde_json::to_string_pretty(&lock).unwrap())
-        .map_err(|e| format!("写 {} 失败: {e}", lock_path.display()))?;
+        .map_err(|e| UpdateError::Git(format!("写 {} 失败: {e}", lock_path.display())))?;
     let report = UpdateReport {
         component: component.to_string(),
         path: path.to_path_buf(),
         source: source.to_string(),
         local_before: before,
         local_after: after,
+        remote_ahead: 0, // pin 不 fetch；HEAD 已脱离 @{u}，记 0（语义见字段文档）
         tags,
         status: status_enum,
         pinned: true,
     };
-    let _ = write_meta(path, &report);
+    write_meta(path, &report)?;
     Ok(report)
 }
 
 /// 路径参数化的 DTCloud pin（lock 写到 cwd，用于端到端测试）。
-pub fn pin_dtcloud_at(path: &Path, source: &str, sha_or_tag: &str) -> Result<UpdateReport, String> {
+pub fn pin_dtcloud_at(
+    path: &Path,
+    source: &str,
+    sha_or_tag: &str,
+) -> Result<UpdateReport, UpdateError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     pin_at_impl(path, "dtcloud", source, sha_or_tag, &cwd)
 }
@@ -2430,7 +2555,7 @@ pub fn pin_company_ai_rules_at(
     path: &Path,
     source: &str,
     sha_or_tag: &str,
-) -> Result<UpdateReport, String> {
+) -> Result<UpdateReport, UpdateError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     pin_at_impl(path, "company-ai-rules", source, sha_or_tag, &cwd)
 }
@@ -2438,16 +2563,20 @@ pub fn pin_company_ai_rules_at(
 /// 将 DTCloud 钉到指定 commit-ish（短 SHA / 全 SHA / tag / branch）。
 ///
 /// 拉取 → checkout → 写项目级 lock（位于 cwd 下）。后续可增强 `--project-root`。
-pub fn pin_dtcloud(sha_or_tag: &str) -> Result<UpdateReport, String> {
+pub fn pin_dtcloud(sha_or_tag: &str) -> Result<UpdateReport, UpdateError> {
     pin_dtcloud_at(&dtcloud_base_path(), DTCLOUD_REPO, sha_or_tag)
 }
 
 /// 将企业 AI 规范钉到指定 commit-ish。
-pub fn pin_company_ai_rules(sha_or_tag: &str) -> Result<UpdateReport, String> {
+pub fn pin_company_ai_rules(sha_or_tag: &str) -> Result<UpdateReport, UpdateError> {
     pin_company_ai_rules_at(&company_ai_rules_path(), COMPANY_AI_RULES_REPO, sha_or_tag)
 }
 
-fn chrono_now_iso() -> String {
+/// 当前 Unix 纪元秒数（自 `chrono` 风格改为纯 `std::time` —— 不引第三方依赖）。
+///
+/// 用途：lock 文件里的 `pinned_at` 时间戳。**不是** ISO 8601 —— 是裸秒数
+/// （`format!("{secs}")`），人类可读够用且无 chrono 依赖。
+fn now_unix_secs() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2475,9 +2604,11 @@ mod tests {
         assert!(init.map(|s| s.success()).unwrap_or(false), "git init failed");
         // 配置 user（避免 commit 时缺 user.email/user.name）。
         for kv in [("user.email", "test@test.com"), ("user.name", "Test")] {
-            let _ = Command::new("git")
+            let s = Command::new("git")
                 .args(["-C", &remote.to_string_lossy(), "config", kv.0, kv.1])
-                .status();
+                .status()
+                .expect("spawn git config");
+            assert!(s.success(), "git config {} failed in fixture", kv.0);
         }
         std::fs::write(remote.join("README.md"), "v1\n").unwrap();
         let add = Command::new("git")
@@ -2506,9 +2637,11 @@ mod tests {
 
     fn add_commit(repo: &std::path::Path, msg: &str) {
         std::fs::write(repo.join("README.md"), format!("{msg}\n")).unwrap();
-        let _ = Command::new("git")
+        let s = Command::new("git")
             .args(["-C", &repo.to_string_lossy(), "add", "."])
-            .status();
+            .status()
+            .expect("spawn git add");
+        assert!(s.success(), "git add failed in fixture");
         let s = Command::new("git")
             .args(["-C", &repo.to_string_lossy(), "commit", "-q", "-m", msg])
             .status()
@@ -2566,7 +2699,28 @@ mod tests {
         let missing = tmp.path().join("does-not-exist");
         let result = update_dtcloud_at(&missing, "test-remote", false);
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("未安装"));
+        let msg = result.unwrap_err().to_string();
+        assert!(msg.contains("未安装"), "expected '未安装' in error: {msg}");
+    }
+
+    /// strict + Diverged 应返回 `UpdateError::Diverged`，携带 local + remote_ahead。
+    #[test]
+    fn test_update_dtcloud_at_strict_diverged_returns_diverged_error() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+        add_commit(&remote, "remote-advance");
+        add_commit(&local, "local-advance");
+
+        let result = update_dtcloud_at(&local, "test-remote", true);
+        match result {
+            Err(UpdateError::Diverged { local, remote_ahead }) => {
+                assert_eq!(remote_ahead, 1, "远端领先 1 个 commit");
+                assert_eq!(local.len(), 7, "local 应是短 SHA");
+            }
+            other => panic!("strict + diverged 应返回 Diverged，实际: {other:?}"),
+        }
     }
 
     #[test]
@@ -2709,6 +2863,38 @@ mod tests {
         assert!(tmp.path().join(".dtcloud.lock").exists());
     }
 
+    /// `check_dtcloud_at` 是 fetch-only：不动本地 HEAD，不写 meta，报告
+    /// `remote_ahead = rev-list --count HEAD..@{u}`。
+    #[test]
+    fn test_check_dtcloud_at_is_fetch_only() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        // 推进 remote 一个 commit（与本地共同祖先之后又多 1 个）。
+        add_commit(&remote, "v2");
+
+        let before_head = read_head(&local);
+        let report = check_dtcloud_at(&local, "test-remote").unwrap();
+        let after_head = read_head(&local);
+
+        assert_eq!(before_head, after_head, "check 不应改动本地 HEAD");
+        assert_eq!(report.status, UpdateStatus::UpToDate);
+        assert_eq!(report.local_before, short_sha(&before_head));
+        assert_eq!(
+            report.local_after, "",
+            "check 不写 local_after（本地无变化）"
+        );
+        assert_eq!(report.remote_ahead, 1, "远端领先 1 个 commit");
+        assert!(!report.pinned);
+        // check 不写 meta —— 区别于 update。
+        assert!(
+            !local.join(".dtcloud-meta.json").exists(),
+            "check 不应落盘 meta"
+        );
+    }
+
     #[test]
     fn test_short_sha_truncates_to_seven_chars() {
         assert_eq!(short_sha("abcdef1234567890"), "abcdef1");
@@ -2738,6 +2924,7 @@ mod tests {
             source: "https://example/repo.git".to_string(),
             local_before: "aaaaaaa".to_string(),
             local_after: "bbbbbbb".to_string(),
+            remote_ahead: 3,
             tags: vec!["v1.0".to_string(), "stable".to_string()],
             status: UpdateStatus::Updated,
             pinned: true,
@@ -2748,7 +2935,32 @@ mod tests {
         assert_eq!(back.source, report.source);
         assert_eq!(back.tags, report.tags);
         assert_eq!(back.status, report.status);
+        assert_eq!(back.remote_ahead, 3);
         assert!(back.pinned);
+    }
+
+    /// 老 meta 文件（没有 `remote_ahead` 字段）应能被新代码读取（`#[serde(default)]`）。
+    #[test]
+    fn test_meta_backward_compat_missing_remote_ahead() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        // 手工写一个没有 remote_ahead 字段的 JSON，模拟升级前的 meta。
+        let legacy = r#"{
+            "component": "dtcloud",
+            "path": "/tmp/legacy",
+            "source": "https://example/legacy.git",
+            "local_before": "1111111",
+            "local_after": "2222222",
+            "tags": ["legacy"],
+            "status": "updated",
+            "pinned": false
+        }"#;
+        std::fs::write(root.join(".dtcloud-meta.json"), legacy).unwrap();
+        let back = read_meta(root).unwrap();
+        assert_eq!(back.component, "dtcloud");
+        assert_eq!(back.remote_ahead, 0, "缺失字段应默认 0");
+        assert_eq!(back.tags, vec!["legacy"]);
+        assert_eq!(back.status, UpdateStatus::Updated);
     }
 
     #[test]
