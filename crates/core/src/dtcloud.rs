@@ -2860,6 +2860,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn test_pin_dtcloud_at_uses_cwd_for_lock() {
         let tmp = TempDir::new().unwrap();
         let remote = make_fake_remote(tmp.path(), "dtc");
