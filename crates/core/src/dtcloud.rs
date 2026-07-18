@@ -2219,10 +2219,44 @@ fn describe_tags(repo: &std::path::Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 检测本地分支是否与远端分叉：`git rev-list --count HEAD..@{u}`。
+///
+/// - 返回 `Some(true)`：上游领先 N 个 commit（N > 0），即本地分叉。
+/// - 返回 `Some(false)`：上游与本地同步（`@` 与 `@{u}` 同 commit，或本地领先）。
+/// - 返回 `None`：`@{u}` 不可解析、命令失败或 stdout 非数字 —— 视为无法判定。
+fn diverged_from_upstream(repo: &std::path::Path) -> Option<bool> {
+    let out = Command::new("git")
+        .args([
+            "-C",
+            &repo.to_string_lossy(),
+            "rev-list",
+            "--count",
+            "HEAD..@{u}",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    s.parse::<u64>().ok().map(|n| n > 0)
+}
+
 /// 受管更新核心逻辑（可复用）。
 ///
 /// 已存在则 `git pull --ff-only`；不存在返回 `Err`。`strict=true` 在 pull
 /// 失败时返回 `Err`；否则写 meta 并 warn。
+///
+/// 失败分类：
+/// - 本地与上游分叉（`rev-list HEAD..@{u}` > 0）→ `UpdateStatus::Diverged`；
+///   spec §3.2 的语义是「pull 失败：non-fast-forward 等」。
+/// - 其他 pull 失败（网络、权限、`@{{u}}` 不可解析等）→ `UpdateStatus::Failed(msg)`。
+///
+/// 失败时 `local_after` 与 `local_before` 保持一致（pull 未生效），便于
+/// 调用方直观看出「本地 X、远端在 N 个 commit 之后」。
+///
+/// meta 写入失败视为严重错误（meta 是受管状态的唯一来源，丢失会令调用方对
+/// 本地状态的视图错位），与成功路径一致：失败时 `?` 上抛。
 fn update_at_impl(
     path: &Path,
     component: &str,
@@ -2251,12 +2285,29 @@ fn update_at_impl(
         .map_err(|e| format!("git pull 启动失败: {e}"))?;
     if !status.success() {
         let msg = format!("`git pull` 退出码 {:?}", status.code());
-        report.status = UpdateStatus::Failed(msg.clone());
-        let _ = write_meta(path, &report);
+        // 区分分叉 vs 网络/git 错误：分叉时上游领先 N 个 commit（N > 0），
+        // rev-list 返回正数；其他情形（rev-list 失败或返回 0）保持 Failed。
+        report.status = match diverged_from_upstream(path) {
+            Some(true) => UpdateStatus::Diverged,
+            _ => UpdateStatus::Failed(msg.clone()),
+        };
+        // pull 未生效，本地 HEAD 不变；明确把 local_after 设为 local_before
+        // 而不是留空，方便调用方对比。
+        report.local_after = report.local_before.clone();
+        // meta 写入失败与成功路径一致上抛：受管状态丢了 = 异常，调用方必须知晓。
+        write_meta(path, &report).map_err(|e| format!("写 meta 失败: {e}"))?;
         if strict {
             return Err(msg);
         }
-        eprintln!("   ⚠ {msg}，将保持当前版本。");
+        match &report.status {
+            UpdateStatus::Diverged => {
+                eprintln!("   ⚠ 本地分支与远端分叉（pull --ff-only 无法 fast-forward），将保持当前版本。");
+            }
+            UpdateStatus::Failed(m) => {
+                eprintln!("   ⚠ {m}，将保持当前版本。");
+            }
+            _ => unreachable!(),
+        }
         return Ok(report);
     }
     report.local_after = short_sha(&current_head(path));
@@ -2543,6 +2594,73 @@ mod tests {
         assert_eq!(report.status, UpdateStatus::Updated);
         assert_ne!(report.local_before, report.local_after);
         assert!(local.join(".dtcloud-meta.json").exists());
+    }
+
+    /// Follow-up 1：本地与远端分叉时（local 和 remote 各自领先于共同祖先），
+    /// `update_at_impl` 应返回 `UpdateStatus::Diverged`，而非笼统的 `Failed`。
+    #[test]
+    fn test_update_dtcloud_at_returns_diverged_when_local_and_remote_have_diverged() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        // 让 remote 推进一个 commit（remote 现在领先于 local 的共同祖先）。
+        add_commit(&remote, "remote-advance");
+        // 同时让 local 也提交一个不同的 commit（local 现在也领先于共同祖先）。
+        // 此时 local 与 remote 各自有不同的 commit，形成分叉。
+        add_commit(&local, "local-advance");
+
+        let before_head = read_head(&local);
+        let report = update_dtcloud_at(&local, "test-remote", false).unwrap();
+        let after_head = read_head(&local);
+
+        assert_eq!(
+            report.status,
+            UpdateStatus::Diverged,
+            "分叉场景应产出 Diverged；上游验证：本地 {before_head}、远端在 1 个 commit 之后、本地 HEAD 未被改动"
+        );
+        // pull 没成功，所以 local HEAD 不变。
+        assert_eq!(before_head, after_head, "分叉场景下 pull 失败，本地 HEAD 应不变");
+    }
+
+    /// Follow-up 1 反向断言：当 pull 失败**不是**因为分叉（这里是 remote 不可达），
+    /// `rev-list HEAD..@{u}` 返回 0（上游 ref 仍指向原 cache 的 commit），
+    /// 应保持 `Failed` 而非误判为 `Diverged`。
+    #[test]
+    fn test_update_dtcloud_at_returns_failed_when_pull_fails_not_diverged() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local = tmp.path().join("dtcloud");
+        clone_at(&local, &remote);
+
+        // 把 origin 指向一个不存在的路径：pull 会以「非 git 仓库」失败（exit 1），
+        // 但 @{u} 仍是上次成功 fetch 时缓存的 origin/main，rev-list 仍可解析并返回 0。
+        let bad_remote = tmp.path().join("nonexistent_remote_xyz");
+        let set_url = Command::new("git")
+            .args([
+                "-C",
+                &local.to_string_lossy(),
+                "remote",
+                "set-url",
+                "origin",
+                &bad_remote.to_string_lossy(),
+            ])
+            .status()
+            .expect("spawn git remote set-url");
+        assert!(set_url.success(), "set-url must succeed to set up the fixture");
+
+        let report = update_dtcloud_at(&local, "test-remote", false).unwrap();
+
+        match &report.status {
+            UpdateStatus::Failed(_) => {} // 期望：网络/路径错误归类为 Failed
+            UpdateStatus::Diverged => {
+                panic!("remote 不可达应判定为 Failed，不应误判为 Diverged（rev-list HEAD..@{{u}} == 0 意味着没分叉）")
+            }
+            other => panic!("unexpected status: {other:?}"),
+        }
+        // local_before / local_after 都应反映未变化的 HEAD。
+        assert_eq!(report.local_before, report.local_after);
     }
 
     #[test]
