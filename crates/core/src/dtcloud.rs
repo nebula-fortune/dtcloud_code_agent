@@ -2594,6 +2594,21 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// RAII guard for the process-wide cwd: drops restore the captured cwd.
+    ///
+    /// `std::env::set_current_dir` is process-global; without this guard, a
+    /// panic in the middle of a test would leave cwd poisoned for the rest
+    /// of the suite (which runs tests in parallel by default). The guard is
+    /// declared **before** `set_current_dir(&tmp)`, so Drop runs at scope
+    /// exit regardless of panics along the way.
+    struct CwdGuard(PathBuf);
+
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+        }
+    }
+
     fn make_fake_remote(tmp: &std::path::Path, name: &str) -> std::path::PathBuf {
         let remote = tmp.join(format!("{name}-remote"));
         std::fs::create_dir_all(&remote).unwrap();
@@ -2852,12 +2867,10 @@ mod tests {
         clone_at(&local, &remote);
 
         // pin_dtcloud_at 走 cwd —— 把 cwd 切到临时目录再调用。
-        let original_cwd = std::env::current_dir().unwrap();
+        // `CwdGuard` 在 scope 退出时自动恢复（即便 panic），不污染后续测试。
+        let _g = CwdGuard(std::env::current_dir().unwrap());
         std::env::set_current_dir(tmp.path()).unwrap();
-        let result = pin_dtcloud_at(&local, "test-remote", "HEAD");
-        // 无论成功失败都先恢复 cwd。
-        std::env::set_current_dir(&original_cwd).unwrap();
-        let report = result.unwrap();
+        let report = pin_dtcloud_at(&local, "test-remote", "HEAD").unwrap();
 
         assert!(report.pinned);
         assert!(tmp.path().join(".dtcloud.lock").exists());
