@@ -222,6 +222,22 @@ enum Commands {
         /// Optional mode: "dtcloud" for DTCloud project initialization.
         mode: Option<String>,
     },
+    /// Update managed DTCloud / company-ai-rules to latest (or check / pin).
+    Update {
+        /// Optional: only update a specific component ("dtcloud" or
+        /// "company-ai-rules"). Default updates both.
+        component: Option<String>,
+        /// Only report local vs remote; don't pull.
+        #[arg(long)]
+        check: bool,
+        /// Fail (non-zero exit) if any update fails. For CI.
+        #[arg(long)]
+        strict: bool,
+        /// Pin to a specific commit/tag/branch (writes project .lock file).
+        /// Implies update + checkout + lock.
+        #[arg(long)]
+        pin: Option<String>,
+    },
     /// Create a new DTCloud project and set up the development environment.
     New {
         /// Project type: "dtcloud" or "odoo" (default: dtcloud).
@@ -507,6 +523,14 @@ async fn main() -> anyhow::Result<()> {
             commands::new_project(&project_type, name.as_deref()).await?;
         }
         Some(Commands::Init { mode }) => commands::init::init(mode.as_deref())?,
+        Some(Commands::Update { component, check, strict, pin }) => {
+            commands::update::run(
+                component.as_deref(),
+                check,
+                strict,
+                pin.as_deref(),
+            ).await?;
+        }
         Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
         Some(Commands::Setup) => commands::setup().await?,
     }

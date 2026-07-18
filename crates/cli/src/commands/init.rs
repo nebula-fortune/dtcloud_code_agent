@@ -91,24 +91,16 @@ fn init_dtcloud() -> anyhow::Result<()> {
     }
 
     eprintln!("\n📝 [2/3] 生成项目约定文件...");
-    eprintln!("   将生成 AGENTS.md（含 DTCloud 技术栈、命令、代码规范）");
     let agents_path = cwd.join(TARGET);
     if agents_path.exists() {
-        eprint!("{TARGET} 已存在，覆盖？ [y/N]: ");
-        io::stderr().flush().map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
-        let mut input = String::new();
-        io::stdin().lock().read_line(&mut input)
-            .map_err(|e| anyhow::anyhow!("读输入失败: {e}"))?;
-        if input.trim().to_lowercase() != "y" {
-            eprintln!("已取消。");
-            return Ok(());
-        }
+        eprintln!("   {TARGET} 已存在，跳过（用 `dtcode update` 单独更新）。");
+    } else {
+        eprintln!("   将生成 AGENTS.md（含 DTCloud 技术栈、命令、代码规范）");
+        let agents_content = dtcloud_code_core::dtcloud::generate_dtcloud_agents_md();
+        std::fs::write(&agents_path, &agents_content)
+            .map_err(|e| anyhow::anyhow!("写入 {TARGET} 失败: {e}"))?;
+        eprintln!("   ✅ 已生成: {}", agents_path.display());
     }
-
-    let agents_content = dtcloud_code_core::dtcloud::generate_dtcloud_agents_md();
-    std::fs::write(&agents_path, &agents_content)
-        .map_err(|e| anyhow::anyhow!("写入 {TARGET} 失败: {e}"))?;
-    eprintln!("   ✅ 已生成: {}", agents_path.display());
 
     eprintln!("\n🏗️  [3/3] 是否创建 DTCloud 模块骨架？");
     eprint!("   模块名（回车跳过）: ");
@@ -128,6 +120,11 @@ fn init_dtcloud() -> anyhow::Result<()> {
     eprintln!("   项目约定:   {}", agents_path.display());
     eprintln!();
     eprintln!("   下一步: dtcode");
+
+    // DTCloud 缺失时提示 `dtcode update` 是首选的版本管理入口。
+    if !dtcloud_code_core::dtcloud::detect_dtcloud() {
+        eprintln!("💡 DTCloud 未安装。建议运行: dtcode update dtcloud  （或 dtcode init dtcloud 重新触发克隆）");
+    }
 
     Ok(())
 }

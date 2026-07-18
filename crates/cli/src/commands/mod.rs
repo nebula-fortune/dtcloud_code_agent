@@ -12,6 +12,7 @@ pub mod run;
 pub mod serve;
 pub mod setup;
 pub mod task_run;
+pub mod update;
 pub mod webui_cmd;
 pub mod wizard;
 
