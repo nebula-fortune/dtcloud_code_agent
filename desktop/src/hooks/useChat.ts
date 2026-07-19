@@ -7,6 +7,7 @@ import {
   tauriReadFile,
   tauriGetModelConfig,
   tauriSwitchModel,
+  tauriCheckDtcloudEnvironment,
   tauriDtcloudCreateModule,
   tauriDtcloudDeleteModule,
   tauriDtcloudListModules,
@@ -157,6 +158,14 @@ export function useChat() {
           setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`", id: `sys-${++msgId.current}` }]);
           return;
         }
+        // 先检查 DTCloud 环境
+        try {
+          const env = await tauriCheckDtcloudEnvironment();
+          if (!env.dtcloud_installed) {
+            setMessages((prev) => [...prev, { role: "assistant", content: "⚠ DTCloud 框架未安装，无法创建模块。\n\n请先调用 `setup_dtcloud_framework` 命令：\n- 已有框架：`setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- 自动安装：`setup_dtcloud_framework(mode=\"auto\")`\n- 暂时跳过：`setup_dtcloud_framework(mode=\"skip\")`", id: `sys-${++msgId.current}` }]);
+            return;
+          }
+        } catch {}
         try {
           const result = await tauriDtcloudCreateModule(name);
           setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);

@@ -209,9 +209,30 @@ export function App() {
           {activeSidebar && (
             <>
               <aside
-                className="bg-surface border-r border-border shrink-0 overflow-y-auto"
+                className="bg-surface border-r border-border shrink-0 overflow-y-auto animate-slideInLeft"
                 style={{ width: sidebarWidth }}
               >
+                <div className="flex items-center justify-between px-3 h-9 border-b border-border shrink-0">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                    {activeSidebar === "explorer" ? "资源管理器" :
+                     activeSidebar === "search" ? "搜索" :
+                     activeSidebar === "git" ? "源代码管理" :
+                     activeSidebar === "skills" ? "技能" :
+                     activeSidebar === "rules" ? "规则" :
+                     activeSidebar === "memories" ? "记忆" :
+                     activeSidebar === "dtcloud" ? "DTCloud" :
+                     activeSidebar === "mcp" ? "插件" :
+                     activeSidebar === "tools" ? "工具" :
+                     activeSidebar === "settings" ? "设置" : ""}
+                  </span>
+                  <button
+                    onClick={() => setActiveSidebar(null)}
+                    className="w-6 h-6 flex items-center justify-center rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
+                    title="关闭侧边栏"
+                  >
+                    ✕
+                  </button>
+                </div>
                 <Suspense fallback={<LoadingSkeleton />}>
                   {sidebarContent()}
                 </Suspense>

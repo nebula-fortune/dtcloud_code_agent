@@ -285,6 +285,54 @@ async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
     *state.provider.lock().await = Some(provider);
     *state.registry.lock().await = Some(registry);
     *state.session_id.lock().await = dtcloud_code_core::session_store::new_session_id();
+
+    // 检查 DTCloud 框架状态
+    if !dtcloud_code_core::dtcloud::detect_dtcloud() {
+        return Err("⚠ DTCloud 框架未安装。\n\n\
+                     请使用 `setup_dtcloud_framework` 命令配置：\n\
+                     - 已有框架：调用 setup_dtcloud_framework(mode=\"config\", path=\"...\") 指定框架路径\n\
+                     - 自动安装：调用 setup_dtcloud_framework(mode=\"auto\")\n\
+                     - 暂时跳过：调用 setup_dtcloud_framework(mode=\"skip\")\n\n\
+                     跳过模式不影响普通代码编辑，但 DTCloud 模块开发功能不可用。".into());
+    }
+
+    // 自动搭建 DTCloud 开发环境
+    // 1. 确保 addons_ai 目录存在
+    dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
+
+        // 2. 确保 venv 就绪（如果缺失则自动搭建）
+        let dtcloud_path = dtcloud_code_core::dtcloud::dtcloud_base_path();
+        let venv_path = dtcloud_path.join(".venv");
+        if !venv_path.join("bin").join("python").exists() {
+            let _ = dtcloud_code_core::dtcloud::setup_dtcloud_environment(&dtcloud_path);
+        }
+
+        // 3. 检查 PostgreSQL 状态（不自动安装，由前端通过 setup_dtcloud_database 处理）
+        let db_status = dtcloud_code_core::dtcloud::detect_database();
+        if !db_status.is_ready() {
+            let mut msg = "⚠ PostgreSQL 数据库未就绪。\n\n".to_string();
+            if !db_status.psql_available {
+                msg.push_str("未检测到 PostgreSQL。\n");
+                msg.push_str("请使用 `setup_dtcloud_database` 命令配置：\n");
+                msg.push_str("- 已有数据库：调用 setup_dtcloud_database(mode=\"config\", ...) 填写连接信息\n");
+                msg.push_str("- 自动安装：调用 setup_dtcloud_database(mode=\"auto\")\n");
+                msg.push_str("- 暂时跳过：调用 setup_dtcloud_database(mode=\"skip\")\n\n");
+                msg.push_str("跳过模式不影响代码浏览，但模块安装/更新功能不可用。");
+            } else if !db_status.service_running {
+                msg.push_str("PostgreSQL 已安装但服务未运行，请启动服务后重试。");
+            } else if !db_status.user_exists || !db_status.database_exists {
+                msg.push_str(&format!("数据库用户 '{}' 或数据库 '{}' 不存在。\n", 
+                    "dtcloud", "dtcloud_dev"));
+                msg.push_str("请使用 setup_dtcloud_database(mode=\"auto\") 自动创建，");
+                msg.push_str("或手动执行：\n");
+                msg.push_str("  sudo -u postgres createuser --createdb dtcloud\n");
+                msg.push_str("  sudo -u postgres psql -c \"ALTER USER dtcloud WITH PASSWORD 'dtcloud';\"\n");
+                msg.push_str("  sudo -u postgres createdb -O dtcloud dtcloud_dev");
+            }
+            return Err(msg);
+        }
+    }
+
     *initialized = true;
     Ok(())
 }
@@ -724,9 +772,12 @@ pub async fn chat_send(
         tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
 
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-        "You are DTCloud 编程智能体, an enterprise-level AI coding assistant. \
-         Use the available tools to read, write, edit, search files and run commands \
-         to accomplish the user's task.",
+        "你是 DTCloud 编程智能体，一个企业级 AI 编码助手。\
+         使用可用工具来读写、编辑、搜索文件以及运行命令，完成用户的任务。\
+         请始终使用中文回复，除非用户明确要求使用英文。\
+         使用表情符号让回复更清晰（🎯 目标，✅ 完成，📝 备注，⚠️ 警告，💡 提示，🔧 修复，🚀 特性，📖 文档）。\
+         使用 Markdown 标题（## / ###）组织内容结构。\
+         当需要编辑文件时，优先使用 edit_file 进行精确修改，使用 write_file 创建新文件或完全重写。",
     );
     // Inject DTCloud environment context (framework path, addons_ai dir,
     // module reuse index). Non-DTCloud environments: no-op.
@@ -1323,6 +1374,118 @@ pub async fn get_project_path() -> Result<String, String> {
     std::env::current_dir()
         .map(|p| p.display().to_string())
         .map_err(|e| format!("无法获取工作目录: {e}"))
+}
+
+/// 检查 DTCloud 环境状态（PostgreSQL + 框架 + venv）。
+#[tauri::command]
+pub async fn check_dtcloud_environment() -> Result<serde_json::Value, String> {
+    let dtcloud_installed = dtcloud_code_core::dtcloud::detect_dtcloud();
+    let db_status = dtcloud_code_core::dtcloud::detect_database();
+    let venv_ok = dtcloud_code_core::dtcloud::dtcloud_base_path()
+        .join(".venv").join("bin").join("python").exists();
+
+    Ok(serde_json::json!({
+        "dtcloud_installed": dtcloud_installed,
+        "db_available": db_status.psql_available,
+        "db_running": db_status.service_running,
+        "db_user_exists": db_status.user_exists,
+        "db_exists": db_status.database_exists,
+        "db_ready": db_status.is_ready(),
+        "venv_ok": venv_ok,
+    }))
+}
+
+/// 配置 DTCloud 数据库连接。
+/// 支持三种模式：
+///   - config: 用户提供已有的数据库连接信息
+///   - auto: 自动安装 PostgreSQL
+///   - skip: 跳过数据库设置（仅限只读操作）
+#[tauri::command]
+pub async fn setup_dtcloud_database(
+    mode: String,
+    db_host: Option<String>,
+    db_port: Option<String>,
+    db_user: Option<String>,
+    db_password: Option<String>,
+    db_name: Option<String>,
+) -> Result<String, String> {
+    match mode.as_str() {
+        "config" => {
+            // 用户提供已有数据库信息 → 写入 dtcloud.conf
+            let conf_path = dtcloud_code_core::dtcloud::dtcloud_base_path().join("dtcloud.conf");
+            let existing = std::fs::read_to_string(&conf_path).unwrap_or_default();
+            let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
+
+            // 更新或追加配置
+            let updates = [
+                ("db_host", db_host.as_deref().unwrap_or("127.0.0.1")),
+                ("db_port", db_port.as_deref().unwrap_or("5432")),
+                ("db_user", db_user.as_deref().unwrap_or("dtcloud")),
+                ("db_password", db_password.as_deref().unwrap_or("dtcloud")),
+                ("db_name", db_name.as_deref().unwrap_or("dtcloud_dev")),
+            ];
+            for (key, val) in &updates {
+                let found = lines.iter_mut().find(|l| l.trim().starts_with(key));
+                if let Some(line) = found {
+                    *line = format!("{} = {}", key, val);
+                } else {
+                    lines.push(format!("{} = {}", key, val));
+                }
+            }
+            std::fs::write(&conf_path, lines.join("\n"))
+                .map_err(|e| format!("写入数据库配置失败: {e}"))?;
+            Ok("✅ 数据库连接信息已保存".into())
+        }
+        "auto" => {
+            // 自动安装 PostgreSQL + 创建用户和数据库
+            if dtcloud_code_core::dtcloud::try_install_postgresql() {
+                let _ = dtcloud_code_core::dtcloud::create_database_user();
+                Ok("✅ PostgreSQL 已安装并配置完成".into())
+            } else {
+                Err("❌ 自动安装 PostgreSQL 失败，请手动安装后重试".into())
+            }
+        }
+        "skip" => {
+            Ok("⏸ 已跳过数据库设置。部分功能（模块安装/更新）不可用，只读操作不受影响。".into())
+        }
+        _ => Err(format!("未知模式: {mode}，支持: config / auto / skip")),
+    }
+}
+
+/// 配置 DTCloud 框架路径。
+/// 支持三种模式：
+///   - config: 用户指定已有的框架路径
+///   - auto: 自动克隆 DTCloud 框架
+///   - skip: 跳过框架设置（仅限普通代码编辑）
+#[tauri::command]
+pub async fn setup_dtcloud_framework(
+    mode: String,
+    path: Option<String>,
+) -> Result<String, String> {
+    match mode.as_str() {
+        "config" => {
+            let framework_path = path.ok_or("请提供框架路径")?;
+            let p = std::path::Path::new(&framework_path);
+            if !p.join("odoo-bin").exists() && !p.join("__manifest__.py").exists() {
+                return Err("指定路径下未找到 DTCloud 框架（缺少 odoo-bin 或 __manifest__.py）".into());
+            }
+            // 写入 dtcloud.conf 或创建 symlink 指向框架路径
+            std::fs::write(
+                dtcloud_code_core::dtcloud::dtcloud_code_dir().join("framework_path"),
+                &framework_path,
+            ).map_err(|e| format!("写入框架路径失败: {e}"))?;
+            Ok(format!("✅ DTCloud 框架路径已配置: {framework_path}"))
+        }
+        "auto" => {
+            dtcloud_code_core::dtcloud::clone_dtcloud()?;
+            dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
+            Ok("✅ DTCloud 框架已自动安装完成".into())
+        }
+        "skip" => {
+            Ok("⏸ 已跳过 DTCloud 框架设置。仅支持普通代码编辑，DTCloud 模块开发功能不可用。".into())
+        }
+        _ => Err(format!("未知模式: {mode}，支持: config / auto / skip")),
+    }
 }
 
 // ---------------------------------------------------------------------------

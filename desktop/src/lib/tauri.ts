@@ -206,6 +206,17 @@ export const tauriSshList = () =>
   invoke<Array<{ name: string; host: string; port: number; user: string }>>("ssh_list");
 
 // ── DTCloud ──
+export const tauriCheckDtcloudEnvironment = () =>
+  invoke<{
+    dtcloud_installed: boolean;
+    db_available: boolean;
+    db_running: boolean;
+    db_ready: boolean;
+    venv_ok: boolean;
+  }>("check_dtcloud_environment");
+
+export const tauriSetupDtcloudFramework = (mode: string, path?: string) =>
+  invoke<string>("setup_dtcloud_framework", { mode, path: path ?? null });
 export const tauriDtcloudCreateModule = (moduleName: string, targetDir?: string) =>
   invoke<string>("dtcloud_create_module", { moduleName, targetDir: targetDir ?? null });
 

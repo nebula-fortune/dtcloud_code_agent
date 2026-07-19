@@ -107,46 +107,80 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
 
             {streaming && (
               <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-2 text-xs text-muted px-1">
-                  <span
-                    className="inline-block w-2 h-2 rounded-full animate-pulse"
-                    style={{ background: "var(--color-success)" }}
-                  />
+                {/* 思考状态指示器 */}
+                <div className="flex items-center gap-2 text-xs text-muted px-0.5">
+                  <span className="relative flex w-2 h-2">
+                    <span className="animate-ping absolute inline-flex w-full h-full rounded-full opacity-75" style={{ background: "var(--color-success)" }} />
+                    <span className="relative inline-flex w-2 h-2 rounded-full" style={{ background: "var(--color-success)" }} />
+                  </span>
                   <span>思考中 {formatElapsed(elapsed)}</span>
                 </div>
+
+                {/* 思考过程（可折叠） */}
                 {reasoning && (
-                  <details className="text-xs text-muted px-1 mb-1">
-                    <summary className="cursor-pointer hover:text-content">思考过程</summary>
-                    <div className="mt-1 px-2 py-1 bg-surface-2 rounded text-muted whitespace-pre-wrap">
+                  <details className="text-xs text-muted px-0.5 mb-1 group">
+                    <summary className="cursor-pointer hover:text-content transition-colors select-none">思考过程 ▸</summary>
+                    <div className="mt-1.5 px-3 py-2 rounded-lg whitespace-pre-wrap leading-relaxed"
+                      style={{ background: "var(--bg-tertiary)", border: "1px solid var(--border-light)" }}
+                    >
                       {reasoning}
                     </div>
                   </details>
                 )}
+
+                {/* 工具调用卡片 */}
                 {toolAnnotations.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-col gap-1.5 px-0.5">
                     {toolAnnotations.map((a, i) => (
-                      <span
+                      <div
                         key={i}
-                        className="text-xs px-2 py-0.5 rounded font-mono"
+                        className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs"
                         style={{
-                          color: a.type === "result" && !a.success ? "var(--color-danger)" : "var(--color-success)",
-                          background:
-                            a.type === "result" && !a.success
-                              ? "rgba(220,53,69,0.15)"
-                              : "rgba(40,167,69,0.15)",
+                          background: a.type === "call"
+                            ? "var(--bg-tertiary)"
+                            : a.success === false
+                              ? "var(--color-danger-light)"
+                              : "var(--color-success-light)",
+                          border: "1px solid var(--border-light)",
                         }}
                       >
-                        {a.type === "call" ? "▶" : a.success === false ? "✗" : "✓"} {a.label}
-                      </span>
+                        <span className="text-sm shrink-0">
+                          {a.type === "call" ? "▶" : a.success === false ? "✗" : "✓"}
+                        </span>
+                        <span className="font-mono text-content font-medium">{a.label}</span>
+                        {a.type === "call" && (
+                          <span className="text-xs text-muted ml-auto">
+                            <span className="inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                          </span>
+                        )}
+                        {a.type === "result" && a.success === false && (
+                          <span className="text-xs ml-auto" style={{ color: "var(--color-danger)" }}>失败</span>
+                        )}
+                        {a.type === "result" && a.success !== false && (
+                          <span className="text-xs ml-auto" style={{ color: "var(--color-success)" }}>完成</span>
+                        )}
+                      </div>
                     ))}
                   </div>
                 )}
+
+                {/* 流式输出 */}
                 {currentAssistant && (
-                  <div className="rounded-lg px-4 py-3 max-w-[80%] self-start bg-surface-2">
-                    <div
-                      className="md-content max-w-none text-content"
-                      dangerouslySetInnerHTML={{ __html: renderMarkdown(currentAssistant) }}
-                    />
+                  <div className="flex items-start gap-2 px-0.5 animate-slideUp">
+                    <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold"
+                      style={{ background: "var(--color-primary-light)", color: "var(--color-primary)" }}
+                    >
+                      AI
+                    </div>
+                    <div className="rounded-xl px-4 py-3 max-w-[80%] text-content"
+                      style={{ background: "var(--bg-surface)", border: "1px solid var(--border-light)", boxShadow: "var(--shadow-sm)" }}
+                    >
+                      <div
+                        className="md-content max-w-none"
+                        dangerouslySetInnerHTML={{ __html: renderMarkdown(currentAssistant) }}
+                      />
+                      <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse" style={{ background: "var(--color-primary)" }} />
+                    </div>
                   </div>
                 )}
               </div>

@@ -264,7 +264,7 @@ pub fn detect_database() -> DatabaseStatus {
 }
 
 /// 尝试安装 PostgreSQL（自动检测包管理器）。
-fn try_install_postgresql() -> bool {
+pub fn try_install_postgresql() -> bool {
     eprintln!("   尝试安装 PostgreSQL...");
 
     // 检测包管理器
@@ -308,7 +308,7 @@ fn try_install_postgresql() -> bool {
 }
 
 /// 创建 DTCloud 专用的数据库用户和数据库。
-fn create_database_user() -> Result<(), String> {
+pub fn create_database_user() -> Result<(), String> {
     let (_host, _port, user, password, db_name) = read_db_config()
         .unwrap_or(("127.0.0.1".into(), "5432".into(), "dtcloud".into(), "dtcloud".into(), "dtcloud_dev".into()));
 

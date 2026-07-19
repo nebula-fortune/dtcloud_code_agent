@@ -11,11 +11,17 @@ export function MessageBubble({ message }: Props) {
 
   if (isTool) {
     return (
-      <div className="flex justify-start">
-        <div className="text-xs rounded px-3 py-2 max-w-[80%] font-mono"
+      <div className="flex justify-start items-start gap-2 px-1 animate-slideUp">
+        <div className="w-6 h-6 rounded flex items-center justify-center shrink-0 mt-1 text-xs"
+          style={{ background: "var(--color-success-light)", color: "var(--color-success)" }}
+        >
+          ⚙
+        </div>
+        <div className="text-xs rounded-lg px-3 py-2 max-w-[75%] font-mono leading-relaxed"
           style={{
-            background: "rgba(40, 167, 69, 0.15)",
-            color: "var(--color-success)",
+            background: "var(--bg-tertiary)",
+            border: "1px solid var(--border-light)",
+            color: "var(--text-secondary)",
           }}
         >
           {message.content}
@@ -25,17 +31,24 @@ export function MessageBubble({ message }: Props) {
   }
 
   return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+    <div className={`flex ${isUser ? "justify-end" : "justify-start"} items-start gap-2 px-1 animate-slideUp`}>
+      {!isUser && (
+        <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold"
+          style={{ background: "var(--color-primary-light)", color: "var(--color-primary)" }}
+        >
+          AI
+        </div>
+      )}
       <div
-        className={`rounded-lg px-4 py-3 max-w-[80%] ${
-          isUser ? "text-white" : "text-content"
-        }`}
+        className={`rounded-xl px-4 py-3 max-w-[75%] ${isUser ? "text-white" : "text-content"}`}
         style={{
-          background: isUser ? "var(--color-primary)" : "var(--bg-secondary)",
+          background: isUser ? "var(--color-primary)" : "var(--bg-surface)",
+          border: isUser ? "none" : "1px solid var(--border-light)",
+          boxShadow: "var(--shadow-sm)",
         }}
       >
         {isUser ? (
-          <p className="whitespace-pre-wrap">{message.content}</p>
+          <p className="whitespace-pre-wrap text-sm leading-relaxed">{message.content}</p>
         ) : (
           <div
             className="md-content max-w-none"
@@ -43,6 +56,13 @@ export function MessageBubble({ message }: Props) {
           />
         )}
       </div>
+      {isUser && (
+        <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold text-white"
+          style={{ background: "var(--color-primary)" }}
+        >
+          你
+        </div>
+      )}
     </div>
   );
 }
