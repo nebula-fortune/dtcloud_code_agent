@@ -1057,21 +1057,16 @@ fn fmt_tokens_precise(n: u32) -> String {
     }
 }
 
-/// Thinking indicator: "🤔 思考中..." with animated dots and elapsed time.
-fn render_thinking_line(start_time: &std::time::Instant, app: &App) -> Line<'static> {
+/// Thinking indicator: "🤔 思考中... 0:05" with elapsed time.
+fn render_thinking_line(start_time: &std::time::Instant, _app: &App) -> Line<'static> {
     let elapsed = start_time.elapsed();
     let time_str = if elapsed.as_secs() < 60 {
         format!("0:{:02}", elapsed.as_secs())
     } else {
         format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
     };
-    // Animated dots: cycle through 1-4 dots based on frame counter
-    let dots = ".".repeat((app.animation_frame as usize % 4) + 1);
     Line::from(vec![
-        Span::styled(
-            format!("🤔 思考中{} ", dots),
-            Style::default().fg(Color::Yellow),
-        ),
+        Span::styled("🤔 思考中...", Style::default().fg(Color::Yellow)),
         Span::styled(time_str, Style::default().fg(Color::Yellow)),
     ])
 }

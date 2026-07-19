@@ -473,6 +473,10 @@ pub struct App {
     pub tokens_used: u32,
     /// Session start instant, for the elapsed-time field.
     pub session_start: Option<std::time::Instant>,
+    /// Optional thinking start time (when the agent is processing). Set before
+    /// `run_agent_turn`, cleared after. Used to render the "🤔 思考中..." indicator
+    /// with a live elapsed-time clock.
+    pub thinking_at: Option<std::time::Instant>,
     /// Current git branch (empty when not a git repo). Cached; refreshed at
     /// startup and after each turn (commits may change branch).
     pub git_branch: String,
@@ -554,6 +558,7 @@ impl App {
             cwd: String::new(),
             tokens_used: 0,
             session_start: None,
+            thinking_at: None,
             git_branch: String::new(),
             yolo: false,
             skill_picker: SkillPicker::new(),

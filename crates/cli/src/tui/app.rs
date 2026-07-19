@@ -465,7 +465,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     crossterm::execute!(stdout, EnterAlternateScreen)?;
     let _guard = TerminalGuard; // 守卫在作用域结束（含 ? 提前返回）时还原终端
     let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+    let terminal = Terminal::new(backend)?;
+    // Wrap terminal in Arc<Mutex> so the thinking-indicator redraw task can
+    // share it. The main loop uses terminal.lock().unwrap().draw(...).
+    let shared_terminal = Arc::new(Mutex::new(terminal));
 
     let mut app = App::new();
     app.load_project_files();
@@ -483,6 +486,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
         .unwrap_or_default();
     app.session_start = Some(std::time::Instant::now());
+    app.thinking_at = None; // not thinking at startup
     app.yolo = yolo;
     refresh_git_branch(&mut app);
 
@@ -570,9 +574,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     let mut current_sandbox_mode = dtcloud_code_permission::SandboxMode::default();
 
     loop {
-        // Increment animation frame counter for animated effects (thinking dots, etc.)
         app.animation_frame = app.animation_frame.wrapping_add(1);
-        terminal.draw(|f| ui::render(f, &app))?;
+        shared_terminal.lock().unwrap().draw(|f| ui::render(f, &app)).ok();
 
         if let Some(ev) = rx.recv().await {
             match ev {
@@ -729,7 +732,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             _ => false,
                         };
                         if panel_consumed {
-                            let _ = terminal.draw(|f| ui::render(f, &app))?;
+                            let _ = shared_terminal.lock().unwrap().draw(|f| ui::render(f, &app))?;
                             continue;
                         }
                     }
@@ -948,6 +951,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                         "\x1b[1;36mRunning skill: {}\x1b[0m  {}",
                                         name, desc
                                     )));
+                                    // Thinking indicator for skill execution
+                                    app.entries.push(ChatEntry::Thinking {
+                                        start_time: std::time::Instant::now(),
+                                    });
                                     // Run the resolved template through the agent.
                                     match run_agent_turn(&mut agent, &resolved).await {
                                         Ok(turn_result) => {
@@ -960,6 +967,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                                 .push(ChatEntry::System(format!("Error: {e}")));
                                         }
                                     }
+                                    // End thinking for skill
+                                    app.entries.retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
                                     // Refresh git branch after the turn.
                                     refresh_git_branch(&mut app);
                                 }
@@ -1483,7 +1492,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             continue;
                         }
 
-                        let _ = terminal.draw(|f| ui::render(f, &app))?;
+                        let _ = shared_terminal.lock().unwrap().draw(|f| ui::render(f, &app))?;
 
                         // Apply the current mode to the agent before running the turn:
                         // Plan mode hides write tools from the registry and augments the
@@ -1512,6 +1521,16 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         let (r0, t0, p0, c0, cache0) = agent.session_stats();
                         let turn_start = std::time::Instant::now();
 
+                        // ── Thinking indicator ──
+                        // Push a Thinking entry so the user sees "🤔 思考中..." with
+                        // a live elapsed-time clock. The elapsed time is computed
+                        // from start_time at render time, so it updates on every
+                        // redraw. After run_agent_turn returns, the event loop
+                        // will redraw with the correct elapsed time shown.
+                        app.entries.push(ChatEntry::Thinking {
+                            start_time: std::time::Instant::now(),
+                        });
+
                         match run_agent_turn(&mut agent, &user_input).await {
                             Ok(turn_result) => {
                                 for entry in turn_result {
@@ -1522,6 +1541,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 app.entries.push(ChatEntry::System(format!("Error: {e}")));
                             }
                         }
+
+                        // ── End thinking ──
+                        // Remove the now-stale Thinking entry.
+                        app.entries.retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
 
                         // Post-turn summary line: deltas of rounds / tools /
                         // tokens / cache over this turn, plus elapsed time.
