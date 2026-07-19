@@ -1,7 +1,8 @@
 //! TUI state: application state, chat entries, mode, and file picker.
 
 use chrono::Local;
-use std::collections::HashMap;
+use ratatui::style::Color;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
 
@@ -131,6 +132,130 @@ impl ChatEntry {
 pub enum Mode {
     Plan,
     Build,
+}
+
+/// Theme: Dark or Light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Dark,
+    Light,
+}
+
+impl Theme {
+    pub fn toggle(&self) -> Self {
+        match self {
+            Theme::Dark => Theme::Light,
+            Theme::Light => Theme::Dark,
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Theme::Dark => "🌙",
+            Theme::Light => "☀️",
+        }
+    }
+}
+
+/// Bottom panel tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BottomPanelTab {
+    Terminal,
+    Problems,
+    Output,
+    Debug,
+}
+
+impl BottomPanelTab {
+    pub fn label(&self) -> &'static str {
+        match self {
+            BottomPanelTab::Terminal => "终端",
+            BottomPanelTab::Problems => "问题",
+            BottomPanelTab::Output => "输出",
+            BottomPanelTab::Debug => "调试",
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            BottomPanelTab::Terminal => ">_",
+            BottomPanelTab::Problems => "✕",
+            BottomPanelTab::Output => "≡",
+            BottomPanelTab::Debug => "◆",
+        }
+    }
+}
+
+/// Application status state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusState {
+    Ready,
+    #[allow(dead_code)]
+    Running,
+    #[allow(dead_code)]
+    Error,
+}
+
+impl StatusState {
+    pub fn color(&self) -> (Color, &'static str) {
+        match self {
+            StatusState::Ready => (Color::Green, "●"),
+            StatusState::Running => (Color::Yellow, "●"),
+            StatusState::Error => (Color::Red, "●"),
+        }
+    }
+}
+
+/// Slide animation state for panel transitions.
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub struct SlideAnimation {
+    pub progress: f32,   // 0.0 → 1.0
+    pub direction: bool, // true = in, false = out
+    pub target: SlideTarget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum SlideTarget {
+    Sidebar,
+    BottomPanel,
+}
+
+/// File icon mapping by extension.
+pub fn file_icon(path: &str) -> &'static str {
+    if path.ends_with('/') {
+        return "📁";
+    }
+    let ext = path.rsplit('.').next().unwrap_or("");
+    match ext {
+        "rs" | "rlib" => "🦀",
+        "py" => "🐍",
+        "js" => "⬡",
+        "ts" | "tsx" => "𝚻",
+        "vue" => "💚",
+        "css" | "scss" | "less" => "🎨",
+        "html" | "htm" | "xhtml" => "🌐",
+        "json" => "📋",
+        "yaml" | "yml" => "📐",
+        "toml" => "⚙️",
+        "md" => "📝",
+        "go" => "🔷",
+        "java" => "☕",
+        "c" | "cpp" | "h" | "hpp" => "⚡",
+        "sql" => "🗃️",
+        "xml" => "📄",
+        "svg" => "🖼️",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => "🖼️",
+        "pdf" => "📕",
+        "zip" | "tar" | "gz" | "7z" => "📦",
+        "sh" | "bash" | "zsh" => "⚡",
+        "lock" => "🔒",
+        "gitignore" => "🙈",
+        "env" => "🔐",
+        "dockerfile" | "Dockerfile" => "🐳",
+        _ => "📄",
+    }
 }
 
 impl Mode {
@@ -364,6 +489,38 @@ pub struct App {
     /// Whether the task tree sidebar section is collapsed.
     #[allow(dead_code)] // task-chain TUI WIP
     pub task_tree_collapsed: bool,
+    /// Whether the sidebar is visible.
+    pub sidebar_visible: bool,
+    /// Whether the bottom panel is visible.
+    pub bottom_panel_visible: bool,
+    /// Active bottom panel tab.
+    pub bottom_panel_tab: BottomPanelTab,
+    /// Current theme (Dark/Light).
+    pub theme: Theme,
+    /// Application status state.
+    pub status_state: StatusState,
+    /// Animation frame counter for visual effects (e.g. thinking dots).
+    pub animation_frame: u8,
+    /// Optional slide animation for panel transitions.
+    #[allow(dead_code)]
+    pub slide_animation: Option<SlideAnimation>,
+    /// Project name extracted from cwd.
+    pub project_name: String,
+    /// File explorer search filter query.
+    pub file_search_query: String,
+    /// File explorer loading state.
+    pub file_explorer_loading: bool,
+    /// Terminal output lines (for bottom panel terminal tab).
+    pub terminal_lines: Vec<String>,
+    /// Problems/output messages (for bottom panel problems/output tabs).
+    pub panel_messages: Vec<(String, StatusState)>,
+    /// Whether the file explorer is focused.
+    pub file_explorer_focused: bool,
+    /// Selected file index in the file explorer.
+    pub file_explorer_selected: usize,
+    /// Expanded directories in the file explorer.
+    #[allow(dead_code)]
+    pub expanded_dirs: HashSet<String>,
 }
 
 impl Default for App {
@@ -403,6 +560,21 @@ impl App {
             help_panel: HelpPanel::new(),
             task_tree: HashMap::new(),
             task_tree_collapsed: true,
+            sidebar_visible: true,
+            bottom_panel_visible: false,
+            bottom_panel_tab: BottomPanelTab::Terminal,
+            theme: Theme::Dark,
+            status_state: StatusState::Ready,
+            animation_frame: 0,
+            slide_animation: None,
+            project_name: String::new(),
+            file_search_query: String::new(),
+            file_explorer_loading: false,
+            terminal_lines: Vec::new(),
+            panel_messages: Vec::new(),
+            file_explorer_focused: false,
+            file_explorer_selected: 0,
+            expanded_dirs: HashSet::new(),
         }
     }
 

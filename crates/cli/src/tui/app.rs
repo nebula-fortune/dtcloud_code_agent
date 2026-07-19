@@ -1,7 +1,7 @@
 //! TUI application: key handling, event loop, and agent integration.
 
 use crate::tui::event::{self, Event};
-use crate::tui::state::{App, ChangesView, ChatEntry, Mode};
+use crate::tui::state::{App, BottomPanelTab, ChangesView, ChatEntry, Mode};
 use crate::tui::ui;
 use crate::webui;
 use crossterm::{
@@ -45,6 +45,96 @@ impl App {
         {
             self.help_panel.active = true;
             self.help_panel.scroll = 0;
+            return None;
+        }
+
+        // Ctrl+B — toggle sidebar visibility.
+        if key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && matches!(key.code, KeyCode::Char('b') | KeyCode::Char('B'))
+        {
+            self.sidebar_visible = !self.sidebar_visible;
+            self.entries.push(ChatEntry::System(format!(
+                "侧边栏已{}",
+                if self.sidebar_visible { "显示" } else { "隐藏" }
+            )));
+            return None;
+        }
+
+        // Ctrl+J — toggle bottom panel visibility.
+        if key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && matches!(key.code, KeyCode::Char('j') | KeyCode::Char('J'))
+        {
+            self.bottom_panel_visible = !self.bottom_panel_visible;
+            self.entries.push(ChatEntry::System(format!(
+                "底部面板已{}",
+                if self.bottom_panel_visible { "显示" } else { "隐藏" }
+            )));
+            return None;
+        }
+
+        // Ctrl+` — toggle terminal (bottom panel, terminal tab).
+        if key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && key.code == KeyCode::Char('`')
+        {
+            if self.bottom_panel_visible && self.bottom_panel_tab == BottomPanelTab::Terminal {
+                self.bottom_panel_visible = false;
+            } else {
+                self.bottom_panel_visible = true;
+                self.bottom_panel_tab = BottomPanelTab::Terminal;
+            }
+            return None;
+        }
+
+        // Ctrl+Shift+E — toggle file explorer focus.
+        if key.modifiers == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('e') | KeyCode::Char('E'))
+        {
+            self.file_explorer_focused = !self.file_explorer_focused;
+            if self.file_explorer_focused {
+                self.sidebar_visible = true;
+            }
+            self.entries.push(ChatEntry::System(format!(
+                "文件浏览器已{}",
+                if self.file_explorer_focused { "聚焦" } else { "取消聚焦" }
+            )));
+            return None;
+        }
+
+        // Ctrl+Shift+F — focus file search (sidebar).
+        if key.modifiers == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
+        {
+            self.file_explorer_focused = true;
+            self.sidebar_visible = true;
+            self.file_search_query = String::new();
+            self.entries.push(ChatEntry::System("全局搜索已打开 (在侧边栏输入搜索)".to_string()));
+            return None;
+        }
+
+        // Ctrl+Shift+G — toggle Git changes panel.
+        if key.modifiers == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('g') | KeyCode::Char('G'))
+        {
+            self.show_changes = !self.show_changes;
+            if self.show_changes {
+                self.diff_scroll = 0;
+                // Note: refresh_changes_view will be called from run_tui
+            }
+            return None;
+        }
+
+        // Ctrl+T — toggle theme (Dark/Light).
+        if key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
+        {
+            self.theme = self.theme.toggle();
+            self.entries.push(ChatEntry::System(format!(
+                "主题已切换为 {}",
+                match self.theme {
+                    crate::tui::state::Theme::Dark => "暗色",
+                    crate::tui::state::Theme::Light => "亮色",
+                }
+            )));
             return None;
         }
 
@@ -387,6 +477,11 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     app.cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| ".".to_string());
+    // Extract project name from cwd (last component)
+    app.project_name = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_default();
     app.session_start = Some(std::time::Instant::now());
     app.yolo = yolo;
     refresh_git_branch(&mut app);
@@ -475,6 +570,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     let mut current_sandbox_mode = dtcloud_code_permission::SandboxMode::default();
 
     loop {
+        // Increment animation frame counter for animated effects (thinking dots, etc.)
+        app.animation_frame = app.animation_frame.wrapping_add(1);
         terminal.draw(|f| ui::render(f, &app))?;
 
         if let Some(ev) = rx.recv().await {
@@ -494,6 +591,18 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     // not a stale snapshot.
                                     app.diff_scroll = 0;
                                     refresh_changes_view(&mut app, &agent);
+                                }
+                            }
+                            KeyCode::Char('g') | KeyCode::Char('G') => {
+                                // Ctrl+Shift+G — toggle Git changes panel
+                                // (only when Shift is also held)
+                                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                                    let opening = !app.show_changes;
+                                    app.show_changes = opening;
+                                    if opening {
+                                        app.diff_scroll = 0;
+                                        refresh_changes_view(&mut app, &agent);
+                                    }
                                 }
                             }
                             KeyCode::Char('v') => {

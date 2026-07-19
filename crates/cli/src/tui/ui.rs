@@ -1,6 +1,9 @@
 //! TUI rendering.
 
-use crate::tui::state::{App, ChangesView, ChatEntry, TaskNode, TaskStatus};
+use crate::tui::state::{
+    App, BottomPanelTab, ChangesView, ChatEntry, TaskNode, TaskStatus, Theme,
+    file_icon,
+};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -35,32 +38,42 @@ type Word = (Vec<Cell>, usize, bool);
 /// Layout (top → bottom):
 /// ```text
 /// ┌───────────────────────────────────────────────┐
-/// │ 顶部标题栏 (1行): 品牌 · 模式徽章 · YOLO警告  │
+/// │ 顶部标题栏 (1行): DTCloud · 项目名 · 主题 · 模式  │
 /// ├───────────┬───────────────────────────────────┤
 /// │           │                                   │
 /// │ 左侧边栏  │         聊天区                    │
-/// │ (状态卡)  │     (对话历史 + 滚动)             │
+/// │ (文件树)  │     (对话历史 + 滚动)             │
 /// │           │                                   │
 /// ├───────────┴───────────────────────────────────┤
 /// │ 输入区 (4行): 模式色边框                      │
 /// ├───────────────────────────────────────────────┤
-/// │ 底部状态条 (1行): tokens·耗时·分支·提示      │
+/// │ 底部面板 (可选, 高度可变)                     │
+/// ├───────────────────────────────────────────────┤
+/// │ 底部状态条 (1行): 状态·tokens·耗时·分支·模式  │
 /// └───────────────────────────────────────────────┘
 /// ```
-/// 左侧边栏在窄终端(<100列)时自动隐藏，回退到纯竖向布局。
+/// 左侧边栏在窄终端(<100列)或隐藏时自动隐藏，回退到纯竖向布局。
 pub fn render(f: &mut Frame, app: &App) {
     let area = f.area();
-    let narrow = area.width < 100;
+    let narrow = area.width < 100 || !app.sidebar_visible;
 
-    // ── 主纵向分割: 标题(1) + 主体(min) + 输入(4) + 状态(1) ──
+    // ── 主纵向分割: 标题(1) + 主体(min) + 输入(4) + 底部面板(可选) + 状态(1) ──
+    let mut constraints = vec![
+        Constraint::Length(1),    // title bar
+        Constraint::Min(3),       // body (chat ± sidebar)
+        Constraint::Length(4),    // input area (taller for multi-line)
+    ];
+
+    // Bottom panel (when visible)
+    if app.bottom_panel_visible {
+        constraints.push(Constraint::Length(8)); // bottom panel height
+    }
+
+    constraints.push(Constraint::Length(1)); // bottom status bar
+
     let outer = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),    // title bar
-            Constraint::Min(3),       // body (chat ± sidebar)
-            Constraint::Length(4),    // input area (taller for multi-line)
-            Constraint::Length(1),    // bottom status bar
-        ])
+        .constraints(constraints)
         .split(area);
 
     render_title_bar(f, app, outer[0]);
@@ -69,17 +82,25 @@ pub fn render(f: &mut Frame, app: &App) {
         // 窄屏: 仅聊天，无侧边栏
         render_chat(f, app, outer[1]);
     } else {
-        // 宽屏: 左侧边栏(20列) + 聊天
+        // 宽屏: 左侧边栏(24列) + 聊天
         let body = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(22), Constraint::Min(3)])
+            .constraints([Constraint::Length(24), Constraint::Min(3)])
             .split(outer[1]);
         render_sidebar(f, app, body[0]);
         render_chat(f, app, body[1]);
     }
 
     render_input(f, app, outer[2]);
-    render_bottom_bar(f, app, outer[3]);
+
+    // Bottom panel rendering
+    let mut panel_idx = 3;
+    if app.bottom_panel_visible {
+        render_bottom_panel(f, app, outer[panel_idx]);
+        panel_idx += 1;
+    }
+
+    render_bottom_bar(f, app, outer[panel_idx]);
 
     // ── 弹窗覆盖层 ──
     if app.file_picker.active {
@@ -146,7 +167,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 lines.push(Line::from(""));
             }
             ChatEntry::Thinking { start_time } => {
-                lines.push(render_thinking_line(start_time));
+                lines.push(render_thinking_line(start_time, app));
                 lines.push(Line::from(""));
             }
             ChatEntry::Summary {
@@ -380,12 +401,29 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
 /// Not shown (data unavailable in this codebase): context-window percentage
 /// with fill bar (CompactionConfig.context_window is 0/unwired), and session
 /// cost (no pricing table). We surface raw token count and duration instead.
-/// 顶部标题栏 (1行): 品牌名 · 模式徽章 · YOLO警告 · 右对齐模型名。
+/// 顶部标题栏 (1行): 品牌 · 项目名 · 主题图标 · 模式徽章 · YOLO警告 · 右对齐模型名。
 fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, area);
 
-    let brand = " DTCloud Code ";
+    let brand = " DTCloud ";
     let brand_w = UnicodeWidthStr::width(brand);
+
+    // 项目名
+    let project = if app.project_name.is_empty() {
+        ""
+    } else {
+        &app.project_name
+    };
+    let project_display = if project.is_empty() {
+        String::new()
+    } else {
+        format!("[{}] ", project)
+    };
+    let project_w = UnicodeWidthStr::width(project_display.as_str());
+
+    // 主题图标
+    let theme_icon = app.theme.icon();
+    let theme_w = UnicodeWidthStr::width(theme_icon);
 
     // 模式徽章 (带背景色块，视觉醒目)
     let (mode_text, mode_bg, mode_fg) = match app.mode {
@@ -395,7 +433,7 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     let mode_w = UnicodeWidthStr::width(mode_text);
 
     // YOLO 警告徽章 (仅 yolo 模式显示)
-    let yolo_text = " ⚠ YOLO ";
+    let yolo_text = " ⚠YOLO ";
     let yolo_w = if app.yolo {
         UnicodeWidthStr::width(yolo_text)
     } else {
@@ -403,26 +441,45 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     };
 
     // 右侧模型名 (截断保留尾部)
+    let left_used = brand_w + 1 + project_w + 1 + theme_w + 1 + mode_w + if app.yolo { 1 + yolo_w } else { 0 };
     let model_cap = (area.width as usize)
-        .saturating_sub(brand_w + mode_w + yolo_w + 4)
+        .saturating_sub(left_used + 3)
         .max(8);
     let model = truncate_suffix(&app.model_name, model_cap);
     let model_w = UnicodeWidthStr::width(model.as_str());
 
     let mut spans: Vec<Span> = Vec::new();
+
+    // 品牌
     spans.push(Span::styled(
         brand,
         Style::default()
             .fg(BRAND)
             .add_modifier(Modifier::BOLD),
     ));
-    spans.push(Span::raw(" "));
+
+    // 项目名
+    if !project_display.is_empty() {
+        spans.push(Span::styled(
+            &project_display,
+            Style::default().fg(SYS_ACCENT).add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    // 主题图标 (可点击切换)
+    spans.push(Span::styled(
+        format!(" {} ", theme_icon),
+        Style::default().fg(ACCENT),
+    ));
+
+    // 模式徽章
     spans.push(Span::styled(
         mode_text,
         Style::default().fg(mode_fg).bg(mode_bg).add_modifier(Modifier::BOLD),
     ));
+
+    // YOLO 警告
     if app.yolo {
-        spans.push(Span::raw(" "));
         spans.push(Span::styled(
             yolo_text,
             Style::default()
@@ -431,12 +488,12 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
+
     // 右侧填充 + 模型名
-    let used = brand_w + 1 + mode_w + if app.yolo { 1 + yolo_w } else { 0 };
-    let fill = area.width as usize - used - model_w - 1;
+    let fill = (area.width as usize).saturating_sub(left_used + model_w + 1);
     spans.push(Span::styled(
         " ".repeat(fill),
-        Style::default().bg(Color::Black),
+        Style::default(),
     ));
     spans.push(Span::styled(
         model,
@@ -444,16 +501,121 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     ));
     spans.push(Span::raw(" "));
 
-    let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Black));
+    let bg = if app.theme == Theme::Light {
+        Color::White
+    } else {
+        Color::Black
+    };
+    let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
     f.render_widget(bar, area);
 }
 
-/// 左侧边栏 (22列): 模式/模型/分支/cwd/tokens 状态卡片。
-/// 宽屏(≥100列)时显示，窄屏自动隐藏。
+/// 左侧边栏 (24列): 文件浏览器 + 状态卡片 + 任务链 + 快捷键。
+/// 宽屏(≥100列)且sidebar_visible时显示，否则自动隐藏。
 fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     let label_style = Style::default().fg(DIM);
     let value_style = Style::default().fg(SIDEBAR_FG);
     let mut lines: Vec<Line> = Vec::new();
+
+    // ── 文件浏览器 ──
+    lines.push(Line::from(Span::styled(
+        " 文件浏览器 ",
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(""));
+
+    // 搜索框
+    let search_query = &app.file_search_query;
+    let search_display = if search_query.is_empty() {
+        " 搜索文件...".to_string()
+    } else {
+        format!(" 🔍 {}", search_query)
+    };
+    let search_style = if app.file_explorer_focused {
+        Style::default().fg(Color::White).bg(Color::DarkGray)
+    } else {
+        Style::default().fg(DIM)
+    };
+    lines.push(Line::from(Span::styled(
+        truncate_suffix(&search_display, area.width as usize - 2),
+        search_style,
+    )));
+    lines.push(Line::from(""));
+
+    // 加载状态
+    if app.file_explorer_loading {
+        let dots = ".".repeat((app.animation_frame as usize % 4) + 1);
+        lines.push(Line::from(Span::styled(
+            format!(" 加载中{} ", dots),
+            Style::default().fg(ACCENT),
+        )));
+        lines.push(Line::from(""));
+    } else if app.all_files.is_empty() {
+        // 空状态引导
+        lines.push(Line::from(Span::styled(
+            " 📂 项目目录为空",
+            Style::default().fg(DIM),
+        )));
+        lines.push(Line::from(Span::styled(
+            " 打开项目以查看文件",
+            Style::default().fg(DIM),
+        )));
+        lines.push(Line::from(""));
+        // "打开项目" 按钮样式
+        lines.push(Line::from(Span::styled(
+            " [ 打开项目 ]  ",
+            Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(""));
+    } else {
+        // 过滤后的文件列表
+        let filtered: Vec<&String> = if search_query.is_empty() {
+            app.all_files.iter().collect()
+        } else {
+            let q = search_query.to_lowercase();
+            app.all_files
+                .iter()
+                .filter(|f| f.to_lowercase().contains(&q))
+                .collect()
+        };
+
+        let max_files = (area.height as usize).saturating_sub(12).min(20);
+        let show_files = filtered.len().min(max_files);
+
+        if filtered.is_empty() {
+            lines.push(Line::from(Span::styled(
+                " 无匹配文件",
+                Style::default().fg(DIM),
+            )));
+        } else {
+            // 显示目录树结构
+            for (i, path) in filtered.iter().enumerate().take(show_files) {
+                let icon = file_icon(path);
+                let is_selected = i == app.file_explorer_selected && app.file_explorer_focused;
+                let file_style = if is_selected {
+                    Style::default().fg(Color::White).bg(Color::DarkGray)
+                } else {
+                    Style::default().fg(SIDEBAR_FG)
+                };
+                let fname = std::path::Path::new(path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                lines.push(Line::from(vec![
+                    Span::styled(icon.to_string(), Style::default()),
+                    Span::styled(format!(" {}", fname), file_style),
+                ]));
+            }
+            if filtered.len() > max_files {
+                lines.push(Line::from(Span::styled(
+                    format!(" ... 还有 {} 个文件", filtered.len() - max_files),
+                    Style::default().fg(DIM),
+                )));
+            }
+        }
+        lines.push(Line::from(""));
+    }
 
     // ── 会话状态 ──
     lines.push(Line::from(Span::styled(
@@ -589,6 +751,8 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
         ("^K", "技能选择"),
         ("^H", "帮助面板"),
         ("^O", "变更视图"),
+        ("^B", "侧边栏"),
+        ("^J", "底部面板"),
         ("^C", "中断执行"),
         ("Esc", "退出"),
     ];
@@ -607,43 +771,221 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(sidebar, area);
 }
 
-/// 底部状态条 (1行): 运行时指标 + 快捷键提示。
+/// 底部状态条 (1行): 状态指示 · tokens · 耗时 · 分支 · 模式 · 快捷键提示。
+///
+/// 从左到右: 状态指示灯 + Git分支 + tokens + 耗时 + 模式 + 右对齐快捷键
 fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, area);
 
-    let dim = Style::default().fg(DIM);
-    let sep = " · ";
+    let sep = Style::default().fg(DIM);
+    let pipe = Span::styled(" │ ", sep);
 
-    // 左侧: tokens · 耗时 · 分支
     let mut left: Vec<Span> = Vec::new();
     left.push(Span::raw(" "));
+
+    // 状态指示器 (彩色圆点)
+    let (status_color, status_dot) = app.status_state.color();
     left.push(Span::styled(
-        format!("tokens {}", fmt_tokens(app.tokens_used)),
-        dim,
+        format!(" {} ", status_dot),
+        Style::default().fg(status_color).add_modifier(Modifier::BOLD),
     ));
-    if let Some(start) = app.session_start {
-        left.push(Span::raw(sep));
-        left.push(Span::styled(fmt_duration(start.elapsed()), dim));
-    }
+
+    // 模式 (点击可切换)
+    let mode_label = match app.mode {
+        crate::tui::state::Mode::Plan => "PLAN",
+        crate::tui::state::Mode::Build => "BUILD",
+    };
+    let mode_color = match app.mode {
+        crate::tui::state::Mode::Plan => WARN_FG,
+        crate::tui::state::Mode::Build => ROLE_USER,
+    };
+    left.push(Span::styled(
+        mode_label,
+        Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
+    ));
+
+    // Git 分支 (点击可打开 Git 面板)
     if !app.git_branch.is_empty() {
-        left.push(Span::raw(sep));
-        left.push(Span::styled(format!("⎇ {}", app.git_branch), dim));
+        left.push(pipe.clone());
+        left.push(Span::styled(
+            format!("⎇ {}", app.git_branch),
+            Style::default().fg(SYS_ACCENT),
+        ));
     }
 
-    // 右侧: 快捷键提示 (最关键的几个)
-    let right_text = "Tab 模式 · @ 文件 · ^K 技能 · ^O 变更 · ^H 帮助";
-    let right_w = UnicodeWidthStr::width(right_text);
+    // tokens
+    left.push(pipe.clone());
+    left.push(Span::styled(
+        format!("tokens {}", fmt_tokens(app.tokens_used)),
+        Style::default().fg(DIM),
+    ));
+
+    // 耗时
+    if let Some(start) = app.session_start {
+        left.push(pipe.clone());
+        left.push(Span::styled(fmt_duration(start.elapsed()), Style::default().fg(DIM)));
+    }
+
+    // 右侧: 模型名 + 快捷键提示
+    let model_text = if app.model_name.is_empty() {
+        ""
+    } else {
+        &app.model_name
+    };
+    let right_text = format!(" {}  ·  Tab 模式  ^B 侧栏  ^J 面板  ^H 帮助", model_text);
+    let right_w = UnicodeWidthStr::width(right_text.as_str());
     let left_w: usize = left
         .iter()
         .map(|s| UnicodeWidthStr::width(&*s.content))
         .sum();
     let fill = (area.width as usize).saturating_sub(left_w + right_w + 1);
 
-    left.push(Span::styled(" ".repeat(fill), dim));
-    left.push(Span::styled(right_text, dim));
+    left.push(Span::styled(" ".repeat(fill), Style::default().fg(DIM)));
+    left.push(Span::styled(right_text, Style::default().fg(DIM)));
 
-    let bar = Paragraph::new(Line::from(left)).style(Style::default().bg(Color::Black));
+    let bg = if app.theme == Theme::Light {
+        Color::White
+    } else {
+        Color::Black
+    };
+    let bar = Paragraph::new(Line::from(left)).style(Style::default().bg(bg));
     f.render_widget(bar, area);
+}
+
+/// 底部面板 (8行): 多标签面板，支持 Terminal / Problems / Output / Debug 标签。
+fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
+    f.render_widget(Clear, area);
+
+    // ── 标签栏 ──
+    let tabs = [
+        BottomPanelTab::Terminal,
+        BottomPanelTab::Problems,
+        BottomPanelTab::Output,
+        BottomPanelTab::Debug,
+    ];
+
+    let tab_spans: Vec<Span> = {
+        let mut spans = Vec::new();
+        for tab in tabs.iter() {
+            let is_active = *tab == app.bottom_panel_tab;
+            let tab_text = format!(" {} {} ", tab.icon(), tab.label());
+            let style = if is_active {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(ROLE_ASSISTANT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(DIM)
+            };
+            spans.push(Span::styled(tab_text, style));
+            spans.push(Span::raw(" "));
+        }
+        spans
+    };
+
+    // Add close button at the end
+    let mut title_spans = tab_spans;
+    title_spans.push(Span::styled(
+        " ✕ ",
+        Style::default().fg(ERR_FG).add_modifier(Modifier::BOLD),
+    ));
+
+    // ── 面板内容 ──
+    let content_area = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(1)])
+        .split(area);
+
+    // 标题行
+    let title = Paragraph::new(Line::from(title_spans))
+        .style(Style::default().bg(Color::DarkGray));
+    f.render_widget(title, content_area[0]);
+
+    // 内容区域
+    let content_lines: Vec<Line> = match app.bottom_panel_tab {
+        BottomPanelTab::Terminal => {
+            if app.terminal_lines.is_empty() {
+                vec![Line::from(Span::styled(
+                    " 终端已就绪。输入命令或等待代理执行...",
+                    Style::default().fg(DIM),
+                ))]
+            } else {
+                app.terminal_lines
+                    .iter()
+                    .map(|l| Line::from(Span::styled(format!(" {}", l), Style::default().fg(Color::White))))
+                    .collect()
+            }
+        }
+        BottomPanelTab::Problems => {
+            if app.panel_messages.is_empty() {
+                vec![Line::from(Span::styled(
+                    " 没有问题。",
+                    Style::default().fg(DIM),
+                ))]
+            } else {
+                app.panel_messages
+                    .iter()
+                    .map(|(msg, state)| {
+                        let (color, _) = state.color();
+                        Line::from(vec![
+                            Span::styled(" ● ", Style::default().fg(color)),
+                            Span::styled(msg.as_str(), Style::default().fg(Color::White)),
+                        ])
+                    })
+                    .collect()
+            }
+        }
+        BottomPanelTab::Output => {
+            if app.panel_messages.is_empty() {
+                vec![Line::from(Span::styled(
+                    " 输出面板为空。",
+                    Style::default().fg(DIM),
+                ))]
+            } else {
+                app.panel_messages
+                    .iter()
+                    .map(|(msg, _)| {
+                        Line::from(Span::styled(
+                            format!(" {}", msg),
+                            Style::default().fg(Color::White),
+                        ))
+                    })
+                    .collect()
+            }
+        }
+        BottomPanelTab::Debug => {
+            vec![
+                Line::from(Span::styled(
+                    format!(" 模式: {}", app.mode),
+                    Style::default().fg(SIDEBAR_FG),
+                )),
+                Line::from(Span::styled(
+                    format!(" 模型: {}", app.model_name),
+                    Style::default().fg(SIDEBAR_FG),
+                )),
+                Line::from(Span::styled(
+                    format!(" Tokens: {}", app.tokens_used),
+                    Style::default().fg(SIDEBAR_FG),
+                )),
+                Line::from(Span::styled(
+                    format!(" 分支: {}", app.git_branch),
+                    Style::default().fg(SIDEBAR_FG),
+                )),
+                Line::from(Span::styled(
+                    format!(" 主题: {:?}", app.theme),
+                    Style::default().fg(SIDEBAR_FG),
+                )),
+                Line::from(Span::styled(
+                    format!(" 文件数: {}", app.all_files.len()),
+                    Style::default().fg(SIDEBAR_FG),
+                )),
+            ]
+        }
+    };
+
+    let content = Paragraph::new(content_lines)
+        .block(Block::default().borders(Borders::NONE));
+    f.render_widget(content, content_area[1]);
 }
 
 /// Message header: bold role glyph + name, a dim timestamp, then a thin
@@ -715,16 +1057,21 @@ fn fmt_tokens_precise(n: u32) -> String {
     }
 }
 
-/// Thinking indicator: "🤔 思考中... 0:05" with yellow fg.
-fn render_thinking_line(start_time: &std::time::Instant) -> Line<'static> {
+/// Thinking indicator: "🤔 思考中..." with animated dots and elapsed time.
+fn render_thinking_line(start_time: &std::time::Instant, app: &App) -> Line<'static> {
     let elapsed = start_time.elapsed();
     let time_str = if elapsed.as_secs() < 60 {
         format!("0:{:02}", elapsed.as_secs())
     } else {
         format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
     };
+    // Animated dots: cycle through 1-4 dots based on frame counter
+    let dots = ".".repeat((app.animation_frame as usize % 4) + 1);
     Line::from(vec![
-        Span::styled("🤔 思考中...", Style::default().fg(Color::Yellow)),
+        Span::styled(
+            format!("🤔 思考中{} ", dots),
+            Style::default().fg(Color::Yellow),
+        ),
         Span::styled(time_str, Style::default().fg(Color::Yellow)),
     ])
 }
