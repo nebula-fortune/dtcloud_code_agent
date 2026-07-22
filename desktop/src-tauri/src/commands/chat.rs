@@ -1,0 +1,343 @@
+//! AI 聊天命令。
+
+use crate::commands::agent::ensure_initialized;
+use crate::commands::state::{AppState, ChatMessage, ToolEvent};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+
+/// 发送消息给 AI。
+#[tauri::command]
+pub async fn chat_send(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message: String,
+) -> Result<(), String> {
+    // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
+    let preview: String = message.chars().take(50).collect();
+    eprintln!("[chat_send] 收到消息: {preview}");
+
+    // ── 斜杠命令拦截 ──
+    let trimmed = message.trim();
+    if trimmed == "/mode" || trimmed.starts_with("/mode ") {
+        let args = trimmed.strip_prefix("/mode").unwrap_or("").trim();
+        // 桌面端本地化：将沙箱/审批轴的英文标签转为中文
+        let sandbox_zh = |s: dtcloud_code_permission::SandboxMode| -> &'static str {
+            match s {
+                dtcloud_code_permission::SandboxMode::ReadOnly => "只读",
+                dtcloud_code_permission::SandboxMode::WorkspaceWrite => "工作区写入",
+                dtcloud_code_permission::SandboxMode::DangerFullAccess => "完全访问",
+            }
+        };
+        let approval_zh = |p: dtcloud_code_permission::ApprovalPolicy| -> &'static str {
+            match p {
+                dtcloud_code_permission::ApprovalPolicy::Untrusted => "全部询问",
+                dtcloud_code_permission::ApprovalPolicy::OnRequest => "自动编辑",
+                dtcloud_code_permission::ApprovalPolicy::Never => "从不询问",
+            }
+        };
+
+        // 本地化帮助文本
+        let help = {
+            let mut s = String::from("**可用模式**\n\n");
+            for p in dtcloud_code_permission::ModePreset::all() {
+                s.push_str(&format!(
+                    "- `/mode {}` → **{}** + {} — {}\n",
+                    p.name,
+                    sandbox_zh(p.sandbox),
+                    approval_zh(p.approval),
+                    p.desc
+                ));
+            }
+            s.push_str("\n💡 切换方式: `/mode <名称>`   例如: `/mode plan`");
+            s
+        };
+
+        let text = if args.is_empty() {
+            help
+        } else {
+            match dtcloud_code_permission::parse_mode_command(args) {
+                Ok(Some(preset)) => format!(
+                    "✅ 模式已切换 → **{}** ({}) + ({}) — {}",
+                    preset.name,
+                    sandbox_zh(preset.sandbox),
+                    approval_zh(preset.approval),
+                    preset.desc
+                ),
+                Ok(None) => help,
+                Err(msg) => msg,
+            }
+        };
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "text".into(),
+                data: text,
+            },
+        );
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "done".into(),
+                data: String::new(),
+            },
+        );
+        return Ok(());
+    }
+    if trimmed == "/model" || trimmed.starts_with("/model ") {
+        let config = dtcloud_code_config::loader::load_or_auto(None);
+        let args = trimmed.strip_prefix("/model").unwrap_or("").trim();
+        if args.is_empty() {
+            // 显示当前模型和可用列表
+            let mut text = format!("**当前模型**: `{}`\n\n", config.default_model);
+            if config.providers.is_empty() {
+                text.push_str("⚠️ 未配置任何模型提供商。请在设置面板中配置 API Key。");
+            } else {
+                text.push_str("**可用模型**:\n");
+                for p in &config.providers {
+                    let marker = if p.name == config.default_model {
+                        " ✓"
+                    } else {
+                        ""
+                    };
+                    text.push_str(&format!("- `{}` ({}){}\n", p.name, p.kind, marker));
+                }
+                text.push_str("\n使用 `/model <名称>` 切换模型。");
+            }
+            let _ = app.emit(
+                "chat-event",
+                ToolEvent {
+                    event_type: "text".into(),
+                    data: text,
+                },
+            );
+        } else {
+            // 切换模型
+            let found = config
+                .providers
+                .iter()
+                .find(|p| p.name.to_lowercase().contains(&args.to_lowercase()));
+            match found {
+                Some(p) => {
+                    // 更新环境变量
+                    std::env::set_var("DTCLOUD_DEFAULT_MODEL", &p.name);
+                    let text = format!("✅ 已切换到模型: **{}** ({})", p.name, p.kind);
+                    let _ = app.emit(
+                        "chat-event",
+                        ToolEvent {
+                            event_type: "text".into(),
+                            data: text,
+                        },
+                    );
+                }
+                None => {
+                    let available: Vec<String> =
+                        config.providers.iter().map(|p| p.name.clone()).collect();
+                    let text = format!(
+                        "❌ 未找到模型 `{}`。可用模型: {}",
+                        args,
+                        available.join(", ")
+                    );
+                    let _ = app.emit(
+                        "chat-event",
+                        ToolEvent {
+                            event_type: "text".into(),
+                            data: text,
+                        },
+                    );
+                }
+            }
+        }
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "done".into(),
+                data: String::new(),
+            },
+        );
+        return Ok(());
+    }
+    if trimmed == "/compact" {
+        let text = "上下文压缩在桌面模式下自动管理，无需手动执行。".to_string();
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "text".into(),
+                data: text,
+            },
+        );
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "done".into(),
+                data: String::new(),
+            },
+        );
+        return Ok(());
+    }
+    if trimmed == "/bg" || trimmed.starts_with("/bg ") {
+        let text = "后台任务功能暂未在桌面端实现，请使用终端版 (`/bg <prompt>`) 执行。".to_string();
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "text".into(),
+                data: text,
+            },
+        );
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "done".into(),
+                data: String::new(),
+            },
+        );
+        return Ok(());
+    }
+    if trimmed == "/distill" || trimmed.starts_with("/distill ") {
+        let text = "技能提炼功能暂未在桌面端实现，请使用终端版 (`/distill`) 执行。".to_string();
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "text".into(),
+                data: text,
+            },
+        );
+        let _ = app.emit(
+            "chat-event",
+            ToolEvent {
+                event_type: "done".into(),
+                data: String::new(),
+            },
+        );
+        return Ok(());
+    }
+
+    ensure_initialized(&state).await?;
+
+    // 取出组件（不持锁运行 agent）
+    let provider = state
+        .provider
+        .lock()
+        .await
+        .clone()
+        .ok_or("provider 未初始化")?;
+    let registry = state
+        .registry
+        .lock()
+        .await
+        .clone()
+        .ok_or("registry 未初始化")?;
+    let session_id = state.session_id.lock().await.clone();
+
+    eprintln!("[chat_send] provider/model = {}", provider.model());
+
+    // 创建流式事件 channel
+    let (tx, mut rx) =
+        tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+
+    let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+        "你是 DTCloud 编程智能体，一个企业级 AI 编码助手。\
+         使用可用工具来读写、编辑、搜索文件以及运行命令，完成用户的任务。\
+         请始终使用中文回复，除非用户明确要求使用英文。\
+         使用表情符号让回复更清晰（🎯 目标，✅ 完成，📝 备注，⚠️ 警告，💡 提示，🔧 修复，🚀 特性，📖 文档）。\
+         使用 Markdown 标题（## / ###）组织内容结构。\
+         当需要编辑文件时，优先使用 edit_file 进行精确修改，使用 write_file 创建新文件或完全重写。",
+    );
+    // Inject DTCloud environment context (framework path, addons_ai dir,
+    // module reuse index). Non-DTCloud environments: no-op.
+    if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    }
+
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 0,
+        system_prompt,
+        session_id,
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+    };
+
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
+        .with_chunk_sender(tx);
+
+    // 设置沙箱
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".into());
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
+    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+
+    // 启动事件转发（并行于 agent.run）
+    let app_fwd = app.clone();
+    let forwarder = tokio::spawn(async move {
+        use dtcloud_code_core::agent::StreamEvent;
+        while let Some(event) = rx.recv().await {
+            let (event_type, data) = match &event {
+                StreamEvent::TextDelta(t) => ("text", t.clone()),
+                StreamEvent::ReasoningDelta(t) => ("reasoning", t.clone()),
+                StreamEvent::ToolCall { name, .. } => ("tool_call", name.clone()),
+                StreamEvent::ToolResult {
+                    name,
+                    success,
+                    result,
+                    ..
+                } => {
+                    let s = if *success {
+                        // 按字符(非字节)截断到 80 个字符，避免在多字节 UTF-8
+                        // 字符中间切断导致 panic（中文/emoji 工具结果）。
+                        let r: String = result.chars().take(80).collect();
+                        format!("{name} — {r}")
+                    } else {
+                        format!("{name} 失败")
+                    };
+                    ("tool_result", s)
+                }
+                StreamEvent::Done => ("done", String::new()),
+                StreamEvent::Error(e) => ("error", e.clone()),
+            };
+            let _ = app_fwd.emit(
+                "chat-event",
+                ToolEvent {
+                    event_type: event_type.into(),
+                    data,
+                },
+            );
+        }
+    });
+
+    // 运行 agent
+    eprintln!("[chat_send] 开始运行 agent...");
+    let result = agent.run(&message).await;
+    eprintln!("[chat_send] agent 运行结束: {:?}", result.is_ok());
+
+    // 等转发结束
+    let _ = forwarder.await;
+
+    match result {
+        Ok(()) => Ok(()),
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => Ok(()),
+        Err(e) => {
+            let _ = app.emit(
+                "chat-event",
+                ToolEvent {
+                    event_type: "error".into(),
+                    data: format!("{e}"),
+                },
+            );
+            Ok(())
+        }
+    }
+}
+
+/// 取消当前 AI 对话（占位——agent 每次重建，无法跨调用取消）。
+#[tauri::command]
+pub async fn chat_cancel() -> Result<(), String> {
+    Ok(())
+}
+
+/// 获取聊天历史（占位）。
+#[tauri::command]
+pub async fn chat_history() -> Result<Vec<ChatMessage>, String> {
+    Ok(Vec::new())
+}

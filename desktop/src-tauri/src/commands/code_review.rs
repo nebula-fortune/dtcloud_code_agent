@@ -1,0 +1,178 @@
+//! 代码审查命令。
+
+use tauri::{AppHandle, Emitter};
+
+/// 智能代码审查：获取当前 diff，发送给 AI 审查。
+#[tauri::command]
+pub async fn code_review(app: AppHandle) -> Result<(), String> {
+    // 获取 diff
+    let diff_output = std::process::Command::new("git")
+        .args(["diff"])
+        .output()
+        .map_err(|e| format!("git diff 失败: {e}"))?;
+
+    let diff = if diff_output.status.success() {
+        String::from_utf8_lossy(&diff_output.stdout).to_string()
+    } else {
+        String::new()
+    };
+
+    // 也获取 staged diff
+    let staged_output = std::process::Command::new("git")
+        .args(["diff", "--cached"])
+        .output()
+        .ok();
+
+    let staged = if let Some(o) = staged_output {
+        if o.status.success() {
+            String::from_utf8_lossy(&o.stdout).to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    let full_diff = if diff.is_empty() && staged.is_empty() {
+        // 没有未提交的 diff，直接返回提示
+        let _ = app.emit(
+            "review-event",
+            serde_json::json!({ "event_type": "result", "data": "没有检测到代码变更（git diff 为空）。请先修改代码后再审查。" }),
+        );
+        let _ = app.emit(
+            "review-event",
+            serde_json::json!({ "event_type": "done", "data": "" }),
+        );
+        return Ok(());
+    } else if !diff.is_empty() && !staged.is_empty() {
+        format!("## 未暂存变更\n\n```diff\n{diff}\n```\n\n## 已暂存变更\n\n```diff\n{staged}\n```")
+    } else if !staged.is_empty() {
+        format!("```diff\n{staged}\n```")
+    } else {
+        format!("```diff\n{diff}\n```")
+    };
+
+    // 发送审查请求
+    let _ = app.emit(
+        "review-event",
+        serde_json::json!({ "event_type": "status", "data": "正在审查代码..." }),
+    );
+
+    // 加载配置
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    if config.providers.is_empty() {
+        return Err("未配置 API key".into());
+    }
+
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or("没有可用的 provider")?;
+
+    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
+        name: provider_entry.name.clone(),
+        kind: provider_entry.kind.clone(),
+        base_url: provider_entry.base_url.clone(),
+        model: provider_entry.model.clone(),
+        api_key: provider_entry.api_key.clone(),
+        api_key_env: provider_entry.api_key_env.clone(),
+        extra: provider_entry.extra.clone(),
+    };
+
+    let api_key = if !provider_cfg.api_key.is_empty() {
+        provider_cfg.api_key.clone()
+    } else if !provider_cfg.api_key_env.is_empty() {
+        std::env::var(&provider_cfg.api_key_env).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if api_key.is_empty() {
+        return Err("API key 未配置".into());
+    }
+
+    let base_url = provider_cfg.base_url.trim_end_matches('/').to_string();
+    let model = provider_cfg.model.clone();
+
+    let prompt = format!(
+        "你是一位资深代码审查工程师。请审查以下代码变更，从以下维度给出评价：\n\n\
+         ## 审查维度\n\
+         1. **正确性** — 逻辑是否正确？有无 bug？\n\
+         2. **安全性** — 有无安全漏洞？（注入、XSS、敏感信息泄露等）\n\
+         3. **性能** — 有无性能问题？\n\
+         4. **可读性** — 代码风格、命名是否清晰？\n\
+         5. **最佳实践** — 是否遵循语言/框架的最佳实践？\n\n\
+         ## 代码变更\n\
+         {full_diff}\n\n\
+         ## 输出格式\n\
+         请用以下格式输出：\n\n\
+         ### 总体评分\n\
+         ⭐ X/5 — 一句话总结\n\n\
+         ### 详细分析\n\
+         逐维度分析，指出具体问题。\n\n\
+         ### 问题列表\n\
+         按严重程度排列（🔴 严重 / 🟡 警告 / 🟢 建议）\n\n\
+         ### 改进建议\n\
+         具体的改进方向。"
+    );
+
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": "你是一位资深代码审查工程师，擅长发现代码中的问题和风险。"},
+            {"role": "user", "content": prompt}
+        ],
+        "max_tokens": 2000,
+        "temperature": 0.3,
+        "stream": false,
+    });
+
+    let client = reqwest::Client::new();
+    let url = format!("{base_url}/chat/completions");
+
+    let _ = app.emit(
+        "review-event",
+        serde_json::json!({ "event_type": "status", "data": "AI 正在分析代码..." }),
+    );
+
+    let resp = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("审查请求失败: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format!("API 错误 {status}: {text}"));
+    }
+
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析响应失败: {e}"))?;
+
+    let review = json
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("审查结果为空")
+        .to_string();
+
+    let _ = app.emit(
+        "review-event",
+        serde_json::json!({ "event_type": "result", "data": review }),
+    );
+    let _ = app.emit(
+        "review-event",
+        serde_json::json!({ "event_type": "done", "data": "" }),
+    );
+
+    Ok(())
+}

@@ -144,7 +144,7 @@ pub fn parse_identity_file(
 
     let preset = ModePreset::by_name(&preset_name).unwrap_or_else(|| {
         // 未知 preset 名落 build 默认(容错,对标参仓未知 mode 落 default)
-        ModePreset::by_name("build").unwrap()
+        ModePreset::by_name("build").expect("内置 'build' preset 必须存在")
     });
 
     let system_prompt = {
@@ -252,10 +252,10 @@ fn split_kv(line: &str) -> Option<(&str, &str)> {
 fn strip_quotes(s: &str) -> &str {
     let s = s.trim();
     if s.len() >= 2 {
-        let first = s.chars().next().unwrap();
-        let last = s.chars().last().unwrap();
-        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
-            return &s[1..s.len() - 1];
+        if let (Some(first), Some(last)) = (s.chars().next(), s.chars().last()) {
+            if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+                return &s[1..s.len() - 1];
+            }
         }
     }
     s

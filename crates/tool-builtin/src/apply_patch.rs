@@ -96,7 +96,8 @@ impl Tool for ApplyPatch {
             patch_lines
                 .iter()
                 .map(|&line| {
-                    if (line.starts_with("--- a/") || line.starts_with("+++ b/")) && line.len() > 6 {
+                    if (line.starts_with("--- a/") || line.starts_with("+++ b/")) && line.len() > 6
+                    {
                         &line[..4] // keep "--- " or "+++ "
                     } else {
                         line
@@ -198,7 +199,11 @@ fn apply_hunk(lines: &[String], hunk_lines: &[&str], fuzzy: bool) -> IResult<Vec
         if line.is_empty() {
             continue;
         }
-        let c = line.chars().next().unwrap();
+        // `line` is non-empty here, so this never yields None; handle it
+        // gracefully anyway instead of panicking.
+        let Some(c) = line.chars().next() else {
+            continue;
+        };
         if c == ' ' || c == '-' || c == '+' {
             let rest = line
                 .char_indices()

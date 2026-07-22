@@ -1,4 +1,4 @@
-@import "../../packages/design-tokens/globals.css";
+@import "@dtcloud/design-tokens/globals.css";
 
 @tailwind base;
 @tailwind components;

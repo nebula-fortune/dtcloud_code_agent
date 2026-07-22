@@ -20,9 +20,12 @@ use std::path::{Path, PathBuf};
 /// parity with that set and additionally extend to other VCS metadata
 /// (`.hg`, `.svn`) and our own config dir.
 const PROTECTED_BASENAMES: &[&str] = &[
-    ".git", ".hg", ".svn",          // VCS metadata (we extend beyond Codex)
-    ".agents", ".codex",            // Codex parity: peer agent config dirs
-    ".dtcloud-code",                // our own config dir
+    ".git",
+    ".hg",
+    ".svn", // VCS metadata (we extend beyond Codex)
+    ".agents",
+    ".codex",        // Codex parity: peer agent config dirs
+    ".dtcloud-code", // our own config dir
 ];
 
 /// Sandbox configuration.

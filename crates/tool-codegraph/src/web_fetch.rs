@@ -68,8 +68,8 @@ impl Tool for WebFetch {
             .to_string();
 
         // 流式读取响应体，最多 MAX_BODY_BYTES 字节，避免超大响应导致 OOM。
-        let body_resp = crate::web_http::read_body_capped(resp, crate::web_http::MAX_BODY_BYTES)
-            .await?;
+        let body_resp =
+            crate::web_http::read_body_capped(resp, crate::web_http::MAX_BODY_BYTES).await?;
         let body = String::from_utf8_lossy(&body_resp.bytes).into_owned();
 
         // Convert based on content type and format.

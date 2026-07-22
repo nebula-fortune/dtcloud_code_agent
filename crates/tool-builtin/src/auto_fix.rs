@@ -61,9 +61,7 @@ impl Tool for AutoFix {
             .output()
             .await
             .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to run check: {e}"
-                ))
+                dtcloud_code_core::error::CoreError::ToolError(format!("failed to run check: {e}"))
             })?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);

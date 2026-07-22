@@ -4,7 +4,7 @@ set -euo pipefail
 # dtcloud-code — 一键安装脚本
 # Usage: curl -fsSL https://your-host/install.sh | bash
 
-APP_NAME="dtcloud-code"
+APP_NAME="dtcode"
 REPO="dtcloud360/dtcloud_code_agent"
 GITEE_BASE="https://gitee.com"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
@@ -83,7 +83,7 @@ case ":$PATH:" in
         echo -e "${BLUE}==>${NC} ${INSTALL_DIR} is not in your PATH. Add it:"
         echo "  export PATH=\"\$PATH:${INSTALL_DIR}\""
         echo "  # 然后:"
-        echo "  dtcloudcode setup"
+        echo "  dtcode setup"
         ;;
 esac
 

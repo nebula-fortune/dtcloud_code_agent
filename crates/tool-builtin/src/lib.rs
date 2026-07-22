@@ -19,7 +19,7 @@ mod ls;
 mod memory_tools;
 mod move_file;
 mod open_file;
-mod output_clean;
+pub mod output_clean;
 mod plan_exit;
 mod read_file;
 pub mod read_image;

@@ -1,0 +1,217 @@
+//! DTCloud 专属命令。
+
+use std::path::Path;
+
+/// 创建 DTCloud 模块骨架。
+#[tauri::command]
+pub async fn dtcloud_create_module(
+    module_name: String,
+    target_dir: Option<String>,
+) -> Result<String, String> {
+    // 默认放到 DTCloud 框架的 addons_ai/ 目录，与官方 addons/ 区分。
+    let target = target_dir.unwrap_or_else(|| {
+        dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir()
+            .to_string_lossy()
+            .to_string()
+    });
+    let base = Path::new(&target).join(&module_name);
+    let dirs = [
+        "models",
+        "views",
+        "security",
+        "data",
+        "wizards",
+        "report",
+        "tests",
+        "i18n",
+        "static/description",
+    ];
+    for d in &dirs {
+        std::fs::create_dir_all(base.join(d)).map_err(|e| format!("创建目录失败: {e}"))?;
+    }
+
+    let dot_name = module_name.replace('_', ".");
+    let manifest = format!(
+        r#"# -*- coding: utf-8 -*-
+{{
+    'name': '{mod}',
+    'version': '1.0.0',
+    'depends': ['base'],
+    'data': [
+        'security/ir.model.access.csv',
+        'views/{mod}_view.xml',
+    ],
+    'installable': True,
+}}
+"#, mod = module_name
+    );
+    std::fs::write(base.join("__manifest__.py"), manifest).map_err(|e| format!("{e}"))?;
+    std::fs::write(base.join("__init__.py"), "from . import models\n")
+        .map_err(|e| format!("{e}"))?;
+    std::fs::write(
+        base.join("models").join("__init__.py"),
+        format!("from . import {mod}\n", mod = module_name),
+    )
+    .map_err(|e| format!("{e}"))?;
+
+    let model_code = format!(
+        r#"# -*- coding: utf-8 -*-
+from dtcloud import models, fields
+
+class {ClassName}(models.Model):
+    _name = '{dot}'
+    _description = '{mod}'
+
+    name = fields.Char(string='Name', required=True)
+"#, ClassName = module_name, dot = dot_name, mod = module_name
+    );
+    std::fs::write(
+        base.join("models").join(format!("{module_name}.py")),
+        model_code,
+    )
+    .map_err(|e| format!("{e}"))?;
+
+    let view_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_{mod}_tree" model="ir.ui.view">
+        <field name="name">{mod}.tree</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml"><tree><field name="name"/></tree></field>
+    </record>
+    <record id="view_{mod}_form" model="ir.ui.view">
+        <field name="name">{mod}.form</field>
+        <field name="model">{dot}</field>
+        <field name="arch" type="xml"><form><sheet><group><field name="name"/></group></sheet></form></field>
+    </record>
+</odoo>
+"#, mod = module_name, dot = dot_name
+    );
+    std::fs::write(
+        base.join("views").join(format!("{module_name}_view.xml")),
+        view_xml,
+    )
+    .map_err(|e| format!("{e}"))?;
+
+    let csv = format!(
+        "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n\
+         access_{mod}_user,{mod}.user,model_{dot},base.group_user,1,1,1,1\n",
+        mod = module_name, dot = dot_name
+    );
+    std::fs::write(base.join("security").join("ir.model.access.csv"), csv)
+        .map_err(|e| format!("{e}"))?;
+
+    std::fs::write(
+        base.join("tests").join("__init__.py"),
+        "# -*- coding: utf-8 -*-\n",
+    )
+    .map_err(|e| format!("{e}"))?;
+
+    Ok(base.display().to_string())
+}
+
+/// 解析 DTCloud 模块的 manifest。
+#[tauri::command]
+pub async fn dtcloud_parse_manifest(module_path: String) -> Result<serde_json::Value, String> {
+    let manifest_path = Path::new(&module_path).join("__manifest__.py");
+    if !manifest_path.exists() {
+        return Err("找不到 __manifest__.py".into());
+    }
+    let content = std::fs::read_to_string(&manifest_path).map_err(|e| format!("读取失败: {e}"))?;
+
+    // 简单解析关键字段（不执行 Python）
+    let extract = |key: &str| -> String {
+        let pattern = format!("'{key}':");
+        if let Some(pos) = content.find(&pattern) {
+            let after = &content[pos + pattern.len()..];
+            let trimmed = after.trim();
+            if trimmed.starts_with('"') || trimmed.starts_with("'") {
+                let quote = trimmed.chars().next().unwrap();
+                let end = trimmed[1..].find(quote).map(|i| i + 1).unwrap_or(0);
+                return trimmed[1..end].to_string();
+            }
+        }
+        String::new()
+    };
+
+    Ok(serde_json::json!({
+        "name": extract("name"),
+        "version": extract("version"),
+        "description": extract("description"),
+        "author": extract("author"),
+        "path": module_path,
+    }))
+}
+
+/// 删除 DTCloud 模块。
+#[tauri::command]
+pub async fn dtcloud_delete_module(module_name: String) -> Result<(), String> {
+    // 防止路径遍历攻击
+    if module_name.contains('/')
+        || module_name.contains('\\')
+        || module_name.contains("..")
+        || module_name.is_empty()
+    {
+        return Err("无效的模块名称".to_string());
+    }
+    let base = dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir().join(&module_name);
+    if !base.exists() {
+        return Err(format!("模块 '{}' 不存在", module_name));
+    }
+    std::fs::remove_dir_all(&base).map_err(|e| format!("删除失败: {e}"))?;
+    Ok(())
+}
+
+/// 列出所有 DTCloud 模块。
+#[tauri::command]
+pub async fn dtcloud_list_modules() -> Result<Vec<serde_json::Value>, String> {
+    let addons_dir = dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
+    let mut modules = Vec::new();
+
+    if !addons_dir.exists() {
+        return Ok(modules);
+    }
+
+    if let Ok(entries) = std::fs::read_dir(&addons_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let manifest_path = path.join("__manifest__.py");
+                if manifest_path.exists() {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                        .to_string();
+
+                    // 简单读取版本和描述
+                    let content = std::fs::read_to_string(&manifest_path).unwrap_or_default();
+                    let version = extract_manifest_field(&content, "version");
+                    let description = extract_manifest_field(&content, "description");
+
+                    modules.push(serde_json::json!({
+                        "name": name,
+                        "path": path.display().to_string(),
+                        "version": version,
+                        "description": description,
+                    }));
+                }
+            }
+        }
+    }
+
+    modules.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(modules)
+}
+
+fn extract_manifest_field(content: &str, field: &str) -> Option<String> {
+    for line in content.lines() {
+        let line = line.trim();
+        if line.starts_with(&format!("'{field}':")) || line.starts_with(&format!("\"{field}\":")) {
+            let value = line.splitn(2, ':').nth(1)?.trim();
+            let value = value.trim_matches(|c| c == '\'' || c == '\"' || c == ',');
+            return Some(value.to_string());
+        }
+    }
+    None
+}

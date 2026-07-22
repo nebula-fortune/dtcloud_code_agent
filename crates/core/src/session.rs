@@ -120,8 +120,13 @@ impl Session {
     /// leading system message if the new history lacks one — agents always
     /// expect a system message at index 0.
     pub fn set_messages(&mut self, messages: Vec<Message>) {
-        let had_system = self.messages.first().is_some_and(|m| m.role == crate::message::Role::System);
-        let new_has_system = messages.first().is_some_and(|m| m.role == crate::message::Role::System);
+        let had_system = self
+            .messages
+            .first()
+            .is_some_and(|m| m.role == crate::message::Role::System);
+        let new_has_system = messages
+            .first()
+            .is_some_and(|m| m.role == crate::message::Role::System);
         if had_system && !new_has_system {
             // Pull the existing system message out without cloning the whole vec
             // when possible (we're about to replace storage anyway).

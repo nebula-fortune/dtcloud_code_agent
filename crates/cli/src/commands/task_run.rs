@@ -8,10 +8,10 @@ use std::path::Path;
 /// 4. Update registry status
 /// 5. Exit
 pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
-    let tasks_dir = Path::new(
-        &std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME not set"))?[..]
-    ).join(".dtcode-task-queue")
-        .join("tasks");
+    let tasks_dir =
+        Path::new(&std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME not set"))?[..])
+            .join(".dtcode-task-queue")
+            .join("tasks");
 
     let task_path = tasks_dir.join(format!("{task_id}.json"));
     let content = std::fs::read_to_string(&task_path)
@@ -22,10 +22,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     let payload = task
         .get("payload")
         .ok_or_else(|| anyhow::anyhow!("No payload in task file"))?;
-    let task_prompt = payload
-        .get("task")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let task_prompt = payload.get("task").and_then(|v| v.as_str()).unwrap_or("");
     let parent_task_id = task
         .get("parent_id")
         .and_then(|v| v.as_str())
@@ -66,11 +63,8 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         auto_mode: false,
     };
 
-    let mut agent = dtcloud_code_core::agent::Agent::new(
-        provider.clone(),
-        registry.clone(),
-        agent_config,
-    );
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
 
     // Wire sandbox / permission gate / network sandbox (non-interactive, like
@@ -78,8 +72,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     // must NOT run with raw disk + bash access and no approval.
     let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
     let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-    if let Some(gate) =
-        super::build_permission_gate(&config, false, approval_policy, sandbox_mode)
+    if let Some(gate) = super::build_permission_gate(&config, false, approval_policy, sandbox_mode)
     {
         agent = agent.with_permission_gate_arc(Some(gate));
     }

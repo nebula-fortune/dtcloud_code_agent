@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
+import { version } from "./package.json";
 
 export default defineConfig({
   plugins: [react()],
@@ -18,6 +19,6 @@ export default defineConfig({
     port: 5173,
   },
   define: {
-    __APP_VERSION__: JSON.stringify("0.2.0"),
+    __APP_VERSION__: JSON.stringify(version),
   },
 });

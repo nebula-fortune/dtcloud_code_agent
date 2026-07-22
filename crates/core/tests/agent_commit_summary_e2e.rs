@@ -193,10 +193,13 @@ async fn agent_commit_subject_taken_from_model_text() {
     // SENTENCE of the model's assistant text — proving the wiring pulls the
     // session's assistant message and feeds it through summarize_from().
     let log = wf.log(5);
-    assert_eq!(log.len(), 1, "expected exactly one auto-commit, got {log:?}");
     assert_eq!(
-        log[0].subject,
-        "Create hello.txt with a greeting.",
+        log.len(),
+        1,
+        "expected exactly one auto-commit, got {log:?}"
+    );
+    assert_eq!(
+        log[0].subject, "Create hello.txt with a greeting.",
         "commit subject must be the model's first sentence, not the fallback"
     );
     // Negative guard: the mechanical fallback would start with the tool name.

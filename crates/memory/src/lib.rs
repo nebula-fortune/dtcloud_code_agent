@@ -181,7 +181,9 @@ impl Memory {
             .collect::<Vec<_>>()
             .join(" AND ");
 
-        let Some(db) = &self.db else { return Vec::new() };
+        let Some(db) = &self.db else {
+            return Vec::new();
+        };
         let mut stmt = match db.prepare(
             "SELECT e.key, e.value
              FROM entries e
@@ -206,13 +208,14 @@ impl Memory {
 
     /// Return the most recent k entries (by updated_at).
     fn recent_k(&self, k: usize) -> Vec<(String, String)> {
-        let Some(db) = &self.db else { return Vec::new() };
-        let mut stmt = match db
-            .prepare("SELECT key, value FROM entries ORDER BY updated_at DESC LIMIT ?1")
-        {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
+        let Some(db) = &self.db else {
+            return Vec::new();
         };
+        let mut stmt =
+            match db.prepare("SELECT key, value FROM entries ORDER BY updated_at DESC LIMIT ?1") {
+                Ok(s) => s,
+                Err(_) => return Vec::new(),
+            };
 
         stmt.query_map(params![k as i64], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -227,7 +230,9 @@ impl Memory {
     /// List all memory entries, sorted by key.
     #[must_use]
     pub fn list(&self) -> Vec<(String, String)> {
-        let Some(db) = &self.db else { return Vec::new() };
+        let Some(db) = &self.db else {
+            return Vec::new();
+        };
         let mut stmt = match db.prepare("SELECT key, value FROM entries ORDER BY key") {
             Ok(s) => s,
             Err(_) => return Vec::new(),
@@ -425,8 +430,14 @@ mod tests {
         // Overwrite
         m.remember("key", "completely different");
         // Old content should no longer be searchable
-        assert!(m.search("original").is_empty(), "FTS should reflect new content");
+        assert!(
+            m.search("original").is_empty(),
+            "FTS should reflect new content"
+        );
         // New content should be searchable
-        assert!(!m.search("different").is_empty(), "FTS should find new content");
+        assert!(
+            !m.search("different").is_empty(),
+            "FTS should find new content"
+        );
     }
 }

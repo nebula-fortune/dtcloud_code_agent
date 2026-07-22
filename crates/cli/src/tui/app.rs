@@ -55,7 +55,11 @@ impl App {
             self.sidebar_visible = !self.sidebar_visible;
             self.entries.push(ChatEntry::System(format!(
                 "侧边栏已{}",
-                if self.sidebar_visible { "显示" } else { "隐藏" }
+                if self.sidebar_visible {
+                    "显示"
+                } else {
+                    "隐藏"
+                }
             )));
             return None;
         }
@@ -67,7 +71,11 @@ impl App {
             self.bottom_panel_visible = !self.bottom_panel_visible;
             self.entries.push(ChatEntry::System(format!(
                 "底部面板已{}",
-                if self.bottom_panel_visible { "显示" } else { "隐藏" }
+                if self.bottom_panel_visible {
+                    "显示"
+                } else {
+                    "隐藏"
+                }
             )));
             return None;
         }
@@ -86,7 +94,8 @@ impl App {
         }
 
         // Ctrl+Shift+E — toggle file explorer focus.
-        if key.modifiers == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
+        if key.modifiers
+            == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
             && matches!(key.code, KeyCode::Char('e') | KeyCode::Char('E'))
         {
             self.file_explorer_focused = !self.file_explorer_focused;
@@ -95,24 +104,32 @@ impl App {
             }
             self.entries.push(ChatEntry::System(format!(
                 "文件浏览器已{}",
-                if self.file_explorer_focused { "聚焦" } else { "取消聚焦" }
+                if self.file_explorer_focused {
+                    "聚焦"
+                } else {
+                    "取消聚焦"
+                }
             )));
             return None;
         }
 
         // Ctrl+Shift+F — focus file search (sidebar).
-        if key.modifiers == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
+        if key.modifiers
+            == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
             && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
         {
             self.file_explorer_focused = true;
             self.sidebar_visible = true;
             self.file_search_query = String::new();
-            self.entries.push(ChatEntry::System("全局搜索已打开 (在侧边栏输入搜索)".to_string()));
+            self.entries.push(ChatEntry::System(
+                "全局搜索已打开 (在侧边栏输入搜索)".to_string(),
+            ));
             return None;
         }
 
         // Ctrl+Shift+G — toggle Git changes panel.
-        if key.modifiers == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
+        if key.modifiers
+            == (crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT)
             && matches!(key.code, KeyCode::Char('g') | KeyCode::Char('G'))
         {
             self.show_changes = !self.show_changes;
@@ -467,7 +484,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     let backend = CrosstermBackend::new(stdout);
     let terminal = Terminal::new(backend)?;
     // Wrap terminal in Arc<Mutex> so the thinking-indicator redraw task can
-    // share it. The main loop uses terminal.lock().unwrap().draw(...).
+    // share it. The main loop locks it poison-tolerantly via into_inner().
     let shared_terminal = Arc::new(Mutex::new(terminal));
 
     let mut app = App::new();
@@ -575,7 +592,11 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
 
     loop {
         app.animation_frame = app.animation_frame.wrapping_add(1);
-        shared_terminal.lock().unwrap().draw(|f| ui::render(f, &app)).ok();
+        shared_terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .draw(|f| ui::render(f, &app))
+            .ok();
 
         if let Some(ev) = rx.recv().await {
             match ev {
@@ -732,7 +753,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             _ => false,
                         };
                         if panel_consumed {
-                            let _ = shared_terminal.lock().unwrap().draw(|f| ui::render(f, &app))?;
+                            let _ = shared_terminal
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .draw(|f| ui::render(f, &app))?;
                             continue;
                         }
                     }
@@ -968,7 +992,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                         }
                                     }
                                     // End thinking for skill
-                                    app.entries.retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
+                                    app.entries
+                                        .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
                                     // Refresh git branch after the turn.
                                     refresh_git_branch(&mut app);
                                 }
@@ -1004,7 +1029,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             if args.eq_ignore_ascii_case("stop") || args.eq_ignore_ascii_case("off")
                             {
                                 // Stop the running webui server.
-                                let mut handle = WEBUI_HANDLE.lock().unwrap();
+                                let mut handle =
+                                    WEBUI_HANDLE.lock().unwrap_or_else(|e| e.into_inner());
                                 if let Some(h) = handle.take() {
                                     h.abort();
                                     webui::clear_token();
@@ -1021,7 +1047,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
 
                             // Check if already running.
                             {
-                                let handle = WEBUI_HANDLE.lock().unwrap();
+                                let handle = WEBUI_HANDLE.lock().unwrap_or_else(|e| e.into_inner());
                                 if handle.is_some() {
                                     app.entries.push(ChatEntry::System(
                                         "\x1b[33mwebui server is already running. Use /webui stop to stop it first.\x1b[0m".to_string(),
@@ -1039,19 +1065,17 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 // NOTE: web-served turns use a non-interactive gate (ask ⇒ deny),
                                 // consistent with `serve()`. Interactive TUI approvals do not apply
                                 // to the HTTP surface. The TUI's own chat agent is unaffected.
-                                let factory = Arc::new(
-                                    crate::commands::serve::ServeAgentFactory {
-                                        provider: provider.clone(),
-                                        registry: registry.clone(),
-                                        config: Arc::new(config.clone()),
-                                        system_prompt: base_system_prompt.clone(),
-                                        yolo,
-                                        max_steps: webui_max_steps,
-                                        max_subagent_depth: webui_max_subagent_depth,
-                                        context_window: webui_context_window,
-                                        auto_mode: false,
-                                    },
-                                );
+                                let factory = Arc::new(crate::commands::serve::ServeAgentFactory {
+                                    provider: provider.clone(),
+                                    registry: registry.clone(),
+                                    config: Arc::new(config.clone()),
+                                    system_prompt: base_system_prompt.clone(),
+                                    yolo,
+                                    max_steps: webui_max_steps,
+                                    max_subagent_depth: webui_max_subagent_depth,
+                                    context_window: webui_context_window,
+                                    auto_mode: false,
+                                });
                                 let manager = Arc::new(
                                     dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),
                                 );
@@ -1076,13 +1100,22 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     continue;
                                 }
                             };
-                            let actual_port = listener.local_addr().unwrap().port();
+                            let actual_port = match listener.local_addr() {
+                                Ok(a) => a.port(),
+                                Err(e) => {
+                                    webui::clear_token();
+                                    app.entries.push(ChatEntry::System(format!(
+                                        "\x1b[31mFailed to start webui server: {e}\x1b[0m"
+                                    )));
+                                    continue;
+                                }
+                            };
                             let handle = tokio::spawn(async move {
                                 if let Err(e) = axum::serve(listener, router).await {
                                     eprintln!("webui server error: {e}");
                                 }
                             });
-                            *WEBUI_HANDLE.lock().unwrap() = Some(handle);
+                            *WEBUI_HANDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
                             let url = format!("http://127.0.0.1:{actual_port}/?token={token}");
                             // Open the browser (best-effort; fails silently in
                             // headless / SSH environments).
@@ -1116,11 +1149,9 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 },
                                 "/diff" => {
                                     let d = match agent.git_workflow.clone() {
-                                        Some(wf) => {
-                                            tokio::task::spawn_blocking(move || wf.diff())
-                                                .await
-                                                .unwrap_or_default()
-                                        }
+                                        Some(wf) => tokio::task::spawn_blocking(move || wf.diff())
+                                            .await
+                                            .unwrap_or_default(),
                                         None => String::new(),
                                     };
                                     if d.trim().is_empty() {
@@ -1131,11 +1162,9 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 }
                                 "/changes" => {
                                     let log = match agent.git_workflow.clone() {
-                                        Some(wf) => {
-                                            tokio::task::spawn_blocking(move || wf.log(20))
-                                                .await
-                                                .unwrap_or_default()
-                                        }
+                                        Some(wf) => tokio::task::spawn_blocking(move || wf.log(20))
+                                            .await
+                                            .unwrap_or_default(),
                                         None => Vec::new(),
                                     };
                                     if log.is_empty() {
@@ -1155,13 +1184,11 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     let wf_opt = agent.git_workflow.clone();
                                     if arg.is_empty() {
                                         let list = match wf_opt {
-                                            Some(wf) => {
-                                                tokio::task::spawn_blocking(move || {
-                                                    wf.changed_files()
-                                                })
-                                                .await
-                                                .unwrap_or_default()
-                                            }
+                                            Some(wf) => tokio::task::spawn_blocking(move || {
+                                                wf.changed_files()
+                                            })
+                                            .await
+                                            .unwrap_or_default(),
                                             None => Vec::new(),
                                         };
                                         if list.is_empty() {
@@ -1319,13 +1346,13 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     } else {
                                         let id_owned = id.to_string();
                                         let msgs = tokio::task::spawn_blocking(move || {
-                                            dtcloud_code_core::session_store::load_session(&id_owned)
+                                            dtcloud_code_core::session_store::load_session(
+                                                &id_owned,
+                                            )
                                         })
                                         .await
                                         .unwrap_or_else(|e| {
-                                            Err(std::io::Error::other(
-                                                e.to_string(),
-                                            ))
+                                            Err(std::io::Error::other(e.to_string()))
                                         });
                                         match msgs {
                                             Ok(msgs) if msgs.is_empty() => {
@@ -1361,7 +1388,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                             session_id: String::new(),
                                             max_subagent_depth: 1,
                                             context_window: 0,
-            auto_mode: false,
+                                            auto_mode: false,
                                         };
                                         let mut da = dtcloud_code_core::agent::Agent::new(
                                             provider, registry, cfg,
@@ -1386,7 +1413,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                                 session_id: String::new(),
                                                 max_subagent_depth: 1,
                                                 context_window: 0,
-            auto_mode: false,
+                                                auto_mode: false,
                                             };
                                             let mut ba = dtcloud_code_core::agent::Agent::new(
                                                 provider, registry, cfg,
@@ -1477,7 +1504,9 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     msg.push_str("  /bg <prompt>    — 后台执行任务\n");
                                     msg.push_str("  /plugin <action>— 管理插件\n");
                                     msg.push_str("  /image <path>   — 读取图片\n");
-                                    msg.push_str("  /webui          — 在浏览器中打开 DTCloud 编程智能体\n");
+                                    msg.push_str(
+                                        "  /webui          — 在浏览器中打开 DTCloud 编程智能体\n",
+                                    );
                                     msg.push_str("\n  输入 !<cmd> 直接执行 shell 命令");
                                     msg
                                 }
@@ -1492,7 +1521,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             continue;
                         }
 
-                        let _ = shared_terminal.lock().unwrap().draw(|f| ui::render(f, &app))?;
+                        let _ = shared_terminal
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .draw(|f| ui::render(f, &app))?;
 
                         // Apply the current mode to the agent before running the turn:
                         // Plan mode hides write tools from the registry and augments the
@@ -1544,7 +1576,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
 
                         // ── End thinking ──
                         // Remove the now-stale Thinking entry.
-                        app.entries.retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
+                        app.entries
+                            .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
 
                         // Post-turn summary line: deltas of rounds / tools /
                         // tokens / cache over this turn, plus elapsed time.

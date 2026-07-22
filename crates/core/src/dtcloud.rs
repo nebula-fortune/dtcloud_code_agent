@@ -171,7 +171,9 @@ fn read_db_config() -> Option<(String, String, String, String, String)> {
         if let Some((key, val)) = line.split_once('=') {
             let key = key.trim();
             let val = val.trim();
-            if val.is_empty() { continue; }
+            if val.is_empty() {
+                continue;
+            }
             match key {
                 "db_host" => host = val.to_string(),
                 "db_port" => port = val.to_string(),
@@ -198,15 +200,19 @@ pub fn detect_database() -> DatabaseStatus {
     }
 
     // 尝试连接服务（用 postgres 超级用户或配置的用户）
-    let (host, port, user, password, db_name) = read_db_config()
-        .unwrap_or(("127.0.0.1".into(), "5432".into(), "dtcloud".into(), "dtcloud".into(), "dtcloud_dev".into()));
+    let (host, port, user, password, db_name) = read_db_config().unwrap_or((
+        "127.0.0.1".into(),
+        "5432".into(),
+        "dtcloud".into(),
+        "dtcloud".into(),
+        "dtcloud_dev".into(),
+    ));
 
     // 检测服务是否运行：尝试 list databases
     let service_running = Command::new("psql")
         .args([
-            "-h", &host, "-p", &port,
-            "-U", "postgres", // 先用 postgres 超级用户探测
-            "-lqt", // list databases, 仅表名, tab 分隔
+            "-h", &host, "-p", &port, "-U", "postgres", // 先用 postgres 超级用户探测
+            "-lqt",     // list databases, 仅表名, tab 分隔
         ])
         .env("PGPASSWORD", &password)
         .output()
@@ -242,14 +248,25 @@ pub fn detect_database() -> DatabaseStatus {
         .unwrap_or_default();
 
     let user_exists = db_list.lines().any(|line| {
-        line.split('|').next().map(|n| n.trim() == user).unwrap_or(false)
+        line.split('|')
+            .next()
+            .map(|n| n.trim() == user)
+            .unwrap_or(false)
     }) || db_list.lines().any(|line| {
-        line.split('|').next().map(|n| n.trim() == user).unwrap_or(false)
+        line.split('|')
+            .next()
+            .map(|n| n.trim() == user)
+            .unwrap_or(false)
     });
     let database_exists = db_list.lines().any(|line| {
-        line.split('|').next().map(|n| n.trim() == db_name || n.trim() == "postgres").unwrap_or(false)
+        line.split('|')
+            .next()
+            .map(|n| n.trim() == db_name || n.trim() == "postgres")
+            .unwrap_or(false)
     }) && Command::new("psql")
-        .args(["-h", &host, "-p", &port, "-U", &user, "-d", &db_name, "-c", "SELECT 1"])
+        .args([
+            "-h", &host, "-p", &port, "-U", &user, "-d", &db_name, "-c", "SELECT 1",
+        ])
         .env("PGPASSWORD", &password)
         .output()
         .map(|o| o.status.success())
@@ -268,37 +285,72 @@ pub fn try_install_postgresql() -> bool {
     eprintln!("   尝试安装 PostgreSQL...");
 
     // 检测包管理器
-    if Command::new("apt-get").arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+    if Command::new("apt-get")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
         eprintln!("   使用 apt-get 安装...");
         let status = Command::new("sudo")
-            .args(["apt-get", "install", "-y", "postgresql", "postgresql-contrib"])
+            .args([
+                "apt-get",
+                "install",
+                "-y",
+                "postgresql",
+                "postgresql-contrib",
+            ])
             .status();
         if status.map(|s| s.success()).unwrap_or(false) {
             // 启动服务
-            let _ = Command::new("sudo").args(["systemctl", "start", "postgresql"]).status();
-            let _ = Command::new("sudo").args(["systemctl", "enable", "postgresql"]).status();
+            let _ = Command::new("sudo")
+                .args(["systemctl", "start", "postgresql"])
+                .status();
+            let _ = Command::new("sudo")
+                .args(["systemctl", "enable", "postgresql"])
+                .status();
             return check_postgresql();
         }
     }
 
-    if Command::new("yum").arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+    if Command::new("yum")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
         eprintln!("   使用 yum 安装...");
         let status = Command::new("sudo")
             .args(["yum", "install", "-y", "postgresql-server", "postgresql"])
             .status();
         if status.map(|s| s.success()).unwrap_or(false) {
-            let _ = Command::new("sudo").args(["postgresql-setup", "--initdb"]).status();
-            let _ = Command::new("sudo").args(["systemctl", "start", "postgresql"]).status();
-            let _ = Command::new("sudo").args(["systemctl", "enable", "postgresql"]).status();
+            let _ = Command::new("sudo")
+                .args(["postgresql-setup", "--initdb"])
+                .status();
+            let _ = Command::new("sudo")
+                .args(["systemctl", "start", "postgresql"])
+                .status();
+            let _ = Command::new("sudo")
+                .args(["systemctl", "enable", "postgresql"])
+                .status();
             return check_postgresql();
         }
     }
 
-    if Command::new("brew").arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+    if Command::new("brew")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
         eprintln!("   使用 brew 安装...");
-        let status = Command::new("brew").args(["install", "postgresql"]).status();
+        let status = Command::new("brew")
+            .args(["install", "postgresql"])
+            .status();
         if status.map(|s| s.success()).unwrap_or(false) {
-            let _ = Command::new("brew").args(["services", "start", "postgresql"]).status();
+            let _ = Command::new("brew")
+                .args(["services", "start", "postgresql"])
+                .status();
             return check_postgresql();
         }
     }
@@ -309,8 +361,13 @@ pub fn try_install_postgresql() -> bool {
 
 /// 创建 DTCloud 专用的数据库用户和数据库。
 pub fn create_database_user() -> Result<(), String> {
-    let (_host, _port, user, password, db_name) = read_db_config()
-        .unwrap_or(("127.0.0.1".into(), "5432".into(), "dtcloud".into(), "dtcloud".into(), "dtcloud_dev".into()));
+    let (_host, _port, user, password, db_name) = read_db_config().unwrap_or((
+        "127.0.0.1".into(),
+        "5432".into(),
+        "dtcloud".into(),
+        "dtcloud".into(),
+        "dtcloud_dev".into(),
+    ));
 
     eprintln!("🐘 正在创建数据库用户 '{user}' 和数据库 '{db_name}'...");
 
@@ -339,7 +396,9 @@ pub fn create_database_user() -> Result<(), String> {
             eprintln!("   ⚠ 无法创建数据库用户（需要 postgres 超级用户权限）。");
             eprintln!("   请手动执行:");
             eprintln!("     sudo -u postgres createuser --createdb {user}");
-            eprintln!("     sudo -u postgres psql -c \"ALTER USER {user} WITH PASSWORD '{password}';\"");
+            eprintln!(
+                "     sudo -u postgres psql -c \"ALTER USER {user} WITH PASSWORD '{password}';\""
+            );
             return Err("数据库用户创建失败".into());
         }
     }
@@ -383,16 +442,23 @@ pub fn ensure_database() -> Result<bool, String> {
     let status = detect_database();
     if status.psql_available && !status.service_running {
         eprintln!("\n🐘 PostgreSQL 已安装但服务未运行，尝试启动...");
-        let _ = Command::new("sudo").args(["systemctl", "start", "postgresql"]).status();
-        let _ = Command::new("brew").args(["services", "start", "postgresql"]).status();
+        let _ = Command::new("sudo")
+            .args(["systemctl", "start", "postgresql"])
+            .status();
+        let _ = Command::new("brew")
+            .args(["services", "start", "postgresql"])
+            .status();
     }
 
     // 用户/数据库不存在 → 创建
     let status = detect_database();
-    if status.psql_available && status.service_running && (!status.user_exists || !status.database_exists)
-        && ask_confirm("是否自动创建 DTCloud 数据库用户和数据库？", true) {
-            create_database_user()?;
-        }
+    if status.psql_available
+        && status.service_running
+        && (!status.user_exists || !status.database_exists)
+        && ask_confirm("是否自动创建 DTCloud 数据库用户和数据库？", true)
+    {
+        create_database_user()?;
+    }
 
     let final_status = detect_database();
     if final_status.is_ready() {
@@ -407,23 +473,37 @@ pub fn ensure_database() -> Result<bool, String> {
 /// 生成数据库连接信息文本（注入 system prompt）。
 pub fn database_info() -> Option<String> {
     let status = detect_database();
-    let (_host, _port, user, password, db_name) = read_db_config()
-        .unwrap_or(("127.0.0.1".into(), "5432".into(), "dtcloud".into(), "dtcloud".into(), "dtcloud_dev".into()));
+    let (_host, _port, user, password, db_name) = read_db_config().unwrap_or((
+        "127.0.0.1".into(),
+        "5432".into(),
+        "dtcloud".into(),
+        "dtcloud".into(),
+        "dtcloud_dev".into(),
+    ));
 
     if !status.psql_available {
-        return Some("\n## ⚠ 数据库未安装\n\
+        return Some(
+            "\n## ⚠ 数据库未安装\n\
              DTCloud 需要 PostgreSQL。请先安装:\n\
              - Ubuntu/Debian: `sudo apt install postgresql`\n\
              - CentOS/RHEL: `sudo yum install postgresql-server`\n\
              - macOS: `brew install postgresql`\n\
-             或运行 `dtcode init dtcloud` 自动安装。".to_string());
+             或运行 `dtcode init dtcloud` 自动安装。"
+                .to_string(),
+        );
     }
 
     if !status.is_ready() {
         let mut issues: Vec<String> = Vec::new();
-        if !status.service_running { issues.push("服务未运行".into()); }
-        if !status.user_exists { issues.push(format!("用户 '{user}' 不存在")); }
-        if !status.database_exists { issues.push(format!("数据库 '{db_name}' 不存在")); }
+        if !status.service_running {
+            issues.push("服务未运行".into());
+        }
+        if !status.user_exists {
+            issues.push(format!("用户 '{user}' 不存在"));
+        }
+        if !status.database_exists {
+            issues.push(format!("数据库 '{db_name}' 不存在"));
+        }
         return Some(format!(
             "\n## ⚠ 数据库未就绪\n\
              PostgreSQL 已安装但存在以下问题:\n{}\n\
@@ -433,7 +513,10 @@ pub fn database_info() -> Option<String> {
              sudo -u postgres psql -c \"ALTER USER {user} WITH PASSWORD '{password}';\"\n\
              sudo -u postgres createdb -O {user} {db_name}\n\
              ```",
-            issues.iter().map(|i| format!("  - {i}\n")).collect::<String>()
+            issues
+                .iter()
+                .map(|i| format!("  - {i}\n"))
+                .collect::<String>()
         ));
     }
 
@@ -654,11 +737,13 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
                     let get_pip = Command::new("curl")
                         .args(["-sSL", "https://bootstrap.pypa.io/get-pip.py"])
                         .output()
-                        .map_err(|_| format!(
-                            "无法自动安装 pip。\n\
+                        .map_err(|_| {
+                            format!(
+                                "无法自动安装 pip。\n\
                              请手动安装 python3-venv 包：\n  {os_hint}\n\
                              然后重新运行。"
-                        ))?;
+                            )
+                        })?;
                     if get_pip.status.success() {
                         let pip_status = Command::new(venv_path.join("bin").join("python"))
                             .stdin(std::process::Stdio::piped())
@@ -666,7 +751,13 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
                             .spawn()
                             .and_then(|mut child| {
                                 use std::io::Write;
-                                child.stdin.take().unwrap().write_all(&get_pip.stdout)?;
+                                let mut stdin = child.stdin.take().ok_or_else(|| {
+                                    std::io::Error::new(
+                                        std::io::ErrorKind::BrokenPipe,
+                                        "无法打开子进程 stdin",
+                                    )
+                                })?;
+                                stdin.write_all(&get_pip.stdout)?;
                                 child.wait()
                             })
                             .map_err(|e| format!("pip 安装失败: {e}"))?;
@@ -717,8 +808,10 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
             .map_err(|e| format!("pip 安装失败: {e}"))?;
         if !status.success() {
             eprintln!("   ⚠ pip 安装失败，跳过 Python 依赖安装步骤。");
-            eprintln!("   完成后可手动安装: {} -m ensurepip --upgrade --default-pip",
-                venv_path.join("bin").join("python").display());
+            eprintln!(
+                "   完成后可手动安装: {} -m ensurepip --upgrade --default-pip",
+                venv_path.join("bin").join("python").display()
+            );
             eprintln!();
             eprintln!("🔧 环境已就绪（无 pip）");
             eprintln!("   源码路径: {}", dtcloud_path.display());
@@ -742,16 +835,16 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
     if let Some(req_file) = find_requirements(dtcloud_path) {
         eprintln!("📦 正在安装 Python 依赖（来自 {}）...", req_file.display());
         let status = Command::new(&pip)
-            .args([
-                "install",
-                "-r",
-                &req_file.to_string_lossy(),
-            ])
+            .args(["install", "-r", &req_file.to_string_lossy()])
             .status()
             .map_err(|e| format!("pip install 失败: {e}"))?;
         if !status.success() {
             eprintln!("   ⚠ 部分依赖安装未成功完成。");
-            eprintln!("   完成后可手动运行: {} install -r {}", pip.display(), req_file.display());
+            eprintln!(
+                "   完成后可手动运行: {} install -r {}",
+                pip.display(),
+                req_file.display()
+            );
         } else {
             eprintln!("✅ Python 依赖安装完成");
         }
@@ -781,7 +874,8 @@ pub fn setup_dtcloud_environment(dtcloud_path: &Path) -> Result<(), String> {
 
     eprintln!("📦 正在安装基础 Python 依赖...");
     let status = Command::new(&pip)
-        .args(["install"]).args(common_deps)
+        .args(["install"])
+        .args(common_deps)
         .status()
         .map_err(|e| format!("pip install 基础依赖失败: {e}"))?;
     if status.success() {
@@ -813,24 +907,14 @@ fn detect_os_install_hint() -> String {
         "ubuntu" | "debian" | "linuxmint" | "pop" => {
             "sudo apt install python3-venv python3-pip".to_string()
         }
-        "fedora" | "rhel" | "centos" => {
-            "sudo dnf install python3-venv python3-pip".to_string()
-        }
-        "arch" | "manjaro" => {
-            "sudo pacman -S python-virtualenv python-pip".to_string()
-        }
-        "opensuse" | "suse" => {
-            "sudo zypper install python3-venv python3-pip".to_string()
-        }
-        "alpine" => {
-            "sudo apk add py3-virtualenv py3-pip".to_string()
-        }
-        _ => {
-            "sudo apt install python3-venv python3-pip   # Debian/Ubuntu\n\
+        "fedora" | "rhel" | "centos" => "sudo dnf install python3-venv python3-pip".to_string(),
+        "arch" | "manjaro" => "sudo pacman -S python-virtualenv python-pip".to_string(),
+        "opensuse" | "suse" => "sudo zypper install python3-venv python3-pip".to_string(),
+        "alpine" => "sudo apk add py3-virtualenv py3-pip".to_string(),
+        _ => "sudo apt install python3-venv python3-pip   # Debian/Ubuntu\n\
              sudo dnf install python3-venv python3-pip   # Fedora\n\
              sudo pacman -S python-virtualenv python-pip # Arch Linux"
-                .to_string()
-        }
+            .to_string(),
     }
 }
 
@@ -848,24 +932,34 @@ fn try_install_python3_venv() -> bool {
         .unwrap_or("");
 
     let (pkg_mgr, install_cmd, packages) = match id {
-        "ubuntu" | "debian" | "linuxmint" | "pop" | "kali" => {
-            ("apt", vec!["apt", "install", "-y"], vec!["python3-venv", "python3-pip"])
-        }
-        "fedora" | "rhel" | "centos" | "rocky" | "almalinux" => {
-            ("dnf", vec!["dnf", "install", "-y"], vec!["python3-venv", "python3-pip"])
-        }
-        "arch" | "manjaro" | "endeavouros" => {
-            ("pacman", vec!["pacman", "-S", "--noconfirm"], vec!["python-virtualenv", "python-pip"])
-        }
-        "opensuse" | "suse" | "opensuse-tumbleweed" => {
-            ("zypper", vec!["zypper", "install", "-y"], vec!["python3-venv", "python3-pip"])
-        }
-        "alpine" => {
-            ("apk", vec!["apk", "add"], vec!["py3-virtualenv", "py3-pip"])
-        }
+        "ubuntu" | "debian" | "linuxmint" | "pop" | "kali" => (
+            "apt",
+            vec!["apt", "install", "-y"],
+            vec!["python3-venv", "python3-pip"],
+        ),
+        "fedora" | "rhel" | "centos" | "rocky" | "almalinux" => (
+            "dnf",
+            vec!["dnf", "install", "-y"],
+            vec!["python3-venv", "python3-pip"],
+        ),
+        "arch" | "manjaro" | "endeavouros" => (
+            "pacman",
+            vec!["pacman", "-S", "--noconfirm"],
+            vec!["python-virtualenv", "python-pip"],
+        ),
+        "opensuse" | "suse" | "opensuse-tumbleweed" => (
+            "zypper",
+            vec!["zypper", "install", "-y"],
+            vec!["python3-venv", "python3-pip"],
+        ),
+        "alpine" => ("apk", vec!["apk", "add"], vec!["py3-virtualenv", "py3-pip"]),
         _ => {
             // 未知发行版，尝试 apt（最通用）
-            ("apt", vec!["apt", "install", "-y"], vec!["python3-venv", "python3-pip"])
+            (
+                "apt",
+                vec!["apt", "install", "-y"],
+                vec!["python3-venv", "python3-pip"],
+            )
         }
     };
 
@@ -896,9 +990,7 @@ fn try_install_python3_venv() -> bool {
     eprintln!("   sudo -n 失败，尝试 sudo（30 秒超时）...");
     eprintln!("   可能需输入 sudo 密码...");
     let mut cmd = Command::new("sudo");
-    cmd.args([pkg_mgr])
-        .args(&install_cmd[1..])
-        .args(&packages);
+    cmd.args([pkg_mgr]).args(&install_cmd[1..]).args(&packages);
 
     // 使用子进程 + 超时
     match cmd.spawn() {
@@ -968,9 +1060,10 @@ pub fn ensure_dtcloud_environment() -> Result<bool, String> {
         let dtcloud_path = dtcloud_base_path();
         let venv_path = dtcloud_path.join(".venv");
         if !venv_path.join("bin").join("python").exists()
-            && ask_confirm("是否设置 Python 虚拟环境并安装依赖？", true) {
-                setup_dtcloud_environment(&dtcloud_path)?;
-            }
+            && ask_confirm("是否设置 Python 虚拟环境并安装依赖？", true)
+        {
+            setup_dtcloud_environment(&dtcloud_path)?;
+        }
         // 确保 PostgreSQL 数据库就绪
         ensure_database()?;
         return Ok(true);
@@ -1686,18 +1779,28 @@ pub fn build_dtcloud_plus_context() -> Option<String> {
     out.push_str("\n## DTCloud-Plus 前端框架（已接入）\n\n");
     out.push_str(&format!("- **框架路径**: {plus_str}\n"));
     out.push_str("- **技术栈**: DTCloud + TypeScript + Element Plus + Pinia + Vite\n");
-    out.push_str(&format!("- **启动开发服务器**: `cd {plus_str} && npm run dev`\n"));
-    out.push_str(&format!("- **构建生产版本**: `cd {plus_str} && npm run build:pro`\n"));
+    out.push_str(&format!(
+        "- **启动开发服务器**: `cd {plus_str} && npm run dev`\n"
+    ));
+    out.push_str(&format!(
+        "- **构建生产版本**: `cd {plus_str} && npm run build:pro`\n"
+    ));
     out.push_str("\n### 前端页面开发规范\n\n");
     out.push_str("创建 DTCloud 模块的前端页面时，同时在 DTCloud-Plus 中生成 DTCloud 代码：\n\n");
-    out.push_str("1. **页面位置**: `src/views/<模块名>/index.vue`（如 `src/views/libraryBook/index.vue`）\n");
-    out.push_str("2. **API 模块**: `src/api/modules/<模块名>.ts`（如 `src/api/modules/libraryBook.ts`）\n");
+    out.push_str(
+        "1. **页面位置**: `src/views/<模块名>/index.vue`（如 `src/views/libraryBook/index.vue`）\n",
+    );
+    out.push_str(
+        "2. **API 模块**: `src/api/modules/<模块名>.ts`（如 `src/api/modules/libraryBook.ts`）\n",
+    );
     out.push_str("3. **类型定义**: `src/api/interface/index.ts` 中追加命名空间\n\n");
     out.push_str("### DTCloud 组件规范（Composition API + `<script setup>`）\n\n");
     out.push_str("```vue\n");
     out.push_str("<template>\n");
     out.push_str("  <div class=\"main-box\">\n");
-    out.push_str("    <ProTable ref=\"proTable\" :columns=\"columns\" :request-api=\"getListApi\">\n");
+    out.push_str(
+        "    <ProTable ref=\"proTable\" :columns=\"columns\" :request-api=\"getListApi\">\n",
+    );
     out.push_str("      <template #tableHeader>\n");
     out.push_str("        <el-button type=\"primary\" :icon=\"CirclePlus\">新增</el-button>\n");
     out.push_str("      </template>\n");
@@ -1724,9 +1827,15 @@ pub fn build_dtcloud_plus_context() -> Option<String> {
     out.push_str("### API 模块规范（src/api/modules/模块名.ts）\n\n");
     out.push_str("```typescript\n");
     out.push_str("import http from \"@/api\";\n\n");
-    out.push_str("export const getListApi = (params) => http.get(\"/dtcloud/model/search\", params);\n");
-    out.push_str("export const createApi = (params) => http.post(\"/dtcloud/model/create\", params);\n");
-    out.push_str("export const deleteApi = (params) => http.post(\"/dtcloud/model/unlink\", params);\n");
+    out.push_str(
+        "export const getListApi = (params) => http.get(\"/dtcloud/model/search\", params);\n",
+    );
+    out.push_str(
+        "export const createApi = (params) => http.post(\"/dtcloud/model/create\", params);\n",
+    );
+    out.push_str(
+        "export const deleteApi = (params) => http.post(\"/dtcloud/model/unlink\", params);\n",
+    );
     out.push_str("```\n\n");
     out.push_str("### DTCloud 后端 JSON-RPC 对接\n\n");
     out.push_str("DTCloud 后端 API 走 JSON-RPC 协议，前端通过封装的 axios 调用：\n");
@@ -1793,7 +1902,10 @@ pub fn build_dtcloud_context() -> Option<String> {
             ));
         }
         if modules.len() > 30 {
-            rows.push_str(&format!("| ... | (共 {} 个，用 dtcloud_modules 查看全部) | |\n", modules.len()));
+            rows.push_str(&format!(
+                "| ... | (共 {} 个，用 dtcloud_modules 查看全部) | |\n",
+                modules.len()
+            ));
         }
         rows
     };
@@ -1910,12 +2022,10 @@ pub fn parse_manifest_full(module_dir: &Path, tech_name: &str, source: &str) -> 
     let manifest_path = module_dir.join("__manifest__.py");
     let content = std::fs::read_to_string(&manifest_path).unwrap_or_default();
 
-    let display_name = extract_string_field(&content, "name")
-        .unwrap_or_else(|| tech_name.to_string());
-    let summary = extract_string_field(&content, "summary")
-        .unwrap_or_default();
-    let version = extract_string_field(&content, "version")
-        .unwrap_or_default();
+    let display_name =
+        extract_string_field(&content, "name").unwrap_or_else(|| tech_name.to_string());
+    let summary = extract_string_field(&content, "summary").unwrap_or_default();
+    let version = extract_string_field(&content, "version").unwrap_or_default();
     let depends = extract_list_field(&content, "depends");
 
     ModuleInfo {
@@ -2037,8 +2147,7 @@ pub fn scan_module_models(module_dir: &Path) -> Vec<ModelInfo> {
         // 提取 _inherit（可能是字符串或列表）
         let inherits = extract_py_inherit(&content);
         // 提取 _description
-        let description = extract_py_string_assign(&content, "_description")
-            .unwrap_or_default();
+        let description = extract_py_string_assign(&content, "_description").unwrap_or_default();
 
         if name.is_some() || !inherits.is_empty() {
             models.push(ModelInfo {
@@ -2225,8 +2334,8 @@ fn read_meta(component_root: &std::path::Path) -> Option<UpdateReport> {
 
 fn write_meta(component_root: &std::path::Path, report: &UpdateReport) -> Result<(), String> {
     let p = meta_path_for(component_root);
-    let data = serde_json::to_string_pretty(report)
-        .map_err(|e| format!("序列化 meta 失败: {e}"))?;
+    let data =
+        serde_json::to_string_pretty(report).map_err(|e| format!("序列化 meta 失败: {e}"))?;
     std::fs::write(&p, data).map_err(|e| format!("写 {} 失败: {e}", p.display()))
 }
 
@@ -2361,7 +2470,9 @@ fn update_at_impl(
         }
         match &report.status {
             UpdateStatus::Diverged => {
-                eprintln!("   ⚠ 本地分支与远端分叉（pull --ff-only 无法 fast-forward），将保持当前版本。");
+                eprintln!(
+                    "   ⚠ 本地分支与远端分叉（pull --ff-only 无法 fast-forward），将保持当前版本。"
+                );
             }
             UpdateStatus::Failed(m) => {
                 eprintln!("   ⚠ {m}，将保持当前版本。");
@@ -2427,11 +2538,20 @@ pub fn update_company_ai_rules(strict: bool) -> Result<UpdateReport, UpdateError
 
 /// 检查企业 AI 规范更新（**fetch-only**：只 `git fetch`，不 pull，不写 meta）。
 pub fn check_company_ai_rules_update(strict: bool) -> Result<UpdateReport, UpdateError> {
-    check_at_impl(&company_ai_rules_path(), "company-ai-rules", COMPANY_AI_RULES_REPO, strict)
+    check_at_impl(
+        &company_ai_rules_path(),
+        "company-ai-rules",
+        COMPANY_AI_RULES_REPO,
+        strict,
+    )
 }
 
 /// 路径参数化的 DTCloud 检查（用于端到端测试）。
-pub fn check_dtcloud_at(path: &Path, source: &str, strict: bool) -> Result<UpdateReport, UpdateError> {
+pub fn check_dtcloud_at(
+    path: &Path,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, UpdateError> {
     check_at_impl(path, "dtcloud", source, strict)
 }
 
@@ -2545,7 +2665,9 @@ fn pin_at_impl(
         "pinned_at": now_unix_secs(),
         "source": source,
     });
-    std::fs::write(&lock_path, serde_json::to_string_pretty(&lock).unwrap())
+    let lock_json = serde_json::to_string_pretty(&lock)
+        .map_err(|e| UpdateError::Git(format!("序列化 {} 失败: {e}", lock_path.display())))?;
+    std::fs::write(&lock_path, lock_json)
         .map_err(|e| UpdateError::Git(format!("写 {} 失败: {e}", lock_path.display())))?;
     let report = UpdateReport {
         component: component.to_string(),
@@ -2600,13 +2722,28 @@ fn resolve_lock_root(lock_dir: Option<&Path>) -> PathBuf {
 /// 把 worktree / monorepo 场景的 lock 落到正确位置，避免被丢进临时目录。
 pub fn pin_dtcloud(sha_or_tag: &str, lock_dir: Option<&Path>) -> Result<UpdateReport, UpdateError> {
     let lock_root = resolve_lock_root(lock_dir);
-    pin_at_impl(&dtcloud_base_path(), "dtcloud", DTCLOUD_REPO, sha_or_tag, &lock_root)
+    pin_at_impl(
+        &dtcloud_base_path(),
+        "dtcloud",
+        DTCLOUD_REPO,
+        sha_or_tag,
+        &lock_root,
+    )
 }
 
 /// 将企业 AI 规范钉到指定 commit-ish。`lock_dir` 语义同 `pin_dtcloud`。
-pub fn pin_company_ai_rules(sha_or_tag: &str, lock_dir: Option<&Path>) -> Result<UpdateReport, UpdateError> {
+pub fn pin_company_ai_rules(
+    sha_or_tag: &str,
+    lock_dir: Option<&Path>,
+) -> Result<UpdateReport, UpdateError> {
     let lock_root = resolve_lock_root(lock_dir);
-    pin_at_impl(&company_ai_rules_path(), "company-ai-rules", COMPANY_AI_RULES_REPO, sha_or_tag, &lock_root)
+    pin_at_impl(
+        &company_ai_rules_path(),
+        "company-ai-rules",
+        COMPANY_AI_RULES_REPO,
+        sha_or_tag,
+        &lock_root,
+    )
 }
 
 /// 当前 Unix 纪元秒数（自 `chrono` 风格改为纯 `std::time` —— 不引第三方依赖）。
@@ -2653,7 +2790,10 @@ mod tests {
         let init = Command::new("git")
             .args(["init", "-q", "-b", "main", &remote.to_string_lossy()])
             .status();
-        assert!(init.map(|s| s.success()).unwrap_or(false), "git init failed");
+        assert!(
+            init.map(|s| s.success()).unwrap_or(false),
+            "git init failed"
+        );
         // 配置 user（避免 commit 时缺 user.email/user.name）。
         for kv in [("user.email", "test@test.com"), ("user.name", "Test")] {
             let s = Command::new("git")
@@ -2670,13 +2810,21 @@ mod tests {
         let commit = Command::new("git")
             .args(["-C", &remote.to_string_lossy(), "commit", "-q", "-m", "v1"])
             .status();
-        assert!(commit.map(|s| s.success()).unwrap_or(false), "git commit failed");
+        assert!(
+            commit.map(|s| s.success()).unwrap_or(false),
+            "git commit failed"
+        );
         remote
     }
 
     fn clone_at(local: &std::path::Path, remote: &std::path::Path) {
         let s = Command::new("git")
-            .args(["clone", "-q", &remote.to_string_lossy(), &local.to_string_lossy()])
+            .args([
+                "clone",
+                "-q",
+                &remote.to_string_lossy(),
+                &local.to_string_lossy(),
+            ])
             .status()
             .expect("spawn git clone");
         assert!(s.success(), "git clone failed: {:?}", local);
@@ -2767,7 +2915,10 @@ mod tests {
 
         let result = update_dtcloud_at(&local, "test-remote", true);
         match result {
-            Err(UpdateError::Diverged { local, remote_ahead }) => {
+            Err(UpdateError::Diverged {
+                local,
+                remote_ahead,
+            }) => {
                 assert_eq!(remote_ahead, 1, "远端领先 1 个 commit");
                 assert_eq!(local.len(), 7, "local 应是短 SHA");
             }
@@ -2827,7 +2978,10 @@ mod tests {
             "分叉场景应产出 Diverged；上游验证：本地 {before_head}、远端在 1 个 commit 之后、本地 HEAD 未被改动"
         );
         // pull 没成功，所以 local HEAD 不变。
-        assert_eq!(before_head, after_head, "分叉场景下 pull 失败，本地 HEAD 应不变");
+        assert_eq!(
+            before_head, after_head,
+            "分叉场景下 pull 失败，本地 HEAD 应不变"
+        );
     }
 
     /// Follow-up 1 反向断言：当 pull 失败**不是**因为分叉（这里是 remote 不可达），
@@ -2854,7 +3008,10 @@ mod tests {
             ])
             .status()
             .expect("spawn git remote set-url");
-        assert!(set_url.success(), "set-url must succeed to set up the fixture");
+        assert!(
+            set_url.success(),
+            "set-url must succeed to set up the fixture"
+        );
 
         let report = update_dtcloud_at(&local, "test-remote", false).unwrap();
 
@@ -2969,7 +3126,10 @@ mod tests {
             ])
             .status()
             .expect("spawn git remote set-url");
-        assert!(set_url.success(), "set-url must succeed to set up the fixture");
+        assert!(
+            set_url.success(),
+            "set-url must succeed to set up the fixture"
+        );
 
         // strict=true → Err(UpdateError::Git(...))
         let result = check_dtcloud_at(&local, "test-remote", true);
@@ -3000,9 +3160,18 @@ mod tests {
         assert!(json.contains("failed"));
         let back: UpdateStatus = serde_json::from_str(&json).unwrap();
         assert_eq!(back, UpdateStatus::Failed("boom".to_string()));
-        assert_eq!(serde_json::to_string(&UpdateStatus::UpToDate).unwrap(), "\"up_to_date\"");
-        assert_eq!(serde_json::to_string(&UpdateStatus::Updated).unwrap(), "\"updated\"");
-        assert_eq!(serde_json::to_string(&UpdateStatus::Diverged).unwrap(), "\"diverged\"");
+        assert_eq!(
+            serde_json::to_string(&UpdateStatus::UpToDate).unwrap(),
+            "\"up_to_date\""
+        );
+        assert_eq!(
+            serde_json::to_string(&UpdateStatus::Updated).unwrap(),
+            "\"updated\""
+        );
+        assert_eq!(
+            serde_json::to_string(&UpdateStatus::Diverged).unwrap(),
+            "\"diverged\""
+        );
     }
 
     #[test]
@@ -3077,7 +3246,9 @@ mod tests {
         // 如果 DTCloud 已经安装，这个测试跳过
         // （测试环境可能已有 DTCloud 仓库）
         if crate::dtcloud::dtcloud_base_path().join(".git").exists()
-            || crate::dtcloud::dtcloud_base_path().join("__manifest__.py").exists()
+            || crate::dtcloud::dtcloud_base_path()
+                .join("__manifest__.py")
+                .exists()
         {
             // DTCloud 已安装，跳过此测试
             return;

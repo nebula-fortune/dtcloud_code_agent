@@ -1,4 +1,4 @@
-import dtcloudConfig from "../packages/design-tokens/tailwind.config";
+import dtcloudConfig from "@dtcloud/design-tokens/tailwind.config";
 
 /** @type {import('tailwindcss').Config} */
 export default {

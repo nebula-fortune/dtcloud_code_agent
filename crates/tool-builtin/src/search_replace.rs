@@ -203,7 +203,11 @@ async fn process_file(
     let mut last_end = 0usize;
 
     for cap in re.captures_iter(&content) {
-        let m = cap.get(0).unwrap();
+        // Group 0 is the whole match and always exists when a capture is
+        // yielded, but handle a None gracefully instead of panicking.
+        let Some(m) = cap.get(0) else {
+            continue;
+        };
         file_replacements += 1;
 
         new_content.push_str(&content[last_end..m.start()]);
@@ -236,10 +240,12 @@ async fn process_file(
     if !dry_run {
         crate::fs_atomic::atomic_write(path, new_content.as_bytes())
             .await
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!(
-                "failed to write {}: {e}",
-                path.display()
-            )))?;
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "failed to write {}: {e}",
+                    path.display()
+                ))
+            })?;
     }
     Ok(())
 }

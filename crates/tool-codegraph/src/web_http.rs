@@ -73,7 +73,8 @@ fn is_v6_private_or_reserved(ip: &Ipv6Addr) -> bool {
         || ip.is_unspecified() // ::
         || ip.is_multicast() // ff00::/8
         || (s[0] & 0xffc0) == 0xfe80 // fe80::/10 链路本地
-        || (s[0] & 0xfe00) == 0xfc00 // fc00::/7 ULA
+        || (s[0] & 0xfe00) == 0xfc00
+    // fc00::/7 ULA
     {
         return true;
     }
@@ -106,8 +107,8 @@ fn is_v6_private_or_reserved(ip: &Ipv6Addr) -> bool {
 ///   到内网/元数据）。DNS 解析通过 `spawn_blocking` 调用同步
 ///   `ToSocketAddrs`，避免阻塞异步运行时。
 pub async fn validate_url_ssrf(raw: &str) -> Result<reqwest::Url> {
-    let url = reqwest::Url::parse(raw)
-        .map_err(|e| CoreError::ToolError(format!("invalid URL: {e}")))?;
+    let url =
+        reqwest::Url::parse(raw).map_err(|e| CoreError::ToolError(format!("invalid URL: {e}")))?;
 
     if url.scheme() != "http" && url.scheme() != "https" {
         return Err(CoreError::ToolError(
@@ -190,7 +191,10 @@ pub async fn read_body_capped(mut resp: reqwest::Response, cap: usize) -> Result
         }
         buf.extend_from_slice(&chunk);
     }
-    Ok(CappedBody { bytes: buf, truncated })
+    Ok(CappedBody {
+        bytes: buf,
+        truncated,
+    })
 }
 
 /// 对 `start_url` 做 SSRF 校验后发起 GET，并在遇到 3xx 时手动跟随

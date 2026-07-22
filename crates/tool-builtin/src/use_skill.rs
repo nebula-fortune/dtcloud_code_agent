@@ -171,10 +171,7 @@ mod tests {
             .await
             .unwrap_err();
         let msg = err.to_string();
-        assert!(
-            msg.contains("not found"),
-            "got: {msg}"
-        );
+        assert!(msg.contains("not found"), "got: {msg}");
     }
 
     #[tokio::test]

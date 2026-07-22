@@ -224,12 +224,12 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // Inject DTCloud environment context (framework path, addons_ai dir,
     // module reuse index). When the framework is not installed but the user's
     // prompt mentions DTCloud, print a one-time hint to run `dtcode init`.
-    if let Some(ctx) = tokio::task::spawn_blocking(
-        dtcloud_code_core::dtcloud::build_dtcloud_context,
-    )
-    .await
-    .ok()
-    .flatten() {
+    if let Some(ctx) =
+        tokio::task::spawn_blocking(dtcloud_code_core::dtcloud::build_dtcloud_context)
+            .await
+            .ok()
+            .flatten()
+    {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
     } else if dtcloud_code_core::dtcloud::is_dtcloud_intent(prompt) {
@@ -594,9 +594,14 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
         if path.exists() {
             eprintln!("📁 目录已存在: {}", path.display());
             eprint!("是否继续使用该目录？ [Y/n]: ");
-            io::stderr().flush().map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
+            io::stderr()
+                .flush()
+                .map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
             let mut input = String::new();
-            io::stdin().lock().read_line(&mut input).map_err(|e| anyhow::anyhow!("读输入失败: {e}"))?;
+            io::stdin()
+                .lock()
+                .read_line(&mut input)
+                .map_err(|e| anyhow::anyhow!("读输入失败: {e}"))?;
             if input.trim().eq_ignore_ascii_case("n") {
                 eprintln!("已取消。");
                 return Ok(());
@@ -676,13 +681,26 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
     if dtcode_on_path {
         eprintln!("   下一步: cd {} && dtcode", project_dir.display());
     } else if let Some(exe) = &self_path {
-        eprintln!("   下一步: cd {} && {}", project_dir.display(), exe.display());
+        eprintln!(
+            "   下一步: cd {} && {}",
+            project_dir.display(),
+            exe.display()
+        );
         eprintln!();
         eprintln!("   💡 提示: dtcode 不在 PATH 中，已将完整路径显示在上方。");
-        eprintln!("   永久安装: sudo cp {} /usr/local/bin/dtcode", exe.display());
-        eprintln!("   或: export PATH=\"$PATH:{}\" >> ~/.bashrc", exe.parent().unwrap_or(std::path::Path::new(".")).display());
+        eprintln!(
+            "   永久安装: sudo cp {} /usr/local/bin/dtcode",
+            exe.display()
+        );
+        eprintln!(
+            "   或: export PATH=\"$PATH:{}\" >> ~/.bashrc",
+            exe.parent().unwrap_or(std::path::Path::new(".")).display()
+        );
     } else {
-        eprintln!("   下一步: cd {} && /home/nebula-dell/codes/dtcloud_code_agent/target/release/dtcode", project_dir.display());
+        eprintln!(
+            "   下一步: cd {} && /home/nebula-dell/codes/dtcloud_code_agent/target/release/dtcode",
+            project_dir.display()
+        );
     }
 
     Ok(())
@@ -760,11 +778,8 @@ from . import {0}
 "#,
         module_name
     );
-    std::fs::write(
-        addons_dir.join("models").join("__init__.py"),
-        &models_init,
-    )
-    .map_err(|e| anyhow::anyhow!("写入 models/__init__.py 失败: {e}"))?;
+    std::fs::write(addons_dir.join("models").join("__init__.py"), &models_init)
+        .map_err(|e| anyhow::anyhow!("写入 models/__init__.py 失败: {e}"))?;
 
     // 创建 models/{module_name}.py
     let dot_name = module_name.replace('_', ".");
@@ -865,7 +880,9 @@ class {ClassName}(models.Model):
         dot = dot_name,
     );
     std::fs::write(
-        addons_dir.join("views").join(format!("{module_name}_view.xml")),
+        addons_dir
+            .join("views")
+            .join(format!("{module_name}_view.xml")),
         &view_xml,
     )
     .map_err(|e| anyhow::anyhow!("写入 views/{module_name}_view.xml 失败: {e}"))?;

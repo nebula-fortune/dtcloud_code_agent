@@ -118,9 +118,13 @@ fn init_dtcloud(force: bool) -> anyhow::Result<()> {
 
     eprintln!("\n🏗️  [3/3] 是否创建 DTCloud 模块骨架？");
     eprint!("   模块名（回车跳过）: ");
-    io::stderr().flush().map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
+    io::stderr()
+        .flush()
+        .map_err(|e| anyhow::anyhow!("flush 失败: {e}"))?;
     let mut module_name = String::new();
-    io::stdin().lock().read_line(&mut module_name)
+    io::stdin()
+        .lock()
+        .read_line(&mut module_name)
         .map_err(|e| anyhow::anyhow!("读输入失败: {e}"))?;
     let module_name = module_name.trim();
 
@@ -197,11 +201,17 @@ fn create_module_skeleton(project_dir: &Path, module_name: &str) -> anyhow::Resu
         .map_err(|e| anyhow::anyhow!("写入 __manifest__.py 失败: {e}"))?;
 
     // __init__.py
-    std::fs::write(addons_dir.join("__init__.py"), "# -*- coding: utf-8 -*-\n\nfrom . import models\n")
-        .map_err(|e| anyhow::anyhow!("写入 __init__.py 失败: {e}"))?;
+    std::fs::write(
+        addons_dir.join("__init__.py"),
+        "# -*- coding: utf-8 -*-\n\nfrom . import models\n",
+    )
+    .map_err(|e| anyhow::anyhow!("写入 __init__.py 失败: {e}"))?;
 
     // models/__init__.py
-    let models_init = format!("# -*- coding: utf-8 -*-\n\nfrom . import {0}\n", module_name);
+    let models_init = format!(
+        "# -*- coding: utf-8 -*-\n\nfrom . import {0}\n",
+        module_name
+    );
     std::fs::write(addons_dir.join("models").join("__init__.py"), &models_init)
         .map_err(|e| anyhow::anyhow!("写入 models/__init__.py 失败: {e}"))?;
 
@@ -223,8 +233,11 @@ class {ClassName}(models.Model):
         dot_name = dot_name,
         ModuleTitle = module_name,
     );
-    std::fs::write(addons_dir.join("models").join(format!("{module_name}.py")), &model_file)
-        .map_err(|e| anyhow::anyhow!("写入 models/{module_name}.py 失败: {e}"))?;
+    std::fs::write(
+        addons_dir.join("models").join(format!("{module_name}.py")),
+        &model_file,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 models/{module_name}.py 失败: {e}"))?;
 
     // views/menu.xml
     let menu_xml = format!(
@@ -266,8 +279,13 @@ class {ClassName}(models.Model):
         mod = module_name,
         dot = dot_name,
     );
-    std::fs::write(addons_dir.join("views").join(format!("{module_name}_view.xml")), &view_xml)
-        .map_err(|e| anyhow::anyhow!("写入 views/{module_name}_view.xml 失败: {e}"))?;
+    std::fs::write(
+        addons_dir
+            .join("views")
+            .join(format!("{module_name}_view.xml")),
+        &view_xml,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 views/{module_name}_view.xml 失败: {e}"))?;
 
     // security/ir.model.access.csv
     let csv = format!(
@@ -277,12 +295,18 @@ class {ClassName}(models.Model):
         mod = module_name,
         dot = dot_name,
     );
-    std::fs::write(addons_dir.join("security").join("ir.model.access.csv"), &csv)
-        .map_err(|e| anyhow::anyhow!("写入 security/ir.model.access.csv 失败: {e}"))?;
+    std::fs::write(
+        addons_dir.join("security").join("ir.model.access.csv"),
+        &csv,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 security/ir.model.access.csv 失败: {e}"))?;
 
     // tests/__init__.py
-    std::fs::write(addons_dir.join("tests").join("__init__.py"), "# -*- coding: utf-8 -*-\n")
-        .map_err(|e| anyhow::anyhow!("写入 tests/__init__.py 失败: {e}"))?;
+    std::fs::write(
+        addons_dir.join("tests").join("__init__.py"),
+        "# -*- coding: utf-8 -*-\n",
+    )
+    .map_err(|e| anyhow::anyhow!("写入 tests/__init__.py 失败: {e}"))?;
 
     // static/description/index.html
     let index_html = format!(
@@ -295,8 +319,11 @@ class {ClassName}(models.Model):
 "#,
         mod = module_name
     );
-    std::fs::write(addons_dir.join("static/description/index.html"), &index_html)
-        .map_err(|e| anyhow::anyhow!("写入 static/description/index.html 失败: {e}"))?;
+    std::fs::write(
+        addons_dir.join("static/description/index.html"),
+        &index_html,
+    )
+    .map_err(|e| anyhow::anyhow!("写入 static/description/index.html 失败: {e}"))?;
 
     eprintln!("   ✅ 模块骨架已创建: {}", addons_dir.display());
     eprintln!("      - __manifest__.py");

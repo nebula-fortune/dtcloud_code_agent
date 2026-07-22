@@ -403,9 +403,23 @@ async fn main() -> anyhow::Result<()> {
                 // (equivalent to `--chat`). `--chat` flag is accepted but now
                 // redundant; explicit setup is via the `setup` subcommand.
                 if cli.simple {
-                    commands::chat::chat(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto, None).await?;
+                    commands::chat::chat(
+                        cli.model.as_deref(),
+                        cli.max_steps,
+                        cli.yolo,
+                        cli.auto,
+                        None,
+                    )
+                    .await?;
                 } else {
-                    commands::chat::chat_tui(cli.model.as_deref(), cli.max_steps, cli.yolo, cli.auto, None).await?;
+                    commands::chat::chat_tui(
+                        cli.model.as_deref(),
+                        cli.max_steps,
+                        cli.yolo,
+                        cli.auto,
+                        None,
+                    )
+                    .await?;
                 }
             }
         }
@@ -466,9 +480,23 @@ async fn main() -> anyhow::Result<()> {
             let max_steps = max_steps.or(cli.max_steps);
             let yolo = yolo || cli.yolo;
             if simple || cli.simple {
-                commands::chat::chat(model.as_deref(), max_steps, yolo, cli.auto, resume.as_deref()).await?;
+                commands::chat::chat(
+                    model.as_deref(),
+                    max_steps,
+                    yolo,
+                    cli.auto,
+                    resume.as_deref(),
+                )
+                .await?;
             } else {
-                commands::chat::chat_tui(model.as_deref(), max_steps, yolo, cli.auto, resume.as_deref()).await?;
+                commands::chat::chat_tui(
+                    model.as_deref(),
+                    max_steps,
+                    yolo,
+                    cli.auto,
+                    resume.as_deref(),
+                )
+                .await?;
             }
         }
         Some(Commands::Serve {
@@ -524,23 +552,25 @@ async fn main() -> anyhow::Result<()> {
             port,
         }) => commands::login::login(&issuer, client_id, client_secret, port).await?,
         Some(Commands::Logout { issuer }) => commands::login::logout(&issuer)?,
-        Some(Commands::New {
-            project_type,
-            name,
-        }) => {
+        Some(Commands::New { project_type, name }) => {
             commands::new_project(&project_type, name.as_deref()).await?;
         }
-        Some(Commands::Init { mode, force }) => {
-            commands::init::init(mode.as_deref(), force)?
-        }
-        Some(Commands::Update { component, check, strict, pin, project_root }) => {
+        Some(Commands::Init { mode, force }) => commands::init::init(mode.as_deref(), force)?,
+        Some(Commands::Update {
+            component,
+            check,
+            strict,
+            pin,
+            project_root,
+        }) => {
             commands::update::run(
                 component.as_deref(),
                 check,
                 strict,
                 pin.as_deref(),
                 project_root.as_deref(),
-            ).await?;
+            )
+            .await?;
         }
         Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
         Some(Commands::Setup) => commands::setup().await?,

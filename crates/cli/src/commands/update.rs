@@ -24,13 +24,13 @@ pub async fn run(
         // 匹配顺序：pin 优先（`Some(sha)`），其次 check_only 与 update。
         // 这样 `--check --pin X` 走 pin；想「只 check」→ 不带 `--pin`。
         let result: anyhow::Result<UpdateReport> = match (*c, check_only, &pin) {
-            ("dtcloud", _, Some(sha)) => pin_dtcloud(sha, project_root).map_err(|e| anyhow::anyhow!("{e}")),
+            ("dtcloud", _, Some(sha)) => {
+                pin_dtcloud(sha, project_root).map_err(|e| anyhow::anyhow!("{e}"))
+            }
             ("dtcloud", true, None) => {
                 check_dtcloud_update(strict).map_err(|e| anyhow::anyhow!("{e}"))
             }
-            ("dtcloud", false, None) => {
-                update_dtcloud(strict).map_err(|e| anyhow::anyhow!("{e}"))
-            }
+            ("dtcloud", false, None) => update_dtcloud(strict).map_err(|e| anyhow::anyhow!("{e}")),
             ("company-ai-rules", _, Some(sha)) => {
                 pin_company_ai_rules(sha, project_root).map_err(|e| anyhow::anyhow!("{e}"))
             }

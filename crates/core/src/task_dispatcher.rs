@@ -119,7 +119,10 @@ fn handle_task_file(path: &Path) {
         }
     };
 
-    let status = task.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
+    let status = task
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("pending");
     if status != "pending" {
         return;
     }
@@ -169,7 +172,7 @@ static DISPATCHER_INIT: once_cell::sync::Lazy<std::sync::Mutex<Option<()>>> =
 /// Ensure the TaskDispatcher singleton is started.
 /// Safe to call multiple times — only the first call starts the watcher.
 pub fn ensure_dispatcher_started() {
-    let mut guard = DISPATCHER_INIT.lock().unwrap();
+    let mut guard = DISPATCHER_INIT.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_some() {
         return;
     }
@@ -205,7 +208,8 @@ impl TaskWatcher {
         })
         .map_err(|e| format!("Failed to create watcher: {e}"))?;
 
-        watcher.watch(&inbox_path, RecursiveMode::NonRecursive)
+        watcher
+            .watch(&inbox_path, RecursiveMode::NonRecursive)
             .map_err(|e| format!("Failed to watch inbox dir: {e}"))?;
 
         let _base_dir = base_dir.clone(); // keep directory alive

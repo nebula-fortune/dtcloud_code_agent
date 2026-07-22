@@ -1,8 +1,7 @@
 //! TUI rendering.
 
 use crate::tui::state::{
-    App, BottomPanelTab, ChangesView, ChatEntry, TaskNode, TaskStatus, Theme,
-    file_icon,
+    file_icon, App, BottomPanelTab, ChangesView, ChatEntry, TaskNode, TaskStatus, Theme,
 };
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -59,9 +58,9 @@ pub fn render(f: &mut Frame, app: &App) {
 
     // ── 主纵向分割: 标题(1) + 主体(min) + 输入(4) + 底部面板(可选) + 状态(1) ──
     let mut constraints = vec![
-        Constraint::Length(1),    // title bar
-        Constraint::Min(3),       // body (chat ± sidebar)
-        Constraint::Length(4),    // input area (taller for multi-line)
+        Constraint::Length(1), // title bar
+        Constraint::Min(3),    // body (chat ± sidebar)
+        Constraint::Length(4), // input area (taller for multi-line)
     ];
 
     // Bottom panel (when visible)
@@ -163,7 +162,13 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
                 message,
                 ts,
             } => {
-                lines.push(render_task_event(task_id, *status, message, ts, inner_width));
+                lines.push(render_task_event(
+                    task_id,
+                    *status,
+                    message,
+                    ts,
+                    inner_width,
+                ));
                 lines.push(Line::from(""));
             }
             ChatEntry::Thinking { start_time } => {
@@ -334,7 +339,10 @@ fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
     for (ch, st) in cells {
         if cur_style.is_some() && cur_style != Some(st) {
             if !buf.is_empty() {
-                spans.push(Span::styled(std::mem::take(&mut buf), cur_style.unwrap()));
+                spans.push(Span::styled(
+                    std::mem::take(&mut buf),
+                    cur_style.unwrap_or_default(),
+                ));
             }
             cur_style = Some(st);
         } else if cur_style.is_none() {
@@ -371,7 +379,9 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
                 .border_style(Style::default().fg(border_color))
                 .title(Span::styled(
                     mode_tag,
-                    Style::default().fg(border_color).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(border_color)
+                        .add_modifier(Modifier::BOLD),
                 )),
         )
         .wrap(Wrap { trim: true });
@@ -441,10 +451,9 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     };
 
     // 右侧模型名 (截断保留尾部)
-    let left_used = brand_w + 1 + project_w + 1 + theme_w + 1 + mode_w + if app.yolo { 1 + yolo_w } else { 0 };
-    let model_cap = (area.width as usize)
-        .saturating_sub(left_used + 3)
-        .max(8);
+    let left_used =
+        brand_w + 1 + project_w + 1 + theme_w + 1 + mode_w + if app.yolo { 1 + yolo_w } else { 0 };
+    let model_cap = (area.width as usize).saturating_sub(left_used + 3).max(8);
     let model = truncate_suffix(&app.model_name, model_cap);
     let model_w = UnicodeWidthStr::width(model.as_str());
 
@@ -453,9 +462,7 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     // 品牌
     spans.push(Span::styled(
         brand,
-        Style::default()
-            .fg(BRAND)
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
     ));
 
     // 项目名
@@ -475,7 +482,10 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     // 模式徽章
     spans.push(Span::styled(
         mode_text,
-        Style::default().fg(mode_fg).bg(mode_bg).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(mode_fg)
+            .bg(mode_bg)
+            .add_modifier(Modifier::BOLD),
     ));
 
     // YOLO 警告
@@ -491,14 +501,8 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
 
     // 右侧填充 + 模型名
     let fill = (area.width as usize).saturating_sub(left_used + model_w + 1);
-    spans.push(Span::styled(
-        " ".repeat(fill),
-        Style::default(),
-    ));
-    spans.push(Span::styled(
-        model,
-        Style::default().fg(ROLE_ASSISTANT),
-    ));
+    spans.push(Span::styled(" ".repeat(fill), Style::default()));
+    spans.push(Span::styled(model, Style::default().fg(ROLE_ASSISTANT)));
     spans.push(Span::raw(" "));
 
     let bg = if app.theme == Theme::Light {
@@ -564,7 +568,10 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
         // "打开项目" 按钮样式
         lines.push(Line::from(Span::styled(
             " [ 打开项目 ]  ",
-            Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(""));
     } else {
@@ -787,7 +794,9 @@ fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
     let (status_color, status_dot) = app.status_state.color();
     left.push(Span::styled(
         format!(" {} ", status_dot),
-        Style::default().fg(status_color).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(status_color)
+            .add_modifier(Modifier::BOLD),
     ));
 
     // 模式 (点击可切换)
@@ -823,7 +832,10 @@ fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
     // 耗时
     if let Some(start) = app.session_start {
         left.push(pipe.clone());
-        left.push(Span::styled(fmt_duration(start.elapsed()), Style::default().fg(DIM)));
+        left.push(Span::styled(
+            fmt_duration(start.elapsed()),
+            Style::default().fg(DIM),
+        ));
     }
 
     // 右侧: 模型名 + 快捷键提示
@@ -897,8 +909,7 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
         .split(area);
 
     // 标题行
-    let title = Paragraph::new(Line::from(title_spans))
-        .style(Style::default().bg(Color::DarkGray));
+    let title = Paragraph::new(Line::from(title_spans)).style(Style::default().bg(Color::DarkGray));
     f.render_widget(title, content_area[0]);
 
     // 内容区域
@@ -912,7 +923,12 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 app.terminal_lines
                     .iter()
-                    .map(|l| Line::from(Span::styled(format!(" {}", l), Style::default().fg(Color::White))))
+                    .map(|l| {
+                        Line::from(Span::styled(
+                            format!(" {}", l),
+                            Style::default().fg(Color::White),
+                        ))
+                    })
                     .collect()
             }
         }
@@ -983,8 +999,7 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
         }
     };
 
-    let content = Paragraph::new(content_lines)
-        .block(Block::default().borders(Borders::NONE));
+    let content = Paragraph::new(content_lines).block(Block::default().borders(Borders::NONE));
     f.render_widget(content, content_area[1]);
 }
 
@@ -1004,10 +1019,7 @@ fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'sta
             label,
             Style::default().fg(color).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            "─".repeat(fill),
-            Style::default().fg(DIM),
-        ),
+        Span::styled("─".repeat(fill), Style::default().fg(DIM)),
         Span::styled(format!(" {ts} "), Style::default().fg(DIM)),
     ])
 }
@@ -1090,10 +1102,7 @@ fn render_task_event(
         Span::styled("▌ [task ", Style::default().fg(Color::DarkGray)),
         Span::styled(task_id.to_string(), Style::default().fg(Color::Gray)),
         Span::styled("] ", Style::default().fg(Color::DarkGray)),
-        Span::styled(
-            message.to_string(),
-            Style::default().fg(status_color),
-        ),
+        Span::styled(message.to_string(), Style::default().fg(status_color)),
     ])
 }
 
@@ -1116,7 +1125,11 @@ fn render_task_node(
         if elapsed.as_secs() < 60 {
             format!("({:02}:{:02})", 0, elapsed.as_secs())
         } else {
-            format!("({:02}:{:02})", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
+            format!(
+                "({:02}:{:02})",
+                elapsed.as_secs() / 60,
+                elapsed.as_secs() % 60
+            )
         }
     } else {
         "?".to_string()
@@ -1149,9 +1162,7 @@ fn render_task_node(
     // Find and render children
     let children: Vec<_> = all_tasks
         .iter()
-        .filter(|(_, child)| {
-            child.parent_id.as_ref().is_some_and(|p| p == task_id)
-        })
+        .filter(|(_, child)| child.parent_id.as_ref().is_some_and(|p| p == task_id))
         .collect();
 
     let total_children = children.len();
@@ -1385,13 +1396,9 @@ fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
 ///   else                     → gray         (context / meta)
 fn colorize_diff_line(line: &str) -> Line<'static> {
     let style = if line.starts_with("diff --git") || line.starts_with("index ") {
-        Style::default()
-            .fg(BRAND)
-            .add_modifier(Modifier::BOLD)
+        Style::default().fg(BRAND).add_modifier(Modifier::BOLD)
     } else if line.starts_with("+++") || line.starts_with("---") {
-        Style::default()
-            .fg(ACCENT)
-            .add_modifier(Modifier::BOLD)
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
     } else if line.starts_with("@@") {
         Style::default().fg(ROLE_ASSISTANT)
     } else if line.starts_with('+') {
@@ -1583,9 +1590,10 @@ fn render_help_panel(f: &mut Frame, app: &App) {
         ("↑↓ / PgUp/PgDn", "滚动聊天或导航列表"),
     ];
 
-    let scroll = app.help_panel.scroll.min(
-        help_lines.len().saturating_sub(popup_h as usize - 3),
-    );
+    let scroll = app
+        .help_panel
+        .scroll
+        .min(help_lines.len().saturating_sub(popup_h as usize - 3));
 
     let items: Vec<ListItem> = help_lines
         .iter()
@@ -1593,26 +1601,22 @@ fn render_help_panel(f: &mut Frame, app: &App) {
         .take(popup_h as usize - 3)
         .map(|(cmd, desc)| {
             ListItem::new(Line::from(vec![
-                Span::styled(
-                    format!(" {:<26}", cmd),
-                    Style::default().fg(ROLE_ASSISTANT),
-                ),
+                Span::styled(format!(" {:<26}", cmd), Style::default().fg(ROLE_ASSISTANT)),
                 Span::styled(*desc, Style::default().fg(Color::White)),
             ]))
         })
         .collect();
 
-    let list = ratatui::widgets::List::new(items)
-        .block(
-            ratatui::widgets::Block::default()
-                .borders(Borders::ALL)
-                .title(Span::styled(
-                    " 帮助 (^H) — ↑↓ 滚动 · Esc/q 关闭 ",
-                    Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
-                ))
-                .title_alignment(Alignment::Center)
-                .border_style(Style::default().fg(BRAND)),
-        );
+    let list = ratatui::widgets::List::new(items).block(
+        ratatui::widgets::Block::default()
+            .borders(Borders::ALL)
+            .title(Span::styled(
+                " 帮助 (^H) — ↑↓ 滚动 · Esc/q 关闭 ",
+                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+            ))
+            .title_alignment(Alignment::Center)
+            .border_style(Style::default().fg(BRAND)),
+    );
 
     f.render_widget(list, popup);
 }

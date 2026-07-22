@@ -498,7 +498,10 @@ mod lock_split_tests {
         let cfg = temp_config();
         // 4 messages hits the "<= 4 ⇒ too few" boundary.
         let session = alt_session(4);
-        assert!(plan_and_archive(&session, &cfg, None).await.unwrap().is_none());
+        assert!(plan_and_archive(&session, &cfg, None)
+            .await
+            .unwrap()
+            .is_none());
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
     }
 }

@@ -48,7 +48,8 @@ impl AgentFactory for ChatAgentFactory {
             agent = agent.with_permission_gate_arc(Some(gate));
         }
         agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
-        agent = agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
+        agent =
+            agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
         agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         agent = agent.with_git_workflow(std::sync::Arc::new(
@@ -120,10 +121,11 @@ pub async fn chat(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&vision_notice);
     }
-    if let Some(ctx) = tokio::task::spawn_blocking(dtcloud_code_core::dtcloud::build_dtcloud_context)
-        .await
-        .ok()
-        .flatten()
+    if let Some(ctx) =
+        tokio::task::spawn_blocking(dtcloud_code_core::dtcloud::build_dtcloud_context)
+            .await
+            .ok()
+            .flatten()
     {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
@@ -192,7 +194,9 @@ pub async fn chat(
     eprintln!("\x1b[1m很高兴见到你！\x1b[0m我是 \x1b[1;36mDTCloud 编程智能体\x1b[0m，一个专注于 \x1b[1;33mDTCloud 框架\x1b[0m 开发的智能体。");
     eprintln!();
     eprintln!("我可以帮你完成以下工作：");
-    eprintln!("  \x1b[32m🚀\x1b[0m \x1b[1mDTCloud 模块开发\x1b[0m — 模型定义、视图创建、向导、报表等");
+    eprintln!(
+        "  \x1b[32m🚀\x1b[0m \x1b[1mDTCloud 模块开发\x1b[0m — 模型定义、视图创建、向导、报表等"
+    );
     eprintln!("  \x1b[32m🐍\x1b[0m \x1b[1mPython 编码\x1b[0m — 遵循 PEP8 和 DTCloud 开发规范");
     eprintln!("  \x1b[32m🎨\x1b[0m \x1b[1m前端开发\x1b[0m — OWL/JavaScript、QWeb/XML 模板、CSS");
     eprintln!("  \x1b[32m🔧\x1b[0m \x1b[1m代码审查与优化\x1b[0m — 确保代码质量和性能");
@@ -224,16 +228,15 @@ pub async fn chat(
             let elapsed = now_epoch.saturating_sub(ep).max(0);
             (elapsed / secs_per_day) as u32
         });
-        let earliest_age = tokio::task::spawn_blocking(
-            dtcloud_code_core::session_store::earliest_session_epoch,
-        )
-        .await
-        .ok()
-        .flatten()
-        .map(|ep| {
-            let elapsed = now_epoch.saturating_sub(ep).max(0);
-            (elapsed / secs_per_day) as u32
-        });
+        let earliest_age =
+            tokio::task::spawn_blocking(dtcloud_code_core::session_store::earliest_session_epoch)
+                .await
+                .ok()
+                .flatten()
+                .map(|ep| {
+                    let elapsed = now_epoch.saturating_sub(ep).max(0);
+                    (elapsed / secs_per_day) as u32
+                });
         match dtcloud_code_core::distill::auto_distill_should_run(
             config.distill.auto,
             config.distill.interval_days,
@@ -493,22 +496,20 @@ pub async fn chat(
                     // 静态 natives 未命中:查 owned 加载表(`.dtcloud-code/agents/*.md`)。
                     // 对标参仓 documents.info.agents 查 id 后 draft.update。
                     match dtcloud_code_permission::find_owned(&custom_agents, args) {
-                        Some(ident) if !ident.hidden => {
-                            match state.fg_agent().await {
-                                Ok(fg) => {
-                                    apply_owned_identity(
-                                        ident,
-                                        &config,
-                                        yolo,
-                                        &extra_dirs,
-                                        &fg,
-                                        &mut current_sandbox_mode,
-                                    )
-                                    .await;
-                                }
-                                Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
+                        Some(ident) if !ident.hidden => match state.fg_agent().await {
+                            Ok(fg) => {
+                                apply_owned_identity(
+                                    ident,
+                                    &config,
+                                    yolo,
+                                    &extra_dirs,
+                                    &fg,
+                                    &mut current_sandbox_mode,
+                                )
+                                .await;
                             }
-                        }
+                            Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
+                        },
                         Some(ident) => {
                             // hidden 自定义 agent = system-only,不可 `/agent` 切。
                             eprintln!(
@@ -949,17 +950,15 @@ pub async fn chat(
             let start = std::time::Instant::now();
             let spinner = {
                 use std::io::Write;
-                tokio::task::spawn_blocking(move || {
-                    loop {
-                        std::thread::sleep(std::time::Duration::from_secs(1));
-                        let elapsed = start.elapsed();
-                        let secs = elapsed.as_secs();
-                        let m = secs / 60;
-                        let s = secs % 60;
-                        let mut stderr = std::io::stderr().lock();
-                        let _ = write!(stderr, "\r\x1b[K⏱ 思考中 {:02}:{:02}", m, s);
-                        let _ = stderr.flush();
-                    }
+                tokio::task::spawn_blocking(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    let elapsed = start.elapsed();
+                    let secs = elapsed.as_secs();
+                    let m = secs / 60;
+                    let s = secs % 60;
+                    let mut stderr = std::io::stderr().lock();
+                    let _ = write!(stderr, "\r\x1b[K⏱ 思考中 {:02}:{:02}", m, s);
+                    let _ = stderr.flush();
                 })
             };
             let result = agent.run(&input).await;
@@ -1016,7 +1015,9 @@ pub async fn chat(
             if let Some(convo) = convo {
                 let prompt = dtcloud_code_core::session_title::session_title_prompt(&convo);
                 let title_req = dtcloud_code_core::provider::Request {
-                    messages: std::sync::Arc::new(vec![dtcloud_code_core::message::Message::user(&prompt)]),
+                    messages: std::sync::Arc::new(vec![dtcloud_code_core::message::Message::user(
+                        &prompt,
+                    )]),
                     tools: std::sync::Arc::new(Vec::new()),
                     model: None,
                     reasoning_effort: None,
@@ -1104,12 +1105,12 @@ pub async fn chat_tui(
     }
     // Inject DTCloud environment context (framework path, addons_ai dir,
     // module reuse index). Non-DTCloud projects: no-op.
-    if let Some(ctx) = tokio::task::spawn_blocking(
-        dtcloud_code_core::dtcloud::build_dtcloud_context,
-    )
-    .await
-    .ok()
-    .flatten() {
+    if let Some(ctx) =
+        tokio::task::spawn_blocking(dtcloud_code_core::dtcloud::build_dtcloud_context)
+            .await
+            .ok()
+            .flatten()
+    {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
     }
@@ -1127,7 +1128,10 @@ pub async fn chat_tui(
         registry,
         agent_config,
         sandbox: super::build_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
-        network_sandbox: super::build_network_sandbox(&config, dtcloud_code_permission::SandboxMode::default()),
+        network_sandbox: super::build_network_sandbox(
+            &config,
+            dtcloud_code_permission::SandboxMode::default(),
+        ),
         config,
         yolo: _yolo,
     })

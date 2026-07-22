@@ -22,22 +22,28 @@ use regex::Regex;
 // ----- L0: ANSI / control-byte stripping -----
 
 /// CSI sequences: `ESC[ ... <final byte>`.
-static ANSI_CSI: Lazy<Regex> = Lazy::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap());
+static ANSI_CSI: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("invalid ANSI_CSI regex"));
 /// OSC sequences: `ESC] ... BEL` or `ESC] ... ESC\`.
 static ANSI_OSC: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").unwrap());
+    Lazy::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("invalid ANSI_OSC regex"));
 /// DCS/SOS/PM/APC sequences (span newlines).
-static ANSI_DCS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\x1b[PX^_][\s\S]*?\x1b\\").unwrap());
+static ANSI_DCS: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\x1b[PX^_][\s\S]*?\x1b\\").expect("invalid ANSI_DCS regex"));
 /// Backspace overstrike: `c\x08` deletes the preceding char. Applied in a loop
 /// until no match remains (e.g. `a\x08b` → `b`).
-static BACKSPACE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^\n]\x08").unwrap());
+static BACKSPACE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[^\n]\x08").expect("invalid BACKSPACE regex"));
 /// Other control bytes (NUL..BS, VT, FF, SO..US, DEL). Preserves \t \n \r.
-static CTRL_BYTES: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]").unwrap());
+static CTRL_BYTES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]").expect("invalid CTRL_BYTES regex")
+});
 
 /// PEM block (multi-line). Replaced wholesale with a placeholder.
-static PEM_BLOCK: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----").unwrap());
+static PEM_BLOCK: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----")
+        .expect("invalid PEM_BLOCK regex")
+});
 
 // ----- L3: secret redaction (8 inline patterns) -----
 //
@@ -47,47 +53,48 @@ static REDACT_RULES: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
     vec![
         // Bearer / Token <opaque>
         (
-            Regex::new(r"(?i)\b(Bearer|Token)\s+[A-Za-z0-9._\-+/=]{16,}").unwrap(),
+            Regex::new(r"(?i)\b(Bearer|Token)\s+[A-Za-z0-9._\-+/=]{16,}")
+                .expect("invalid Bearer/Token regex"),
             "$1 <redacted>",
         ),
         // JWT: three base64url segments, each >=10 chars
         (
             Regex::new(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")
-                .unwrap(),
+                .expect("invalid JWT regex"),
             "<redacted-jwt>",
         ),
         // AWS access key: AKIA / ASIA + 16 uppercase alnum
         (
-            Regex::new(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").unwrap(),
+            Regex::new(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").expect("invalid AWS key regex"),
             "<redacted-aws-key>",
         ),
         // GitHub fine-grained / classic: gh[pousr]_ + >=20 chars
         (
-            Regex::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b").unwrap(),
+            Regex::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b").expect("invalid GitHub token regex"),
             "<redacted-gh-token>",
         ),
         // Anthropic: sk-ant- + >=20 chars. MUST run before the OpenAI rule,
         // otherwise `sk-ant-...` is greedily swallowed by `\bsk-...` (longest
         // / most-specific prefix first, same principle as the arity table).
         (
-            Regex::new(r"\bsk-ant-[A-Za-z0-9_\-]{20,}\b").unwrap(),
+            Regex::new(r"\bsk-ant-[A-Za-z0-9_\-]{20,}\b").expect("invalid Anthropic key regex"),
             "<redacted-anthropic-key>",
         ),
         // OpenAI: sk- + >=20 chars
         (
-            Regex::new(r"\bsk-[A-Za-z0-9_\-]{20,}\b").unwrap(),
+            Regex::new(r"\bsk-[A-Za-z0-9_\-]{20,}\b").expect("invalid OpenAI key regex"),
             "<redacted-openai-key>",
         ),
         // Slack: xox[abprs]- + >=10 chars
         (
-            Regex::new(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}\b").unwrap(),
+            Regex::new(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}\b").expect("invalid Slack token regex"),
             "<redacted-slack-token>",
         ),
         // Generic KEY=VALUE / "key": "value" with >=12 char value.
         // Note: captures (1)=key name, (2)=separator. Uses r#"..."# so the
         // regex can contain both " and ' in the character class.
         (
-            Regex::new(r#"(?i)\b((?:api|access|refresh|secret|client|auth)[_-]?(?:key|token|secret|password))(\s*[:=]\s*)["']?[A-Za-z0-9._\-+/=]{12,}["']?"#).unwrap(),
+            Regex::new(r#"(?i)\b((?:api|access|refresh|secret|client|auth)[_-]?(?:key|token|secret|password))(\s*[:=]\s*)["']?[A-Za-z0-9._\-+/=]{12,}["']?"#).expect("invalid generic KEY=VALUE regex"),
             "$1$2<redacted>",
         ),
     ]

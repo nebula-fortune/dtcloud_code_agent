@@ -66,7 +66,7 @@ pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), Strin
 /// independently — otherwise `find . | xargs rm -rf /home` hides the `rm` in
 /// the 2nd pipeline stage behind the 1st command (`find`).
 static RE_SEGMENT_SPLIT: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"&&|\|\||;|\||\$\(|\x60|\n|\r").unwrap()
+    Regex::new(r"&&|\|\||;|\||\$\(|\x60|\n|\r").expect("static segment-split regex must compile")
 });
 
 /// Split a command into segments on shell separators, preserving each segment
@@ -145,8 +145,7 @@ pub fn check_dangerous_command(command: &str) -> Option<String> {
     // pipe-to-shell (download-and-execute): `curl … | sh`, `wget … | bash`
     if RE_PIPE_TO_SHELL.is_match(trimmed) {
         return Some(
-            "⚠ Dangerous: piping output into a shell interpreter (`| sh` / `| bash`)"
-                .to_string(),
+            "⚠ Dangerous: piping output into a shell interpreter (`| sh` / `| bash`)".to_string(),
         );
     }
 
@@ -163,8 +162,8 @@ pub fn check_dangerous_command(command: &str) -> Option<String> {
 /// so the *effective* command (the one doing the damage) is what we inspect —
 /// otherwise `sudo rm -rf /` slips past a naive `starts_with("rm")` check.
 const WRAPPER_WORDS: &[&str] = &[
-    "sudo", "doas", "xargs", "env", "command", "builtin", "exec", "nice", "nohup",
-    "timeout", "ionice", "strace", "ltrace", "pkexec",
+    "sudo", "doas", "xargs", "env", "command", "builtin", "exec", "nice", "nohup", "timeout",
+    "ionice", "strace", "ltrace", "pkexec",
 ];
 
 /// Options (for `sudo`/`doas`) that consume the *next* token as their value, so
@@ -177,24 +176,25 @@ const WRAPPER_VALUE_OPTS: &[&str] = &[
 /// Regex: an output redirect straight onto a block device (`> /dev/sda`, …).
 /// `/dev/null` is intentionally NOT matched (it is the safe sink).
 static RE_DEVICE_REDIRECT: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r">\s*/dev/(?:sd|nvme|disk|mmcblk|vd|xvd|hd)").unwrap()
+    Regex::new(r">\s*/dev/(?:sd|nvme|disk|mmcblk|vd|xvd|hd)")
+        .expect("static device-redirect regex must compile")
 });
 
 /// Regex: a pipeline feeding a shell interpreter. The leading `(^|[^|])`
 /// excludes `||` (logical-or) so `a || sh` is not confused with `a | sh`; the
 /// trailing `\b` stops `sh` from matching inside `shred` / `shadow`.
 static RE_PIPE_TO_SHELL: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(
-        r#"(^|[^|])\|\s*(?:(?:sudo|doas)\s+)?(?:sh|bash|zsh|fish|dash|ksh|ash|csh|tcsh)\b"#,
-    )
-    .unwrap()
+    Regex::new(r#"(^|[^|])\|\s*(?:(?:sudo|doas)\s+)?(?:sh|bash|zsh|fish|dash|ksh|ash|csh|tcsh)\b"#)
+        .expect("static pipe-to-shell regex must compile")
 });
 
 /// Regex: the `:()` fork-bomb function definition (with optional spacing).
-static RE_FORK_BOMB_FUNC: Lazy<Regex> = Lazy::new(|| Regex::new(r":\s*\(\s*\)").unwrap());
+static RE_FORK_BOMB_FUNC: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r":\s*\(\s*\)").expect("static fork-bomb-func regex must compile"));
 
 /// Regex: the `:|:` self-piping recursion inside a fork bomb.
-static RE_FORK_BOMB_PIPE: Lazy<Regex> = Lazy::new(|| Regex::new(r":\s*\|\s*:").unwrap());
+static RE_FORK_BOMB_PIPE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r":\s*\|\s*:").expect("static fork-bomb-pipe regex must compile"));
 
 /// Tokenize a command on whitespace, then normalize each token: drop one
 /// leading backslash (`\rm` → `rm`, the common alias-bypass) and strip a single
@@ -222,7 +222,9 @@ fn is_env_assignment(t: &str) -> bool {
         Some(0) | None => false,
         Some(eq) => {
             let name = &t[..eq];
-            name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            name.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         }
     }
@@ -255,7 +257,7 @@ fn peel_wrappers(mut tokens: Vec<String>) -> Vec<String> {
             break;
         }
         tokens.remove(0); // peel the wrapper word itself
-        // consume the wrapper's own option/value/positional tokens
+                          // consume the wrapper's own option/value/positional tokens
         while !tokens.is_empty() {
             let t = tokens[0].as_str();
             if WRAPPER_VALUE_OPTS.contains(&t) {
@@ -286,7 +288,7 @@ fn is_system_critical_target(t: &str) -> bool {
     if t.starts_with('/') {
         let core = t.trim_end_matches(['*', '?']);
         let rest = &core[1..]; // after the leading '/'
-        // empty -> "/" or "/*" (root); no inner '/' -> single top-level dir
+                               // empty -> "/" or "/*" (root); no inner '/' -> single top-level dir
         rest.is_empty() || !rest.contains('/')
     } else {
         false
@@ -342,9 +344,7 @@ fn detect_rm(tokens: &[String]) -> Option<String> {
         }
     }
     if no_preserve_root {
-        return Some(
-            "⚠ Dangerous: 'rm --no-preserve-root' used with recursive+force".to_string(),
-        );
+        return Some("⚠ Dangerous: 'rm --no-preserve-root' used with recursive+force".to_string());
     }
     None
 }
@@ -495,7 +495,10 @@ mod tests {
             "rm file.txt",
             "rm -rf node_modules",
         ] {
-            assert!(check_dangerous_command(cmd).is_none(), "should be clean: {cmd}");
+            assert!(
+                check_dangerous_command(cmd).is_none(),
+                "should be clean: {cmd}"
+            );
         }
     }
 
@@ -513,8 +516,15 @@ mod tests {
             assert!(check_dangerous_command(cmd).is_some(), "should flag: {cmd}");
         }
         // /dev/null and reading a device are safe
-        for cmd in ["echo x > /dev/null", "cat /dev/sda", "dd if=/dev/zero of=img.bin"] {
-            assert!(check_dangerous_command(cmd).is_none(), "should be clean: {cmd}");
+        for cmd in [
+            "echo x > /dev/null",
+            "cat /dev/sda",
+            "dd if=/dev/zero of=img.bin",
+        ] {
+            assert!(
+                check_dangerous_command(cmd).is_none(),
+                "should be clean: {cmd}"
+            );
         }
     }
 
@@ -531,7 +541,10 @@ mod tests {
             assert!(check_dangerous_command(cmd).is_some(), "should flag: {cmd}");
         }
         for cmd in ["chmod -R 755 build/", "chown -R user build/"] {
-            assert!(check_dangerous_command(cmd).is_none(), "should be clean: {cmd}");
+            assert!(
+                check_dangerous_command(cmd).is_none(),
+                "should be clean: {cmd}"
+            );
         }
     }
 
@@ -575,7 +588,10 @@ mod tests {
             "ps aux | awk '{print $1}'",
             "echo | shred -n1 /tmp/f",
         ] {
-            assert!(check_dangerous_command(cmd).is_none(), "should be clean: {cmd}");
+            assert!(
+                check_dangerous_command(cmd).is_none(),
+                "should be clean: {cmd}"
+            );
         }
     }
 

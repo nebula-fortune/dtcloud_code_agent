@@ -126,7 +126,9 @@ impl ClaudeProvider {
         // `max_tokens` below the default mapping (e.g. 2048 + High=6000 would
         // otherwise trigger an HTTP 400).
         if let Some(effort) = request.reasoning_effort {
-            let budget_tokens = effort.anthropic_budget().min(self.max_tokens.saturating_sub(1));
+            let budget_tokens = effort
+                .anthropic_budget()
+                .min(self.max_tokens.saturating_sub(1));
             body["thinking"] = serde_json::json!({
                 "type": "enabled",
                 "budget_tokens": budget_tokens,
@@ -326,8 +328,8 @@ impl Provider for ClaudeProvider {
 mod tests {
     use super::*;
     use dtcloud_code_core::message::{Message, ToolCall};
-    use std::sync::Arc;
     use dtcloud_code_core::provider::ToolSchema;
+    use std::sync::Arc;
 
     fn test_provider() -> ClaudeProvider {
         ClaudeProvider {
@@ -357,7 +359,10 @@ mod tests {
     fn build_body_system_hoisted_to_toplevel() {
         let p = test_provider();
         let body = p.build_body(&Request {
-            messages: Arc::new(vec![Message::system("you are helpful"), Message::user("hi")]),
+            messages: Arc::new(vec![
+                Message::system("you are helpful"),
+                Message::user("hi"),
+            ]),
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,

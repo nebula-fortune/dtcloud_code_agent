@@ -91,6 +91,7 @@ export function renderMarkdown(raw: string): string {
     .join("\n");
 
   // Restore code blocks
+  // eslint-disable-next-line no-control-regex -- NUL 字节作为占位符，用于保护代码块内容不被其它规则误改
   text = text.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeBlocks[+idx] || "");
 
   return text;

@@ -63,7 +63,11 @@ impl TaskNode {
             if elapsed.as_secs() < 60 {
                 format!("({:02}:{:02})", 0, elapsed.as_secs())
             } else {
-                format!("({:02}:{:02})", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
+                format!(
+                    "({:02}:{:02})",
+                    elapsed.as_secs() / 60,
+                    elapsed.as_secs() % 60
+                )
             }
         } else {
             "?".to_string()
@@ -588,9 +592,10 @@ impl App {
     #[allow(dead_code)] // task-chain TUI WIP
     pub fn upsert_task(&mut self, task_id: &str, description: &str) -> Option<ChatEntry> {
         let is_new = !self.task_tree.contains_key(task_id);
-        let node = self.task_tree.entry(task_id.to_string()).or_insert_with(|| {
-            TaskNode::new(task_id.to_string(), description.to_string())
-        });
+        let node = self
+            .task_tree
+            .entry(task_id.to_string())
+            .or_insert_with(|| TaskNode::new(task_id.to_string(), description.to_string()));
         // Update description if provided
         if !description.is_empty() {
             node.description = description.to_string();
@@ -609,13 +614,22 @@ impl App {
 
     /// Update a task's status. Returns ChatEntry to append.
     #[allow(dead_code)] // task-chain TUI WIP
-    pub fn update_task_status(&mut self, task_id: &str, status: TaskStatus, message: &str) -> Option<ChatEntry> {
+    pub fn update_task_status(
+        &mut self,
+        task_id: &str,
+        status: TaskStatus,
+        message: &str,
+    ) -> Option<ChatEntry> {
         if let Some(node) = self.task_tree.get_mut(task_id) {
             node.status = status;
             Some(ChatEntry::TaskEvent {
                 task_id: task_id.to_string(),
                 status,
-                message: format!("[task {task_id}] {status_msg} {msg}", status_msg = status.label(), msg = message),
+                message: format!(
+                    "[task {task_id}] {status_msg} {msg}",
+                    status_msg = status.label(),
+                    msg = message
+                ),
                 ts: now_ts(),
             })
         } else {
@@ -624,7 +638,11 @@ impl App {
             let entry = ChatEntry::TaskEvent {
                 task_id: task_id.to_string(),
                 status,
-                message: format!("[task {task_id}] {status_msg} {msg}", status_msg = status.label(), msg = message),
+                message: format!(
+                    "[task {task_id}] {status_msg} {msg}",
+                    status_msg = status.label(),
+                    msg = message
+                ),
                 ts: now_ts(),
             };
             self.task_tree.insert(task_id.to_string(), node);

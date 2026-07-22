@@ -38,9 +38,7 @@ use std::pin::Pin;
 // `StreamExt::next` (which requires `Self: Unpin`) inside the streaming task,
 // and the task itself needs the future to be `Send`. A single heap allocation
 // per response is negligible next to network I/O.
-pub fn sse_line_stream<S, B, E>(
-    body: S,
-) -> Pin<Box<dyn Stream<Item = Result<String>> + Send>>
+pub fn sse_line_stream<S, B, E>(body: S) -> Pin<Box<dyn Stream<Item = Result<String>> + Send>>
 where
     S: Stream<Item = std::result::Result<B, E>> + Send + Unpin + 'static,
     B: AsRef<[u8]> + Send + 'static,

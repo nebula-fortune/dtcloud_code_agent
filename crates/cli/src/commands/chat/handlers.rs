@@ -88,12 +88,10 @@ pub async fn handle_slash_command(
                 }
             };
             let result = match wf {
-                Some(wf) => {
-                    tokio::task::spawn_blocking(move || wf.undo())
-                        .await
-                        .ok()
-                        .flatten()
-                }
+                Some(wf) => tokio::task::spawn_blocking(move || wf.undo())
+                    .await
+                    .ok()
+                    .flatten(),
                 None => None,
             };
             match result {
@@ -282,9 +280,7 @@ pub async fn handle_slash_command(
                 match agent_lock.compact_plan().await {
                     Ok(Some(p)) => (p, agent_lock.provider().clone()),
                     Ok(None) => {
-                        eprintln!(
-                            "\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m"
-                        );
+                        eprintln!("\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m");
                         return SlashCommandResult::Continue;
                     }
                     Err(e) => {
@@ -315,11 +311,10 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         "/sessions" => {
-            let sessions = tokio::task::spawn_blocking(
-                dtcloud_code_core::session_store::list_sessions,
-            )
-            .await
-            .unwrap_or_default();
+            let sessions =
+                tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
+                    .await
+                    .unwrap_or_default();
             if sessions.is_empty() {
                 eprintln!("\x1b[33m没有保存的会话。\x1b[0m");
             } else {
@@ -352,9 +347,7 @@ pub async fn handle_slash_command(
                 dtcloud_code_core::session_store::load_session(&id_owned)
             })
             .await
-            .unwrap_or_else(|e| {
-                Err(std::io::Error::other(e.to_string()))
-            });
+            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
             match msgs {
                 Ok(msgs) if msgs.is_empty() => {
                     eprintln!("\x1b[33m会话 {id} 不存在或为空。\x1b[0m");
@@ -380,9 +373,7 @@ pub async fn handle_slash_command(
             SlashCommandResult::Continue
         }
         _ => {
-            eprintln!(
-                "\x1b[33m未知命令: {input}\x1b[0m  输入 /help 查看可用命令。"
-            );
+            eprintln!("\x1b[33m未知命令: {input}\x1b[0m  输入 /help 查看可用命令。");
             SlashCommandResult::Continue
         }
     }
@@ -598,7 +589,11 @@ async fn handle_skill_command(input: &str) {
         } else {
             eprintln!("\n\x1b[1m可用技能 ({}):\x1b[0m", skills.len());
             for skill in &skills {
-                let invocable = if skill.user_invocable { "" } else { " [仅 LLM]" };
+                let invocable = if skill.user_invocable {
+                    ""
+                } else {
+                    " [仅 LLM]"
+                };
                 eprintln!(
                     "  \x1b[1;36m{}\x1b[0m — {}{}",
                     skill.name, skill.description, invocable

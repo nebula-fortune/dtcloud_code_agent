@@ -1,6 +1,6 @@
 {
   "productName": "DTCloud 编程智能体",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.dtcloud.codeagent",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws:; worker-src 'self' blob:; frame-src http: https:; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

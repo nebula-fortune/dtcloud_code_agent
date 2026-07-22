@@ -42,7 +42,11 @@ mod tests {
             auto_mode: false,
         });
         let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
-        AppState { manager, registry, config }
+        AppState {
+            manager,
+            registry,
+            config,
+        }
     }
 
     async fn body_json(body: Body) -> serde_json::Value {

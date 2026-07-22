@@ -86,27 +86,27 @@ static WEBUI_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 /// Generate and store a new one-time webui token. Returns the token string.
 pub fn generate_token() -> String {
     let token = Uuid::new_v4().to_string();
-    *WEBUI_TOKEN.lock().unwrap() = Some(token.clone());
+    *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
     token
 }
 
 /// Clear the current token (used on `/webui stop`).
 pub fn clear_token() {
-    *WEBUI_TOKEN.lock().unwrap() = None;
+    *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Check whether a given token value is valid.
 pub fn is_valid_token(token: &str) -> bool {
     WEBUI_TOKEN
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .as_deref()
         .is_some_and(|stored| stored == token)
 }
 
 /// Consume (invalidate) the current token so it can't be reused.
 pub fn consume_token() {
-    *WEBUI_TOKEN.lock().unwrap() = None;
+    *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 // ---------------------------------------------------------------------------
@@ -123,7 +123,7 @@ static TURNS: LazyLock<Mutex<HashMap<String, tokio::task::JoinHandle<()>>>> =
 /// Record a new turn for `session_id`, aborting any previous turn for THAT
 /// session only (other sessions keep running).
 pub fn set_turn(session_id: &str, handle: tokio::task::JoinHandle<()>) {
-    let mut guard = TURNS.lock().unwrap();
+    let mut guard = TURNS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(old) = guard.remove(session_id) {
         old.abort();
     }
@@ -132,12 +132,19 @@ pub fn set_turn(session_id: &str, handle: tokio::task::JoinHandle<()>) {
 
 /// Clear a session's turn handle (called when its turn completes).
 pub fn clear_turn(session_id: &str) {
-    TURNS.lock().unwrap().remove(session_id);
+    TURNS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session_id);
 }
 
 /// Abort the in-flight turn for `session_id`, if any (used by /api/chat/cancel).
 pub fn abort_turn(session_id: &str) {
-    if let Some(handle) = TURNS.lock().unwrap().remove(session_id) {
+    if let Some(handle) = TURNS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session_id)
+    {
         handle.abort();
     }
 }
@@ -191,7 +198,10 @@ fn extract_token(headers: &HeaderMap) -> Option<String> {
 /// Check whether auth is required. When no token has been generated (standalone
 /// `dtcode serve` mode), skip auth and serve directly.
 fn auth_required() -> bool {
-    WEBUI_TOKEN.lock().unwrap().is_some()
+    WEBUI_TOKEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
 }
 
 /// Webui root handler: token handoff + auth check + serve page.
@@ -283,8 +293,8 @@ async fn serve_html_or_assets(path: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     #[test]
@@ -381,7 +391,10 @@ mod tests {
         let h2 = tokio::spawn(async {});
         super::set_turn("s1", h2);
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(!done1.load(Ordering::SeqCst), "previous same-session turn must have been aborted");
+        assert!(
+            !done1.load(Ordering::SeqCst),
+            "previous same-session turn must have been aborted"
+        );
         super::clear_turn("s1");
     }
 
@@ -399,7 +412,10 @@ mod tests {
         super::set_turn("B", hb);
         super::abort_turn("B"); // cancel only B
         tokio::time::sleep(Duration::from_millis(120)).await;
-        assert!(a_done.load(Ordering::SeqCst), "session A turn must survive abort of session B");
+        assert!(
+            a_done.load(Ordering::SeqCst),
+            "session A turn must survive abort of session B"
+        );
         super::clear_turn("A");
     }
 }

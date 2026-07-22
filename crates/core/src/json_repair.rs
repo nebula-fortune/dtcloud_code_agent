@@ -197,9 +197,7 @@ fn fix_python_literals(s: &str) -> String {
         // 字符串外：尝试匹配作为完整标识符的 None / True / False。
         let prev_is_ident = i > 0 && is_ident(chars[i - 1]);
         if !prev_is_ident && (c.is_ascii_alphabetic() || c == '_') {
-            if let Some((lit, repl)) = LITERALS
-                .iter()
-                .find(|(lit, _)| chars[i..].starts_with(lit))
+            if let Some((lit, repl)) = LITERALS.iter().find(|(lit, _)| chars[i..].starts_with(lit))
             {
                 let end = i + lit.len();
                 let next_is_ident = end < n && is_ident(chars[end]);
@@ -728,7 +726,10 @@ mod tests {
         let result = repair_tool_args("bash", args);
         // Trueness 不是合法 JSON 值，但关键是它不应被改成 "trueness" 之类；
         // 这里只断言未被错误替换为 true + 残留。
-        assert!(!result.contains("true"), "Trueness should not become true: {result}");
+        assert!(
+            !result.contains("true"),
+            "Trueness should not become true: {result}"
+        );
     }
 
     // ── unquoted keys ──

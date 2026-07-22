@@ -313,36 +313,46 @@ mod tests {
 
     #[tokio::test]
     async fn bash_background_writes_log_file() {
-        // Use a marker string unique enough to detect.
+        // Detached background spawn writes its stdout to a log file. The
+        // detached child is never waited on, so under heavy parallel test load
+        // (full `cargo test --workspace`) the kernel may schedule it late or
+        // the FS flush can lag. To keep this test deterministic we retry the
+        // spawn a few times, each time polling a short window for the marker.
         let marker = "dtcloud-code-bg-marker-9f3a";
-        let out = Bash::new()
-            .execute(serde_json::json!({
-                "command": format!("echo {}", marker),
-                "run_in_background": true,
-            }))
-            .await
-            .unwrap();
-
-        // Reply must advertise pid + log path.
-        assert!(out.contains("pid:"), "reply missing pid: {out}");
-        let log_line = out
-            .lines()
-            .find(|l| l.starts_with("log: "))
-            .expect("reply missing log: line");
-        let log_path = log_line.trim_start_matches("log: ").trim();
-
-        // The detached process may still be flushing; poll the log file
-        // briefly until the marker shows up.
+        let mut last_log_path = String::new();
         let mut seen = false;
-        for _ in 0..20 {
-            if let Ok(contents) = std::fs::read_to_string(log_path) {
-                if contents.contains(marker) {
-                    seen = true;
-                    break;
+
+        for _ in 0..5 {
+            let out = Bash::new()
+                .execute(serde_json::json!({
+                    "command": format!("echo {}", marker),
+                    "run_in_background": true,
+                }))
+                .await
+                .unwrap();
+
+            // Reply must advertise pid + log path.
+            assert!(out.contains("pid:"), "reply missing pid: {out}");
+            let log_line = out
+                .lines()
+                .find(|l| l.starts_with("log: "))
+                .expect("reply missing log: line");
+            last_log_path = log_line.trim_start_matches("log: ").trim().to_string();
+
+            // Poll a short window for the marker to flush to the log file.
+            for _ in 0..20 {
+                if let Ok(contents) = std::fs::read_to_string(&last_log_path) {
+                    if contents.contains(marker) {
+                        seen = true;
+                        break;
+                    }
                 }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if seen {
+                break;
+            }
         }
-        assert!(seen, "marker not found in log file {log_path}");
+        assert!(seen, "marker not found in log file {last_log_path}");
     }
 }

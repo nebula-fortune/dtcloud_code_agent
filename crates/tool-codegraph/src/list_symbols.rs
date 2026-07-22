@@ -54,60 +54,99 @@ fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
         vec![
             (
                 "fn",
-                Regex::new(r"^\s*(pub\s+)?(async\s+)?fn\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(pub\s+)?(async\s+)?fn\s+(\w+)")
+                    .expect("valid static regex literal"),
             ),
             (
                 "struct",
-                Regex::new(r"^\s*(pub\s+)?struct\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(pub\s+)?struct\s+(\w+)").expect("valid static regex literal"),
             ),
-            ("enum", Regex::new(r"^\s*(pub\s+)?enum\s+(\w+)").unwrap()),
-            ("trait", Regex::new(r"^\s*(pub\s+)?trait\s+(\w+)").unwrap()),
+            (
+                "enum",
+                Regex::new(r"^\s*(pub\s+)?enum\s+(\w+)").expect("valid static regex literal"),
+            ),
+            (
+                "trait",
+                Regex::new(r"^\s*(pub\s+)?trait\s+(\w+)").expect("valid static regex literal"),
+            ),
             (
                 "impl",
-                Regex::new(r"^\s*impl\s+(<[^>]+>\s+)?(\w+)").unwrap(),
+                Regex::new(r"^\s*impl\s+(<[^>]+>\s+)?(\w+)").expect("valid static regex literal"),
             ),
-            ("mod", Regex::new(r"^\s*(pub\s+)?mod\s+(\w+)").unwrap()),
-            ("type", Regex::new(r"^\s*(pub\s+)?type\s+(\w+)").unwrap()),
-            ("const", Regex::new(r"^\s*(pub\s+)?const\s+(\w+)").unwrap()),
+            (
+                "mod",
+                Regex::new(r"^\s*(pub\s+)?mod\s+(\w+)").expect("valid static regex literal"),
+            ),
+            (
+                "type",
+                Regex::new(r"^\s*(pub\s+)?type\s+(\w+)").expect("valid static regex literal"),
+            ),
+            (
+                "const",
+                Regex::new(r"^\s*(pub\s+)?const\s+(\w+)").expect("valid static regex literal"),
+            ),
             (
                 "static",
-                Regex::new(r"^\s*(pub\s+)?static\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(pub\s+)?static\s+(\w+)").expect("valid static regex literal"),
             ),
         ]
     });
     static PYTHON: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
         vec![
-            ("def", Regex::new(r"^\s*(async\s+)?def\s+(\w+)").unwrap()),
-            ("class", Regex::new(r"^\s*class\s+(\w+)").unwrap()),
+            (
+                "def",
+                Regex::new(r"^\s*(async\s+)?def\s+(\w+)").expect("valid static regex literal"),
+            ),
+            (
+                "class",
+                Regex::new(r"^\s*class\s+(\w+)").expect("valid static regex literal"),
+            ),
         ]
     });
     static JS: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
         vec![
             (
                 "function",
-                Regex::new(r"^\s*(export\s+)?(async\s+)?function\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(export\s+)?(async\s+)?function\s+(\w+)")
+                    .expect("valid static regex literal"),
             ),
             (
                 "class",
-                Regex::new(r"^\s*(export\s+)?class\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(export\s+)?class\s+(\w+)").expect("valid static regex literal"),
             ),
             (
                 "const",
-                Regex::new(r"^\s*(export\s+)?const\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(export\s+)?const\s+(\w+)").expect("valid static regex literal"),
             ),
             (
                 "interface",
-                Regex::new(r"^\s*(export\s+)?interface\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(export\s+)?interface\s+(\w+)")
+                    .expect("valid static regex literal"),
             ),
-            ("type", Regex::new(r"^\s*(export\s+)?type\s+(\w+)").unwrap()),
+            (
+                "type",
+                Regex::new(r"^\s*(export\s+)?type\s+(\w+)").expect("valid static regex literal"),
+            ),
         ]
     });
     static GO: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
         vec![
-            ("func", Regex::new(r"^\s*func\s+(\()?\s*(\w+)").unwrap()),
-            ("type", Regex::new(r"^\s*type\s+(\w+)").unwrap()),
-            ("var", Regex::new(r"^\s*var\s+(\w+)").unwrap()),
-            ("const", Regex::new(r"^\s*const\s+(\w+)").unwrap()),
+            (
+                "func",
+                Regex::new(r"^\s*func\s+(\()?\s*(\w+)").expect("valid static regex literal"),
+            ),
+            (
+                "type",
+                Regex::new(r"^\s*type\s+(\w+)").expect("valid static regex literal"),
+            ),
+            (
+                "var",
+                Regex::new(r"^\s*var\s+(\w+)").expect("valid static regex literal"),
+            ),
+            (
+                "const",
+                Regex::new(r"^\s*const\s+(\w+)").expect("valid static regex literal"),
+            ),
         ]
     });
     static JVM: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
@@ -115,15 +154,17 @@ fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
             (
                 "fn",
                 Regex::new(r"^\s*(public|private|protected|static|\s)*\s+\w+\s+(\w+)\s*\(")
-                    .unwrap(),
+                    .expect("valid static regex literal"),
             ),
             (
                 "class",
-                Regex::new(r"^\s*(public|private|\s)*class\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(public|private|\s)*class\s+(\w+)")
+                    .expect("valid static regex literal"),
             ),
             (
                 "interface",
-                Regex::new(r"^\s*(public|private|\s)*interface\s+(\w+)").unwrap(),
+                Regex::new(r"^\s*(public|private|\s)*interface\s+(\w+)")
+                    .expect("valid static regex literal"),
             ),
         ]
     });

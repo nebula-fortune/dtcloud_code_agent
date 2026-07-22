@@ -56,7 +56,9 @@ pub fn expand_env_vars(input: &str) -> String {
                     chars.next(); // consume '}'
                     break;
                 }
-                var_spec.push(chars.next().unwrap());
+                if let Some(nc) = chars.next() {
+                    var_spec.push(nc);
+                }
             }
             result.push_str(&resolve_var_spec(&var_spec));
         } else {
@@ -98,19 +100,22 @@ impl MockTransport {
     pub fn enqueue(&self, method: &str, response: Value) {
         self.responses
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push((method.to_string(), response));
     }
 
     pub fn mark_unknown(&self, method: &str) {
         self.unknown_methods
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(method.to_string());
     }
 
     pub fn pending(&self) -> usize {
-        self.responses.lock().unwrap().len()
+        self.responses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 }
 
@@ -126,13 +131,13 @@ impl Transport for MockTransport {
         if self
             .unknown_methods
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .any(|m| m == method)
         {
             return Err(format!("method not found: {method}"));
         }
-        let mut queue = self.responses.lock().unwrap();
+        let mut queue = self.responses.lock().unwrap_or_else(|e| e.into_inner());
         let idx = queue
             .iter()
             .position(|(m, _)| m == method)

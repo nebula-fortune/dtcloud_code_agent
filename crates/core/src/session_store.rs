@@ -23,8 +23,7 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
     if let Some(m) = DB.get() {
         return Ok(m);
     }
-    let conn = rusqlite::Connection::open(db_path())
-        .map_err(|e| format!("open db failed: {e}"))?;
+    let conn = rusqlite::Connection::open(db_path()).map_err(|e| format!("open db failed: {e}"))?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS sessions (
             id          TEXT NOT NULL,
@@ -49,12 +48,21 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
             PRIMARY KEY (session_id, seq)
         );
         CREATE INDEX IF NOT EXISTS idx_archived_session ON archived_messages(session_id);",
-    ).map_err(|e| format!("init schema failed: {e}"))?;
+    )
+    .map_err(|e| format!("init schema failed: {e}"))?;
     // Schema migration: ADD COLUMN has no IF NOT EXISTS in SQLite — must
     // run each as a separate statement (execute_batch is atomic: if the
     // first fails the second never runs).
-    conn.execute("ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''", []).ok();
-    conn.execute("ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0", []).ok();
+    conn.execute(
+        "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+        [],
+    )
+    .ok();
+    conn.execute(
+        "ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0",
+        [],
+    )
+    .ok();
     // get_or_try_init 是 unstable，用 set + get 两步走（set 失败说明并发竞争，
     // 直接 get 即可）。
     let _ = DB.set(Mutex::new(conn));
@@ -347,7 +355,10 @@ pub fn delete_session(id: &str) -> std::io::Result<()> {
     with_db(|conn| {
         // Also remove any archived messages for this session so /drop fully
         // cleans up both the live and the compacted-out history.
-        conn.execute("DELETE FROM archived_messages WHERE session_id = ?1", rusqlite::params![id])?;
+        conn.execute(
+            "DELETE FROM archived_messages WHERE session_id = ?1",
+            rusqlite::params![id],
+        )?;
         conn.execute("DELETE FROM sessions WHERE id = ?1", rusqlite::params![id])?;
         Ok(())
     })

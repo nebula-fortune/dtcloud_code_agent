@@ -49,7 +49,16 @@ pub fn init_registry() -> Result<RegistryConn> {
 /// Used by tests to avoid concurrent access to the shared database.
 pub fn init_registry_at(db_path: std::path::PathBuf) -> Result<RegistryConn> {
     use std::fs;
-    fs::create_dir_all(db_path.parent().unwrap()).map_err(|e| {
+    let parent = db_path.parent().ok_or_else(|| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ffi::ErrorCode::Unknown,
+                extended_code: 0,
+            },
+            Some(format!("db path has no parent dir: {}", db_path.display())),
+        )
+    })?;
+    fs::create_dir_all(parent).map_err(|e| {
         rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error {
                 code: rusqlite::ffi::ErrorCode::Unknown,
@@ -206,16 +215,15 @@ mod tests {
         let dir = tempdir().expect("temp dir");
         let path = dir.path().join("registry.db");
         // Hold dir alive by dropping it at end of conn scope
-        init_registry_at(path)
-            .unwrap_or_else(|_| {
-                // Fallback: if tempdir failed, use unique path with nanos
-                let unique = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos();
-                let fallback = std::env::temp_dir().join(format!("task-reg-test-{unique}.db"));
-                init_registry_at(fallback).expect("registry init")
-            })
+        init_registry_at(path).unwrap_or_else(|_| {
+            // Fallback: if tempdir failed, use unique path with nanos
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let fallback = std::env::temp_dir().join(format!("task-reg-test-{unique}.db"));
+            init_registry_at(fallback).expect("registry init")
+        })
     }
 
     #[test]
@@ -258,7 +266,10 @@ mod tests {
         update_status(&conn, "test-002", "running").expect("update");
         let t = get_task(&conn, "test-002").expect("get").unwrap();
         assert_eq!(t.status, "running");
-        assert!(t.finished_at.is_none(), "running should not set finished_at");
+        assert!(
+            t.finished_at.is_none(),
+            "running should not set finished_at"
+        );
 
         update_status(&conn, "test-002", "done").expect("update");
         let t = get_task(&conn, "test-002").expect("get").unwrap();
@@ -286,7 +297,10 @@ mod tests {
 
         // First claim on a pending task wins.
         assert!(claim_task(&conn, "claim-001").expect("claim 1"));
-        assert_eq!(get_task(&conn, "claim-001").unwrap().unwrap().status, "running");
+        assert_eq!(
+            get_task(&conn, "claim-001").unwrap().unwrap().status,
+            "running"
+        );
 
         // Second claim on the same task loses (no longer pending).
         assert!(!claim_task(&conn, "claim-001").expect("claim 2"));
@@ -305,7 +319,11 @@ mod tests {
             let task = TaskRecord {
                 id: format!("list-{:03}", i),
                 type_name: "install".to_string(),
-                status: if i == 2 { "done".to_string() } else { "pending".to_string() },
+                status: if i == 2 {
+                    "done".to_string()
+                } else {
+                    "pending".to_string()
+                },
                 payload: "".to_string(),
                 parent_id: None,
                 session_id: None,

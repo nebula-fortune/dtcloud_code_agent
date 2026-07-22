@@ -197,12 +197,17 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
         let output = match tokio::time::timeout(
             tokio::time::Duration::from_secs(300),
             validate_future,
-        ).await {
-            Ok(result) => result.map_err(|e| CoreError::ToolError(format!("执行 odoo-bin 失败: {e}")))?,
+        )
+        .await
+        {
+            Ok(result) => {
+                result.map_err(|e| CoreError::ToolError(format!("执行 odoo-bin 失败: {e}")))?
+            }
             Err(_) => {
                 return Err(CoreError::ToolError(
                     "模块安装/更新超时（300秒），可能原因: 数据库锁、网络下载依赖、死循环。\n\
-                     建议: 检查 PostgreSQL 是否正常运行，或增加 max_steps 后重试。".into()
+                     建议: 检查 PostgreSQL 是否正常运行，或增加 max_steps 后重试。"
+                        .into(),
                 ));
             }
         };
@@ -239,10 +244,17 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             if has_error {
                 Ok(format!("⚠ {label}模块 '{}' 时出现错误（exit 0 但输出含 traceback）:\n\n{result}{server_hint}", args.module))
             } else {
-                Ok(format!("✅ 模块 '{}' {label}成功\n\n{result}{server_hint}", args.module))
+                Ok(format!(
+                    "✅ 模块 '{}' {label}成功\n\n{result}{server_hint}",
+                    args.module
+                ))
             }
         } else {
-            Ok(format!("❌ 模块 '{}' {label}失败 (exit code: {}):\n\n{result}", args.module, output.status.code().unwrap_or(-1)))
+            Ok(format!(
+                "❌ 模块 '{}' {label}失败 (exit code: {}):\n\n{result}",
+                args.module,
+                output.status.code().unwrap_or(-1)
+            ))
         }
     }
 }

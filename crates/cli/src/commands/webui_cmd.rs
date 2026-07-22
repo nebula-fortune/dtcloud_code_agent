@@ -54,12 +54,16 @@ pub async fn webui(
         .parse()
         .map_err(|e| anyhow::anyhow!("invalid address: {e}"))?;
 
-    let state = crate::commands::serve::AppState { manager, registry, config: Arc::new(config) };
+    let state = crate::commands::serve::AppState {
+        manager,
+        registry,
+        config: Arc::new(config),
+    };
     let app = crate::commands::serve::build_app(state);
 
     // Bind and start serving.
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
-    let actual_port = listener.local_addr().unwrap().port();
+    let actual_port = listener.local_addr()?.port();
     let serve_url = format!("http://127.0.0.1:{actual_port}/?token={token}");
 
     eprintln!("\x1b[1mDTCloud 编程智能体 WebUI\x1b[0m");

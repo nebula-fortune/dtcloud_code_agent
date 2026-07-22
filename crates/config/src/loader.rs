@@ -235,7 +235,10 @@ fn merge_into(base: &mut Config, overlay: Config) {
         base.mcp_servers = overlay.mcp_servers;
     }
     // skill_compat: merge if overlay differs from defaults (all true).
-    if !overlay.skill_compat.opencode || !overlay.skill_compat.claude || !overlay.skill_compat.agents {
+    if !overlay.skill_compat.opencode
+        || !overlay.skill_compat.claude
+        || !overlay.skill_compat.agents
+    {
         base.skill_compat = overlay.skill_compat;
     }
 }

@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 /// Cached call-extraction regex (see `trace_callers` for rationale).
-static CALL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
+static CALL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").expect("valid static regex literal"));
 
 pub struct TraceCallees;
 

@@ -61,7 +61,12 @@ pub fn server_for_extension(ext: &str) -> Option<LanguageServer> {
             name: "pyright-langserver",
             command: "pyright-langserver",
             args: &["--stdio"],
-            root_markers: &["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"],
+            root_markers: &[
+                "pyproject.toml",
+                "setup.py",
+                "setup.cfg",
+                "requirements.txt",
+            ],
             install_hint: "npm install -g pyright   (or: pip install pyright)",
         },
         // Go.
@@ -85,8 +90,14 @@ pub fn server_for_extension(ext: &str) -> Option<LanguageServer> {
             name: "jdtls",
             command: "jdtls",
             args: &[],
-            root_markers: &["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle"],
-            install_hint: "install Eclipse JDT Language Server (https://github.com/eclipse/eclipse.jdt.ls)",
+            root_markers: &[
+                "pom.xml",
+                "build.gradle",
+                "build.gradle.kts",
+                "settings.gradle",
+            ],
+            install_hint:
+                "install Eclipse JDT Language Server (https://github.com/eclipse/eclipse.jdt.ls)",
         },
         // C# (OmniSharp / net6+ dotnet-tools).
         "cs" => LanguageServer {
@@ -258,10 +269,7 @@ pub async fn require_on_path(server: &LanguageServer) -> Result<()> {
         .output()
         .await
         .map_err(|e| {
-            CoreError::ToolError(format!(
-                "failed to check for '{}': {e}",
-                server.command
-            ))
+            CoreError::ToolError(format!("failed to check for '{}': {e}", server.command))
         })?;
     if !which.status.success() {
         return Err(CoreError::ToolError(format!(
@@ -294,7 +302,10 @@ mod tests {
             server_for_extension("tsx").unwrap().name,
             "typescript-language-server"
         );
-        assert_eq!(server_for_extension("py").unwrap().name, "pyright-langserver");
+        assert_eq!(
+            server_for_extension("py").unwrap().name,
+            "pyright-langserver"
+        );
         assert_eq!(server_for_extension("go").unwrap().name, "gopls");
         assert_eq!(server_for_extension("cpp").unwrap().name, "clangd");
         assert_eq!(server_for_extension("java").unwrap().name, "jdtls");
@@ -310,10 +321,7 @@ mod tests {
 
     #[test]
     fn server_for_file_uses_extension() {
-        assert_eq!(
-            server_for_file("/x/y/z.go").unwrap().name,
-            "gopls"
-        );
+        assert_eq!(server_for_file("/x/y/z.go").unwrap().name, "gopls");
         assert!(server_for_file("README").is_none());
     }
 

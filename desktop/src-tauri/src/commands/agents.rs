@@ -1,0 +1,299 @@
+//! Agent / Subagent 管理命令。
+
+use crate::commands::agent::build_agent_components;
+use crate::commands::state::AppState;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager};
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct AgentInfo {
+    pub name: String,
+    pub description: String,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub system_prompt: String,
+    pub is_builtin: bool,
+    pub is_subagent: bool,
+}
+
+/// 列出所有 Agent（内置 + 自定义）。
+#[tauri::command]
+pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
+    let mut agents = Vec::new();
+
+    // 内置 agents
+    agents.push(AgentInfo {
+        name: "build".into(),
+        description: "全权限构建模式 — 读写文件、运行命令".into(),
+        model: None,
+        provider: None,
+        system_prompt: "Full-access build agent.".into(),
+        is_builtin: true,
+        is_subagent: false,
+    });
+    agents.push(AgentInfo {
+        name: "plan".into(),
+        description: "只读规划模式 — 探查代码并生成计划".into(),
+        model: None,
+        provider: None,
+        system_prompt: "Read-only plan agent.".into(),
+        is_builtin: true,
+        is_subagent: false,
+    });
+    agents.push(AgentInfo {
+        name: "general".into(),
+        description: "通用助手 — 回答问题、提供建议".into(),
+        model: None,
+        provider: None,
+        system_prompt: "General assistant.".into(),
+        is_builtin: true,
+        is_subagent: false,
+    });
+    agents.push(AgentInfo {
+        name: "explore".into(),
+        description: "代码探索 — 快速浏览项目结构".into(),
+        model: None,
+        provider: None,
+        system_prompt: "Code explorer subagent.".into(),
+        is_builtin: true,
+        is_subagent: true,
+    });
+
+    // 自定义 agents（从 .dtcloud-code/agents/ 加载）
+    let home = std::env::var("HOME").unwrap_or_default();
+    let custom_dirs = [
+        format!("{home}/.dtcloud-code/agents"),
+        ".dtcloud-code/agents".to_string(),
+    ];
+
+    for dir in &custom_dirs {
+        let dir_path = Path::new(dir);
+        if !dir_path.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = std::fs::read_dir(dir_path) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.ends_with(".md") {
+                    continue;
+                }
+                let agent_name = name.trim_end_matches(".md").to_string();
+                let content = std::fs::read_to_string(&path).unwrap_or_default();
+                let (desc, model, provider, prompt) = parse_agent_md(&content);
+                agents.push(AgentInfo {
+                    name: agent_name,
+                    description: desc,
+                    model,
+                    provider,
+                    system_prompt: prompt,
+                    is_builtin: false,
+                    is_subagent: false,
+                });
+            }
+        }
+    }
+
+    Ok(agents)
+}
+
+/// 解析 agent markdown 文件（frontmatter + body）。
+fn parse_agent_md(content: &str) -> (String, Option<String>, Option<String>, String) {
+    let mut desc = String::new();
+    let mut model = None;
+    let mut provider = None;
+    let mut prompt = String::new();
+
+    if content.starts_with("---") {
+        let parts: Vec<&str> = content.splitn(3, "---").collect();
+        if parts.len() >= 3 {
+            let frontmatter = parts[1];
+            prompt = parts[2].trim().to_string();
+            for line in frontmatter.lines() {
+                let line = line.trim();
+                if let Some(v) = line.strip_prefix("description:") {
+                    desc = v.trim().trim_matches('"').to_string();
+                } else if let Some(v) = line.strip_prefix("model:") {
+                    model = Some(v.trim().trim_matches('"').to_string());
+                } else if let Some(v) = line.strip_prefix("provider:") {
+                    provider = Some(v.trim().trim_matches('"').to_string());
+                }
+            }
+        }
+    } else {
+        prompt = content.to_string();
+        // 第一段作为描述
+        desc = content.lines().next().unwrap_or("").trim().to_string();
+    }
+
+    (desc, model, provider, prompt)
+}
+
+/// 创建自定义 Agent。
+#[tauri::command]
+pub async fn create_agent(
+    name: String,
+    description: String,
+    system_prompt: String,
+    model: Option<String>,
+) -> Result<(), String> {
+    let dir = ".dtcloud-code/agents";
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败: {e}"))?;
+
+    let path = format!("{dir}/{name}.md");
+    let mut content = String::new();
+    content.push_str("---\n");
+    content.push_str(&format!("description: \"{description}\"\n"));
+    if let Some(m) = &model {
+        content.push_str(&format!("model: \"{m}\"\n"));
+    }
+    content.push_str("---\n\n");
+    content.push_str(&system_prompt);
+
+    std::fs::write(&path, content).map_err(|e| format!("写入失败: {e}"))?;
+    Ok(())
+}
+
+/// 删除自定义 Agent。
+#[tauri::command]
+pub async fn delete_agent(name: String) -> Result<(), String> {
+    let path = format!(".dtcloud-code/agents/{name}.md");
+    if Path::new(&path).exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("删除失败: {e}"))?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[allow(dead_code)]
+pub struct SubagentTask {
+    pub id: String,
+    pub name: String,
+    pub task: String,
+    pub status: String,
+    pub result: String,
+}
+
+/// 调用子智能体执行特定任务。
+///
+/// 子智能体在独立上下文中运行，适合模块化任务。
+#[tauri::command]
+pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> Result<(), String> {
+    let task_id = format!(
+        "sub-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+    );
+
+    let _ = app.emit(
+        "subagent-event",
+        serde_json::json!({
+            "event_type": "start",
+            "id": task_id,
+            "agent": agent_name,
+            "task": task,
+        }),
+    );
+
+    // 根据子 Agent 类型选择系统提示
+    let system_prompt = match agent_name.as_str() {
+        "search" => "You are a code search subagent. Find relevant code, files, and symbols. Report findings concisely.",
+        "review" => "You are a code review subagent. Review code for bugs, security issues, and best practices.",
+        "test" => "You are a testing subagent. Write and run tests for the given code.",
+        "docs" => "You are a documentation subagent. Generate or improve documentation.",
+        "security" => "You are a security audit subagent. Identify security vulnerabilities.",
+        _ => "You are a helpful subagent. Complete the assigned task.",
+    };
+
+    let state = app.state::<AppState>();
+    let (provider, registry) = build_agent_components(&state.mcp_manager).await?;
+
+    let session_id = dtcloud_code_core::session_store::new_session_id();
+    let full_prompt = dtcloud_code_core::project_instructions::build_system_prompt(system_prompt);
+
+    let agent_config = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 5,
+        system_prompt: full_prompt,
+        session_id,
+        max_subagent_depth: 0,
+        context_window: 0,
+        auto_mode: false,
+    };
+
+    let (tx, mut rx) =
+        tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
+        .with_chunk_sender(tx);
+
+    // 只读沙箱（子 Agent 默认只读）
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".into());
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
+    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+
+    // 转发事件
+    let app_fwd = app.clone();
+    let task_id_clone = task_id.clone();
+    let forwarder = tokio::spawn(async move {
+        use dtcloud_code_core::agent::StreamEvent;
+        let mut full_text = String::new();
+        while let Some(event) = rx.recv().await {
+            match event {
+                StreamEvent::TextDelta(t) => {
+                    full_text.push_str(&t);
+                    let _ = app_fwd.emit(
+                        "subagent-event",
+                        serde_json::json!({
+                            "event_type": "text",
+                            "id": task_id_clone,
+                            "data": t,
+                        }),
+                    );
+                }
+                StreamEvent::Done => {
+                    let _ = app_fwd.emit(
+                        "subagent-event",
+                        serde_json::json!({
+                            "event_type": "done",
+                            "id": task_id_clone,
+                            "result": full_text,
+                        }),
+                    );
+                }
+                StreamEvent::Error(e) => {
+                    let _ = app_fwd.emit(
+                        "subagent-event",
+                        serde_json::json!({
+                            "event_type": "error",
+                            "id": task_id_clone,
+                            "data": e,
+                        }),
+                    );
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let _ = agent.run(&task).await;
+    let _ = forwarder.await;
+
+    Ok(())
+}
+
+/// 列出可用的子智能体类型。
+#[tauri::command]
+pub async fn list_subagents() -> Result<Vec<serde_json::Value>, String> {
+    Ok(vec![
+        serde_json::json!({ "name": "search", "icon": "🔍", "desc": "代码搜索 — 快速定位代码、文件、符号" }),
+        serde_json::json!({ "name": "review", "icon": "🔬", "desc": "代码审查 — 检查 bug、安全、最佳实践" }),
+        serde_json::json!({ "name": "test", "icon": "🧪", "desc": "测试生成 — 编写和运行测试" }),
+        serde_json::json!({ "name": "docs", "icon": "📖", "desc": "文档生成 — 创建或改进文档" }),
+        serde_json::json!({ "name": "security", "icon": "🔐", "desc": "安全审计 — 识别安全漏洞" }),
+    ])
+}

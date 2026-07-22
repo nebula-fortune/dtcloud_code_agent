@@ -15,10 +15,10 @@
 //! - Configure App ID and App Secret via env vars or config:
 //!   FEISHU_APP_ID=cli_xxx FEISHU_APP_SECRET=xxx dtcode feishu
 
+use dtcloud_code_core::error::Result as CoreResult;
+use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
-use dtcloud_code_core::error::Result as CoreResult;
 
 // ── Shared state for the Feishu webhook server ───────────────────────────────
 
@@ -67,7 +67,8 @@ impl AgentFactory for FeishuAgentFactory {
             agent = agent.with_permission_gate_arc(Some(gate));
         }
         agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
-        agent = agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
+        agent =
+            agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
         agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
         agent = agent.with_webhooks(crate::commands::build_webhooks(&self.config));
         Ok(agent)
@@ -223,9 +224,7 @@ impl FeishuEvent {
                         for row in arr {
                             if let Some(elements) = row.as_array() {
                                 for elem in elements {
-                                    if let Some(text) =
-                                        elem.get("text").and_then(|v| v.as_str())
-                                    {
+                                    if let Some(text) = elem.get("text").and_then(|v| v.as_str()) {
                                         texts.push(text.to_string());
                                     }
                                 }
@@ -296,16 +295,22 @@ where
         _state: &S,
     ) -> Result<Self, Self::Rejection> {
         let response_url = extract_response_url(&req);
-        let body_bytes = axum::body::to_bytes(req.into_body(), 1024 * 1024).await.map_err(|e| {
-            tracing::error!("Failed to read request body: {}", e);
-            axum::Json(serde_json::json!({ "error": "failed to read body" }))
-        }).unwrap_or_default();
+        let body_bytes = axum::body::to_bytes(req.into_body(), 1024 * 1024)
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to read request body: {}", e);
+                axum::Json(serde_json::json!({ "error": "failed to read body" }))
+            })
+            .unwrap_or_default();
 
         let payload: serde_json::Value =
             serde_json::from_slice(&body_bytes).unwrap_or(serde_json::json!({}));
         let event = FeishuEvent::parse(&payload);
 
-        Ok(Self { event, response_url })
+        Ok(Self {
+            event,
+            response_url,
+        })
     }
 }
 
@@ -343,9 +348,11 @@ async fn verify_handler(
 /// and replies via `response_url` (from event headers) or messages API.
 async fn message_handler(
     axum::extract::State(state): axum::extract::State<FeishuAppState>,
-    FeishuMessage { event, response_url }: FeishuMessage,
+    FeishuMessage {
+        event,
+        response_url,
+    }: FeishuMessage,
 ) -> axum::Json<serde_json::Value> {
-
     if event.message_text.trim().is_empty() {
         return axum::Json(serde_json::json!({
             "error": "empty message content",
@@ -523,9 +530,7 @@ pub async fn feishu(
 
     let app = build_feishu_app(state);
 
-    eprintln!(
-        "\x1b[1mDTCloud 编程智能体 Feishu\x1b[0m — 飞书消息机器人"
-    );
+    eprintln!("\x1b[1mDTCloud 编程智能体 Feishu\x1b[0m — 飞书消息机器人");
     eprintln!("监听中: http://{addr}/api/feishu/webhook");
     eprintln!("健康检查: http://{addr}/api/feishu/health");
     eprintln!(
@@ -573,7 +578,10 @@ mod tests {
             }
         });
         let ev = FeishuEvent::parse(&payload);
-        assert_eq!(ev.chat_id, "feishu-default", "missing chat_id must fall back");
+        assert_eq!(
+            ev.chat_id, "feishu-default",
+            "missing chat_id must fall back"
+        );
     }
 
     #[test]

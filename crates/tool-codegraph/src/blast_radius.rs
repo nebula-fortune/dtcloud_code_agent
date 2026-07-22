@@ -276,7 +276,8 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
     deps
 }
 
-static JS_IMPORT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).unwrap());
+static JS_IMPORT_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).expect("valid static regex literal"));
 
 #[cfg(test)]
 mod tests {
@@ -441,7 +442,10 @@ mod tests {
 
         assert!(out.contains("Direct dependents (depth 1): 1"), "got: {out}");
         assert!(out.contains("→ mid.rs"), "got: {out}");
-        assert!(out.contains("Indirect dependents (depth 2): 1"), "got: {out}");
+        assert!(
+            out.contains("Indirect dependents (depth 2): 1"),
+            "got: {out}"
+        );
         assert!(out.contains("→ top.rs"), "got: {out}");
         assert!(out.contains("Deeper dependents (depth 3): 0"), "got: {out}");
         assert!(out.contains("Total impacted files: 2"), "got: {out}");

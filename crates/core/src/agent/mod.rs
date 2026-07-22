@@ -396,9 +396,9 @@ impl Agent {
                             )));
                         }
                     }
+                }
             }
         }
-    }
 
         Ok(())
     }
@@ -478,12 +478,7 @@ impl Agent {
     /// reason to stderr (one-shot mode only), persists + pushes a `Tool`
     /// message marked `is_error: true`, and records the blocked attempt in the
     /// loop-guard window so the next identical call still sees it.
-    async fn reject_tool(
-        &mut self,
-        tc: &crate::message::ToolCall,
-        reason: &str,
-        render: bool,
-    ) {
+    async fn reject_tool(&mut self, tc: &crate::message::ToolCall, reason: &str, render: bool) {
         if render {
             eprintln!(
                 "  \x1b[33m⊗ blocked\x1b[0m {}",
@@ -514,7 +509,9 @@ impl Agent {
         // 在 task_local 作用域内执行本轮对话，使 todowrite / skills 等能读到
         // 当前 agent 的 session_id（替代进程级 env var，消除并发竞态）。
         let session_id = self.config.session_id.clone();
-        crate::SESSION_ID.scope(session_id, self.run_inner(input)).await
+        crate::SESSION_ID
+            .scope(session_id, self.run_inner(input))
+            .await
     }
 
     async fn run_inner(&mut self, input: &str) -> Result<()> {
@@ -1283,7 +1280,12 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
     }
 
     /// Execute subagent in a separate `dtcode task-run` process via the task chain.
-    async fn execute_cross_process_subagent(&self, role: &str, task: &str, _bg: bool) -> Result<String> {
+    async fn execute_cross_process_subagent(
+        &self,
+        role: &str,
+        task: &str,
+        _bg: bool,
+    ) -> Result<String> {
         use crate::task_dispatcher::{self, TaskWatcher};
         use crate::task_registry;
         use uuid::Uuid;
@@ -1343,31 +1345,44 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
             Some(json) => {
                 let event: serde_json::Value = serde_json::from_str(&json)
                     .map_err(|e| CoreError::ToolError(format!("parse event failed: {e}")))?;
-                let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
+                let event_type = event
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
                 match event_type {
-                    "done" => Ok(format!("[cross-process subagent] Task {task_id} completed successfully")),
+                    "done" => Ok(format!(
+                        "[cross-process subagent] Task {task_id} completed successfully"
+                    )),
                     "blocked" => {
                         // User-first: the task-runner hit an error and wrote a blocked event.
                         // The orchestrator (caller) displays this to the user and offers
                         // retry/repair/skip/abort options. After a configurable timeout
                         // (default 10 min in orchestrator), it escalates to hard error.
-                        let reason = event.get("reason").and_then(|v| v.as_str()).unwrap_or("unknown");
+                        let reason = event
+                            .get("reason")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("unknown");
                         Err(CoreError::ToolError(
                             format!("[cross-process subagent] Task {task_id} blocked: {reason}. User intervention required.")
                         ))
                     }
                     "error" => {
-                        let msg = event.get("error").and_then(|v| v.as_str()).unwrap_or("unknown error");
-                        Err(CoreError::ToolError(
-                            format!("[cross-process subagent] Task {task_id} failed: {msg}")
-                        ))
+                        let msg = event
+                            .get("error")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("unknown error");
+                        Err(CoreError::ToolError(format!(
+                            "[cross-process subagent] Task {task_id} failed: {msg}"
+                        )))
                     }
-                    _ => Ok(format!("[cross-process subagent] Task {task_id} returned: {event_type}")),
+                    _ => Ok(format!(
+                        "[cross-process subagent] Task {task_id} returned: {event_type}"
+                    )),
                 }
             }
-            None => Err(CoreError::ToolError(
-                format!("[cross-process subagent] Task {task_id} timed out after 30 minutes")
-            )),
+            None => Err(CoreError::ToolError(format!(
+                "[cross-process subagent] Task {task_id} timed out after 30 minutes"
+            ))),
         }
     }
 
@@ -1574,7 +1589,10 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
         let dtcloud_files: Vec<&String> = self
             .files_edited_this_turn
             .iter()
-            .filter(|f| f.contains("addons_ai/") && (f.ends_with(".py") || f.ends_with(".xml") || f.ends_with(".csv")))
+            .filter(|f| {
+                f.contains("addons_ai/")
+                    && (f.ends_with(".py") || f.ends_with(".xml") || f.ends_with(".csv"))
+            })
             .collect();
 
         let verify_msg = if !dtcloud_files.is_empty() && crate::dtcloud::detect_dtcloud() {
@@ -1590,7 +1608,10 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 .collect();
             let unique_modules: Vec<String> = {
                 let mut seen = std::collections::HashSet::new();
-                modules.into_iter().filter(|m| seen.insert(m.clone())).collect()
+                modules
+                    .into_iter()
+                    .filter(|m| seen.insert(m.clone()))
+                    .collect()
             };
             let module_list = unique_modules.join(", ");
             format!(
@@ -1768,9 +1789,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
     /// plan is self-contained so the handler can drop the lock, run the LLM
     /// summarize via [`crate::compaction::summarize_folded`] with a cloned
     /// provider Arc, then re-lock and call [`Agent::compact_apply`].
-    pub async fn compact_plan(
-        &self,
-    ) -> Result<Option<crate::compaction::CompactionPlan>> {
+    pub async fn compact_plan(&self) -> Result<Option<crate::compaction::CompactionPlan>> {
         let config = crate::compaction::manual_config();
         crate::compaction::plan_and_archive(&self.session, &config, Some(&self.config.session_id))
             .await

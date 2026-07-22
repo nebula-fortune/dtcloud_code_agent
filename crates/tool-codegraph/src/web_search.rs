@@ -64,8 +64,8 @@ impl Tool for WebSearch {
         }
 
         // 流式读取响应体，最多 MAX_BODY_BYTES 字节，避免超大响应导致 OOM。
-        let body_resp = crate::web_http::read_body_capped(resp, crate::web_http::MAX_BODY_BYTES)
-            .await?;
+        let body_resp =
+            crate::web_http::read_body_capped(resp, crate::web_http::MAX_BODY_BYTES).await?;
         let html = String::from_utf8_lossy(&body_resp.bytes).into_owned();
 
         // Parse results from DDG HTML.
@@ -118,11 +118,15 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
 }
 
 static RESULT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#).unwrap()
+    Regex::new(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#)
+        .expect("valid static regex literal")
 });
-static SNIPPET_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#).unwrap());
-static LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"href="(https?://[^"]*)""#).unwrap());
+static SNIPPET_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#)
+        .expect("valid static regex literal")
+});
+static LINK_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"href="(https?://[^"]*)""#).expect("valid static regex literal"));
 
 mod urlencoding {
     pub fn encode(s: &str) -> String {

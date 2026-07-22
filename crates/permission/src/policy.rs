@@ -397,8 +397,14 @@ mod tests {
         // 规则 specifier 必须同样归一化，否则 `Bash(rm -rf:*)` 永远匹配不上 `rm`，
         // deny 规则静默失效。
         let r = Rule::from_str("Bash(rm -rf:*)").unwrap();
-        assert!(r.matches("Bash", "rm"), "rm -rf:* should match normalized rm");
-        assert!(!r.matches("Bash", "ls"), "should not match unrelated command");
+        assert!(
+            r.matches("Bash", "rm"),
+            "rm -rf:* should match normalized rm"
+        );
+        assert!(
+            !r.matches("Bash", "ls"),
+            "should not match unrelated command"
+        );
         // `git push:*` 仍正常匹配 `git push`（无 flag 时归一化保持原样）。
         let r2 = Rule::from_str("Bash(git push:*)").unwrap();
         assert!(r2.matches("Bash", "git push"));

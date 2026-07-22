@@ -336,8 +336,9 @@ mod tests {
 
     #[test]
     fn message_notification_parses() {
-        let m: Message = serde_json::from_str(r#"{"method":"window/logMessage","params":{"msg":"hi"}}"#)
-            .expect("parse notification");
+        let m: Message =
+            serde_json::from_str(r#"{"method":"window/logMessage","params":{"msg":"hi"}}"#)
+                .expect("parse notification");
         match m {
             Message::Notification { method, params } => {
                 assert_eq!(method, "window/logMessage");

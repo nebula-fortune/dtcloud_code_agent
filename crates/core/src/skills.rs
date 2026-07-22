@@ -91,7 +91,11 @@ impl SkillRegistry {
     /// the process-global env (which is racy across parallel test binaries).
     pub fn load_all_from(&mut self, home: &Path, cwd: &Path) {
         // 无 config 调用方：兼容目录全开（保持旧行为）
-        self.load_all_from_with_compat(home, cwd, &dtcloud_code_config::SkillCompatConfig::default());
+        self.load_all_from_with_compat(
+            home,
+            cwd,
+            &dtcloud_code_config::SkillCompatConfig::default(),
+        );
     }
 
     /// 与 `load_all_from` 相同，但按 `SkillCompatConfig` 的开关决定是否扫描
@@ -185,10 +189,7 @@ impl SkillRegistry {
             ),
             (home.join(".claude").join("skills"), compat.claude),
             (home.join(".agents").join("skills"), compat.agents),
-            (
-                home.join(".atomcode").join("skills"),
-                compat.atomcode,
-            ),
+            (home.join(".atomcode").join("skills"), compat.atomcode),
         ];
         for (dir, enabled) in &global_compat {
             if *enabled {
@@ -1208,11 +1209,21 @@ mod tests {
         let mut reg = SkillRegistry::new();
         reg.load_builtin();
         let skills = reg.list();
-        assert!(skills.len() >= 4, "expected at least 4 builtin skills, got {}", skills.len());
+        assert!(
+            skills.len() >= 4,
+            "expected at least 4 builtin skills, got {}",
+            skills.len()
+        );
         // Check specific skills exist
         let names: Vec<_> = skills.iter().map(|s| s.name.as_str()).collect();
-        assert!(names.iter().any(|n| n.contains("dtcloud-module-dev")), "dtcloud-module-dev not found in {names:?}");
-        assert!(names.iter().any(|n| n.contains("security-reviewer")), "security-reviewer not found in {names:?}");
+        assert!(
+            names.iter().any(|n| n.contains("dtcloud-module-dev")),
+            "dtcloud-module-dev not found in {names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n.contains("security-reviewer")),
+            "security-reviewer not found in {names:?}"
+        );
     }
 
     #[test]
@@ -1222,8 +1233,11 @@ mod tests {
         let skills = reg.list();
         // All builtin skills should have builtin: prefix
         for skill in &skills {
-            assert!(skill.name.starts_with("builtin:"),
-                "builtin skill '{}' missing 'builtin:' prefix", skill.name);
+            assert!(
+                skill.name.starts_with("builtin:"),
+                "builtin skill '{}' missing 'builtin:' prefix",
+                skill.name
+            );
         }
     }
 
@@ -1233,7 +1247,10 @@ mod tests {
         reg.load_builtin();
         // Should resolve via suffix fallback (unique namespace match)
         let resolved = reg.get("dtcloud-module-dev");
-        assert!(resolved.is_some(), "bare name 'dtcloud-module-dev' should resolve");
+        assert!(
+            resolved.is_some(),
+            "bare name 'dtcloud-module-dev' should resolve"
+        );
         assert_eq!(resolved.unwrap().name, "builtin:dtcloud-module-dev");
     }
 
@@ -1241,8 +1258,13 @@ mod tests {
     fn test_builtin_skill_has_correct_metadata() {
         let mut reg = SkillRegistry::new();
         reg.load_builtin();
-        let skill = reg.get("dtcloud-module-dev").expect("dtcloud-module-dev not found");
-        assert_eq!(skill.description, "DTCloud 模块开发向导 — 从零创建符合 DTCloud 规范的模块");
+        let skill = reg
+            .get("dtcloud-module-dev")
+            .expect("dtcloud-module-dev not found");
+        assert_eq!(
+            skill.description,
+            "DTCloud 模块开发向导 — 从零创建符合 DTCloud 规范的模块"
+        );
         assert!(skill.user_invocable);
         assert!(skill.argument_hint.as_deref() == Some("<module-name>"));
         assert!(!skill.disable_model_invocation);
@@ -1349,7 +1371,8 @@ mod tests {
             argument_hint: None,
             allowed_tools: Vec::new(),
         };
-        reg.skills.insert("skills:dtcloud-module-dev".into(), user_skill);
+        reg.skills
+            .insert("skills:dtcloud-module-dev".into(), user_skill);
 
         // Both exist (different namespaces)
         let after = reg.list().len();
@@ -1357,6 +1380,9 @@ mod tests {
 
         // Bare name should be ambiguous now (two namespaces)
         let bare = reg.get("dtcloud-module-dev");
-        assert!(bare.is_none(), "bare name should be ambiguous with two namespaces");
+        assert!(
+            bare.is_none(),
+            "bare name should be ambiguous with two namespaces"
+        );
     }
 }

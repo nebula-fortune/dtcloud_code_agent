@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dtcloud-code-config",
  "dtcloud-code-core",

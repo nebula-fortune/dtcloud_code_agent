@@ -154,8 +154,8 @@ impl SessionManager {
             return false; // busy or absent — caller may retry
         }
         let id = session_id.to_string();
-        let _ = tokio::task::spawn_blocking(move || crate::session_store::delete_session(&id))
-            .await;
+        let _ =
+            tokio::task::spawn_blocking(move || crate::session_store::delete_session(&id)).await;
         true
     }
 }
@@ -333,9 +333,11 @@ mod tests {
         // Hold session A's lock (simulate a live turn)…
         let _a_guard = a.lock().await;
         // …session B's lock must be acquirable without delay (no global contention).
-        let b_guard =
-            tokio::time::timeout(Duration::from_millis(50), b.lock()).await;
-        assert!(b_guard.is_ok(), "different sessions must not contend on one another");
+        let b_guard = tokio::time::timeout(Duration::from_millis(50), b.lock()).await;
+        assert!(
+            b_guard.is_ok(),
+            "different sessions must not contend on one another"
+        );
     }
 
     #[tokio::test]
@@ -346,9 +348,11 @@ mod tests {
         // Hold the lock…
         let _a_guard = a.lock().await;
         // …a second acquire on the SAME session must wait (time out).
-        let again =
-            tokio::time::timeout(Duration::from_millis(50), a.lock()).await;
-        assert!(again.is_err(), "same session must serialize (second lock should wait)");
+        let again = tokio::time::timeout(Duration::from_millis(50), a.lock()).await;
+        assert!(
+            again.is_err(),
+            "same session must serialize (second lock should wait)"
+        );
     }
 
     #[tokio::test]

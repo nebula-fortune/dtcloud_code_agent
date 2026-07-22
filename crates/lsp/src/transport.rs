@@ -57,7 +57,7 @@ where
     loop {
         let line = read_line_crlf(reader).await?;
         match line {
-            None => return Ok(None), // EOF before any data
+            None => return Ok(None),              // EOF before any data
             Some(raw) if raw.is_empty() => break, // blank line ends headers
             Some(raw) => {
                 let text = String::from_utf8_lossy(&raw);
@@ -76,9 +76,7 @@ where
     }
 
     let n = content_length.ok_or_else(|| {
-        CoreError::ToolError(
-            "LSP header block ended without a Content-Length field".to_string(),
-        )
+        CoreError::ToolError("LSP header block ended without a Content-Length field".to_string())
     })?;
 
     if n > MAX_BODY_BYTES {

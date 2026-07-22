@@ -9,8 +9,23 @@ pub struct ReadSymbol;
 
 /// 定义关键字集合，覆盖多语言（Rust/Python/JS/Go/C/Java/...）。
 const DEF_KEYWORDS: &[&str] = &[
-    "fn", "def", "func", "function", "class", "struct", "impl", "interface",
-    "enum", "trait", "void", "const", "let", "var", "type", "sub", "procedure",
+    "fn",
+    "def",
+    "func",
+    "function",
+    "class",
+    "struct",
+    "impl",
+    "interface",
+    "enum",
+    "trait",
+    "void",
+    "const",
+    "let",
+    "var",
+    "type",
+    "sub",
+    "procedure",
 ];
 
 /// 判断字符是否为单词边界字符（非字母/数字/下划线）。
@@ -69,9 +84,7 @@ fn is_python_file(path: &str) -> bool {
 
 /// 计算行的缩进：前导空格/制表符数量（同文件内风格一致即可正确比较）。
 fn leading_indent(line: &str) -> usize {
-    line.chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .count()
+    line.chars().take_while(|c| *c == ' ' || *c == '\t').count()
 }
 
 /// 判断是否为空行（仅空白）。

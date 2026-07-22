@@ -54,8 +54,8 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
 
   const refresh = useCallback(() => {
     const iframe = iframeRef.current;
-    if (iframe) {
-      iframe.src = iframe.src;
+    if (iframe?.contentWindow) {
+      try { iframe.contentWindow.location.reload(); } catch {}
     }
   }, []);
 

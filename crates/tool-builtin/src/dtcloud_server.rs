@@ -125,7 +125,10 @@ async fn read_running_pid() -> Option<u32> {
     let pid_str = tokio::fs::read_to_string(pid_file()).await.ok()?;
     let pid: u32 = pid_str.trim().parse().ok()?;
     // Linux /proc 检测进程是否存在
-    if tokio::fs::try_exists(format!("/proc/{pid}")).await.unwrap_or(false) {
+    if tokio::fs::try_exists(format!("/proc/{pid}"))
+        .await
+        .unwrap_or(false)
+    {
         return Some(pid);
     }
     // macOS/其他: 尝试 kill -0（标准库不直接支持，用 Command 兜底）
@@ -171,14 +174,21 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
     let log_path = log_file();
     let child = Command::new(&venv_python)
         .arg(odoo_bin.to_string_lossy().as_ref())
-        .arg("-d").arg(&db_name)
-        .arg("--addons-path").arg("addons,addons_ai")
+        .arg("-d")
+        .arg(&db_name)
+        .arg("--addons-path")
+        .arg("addons,addons_ai")
         .arg("--dev=reload,qweb,xml")
-        .arg("--http-port").arg(port.to_string())
-        .arg("--db_host").arg("127.0.0.1")
-        .arg("--db_user").arg("dtcloud")
-        .arg("--db_password").arg("dtcloud")
-        .arg("--logfile").arg(log_path.to_string_lossy().as_ref())
+        .arg("--http-port")
+        .arg(port.to_string())
+        .arg("--db_host")
+        .arg("127.0.0.1")
+        .arg("--db_user")
+        .arg("dtcloud")
+        .arg("--db_password")
+        .arg("dtcloud")
+        .arg("--logfile")
+        .arg(log_path.to_string_lossy().as_ref())
         .current_dir(&framework)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -191,7 +201,11 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
     tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
     // 检查进程是否还活着
-    if tokio::fs::try_exists(format!("/proc/{pid}")).await.unwrap_or(false) || pid == 0 {
+    if tokio::fs::try_exists(format!("/proc/{pid}"))
+        .await
+        .unwrap_or(false)
+        || pid == 0
+    {
         // 写入 PID 文件
         tokio::fs::write(pid_file(), pid.to_string())
             .await
@@ -216,8 +230,17 @@ async fn start_server(port: Option<u16>, database: Option<String>) -> Result<Str
         ))
     } else {
         // 进程已退出，读取日志
-        let log = tokio::fs::read_to_string(log_file()).await.unwrap_or_default();
-        let tail: String = log.chars().rev().take(2000).collect::<String>().chars().rev().collect();
+        let log = tokio::fs::read_to_string(log_file())
+            .await
+            .unwrap_or_default();
+        let tail: String = log
+            .chars()
+            .rev()
+            .take(2000)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
         Err(CoreError::ToolError(format!(
             "dev server 启动后立即退出 (PID: {pid})。\n\
              可能原因: 数据库未启动、端口被占、模块加载错误。\n\n\
@@ -248,7 +271,9 @@ async fn stop_server() -> Result<String> {
 async fn server_status() -> Result<String> {
     match read_running_pid().await {
         Some(pid) => {
-            let log = tokio::fs::read_to_string(log_file()).await.unwrap_or_default();
+            let log = tokio::fs::read_to_string(log_file())
+                .await
+                .unwrap_or_default();
             // 取最后 30 行
             let lines: Vec<&str> = log.lines().collect();
             let tail: String = if lines.len() > 30 {
@@ -270,7 +295,10 @@ async fn server_status() -> Result<String> {
                  **最近日志** (最后 30 行):\n```\n{tail}\n```"
             ))
         }
-        None => Ok("⏸ DTCloud dev server 未运行。\n用 `dtcloud_server(action=\"start\")` 启动。".to_string()),
+        None => Ok(
+            "⏸ DTCloud dev server 未运行。\n用 `dtcloud_server(action=\"start\")` 启动。"
+                .to_string(),
+        ),
     }
 }
 
@@ -287,7 +315,9 @@ async fn restart_server(port: Option<u16>, database: Option<String>) -> Result<S
 
 /// 查看最近日志（指定行数）。
 async fn server_logs(lines: usize) -> Result<String> {
-    let log = tokio::fs::read_to_string(log_file()).await.unwrap_or_default();
+    let log = tokio::fs::read_to_string(log_file())
+        .await
+        .unwrap_or_default();
     let all_lines: Vec<&str> = log.lines().collect();
     let n = lines.min(all_lines.len());
     let tail = if all_lines.len() > n {
@@ -296,16 +326,21 @@ async fn server_logs(lines: usize) -> Result<String> {
         log.clone()
     };
     // 高亮错误行
-    let formatted: String = tail.lines().map(|line| {
-        let lower = line.to_lowercase();
-        if lower.contains("error") || lower.contains("traceback") || lower.contains("critical") {
-            format!("🔴 {line}")
-        } else if lower.contains("warning") {
-            format!("🟡 {line}")
-        } else {
-            line.to_string()
-        }
-    }).collect::<Vec<_>>().join("\n");
+    let formatted: String = tail
+        .lines()
+        .map(|line| {
+            let lower = line.to_lowercase();
+            if lower.contains("error") || lower.contains("traceback") || lower.contains("critical")
+            {
+                format!("🔴 {line}")
+            } else if lower.contains("warning") {
+                format!("🟡 {line}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
 
     Ok(format!("**最近 {n} 行日志**:\n```\n{formatted}\n```"))
 }

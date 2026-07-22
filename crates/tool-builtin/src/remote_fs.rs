@@ -123,9 +123,7 @@ pub async fn execute_ssh(target: &RemoteTarget, command: &str) -> Result<String>
         ssh.output(),
     )
     .await
-    .map_err(|_| {
-        CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s"))
-    })?
+    .map_err(|_| CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s")))?
     .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
     Ok(render(&output.stdout, &output.stderr, output.status))
 }
@@ -158,9 +156,7 @@ pub async fn execute_ssh_raw(target: &RemoteTarget, command: &str) -> Result<Str
         ssh.output(),
     )
     .await
-    .map_err(|_| {
-        CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s"))
-    })?
+    .map_err(|_| CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s")))?
     .map_err(|e| CoreError::ToolError(format!("failed to run remote command: {e}")))?;
     Ok(render_raw(&output.stdout, &output.stderr, output.status))
 }
@@ -216,9 +212,7 @@ pub async fn execute_ssh_stdin(
         child.wait_with_output(),
     )
     .await
-    .map_err(|_| {
-        CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s"))
-    })?
+    .map_err(|_| CoreError::ToolError(format!("remote ssh timed out after {REMOTE_SSH_TIMEOUT}s")))?
     .map_err(|e| CoreError::ToolError(format!("failed to await remote command: {e}")))?;
     Ok(render(&output.stdout, &output.stderr, output.status))
 }

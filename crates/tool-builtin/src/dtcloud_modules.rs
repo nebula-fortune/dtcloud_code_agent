@@ -78,9 +78,8 @@ impl dtcloud_code_core::tool::Tool for DtcloudModules {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args).map_err(|e| {
-            CoreError::ToolError(format!("invalid args: {e}"))
-        })?;
+        let args: Args = serde_json::from_value(args)
+            .map_err(|e| CoreError::ToolError(format!("invalid args: {e}")))?;
 
         // 检测 DTCloud 框架是否已安装
         if !dtcloud_code_core::dtcloud::detect_dtcloud() {
@@ -92,24 +91,21 @@ impl dtcloud_code_core::tool::Tool for DtcloudModules {
         match args.action.as_str() {
             "list" => Ok(format_module_list()),
             "detail" => {
-                let module = args
-                    .module
-                    .as_deref()
-                    .ok_or_else(|| CoreError::ToolError("action=detail requires `module`".into()))?;
+                let module = args.module.as_deref().ok_or_else(|| {
+                    CoreError::ToolError("action=detail requires `module`".into())
+                })?;
                 Ok(format_module_detail(module))
             }
             "models" => {
-                let module = args
-                    .module
-                    .as_deref()
-                    .ok_or_else(|| CoreError::ToolError("action=models requires `module`".into()))?;
+                let module = args.module.as_deref().ok_or_else(|| {
+                    CoreError::ToolError("action=models requires `module`".into())
+                })?;
                 Ok(format_module_models(module))
             }
             "search" => {
-                let keyword = args
-                    .keyword
-                    .as_deref()
-                    .ok_or_else(|| CoreError::ToolError("action=search requires `keyword`".into()))?;
+                let keyword = args.keyword.as_deref().ok_or_else(|| {
+                    CoreError::ToolError("action=search requires `keyword`".into())
+                })?;
                 Ok(format_search_results(keyword))
             }
             other => Err(CoreError::ToolError(format!(
@@ -124,7 +120,8 @@ fn format_module_list() -> String {
     let modules = dtcloud_code_core::dtcloud::list_available_modules();
     if modules.is_empty() {
         return "没有找到任何已安装的 DTCloud 模块。\n\
-                 请确保 addons/ 或 addons_ai/ 目录下有模块。".to_string();
+                 请确保 addons/ 或 addons_ai/ 目录下有模块。"
+            .to_string();
     }
 
     let mut out = String::new();
@@ -152,8 +149,10 @@ fn format_module_list() -> String {
             m.name, display, summary, m.version, deps, m.source
         ));
     }
-    out.push_str("\n用 `dtcloud_modules(action=\"detail\", module=\"模块名\")` 查看详情，\n\
-         用 `dtcloud_modules(action=\"models\", module=\"模块名\")` 查看模型清单。");
+    out.push_str(
+        "\n用 `dtcloud_modules(action=\"detail\", module=\"模块名\")` 查看详情，\n\
+         用 `dtcloud_modules(action=\"models\", module=\"模块名\")` 查看模型清单。",
+    );
     out
 }
 
@@ -201,7 +200,10 @@ fn format_search_results(keyword: &str) -> String {
     }
 
     let mut out = String::new();
-    out.push_str(&format!("找到 {} 个匹配 '{keyword}' 的模块：\n\n", results.len()));
+    out.push_str(&format!(
+        "找到 {} 个匹配 '{keyword}' 的模块：\n\n",
+        results.len()
+    ));
     for (name, summary, models) in &results {
         out.push_str(&format!("**{name}**"));
         if !summary.is_empty() {
@@ -218,15 +220,10 @@ fn format_search_results(keyword: &str) -> String {
 /// 格式化单个模块的完整 manifest 信息。
 fn format_module_detail(module: &str) -> String {
     let modules = dtcloud_code_core::dtcloud::list_available_modules();
-    let info = modules
-        .iter()
-        .find(|m| m.name == module)
-        .or_else(|| {
-            // 模糊匹配（忽略大小写）
-            modules
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(module))
-        });
+    let info = modules.iter().find(|m| m.name == module).or_else(|| {
+        // 模糊匹配（忽略大小写）
+        modules.iter().find(|m| m.name.eq_ignore_ascii_case(module))
+    });
 
     let info = match info {
         Some(i) => i,
@@ -281,11 +278,7 @@ fn format_module_models(module: &str) -> String {
     let info = modules
         .iter()
         .find(|m| m.name == module)
-        .or_else(|| {
-            modules
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(module))
-        });
+        .or_else(|| modules.iter().find(|m| m.name.eq_ignore_ascii_case(module)));
 
     let info = match info {
         Some(i) => i,
@@ -307,7 +300,11 @@ fn format_module_models(module: &str) -> String {
     }
 
     let mut out = String::new();
-    out.push_str(&format!("模块 '{}' 暴露的模型（{} 个）：\n\n", module, models.len()));
+    out.push_str(&format!(
+        "模块 '{}' 暴露的模型（{} 个）：\n\n",
+        module,
+        models.len()
+    ));
     out.push_str("| 模型名 | 描述 | 继承 | 定义文件 |\n");
     out.push_str("|--------|------|------|----------|\n");
     for m in &models {

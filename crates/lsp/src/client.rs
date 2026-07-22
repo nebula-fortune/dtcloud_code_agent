@@ -82,10 +82,7 @@ impl LspClient {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| {
-                CoreError::ToolError(format!(
-                    "failed to spawn '{}': {e}",
-                    server.command
-                ))
+                CoreError::ToolError(format!("failed to spawn '{}': {e}", server.command))
             })?;
 
         let stdin = child
@@ -137,7 +134,9 @@ impl LspClient {
             tracing::debug!(server = %name, "LSP initialized");
         }
 
-        client.notify(Notification::new("initialized", serde_json::json!({}))).await?;
+        client
+            .notify(Notification::new("initialized", serde_json::json!({})))
+            .await?;
 
         Ok(client)
     }
@@ -162,7 +161,9 @@ impl LspClient {
     /// textDocument query on a file the server hasn't seen yet. Idempotent —
     /// the server treats a duplicate `didOpen` for the same URI as a refresh.
     pub async fn open_document(&self, file_path: &str) -> Result<()> {
-        let text = tokio::fs::read_to_string(file_path).await.unwrap_or_default();
+        let text = tokio::fs::read_to_string(file_path)
+            .await
+            .unwrap_or_default();
         let uri = detect::file_uri(file_path);
         let language_id = detect::language_id(file_path);
         self.notify(Notification::new(
@@ -175,11 +176,17 @@ impl LspClient {
                     "text": text,
                 }
             }),
-        )).await
+        ))
+        .await
     }
 
     /// `textDocument/definition` — go-to-definition. Returns zero or more locations.
-    pub async fn definition(&self, file_path: &str, line: usize, col: usize) -> Result<Vec<Location>> {
+    pub async fn definition(
+        &self,
+        file_path: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Vec<Location>> {
         let r = self
             .text_document_request(
                 "textDocument/definition",
@@ -192,7 +199,12 @@ impl LspClient {
     }
 
     /// `textDocument/typeDefinition`.
-    pub async fn type_definition(&self, file_path: &str, line: usize, col: usize) -> Result<Vec<Location>> {
+    pub async fn type_definition(
+        &self,
+        file_path: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Vec<Location>> {
         let r = self
             .text_document_request(
                 "textDocument/typeDefinition",
@@ -205,7 +217,12 @@ impl LspClient {
     }
 
     /// `textDocument/implementation`.
-    pub async fn implementation(&self, file_path: &str, line: usize, col: usize) -> Result<Vec<Location>> {
+    pub async fn implementation(
+        &self,
+        file_path: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Vec<Location>> {
         let r = self
             .text_document_request(
                 "textDocument/implementation",
@@ -218,7 +235,12 @@ impl LspClient {
     }
 
     /// `textDocument/references` — find all references.
-    pub async fn references(&self, file_path: &str, line: usize, col: usize) -> Result<Vec<Location>> {
+    pub async fn references(
+        &self,
+        file_path: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<Vec<Location>> {
         let r = self
             .text_document_request(
                 "textDocument/references",
@@ -249,7 +271,9 @@ impl LspClient {
         let params = serde_json::json!({
             "textDocument": { "uri": detect::file_uri(file_path) }
         });
-        let r = self.request_raw("textDocument/documentSymbol", params).await?;
+        let r = self
+            .request_raw("textDocument/documentSymbol", params)
+            .await?;
         // The server may return either DocumentSymbol[] (hierarchical) or
         // SymbolInformation[] (flat). Both deserialize into DocumentSymbol
         // (SymbolInformation-specific fields land in our Option fields).
@@ -287,11 +311,16 @@ impl LspClient {
         let mut out = Vec::new();
         for item in prepared {
             let params = serde_json::json!({ "item": item });
-            let r = self.request_raw("callHierarchy/incomingCalls", params).await?;
+            let r = self
+                .request_raw("callHierarchy/incomingCalls", params)
+                .await?;
             if let Some(arr) = r.as_array() {
                 for call in arr {
                     if let Some(from) = call.get("from") {
-                        if let Ok(parsed) = serde_json::from_value::<protocol::CallHierarchyIncomingCall>(from.clone()) {
+                        if let Ok(parsed) = serde_json::from_value::<
+                            protocol::CallHierarchyIncomingCall,
+                        >(from.clone())
+                        {
                             out.push(parsed.from);
                         }
                     }
@@ -313,11 +342,16 @@ impl LspClient {
         let mut out = Vec::new();
         for item in prepared {
             let params = serde_json::json!({ "item": item });
-            let r = self.request_raw("callHierarchy/outgoingCalls", params).await?;
+            let r = self
+                .request_raw("callHierarchy/outgoingCalls", params)
+                .await?;
             if let Some(arr) = r.as_array() {
                 for call in arr {
                     if let Some(to) = call.get("to") {
-                        if let Ok(parsed) = serde_json::from_value::<protocol::CallHierarchyOutgoingCall>(to.clone()) {
+                        if let Ok(parsed) = serde_json::from_value::<
+                            protocol::CallHierarchyOutgoingCall,
+                        >(to.clone())
+                        {
                             out.push(parsed.to);
                         }
                     }
@@ -342,7 +376,9 @@ impl LspClient {
             "textDocument": { "uri": detect::file_uri(file_path) },
             "position": Position::from_one_based(line, col),
         });
-        let r = self.request_raw("textDocument/prepareCallHierarchy", params).await?;
+        let r = self
+            .request_raw("textDocument/prepareCallHierarchy", params)
+            .await?;
         Ok(r.as_array().cloned().unwrap_or_default())
     }
 
@@ -373,7 +409,11 @@ impl LspClient {
 
     /// Send a request and await its `result` field. Notifications are skipped
     /// automatically by the reader pump.
-    async fn request_raw(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
+    async fn request_raw(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         {
@@ -391,21 +431,24 @@ impl LspClient {
         }
 
         // Drive the reader pump to completion while waiting for our slot.
-        let response = tokio::time::timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS), rx)
-            .await
-            .map_err(|_| {
-                // The reader is responsible for cleaning up the slot on EOF;
-                // for a timeout we drop the sender ourselves.
-                if let Ok(mut pending) = self.inner.pending.try_lock() {
-                    pending.remove(&id);
-                }
-                CoreError::ToolError(format!(
-                    "LSP request '{method}' (id={id}) timed out after {REQUEST_TIMEOUT_SECS}s"
-                ))
-            })?
-            .map_err(|_| CoreError::ToolError(format!(
-                "LSP reader dropped response channel for '{method}' (id={id})"
-            )))?;
+        let response =
+            tokio::time::timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS), rx)
+                .await
+                .map_err(|_| {
+                    // The reader is responsible for cleaning up the slot on EOF;
+                    // for a timeout we drop the sender ourselves.
+                    if let Ok(mut pending) = self.inner.pending.try_lock() {
+                        pending.remove(&id);
+                    }
+                    CoreError::ToolError(format!(
+                        "LSP request '{method}' (id={id}) timed out after {REQUEST_TIMEOUT_SECS}s"
+                    ))
+                })?
+                .map_err(|_| {
+                    CoreError::ToolError(format!(
+                        "LSP reader dropped response channel for '{method}' (id={id})"
+                    ))
+                })?;
 
         // The reader returns either the `result` field on success, or an error
         // object on failure. `request_raw`'s contract is to return `result`.
@@ -433,10 +476,10 @@ impl LspClient {
 
     /// Politely shut the server down (`shutdown` → `exit`). Best-effort.
     pub async fn shutdown(&self) {
+        let _ = self.request_raw("shutdown", serde_json::json!(null)).await;
         let _ = self
-            .request_raw("shutdown", serde_json::json!(null))
+            .notify(Notification::new("exit", serde_json::json!(null)))
             .await;
-        let _ = self.notify(Notification::new("exit", serde_json::json!(null))).await;
     }
 }
 
@@ -482,7 +525,7 @@ where
                     let Some(inner) = inner.upgrade() else { return };
                     dispatch(&inner, msg).await;
                 }
-                Ok(None) => break,          // need more bytes
+                Ok(None) => break, // need more bytes
                 Err(e) => {
                     tracing::warn!(error = %e, "LSP framing error; dropping buffer");
                     buf.clear();
@@ -545,9 +588,8 @@ fn take_one_message(buf: &[u8]) -> Result<Option<(Message, usize)>> {
             }
         }
     }
-    let n = content_length.ok_or_else(|| {
-        CoreError::ToolError("LSP header block had no Content-Length".into())
-    })?;
+    let n = content_length
+        .ok_or_else(|| CoreError::ToolError("LSP header block had no Content-Length".into()))?;
 
     let body_start = header_end + 4; // skip \r\n\r\n
     let total = body_start + n;
@@ -563,9 +605,7 @@ fn take_one_message(buf: &[u8]) -> Result<Option<(Message, usize)>> {
 
 /// `&[u8]::windows(4).position(...)` without the iterator allocation.
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|w| w == needle)
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 /// Parse an LSP `Location | Location[] | Location[][] | null` result into a
@@ -797,9 +837,7 @@ mod tests {
             _ => panic!(),
         }
         // After consuming `consumed` bytes, the remainder should still parse.
-        let (_, consumed2) = take_one_message(&buf[consumed..])
-            .unwrap()
-            .expect("second");
+        let (_, consumed2) = take_one_message(&buf[consumed..]).unwrap().expect("second");
         assert_eq!(consumed + consumed2, buf.len());
     }
 

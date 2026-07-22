@@ -12,7 +12,8 @@ use std::path::Path;
 /// Cached call-extraction regex. Previously recompiled on every line via
 /// `Regex::new(...)` inside `extract_calls`; in a BFS over a large codebase
 /// this compiled the same pattern thousands of times.
-static CALL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").unwrap());
+static CALL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").expect("valid static regex literal"));
 
 pub struct TraceCallers;
 

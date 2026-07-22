@@ -1,9 +1,56 @@
 //! Tauri 命令模块入口。
 //!
-//! 实际实现全部在 `all.rs` 中（历史代码），此模块只做 re-export，
+//! 按领域拆分为多个子模块，此处统一声明并 re-export，
 //! 供 `lib.rs` 的 `generate_handler!` 引用。
 
-mod all;
+mod agent;
+mod agents;
+mod chat;
+mod code_review;
+mod completion;
+mod config;
+mod debug;
+mod dtcloud;
+mod figma;
+mod fs;
+mod git;
+mod global_search;
+mod mcp;
+mod memory;
+mod project;
+mod rules;
+mod search;
+mod skills;
+mod solo;
+mod spec;
+mod ssh;
+mod state;
+mod symbols;
+mod tasks;
+mod terminal;
 
-// Re-export 所有公共类型和命令函数
-pub use all::*;
+pub use fs::*;
+pub use state::*;
+// agent 模块仅含内部 helper（pub(crate)/私有），无可对外 pub 的命令，故不 glob 导出。
+pub use agents::*;
+pub use chat::*;
+pub use code_review::*;
+pub use completion::*;
+pub use config::*;
+pub use debug::*;
+pub use dtcloud::*;
+pub use figma::*;
+pub use git::*;
+pub use global_search::*;
+pub use mcp::*;
+pub use memory::*;
+pub use project::*;
+pub use rules::*;
+pub use search::*;
+pub use skills::*;
+pub use solo::*;
+pub use spec::*;
+pub use ssh::*;
+pub use symbols::*;
+pub use tasks::*;
+pub use terminal::*;

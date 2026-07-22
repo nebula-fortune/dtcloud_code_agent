@@ -1,6 +1,6 @@
 .PHONY: build install release test clean help
 
-APP_NAME = dtcloudcode
+APP_NAME = dtcode
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \

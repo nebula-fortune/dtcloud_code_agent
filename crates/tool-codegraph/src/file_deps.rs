@@ -14,25 +14,29 @@ use std::path::{Path, PathBuf};
 fn import_patterns(ext: &str) -> Option<&'static [Regex]> {
     static RS: Lazy<Vec<Regex>> = Lazy::new(|| {
         vec![
-            Regex::new(r"use\s+([^;]+)").unwrap(),
-            Regex::new(r"mod\s+(\w+)").unwrap(),
+            Regex::new(r"use\s+([^;]+)").expect("valid static regex literal"),
+            Regex::new(r"mod\s+(\w+)").expect("valid static regex literal"),
         ]
     });
-    static PY: Lazy<Vec<Regex>> =
-        Lazy::new(|| vec![Regex::new(r"^(?:from|import)\s+(.+?)(?:\s+import|\s*$)").unwrap()]);
+    static PY: Lazy<Vec<Regex>> = Lazy::new(|| {
+        vec![Regex::new(r"^(?:from|import)\s+(.+?)(?:\s+import|\s*$)")
+            .expect("valid static regex literal")]
+    });
     static JS: Lazy<Vec<Regex>> = Lazy::new(|| {
         vec![
-            Regex::new(r#"import\s+.+\s+from\s+['"](.+?)['"]"#).unwrap(),
-            Regex::new(r#"require\s*\(\s*['"](.+?)['"]\s*\)"#).unwrap(),
+            Regex::new(r#"import\s+.+\s+from\s+['"](.+?)['"]"#)
+                .expect("valid static regex literal"),
+            Regex::new(r#"require\s*\(\s*['"](.+?)['"]\s*\)"#).expect("valid static regex literal"),
         ]
     });
     static GO: Lazy<Vec<Regex>> = Lazy::new(|| {
         vec![
-            Regex::new(r#"import\s+"(.+?)""#).unwrap(),
-            Regex::new(r#""(.+?)""#).unwrap(), // multi-line import block
+            Regex::new(r#"import\s+"(.+?)""#).expect("valid static regex literal"),
+            Regex::new(r#""(.+?)""#).expect("valid static regex literal"), // multi-line import block
         ]
     });
-    static JAVA: Lazy<Vec<Regex>> = Lazy::new(|| vec![Regex::new(r"import\s+(.+?);").unwrap()]);
+    static JAVA: Lazy<Vec<Regex>> =
+        Lazy::new(|| vec![Regex::new(r"import\s+(.+?);").expect("valid static regex literal")]);
 
     match ext {
         "rs" => Some(&RS),

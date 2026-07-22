@@ -113,11 +113,9 @@ impl Tool for LspQuery {
         );
 
         let file_path = if needs_file {
-            args.file_path
-                .clone()
-                .ok_or_else(|| CoreError::ToolError(format!(
-                    "query '{}' requires file_path", args.query
-                )))?
+            args.file_path.clone().ok_or_else(|| {
+                CoreError::ToolError(format!("query '{}' requires file_path", args.query))
+            })?
         } else {
             String::new()
         };
@@ -159,49 +157,50 @@ impl Tool for LspQuery {
 
         let out = match args.query.as_str() {
             "definition" => {
-                let locs = client
-                    .definition(&file_path, line, column)
-                    .await?;
+                let locs = client.definition(&file_path, line, column).await?;
                 if locs.is_empty() {
                     "No definition found.".to_string()
                 } else {
-                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
+                    locs.iter()
+                        .map(|l| l.display())
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 }
             }
             "typeDefinition" => {
-                let locs = client
-                    .type_definition(&file_path, line, column)
-                    .await?;
+                let locs = client.type_definition(&file_path, line, column).await?;
                 if locs.is_empty() {
                     "No type definition found.".to_string()
                 } else {
-                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
+                    locs.iter()
+                        .map(|l| l.display())
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 }
             }
             "implementation" => {
-                let locs = client
-                    .implementation(&file_path, line, column)
-                    .await?;
+                let locs = client.implementation(&file_path, line, column).await?;
                 if locs.is_empty() {
                     "No implementations found.".to_string()
                 } else {
-                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
+                    locs.iter()
+                        .map(|l| l.display())
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 }
             }
             "references" => {
-                let locs = client
-                    .references(&file_path, line, column)
-                    .await?;
+                let locs = client.references(&file_path, line, column).await?;
                 if locs.is_empty() {
                     "No references found.".to_string()
                 } else {
-                    locs.iter().map(|l| l.display()).collect::<Vec<_>>().join("\n")
+                    locs.iter()
+                        .map(|l| l.display())
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 }
             }
-            "hover" => match client
-                .hover(&file_path, line, column)
-                .await?
-            {
+            "hover" => match client.hover(&file_path, line, column).await? {
                 Some(text) => text,
                 None => "No hover information.".to_string(),
             },
@@ -241,9 +240,7 @@ impl Tool for LspQuery {
                 }
             }
             "incomingCalls" => {
-                let items = client
-                    .incoming_calls(&file_path, line, column)
-                    .await?;
+                let items = client.incoming_calls(&file_path, line, column).await?;
                 if items.is_empty() {
                     "No incoming calls.".to_string()
                 } else {
@@ -255,9 +252,7 @@ impl Tool for LspQuery {
                 }
             }
             "outgoingCalls" => {
-                let items = client
-                    .outgoing_calls(&file_path, line, column)
-                    .await?;
+                let items = client.outgoing_calls(&file_path, line, column).await?;
                 if items.is_empty() {
                     "No outgoing calls.".to_string()
                 } else {
@@ -314,8 +309,8 @@ async fn pick_anchor_file_from_cwd() -> String {
 /// cwd (which would race with other parallel tests in the same binary).
 fn pick_anchor_file_in_dir(dir: &std::path::Path) -> String {
     let extensions = [
-        "rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py", "pyi", "go",
-        "c", "h", "cc", "cpp", "cxx", "hpp", "hxx", "java", "cs", "rb",
+        "rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py", "pyi", "go", "c", "h",
+        "cc", "cpp", "cxx", "hpp", "hxx", "java", "cs", "rb",
     ];
     // Synchronous one-level-deep scan; the directory entry iterator is cheap
     // and avoids holding a tokio task across the call.

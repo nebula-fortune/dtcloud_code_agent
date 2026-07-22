@@ -515,10 +515,7 @@ pub fn resolve_api_key(api_key_env: &str) -> Option<String> {
 /// Resolve Feishu credentials from environment variables.
 /// Priority: environment variables > config file values.
 /// Returns `Some((app_id, app_secret))` when both are configured.
-pub fn resolve_feishu_creds(
-    app_id: &str,
-    app_secret: &str,
-) -> Option<(String, String)> {
+pub fn resolve_feishu_creds(app_id: &str, app_secret: &str) -> Option<(String, String)> {
     let id = std::env::var("FEISHU_APP_ID").or_else(|_| {
         if app_id.is_empty() {
             Err(std::env::VarError::NotPresent)

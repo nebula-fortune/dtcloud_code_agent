@@ -141,18 +141,26 @@ mod tests {
     fn test_get_secret_env_var_preferred_over_keyring() {
         // When env var is set and direct is empty, env var should win.
         // Use a temp env var that won't exist in the real keyring.
-        unsafe { std::env::set_var("DTCLOUD_TEST_SECRET", "from-env"); }
+        unsafe {
+            std::env::set_var("DTCLOUD_TEST_SECRET", "from-env");
+        }
         let result = get_secret("", "DTCLOUD_TEST_SECRET", "svc", "acct");
-        unsafe { std::env::remove_var("DTCLOUD_TEST_SECRET"); }
+        unsafe {
+            std::env::remove_var("DTCLOUD_TEST_SECRET");
+        }
         assert_eq!(result.unwrap(), "from-env");
     }
 
     #[test]
     fn test_get_secret_direct_beats_env() {
         // Direct value should take precedence over environment variable.
-        unsafe { std::env::set_var("DTCLOUD_TEST_SECRET2", "from-env"); }
+        unsafe {
+            std::env::set_var("DTCLOUD_TEST_SECRET2", "from-env");
+        }
         let result = get_secret("direct-value", "DTCLOUD_TEST_SECRET2", "svc", "acct");
-        unsafe { std::env::remove_var("DTCLOUD_TEST_SECRET2"); }
+        unsafe {
+            std::env::remove_var("DTCLOUD_TEST_SECRET2");
+        }
         assert_eq!(result.unwrap(), "direct-value");
     }
 
@@ -160,7 +168,12 @@ mod tests {
     fn test_get_secret_env_var_not_set_returns_err() {
         // An env var name that doesn't exist should not cause a panic;
         // it should fall through to keyring (which also fails → error).
-        let result = get_secret("", "DTCLOUD_NONEXISTENT_VAR_12345", "nonexistent-svc", "nonexistent-acct");
+        let result = get_secret(
+            "",
+            "DTCLOUD_NONEXISTENT_VAR_12345",
+            "nonexistent-svc",
+            "nonexistent-acct",
+        );
         assert!(result.is_err());
         match result {
             Err(SecretsError::NotFound { .. }) => {} // expected
