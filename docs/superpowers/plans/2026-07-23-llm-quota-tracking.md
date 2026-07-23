@@ -55,8 +55,8 @@
 - **Modify** `crates/config/src/types.rs` — `Config.quota: QuotaConfig` 字段（default）
 - **Create** `crates/core/src/quota_log.rs` — `UsageEntry`/`append`/`aggregate`/`rotate_if_needed`
 - **Modify** `crates/core/src/lib.rs` — 暴露 quota_log module
-- **Modify** `crates/core/src/agent/mod.rs` — `Chunk::Usage` 处追加 JSONL；新增可选
-  `with_quota_log(...)` 构造器；`run()` 启动时写 `current_model` 到共享槽
+- **Modify** `crates/core/src/agent/mod.rs` — `Chunk::Usage` 处追加 JSONL；新增
+  `with_quota_log(...)` 构造器；当前 model 名通过 `provider.model()` 直接读取
 - **Create** `crates/tool-builtin/src/check_quota.rs` — `CheckQuota` tool 实现
 - **Modify** `crates/tool-builtin/src/lib.rs` — `all_builtins` 注册 + count 27→28
 - **Modify** `crates/cli/src/commands/chat/handlers.rs` — 注册 `/usage` 命令 + 帮助文本
@@ -644,10 +644,9 @@ git commit -m "core: UsageLog JSONL 持久化与窗口聚合（rolling/hour/week
 
 **Interfaces:**
 - Produces:
-  - `Agent::with_quota_log(self, log: Arc<UsageLog>, current_model: Arc<RwLock<String>>) -> Self`
-    （链式构造）
+  - `Agent::with_quota_log(self, log: Arc<UsageLog>) -> Self`（链式构造）
   - `Agent::quota_log() -> Option<&Arc<UsageLog>>` 调试查询
-  - `Agent::set_current_model(&self, m: String)` （run() 启动时调用一次）
+  - `Agent::provider() -> &Arc<dyn Provider>` 已有（确认存在后使用，/usage 借此访问当前 model 名）
 
 ### Step 3.1: 修改 Agent struct 加字段
 
@@ -659,12 +658,9 @@ git commit -m "core: UsageLog JSONL 持久化与窗口聚合（rolling/hour/week
     /// Optional persistent usage log. When `Some`, every `Chunk::Usage` is
     /// appended as one JSON line. None means quota tracking disabled.
     pub(crate) quota_log: Option<Arc<crate::quota_log::UsageLog>>,
-    /// Shared current-model slot. Updated by `set_current_model` before
-    /// `run()` starts; consumed by `check_quota` tool via the same Arc.
-    pub(crate) current_model: Arc<std::sync::RwLock<String>>,
 ```
 
-在 `use std::sync` block（如果不存在则顶部加 `use std::sync::{Arc, RwLock};`）。
+在 `use std::sync` block（如果不存在则顶部加 `use std::sync::Arc;`）。
 
 ### Step 3.2: 在 `Agent::new` 中初始化字段
 
@@ -672,31 +668,16 @@ git commit -m "core: UsageLog JSONL 持久化与窗口聚合（rolling/hour/week
 
 ```rust
         Self {
-            provider,
-            tool_registry,
-            config,
-            session,
-            cancel,
-            permission_gate: None,
-            sandbox: None,
-            network_sandbox: None,
-            total_prompt_tokens: 0,
-            total_completion_tokens: 0,
-            // existing fields above preserved; append new ones below
-            total_cached_tokens: 0,           // 确认存在的字段；若已存在则删此行
-            total_rounds: 0,
-            total_tool_calls: 0,
-            // quota tracking additions:
+            // 现有所有字段保持原样（按文件实际内容列出）
             quota_log: None,
-            current_model: Arc::new(RwLock::new(String::new())),
-            // ... 其它既有字段（按文件实际内容补齐）
+            // 其它既有字段
         }
 ```
 
-> **注意**：以上字段列表只是示意；实施者需要先阅读该 struct 实际全部字段后
-> 保留所有现有字段、不增不减，仅追加 `quota_log` 和 `current_model`。
+> **注意**：实施者必须先阅读该 struct 实际全部字段；上述结构仅示意。
+> 关键：**仅追加 `quota_log: None`** 一个新字段。
 
-### Step 3.3: 提供构造器和 setter
+### Step 3.3: 提供构造器
 
 在 `Agent` impl 内、与 `with_sandbox` 同区域新增：
 
@@ -709,23 +690,10 @@ git commit -m "core: UsageLog JSONL 持久化与窗口聚合（rolling/hour/week
         self.quota_log = Some(log);
         self
     }
-
-    /// Override the shared current-model slot. Default-constructed agents
-    /// use an empty string; the CLI / runner should call this before
-    /// `run()` to publish the active provider/model name. `check_quota`
-    /// reads this slot when `args.model` is omitted.
-    pub fn set_current_model(&self, model: impl Into<String>) {
-        let m = model.into();
-        if let Ok(mut g) = self.current_model.write() {
-            *g = m;
-        }
-    }
-
-    /// Read-only access to the current-model slot for tool wiring.
-    pub fn current_model_slot(&self) -> Arc<std::sync::RwLock<String>> {
-        Arc::clone(&self.current_model)
-    }
 ```
+
+当前 model 名通过 `self.provider.model()` 直接读取（`Provider` trait 已有
+方法），不需要额外状态。
 
 ### Step 3.4: 在 `Chunk::Usage` 分支追加一行
 
@@ -800,7 +768,6 @@ git commit -m "core: UsageLog JSONL 持久化与窗口聚合（rolling/hour/week
         };
         let mut agent = Agent::new(provider, Arc::new(Registry::new()), config, "".into())
             .with_quota_log(Arc::clone(&log));
-        agent.set_current_model("test-model");
 
         // Trigger a run() that ends with Usage chunk
         let _ = agent.run("hello").await;
@@ -825,7 +792,7 @@ Expected: PASS。
 
 ```bash
 git add crates/core/src/agent/mod.rs
-git commit -m "agent: Chunk::Usage 追加到 UsageLog + set_current_model API"
+git commit -m "agent: Chunk::Usage 追加到 UsageLog（with_quota_log 构造器）"
 ```
 
 ---
@@ -839,8 +806,9 @@ git commit -m "agent: Chunk::Usage 追加到 UsageLog + set_current_model API"
 
 **Interfaces:**
 - Produces:
-  - `pub struct CheckQuota { config: Arc<QuotaConfig>, log: Arc<UsageLog>, current_model: Arc<RwLock<String>> }`
-  - `impl Tool for CheckQuota { fn name()/description()/schema()/execute(...) ... }`
+  - `pub struct CheckQuota { config: Arc<QuotaConfig>, log: Arc<UsageLog> }`
+  - `impl CheckQuota { pub fn new(config: Arc<QuotaConfig>, log: Arc<UsageLog>) -> Self }`
+  - `impl Tool for CheckQuota { fn name()/description()/schema()/execute(...) ... }`（model 参数必填）
 - Consumes: `dtcloud_code_core::quota_log::UsageLog`, `dtcloud_code_config::quota::QuotaConfig`
 
 ### Step 4.1: 写 failing test
@@ -848,30 +816,38 @@ git commit -m "agent: Chunk::Usage 追加到 UsageLog + set_current_model API"
 文件: `crates/tool-builtin/src/check_quota.rs`（新建）。
 
 ```rust
-//! `check_quota` tool: report remaining token quota for the active model.
+//! `check_quota` tool: report remaining token quota for a configured model.
 //!
 //! Model may call this at any point in the conversation to learn how much
-//! of its configured hourly / weekly budget is left, and decide whether
-//! to keep the conversation concise or wrap up early.
+//! of the named model's hourly / weekly budget is left, and decide whether
+//! to keep the conversation concise or wrap up early. The model name is
+//! the same one used in the API call header, so the model always knows it.
 
 use async_trait::async_trait;
 use chrono::Utc;
-use dtcloud_code_config::quota::{QuotaConfig, WindowType};
+use dtcloud_code_config::quota::QuotaConfig;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::quota_log::UsageLog;
 use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 pub struct CheckQuota {
     pub config: Arc<QuotaConfig>,
     pub log: Arc<UsageLog>,
-    pub current_model: Arc<RwLock<String>>,
+}
+
+impl CheckQuota {
+    #[must_use]
+    pub fn new(config: Arc<QuotaConfig>, log: Arc<UsageLog>) -> Self {
+        Self { config, log }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct CheckQuotaArgs {
-    /// Provider/model name; defaults to the slot updated via `Agent::set_current_model`.
+    /// Provider/model name (e.g. "claude-3-5-sonnet"). REQUIRED — model
+    /// always knows its own name from the API call.
     #[serde(default)]
     model: Option<String>,
 }
@@ -883,9 +859,11 @@ impl Tool for CheckQuota {
     }
 
     fn description(&self) -> &'static str {
-        "Query remaining token quota for the active model (rolling hour window / weekly). \
-         Use `{\"model\": \"<name>\"}` to query a specific model; omit to use the current session's model. \
-         Returns \"no quota configured\" when the model has no entry in dtcloud-code.toml [quota.*]."
+        "Query remaining token quota for a configured model. Required arg: \
+         `{\"model\": \"<name>\"}` (use the same name as in your API call header). \
+         Returns hourly window + weekly remaining (prompt + completion tokens; \
+         cached excluded). Returns \"no quota configured\" when the model has \
+         no entry in dtcloud-code.toml `[quota.*]`."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -894,10 +872,10 @@ impl Tool for CheckQuota {
             "properties": {
                 "model": {
                     "type": "string",
-                    "description": "Provider/model name (e.g. \"claude-3-5-sonnet\"). Omit to use the current session's model."
+                    "description": "Provider/model name (e.g. \"claude-3-5-sonnet\"). Use the same name as in your API call header."
                 }
             },
-            "required": []
+            "required": ["model"]
         })
     }
 
@@ -908,16 +886,13 @@ impl Tool for CheckQuota {
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: CheckQuotaArgs = serde_json::from_value(args)
             .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}")))?;
-        let model = match args.model {
-            Some(m) => m,
-            None => self
-                .current_model
-                .read()
-                .map_err(|_| dtcloud_code_core::error::CoreError::ToolError("current_model lock poisoned".into()))?
-                .clone(),
-        };
+        let model = args.model.ok_or_else(|| {
+            dtcloud_code_core::error::CoreError::ToolError(
+                "missing required arg: model (call with {\"model\": \"<your-model-name>\"})".into(),
+            )
+        })?;
         if model.is_empty() {
-            return Ok("no active model — call with {\"model\": \"<name>\"}".to_string());
+            return Ok("empty model name — call with {\"model\": \"<name>\"}".to_string());
         }
         let quota = match self.config.models.get(&model) {
             Some(q) => q,
@@ -946,11 +921,7 @@ mod tests {
     use tempfile::TempDir;
 
     fn build_check_quota(quota: QuotaConfig, log: &Arc<UsageLog>) -> CheckQuota {
-        CheckQuota {
-            config: Arc::new(quota),
-            log: Arc::clone(log),
-            current_model: Arc::new(RwLock::new("claude-3-5-sonnet".into())),
-        }
+        CheckQuota::new(Arc::new(quota), Arc::clone(log))
     }
 
     fn quota_with(week_total: u64) -> QuotaConfig {
@@ -987,12 +958,21 @@ mod tests {
         add_entry(&log, "claude-3-5-sonnet", 30, 100_000, 20_000);
 
         let tool = build_check_quota(quota_with(750_000), &log);
-        let out = tool.execute(serde_json::json!({})).await.unwrap();
+        let out = tool.execute(serde_json::json!({"model": "claude-3-5-sonnet"})).await.unwrap();
         assert!(out.contains("claude-3-5-sonnet"), "{out}");
         assert!(out.contains("120,000"), "used 120k should appear: {out}");
         assert!(out.contains("200,000"), "max 200k should appear: {out}");
         assert!(out.contains("40.0%"), "40% remaining (80k of 200k): {out}");
         assert!(out.contains("630,000"), "weekly remaining: {out}");
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_model_arg() {
+        let dir = TempDir::new().unwrap();
+        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+        let tool = build_check_quota(QuotaConfig::default(), &log);
+        let err = tool.execute(serde_json::json!({})).await.unwrap_err();
+        assert!(err.to_string().contains("missing required arg"), "got: {err}");
     }
 
     #[tokio::test]
@@ -1032,60 +1012,85 @@ Expected: 编译通过（含测试代码）。
 
 ### Step 4.3: 注册到 `all_builtins`
 
-Modify `crates/tool-builtin/src/lib.rs:50-114`：
+Modify `crates/tool-builtin/src/lib.rs:50-114`。
 
-在文件顶部 `mod` 列表添加：
+在文件顶部 `mod` 列表中添加：
 
 ```rust
 mod check_quota;
 ```
 
-并在 `all_builtins` 函数的 `vec![ ... ]` 末尾追加：
+并修改 `CheckQuota` 构造函数（位于 `crates/tool-builtin/src/check_quota.rs`），让 `model`
+参数成为**必填**（无 default slot，不依赖外部状态）：
 
 ```rust
-        Arc::new(dtcloud_code_server::DtcloudServer::new()),
-        Arc::new(check_quota::CheckQuota {
-            config: Arc::new(dtcloud_code_config::quota::QuotaConfig::default()),
-            log: Arc::new(dtcloud_code_core::quota_log::UsageLog::open(
-                dtcloud_code_core::quota_log::UsageLog::default_path()
-                    .unwrap_or_else(|| std::path::PathBuf::from("/dev/null"))
-            )),
-            current_model: Arc::new(std::sync::RwLock::new(String::new())),
-        }),
-```
+pub struct CheckQuota {
+    pub config: Arc<QuotaConfig>,
+    pub log: Arc<UsageLog>,
+}
 
-> **注意**：default initialization 让 `all_builtins` 不依赖具体 agent——CLI 入口
-> （`commands/chat/mod.rs`）会在构造 agent 后立刻 `set_current_model` 并通过
-> `Arc::swap` 把 `Arc<RwLock<...>>` 替换到已注册 tool 共享的 slot（参见 Task 5）。
-
-或者更简洁的方式：**在 CLI 端注册 CheckQuota 时直接传 `agent.current_model_slot()`**，
-并在 task 5 中同步——这样不用在 all_builtins 中硬编码 default。
-
-实施方式（推荐）：
-1. Task 4.3：在 `all_builtins` 加 `check_quota` 注册（用 default slot）
-2. Task 5：在 CLI 创建 agent 后，找到 `check_quota` 工具、调 `set_current_model`，
-   并把 CheckQuota 的 `current_model` Arc 替换为 `agent.current_model_slot()`
-
-为简化，使用 `Arc::new(RwLock::new(...))` default slot + 暴露一个 helper：
-
-在 `check_quota.rs` struct 后追加：
-
-```rust
 impl CheckQuota {
-    /// Replace the shared current-model slot with `agent.current_model_slot()`.
-    /// CLI calls this once after agent construction.
-    pub fn bind_current_model(&self, slot: Arc<RwLock<String>>) {
-        // Unsafe-Atomic swap is overkill; just expose the slot for write —
-        // simplest is letting CLI push updates directly into the same slot
-        // before each run() call. See Task 5 for the actual wiring.
-        let _ = slot;
+    pub fn new(config: Arc<QuotaConfig>, log: Arc<UsageLog>) -> Self {
+        Self { config, log }
     }
 }
 ```
 
-> 实际"替换"语义需要 `&self` + `Arc<...>` 内部可变性。在 Rust 中 RwLock<String>
-> 已支持通过同一 Arc 多端写入——只需 CLI 持有 `agent.current_model_slot()` 的
-> Arc 副本后，在 `run()` 前 `let mut g = slot.write(); *g = ...`。
+并把 `execute()` 改为要求 `args.model`（Step 4.1 已修改，此处仅说明）：
+
+```rust
+    async fn execute(&self, args: serde_json::Value) -> Result<String> {
+        let args: CheckQuotaArgs = serde_json::from_value(args)
+            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}")))?;
+        let model = args.model.ok_or_else(|| {
+            dtcloud_code_core::error::CoreError::ToolError(
+                "missing required arg: model (call with {\"model\": \"<your-model-name>\"})".into(),
+            )
+        })?;
+        // ... 其余保持不变
+    }
+```
+
+并把 schema 改为 `model` required：
+
+```rust
+        fn schema(&self) -> serde_json::Value {
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "Provider/model name (e.g. \"claude-3-5-sonnet\"). The model name is part of every API response — pass the same name you used in the model header." }
+                },
+                "required": ["model"]
+            })
+        }
+```
+
+并同步更新 `description()`（不再提"omit"）：
+
+```rust
+    fn description(&self) -> &'static str {
+        "Query remaining token quota for a configured model. Returns hourly window + weekly \
+         remaining (prompt+completion tokens, cached excluded). Required arg: {\"model\": \"<name>\"}. \
+         Returns \"no quota configured\" when the model has no entry in dtcloud-code.toml [quota.*]."
+    }
+```
+
+然后在 `all_builtins` 函数末尾追加：
+
+```rust
+        Arc::new(dtcloud_code_server::DtcloudServer::new()),
+        Arc::new(check_quota::CheckQuota::new(
+            Arc::new(dtcloud_code_config::quota::QuotaConfig::default()),
+            std::sync::Arc::new(dtcloud_code_core::quota_log::UsageLog::open(
+                "/dev/null".into()  // dummy: real UsageLog is replaced at runtime
+                                    // by `all_builtins` callers via Task 5 (CLI
+                                    // entrance). Never executed in production.
+            )),
+        )),
+```
+
+最终 CLI 入口覆盖（在 Task 5）会把 `Arc<QuotaConfig>` 换成实际从
+`Config.quota` clone 的实例，把 `Arc<UsageLog>` 换成真实路径的 `UsageLog`。
 
 ### Step 4.4: 更新 `test_all_builtins_count` 断言
 
@@ -1122,12 +1127,13 @@ git commit -m "tool-builtin: check_quota 工具（已注册）"
 
 **Files:**
 - Modify: `crates/cli/src/commands/chat/handlers.rs:32`（帮助文本加一行）
-- Modify: `crates/cli/src/commands/chat/handlers.rs:192`（`/cost` 之后插入 `/usage` 分支）
-- Modify: `crates/cli/src/commands/chat/mod.rs`（暴露 `Agent::current_model_slot`）
+- Modify: `crates/cli/src/commands/chat/handlers.rs:208`（`/cost` 之后插入 `/usage` 分支）
+- Modify: `crates/cli/src/commands/chat/mod.rs:62-80`（`ReplState` 加 `config` 字段 + 构造点）
+- Modify: `crates/cli/src/commands/chat/mod.rs:28-60`（`ChatAgentFactory::build` 末尾挂 quota_log）
 - Test: `crates/cli/src/commands/chat/handlers.rs::tests`
 
 **Interfaces:**
-- Consumes: 已注册的 `check_quota` 工具，agent 的 `current_model` slot
+- Consumes: `check_quota` 工具（已注册）；`ReplState.config: Arc<Config>`（`/usage` 读 `Config::quota`）
 - Produces: 终端 ANSI 颜色输出
 
 ### Step 5.1: 修改帮助文本
@@ -1145,17 +1151,32 @@ Modify `crates/cli/src/commands/chat/handlers.rs:32`（在 `/cost` 行后插入�
 
 ```rust
         "/usage" => {
-            // Show remaining quota for the current model + every other
-            // configured model. Reuses the same aggregate path as
-            // `check_quota` tool.
-            use dtcloud_code_config::quota::{QuotaConfig, WindowType};
+            // Show remaining quota for every configured model. Highlights
+            // the current session's model. Reuses the same aggregate
+            // path as the `check_quota` tool.
             use dtcloud_code_core::quota_log::UsageLog;
             use chrono::Utc;
 
-            let cfg = state.config.read().await.clone_quota();
+            // Read the current model name from the foreground agent's
+            // provider (no shared state slot needed; Provider trait already
+            // exposes .name()/.model()).
+            let current_model: String = match state.fg_agent().await {
+                Ok(a) => {
+                    let lock = a.lock().await;
+                    // Use provider's full model identifier (e.g. "claude-3-5-sonnet"),
+                    // matching the QuotaConfig map keys.
+                    format!("{}", lock.provider().model())
+                }
+                Err(_) => String::new(),
+            };
+
+            // The config is owned by `chat()`'s scope, and `ReplState`
+            // holds a cheap clone (see Step 5.3).
+            let cfg = state.config.quota.clone();
+
             let log_path = UsageLog::default_path();
-            let log = match &log_path {
-                Some(p) => UsageLog::open(p.clone()),
+            let log = match log_path {
+                Some(p) => UsageLog::open(p),
                 None => {
                     eprintln!("\x1b[33m$HOME 未设置，无法定位 usage.jsonl。\x1b[0m");
                     return SlashCommandResult::Continue;
@@ -1173,19 +1194,6 @@ Modify `crates/cli/src/commands/chat/handlers.rs:32`（在 `/cost` 行后插入�
                 return SlashCommandResult::Continue;
             }
 
-            let current_model = {
-                let agent = match state.fg_agent().await {
-                    Ok(a) => a,
-                    Err(_) => String::new(),
-                };
-                let agent_lock = agent.lock().await;
-                agent_lock
-                    .current_model_slot()
-                    .read()
-                    .map(|s| s.clone())
-                    .unwrap_or_default()
-            };
-
             let now = Utc::now();
             eprintln!("\x1b[1;36mToken 额度（UTC 窗口）:\x1b[0m");
             for (model, q) in &cfg.models {
@@ -1202,7 +1210,12 @@ Modify `crates/cli/src/commands/chat/handlers.rs:32`（在 `/cost` 行后插入�
                     model.clone()
                 };
                 eprintln!("  {label}");
-                print_window(&format!("小时窗口 ({:?})", q.window), used_w, max_w);
+                let window_label = format!("窗口（{}）", match q.window {
+                    dtcloud_code_config::quota::WindowType::Rolling => format!("滚动 {}h", q.window_hours),
+                    dtcloud_code_config::quota::WindowType::NaturalHour => "自然小时".into(),
+                    dtcloud_code_config::quota::WindowType::NaturalWeek => "自然周".into(),
+                });
+                print_window(&window_label, used_w, max_w);
                 if max_week > 0 {
                     print_window("周", used_week, max_week);
                 }
@@ -1235,37 +1248,50 @@ fn print_window(label: &str, used: u64, max: u64) {
 }
 ```
 
-### Step 5.3: 在 `Config::clone_quota` 加 helper（若未提供则需新增）
+### Step 5.3: 让 `ReplState` 持有 Config
 
-在 `crates/config/src/types.rs` 末尾 impl 后：
+在 `crates/cli/src/commands/chat/mod.rs` 中修改 `ReplState` struct（约 63 行）：
 
 ```rust
-impl Config {
-    /// Convenience clone of just the quota section (cheap: small HashMap).
-    pub fn clone_quota(&self) -> crate::quota::QuotaConfig {
-        self.quota.clone()
-    }
+pub struct ReplState {
+    pub manager: Arc<SessionManager>,
+    pub current_sid: Arc<tokio::sync::Mutex<String>>,
+    /// Cheap-cloned config; used by `/usage` to read `[quota.*]`.
+    pub config: Arc<dtcloud_code_config::Config>,
 }
 ```
 
-若 `Config` 已有 `pub fn clone_quota` 或等价 API，本步跳过——查 `Config` impl 看是否存在。
+并在 `chat()` 函数末尾（约 250 行附近的 `ReplState { manager, current_sid }`
+构造点）改为：
+
+```rust
+    let repl_state = ReplState {
+        manager,
+        current_sid,
+        config: Arc::clone(&factory.config),
+    };
+```
+
+把所有 `ReplState { manager, current_sid }` 旧构造点（**grep 全部文件**）同步更新为新 struct 字面量。
+
+至此 Step 5.2 中的 `let cfg = state.config.quota.clone();` 即可工作。
 
 ### Step 5.4: CLI 端把 quota log 挂到 agent
 
-Modify `crates/cli/src/commands/chat/mod.rs`：搜索 agent 创建位置（`fg_agent()` 或
-`create_new()`），在 agent 构造完成后追加：
+Modify `crates/cli/src/commands/chat/mod.rs` 的 `ChatAgentFactory::build`（约 29-59 行），
+在 `agent = agent.with_git_workflow(...)` 之后追加：
 
 ```rust
-    let log = dtcloud_code_core::quota_log::UsageLog::default_path()
-        .map(|p| std::sync::Arc::new(dtcloud_code_core::quota_log::UsageLog::open(p)));
-    if let Some(log) = log {
-        agent = agent.with_quota_log(log);
-    }
-    agent.set_current_model(&model_name); // 来自 config / 命令行
+        if let Some(path) = dtcloud_code_core::quota_log::UsageLog::default_path() {
+            agent = agent.with_quota_log(std::sync::Arc::new(
+                dtcloud_code_core::quota_log::UsageLog::open(path),
+            ));
+        }
+        Ok(agent)
 ```
 
-> **注意**：`agent` 变量可能是 `Arc<tokio::sync::Mutex<Agent>>`；赋值需拿锁
-> 后 mutable 操作。视实际代码调整。
+无需传 model 名称——`Chunk::Usage` 分支已通过 `self.provider.name()` /
+`self.provider.model()` 直读（Task 3 已加）。
 
 ### Step 5.5: 测试 `/usage` 渲染
 
@@ -1293,8 +1319,8 @@ Expected: PASS。
 ### Step 5.7: Commit
 
 ```bash
-git add crates/cli/src/commands/chat/handlers.rs crates/cli/src/commands/chat/mod.rs crates/config/src/types.rs
-git commit -m "cli: /usage 命令 + agent 挂 quota_log"
+git add crates/cli/src/commands/chat/handlers.rs crates/cli/src/commands/chat/mod.rs
+git commit -m "cli: /usage 命令 + agent 通过 factory 挂 quota_log"
 ```
 
 ---
@@ -1400,12 +1426,12 @@ git commit -m "docs: README 增加 Quota Tracking 段"
 | §3.2 `QuotaConfig` 配置加载 | T1.1, T1.3 |
 | §3.3 `CheckQuota` tool 注册 | T4.3, T4.4 |
 | §3.4 文件变更列表 | T1.3, T2.3, T4.3, T5.4 |
-| §4.1 current_model 共享槽 | T3.1, T3.3 |
+| §4.1 "当前 model" 来源 | T5.2 通过 `agent.provider().model()` 直读；无需共享槽 |
 | §4.2 JSONL rotation | T2.1（追加设计文档；本期不实施 rotation，留档A） |
 | §4.3 未配置时行为 | T4.1 `execute()`、`/usage` 早返回 |
 | §4.4 时区与周起点 | T2.1 `week_start` 测试 |
 | §5 错误处理 | T2.1 `read_all` 跳过坏行、T3.4 warn 日志 |
-| §6 测试 | T1.7, T2.4, T3.6, T4.5, T5.6, T6.2 |
+| §6 测试 | T1.6, T2.4, T3.6, T4.5, T5.6, T6.2 |
 | §7 README | T6.1 |
 | §9 完成定义（27→28）| T4.4 |
 
