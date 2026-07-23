@@ -310,6 +310,28 @@ cargo build --release      # 发布二进制（7MB）
 cargo clippy --workspace   # 代码检查
 ```
 
+## 额度追踪（可选）
+
+为每个模型配置小时/周 token 预算，让 agent 自助监控用量。
+
+`dtcloud-code.toml`:
+
+```toml
+[quota.claude-3-5-sonnet]
+window = "rolling"           # rolling | natural_hour | natural_week
+window_hours = 5
+tokens_per_window = 200_000
+weekly_tokens = 750_000
+```
+
+每次 LLM 调用的用量自动追加到 `~/.dtcloud-code/usage.jsonl`。
+
+- `/usage`（斜杠命令）— 打印当前会话 + 所有已配置模型的剩余额度。
+- `check_quota`（工具，模型可调用）— 模型自己调用，主动决定何时精简
+  输出、压缩上下文或提前收尾。
+
+未配置：[quota.*] = 零开销、不写日志。
+
 ## 许可证
 
 MIT

@@ -350,6 +350,34 @@ cargo build --release      # release binary (7MB)
 cargo clippy --workspace   # lint
 ```
 
+## Quota Tracking (optional)
+
+Configure rolling-hour / weekly token budgets for each model and let the
+agent self-monitor consumption.
+
+`dtcloud-code.toml`:
+
+```toml
+[quota.claude-3-5-sonnet]
+window = "rolling"           # rolling | natural_hour | natural_week
+window_hours = 5
+tokens_per_window = 200_000
+weekly_tokens = 750_000
+
+[quota.gpt-4o]
+window = "natural_hour"
+tokens_per_window = 100_000
+```
+
+Every LLM call is appended to `~/.dtcloud-code/usage.jsonl`.
+
+- `/usage` (slash command) — print remaining budget for the current
+  session and all configured models.
+- `check_quota` (tool, model-callable) — the model calls this itself to
+  decide when to wrap up, drop detail, or compress context.
+
+Unconfigured models: zero overhead, no logs written.
+
 ## License
 
 MIT
