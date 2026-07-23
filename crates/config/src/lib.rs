@@ -2,7 +2,7 @@
 
 pub mod credentials;
 pub mod loader;
-mod quota;
+pub mod quota;
 mod types;
 
 pub use loader::load;

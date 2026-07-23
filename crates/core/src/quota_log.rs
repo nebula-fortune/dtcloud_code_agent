@@ -1,0 +1,320 @@
+//! Append-only JSONL usage log at `~/.dtcloud-code/usage.jsonl`.
+//!
+//! Each LLM call's `Chunk::Usage` is appended as one JSON object. Aggregated
+//! at read time per the model's `WindowType`. No SQLite, no lock contention
+//! beyond file-level append.
+
+use chrono::{DateTime, Datelike, Duration, TimeZone, Timelike, Utc};
+use dtcloud_code_config::quota::{ModelQuota, WindowType};
+use serde::{Deserialize, Serialize};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use tracing::warn;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UsageEntry {
+    pub ts: DateTime<Utc>,
+    pub provider: String,
+    pub model: String,
+    pub prompt: u32,
+    pub completion: u32,
+    /// Prompt tokens served from the LLM's prompt cache. Tracked but not
+    /// counted toward quota (caller decides).
+    #[serde(default)]
+    pub cached: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct UsageLog {
+    pub(crate) path: PathBuf,
+}
+
+impl UsageLog {
+    /// Resolve the default path: `$HOME/.dtcloud-code/usage.jsonl`.
+    /// Returns `None` when `$HOME` is unset (test isolation).
+    pub fn default_path() -> Option<PathBuf> {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join(".dtcloud-code")
+                .join("usage.jsonl"),
+        )
+    }
+
+    pub fn open(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Append a single entry. Creates parent dir on demand. Single-line
+    /// JSON, terminated with `\n`. POSIX guarantees ≤ PIPE_BUF won't
+    /// interleave across processes.
+    pub fn append(&self, entry: &UsageEntry) -> std::io::Result<()> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        let mut w = BufWriter::new(f);
+        let line = serde_json::to_string(entry)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        writeln!(w, "{line}")?;
+        w.flush()?;
+        Ok(())
+    }
+
+    /// Read all entries. Skips lines that fail to parse (logged at warn).
+    pub fn read_all(&self) -> std::io::Result<Vec<UsageEntry>> {
+        if !self.path.exists() {
+            return Ok(Vec::new());
+        }
+        let f = File::open(&self.path)?;
+        let reader = BufReader::new(f);
+        let mut out = Vec::new();
+        for (i, line) in reader.lines().enumerate() {
+            let line = match line {
+                Ok(l) => l,
+                Err(e) => {
+                    warn!("usage.jsonl line {} read error: {}", i + 1, e);
+                    continue;
+                }
+            };
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<UsageEntry>(&line) {
+                Ok(e) => out.push(e),
+                Err(e) => warn!("usage.jsonl line {} parse error: {}", i + 1, e),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Aggregate used tokens within the active window and the current week
+    /// (Mon 00:00 UTC - now) for one model. Returns (used_window, used_week,
+    /// max_window, max_week). max_week is 0 when `quota.weekly_tokens` is None.
+    pub fn aggregate(
+        &self,
+        model: &str,
+        quota: &ModelQuota,
+        now: DateTime<Utc>,
+    ) -> std::io::Result<(u64, u64, u64, u64)> {
+        let entries = self.read_all()?;
+        let window_start = window_start(quota.window, quota.window_hours, now);
+        let week_start = week_start(now);
+        let mut used_window: u64 = 0;
+        let mut used_week: u64 = 0;
+        for e in &entries {
+            if e.model != model {
+                continue;
+            }
+            // 不计 cached（任务确认：默认不计入，仅参考）
+            let tokens = (e.prompt as u64).saturating_add(e.completion as u64);
+            if e.ts >= window_start {
+                used_window = used_window.saturating_add(tokens);
+            }
+            if e.ts >= week_start {
+                used_week = used_week.saturating_add(tokens);
+            }
+        }
+        let max_window = quota.tokens_per_window;
+        let max_week = quota.weekly_tokens.unwrap_or(0);
+        Ok((used_window, used_week, max_window, max_week))
+    }
+}
+
+/// Compute the start instant of the active window for `now`.
+fn window_start(w: WindowType, window_hours: u32, now: DateTime<Utc>) -> DateTime<Utc> {
+    match w {
+        WindowType::Rolling => now - Duration::hours(window_hours as i64),
+        WindowType::NaturalHour => Utc
+            .with_ymd_and_hms(now.year(), now.month(), now.day(), now.hour(), 0, 0)
+            .single()
+            .unwrap_or(now),
+        WindowType::NaturalWeek => week_start(now),
+    }
+}
+
+/// Monday 00:00:00 UTC for the week containing `now`.
+pub fn week_start(now: DateTime<Utc>) -> DateTime<Utc> {
+    let days_from_monday = now.weekday().num_days_from_monday() as i64;
+    let day_start = Utc
+        .with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0)
+        .single()
+        .unwrap_or(now);
+    day_start - Duration::days(days_from_monday)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Weekday;
+    use dtcloud_code_config::quota::{ModelQuota, WindowType};
+    use tempfile::TempDir;
+
+    fn entry(ts: &str, model: &str, prompt: u32, completion: u32) -> UsageEntry {
+        UsageEntry {
+            ts: DateTime::parse_from_rfc3339(ts)
+                .unwrap()
+                .with_timezone(&Utc),
+            provider: "test".into(),
+            model: model.into(),
+            prompt,
+            completion,
+            cached: 0,
+        }
+    }
+
+    #[test]
+    fn append_and_read_roundtrip() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        log.append(&entry("2026-07-23T10:00:00Z", "m1", 100, 200))
+            .unwrap();
+        log.append(&entry("2026-07-23T10:05:00Z", "m1", 50, 80))
+            .unwrap();
+        let all = log.read_all().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].prompt, 100);
+        assert_eq!(all[1].completion, 80);
+    }
+
+    #[test]
+    fn read_missing_file_returns_empty() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("missing.jsonl"));
+        let all = log.read_all().unwrap();
+        assert!(all.is_empty());
+    }
+
+    #[test]
+    fn read_skips_garbled_lines() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("u.jsonl");
+        let mut f = File::create(&path).unwrap();
+        writeln!(f, "{{not json}}").unwrap();
+        writeln!(
+            f,
+            r#"{{"ts":"2026-07-23T10:00:00Z","provider":"p","model":"m","prompt":10,"completion":20}}"#
+        )
+        .unwrap();
+        writeln!(f).unwrap(); // 空行
+        drop(f);
+        let log = UsageLog::open(path);
+        let all = log.read_all().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].model, "m");
+    }
+
+    #[test]
+    fn aggregate_rolling_window_includes_recent_only() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        // 8 小时前的不应计入 5h 窗口
+        log.append(&entry("2026-07-23T01:00:00Z", "m", 1000, 0))
+            .unwrap();
+        // 1 小时前的应计入
+        log.append(&entry("2026-07-23T09:00:00Z", "m", 2000, 500))
+            .unwrap();
+        let q = ModelQuota {
+            window: WindowType::Rolling,
+            window_hours: 5,
+            tokens_per_window: 100_000,
+            weekly_tokens: Some(500_000),
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (uw, week_used, max_w, max_week) = log.aggregate("m", &q, now).unwrap();
+        assert_eq!(uw, 2500, "rolling 5h includes 09:00 (2500), excludes 01:00");
+        assert_eq!(week_used, 3500, "week includes both");
+        assert_eq!(max_w, 100_000);
+        assert_eq!(max_week, 500_000);
+    }
+
+    #[test]
+    fn aggregate_natural_hour_excludes_previous_hour() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        log.append(&entry("2026-07-23T09:30:00Z", "m", 100, 0))
+            .unwrap();
+        log.append(&entry("2026-07-23T10:15:00Z", "m", 200, 50))
+            .unwrap();
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: None,
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:20:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (uw, week_used, max_w, max_week) = log.aggregate("m", &q, now).unwrap();
+        assert_eq!(uw, 250, "natural_hour excludes 09:30, includes 10:15");
+        assert_eq!(week_used, 350);
+        assert_eq!(max_w, 100_000);
+        assert_eq!(max_week, 0);
+    }
+
+    #[test]
+    fn aggregate_only_target_model() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        log.append(&entry("2026-07-23T10:00:00Z", "m1", 100, 100))
+            .unwrap();
+        log.append(&entry("2026-07-23T10:01:00Z", "m2", 999, 999))
+            .unwrap();
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: None,
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (uw, _, _, _) = log.aggregate("m1", &q, now).unwrap();
+        assert_eq!(uw, 200);
+    }
+
+    #[test]
+    fn week_start_returns_monday() {
+        // 2026-07-23 是周四；week_start 应回退到 2026-07-20 (周一)
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let ws = week_start(now);
+        assert_eq!(ws.weekday(), Weekday::Mon);
+        assert_eq!(ws.to_rfc3339(), "2026-07-20T00:00:00+00:00");
+    }
+
+    #[test]
+    fn aggregate_natural_week_uses_monday_boundary() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        // 上周日 (07-19) 不应计入
+        log.append(&entry("2026-07-19T23:00:00Z", "m", 1000, 0))
+            .unwrap();
+        // 本周一 (07-20) 起应计入
+        log.append(&entry("2026-07-20T00:01:00Z", "m", 2000, 500))
+            .unwrap();
+        let q = ModelQuota {
+            window: WindowType::NaturalWeek,
+            window_hours: 0,
+            tokens_per_window: 0, // natural_week 用下方 week_total
+            weekly_tokens: Some(500_000),
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (_, week_used, _, max_week) = log.aggregate("m", &q, now).unwrap();
+        assert_eq!(week_used, 2500);
+        assert_eq!(max_week, 500_000);
+    }
+}
