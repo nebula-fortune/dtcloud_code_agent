@@ -6,6 +6,7 @@ mod ask_user;
 mod auto_fix;
 mod bash;
 mod change_dir;
+mod check_quota;
 mod code_review;
 mod dtcloud_modules;
 mod dtcloud_scaffold;
@@ -29,6 +30,8 @@ mod subagent;
 mod todowrite;
 mod use_skill;
 mod write_file;
+
+pub use check_quota::CheckQuota;
 
 use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;

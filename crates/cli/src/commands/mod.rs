@@ -160,6 +160,19 @@ pub fn setup_provider_and_registry(
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
+    // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
+    // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
+    let quota_log_path = dtcloud_code_core::quota_log::UsageLog::default_path()
+        .unwrap_or_else(|| std::path::PathBuf::from("/dev/null"));
+    let quota_log = std::sync::Arc::new(
+        dtcloud_code_core::quota_log::UsageLog::open(quota_log_path),
+    );
+    registry.register(std::sync::Arc::new(
+        dtcloud_code_tool_builtin::CheckQuota::new(
+            std::sync::Arc::new(config.quota.clone()),
+            quota_log,
+        ),
+    ));
     let registry = std::sync::Arc::new(registry);
 
     Ok(ProviderSetup {
