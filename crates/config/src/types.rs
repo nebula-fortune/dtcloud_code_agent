@@ -87,6 +87,11 @@ pub struct Config {
     /// `FEISHU_APP_ID` / `FEISHU_APP_SECRET`。
     #[serde(default)]
     pub feishu: FeishuConfig,
+
+    /// Per-model token quota configuration. Loaded from `[quota.<model>]`.
+    /// When empty (default), `/usage` and `check_quota` report "no quota configured".
+    #[serde(default)]
+    pub quota: crate::quota::QuotaConfig,
 }
 
 /// 飞书（Feishu/Lark）Bot 配置。
@@ -734,5 +739,22 @@ app_secret = "secret456"
         assert_eq!(secret, "env_secret");
         std::env::remove_var("FEISHU_APP_ID");
         std::env::remove_var("FEISHU_APP_SECRET");
+    }
+
+    #[test]
+    fn config_includes_quota_section() {
+        let toml = r#"
+[quota.claude-3-5-sonnet]
+window = "rolling"
+window_hours = 5
+tokens_per_window = 200_000
+"#;
+        let c: Config = toml::from_str(toml).expect("parse config with quota");
+        assert!(
+            c.quota
+                .models
+                .contains_key("claude-3-5-sonnet"),
+            "expected quota model key parsed under Config.quota"
+        );
     }
 }
