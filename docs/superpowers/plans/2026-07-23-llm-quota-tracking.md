@@ -13,9 +13,11 @@
   （>50MB 自动 gzip 滚动）；agent 在 `Chunk::Usage` 处理处追加一行。
 - 配置层：`config::quota::{QuotaConfig, WindowType, ModelQuota}` 通过
   `Config.quota` 字段加载（`#[serde(flatten)]` 映射 `[quota.<model>]`）。
-- 工具层：`tool-builtin::check_quota` 接收可选 `model` 参数；省略时报错
-  让模型显式传参（已确认要求"模型自己查"，自识别 = 显式传 args.model）。
-- CLI 层：`/usage` 在 `handlers.rs` 注册，复用 `core::quota_log::aggregate`。
+- 工具层：`tool-builtin::check_quota` 接收必填 `model` 参数；在
+  `setup_provider_and_registry` 入口以真实 `Config.quota` + `UsageLog` 注册，
+  不进 `all_builtins`（避免与「all_builtins = 通用默认值」约定混淆）。
+- CLI 层：`/usage` 在 `handlers.rs` 注册，`ReplState.config: Arc<Config>` 携带
+  quota 段；显示所有已配置模型的剩余额度，标注当前会话模型。
 
 **Tech Stack:** Rust + tokio + serde + serde_json + chrono + toml + async-trait。
 无新依赖（全部已在 workspace 中）。
@@ -1010,115 +1012,76 @@ cd crates/tool-builtin && cargo build 2>&1 | tail -20
 
 Expected: 编译通过（含测试代码）。
 
-### Step 4.3: 注册到 `all_builtins`
+### Step 4.3: 注册 CheckQuota（迁出 all_builtins）
 
-Modify `crates/tool-builtin/src/lib.rs:50-114`。
+`all_builtins` 构造纯默认值工具，不读外部 config。`CheckQuota` 依赖真实的
+`QuotaConfig` + `UsageLog` 路径——所以**不在 `all_builtins` 注册**，改为由
+`setup_provider_and_registry` 显式注册。这与现有 builtin tools 的「all_builtins
+= 通用默认 / 命令层注入依赖外部 config」分布一致。
 
-在文件顶部 `mod` 列表中添加：
+**修改 `crates/tool-builtin/src/lib.rs`：**
+
+1. 顶部 `mod` 列表中新增（让 CheckQuota 类型对外可见，方便 setup 层引用）：
+
+   ```rust
+   mod check_quota;
+   pub use check_quota::CheckQuota;
+   ```
+
+2. **`all_builtins` 函数体不动**——不注册 CheckQuota。
+
+3. **测试 `test_all_builtins_count`**（`crates/tool-builtin/src/lib.rs:123` 附近）
+   **保持 27 不变**（CheckQuota 已迁出）：
+   该测试当前是 `assert_eq!(tools.len(), 27);`，与 `all_builtins` 真值一致。
+
+4. **删除 `test_all_builtins_names` 中的 `assert!(names.contains(&"check_quota"));`
+   行**（如有）——CheckQuota 不在 all_builtins 名册里。
+
+### Step 4.4: 在 `setup_provider_and_registry` 中注册 CheckQuota
+
+Modify `crates/cli/src/commands/mod.rs` 中 `setup_provider_and_registry` 函数（约
+156-163 行），在 `let registry = Arc::new(registry);` 之前注册 CheckQuota：
 
 ```rust
-mod check_quota;
-```
-
-并修改 `CheckQuota` 构造函数（位于 `crates/tool-builtin/src/check_quota.rs`），让 `model`
-参数成为**必填**（无 default slot，不依赖外部状态）：
-
-```rust
-pub struct CheckQuota {
-    pub config: Arc<QuotaConfig>,
-    pub log: Arc<UsageLog>,
-}
-
-impl CheckQuota {
-    pub fn new(config: Arc<QuotaConfig>, log: Arc<UsageLog>) -> Self {
-        Self { config, log }
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
+        registry.register(tool);
     }
-}
-```
-
-并把 `execute()` 改为要求 `args.model`（Step 4.1 已修改，此处仅说明）：
-
-```rust
-    async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: CheckQuotaArgs = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}")))?;
-        let model = args.model.ok_or_else(|| {
-            dtcloud_code_core::error::CoreError::ToolError(
-                "missing required arg: model (call with {\"model\": \"<your-model-name>\"})".into(),
-            )
-        })?;
-        // ... 其余保持不变
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
+        registry.register(tool);
     }
+    // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
+    // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
+    let quota_log_path = dtcloud_code_core::quota_log::UsageLog::default_path()
+        .unwrap_or_else(|| std::path::PathBuf::from("/dev/null"));
+    let quota_log = std::sync::Arc::new(
+        dtcloud_code_core::quota_log::UsageLog::open(quota_log_path),
+    );
+    registry.register(std::sync::Arc::new(
+        dtcloud_code_tool_builtin::CheckQuota::new(
+            std::sync::Arc::new(config.quota.clone()),
+            quota_log,
+        ),
+    ));
+    let registry = std::sync::Arc::new(registry);
 ```
 
-并把 schema 改为 `model` required：
-
-```rust
-        fn schema(&self) -> serde_json::Value {
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "model": { "type": "string", "description": "Provider/model name (e.g. \"claude-3-5-sonnet\"). The model name is part of every API response — pass the same name you used in the model header." }
-                },
-                "required": ["model"]
-            })
-        }
-```
-
-并同步更新 `description()`（不再提"omit"）：
-
-```rust
-    fn description(&self) -> &'static str {
-        "Query remaining token quota for a configured model. Returns hourly window + weekly \
-         remaining (prompt+completion tokens, cached excluded). Required arg: {\"model\": \"<name>\"}. \
-         Returns \"no quota configured\" when the model has no entry in dtcloud-code.toml [quota.*]."
-    }
-```
-
-然后在 `all_builtins` 函数末尾追加：
-
-```rust
-        Arc::new(dtcloud_code_server::DtcloudServer::new()),
-        Arc::new(check_quota::CheckQuota::new(
-            Arc::new(dtcloud_code_config::quota::QuotaConfig::default()),
-            std::sync::Arc::new(dtcloud_code_core::quota_log::UsageLog::open(
-                "/dev/null".into()  // dummy: real UsageLog is replaced at runtime
-                                    // by `all_builtins` callers via Task 5 (CLI
-                                    // entrance). Never executed in production.
-            )),
-        )),
-```
-
-最终 CLI 入口覆盖（在 Task 5）会把 `Arc<QuotaConfig>` 换成实际从
-`Config.quota` clone 的实例，把 `Arc<UsageLog>` 换成真实路径的 `UsageLog`。
-
-### Step 4.4: 更新 `test_all_builtins_count` 断言
-
-Modify `crates/tool-builtin/src/lib.rs:123`：
-
-```rust
-        assert_eq!(tools.len(), 28);
-```
-
-并向 `test_all_builtins_names`（约 line 127-150）追加：
-
-```rust
-        assert!(names.contains(&"check_quota"));
-```
+`check_quota::CheckQuota::new(Arc<QuotaConfig>, Arc<UsageLog>)` 由 Step 4.1 已定义。
 
 ### Step 4.5: 验证
 
 ```bash
 cd crates/tool-builtin && cargo test check_quota && cargo test --lib
+cd ../cli && cargo build  # 确认 setup_provider_and_registry 改动通过
 ```
 
-Expected: check_quota 测试 3 个全绿；lib 测试全绿（含 count=28）。
+Expected: `check_quota` 测试 3 个全绿；tool-builtin lib 测试全绿（含 count=27）；cli 编译通过。
 
 ### Step 4.6: Commit
 
 ```bash
-git add crates/tool-builtin/src/check_quota.rs crates/tool-builtin/src/lib.rs
-git commit -m "tool-builtin: check_quota 工具（已注册）"
+git add crates/tool-builtin/src/check_quota.rs crates/tool-builtin/src/lib.rs crates/cli/src/commands/mod.rs
+git commit -m "tool-builtin: check_quota 工具实现 + cli 层注册（避开 all_builtins）"
 ```
 
 ---
@@ -1433,7 +1396,7 @@ git commit -m "docs: README 增加 Quota Tracking 段"
 | §5 错误处理 | T2.1 `read_all` 跳过坏行、T3.4 warn 日志 |
 | §6 测试 | T1.6, T2.4, T3.6, T4.5, T5.6, T6.2 |
 | §7 README | T6.1 |
-| §9 完成定义（27→28）| T4.4 |
+| §9 完成定义（check_quota 已注册；all_builtins 仍为 27）| T4.4 |
 
 > 留档A：JSONL 文件 rotation（>50MB gzip）本期不实施——append-only 对单用户量级
 > （一年不到 10MB）足够，后续观察调整。下期按需补 `rotate_if_needed`。
