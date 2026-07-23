@@ -53,19 +53,49 @@ impl UsageLog {
     /// Append a single entry. Creates parent dir on demand. Single-line
     /// JSON, terminated with `\n`. POSIX guarantees ≤ PIPE_BUF won't
     /// interleave across processes.
+    ///
+    /// Best-effort by default: every I/O failure is logged at `warn!` so a
+    /// transient disk / permission problem cannot block the agent loop. The
+    /// `Result` is preserved for tests and for callers that explicitly want
+    /// to surface a persistent storage failure.
     pub fn append(&self, entry: &UsageEntry) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() && parent != Path::new("/") {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    warn!(
+                        error = %e,
+                        path = %parent.display(),
+                        "usage.jsonl parent dir create failed; proceeding to open"
+                    );
+                }
+            }
         }
-        let f = OpenOptions::new()
+        let f = match OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&self.path)?;
+            .open(&self.path)
+        {
+            Ok(f) => f,
+            Err(e) => {
+                warn!(
+                    error = %e,
+                    path = %self.path.display(),
+                    "usage.jsonl open failed"
+                );
+                return Err(e);
+            }
+        };
         let mut w = BufWriter::new(f);
         let line = serde_json::to_string(entry)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        writeln!(w, "{line}")?;
-        w.flush()?;
+        if let Err(e) = writeln!(w, "{line}") {
+            warn!(error = %e, "usage.jsonl write failed");
+            return Err(e);
+        }
+        if let Err(e) = w.flush() {
+            warn!(error = %e, "usage.jsonl flush failed");
+            return Err(e);
+        }
         Ok(())
     }
 
@@ -316,5 +346,75 @@ mod tests {
         let (_, week_used, _, max_week) = log.aggregate("m", &q, now).unwrap();
         assert_eq!(week_used, 2500);
         assert_eq!(max_week, 500_000);
+    }
+
+    #[test]
+    fn serialized_json_keys_are_exactly_six_fields() {
+        let e = entry("2026-07-23T10:00:00Z", "m", 10, 20);
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        let obj = v.as_object().unwrap();
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec!["cached", "completion", "model", "prompt", "provider", "ts"]
+        );
+    }
+
+    #[test]
+    fn cached_does_not_affect_aggregation() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        let mut e = entry("2026-07-23T10:00:00Z", "m", 100, 200);
+        e.cached = 9999;
+        log.append(&e).unwrap();
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: None,
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (uw, _, _, _) = log.aggregate("m", &q, now).unwrap();
+        assert_eq!(uw, 300, "cached=9999 must not change 100+200=300");
+    }
+
+    #[test]
+    fn append_with_bare_filename_skips_create_dir_all() {
+        // Bare filename → path.parent() == Some(Path::new("")).
+        // The guard must skip create_dir_all("") and still succeed.
+        let dir = TempDir::new().unwrap();
+        let prev_cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let log = UsageLog::open("plainfile.jsonl");
+        let result = log.append(&entry("2026-07-23T10:00:00Z", "m", 1, 1));
+        std::env::set_current_dir(&prev_cwd).unwrap();
+        assert!(result.is_ok(), "bare-filename append should succeed");
+        assert!(dir.path().join("plainfile.jsonl").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn append_fails_quietly_on_permission_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("ro.jsonl");
+        std::fs::write(&path, b"").unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o444);
+        std::fs::set_permissions(&path, perms).unwrap();
+        let log = UsageLog::open(&path);
+        let result = log.append(&entry("2026-07-23T10:00:00Z", "m", 1, 1));
+        // Restore so TempDir cleanup isn't affected.
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o644);
+        let _ = std::fs::set_permissions(&path, perms);
+        assert!(
+            result.is_err(),
+            "read-only file must cause append to return Err without panicking"
+        );
     }
 }
