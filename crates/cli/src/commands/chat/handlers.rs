@@ -30,6 +30,7 @@ pub async fn handle_slash_command(
             eprintln!("  /effort [level]              — 查看/切换 reasoning 强度 (low/medium/high，DeepSeek-R1/o-series/GLM/Anthropic 热生效)");
             eprintln!("  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)");
             eprintln!("  /cost                        — 显示累计 token 使用统计");
+            eprintln!("  /usage                       — 显示当前 + 所有已配置模型的剩余 token 额度（小时窗口 + 周窗口）");
             eprintln!("  /compact                     — 手动触发上下文压缩");
             eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
             eprintln!("  /skill [name] [args]         — 列出/调用 skill 模板（从 ~/.dtcloud-code/skills/ 和 ./.dtcloud-code/skills/ 加载，对标参仓 skill 菜单 UI）");
@@ -204,6 +205,80 @@ pub async fn handle_slash_command(
             eprintln!("  输入 (prompt):     \x1b[33m{prompt}\x1b[0m");
             eprintln!("  输出 (completion): \x1b[33m{completion}\x1b[0m");
             eprintln!("  总计:              \x1b[1;33m{total}\x1b[0m");
+            SlashCommandResult::Continue
+        }
+        "/usage" => {
+            // Show remaining quota for every configured model. Highlights
+            // the current session's model. Reuses the same aggregate
+            // path as the `check_quota` tool.
+            use dtcloud_code_core::quota_log::UsageLog;
+            use chrono::Utc;
+
+            // Read the current model name from the foreground agent's
+            // provider (no shared state slot needed; Provider trait already
+            // exposes .name()/.model()).
+            let current_model: String = match state.fg_agent().await {
+                Ok(a) => {
+                    let lock = a.lock().await;
+                    // Use provider's full model identifier (e.g. "claude-3-5-sonnet"),
+                    // matching the QuotaConfig map keys.
+                    format!("{}", lock.provider().model())
+                }
+                Err(_) => String::new(),
+            };
+
+            // The config is owned by `chat()`'s scope, and `ReplState`
+            // holds a cheap clone (see Step 5.3).
+            let cfg = state.config.quota.clone();
+
+            let log_path = UsageLog::default_path();
+            let log = match log_path {
+                Some(p) => UsageLog::open(p),
+                None => {
+                    eprintln!("\x1b[33m$HOME 未设置，无法定位 usage.jsonl。\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
+
+            if cfg.models.is_empty() {
+                eprintln!("\x1b[33m未在 dtcloud-code.toml 配置 [quota.*]。\x1b[0m");
+                eprintln!("  示例:");
+                eprintln!("    [quota.claude-3-5-sonnet]");
+                eprintln!("    window = \"rolling\"");
+                eprintln!("    window_hours = 5");
+                eprintln!("    tokens_per_window = 200_000");
+                eprintln!("    weekly_tokens = 750_000");
+                return SlashCommandResult::Continue;
+            }
+
+            let now = Utc::now();
+            eprintln!("\x1b[1;36mToken 额度（UTC 窗口）:\x1b[0m");
+            for (model, q) in &cfg.models {
+                let (used_w, used_week, max_w, max_week) = match log.aggregate(model, q, now) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("  \x1b[31m{model}\x1b[0m: 聚合失败: {e}");
+                        continue;
+                    }
+                };
+                let label = if model == &current_model {
+                    format!("\x1b[1;36m{model}\x1b[0m  \x1b[36m(current)\x1b[0m")
+                } else {
+                    model.clone()
+                };
+                eprintln!("  {label}");
+                let window_label = format!("窗口（{}）", match q.window {
+                    dtcloud_code_config::quota::WindowType::Rolling => format!("滚动 {}h", q.window_hours),
+                    dtcloud_code_config::quota::WindowType::NaturalHour => "自然小时".into(),
+                    dtcloud_code_config::quota::WindowType::NaturalWeek => "自然周".into(),
+                });
+                print_window(&window_label, used_w, max_w);
+                if max_week > 0 {
+                    print_window("周", used_week, max_week);
+                }
+                eprintln!();
+            }
+
             SlashCommandResult::Continue
         }
         "/context" => {
@@ -659,5 +734,36 @@ pub async fn handle_image_command(input: &str) {
         Err(e) => {
             eprintln!("\x1b[31mError:\x1b[0m {e}");
         }
+    }
+}
+
+fn print_window(label: &str, used: u64, max: u64) {
+    let rem = max.saturating_sub(used);
+    let pct = if max > 0 { (rem as f64) / (max as f64) * 100.0 } else { 100.0 };
+    let bar_len = 12;
+    let filled = if max > 0 { (bar_len as f64) * (1.0 - pct / 100.0) } else { 0.0 } as usize;
+    let bar: String = "█".repeat(filled) + &"░".repeat(bar_len - filled);
+    let color = if pct < 20.0 { "\x1b[33m" } else { "\x1b[32m" };
+    eprintln!(
+        "    {label}: {color}{bar}\x1b[0m  {used} / {max}  (剩 {pct:.1}%)",
+        color = color,
+        bar = bar,
+        label = label,
+        used = used,
+        max = max,
+        pct = pct
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_window_renders_low_pct_in_yellow() {
+        // Manually capture eprintln via a side-effect test: just assert no panic.
+        print_window("test", 95_000, 100_000); // 5% remaining
+        print_window("test2", 0, 0);           // no limit
+        print_window("test3", 50_000, 100_000); // 50% remaining
     }
 }

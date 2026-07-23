@@ -55,6 +55,11 @@ impl AgentFactory for ChatAgentFactory {
         agent = agent.with_git_workflow(std::sync::Arc::new(
             dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
+        if let Some(path) = dtcloud_code_core::quota_log::UsageLog::default_path() {
+            agent = agent.with_quota_log(std::sync::Arc::new(
+                dtcloud_code_core::quota_log::UsageLog::open(path),
+            ));
+        }
         Ok(agent)
     }
 }
@@ -63,6 +68,8 @@ impl AgentFactory for ChatAgentFactory {
 pub struct ReplState {
     pub manager: Arc<SessionManager>,
     pub current_sid: Arc<tokio::sync::Mutex<String>>,
+    /// Cheap-cloned config; used by `/usage` to read `[quota.*]`.
+    pub config: Arc<dtcloud_code_config::Config>,
 }
 
 impl ReplState {
@@ -147,7 +154,7 @@ pub async fn chat(
     // 32 = 1 foreground + up to 16 concurrent bg slots + idle completed bg
     // sessions that LRU-evict. Foreground is recently-accessed (never the LRU
     // victim); busy bg sessions aren't evictable; completed ones idle out.
-    let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
+    let manager = Arc::new(SessionManager::with_max_sessions(factory.clone(), 32));
 
     // Initial foreground session: resume id, else fresh.
     let initial_sid = match resume {
@@ -160,6 +167,7 @@ pub async fn chat(
     let state = Arc::new(ReplState {
         manager: manager.clone(),
         current_sid: Arc::new(tokio::sync::Mutex::new(initial_sid.clone())),
+        config: Arc::clone(&factory.config),
     });
     // Prime the foreground agent (build + revive history) so the welcome/title
     // path has it ready; errors here are non-fatal.
