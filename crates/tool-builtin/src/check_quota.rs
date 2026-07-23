@@ -84,17 +84,30 @@ impl Tool for CheckQuota {
         let (used_w, used_week, max_w, max_week) = self.log.aggregate(&model, quota, now)
             .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("usage log error: {e}")))?;
         let rem_w = max_w.saturating_sub(used_w);
-        let rem_week = if max_week > 0 { max_week.saturating_sub(used_week) } else { 0 };
         let pct_w = if max_w > 0 { 100.0 * (rem_w as f64) / (max_w as f64) } else { 100.0 };
-        let pct_week = if max_week > 0 { 100.0 * (rem_week as f64) / (max_week as f64) } else { 100.0 };
-        Ok(format!(
-            "{model} quota:\n  window:    used {used_w_fmt} / {max_w_fmt} tokens ({rem_w_fmt} remaining, {pct_w:.1}% left)\n  weekly:    used {used_week_fmt} / {max_week_fmt} tokens ({rem_week_fmt} remaining, {pct_week:.1}% left)",
+        let window_line = format!(
+            "  window:    used {used_w_fmt} / {max_w_fmt} tokens ({rem_w_fmt} remaining, {pct_w:.1}% left)",
             used_w_fmt = fmt_thousands(used_w),
             max_w_fmt = fmt_thousands(max_w),
             rem_w_fmt = fmt_thousands(rem_w),
-            used_week_fmt = fmt_thousands(used_week),
-            max_week_fmt = fmt_thousands(max_week),
-            rem_week_fmt = fmt_thousands(rem_week),
+        );
+        // When `weekly_tokens` is None (or 0) we previously printed
+        // "used 0 / 0 tokens (100.0% remaining)" — which misled the model into
+        // thinking the weekly budget was fully intact. Be explicit instead.
+        let weekly_line = if max_week > 0 {
+            let rem_week = max_week.saturating_sub(used_week);
+            let pct_week = 100.0 * (rem_week as f64) / (max_week as f64);
+            format!(
+                "  weekly:    used {used_week_fmt} / {max_week_fmt} tokens ({rem_week_fmt} remaining, {pct_week:.1}% left)",
+                used_week_fmt = fmt_thousands(used_week),
+                max_week_fmt = fmt_thousands(max_week),
+                rem_week_fmt = fmt_thousands(rem_week),
+            )
+        } else {
+            "  weekly:    not configured".to_string()
+        };
+        Ok(format!(
+            "{model} quota:\n{window_line}\n{weekly_line}",
         ))
     }
 }
@@ -204,5 +217,45 @@ mod tests {
             .await
             .unwrap();
         assert!(out.contains("no quota configured for model 'gpt-4o'"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn weekly_tokens_unconfigured_says_not_configured() {
+        // Models without weekly_tokens must NOT report a misleading
+        // "100% remaining" line. Show "not configured" instead.
+        let dir = TempDir::new().unwrap();
+        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+        add_entry(&log, "claude-3-5-sonnet", 30, 50_000, 10_000);
+
+        let mut models = HashMap::new();
+        models.insert(
+            "claude-3-5-sonnet".into(),
+            ModelQuota {
+                window: WindowType::Rolling,
+                window_hours: 5,
+                tokens_per_window: 200_000,
+                weekly_tokens: None,
+            },
+        );
+        let cfg = QuotaConfig { models };
+
+        let tool = build_check_quota(cfg, &log);
+        let out = tool
+            .execute(serde_json::json!({"model": "claude-3-5-sonnet"}))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("weekly:    not configured"),
+            "weekly line must say 'not configured' when weekly_tokens is unset, got: {out}"
+        );
+        // The misleading "used 0 / 0 tokens" weekly line must be gone.
+        assert!(
+            !out.lines().any(|l| l.trim_start().starts_with("weekly:") && l.contains("0 / 0")),
+            "must not render 'used 0 / 0 tokens' weekly line, got: {out}"
+        );
+        assert!(
+            out.contains("70.0%"),
+            "window line (200k max, 60k used → 140k rem = 70%) must still render: {out}"
+        );
     }
 }

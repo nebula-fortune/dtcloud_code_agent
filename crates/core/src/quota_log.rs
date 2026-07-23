@@ -141,11 +141,24 @@ impl UsageLog {
         now: DateTime<Utc>,
     ) -> std::io::Result<(u64, u64, u64, u64)> {
         let entries = self.read_all()?;
+        Ok(Self::aggregate_from(&entries, model, quota, now))
+    }
+
+    /// Same as [`Self::aggregate`] but operates on a pre-loaded entries slice.
+    /// Lets callers (e.g. `/usage`) read JSONL once and aggregate N models
+    /// against the same snapshot — O(N) disk I/O instead of O(N×M).
+    /// Returns (used_window, used_week, max_window, max_week).
+    pub fn aggregate_from(
+        entries: &[UsageEntry],
+        model: &str,
+        quota: &ModelQuota,
+        now: DateTime<Utc>,
+    ) -> (u64, u64, u64, u64) {
         let window_start = window_start(quota.window, quota.window_hours, now);
         let week_start = week_start(now);
         let mut used_window: u64 = 0;
         let mut used_week: u64 = 0;
-        for e in &entries {
+        for e in entries {
             if e.model != model {
                 continue;
             }
@@ -160,7 +173,7 @@ impl UsageLog {
         }
         let max_window = quota.tokens_per_window;
         let max_week = quota.weekly_tokens.unwrap_or(0);
-        Ok((used_window, used_week, max_window, max_week))
+        (used_window, used_week, max_window, max_week)
     }
 }
 
@@ -385,6 +398,44 @@ mod tests {
             .with_timezone(&Utc);
         let (uw, _, _, _) = log.aggregate("m", &q, now).unwrap();
         assert_eq!(uw, 300, "cached=9999 must not change 100+200=300");
+    }
+
+    #[test]
+    fn aggregate_from_matches_aggregate_and_filters_other_models() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m1", 100, 100))
+            .unwrap();
+        log.append_strict(&entry("2026-07-23T10:01:00Z", "m2", 999, 999))
+            .unwrap();
+        log.append_strict(&entry("2026-07-23T10:02:00Z", "m1", 50, 25))
+            .unwrap();
+
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: Some(500_000),
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        // Snapshot once, aggregate twice — single disk read, two lookups.
+        let entries = log.read_all().unwrap();
+        let (uw, week, max_w, max_week) = UsageLog::aggregate_from(&entries, "m1", &q, now);
+        assert_eq!(uw, 275, "m1 only: 100+100 + 50+25");
+        assert_eq!(week, 275);
+        assert_eq!(max_w, 100_000);
+        assert_eq!(max_week, 500_000);
+
+        // Must match the I/O variant exactly.
+        let (uw2, week2, max_w2, max_week2) = log.aggregate("m1", &q, now).unwrap();
+        assert_eq!((uw, week, max_w, max_week), (uw2, week2, max_w2, max_week2));
+
+        // Other model returns zeros from the same slice (no extra disk I/O).
+        let (uw_m2, _, _, _) = UsageLog::aggregate_from(&entries, "m2", &q, now);
+        assert_eq!(uw_m2, 1998);
     }
 
     #[test]

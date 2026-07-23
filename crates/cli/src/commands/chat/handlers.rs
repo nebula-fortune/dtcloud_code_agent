@@ -214,15 +214,17 @@ pub async fn handle_slash_command(
             use dtcloud_code_core::quota_log::UsageLog;
             use chrono::Utc;
 
-            // Read the current model name from the foreground agent's
-            // provider (no shared state slot needed; Provider trait already
-            // exposes .name()/.model()).
+            // E: read the current model name under the lock, then release it
+            // before the aggregation loop. Without the explicit `drop`, a
+            // future refactor could accidentally extend the lock's scope.
             let current_model: String = match state.fg_agent().await {
                 Ok(a) => {
-                    let lock = a.lock().await;
-                    // Use provider's full model identifier (e.g. "claude-3-5-sonnet"),
-                    // matching the QuotaConfig map keys.
-                    format!("{}", lock.provider().model())
+                    let agent_lock = a.lock().await;
+                    // G: prefer `.to_string()` over `format!("{}", x)` to avoid
+                    // clippy::useless_format.
+                    let m = agent_lock.provider().model().to_string();
+                    drop(agent_lock);
+                    m
                 }
                 Err(_) => String::new(),
             };
@@ -251,16 +253,26 @@ pub async fn handle_slash_command(
                 return SlashCommandResult::Continue;
             }
 
+            // F: read JSONL once and aggregate against the snapshot, instead
+            // of re-reading per-model. Avoids N×M disk cost on slow disks.
+            let entries = match log.read_all() {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("\x1b[31m读取 usage.jsonl 失败: {e}\x1b[0m");
+                    return SlashCommandResult::Continue;
+                }
+            };
+
             let now = Utc::now();
             eprintln!("\x1b[1;36mToken 额度（UTC 窗口）:\x1b[0m");
-            for (model, q) in &cfg.models {
-                let (used_w, used_week, max_w, max_week) = match log.aggregate(model, q, now) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        eprintln!("  \x1b[31m{model}\x1b[0m: 聚合失败: {e}");
-                        continue;
-                    }
-                };
+            // B: deterministic order — HashMap iteration is randomized and
+            // would shift the /usage output on every run.
+            let mut sorted: Vec<(&String, &dtcloud_code_config::quota::ModelQuota)> =
+                cfg.models.iter().collect();
+            sorted.sort_by(|a, b| a.0.cmp(b.0));
+            for (model, q) in sorted {
+                let (used_w, used_week, max_w, max_week) =
+                    UsageLog::aggregate_from(&entries, model, q, now);
                 let label = if model == &current_model {
                     format!("\x1b[1;36m{model}\x1b[0m  \x1b[36m(current)\x1b[0m")
                 } else {
@@ -275,6 +287,18 @@ pub async fn handle_slash_command(
                 print_window(&window_label, used_w, max_w);
                 if max_week > 0 {
                     print_window("周", used_week, max_week);
+                }
+                // C: 本会话 line for the current model only.
+                if model == &current_model {
+                    if let Ok(agent) = state.fg_agent().await {
+                        let (cur_prompt, cur_completion) = {
+                            let lock = agent.lock().await;
+                            lock.token_usage()
+                        };
+                        eprintln!(
+                            "    本会话:   prompt {cur_prompt} + completion {cur_completion}"
+                        );
+                    }
                 }
                 eprintln!();
             }
@@ -743,15 +767,19 @@ fn print_window(label: &str, used: u64, max: u64) {
     let bar_len = 12;
     let filled = if max > 0 { (bar_len as f64) * (1.0 - pct / 100.0) } else { 0.0 } as usize;
     let bar: String = "█".repeat(filled) + &"░".repeat(bar_len - filled);
-    let color = if pct < 20.0 { "\x1b[33m" } else { "\x1b[32m" };
+    let low = pct < 20.0;
+    let color = if low { "\x1b[33m" } else { "\x1b[32m" };
+    // D: ⚠ glyph for low remaining (mirrors ANSI yellow tier).
+    let warn = if low { " ⚠" } else { "" };
     eprintln!(
-        "    {label}: {color}{bar}\x1b[0m  {used} / {max}  (剩 {pct:.1}%)",
+        "    {label}: {color}{bar}\x1b[0m  {used} / {max}  (剩 {pct:.1}%{warn})",
         color = color,
         bar = bar,
         label = label,
         used = used,
         max = max,
-        pct = pct
+        pct = pct,
+        warn = warn,
     );
 }
 
