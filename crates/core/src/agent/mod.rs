@@ -125,7 +125,22 @@ impl Agent {
             webhooks: Vec::new(),
             auto_eval_injected: false,
             webhook_client: once_cell::sync::OnceCell::new(),
+            quota_log: None,
         }
+    }
+
+    /// Attach a persistent usage log. From this point every `Chunk::Usage`
+    /// emitted by a provider is appended as one JSON line to `log.path()` so
+    /// later aggregation (`check_quota`, `/usage`) can read it. Uses the
+    /// `append_quiet` path internally — quota logging never blocks an LLM call
+    /// even when the log write fails (it just emits a `warn!`). Chainable.
+    #[must_use]
+    pub fn with_quota_log(
+        mut self,
+        log: std::sync::Arc<crate::quota_log::UsageLog>,
+    ) -> Self {
+        self.quota_log = Some(log);
+        self
     }
 
     /// Attach a hook executor (gates every tool call + user-message boundary).
@@ -219,6 +234,7 @@ impl Agent {
             webhooks: Vec::new(),
             auto_eval_injected: false,
             webhook_client: once_cell::sync::OnceCell::new(),
+            quota_log: None,
         }
     }
 
@@ -649,6 +665,22 @@ impl Agent {
                                     self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(prompt_tokens);
                                     self.total_completion_tokens = self.total_completion_tokens.saturating_add(completion_tokens);
                                     self.total_cached_tokens = self.total_cached_tokens.saturating_add(cached_tokens);
+                                    // Append to persistent JSONL log if one is
+                                    // attached via `with_quota_log`. `append_quiet`
+                                    // is best-effort: any I/O failure is warned
+                                    // inside `UsageLog` and never bubbles back here,
+                                    // so quota logging cannot stall an LLM call.
+                                    if let Some(log) = &self.quota_log {
+                                        let entry = crate::quota_log::UsageEntry {
+                                            ts: chrono::Utc::now(),
+                                            provider: self.provider.name().to_string(),
+                                            model: self.provider.model().to_string(),
+                                            prompt: prompt_tokens,
+                                            completion: completion_tokens,
+                                            cached: cached_tokens,
+                                        };
+                                        log.append_quiet(&entry);
+                                    }
                                 }
                             },
                             None => break,
@@ -1471,6 +1503,13 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
         &self.provider
     }
 
+    /// Get the attached persistent usage log, if any. Diagnostic / test
+    /// accessor — most callers do not need this.
+    #[must_use]
+    pub fn quota_log(&self) -> Option<&std::sync::Arc<crate::quota_log::UsageLog>> {
+        self.quota_log.as_ref()
+    }
+
     /// Get the current reasoning-effort hint (set via `/effort`), or `None`.
     #[must_use]
     pub fn reasoning_effort(&self) -> Option<crate::provider::ReasoningEffort> {
@@ -2279,5 +2318,170 @@ mod tests {
             vec!["a.rs".to_string(), "b.rs".to_string()],
         );
         assert_eq!(agent.files_edited_this_turn(), &["a.rs", "b.rs"]);
+    }
+
+    /// `Chunk::Usage` from the provider is appended to the `UsageLog` when one
+    /// is attached via `with_quota_log`. Uses a small `ChainedProvider` mock
+    /// (raw `Provider` impl, not the heavier `MockProvider`) so it can emit a
+    /// `Usage` chunk with non-zero tokens — `MockProvider` always yields zeros
+    /// which would be a weak assertion. Verifies all three fields the entry
+    /// must carry (provider name, model name, prompt token count) so a future
+    /// regression that drops any of them surfaces here.
+    #[tokio::test]
+    async fn usage_chunk_appends_to_log_when_attached() {
+        use crate::agent::Agent;
+        use crate::provider::{Chunk, Provider, Request};
+        use crate::quota_log::UsageLog;
+        use crate::tool::Registry;
+        use async_trait::async_trait;
+        use std::sync::Arc;
+
+        struct ChainedProvider {
+            name: &'static str,
+            model: &'static str,
+        }
+        #[async_trait]
+        impl Provider for ChainedProvider {
+            fn name(&self) -> &str {
+                self.name
+            }
+            fn model(&self) -> &str {
+                self.model
+            }
+            async fn stream(
+                &self,
+                _request: Request,
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+            {
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                let _ = tx
+                    .send(Ok(Chunk::TextDelta("hi".into())))
+                    .await;
+                let _ = tx
+                    .send(Ok(Chunk::Usage {
+                        prompt_tokens: 100,
+                        completion_tokens: 50,
+                        cached_tokens: 0,
+                    }))
+                    .await;
+                // Drop sender so the agent loop's `while let Some(chunk)` exits.
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+        let provider: Arc<dyn Provider> =
+            Arc::new(ChainedProvider {
+                name: "test-prov",
+                model: "test-model",
+            });
+        let registry = Arc::new(Registry::new());
+        let mut agent = Agent::new(
+            provider,
+            registry,
+            AgentConfig {
+                max_steps: 1,
+                ..Default::default()
+            },
+        )
+        .with_quota_log(Arc::clone(&log));
+
+        // Sanity: getter exposes the attached log.
+        assert!(agent.quota_log().is_some(), "with_quota_log must attach");
+
+        // Run a turn that ends with the Usage chunk; ignore the RunOutcome — we
+        // only care that the side-effect (JSONL append) happened.
+        let _ = agent.run("hello").await;
+
+        let entries = log.read_all().unwrap();
+        assert!(
+            !entries.is_empty(),
+            "expected usage.jsonl to be non-empty after a Chunk::Usage"
+        );
+        let e = &entries[0];
+        assert_eq!(e.provider, "test-prov");
+        assert_eq!(e.model, "test-model");
+        assert_eq!(e.prompt, 100);
+        assert_eq!(e.completion, 50);
+    }
+
+    /// Without `with_quota_log`, the agent must not create a JSONL on disk.
+    /// Asserts the `None` default still leaves the quota logging path inert.
+    #[tokio::test]
+    async fn usage_chunk_does_not_log_when_unattached() {
+        use crate::agent::Agent;
+        use crate::provider::{Chunk, Provider, Request};
+        use crate::tool::Registry;
+        use async_trait::async_trait;
+        use std::sync::Arc;
+
+        struct OneShotProvider;
+        #[async_trait]
+        impl Provider for OneShotProvider {
+            fn name(&self) -> &str {
+                "noop"
+            }
+            fn model(&self) -> &str {
+                "noop-model"
+            }
+            async fn stream(
+                &self,
+                _request: Request,
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+            {
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                let _ = tx
+                    .send(Ok(Chunk::TextDelta("ok".into())))
+                    .await;
+                let _ = tx
+                    .send(Ok(Chunk::Usage {
+                        prompt_tokens: 7,
+                        completion_tokens: 7,
+                        cached_tokens: 0,
+                    }))
+                    .await;
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        // chdir into a temp dir so that the *default* quota path
+        // (`~/.dtcloud-code/usage.jsonl`) would land somewhere inert if the
+        // agent accidentally opened it. We do NOT touch $HOME so concurrent
+        // tests using the real path are unaffected.
+        let dir = tempfile::TempDir::new().unwrap();
+        let prev_cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let mut agent = Agent::new(
+            Arc::new(OneShotProvider) as Arc<dyn Provider>,
+            Arc::new(Registry::new()),
+            AgentConfig {
+                max_steps: 1,
+                ..Default::default()
+            },
+        );
+        assert!(agent.quota_log().is_none());
+        let _ = agent.run("hello").await;
+        // After the run, no JSONL should have been written *anywhere* under
+        // the temp cwd. Our default quota path would write to
+        // `~/.dtcloud-code/usage.jsonl` which we never set, so the only file
+        // we could possibly see is one accidentally created in the cwd.
+        let leaked: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .map(|x| x == "jsonl")
+                    .unwrap_or(false)
+            })
+            .collect();
+        std::env::set_current_dir(&prev_cwd).unwrap();
+        assert!(
+            leaked.is_empty(),
+            "no JSONL should exist when quota_log is None, found: {leaked:?}"
+        );
     }
 }

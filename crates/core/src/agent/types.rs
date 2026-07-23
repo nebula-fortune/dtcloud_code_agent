@@ -223,4 +223,10 @@ pub struct Agent {
     /// round inspects the model's YES/NO answer instead of re-injecting forever.
     /// Cleared at every user-message boundary (like `verify_injected`).
     pub(crate) auto_eval_injected: bool,
+    /// Optional persistent usage log. When `Some`, every `Chunk::Usage` is
+    /// appended as one JSON line for later aggregation by `check_quota` and
+    /// `/usage`. `None` = quota tracking disabled (existing default). Injected
+    /// via `with_quota_log`. The log lives at `~/.dtcloud-code/usage.jsonl` by
+    /// default, or anywhere tests choose via `UsageLog::open`.
+    pub(crate) quota_log: Option<std::sync::Arc<crate::quota_log::UsageLog>>,
 }
