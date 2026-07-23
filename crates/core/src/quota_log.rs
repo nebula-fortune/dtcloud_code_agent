@@ -50,15 +50,20 @@ impl UsageLog {
         &self.path
     }
 
-    /// Append a single entry. Creates parent dir on demand. Single-line
-    /// JSON, terminated with `\n`. POSIX guarantees ≤ PIPE_BUF won't
-    /// interleave across processes.
+    /// Best-effort append. Logs a `warn!` on failure and returns silently. Use
+    /// this in the LLM call path so quota logging never blocks the model.
+    pub fn append_quiet(&self, entry: &UsageEntry) {
+        if let Err(e) = self.append_strict(entry) {
+            warn!("quota_log append failed: {e}");
+        }
+    }
+
+    /// Strict append. Returns the I/O error so tests can assert failure
+    /// behavior. Production paths should use `append_quiet` instead.
     ///
-    /// Best-effort by default: every I/O failure is logged at `warn!` so a
-    /// transient disk / permission problem cannot block the agent loop. The
-    /// `Result` is preserved for tests and for callers that explicitly want
-    /// to surface a persistent storage failure.
-    pub fn append(&self, entry: &UsageEntry) -> std::io::Result<()> {
+    /// Creates parent dir on demand. Single-line JSON, terminated with `\n`.
+    /// POSIX guarantees ≤ PIPE_BUF won't interleave across processes.
+    pub fn append_strict(&self, entry: &UsageEntry) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
             if !parent.as_os_str().is_empty() && parent != Path::new("/") {
                 if let Err(e) = std::fs::create_dir_all(parent) {
@@ -205,9 +210,9 @@ mod tests {
     fn append_and_read_roundtrip() {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
-        log.append(&entry("2026-07-23T10:00:00Z", "m1", 100, 200))
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m1", 100, 200))
             .unwrap();
-        log.append(&entry("2026-07-23T10:05:00Z", "m1", 50, 80))
+        log.append_strict(&entry("2026-07-23T10:05:00Z", "m1", 50, 80))
             .unwrap();
         let all = log.read_all().unwrap();
         assert_eq!(all.len(), 2);
@@ -247,10 +252,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
         // 8 小时前的不应计入 5h 窗口
-        log.append(&entry("2026-07-23T01:00:00Z", "m", 1000, 0))
+        log.append_strict(&entry("2026-07-23T01:00:00Z", "m", 1000, 0))
             .unwrap();
         // 1 小时前的应计入
-        log.append(&entry("2026-07-23T09:00:00Z", "m", 2000, 500))
+        log.append_strict(&entry("2026-07-23T09:00:00Z", "m", 2000, 500))
             .unwrap();
         let q = ModelQuota {
             window: WindowType::Rolling,
@@ -272,9 +277,9 @@ mod tests {
     fn aggregate_natural_hour_excludes_previous_hour() {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
-        log.append(&entry("2026-07-23T09:30:00Z", "m", 100, 0))
+        log.append_strict(&entry("2026-07-23T09:30:00Z", "m", 100, 0))
             .unwrap();
-        log.append(&entry("2026-07-23T10:15:00Z", "m", 200, 50))
+        log.append_strict(&entry("2026-07-23T10:15:00Z", "m", 200, 50))
             .unwrap();
         let q = ModelQuota {
             window: WindowType::NaturalHour,
@@ -296,9 +301,9 @@ mod tests {
     fn aggregate_only_target_model() {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
-        log.append(&entry("2026-07-23T10:00:00Z", "m1", 100, 100))
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m1", 100, 100))
             .unwrap();
-        log.append(&entry("2026-07-23T10:01:00Z", "m2", 999, 999))
+        log.append_strict(&entry("2026-07-23T10:01:00Z", "m2", 999, 999))
             .unwrap();
         let q = ModelQuota {
             window: WindowType::NaturalHour,
@@ -329,10 +334,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
         // 上周日 (07-19) 不应计入
-        log.append(&entry("2026-07-19T23:00:00Z", "m", 1000, 0))
+        log.append_strict(&entry("2026-07-19T23:00:00Z", "m", 1000, 0))
             .unwrap();
         // 本周一 (07-20) 起应计入
-        log.append(&entry("2026-07-20T00:01:00Z", "m", 2000, 500))
+        log.append_strict(&entry("2026-07-20T00:01:00Z", "m", 2000, 500))
             .unwrap();
         let q = ModelQuota {
             window: WindowType::NaturalWeek,
@@ -368,7 +373,7 @@ mod tests {
         let log = UsageLog::open(dir.path().join("u.jsonl"));
         let mut e = entry("2026-07-23T10:00:00Z", "m", 100, 200);
         e.cached = 9999;
-        log.append(&e).unwrap();
+        log.append_strict(&e).unwrap();
         let q = ModelQuota {
             window: WindowType::NaturalHour,
             window_hours: 0,
@@ -390,7 +395,7 @@ mod tests {
         let prev_cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(dir.path()).unwrap();
         let log = UsageLog::open("plainfile.jsonl");
-        let result = log.append(&entry("2026-07-23T10:00:00Z", "m", 1, 1));
+        let result = log.append_strict(&entry("2026-07-23T10:00:00Z", "m", 1, 1));
         std::env::set_current_dir(&prev_cwd).unwrap();
         assert!(result.is_ok(), "bare-filename append should succeed");
         assert!(dir.path().join("plainfile.jsonl").exists());
@@ -407,7 +412,7 @@ mod tests {
         perms.set_mode(0o444);
         std::fs::set_permissions(&path, perms).unwrap();
         let log = UsageLog::open(&path);
-        let result = log.append(&entry("2026-07-23T10:00:00Z", "m", 1, 1));
+        let result = log.append_strict(&entry("2026-07-23T10:00:00Z", "m", 1, 1));
         // Restore so TempDir cleanup isn't affected.
         let mut perms = std::fs::metadata(&path).unwrap().permissions();
         perms.set_mode(0o644);
@@ -416,5 +421,31 @@ mod tests {
             result.is_err(),
             "read-only file must cause append to return Err without panicking"
         );
+    }
+
+    #[test]
+    fn append_quiet_returns_ok_on_success() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        let entry = entry("2026-07-23T10:00:00Z", "m", 1, 2);
+        log.append_quiet(&entry); // must not panic, no return value
+        assert_eq!(log.read_all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn append_quiet_returns_silently_on_failure() {
+        // Read-only file → open fails → warn! emits → append_quiet returns ()
+        let dir = TempDir::new().unwrap();
+        let read_only = dir.path().join("ro.jsonl");
+        std::fs::write(&read_only, b"").unwrap();
+        let mut perms = std::fs::metadata(&read_only).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&read_only, perms).unwrap();
+
+        let log = UsageLog::open(read_only);
+        let entry = entry("2026-07-23T10:00:00Z", "m", 1, 2);
+        log.append_quiet(&entry); // must not panic
+                                  // entry NOT appended (because file is read-only)
+        assert!(log.read_all().unwrap().is_empty());
     }
 }
