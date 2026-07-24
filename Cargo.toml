@@ -32,7 +32,7 @@ license = "MIT"
 repository = "https://github.com/nebula/DeepSeek-Rust"
 
 [workspace.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "io-util", "time", "net", "rt"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "io-util", "time", "net", "rt", "test-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

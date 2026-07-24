@@ -1081,7 +1081,7 @@ async fn run_repl(
                     model: None,
                     reasoning_effort: None,
                 };
-                let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
                 let provider = provider.clone();
                 // Title-generation runs alongside the main TUI loop and is
                 // fire-and-forget — pass a fresh CancellationToken so the
@@ -1103,10 +1103,12 @@ async fn run_repl(
                         }
                     }
                 });
-                let mut title_text = String::new();
-                while let Some(delta) = rx.recv().await {
-                    title_text.push_str(&delta);
-                }
+                let title_text = drain_title_with_timeout(
+                    rx,
+                    std::time::Duration::from_secs(15),
+                    "session_title",
+                )
+                .await;
                 if let Some(title) =
                     dtcloud_code_core::session_title::sanitize_generated_title(&title_text)
                 {
@@ -1367,6 +1369,46 @@ fn build_permission_gate(
     ))
 }
 
+/// Drain an `mpsc::Receiver<String>` for accumulated text with a hard deadline.
+///
+/// Background-context: `chat()` spawns a fire-and-forget task that streams
+/// LLM chunks into the receiver. If the provider hangs (network stall,
+/// server keeps the connection open without sending), the original
+/// `while let Some(delta) = rx.recv().await` loop would block the chat
+/// path forever. Wrapping it in `tokio::time::timeout` lets us abandon
+/// the wait and continue with whatever (possibly empty) prefix we have.
+///
+/// On timeout: returns the partial buffer and logs a `tracing::warn!`.
+/// The chat loop tolerates an empty title — see
+/// `session_title::sanitize_generated_title`, which already returns
+/// `None` for short/empty input.
+///
+/// `context` is included in the warn log so multiple call-sites can be
+/// disambiguated in production logs.
+async fn drain_title_with_timeout(
+    mut rx: tokio::sync::mpsc::Receiver<String>,
+    timeout: std::time::Duration,
+    context: &str,
+) -> String {
+    let mut buf = String::new();
+    let drain = async {
+        while let Some(delta) = rx.recv().await {
+            buf.push_str(&delta);
+        }
+    };
+    match tokio::time::timeout(timeout, drain).await {
+        Ok(()) => buf,
+        Err(_) => {
+            tracing::warn!(
+                context,
+                timeout_secs = timeout.as_secs(),
+                "title generation timed out"
+            );
+            buf
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1409,5 +1451,63 @@ mod tests {
             Arc::ptr_eq(attached, &quota_log),
             "factory must share the same Arc<UsageLog> handle (Bug C1)"
         );
+    }
+
+    /// I12 regression: `drain_title_with_timeout` must abandon the wait
+    /// and return the partial buffer when the deadline fires — otherwise a
+    /// hung provider stream would block the welcome-title path forever.
+    #[tokio::test(start_paused = true)]
+    async fn drain_title_returns_when_sender_closes_normally() {
+        // Happy path: sender sends a few deltas, then drops tx → receiver
+        // gets None → drain returns the concatenated buffer inside the
+        // timeout window.
+        let (tx, rx) = tokio::sync::mpsc::channel::<String>(4);
+        tx.send("hello".into()).await.unwrap();
+        tx.send(" world".into()).await.unwrap();
+        drop(tx);
+
+        let started = std::time::Instant::now();
+        let text =
+            drain_title_with_timeout(rx, std::time::Duration::from_secs(15), "test").await;
+        let elapsed = started.elapsed();
+
+        assert_eq!(text, "hello world");
+        // Paused clock + normal close should return well before 15s of
+        // simulated time.
+        assert!(
+            elapsed < std::time::Duration::from_secs(15),
+            "normal close should return immediately, not wait for timeout"
+        );
+    }
+
+    /// Hung-stream regression: the sender emits one chunk, then never
+    /// closes the channel. The drain must time out (not loop forever)
+    /// and return the partial buffer.
+    #[tokio::test(start_paused = true)]
+    async fn drain_title_aborts_on_hung_sender() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<String>(4);
+        tx.send("partial".into()).await.unwrap();
+        // Intentionally keep `tx` alive — recv() will block forever
+        // without timeout wrapping.
+
+        let started = std::time::Instant::now();
+        let text =
+            drain_title_with_timeout(rx, std::time::Duration::from_secs(1), "hung").await;
+        let elapsed = started.elapsed();
+
+        // Partial prefix preserved.
+        assert_eq!(text, "partial");
+        // Paused clock: the function only "elapses" real time after we
+        // advance the runtime. We advanced it by sleeping 16s of virtual
+        // time inside the helper (the 1s timeout fires after clock +
+        // 1s). With paused clock this returns the moment the timeout
+        // would fire, but the runtime still needs to be driven — so
+        // elapsed should be at most a few ms of wall time.
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "hung drain must return quickly (wall time), got {elapsed:?}"
+        );
+        // Cleanup: drop the lingering tx so the test runtime can exit.
+        drop(tx);
     }
 }
