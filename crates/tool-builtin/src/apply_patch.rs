@@ -9,10 +9,11 @@
 //! Falls back to fuzzy matching when exact context lines don't match.
 
 use async_trait::async_trait;
+use dtcloud_code_core::agent_utils::extract_apply_patch_body_paths;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Internal helper result type (plain String errors, not `CoreError`).
 type IResult<T> = std::result::Result<T, String>;
@@ -38,6 +39,38 @@ fn default_strip() -> bool {
 }
 fn default_fuzzy() -> bool {
     true
+}
+
+/// Reject any `+++ b/<path>` line in the patch that points at an absolute
+/// path or escapes the working tree via `..`. The Agent's primary sandbox
+/// check only inspects `args.path`, so a malicious patch body could otherwise
+/// smuggle a write to `/etc/passwd` (or anywhere outside the workspace) past
+/// the gate while still appearing to touch an innocent file via the
+/// top-level `path` arg.
+///
+/// This is an in-tool static policy — it doesn't need the live `FileSandbox`
+/// instance, so direct test invocations of `apply_patch::execute` exercise
+/// it identically to the dispatch path. Mirrors the sandbox intent ("writes
+/// must stay inside the working tree") without depending on the concrete
+/// sandbox type.
+fn check_patch_body_paths(patch: &str, primary_path: &str) -> IResult<()> {
+    for p in extract_apply_patch_body_paths(patch) {
+        if p.is_absolute() {
+            return Err(format!(
+                "sandbox violation: apply_patch body path '{}' is absolute; only paths inside the working tree are allowed (primary path: '{}')",
+                p.display(),
+                primary_path
+            ));
+        }
+        if p.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err(format!(
+                "sandbox violation: apply_patch body path '{}' contains a '..' escape; only paths inside the working tree are allowed (primary path: '{}')",
+                p.display(),
+                primary_path
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -71,6 +104,15 @@ impl Tool for ApplyPatch {
         let args: Args = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
+
+        // Refuse any `+++ b/<path>` in the patch body that points outside the
+        // working tree before we touch the filesystem. The Agent's sandbox
+        // check only sees `args.path`; the patch body would otherwise be a
+        // free write to anything the model pleases to smuggle in. See
+        // `check_patch_body_paths` for the policy.
+        if let Err(e) = check_patch_body_paths(&args.patch, &args.path) {
+            return Err(dtcloud_code_core::error::CoreError::ToolError(e));
+        }
 
         let file_path = Path::new(&args.path);
         if !tokio::fs::try_exists(file_path).await.unwrap_or(false) {
@@ -360,6 +402,7 @@ fn parse_hunk_header(header: &str) -> IResult<(usize, usize, usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
 
     #[test]
     fn test_simple_patch() {
@@ -444,5 +487,70 @@ mod tests {
         ];
         let result = apply_patch_internal(&content, &patch, false).unwrap();
         assert_eq!(result.len(), 2);
+    }
+
+    // ── patch body path safety (sandbox bypass defense) ──
+
+    #[test]
+    fn check_patch_body_paths_allows_relative_inside_tree() {
+        let patch = "--- a/src/foo.rs\n+++ b/src/foo.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        assert!(check_patch_body_paths(patch, "src/foo.rs").is_ok());
+    }
+
+    #[test]
+    fn check_patch_body_paths_rejects_absolute_etc_passwd() {
+        // `+++ b//etc/passwd` parses to path `/etc/passwd` after the `b/`
+        // convention prefix is stripped — the leading `/` survives and the
+        // path is absolute. This is the canonical smuggling form: a patch
+        // whose `+++ b/` header carries an absolute target past the top-level
+        // `args.path` sandbox check.
+        let patch =
+            "--- a/src/foo.rs\n+++ b//etc/passwd\n@@ -1 +1 @@\n-old\n+new\n";
+        let err = check_patch_body_paths(patch, "src/foo.rs").unwrap_err();
+        assert!(err.contains("sandbox violation"), "got: {err}");
+        assert!(err.contains("/etc/passwd"), "got: {err}");
+    }
+
+    #[test]
+    fn check_patch_body_paths_rejects_dotdot_escape() {
+        // `+++ b../../etc/passwd` is relative but escapes the working tree
+        // via `..`. The `b/` prefix strips to `../../etc/passwd` — relative
+        // but Component::ParentDir shows up.
+        let patch = "--- a/x\n+++ b../../etc/passwd\n@@ -1 +1 @@\n-a\n+b\n";
+        let err = check_patch_body_paths(patch, "x").unwrap_err();
+        assert!(err.contains("sandbox violation"), "got: {err}");
+        assert!(err.contains("'..' escape"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn apply_patch_rejects_sandbox_violation_in_body() {
+        // End-to-end at the `Tool::execute` boundary: a patch whose `+++ b/`
+        // header smuggles `/etc/passwd` while the top-level `args.path` looks
+        // innocent. The tool must refuse with a sandbox-violation message
+        // before reading or writing anything.
+        let dir = tempdir().unwrap();
+        let innocent = dir.path().join("foo.rs");
+        std::fs::write(&innocent, "line1\nline2\nline3\n").unwrap();
+        let malicious_patch = format!(
+            "--- a/foo.rs\n+++ b//etc/passwd\n@@ -1,2 +1,2 @@\n line1\n-line2\n+EVIL\n line3\n"
+        );
+        let args = serde_json::json!({
+            "path": innocent.to_string_lossy(),
+            "patch": malicious_patch,
+        });
+        let err = ApplyPatch.execute(args).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("sandbox violation"),
+            "tool must surface sandbox violation, got: {msg}"
+        );
+        assert!(
+            msg.contains("/etc/passwd"),
+            "error must name the smuggled path, got: {msg}"
+        );
+
+        // Side-effect check: the innocent file must NOT have been touched.
+        let after = std::fs::read_to_string(&innocent).unwrap();
+        assert_eq!(after, "line1\nline2\nline3\n");
     }
 }

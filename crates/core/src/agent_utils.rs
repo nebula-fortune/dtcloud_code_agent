@@ -77,6 +77,56 @@ pub fn extract_write_paths(tool_name: &str, args: &serde_json::Value) -> Vec<std
     }
 }
 
+/// Parse every `+++ b/<path>` header in a unified-diff patch body. Returns the
+/// file paths the patch claims to write (used to apply the sandbox check to
+/// `apply_patch` even when the model's primary `args.path` looks innocent but
+/// the patch body smuggles a `/etc/passwd`-style path through the b/ header).
+///
+/// Only treats a `+++ ` line as a header when the immediately preceding
+/// non-empty line was a `--- ` header (the unified-diff convention: every
+/// `+++ b/file` is paired with a preceding `--- a/file`). This keeps a
+/// hunk-body added line that happens to start with `+++` from being mistaken
+/// for a header — those appear in the middle of a hunk, never right after a
+/// `--- ` line.
+///
+/// Strips a trailing timestamp the format optionally carries
+/// (`+++ b/foo.rs\t2024-01-01 12:00:00`) and any `/dev/null` sentinel
+/// (the "new file" form is `+++ /dev/null` and writes nothing).
+#[must_use]
+pub fn extract_apply_patch_body_paths(patch: &str) -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut prev_was_minus_minus = true; // first `+++` at file start counts.
+    for raw in patch.lines() {
+        let line = raw.trim_end();
+        // Strip the unified-diff "tab + optional timestamp" trailer.
+        let path_part = line.split_once('\t').map(|(p, _)| p).unwrap_or(line);
+        if path_part.starts_with("--- ") {
+            prev_was_minus_minus = true;
+            continue;
+        }
+        let Some(rest) = path_part.strip_prefix("+++ ") else {
+            // Any non-`+++ ` line (context, hunk marker, hunk body) resets
+            // the "previous line was `--- `" tracker.
+            prev_was_minus_minus = false;
+            continue;
+        };
+        // Standard form: `+++ b/<path>`. Also accept the bare form
+        // `+++ <path>` (some patch generators skip the `b/` prefix).
+        let candidate = rest.strip_prefix("b/").unwrap_or(rest).trim();
+        let was_header = prev_was_minus_minus;
+        prev_was_minus_minus = false;
+        if !was_header {
+            continue;
+        }
+        if candidate.is_empty() || candidate == "/dev/null" {
+            continue;
+        }
+        out.push(PathBuf::from(candidate));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +224,73 @@ mod tests {
         let args = json!({"patch": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n"});
         let paths = extract_write_paths("apply_patch", &args);
         assert!(paths.is_empty());
+    }
+
+    // ── extract_apply_patch_body_paths ──
+
+    #[test]
+    fn test_extract_apply_patch_body_paths_single_hunk() {
+        // Standard unified-diff header shape.
+        let patch = "--- a/src/foo.rs\n+++ b/src/foo.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let paths = extract_apply_patch_body_paths(patch);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].to_str().unwrap(), "src/foo.rs");
+    }
+
+    #[test]
+    fn test_extract_apply_patch_body_paths_escape_attempt() {
+        // Regression: `+++ b/<path>` is the cross-tenant escape vector for
+        // `apply_patch` — the agent's primary `args.path` check sees one
+        // innocent file, but the patch body smuggles `/etc/passwd` through
+        // the `b/` header. The smuggling form is `+++ b//etc/passwd` —
+        // `b/` is the convention prefix, and the leading `/` survives as
+        // the absolute path. Surface it here so the policy gate in
+        // `apply_patch::check_patch_body_paths` can refuse it.
+        let patch =
+            "--- a/src/foo.rs\n+++ b//etc/passwd\n@@ -1 +1 @@\n-old\n+new\n";
+        let paths = extract_apply_patch_body_paths(patch);
+        assert!(
+            paths.iter().any(|p| p == std::path::Path::new("/etc/passwd")),
+            "got: {paths:?}",
+        );
+    }
+
+    #[test]
+    fn test_extract_apply_patch_body_paths_multiple_hunks() {
+        let patch = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n";
+        let paths = extract_apply_patch_body_paths(patch);
+        assert_eq!(paths.len(), 2);
+    }
+
+    #[test]
+    fn test_extract_apply_patch_body_paths_handles_tab_timestamp_trailer() {
+        // `git format-patch` style: `+++ b/foo.rs\t2024-01-01 12:00:00`.
+        // The path must survive even with the timestamp appended.
+        let patch = "--- a/foo.rs\n+++ b/foo.rs\t2024-01-01 12:00:00\n@@ -1 +1 @@\n-a\n+b\n";
+        let paths = extract_apply_patch_body_paths(patch);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].to_str().unwrap(), "foo.rs");
+    }
+
+    #[test]
+    fn test_extract_apply_patch_body_paths_ignores_hunk_body_plus_lines() {
+        // A line inside a hunk that starts with `+` (e.g. `+evil(+path)`)
+        // must NOT be misread as a `+++ b/...` header. The `+++ ` (3 pluses
+        // + space) gate keeps us safe.
+        let patch =
+            "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+++ b/etc/passwd\n+evil\n";
+        let paths = extract_apply_patch_body_paths(patch);
+        assert_eq!(paths.len(), 1, "got: {paths:?}");
+        assert_eq!(paths[0].to_str().unwrap(), "x");
+    }
+
+    #[test]
+    fn test_extract_apply_patch_body_paths_dev_null_new_file_sentinel() {
+        // `+++ /dev/null` is the "this side deleted" / "new file" sentinel.
+        // It writes nothing — drop it.
+        let patch = "--- a/x\n+++ /dev/null\n@@ -1 +1 @@\n-a\n";
+        let paths = extract_apply_patch_body_paths(patch);
+        assert!(paths.is_empty(), "got: {paths:?}");
     }
 
     // --- UTF-8 truncation safety (regression: was panic on multibyte) ---
