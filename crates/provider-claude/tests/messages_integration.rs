@@ -15,6 +15,7 @@ use dtcloud_code_core::provider::{Provider, ProviderConfig, Request, ToolSchema}
 use dtcloud_code_provider_claude::ClaudeProvider;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt as _;
+use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -74,7 +75,7 @@ async fn stream_text_deltas_are_emitted() {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
-        })
+        }, CancellationToken::default())
         .await
         .unwrap();
 
@@ -143,7 +144,7 @@ async fn stream_accumulates_tool_use_across_json_deltas() {
             }]),
             model: None,
             reasoning_effort: None,
-        })
+        }, CancellationToken::default())
         .await
         .unwrap();
 
@@ -184,7 +185,7 @@ async fn stream_401_returns_provider_error() {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
-        })
+        }, CancellationToken::default())
         .await;
     let err = result.expect_err("expected error for 401");
     let msg = err.to_string();
@@ -212,7 +213,7 @@ async fn stream_500_returns_provider_error() {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
-        })
+        }, CancellationToken::default())
         .await;
     let err = result.expect_err("expected error for 500");
     assert!(err.to_string().contains("500"), "got: {err}");
@@ -249,7 +250,7 @@ async fn stream_reports_cache_read_tokens_when_present() {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
-        })
+        }, CancellationToken::default())
         .await
         .unwrap();
 
@@ -266,4 +267,70 @@ async fn stream_reports_cache_read_tokens_when_present() {
         }
     }
     assert_eq!(usage, Some((100, 10, 80)));
+}
+
+/// Bug C5: the agent's `CancellationToken` must reach the SSE read loop so
+/// that Ctrl-C actually aborts the stream instead of leaving the read task
+/// alive until the server closes the connection.
+///
+/// The mock server returns an SSE body with **no newlines at all** so the
+/// `sse_line_stream` line-buffering never yields a complete line — the read
+/// loop sits parked inside `lines.next().await` indefinitely, mimicking the
+/// real-world "stream that the server is still writing to" condition that
+/// pre-C5 left Ctrl-C useless. Cancelling the token fires the
+/// `tokio::select!` cancel arm and breaks the loop within 500ms.
+///
+/// Pre-C5 the cancel token wasn't wired into the stream task at all, so
+/// the stream would hang forever and the `tokio::time::timeout` below
+/// would fire instead of `rx.recv()` returning `None`.
+#[tokio::test]
+async fn stream_aborts_when_cancel_token_fires() {
+    let server = MockServer::start().await;
+
+    // SSE body with NO newlines — the line-buffer accumulates bytes but
+    // never emits a complete line, so `lines.next()` is parked forever.
+    let sse_body = "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"..."; // no \n
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse_body),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = test_provider(server.uri());
+    let cancel = CancellationToken::new();
+    let rx = provider
+        .stream(Request {
+            messages: Arc::new(vec![Message::user("x")]),
+            tools: Arc::new(vec![]),
+            model: None,
+            reasoning_effort: None,
+        }, cancel.clone())
+        .await
+        .unwrap();
+
+    // Fire the cancel token after 50ms while the read loop is parked
+    // inside `lines.next().await` (waiting for a `\n` that never comes).
+    tokio::spawn({
+        let cancel = cancel.clone();
+        async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            cancel.cancel();
+        }
+    });
+
+    // Drain the stream. Pre-C5 this `recv()` would hang until the wiremock
+    // server is torn down; with the cancel wired through, the read task
+    // exits within 500ms.
+    let start = std::time::Instant::now();
+    let mut stream = ReceiverStream::new(rx);
+    while let Some(_c) = stream.next().await {}
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "stream must close within 500ms after cancel; took {elapsed:?}"
+    );
 }

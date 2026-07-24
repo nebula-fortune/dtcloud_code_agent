@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::RwLock;
+use tokio_util::sync::CancellationToken;
 
 /// A chunk of streaming response from the provider.
 #[derive(Debug, Clone)]
@@ -173,11 +174,22 @@ pub trait Provider: Send + Sync {
     }
 
     /// Stream a chat completion request.
-    async fn stream(&self, request: Request) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>;
+    ///
+    /// `cancel` is plumbed through from the agent loop (`Agent::cancel`).
+    /// When the agent is cancelled (Ctrl-C, programmatic abort, …), the
+    /// provider's background stream task must observe the cancellation and
+    /// abort the read loop instead of draining the entire response from the
+    /// network. Default callers may pass [`CancellationToken::default`] (a
+    /// never-cancelled token) when they don't have one.
+    async fn stream(
+        &self,
+        request: Request,
+        cancel: CancellationToken,
+    ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>;
 
     /// Non-streaming convenience: collect the full response.
     async fn complete(&self, request: Request) -> Result<CompleteResponse> {
-        let mut rx = self.stream(request).await?;
+        let mut rx = self.stream(request, CancellationToken::default()).await?;
         let mut text = String::new();
         let mut tool_calls = Vec::new();
         let mut usage = (0u32, 0u32, 0u32);
@@ -281,6 +293,7 @@ pub mod testing {
         async fn stream(
             &self,
             _request: Request,
+            _cancel: CancellationToken,
         ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>> {
             let (tx, rx) = tokio::sync::mpsc::channel(1);
             let _ = tx
@@ -314,6 +327,7 @@ impl Provider for MockProvider {
     async fn stream(
         &self,
         _request: Request,
+        _cancel: CancellationToken,
     ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>> {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         let _ = tx

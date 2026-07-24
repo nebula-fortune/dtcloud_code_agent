@@ -20,19 +20,35 @@ use reqwest::Response;
 use serde::Deserialize;
 use std::collections::HashMap;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 /// Parse an SSE response stream and send chunks to a channel.
-pub fn stream_sse(resp: Response) -> Result<mpsc::Receiver<Result<Chunk>>> {
+///
+/// `cancel` is plumbed through from `Provider::stream`'s second parameter.
+/// When the agent's cancellation token fires (Ctrl-C, programmatic abort),
+/// the spawned read loop observes the cancellation and breaks out, stopping
+/// the network read instead of draining the rest of the response. Without
+/// this, a user cancelling mid-stream would still wait until the server
+/// closed the connection before the agent loop noticed — making Ctrl-C
+/// effectively useless during long generations.
+pub fn stream_sse(
+    resp: Response,
+    cancel: CancellationToken,
+) -> Result<mpsc::Receiver<Result<Chunk>>> {
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
-        if let Err(e) = process_sse_stream(resp, &tx).await {
+        if let Err(e) = process_sse_stream(resp, &tx, cancel).await {
             let _ = tx.send(Err(e)).await;
         }
     });
     Ok(rx)
 }
 
-async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) -> Result<()> {
+async fn process_sse_stream(
+    resp: Response,
+    tx: &mpsc::Sender<Result<Chunk>>,
+    cancel: CancellationToken,
+) -> Result<()> {
     use futures::StreamExt;
 
     // Byte buffering + `\n` splitting + UTF-8 fallback live in core's
@@ -44,7 +60,27 @@ async fn process_sse_stream(resp: Response, tx: &mpsc::Sender<Result<Chunk>>) ->
     let mut output_tokens: u32 = 0;
     let mut cache_read_tokens: u32 = 0;
 
-    while let Some(item) = lines.next().await {
+    // Race each network line against `cancel.cancelled()`. When the agent
+    // loop signals cancellation (Ctrl-C, programmatic abort), we break out
+    // of the read loop immediately instead of draining the rest of the
+    // server's response. Pre-C5 the cancellation token was never wired
+    // here, so Ctrl-C left the read task running until the server closed
+    // the stream — defeating the user's abort.
+    loop {
+        let item = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                // Cancellation: drop any accumulated tool blocks without
+                // flushing (their JSON would be partial) and exit. The
+                // task ends and the mpsc `tx` is dropped, which causes
+                // `rx.recv()` in the agent loop to return `None` and
+                // bubble up `Cancelled` from the run loop.
+                tracing::warn!("claude SSE stream cancelled by agent");
+                return Ok(());
+            }
+            item = lines.next() => item,
+        };
+        let Some(item) = item else { break };
         let line = match item {
             Ok(line) => line,
             Err(e) => return Err(e),

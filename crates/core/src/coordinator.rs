@@ -391,6 +391,7 @@ mod tests {
             async fn stream(
                 &self,
                 _req: crate::provider::Request,
+                _cancel: tokio_util::sync::CancellationToken,
             ) -> Result<tokio::sync::mpsc::Receiver<Result<crate::provider::Chunk>>> {
                 let (_, rx) = tokio::sync::mpsc::channel(1);
                 Ok(rx)

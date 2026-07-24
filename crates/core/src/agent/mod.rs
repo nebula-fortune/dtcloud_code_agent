@@ -595,7 +595,10 @@ impl Agent {
                 reasoning_effort: self.reasoning_effort,
             };
 
-            let mut rx = self.provider.stream(request).await?;
+            let mut rx = self
+                .provider
+                .stream(request, self.cancel.clone())
+                .await?;
             let mut text = String::new();
             let mut tool_calls = Vec::new();
             // Each provider stream is one LLM round.
@@ -2366,6 +2369,7 @@ mod tests {
             async fn stream(
                 &self,
                 _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
             ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
             {
                 let (tx, rx) = tokio::sync::mpsc::channel(4);
@@ -2444,6 +2448,7 @@ mod tests {
             async fn stream(
                 &self,
                 _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
             ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
             {
                 let (tx, rx) = tokio::sync::mpsc::channel(4);
@@ -2537,6 +2542,7 @@ mod tests {
             async fn stream(
                 &self,
                 _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
             ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
             {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);

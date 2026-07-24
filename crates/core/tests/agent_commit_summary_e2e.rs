@@ -52,6 +52,7 @@ impl Provider for ScriptedProvider {
     async fn stream(
         &self,
         _request: Request,
+        _cancel: tokio_util::sync::CancellationToken,
     ) -> std::result::Result<tokio::sync::mpsc::Receiver<Result<Chunk>>, CoreError> {
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         let (text, tool_calls) = {

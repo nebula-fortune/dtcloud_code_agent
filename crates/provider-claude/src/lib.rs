@@ -270,6 +270,7 @@ impl Provider for ClaudeProvider {
     fn stream<'life0, 'async_trait>(
         &'life0 self,
         request: Request,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> core::pin::Pin<
         Box<
             dyn core::future::Future<Output = Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>>
@@ -330,7 +331,7 @@ impl Provider for ClaudeProvider {
                 }
             };
 
-            streaming::stream_sse(resp)
+            streaming::stream_sse(resp, cancel)
         })
     }
 }

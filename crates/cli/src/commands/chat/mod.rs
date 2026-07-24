@@ -1040,8 +1040,13 @@ pub async fn chat(
                 };
                 let (tx, mut rx) = tokio::sync::mpsc::channel(4);
                 let provider = provider.clone();
+                // Title-generation runs alongside the main TUI loop and is
+                // fire-and-forget — pass a fresh CancellationToken so the
+                // title stream doesn't share cancellation semantics with the
+                // main agent's user-driven Ctrl-C token.
+                let title_cancel = tokio_util::sync::CancellationToken::default();
                 tokio::spawn(async move {
-                    match provider.stream(title_req).await {
+                    match provider.stream(title_req, title_cancel).await {
                         Ok(mut stream) => {
                             while let Some(chunk) = stream.recv().await {
                                 if let Ok(dtcloud_code_core::provider::Chunk::TextDelta(t)) = chunk
