@@ -6,6 +6,7 @@
 
 use dtcloud_code_core::dtcloud;
 use dtcloud_code_core::error::{CoreError, Result};
+use std::result::Result as StdResult;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -201,7 +202,110 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
             args.depends.clone()
         };
 
-        // 创建目录结构
+        let mut ctx = ModuleGenCtx {
+            out_dir: module_dir,
+            module: module_name.to_string(),
+            summary: args.summary,
+            depends,
+            mail_thread: args.mail_thread,
+            generate_vue: args.generate_vue,
+            generate_mobile_api: args.generate_mobile_api,
+            models: args.models,
+            created_files: Vec::new(),
+            frontend_note: String::new(),
+            mobile_note: String::new(),
+        };
+
+        // 每个 generator 独立运行；第一个错误立即返回（保留原 fail-fast 语义）。
+        for gen in generators() {
+            if let Err(e) = gen.run(&mut ctx).await {
+                return Err(CoreError::ToolError(format!(
+                    "[{}] {e}",
+                    gen.name()
+                )));
+            }
+        }
+
+        let file_list: String = ctx
+            .created_files
+            .iter()
+            .map(|f| format!("  ✅ {f}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        Ok(format!(
+            "模块 '{module}' 骨架已生成（{count} 个文件）:\n{file_list}\n\n\
+             路径: {module_path}\n\n\
+             下一步:\n\
+             1. 编辑模型字段、视图 XML 满足具体需求\n\
+             2. 运行 `dtcloud_validate(action=\"install\", module=\"{module}\")` 安装模块\n\
+             3. 运行 `dtcloud_validate(action=\"test\", module=\"{module}\")` 测试模块{frontend_note}{mobile_note}",
+            module = ctx.module,
+            count = ctx.created_files.len(),
+            module_path = ctx.out_dir.display(),
+            frontend_note = ctx.frontend_note,
+            mobile_note = ctx.mobile_note,
+        ))
+    }
+}
+
+// ── Generator 抽象 ──
+//
+// 每个文件/视图/目录的产出都是一个独立的 Generator。所有 generator 共享
+// `ModuleGenCtx`：模块元数据 + 已创建文件列表 + 输出文案；它们通过
+// `run(&mut ctx)` 写入自己的那一部分。这种结构把原本 255 行的串行调度
+// 拆成可独立阅读的小段，每段职责单一，添加新文件类型（例如 wireframe
+// 工具、只读代码模板）只需 impl Generator 即可，无需改 dispatcher。
+
+/// Shared context for a single scaffold run, threaded through every
+/// generator. Owned data (`depends`, `models`) is taken from the parsed
+/// `Args` once; downstream generators borrow from it.
+struct ModuleGenCtx {
+    /// 模块输出根目录，例如 `~/.dtcloud-code/dtcloud/addons_ai/<module>/`.
+    pub out_dir: PathBuf,
+    /// 模块技术名（如 `library_book`），已校验合法字符。
+    pub module: String,
+    /// 模块显示名/摘要（用户传入的 `summary` 参数，可能为空）。
+    pub summary: String,
+    /// 模块依赖列表，默认为 `["base"]`。
+    pub depends: Vec<String>,
+    /// 是否在所有模型中混入 `mail.thread`。
+    pub mail_thread: bool,
+    /// 是否生成 DTCloud-Plus 前端代码。
+    pub generate_vue: bool,
+    /// 是否生成 Flutter (Dart) API 客户端。
+    pub generate_mobile_api: bool,
+    /// 用户声明的所有模型。
+    pub models: Vec<ModelDef>,
+    /// 累计已写入磁盘的文件相对路径，供最终消息报告使用。
+    pub created_files: Vec<String>,
+    /// 前端生成结果摘要（\"N 个文件\"），空串 = 未生成。
+    pub frontend_note: String,
+    /// 移动端生成结果摘要，空串 = 未生成。
+    pub mobile_note: String,
+}
+
+/// Each generator produces one slice of the module skeleton. Implementors
+/// MUST be `Send + Sync` since they run sequentially inside an async
+/// dispatcher without spawning.
+#[async_trait::async_trait]
+trait Generator: Send + Sync {
+    /// Short identifier used in error tags, e.g. `[manifest]`.
+    fn name(&self) -> &str;
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError>;
+}
+
+// ── 具体 generators ──
+
+/// Creates the standard sub-directories (models/, views/, security/, …).
+/// Must run first so subsequent `write_file` calls have parent dirs.
+struct DirsGenerator;
+#[async_trait::async_trait]
+impl Generator for DirsGenerator {
+    fn name(&self) -> &str {
+        "dirs"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
         let dirs = [
             "models",
             "views",
@@ -213,31 +317,41 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
             "static/description",
         ];
         for d in &dirs {
-            tokio::fs::create_dir_all(module_dir.join(d))
+            tokio::fs::create_dir_all(ctx.out_dir.join(d))
                 .await
                 .map_err(|e| CoreError::ToolError(format!("创建目录失败: {e}")))?;
         }
+        Ok(())
+    }
+}
 
-        let mut created_files: Vec<String> = Vec::new();
+/// Writes `<module>/__manifest__.py` with module name, depends, and data list.
+struct ManifestGenerator;
+#[async_trait::async_trait]
+impl Generator for ManifestGenerator {
+    fn name(&self) -> &str {
+        "manifest"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        let manifest = generate_manifest(&ctx.module, &ctx.summary, &ctx.depends, &ctx.models);
+        write_file(&ctx.out_dir, "__manifest__.py", &manifest, &mut ctx.created_files).await
+    }
+}
 
-        // 1. __manifest__.py
-        let manifest = generate_manifest(module_name, &args.summary, &depends, &args.models);
-        write_file(
-            &module_dir,
-            "__manifest__.py",
-            &manifest,
-            &mut created_files,
-        )
-        .await?;
-
-        // 2. __init__.py（在第 4c 步写入完整版本，含 controllers 导入）
-
-        // 3. models/__init__.py
-        let model_imports: Vec<String> = args
+/// Writes `models/__init__.py` re-exporting every model file. Runs BEFORE
+/// the model `.py` files so the top-level `__init__.py` (written by
+/// `RootInitGenerator`) can import them.
+struct ModelsInitGenerator;
+#[async_trait::async_trait]
+impl Generator for ModelsInitGenerator {
+    fn name(&self) -> &str {
+        "models_init"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        let model_imports: Vec<String> = ctx
             .models
             .iter()
             .map(|m| {
-                // library.book → library_book（取最后一段，替换 . 为 _）
                 let file_name = m
                     .name
                     .split('.')
@@ -248,15 +362,25 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
             })
             .collect();
         write_file(
-            &module_dir.join("models"),
+            &ctx.out_dir.join("models"),
             "__init__.py",
             &format!("{}\n", model_imports.join("\n")),
-            &mut created_files,
+            &mut ctx.created_files,
         )
-        .await?;
+        .await
+    }
+}
 
-        // 4. 每个 model 的 Python 文件 + 视图 + 权限
-        for model in &args.models {
+/// Writes one `models/<name>.py` AND one `views/<name>_views.xml` per
+/// declared model. Each model is a single generator run internally.
+struct PerModelGenerator;
+#[async_trait::async_trait]
+impl Generator for PerModelGenerator {
+    fn name(&self) -> &str {
+        "per_model"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        for model in &ctx.models {
             let file_name = model
                 .name
                 .split('.')
@@ -265,151 +389,216 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
                 .replace('.', "_");
             let class_name = to_pascal_case(&file_name);
 
-            // models/xxx.py
-            let py = generate_model_py(model, &class_name, args.mail_thread);
+            // models/<name>.py
+            let py = generate_model_py(model, &class_name, ctx.mail_thread);
             write_file(
-                &module_dir.join("models"),
+                &ctx.out_dir.join("models"),
                 &format!("{file_name}.py"),
                 &py,
-                &mut created_files,
+                &mut ctx.created_files,
             )
             .await?;
 
-            // views/xxx_views.xml
+            // views/<name>_views.xml
             let xml = generate_views_xml(model);
             write_file(
-                &module_dir.join("views"),
+                &ctx.out_dir.join("views"),
                 &format!("{file_name}_views.xml"),
                 &xml,
-                &mut created_files,
+                &mut ctx.created_files,
             )
             .await?;
         }
+        Ok(())
+    }
+}
 
-        // 4b. controllers/ — 生成 JSON-RPC Controller（对外 API）
-        let controller_py = generate_controller_py(module_name, &args.models);
+/// Writes the JSON-RPC `controllers/controllers.py` plus its `__init__.py`.
+/// Every model gains the four CRUD routes (`list/create/write/unlink`).
+struct ControllersGenerator;
+#[async_trait::async_trait]
+impl Generator for ControllersGenerator {
+    fn name(&self) -> &str {
+        "controllers"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        let py = generate_controller_py(&ctx.module, &ctx.models);
         write_file(
-            &module_dir.join("controllers"),
+            &ctx.out_dir.join("controllers"),
             "controllers.py",
-            &controller_py,
-            &mut created_files,
+            &py,
+            &mut ctx.created_files,
         )
         .await?;
         write_file(
-            &module_dir.join("controllers"),
+            &ctx.out_dir.join("controllers"),
             "__init__.py",
             "from . import controllers\n",
-            &mut created_files,
+            &mut ctx.created_files,
         )
-        .await?;
+        .await
+    }
+}
 
-        // 4c. 更新 __init__.py 加入 controllers 导入
+/// Writes the top-level `<module>/__init__.py` importing models + controllers.
+struct RootInitGenerator;
+#[async_trait::async_trait]
+impl Generator for RootInitGenerator {
+    fn name(&self) -> &str {
+        "root_init"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
         write_file(
-            &module_dir,
+            &ctx.out_dir,
             "__init__.py",
             "from . import models\nfrom . import controllers\n",
-            &mut created_files,
+            &mut ctx.created_files,
         )
-        .await?;
+        .await
+    }
+}
 
-        // 5. views/menus.xml（如果有多于一个模型或有 summary）
-        if !args.models.is_empty() {
-            let menus = generate_menus_xml(module_name, &args.summary, &args.models);
-            write_file(
-                &module_dir.join("views"),
-                "menus.xml",
-                &menus,
-                &mut created_files,
-            )
-            .await?;
+/// Writes `views/menus.xml` (only when at least one model exists). Each
+/// model gets an `ir.actions.act_window` + `menuitem`.
+struct MenusGenerator;
+#[async_trait::async_trait]
+impl Generator for MenusGenerator {
+    fn name(&self) -> &str {
+        "menus"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        if ctx.models.is_empty() {
+            return Ok(());
         }
+        let menus = generate_menus_xml(&ctx.module, &ctx.summary, &ctx.models);
+        write_file(&ctx.out_dir.join("views"), "menus.xml", &menus, &mut ctx.created_files).await
+    }
+}
 
-        // 6. security/ir.model.access.csv
-        let csv = generate_access_csv(&args.models);
+/// Writes `security/ir.model.access.csv` with one user + one manager row
+/// per model.
+struct AccessCsvGenerator;
+#[async_trait::async_trait]
+impl Generator for AccessCsvGenerator {
+    fn name(&self) -> &str {
+        "access_csv"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        let csv = generate_access_csv(&ctx.models);
         write_file(
-            &module_dir.join("security"),
+            &ctx.out_dir.join("security"),
             "ir.model.access.csv",
             &csv,
-            &mut created_files,
+            &mut ctx.created_files,
         )
-        .await?;
+        .await
+    }
+}
 
-        // 7. tests/__init__.py + test file
+/// Writes `tests/__init__.py` + `tests/test_module.py` (uses the first
+/// model in the list).
+struct TestsGenerator;
+#[async_trait::async_trait]
+impl Generator for TestsGenerator {
+    fn name(&self) -> &str {
+        "tests"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
         write_file(
-            &module_dir.join("tests"),
+            &ctx.out_dir.join("tests"),
             "__init__.py",
             "from . import test_module\n",
-            &mut created_files,
+            &mut ctx.created_files,
         )
         .await?;
-        let test_py = generate_test_py(&args.models);
+        let test_py = generate_test_py(&ctx.models);
         write_file(
-            &module_dir.join("tests"),
+            &ctx.out_dir.join("tests"),
             "test_module.py",
             &test_py,
-            &mut created_files,
+            &mut ctx.created_files,
         )
-        .await?;
-
-        // 8. static/description/icon.png placeholder（跳过二进制，只创建目录已够）
-
-        // 9. 可选：生成 Vue3 前端代码（DTCloud-Plus）
-        let mut frontend_note = String::new();
-        if args.generate_vue {
-            if let Some(vue_files) = generate_vue_files(module_name, &args.summary, &args.models) {
-                let plus_dir = dtcloud::dtcloud_plus_path();
-                for (rel_path, content) in &vue_files {
-                    let full_path = plus_dir.join(rel_path);
-                    if let Some(parent) = full_path.parent() {
-                        tokio::fs::create_dir_all(parent).await.ok();
-                    }
-                    tokio::fs::write(&full_path, content).await.ok();
-                }
-                frontend_note = format!(
-                    "\n✅ DTCloud 前端代码已生成到 DTCloud-Plus（{} 个文件）",
-                    vue_files.len()
-                );
-            }
-        }
-
-        // 10. 可选：生成 Flutter 移动端 API 代码
-        let mut mobile_note = String::new();
-        if args.generate_mobile_api {
-            if let Some(dart_files) =
-                generate_dart_api_files(module_name, &args.summary, &args.models)
-            {
-                let app_dir = dtcloud::dtcloud_code_dir().join("dtcloud_app");
-                for (rel_path, content) in &dart_files {
-                    let full_path = app_dir.join(rel_path);
-                    if let Some(parent) = full_path.parent() {
-                        tokio::fs::create_dir_all(parent).await.ok();
-                    }
-                    tokio::fs::write(&full_path, content).await.ok();
-                }
-                mobile_note = format!(
-                    "\n✅ Flutter 移动端 API 代码已生成（{} 个文件）",
-                    dart_files.len()
-                );
-            }
-        }
-
-        let file_list: String = created_files
-            .iter()
-            .map(|f| format!("  ✅ {f}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        Ok(format!(
-            "模块 '{module_name}' 骨架已生成（{count} 个文件）:\n{file_list}\n\n\
-             路径: {module_path}\n\n\
-             下一步:\n\
-             1. 编辑模型字段、视图 XML 满足具体需求\n\
-             2. 运行 `dtcloud_validate(action=\"install\", module=\"{module_name}\")` 安装模块\n\
-             3. 运行 `dtcloud_validate(action=\"test\", module=\"{module_name}\")` 测试模块{frontend_note}{mobile_note}",
-            count = created_files.len(),
-            module_path = module_dir.display(),
-        ))
+        .await
     }
+}
+
+/// Optional: emits Vue3 page + API module files into DTCloud-Plus.
+struct VueFrontendGenerator;
+#[async_trait::async_trait]
+impl Generator for VueFrontendGenerator {
+    fn name(&self) -> &str {
+        "vue_frontend"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        if !ctx.generate_vue {
+            return Ok(());
+        }
+        if let Some(vue_files) = generate_vue_files(&ctx.module, &ctx.summary, &ctx.models) {
+            let plus_dir = dtcloud::dtcloud_plus_path();
+            for (rel_path, content) in &vue_files {
+                let full_path = plus_dir.join(rel_path);
+                if let Some(parent) = full_path.parent() {
+                    tokio::fs::create_dir_all(parent).await.ok();
+                }
+                tokio::fs::write(&full_path, content).await.ok();
+            }
+            ctx.frontend_note = format!(
+                "\n✅ DTCloud 前端代码已生成到 DTCloud-Plus（{} 个文件）",
+                vue_files.len()
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Optional: emits Dart (Flutter) API client + Model into `dtcloud_app/`.
+struct DartMobileGenerator;
+#[async_trait::async_trait]
+impl Generator for DartMobileGenerator {
+    fn name(&self) -> &str {
+        "dart_mobile"
+    }
+    async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
+        if !ctx.generate_mobile_api {
+            return Ok(());
+        }
+        if let Some(dart_files) =
+            generate_dart_api_files(&ctx.module, &ctx.summary, &ctx.models)
+        {
+            let app_dir = dtcloud::dtcloud_code_dir().join("dtcloud_app");
+            for (rel_path, content) in &dart_files {
+                let full_path = app_dir.join(rel_path);
+                if let Some(parent) = full_path.parent() {
+                    tokio::fs::create_dir_all(parent).await.ok();
+                }
+                tokio::fs::write(&full_path, content).await.ok();
+            }
+            ctx.mobile_note = format!(
+                "\n✅ Flutter 移动端 API 代码已生成（{} 个文件）",
+                dart_files.len()
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Return the canonical generator chain. Order matters: DirsGenerator
+/// must precede any file writer; PerModelGenerator must precede
+/// RootInitGenerator so the import targets exist.
+fn generators() -> Vec<Box<dyn Generator>> {
+    vec![
+        Box::new(DirsGenerator),
+        Box::new(ManifestGenerator),
+        Box::new(ModelsInitGenerator),
+        Box::new(PerModelGenerator),
+        Box::new(ControllersGenerator),
+        Box::new(RootInitGenerator),
+        Box::new(MenusGenerator),
+        Box::new(AccessCsvGenerator),
+        Box::new(TestsGenerator),
+        Box::new(VueFrontendGenerator),
+        Box::new(DartMobileGenerator),
+    ]
 }
 
 // ── 生成函数 ──
