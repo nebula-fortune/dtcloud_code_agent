@@ -5,7 +5,9 @@ mod streaming;
 use std::time::Duration;
 
 use dtcloud_code_core::error::{CoreError, Result};
-use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
+use dtcloud_code_core::provider::{
+    strip_model_date_suffix, Chunk, Provider, ProviderConfig, Request,
+};
 use dtcloud_code_core::util::redact_secrets;
 use reqwest::Client;
 
@@ -60,7 +62,9 @@ impl OpenAiProvider {
             .build()
             .map_err(|e| e.to_string())?;
 
-        let model_alias = cfg.model_alias.unwrap_or_else(|| cfg.model.clone());
+        let model_alias = cfg
+            .model_alias
+            .unwrap_or_else(|| strip_model_date_suffix(&cfg.model).into_owned());
 
         Ok(Self {
             name: cfg.name,
@@ -276,6 +280,36 @@ mod tests {
             api_key: "sk-test".into(),
             client: Client::new(),
         }
+    }
+
+    fn provider_config(model: &str, model_alias: Option<&str>) -> ProviderConfig {
+        ProviderConfig {
+            name: "test".into(),
+            kind: "openai".into(),
+            base_url: "https://api.example.com".into(),
+            model: model.into(),
+            api_key: "sk-test".into(),
+            api_key_env: String::new(),
+            extra: std::collections::HashMap::new(),
+            model_alias: model_alias.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn from_config_derives_date_stripped_alias_and_respects_explicit_alias() {
+        let anthropic =
+            OpenAiProvider::from_config(provider_config("claude-3-5-sonnet-20240620", None))
+                .unwrap();
+        assert_eq!(anthropic.short_alias(), "claude-3-5-sonnet");
+
+        let openai =
+            OpenAiProvider::from_config(provider_config("gpt-4o-2024-08-06", None)).unwrap();
+        assert_eq!(openai.short_alias(), "gpt-4o");
+
+        let explicit =
+            OpenAiProvider::from_config(provider_config("gpt-4o-2024-08-06", Some("short")))
+                .unwrap();
+        assert_eq!(explicit.short_alias(), "short");
     }
 
     #[test]

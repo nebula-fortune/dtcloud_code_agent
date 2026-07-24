@@ -5,6 +5,7 @@ use crate::message::{Message, ToolCall};
 use async_trait::async_trait;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -136,6 +137,37 @@ pub struct ProviderConfig {
     pub model_alias: Option<String>,
 }
 
+pub fn strip_model_date_suffix(model: &str) -> Cow<'_, str> {
+    let is_digits = |value: &str, length: usize| {
+        value.len() == length && value.bytes().all(|byte| byte.is_ascii_digit())
+    };
+
+    if let Some(day_start) = model.rfind('-') {
+        let day = &model[day_start + 1..];
+        if is_digits(day, 8) {
+            return Cow::Borrowed(&model[..day_start]);
+        }
+
+        if is_digits(day, 2) {
+            let month_end = day_start;
+            if let Some(month_start) = model[..month_end].rfind('-') {
+                let month = &model[month_start + 1..month_end];
+                if is_digits(month, 2) {
+                    let year_end = month_start;
+                    if let Some(year_start) = model[..year_end].rfind('-') {
+                        let year = &model[year_start + 1..year_end];
+                        if is_digits(year, 4) {
+                            return Cow::Borrowed(&model[..year_start]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Cow::Borrowed(model)
+}
+
 /// A model provider (e.g. OpenAI-compatible endpoint).
 #[async_trait]
 pub trait Provider: Send + Sync {
@@ -163,14 +195,11 @@ pub trait Provider: Send + Sync {
     /// config entry still get a usable alias. Falls back to `self.model()`
     /// when no date suffix matches (preserves the round-1 default).
     fn short_alias(&self) -> &str {
-        let m = self.model();
-        if let Some(idx) = m.rfind('-') {
-            let suffix = &m[idx + 1..];
-            if suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit()) {
-                return &m[..idx];
-            }
+        let model = self.model();
+        match strip_model_date_suffix(model) {
+            Cow::Borrowed(alias) => alias,
+            Cow::Owned(_) => model,
         }
-        m
     }
 
     /// Stream a chat completion request.
@@ -510,46 +539,23 @@ mod tests {
         assert_eq!(p.short_alias(), p.model());
     }
 
-    /// Round-2 review fix: an Anthropic-style `claude-3-5-sonnet-20240620`
-    /// model id must strip the `-YYYYMMDD` suffix so existing users without
-    /// `model_alias = "..."` in their config still get a usable alias and
-    /// `check_quota` can match `[quota.claude-3-5-sonnet]`. The heuristic
-    /// looks for an 8-digit ASCII-numeric suffix after the *last* `-`, so
-    /// hyphens inside the date (e.g. OpenAI's `gpt-4o-2024-08-06`) are not
-    /// confused with the suffix delimiter — only Anthropic's compact
-    /// `-YYYYMMDD` form qualifies.
+    /// Round-2 review fix: provider date suffixes are removed from aliases.
     #[test]
-    fn short_alias_strips_anthropic_date_suffix() {
-        // Standard Anthropic form (single 8-digit date block).
+    fn short_alias_strips_provider_date_suffixes() {
         let p = MockProvider::new("anthropic", "claude-3-5-sonnet-20240620");
         assert_eq!(p.short_alias(), "claude-3-5-sonnet");
-        // Older Anthropic alias with a different version boundary.
-        let p = MockProvider::new("anthropic", "claude-3-haiku-20240307");
-        assert_eq!(p.short_alias(), "claude-3-haiku");
-        // claude-opus variant.
-        let p = MockProvider::new("anthropic", "claude-opus-4-20250514");
-        assert_eq!(p.short_alias(), "claude-opus-4");
+        let p = MockProvider::new("openai", "gpt-4o-2024-08-06");
+        assert_eq!(p.short_alias(), "gpt-4o");
     }
 
-    /// Round-2 review fix: passthrough must hold for ids without a trailing
-    /// 8-digit date — `deepseek-chat`, `gpt-4o` (no date), older family
-    /// names. Stripping must only fire when the suffix actually matches.
     #[test]
     fn short_alias_passthrough_when_no_date() {
         let p = MockProvider::new("deepseek", "deepseek-chat");
         assert_eq!(p.short_alias(), "deepseek-chat");
         let p = MockProvider::new("openai", "gpt-4o");
         assert_eq!(p.short_alias(), "gpt-4o");
-        // OpenAI-style date has hyphens *inside* the date (`-2024-08-06`),
-        // so the heuristic sees `06` after the last `-` — length 2, not 8.
-        // Must NOT be stripped (would risk stripping parts of a real name).
-        let p = MockProvider::new("openai", "gpt-4o-2024-08-06");
-        assert_eq!(p.short_alias(), "gpt-4o-2024-08-06");
-        // Non-digit trailing token: `claude-3-5-sonnet-latest` must NOT be
-        // touched even though there's a hyphen near the end.
         let p = MockProvider::new("anthropic", "claude-3-5-sonnet-latest");
         assert_eq!(p.short_alias(), "claude-3-5-sonnet-latest");
-        // 8 chars but contains a letter — refuse to strip.
         let p = MockProvider::new("anything", "model-2024abcd");
         assert_eq!(p.short_alias(), "model-2024abcd");
     }
