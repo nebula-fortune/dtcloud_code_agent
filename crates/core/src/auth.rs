@@ -6,6 +6,7 @@
 //! token exchange) lives in the CLI crate, which owns reqwest and axum.
 //! This module only owns the on-disk token shape and storage.
 
+use crate::util::atomic_write;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -67,6 +68,13 @@ pub fn load_store() -> AuthStore {
 
 /// Save the auth store to disk (creates `~/.dtcloud-code` if missing).
 /// Permissions are tightened to 0600 on unix so the bearer isn't world-readable.
+///
+/// Writes via [`crate::util::atomic_write`] (temp file + rename + 0600)
+/// so a crash mid-write cannot leave `auth.json` truncated — losing the
+/// OAuth token silently was the original Bug C4 motivation. The previous
+/// version used `std::fs::write` directly; if the process died between
+/// `truncate` and `write_all`, the user lost their token and the next
+/// `load_store` returned an empty store.
 pub fn save_store(store: &AuthStore) -> std::io::Result<()> {
     let path = auth_store_path()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "$HOME not set"))?;
@@ -74,7 +82,7 @@ pub fn save_store(store: &AuthStore) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let text = serde_json::to_string_pretty(store)?;
-    std::fs::write(&path, text)?;
+    atomic_write(&path, text.as_bytes())?;
     restrict_perms(&path);
     Ok(())
 }

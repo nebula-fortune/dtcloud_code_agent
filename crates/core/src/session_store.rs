@@ -4,6 +4,7 @@
 //! DB: `~/.dtcloud-code/sessions.db`
 
 use crate::message::Message;
+use crate::util::atomic_write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -380,6 +381,12 @@ fn last_session_path() -> PathBuf {
 /// killed mid-conversation. The message history itself is already persisted
 /// in real time by [`append_message`] / `Agent::persist_message`; this file
 /// only holds the "which session was I in" pointer.
+///
+/// Writes via [`crate::util::atomic_write`] (temp file + rename) so a crash
+/// mid-write cannot leave `last_session.json` truncated to an empty file —
+/// the user would then lose their session-resume pointer and the next
+/// `dtcode` launch would have no conversation to resume. Mirrors the
+/// same fix in `auth::save_store` (Bug C4).
 pub fn save_last_session(project_key: &str, session_id: &str) -> std::io::Result<()> {
     let path = last_session_path();
     let mut map: std::collections::HashMap<String, String> = std::fs::read(&path)
@@ -392,7 +399,7 @@ pub fn save_last_session(project_key: &str, session_id: &str) -> std::io::Result
     }
     let bytes =
         serde_json::to_vec_pretty(&map).map_err(|e| std::io::Error::other(e.to_string()))?;
-    std::fs::write(&path, bytes)
+    atomic_write(&path, &bytes)
 }
 
 /// Look up the most recent session id for a project, if any. Returns `None`

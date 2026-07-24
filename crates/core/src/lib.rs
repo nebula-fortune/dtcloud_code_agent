@@ -47,5 +47,6 @@ pub mod task_dispatcher;
 pub mod task_registry;
 pub mod tool;
 pub mod truncate;
+pub mod util;
 pub mod vision;
 pub mod worktree;
