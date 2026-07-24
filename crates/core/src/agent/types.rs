@@ -118,6 +118,7 @@ impl Default for AgentConfig {
 
 /// The agent: drives the provider–tool loop.
 pub struct Agent {
+    // ─── wiring (8 fields) ───
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) tool_registry: Arc<Registry>,
     pub(crate) config: AgentConfig,
@@ -133,6 +134,7 @@ pub struct Agent {
     /// `NetworkSandboxPolicy` — an independent network axis the file-only
     /// `sandbox` field does not cover.
     pub(crate) network_sandbox: Option<Arc<dyn NetworkSandbox>>,
+    // ─── counters (5 fields) ───
     pub(crate) total_prompt_tokens: u32,
     pub(crate) total_completion_tokens: u32,
     /// Prompt tokens served from the provider's prompt cache (DeepSeek
@@ -143,6 +145,7 @@ pub struct Agent {
     pub(crate) total_rounds: u32,
     /// Number of tool calls executed across all turns.
     pub(crate) total_tool_calls: u32,
+    // ─── per-turn state (5 fields) ───
     /// Optional per-request model override (the `/model` slash command).
     /// When set, the agent populates `Request.model` with this value so the
     /// provider routes to the chosen model WITHOUT rebuilding/reconnecting
@@ -162,6 +165,7 @@ pub struct Agent {
     /// `/undo` = `git reset`, `/diff` = `git diff`, and `/changes` =
     /// `git log`. Replaces the old in-process snapshot stack (`undo.rs`).
     pub git_workflow: Option<std::sync::Arc<crate::git_workflow::GitWorkflow>>,
+    // ─── tools (3 fields) ───
     /// Provider \& registry for spawning sub-agents (the `subagent` tool).
     pub(crate) subagent_provider: Option<Arc<dyn Provider>>,
     pub(crate) subagent_registry: Option<Arc<Registry>>,
@@ -177,6 +181,7 @@ pub struct Agent {
     /// every user-message boundary by `run` so repeats from one turn don't
     /// bleed into the next.
     pub(crate) loop_guard: crate::loop_guard::LoopGuardState,
+    // ─── turn guards and policy ───
     /// Per-skill tool ACL whitelist active for the current turn. `None` = no
     /// skill ACL active (all tools permitted per the normal permission gate).
     /// `Some(vec)` = only tools whose canonical family is in `vec` may run
