@@ -31,6 +31,8 @@ pub struct ModelQuota {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct QuotaConfig {
+    #[serde(default)]
+    pub quota_enforcement: bool,
     /// Model name (e.g. "claude-3-5-sonnet", "gpt-4o") -> its quota config.
     /// TOML keys come from `[quota.<model>]` subtables; flatten captures them.
     #[serde(flatten)]
@@ -77,6 +79,13 @@ tokens_per_window = 100_000
     fn empty_config_is_default() {
         let q: QuotaConfig = toml::from_str("").expect("parse empty");
         assert!(q.models.is_empty());
+        assert!(!q.quota_enforcement);
+    }
+
+    #[test]
+    fn parses_quota_enforcement_opt_in() {
+        let q: QuotaConfig = toml::from_str("quota_enforcement = true").expect("parse");
+        assert!(q.quota_enforcement);
     }
 
     #[test]

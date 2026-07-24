@@ -99,6 +99,7 @@ pub struct AgentConfig {
     /// yes/no + reasoning. On "no", agent loops back to LLM for another round.
     /// Default false preserves the original step-by-step behaviour.
     pub auto_mode: bool,
+    pub quota: dtcloud_code_config::quota::QuotaConfig,
 }
 
 impl Default for AgentConfig {
@@ -112,6 +113,7 @@ impl Default for AgentConfig {
             max_subagent_depth: 1,
             context_window: 0,
             auto_mode: false,
+            quota: dtcloud_code_config::quota::QuotaConfig::default(),
         }
     }
 }
@@ -234,4 +236,5 @@ pub struct Agent {
     /// via `with_quota_log`. The log lives at `~/.dtcloud-code/usage.jsonl` by
     /// default, or anywhere tests choose via `UsageLog::open`.
     pub(crate) quota_log: Option<std::sync::Arc<crate::quota_log::UsageLog>>,
+    pub(crate) quota_enforcer: Option<crate::quota_log::QuotaEnforcer>,
 }

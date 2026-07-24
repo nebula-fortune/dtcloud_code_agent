@@ -1440,6 +1440,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                             max_subagent_depth: 1,
                                             context_window: 0,
                                             auto_mode: false,
+                                            quota: dtcloud_code_config::quota::QuotaConfig::default(),
                                         };
                                         let mut da = dtcloud_code_core::agent::Agent::new(
                                             provider, registry, cfg,
@@ -1471,6 +1472,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                                 max_subagent_depth: 1,
                                                 context_window: 0,
                                                 auto_mode: false,
+                                            quota: dtcloud_code_config::quota::QuotaConfig::default(),
                                             };
                                             let mut ba = dtcloud_code_core::agent::Agent::new(
                                                 provider, registry, cfg,

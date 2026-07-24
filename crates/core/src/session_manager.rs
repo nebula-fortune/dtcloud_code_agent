@@ -202,6 +202,7 @@ mod tests {
                 max_subagent_depth: 0,
                 context_window: 0,
                 auto_mode: false,
+                quota: Default::default(),
             };
             Ok(Agent::new(provider, registry, config))
         }

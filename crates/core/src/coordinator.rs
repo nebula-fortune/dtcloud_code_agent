@@ -350,6 +350,7 @@ mod tests {
                 max_subagent_depth: 1,
                 context_window: 0,
                 auto_mode: false,
+                quota: Default::default(),
             },
             executor_config: AgentConfig {
                 max_steps: 10,
@@ -358,6 +359,7 @@ mod tests {
                 max_subagent_depth: 1,
                 context_window: 0,
                 auto_mode: false,
+                quota: Default::default(),
             },
             permission_gate: None,
             sandbox: None,
@@ -428,6 +430,7 @@ mod tests {
                 max_subagent_depth: 1,
                 context_window: 0,
                 auto_mode: false,
+                quota: Default::default(),
             },
             executor_config: AgentConfig {
                 max_steps: 1,
@@ -436,6 +439,7 @@ mod tests {
                 max_subagent_depth: 1,
                 context_window: 0,
                 auto_mode: false,
+                quota: Default::default(),
             },
             permission_gate: None,
             sandbox: None,

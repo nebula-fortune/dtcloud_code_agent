@@ -61,6 +61,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         max_subagent_depth: 2,
         context_window: config.agent.context_window,
         auto_mode: false,
+        quota: config.quota.clone(),
     };
 
     let mut agent =

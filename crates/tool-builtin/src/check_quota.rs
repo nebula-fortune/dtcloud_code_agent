@@ -174,7 +174,7 @@ mod tests {
                 weekly_tokens: Some(week_total),
             },
         );
-        QuotaConfig { models }
+        QuotaConfig { models, ..Default::default() }
     }
 
     fn add_entry(log: &UsageLog, model: &str, mins_ago: i64, prompt: u32, completion: u32) {
@@ -269,7 +269,7 @@ mod tests {
                 weekly_tokens: Some(750_000),
             },
         );
-        let tool = build_check_quota(QuotaConfig { models }, &log2);
+        let tool = build_check_quota(QuotaConfig { models, ..Default::default() }, &log2);
         let out = tool
             .execute(serde_json::json!({"model": "claude-3-5-sonnet"}))
             .await
@@ -322,7 +322,7 @@ mod tests {
                 weekly_tokens: None,
             },
         );
-        let cfg = QuotaConfig { models };
+        let cfg = QuotaConfig { models, ..Default::default() };
 
         let tool = build_check_quota(cfg, &log);
         let out = tool

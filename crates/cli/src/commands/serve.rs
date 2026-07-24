@@ -34,6 +34,7 @@ impl AgentFactory for ServeAgentFactory {
             max_subagent_depth: self.max_subagent_depth,
             context_window: self.context_window,
             auto_mode: self.auto_mode,
+            quota: self.config.quota.clone(),
         };
         let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
         let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();

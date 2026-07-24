@@ -40,6 +40,7 @@ impl AgentFactory for ChatAgentFactory {
             max_subagent_depth: self.max_subagent_depth,
             context_window: self.context_window,
             auto_mode: self.auto_mode,
+            quota: self.config.quota.clone(),
         };
         let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
         let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
@@ -1188,6 +1189,7 @@ pub async fn chat_tui(
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
+        quota: config.quota.clone(),
     };
 
     crate::tui::app::run_tui(crate::tui::app::TuiConfig {

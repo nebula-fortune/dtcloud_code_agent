@@ -288,6 +288,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
+        quota: config.quota.clone(),
     };
 
     // Create agent.
@@ -332,6 +333,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
             auto_mode: false,
+            quota: config.quota.clone(),
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
         let executor_config = dtcloud_code_core::agent::AgentConfig {
@@ -341,6 +343,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
             auto_mode: false,
+            quota: config.quota.clone(),
         };
         let coord_config = dtcloud_code_core::coordinator::CoordinatorConfig {
             planner_config,

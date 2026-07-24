@@ -5,7 +5,7 @@
 //! beyond file-level append.
 
 use chrono::{DateTime, Datelike, Duration, TimeZone, Timelike, Utc};
-use dtcloud_code_config::quota::{ModelQuota, WindowType};
+use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -41,6 +41,45 @@ pub struct UsageEntry {
 /// reference the production value, but [`rotate_if_oversized`] takes the
 /// limit as a parameter so tests can shrink it without touching the constant.
 pub const MAX_LOG_ENTRIES: usize = 10_000;
+
+#[derive(Debug, Clone)]
+pub struct QuotaEnforcer {
+    config: QuotaConfig,
+    log: UsageLog,
+    model: String,
+    prompt_tokens: u32,
+}
+
+impl QuotaEnforcer {
+    pub fn new(config: QuotaConfig, log: UsageLog, model: impl Into<String>) -> Self {
+        Self {
+            config,
+            log,
+            model: model.into(),
+            prompt_tokens: 0,
+        }
+    }
+
+    pub fn set_prompt_tokens(&mut self, prompt_tokens: u32) {
+        self.prompt_tokens = prompt_tokens;
+    }
+
+    pub fn is_over_quota(&self) -> bool {
+        if !self.config.quota_enforcement {
+            return false;
+        }
+        let Some(quota) = self.config.models.get(&self.model) else {
+            return false;
+        };
+        self.log
+            .aggregate(&self.model, quota, Utc::now())
+            .map(|(used_window, _, _, _)| {
+                used_window.saturating_add(u64::from(self.prompt_tokens))
+                    > quota.tokens_per_window
+            })
+            .unwrap_or(false)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct UsageLog {

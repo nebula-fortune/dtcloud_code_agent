@@ -22,6 +22,9 @@ pub enum CoreError {
     #[error("max steps exceeded")]
     MaxStepsExceeded,
 
+    #[error("quota exceeded")]
+    QuotaExceeded,
+
     #[error("cancelled")]
     Cancelled,
 

@@ -126,6 +126,7 @@ impl Agent {
             auto_eval_injected: false,
             webhook_client: once_cell::sync::OnceCell::new(),
             quota_log: None,
+            quota_enforcer: None,
         }
     }
 
@@ -139,6 +140,11 @@ impl Agent {
         mut self,
         log: std::sync::Arc<crate::quota_log::UsageLog>,
     ) -> Self {
+        self.quota_enforcer = Some(crate::quota_log::QuotaEnforcer::new(
+            self.config.quota.clone(),
+            (*log).clone(),
+            self.provider.short_alias(),
+        ));
         self.quota_log = Some(log);
         self
     }
@@ -235,6 +241,7 @@ impl Agent {
             auto_eval_injected: false,
             webhook_client: once_cell::sync::OnceCell::new(),
             quota_log: None,
+            quota_enforcer: None,
         }
     }
 
@@ -602,6 +609,18 @@ impl Agent {
             self.total_rounds = self.total_rounds.saturating_add(1);
 
             let (text, tool_calls) = self.drain_stream(&mut rx).await?;
+            if self
+                .quota_enforcer
+                .as_ref()
+                .is_some_and(crate::quota_log::QuotaEnforcer::is_over_quota)
+            {
+                let warning = "quota exceeded for this window; continuing would exceed user's configured limit";
+                self.emit(StreamEvent::TextDelta(warning.to_string()));
+                let msg = Message::assistant(warning);
+                self.persist_message(&msg).await;
+                self.session.push(msg);
+                return Err(CoreError::QuotaExceeded);
+            }
             if self.chunk_tx.is_none() {
                 eprintln!();
             }
@@ -972,6 +991,9 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                                     };
                                     log.append_quiet(&entry);
                                 }
+                                if let Some(enforcer) = &mut self.quota_enforcer {
+                                    enforcer.set_prompt_tokens(prompt_tokens);
+                                }
                             }
                         },
                         None => break,
@@ -1199,6 +1221,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
             context_window: self.config.context_window,
             // Inherit auto_mode so sub-agents also self-evaluate when needed.
             auto_mode: self.config.auto_mode,
+            quota: self.config.quota.clone(),
         };
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);
@@ -1832,6 +1855,7 @@ mod tests {
             max_subagent_depth,
             context_window: 0,
             auto_mode: false,
+            quota: Default::default(),
         };
         let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
             Arc::new(MockProvider::new("mock", "mock-model")),
@@ -2359,6 +2383,60 @@ mod tests {
         assert_eq!(e.model, "test-model");
         assert_eq!(e.prompt, 100);
         assert_eq!(e.completion, 50);
+    }
+
+    #[tokio::test]
+    async fn enforcement_blocks_after_configured_limit_reached() {
+        use crate::provider::{Chunk, Provider, Request};
+        use crate::quota_log::UsageLog;
+        use crate::tool::Registry;
+        use async_trait::async_trait;
+        use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        struct QuotaProvider;
+        #[async_trait]
+        impl Provider for QuotaProvider {
+            fn name(&self) -> &str { "test" }
+            fn model(&self) -> &str { "quota-model" }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
+                let (tx, rx) = tokio::sync::mpsc::channel(2);
+                tx.send(Ok(Chunk::Usage {
+                    prompt_tokens: 60,
+                    completion_tokens: 0,
+                    cached_tokens: 0,
+                })).await.unwrap();
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        let mut models = HashMap::new();
+        models.insert("quota-model".to_string(), ModelQuota {
+            window: WindowType::Rolling,
+            window_hours: 1,
+            tokens_per_window: 100,
+            weekly_tokens: None,
+        });
+        let quota = QuotaConfig { quota_enforcement: true, models };
+        let dir = tempfile::TempDir::new().unwrap();
+        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+        let mut agent = Agent::new(
+            Arc::new(QuotaProvider),
+            Arc::new(Registry::new()),
+            AgentConfig { quota, ..Default::default() },
+        ).with_quota_log(log);
+
+        let error = agent.run("hello").await.unwrap_err();
+        assert!(matches!(error, CoreError::QuotaExceeded));
+        assert!(agent.session.messages().iter().any(|message| {
+            message.content.contains("quota exceeded for this window")
+        }));
     }
 
     /// Without `with_quota_log`, the agent must not create a JSONL on disk.
