@@ -19,6 +19,8 @@ static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// 在 agent 的 hot loop（persist_message 每条消息一次）里开销很大。
 /// 改为 OnceCell 缓存一个 Connection，schema 只在首次打开时初始化。
 static DB: std::sync::OnceLock<Mutex<rusqlite::Connection>> = std::sync::OnceLock::new();
+static DB_INIT: Mutex<()> = Mutex::new(());
+const SESSION_RETENTION_DAYS: i64 = 90;
 
 /// Run a single idempotent `ALTER TABLE ... ADD COLUMN` migration.
 ///
@@ -51,8 +53,22 @@ fn migrate_add_column(conn: &rusqlite::Connection, sql: &str, column_name: &str)
     }
 }
 
+fn purge_old_sessions(conn: &rusqlite::Connection) {
+    let modifier = format!("-{SESSION_RETENTION_DAYS} days");
+    let _ = conn.execute(
+        "DELETE FROM sessions WHERE updated_at < datetime('now', ?1)",
+        rusqlite::params![modifier],
+    );
+}
+
 /// 获取或创建全局缓存的 SQLite 连接（首次调用时初始化 schema）。
 fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
+    if let Some(m) = DB.get() {
+        return Ok(m);
+    }
+    let _init_guard = DB_INIT
+        .lock()
+        .map_err(|e| format!("db init lock poisoned: {e}"))?;
     if let Some(m) = DB.get() {
         return Ok(m);
     }
@@ -67,6 +83,7 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
             tool_call_id TEXT,
             is_error    INTEGER NOT NULL DEFAULT 0,
             created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
             PRIMARY KEY (id, seq)
         );
         CREATE INDEX IF NOT EXISTS idx_sessions_id ON sessions(id);
@@ -103,6 +120,16 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
         "ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0",
         "ai_named",
     );
+    migrate_add_column(
+        &conn,
+        "ALTER TABLE sessions ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''",
+        "updated_at",
+    );
+    let _ = conn.execute(
+        "UPDATE sessions SET updated_at = created_at WHERE updated_at = ''",
+        [],
+    );
+    purge_old_sessions(&conn);
     // get_or_try_init 是 unstable，用 set + get 两步走（set 失败说明并发竞争，
     // 直接 get 即可）。
     let _ = DB.set(Mutex::new(conn));
@@ -203,6 +230,10 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
                 msg.tool_call_id.as_deref().unwrap_or(""),
                 is_error,
             ],
+        )?;
+        tx.execute(
+            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+            rusqlite::params![id],
         )?;
         tx.commit()?;
         Ok(())
@@ -667,6 +698,47 @@ mod tests {
     fn load_archived_nonexistent_is_empty() {
         let loaded = load_archived("definitely-no-archive-99999").unwrap();
         assert!(loaded.is_empty());
+    }
+
+    #[test]
+    fn session_purge_drops_old() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, updated_at) VALUES (?1, datetime('now', '-91 days'))",
+            ["old"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, updated_at) VALUES (?1, datetime('now', '-89 days'))",
+            ["recent"],
+        )
+        .unwrap();
+
+        purge_old_sessions(&conn);
+
+        let old_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE id = 'old'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let recent_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE id = 'recent'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_count, 0);
+        assert_eq!(recent_count, 1);
     }
 
     // ---- I11 regression: schema migration must warn on unexpected errors ----

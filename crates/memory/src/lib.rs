@@ -12,6 +12,19 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 type SharedDb = Arc<Mutex<Connection>>;
 
 static DB: OnceLock<Option<SharedDb>> = OnceLock::new();
+const MEMORY_MAX_ENTRIES: usize = 5000;
+
+fn purge_entries(db: &Connection) {
+    let _ = db.execute(
+        "DELETE FROM entries
+         WHERE key NOT IN (
+             SELECT key FROM entries
+             ORDER BY updated_at DESC, rowid DESC
+             LIMIT ?1
+         )",
+        params![MEMORY_MAX_ENTRIES as i64],
+    );
+}
 
 /// Memory store: key-value pairs persisted to SQLite with FTS5 full-text search.
 #[derive(Debug)]
@@ -72,6 +85,7 @@ impl Memory {
                 ) {
                             Ok(()) => {
                                 Self::migrate_legacy(&db);
+                                purge_entries(&db);
                                 Some(Arc::new(Mutex::new(db)))
                             }
                             Err(e) => {
@@ -478,6 +492,30 @@ mod tests {
         assert!(
             !m.search("different").is_empty(),
             "FTS should find new content"
+        );
+    }
+
+    #[test]
+    fn memory_purge_keeps_most_recent_n() {
+        let memory = test_memory();
+        {
+            let db = memory.locked_db().unwrap();
+            for i in 0..(MEMORY_MAX_ENTRIES + 10) {
+                db.execute(
+                    "INSERT INTO entries (key, value, updated_at) VALUES (?1, ?2, ?3)",
+                    params![format!("key-{i}"), format!("value-{i}"), format!("{i:020}"),],
+                )
+                .unwrap();
+            }
+            purge_entries(&db);
+        }
+
+        assert_eq!(memory.list().len(), MEMORY_MAX_ENTRIES);
+        assert_eq!(memory.recall("key-9"), None);
+        assert_eq!(memory.recall("key-10"), Some("value-10".to_string()));
+        assert_eq!(
+            memory.recall(&format!("key-{}", MEMORY_MAX_ENTRIES + 9)),
+            Some(format!("value-{}", MEMORY_MAX_ENTRIES + 9))
         );
     }
 
