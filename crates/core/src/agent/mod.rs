@@ -599,147 +599,14 @@ impl Agent {
                 .provider
                 .stream(request, self.cancel.clone())
                 .await?;
-            let mut text = String::new();
-            let mut tool_calls = Vec::new();
-            // Each provider stream is one LLM round.
             self.total_rounds = self.total_rounds.saturating_add(1);
 
-            loop {
-                tokio::select! {
-                    chunk = rx.recv() => {
-                        match chunk {
-                            Some(chunk) => match chunk? {
-                                Chunk::TextDelta(delta) => {
-                                    // Stream-side runaway check: reasoning models
-                                    // occasionally get stuck emitting the same
-                                    // character forever (issue #225). Feed each
-                                    // delta through the detector; if threshold
-                                    // is exceeded, abort the stream to save
-                                    // tokens and inform the caller.
-                                    if let Some(reason) = self.runaway_detector.feed(&delta) {
-                                        self.emit(StreamEvent::Error(reason));
-                                        break;
-                                    }
-                                    // Only render to stderr when no stream sender is attached
-                                    // (i.e. one-shot `run` / `--simple` mode). When a sender is
-                                    // present (serve/TUI), the delta is delivered via the channel
-                                    // and printing to stderr would both duplicate the output and
-                                    // pollute server logs.
-                                    if self.chunk_tx.is_none() {
-                                        eprint!("{delta}");
-                                    }
-                                    text.push_str(&delta);
-                                    self.emit(StreamEvent::TextDelta(delta));
-                                }
-                                // Reasoning content is a side-channel — thinking models
-                                // (DeepSeek-R1 / GLM / Qwen-thinking / Claude `thinking`)
-                                // emit it separately from the final response. We surface it
-                                // via `StreamEvent::ReasoningDelta` for callers that want to
-                                // display it (TUI verbose mode), but we do NOT fold it into
-                                // the assistant `text` field persisted to the session, and
-                                // we do NOT print it to stderr (it would pollute one-shot
-                                // output with internal scratch reasoning).
-                                Chunk::ReasoningDelta(delta) => {
-                                    if !delta.is_empty() {
-                                        // Reasoning deltas can also run away; feed through
-                                        // the same detector so a stuck thinking model is
-                                        // caught regardless of which channel it repeats on.
-                                        if let Some(reason) = self.runaway_detector.feed(&delta) {
-                                            self.emit(StreamEvent::Error(reason));
-                                            break;
-                                        }
-                                        self.emit(StreamEvent::ReasoningDelta(delta));
-                                    }
-                                }
-                                Chunk::ToolCall(tc) => {
-                                    // Tool-call boundary: reset the runaway detector since
-                                    // the visible text channel resets between the thinking
-                                    // phase and the tool-call phase — a legitimate repeat
-                                    // of the same char across phases is not a runaway.
-                                    self.runaway_detector.reset();
-                                    self.emit(StreamEvent::ToolCall {
-                                        name: tc.name.clone(),
-                                        id: tc.id.clone(),
-                                        arguments: tc.arguments.clone(),
-                                    });
-                                    tool_calls.push(tc);
-                                }
-                                Chunk::Usage { prompt_tokens, completion_tokens, cached_tokens } => {
-                                    self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(prompt_tokens);
-                                    self.total_completion_tokens = self.total_completion_tokens.saturating_add(completion_tokens);
-                                    self.total_cached_tokens = self.total_cached_tokens.saturating_add(cached_tokens);
-                                    // Append to persistent JSONL log if one is
-                                    // attached via `with_quota_log`. `append_quiet`
-                                    // is best-effort: any I/O failure is warned
-                                    // inside `UsageLog` and never bubbles back here,
-                                    // so quota logging cannot stall an LLM call.
-                                    //
-                                    // Bug C2: write both the wire-level `model` and
-                                    // the user-facing `model_alias` (defaults to
-                                    // `model`). `aggregate_from` matches on either
-                                    // so `check_quota` survives the
-                                    // "user wrote `[quota.X]` with a short name"
-                                    // mismatch.
-                                    if let Some(log) = &self.quota_log {
-                                        let entry = crate::quota_log::UsageEntry {
-                                            ts: chrono::Utc::now(),
-                                            provider: self.provider.name().to_string(),
-                                            model: self.provider.model().to_string(),
-                                            model_alias: Some(self.provider.short_alias().to_string()),
-                                            prompt: prompt_tokens,
-                                            completion: completion_tokens,
-                                            cached: cached_tokens,
-                                        };
-                                        log.append_quiet(&entry);
-                                    }
-                                }
-                            },
-                            None => break,
-                        }
-                    }
-                    () = self.cancel.cancelled() => {
-                        return Err(CoreError::Cancelled);
-                    }
-                }
-            }
+            let (text, tool_calls) = self.drain_stream(&mut rx).await?;
             if self.chunk_tx.is_none() {
                 eprintln!();
             }
 
-            // ── 自动上下文压缩 ──
-            // 本轮 Usage 已累计进 total_prompt_tokens，据此检查是否越过压缩
-            // 阈值。越过则就地 fold 历史为摘要，下一轮 LLM 调用自然使用压缩后
-            // 的历史（对标参仓 handle_context_overflow）。仅当配置了真实的
-            // context_window 时启用；手动 `/compact`（compact_session）不受
-            // 影响，它走独立的强制压缩路径。
-            if self.config.context_window > 0 {
-                let compaction_cfg = crate::compaction::CompactionConfig {
-                    context_window: self.config.context_window,
-                    compact_ratio: 0.8,
-                    archive_dir: crate::compaction::default_archive_dir(),
-                    max_summary_tokens: 500,
-                    keep_recent: 6,
-                };
-                if compaction_cfg.should_compact(self.total_prompt_tokens) {
-                    tracing::info!(
-                        prompt_tokens = self.total_prompt_tokens,
-                        threshold = compaction_cfg.threshold(),
-                        "auto-compaction triggered",
-                    );
-                    crate::compaction::compact_with_session_id(
-                        &mut self.session,
-                        &*self.provider,
-                        &compaction_cfg,
-                        Some(&self.config.session_id),
-                    )
-                    .await?;
-                    // 压缩后重置累计 prompt token 计数：should_compact 以累计值
-                    // 为门控，若不重置，下一轮累计值仍超阈值会反复触发（即使上下
-                    // 文已被折叠）。重置为 0 后，下一轮 Usage 会用压缩后的实际上
-                    // 下文大小重新累计，避免无限压缩循环。
-                    self.total_prompt_tokens = 0;
-                }
-            }
+            self.maybe_compact().await?;
 
             if tool_calls.is_empty() {
                 // Turn-end verify nudge: if the model edited files this turn
@@ -809,245 +676,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
             // structured StreamEvent channel is the sole output path and we
             // must not pollute stderr.
             let render = self.chunk_tx.is_none();
-
-            for tc in &tool_calls {
-                if self.cancel.is_cancelled() {
-                    return Err(CoreError::Cancelled);
-                }
-                self.total_tool_calls = self.total_tool_calls.saturating_add(1);
-
-                if render {
-                    eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
-                    if !tc.arguments.is_empty() {
-                        eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
-                    }
-                }
-
-                // Cross-batch loop guard: before dispatch, decide whether this
-                // `(name, args)` pair has already been repeated with no progress.
-                // A `Block` decision short-circuits execution and returns a
-                // synthetic ToolResult body explaining to the model why this
-                // attempt was blocked — the model sees the block reason and can
-                // choose a different approach on its next round.
-                let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
-                    crate::loop_guard::LoopGuardDecision::Block(reason) => {
-                        self.reject_tool(tc, &reason, render).await;
-                        continue;
-                    }
-                    crate::loop_guard::LoopGuardDecision::Allow => {
-                        // Per-skill tool ACL: when a skill is active for this
-                        // turn, only tools whose canonical family is in the
-                        // whitelist may run (对标参仓 turn/runner.rs
-                        // `allowed_tools` filter). Deny with a synthetic
-                        // ToolResult so the model sees which tool was blocked
-                        // and can pick a different approach.
-                        if let Some(acl) = &self.active_skill_acl {
-                            let family = canonical_family(&tc.name);
-                            if !acl.iter().any(|allowed| {
-                                allowed.eq_ignore_ascii_case(&family)
-                                    || allowed.eq_ignore_ascii_case(&tc.name)
-                            }) {
-                                let reason = format!(
-                                    "tool '{}' is not in the active skill's allowed-tools whitelist (allowed: {})",
-                                    tc.name,
-                                    acl.join(", ")
-                                );
-                                self.reject_tool(tc, &reason, render).await;
-                                continue;
-                            }
-                        }
-                        // ── PreToolUse hook gate (档B 軚量后续) ──
-                        // Run matching PreToolUse hooks. Block → short-circuit
-                        // with synthetic ToolResult (对标参仓 executor.rs).
-                        // Modify → replace args (tc.arguments re-parsed).
-                        // Allow / timeout / crash → proceed unchanged.
-                        if let Some(exe) = &self.hook_executor {
-                            let args_value: serde_json::Value = serde_json::from_str(&tc.arguments)
-                                .unwrap_or(serde_json::Value::Null);
-                            let ctx = crate::hook::HookContext::for_tool(
-                                "pre_tool_use",
-                                &tc.name,
-                                &args_value,
-                                &self.config.session_id,
-                                &std::env::current_dir()
-                                    .map(|p| p.display().to_string())
-                                    .unwrap_or_default(),
-                            );
-                            match exe.run_pre_tool_use(&tc.name, &ctx).await {
-                                crate::hook::PreHookResult::Block { reason } => {
-                                    self.reject_tool(
-                                        tc,
-                                        &format!("hook blocked: {reason}"),
-                                        render,
-                                    )
-                                    .await;
-                                    continue;
-                                }
-                                crate::hook::PreHookResult::Modify { args } => {
-                                    let new_args = serde_json::to_string(&args)
-                                        .unwrap_or_else(|_| tc.arguments.clone());
-                                    if render {
-                                        eprintln!(
-                                            "  \x1b[36m✏ hook-modify\x1b[0m {} args",
-                                            tc.name
-                                        );
-                                    }
-                                    let tc_modified = crate::message::ToolCall {
-                                        id: tc.id.clone(),
-                                        name: tc.name.clone(),
-                                        arguments: new_args,
-                                    };
-                                    self.execute_tool(&tc_modified).await
-                                }
-                                crate::hook::PreHookResult::Allow => self.execute_tool(tc).await,
-                            }
-                        } else {
-                            self.execute_tool(tc).await
-                        }
-                    }
-                };
-                match &result {
-                    Ok(content) => {
-                        // ── PostToolUse hook (fire-and-forget, 档B 軚量后续) ──
-                        if let Some(exe) = &self.hook_executor {
-                            let args_value: serde_json::Value = serde_json::from_str(&tc.arguments)
-                                .unwrap_or(serde_json::Value::Null);
-                            let ctx = crate::hook::HookContext::for_tool(
-                                "post_tool_use",
-                                &tc.name,
-                                &args_value,
-                                &self.config.session_id,
-                                &std::env::current_dir()
-                                    .map(|p| p.display().to_string())
-                                    .unwrap_or_default(),
-                            )
-                            .with_result(content, true);
-                            exe.run_post_tool_use(&tc.name, &ctx).await;
-                        }
-                        // ── Webhook notification (fire-and-forget) ──
-                        // Sends a JSON POST to each configured webhook URL
-                        // with tool name, success status, session id, and
-                        // timestamp. Errors are logged but ignored so a
-                        // slow/misconfigured webhook never blocks the agent.
-                        if !self.webhooks.is_empty() {
-                            let success = result.is_ok();
-                            let payload = serde_json::json!({
-                                "event": "post_tool_use",
-                                "tool": tc.name,
-                                "success": success,
-                                "session_id": self.config.session_id,
-                                "timestamp": std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_secs())
-                                    .unwrap_or(0),
-                            });
-                            // Reuse a single reqwest::Client across all webhook
-                            // posts + all tool calls so the connection pool and
-                            // TLS state are shared. Built once per agent (first
-                            // webhook fire); cloned here cheaply (Arc internals).
-                            let client = self
-                                .webhook_client
-                                .get_or_init(reqwest::Client::new)
-                                .clone();
-                            for url in &self.webhooks {
-                                let url = url.clone();
-                                let payload = payload.clone();
-                                let client = client.clone();
-                                tokio::spawn(async move {
-                                    if let Err(e) = client
-                                        .post(&url)
-                                        .json(&payload)
-                                        .timeout(std::time::Duration::from_secs(5))
-                                        .send()
-                                        .await
-                                    {
-                                        tracing::warn!("webhook notification failed: {e}");
-                                    }
-                                });
-                            }
-                        }
-                        // `use_skill` returns a <!--skill-acl:...--> trailer
-                        // when the skill has non-empty allowed_tools. Scan +
-                        // strip it, activating the per-skill tool ACL for the
-                        // rest of this turn (对标参仓 turn/runner.rs
-                        // `allowed_tools` filter). Only `use_skill` produces
-                        // this trailer, so the scan is gated on the tool name
-                        // to avoid treating user-authored content containing
-                        // the marker by accident.
-                        let content: String = if tc.name == "use_skill" {
-                            let (clean, acl) = extract_skill_acl(content);
-                            if let Some(tools) = acl {
-                                self.active_skill_acl = Some(tools);
-                            }
-                            clean
-                        } else {
-                            content.clone()
-                        };
-                        // Track edited files for the turn-end verify nudge:
-                        // write-tools that touched a path get recorded so
-                        // `should_verify` can decide whether the model should
-                        // run a build/check before declaring success (对标参仓
-                        // `files_edited_this_turn`).
-                        let args_value: serde_json::Value = if tc.arguments.is_empty() {
-                            serde_json::Value::Object(serde_json::Map::new())
-                        } else {
-                            serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
-                        };
-                        for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
-                            let s = path.to_string_lossy().to_string();
-                            if !self.files_edited_this_turn.contains(&s) {
-                                self.files_edited_this_turn.push(s);
-                            }
-                        }
-                        if render {
-                            eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&content, 500));
-                        }
-                        self.emit(StreamEvent::ToolResult {
-                            name: tc.name.clone(),
-                            id: tc.id.clone(),
-                            result: truncate_result(&content, 2000).clone(),
-                            success: true,
-                        });
-                        let msg = Message {
-                            role: crate::message::Role::Tool,
-                            content: content.clone(),
-                            tool_calls: Vec::new(),
-                            tool_call_id: Some(tc.id.clone()),
-                            is_error: Some(false),
-                        };
-                        self.persist_message(&msg).await;
-                        self.session.push(msg);
-                        self.loop_guard
-                            .record(&tc.name, &tc.arguments, &content, true);
-                    }
-                    Err(e) => {
-                        if render {
-                            eprintln!("  \x1b[31m✗\x1b[0m {e}");
-                        }
-                        self.emit(StreamEvent::ToolResult {
-                            name: tc.name.clone(),
-                            id: tc.id.clone(),
-                            result: format!("Tool error: {e}"),
-                            success: false,
-                        });
-                        let msg = Message {
-                            role: crate::message::Role::Tool,
-                            content: format!("Tool error: {e}"),
-                            tool_calls: Vec::new(),
-                            tool_call_id: Some(tc.id.clone()),
-                            is_error: Some(true),
-                        };
-                        self.persist_message(&msg).await;
-                        self.session.push(msg);
-                        self.loop_guard.record(
-                            &tc.name,
-                            &tc.arguments,
-                            &format!("Tool error: {e}"),
-                            false,
-                        );
-                    }
-                }
-            }
+            self.handle_tool_calls(&tool_calls).await?;
             // Per-turn tool-output truncation: cap each result by its tool's
             // rules (read_file exempt, bash universal caps, web_fetch 150-line)
             // + enforce a per-turn budget so multi-read turns show the model
@@ -1078,6 +707,303 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 eprintln!();
             }
         }
+    }
+
+    async fn handle_tool_calls(&mut self, tool_calls: &[crate::message::ToolCall]) -> Result<()> {
+        let render = self.chunk_tx.is_none();
+        for tc in tool_calls {
+            if self.cancel.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            self.total_tool_calls = self.total_tool_calls.saturating_add(1);
+            if render {
+                eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
+                if !tc.arguments.is_empty() {
+                    eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
+                }
+            }
+            let _ = self.dispatch_tool_call(tc).await;
+        }
+        Ok(())
+    }
+
+    async fn dispatch_tool_call(&mut self, tc: &crate::message::ToolCall) -> Result<String> {
+        let render = self.chunk_tx.is_none();
+        let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
+            crate::loop_guard::LoopGuardDecision::Block(reason) => {
+                self.reject_tool(tc, &reason, render).await;
+                return Ok(reason);
+            }
+            crate::loop_guard::LoopGuardDecision::Allow => {
+                if let Some(acl) = self.active_skill_acl.clone() {
+                    let family = canonical_family(&tc.name);
+                    if !acl.iter().any(|allowed| {
+                        allowed.eq_ignore_ascii_case(&family)
+                            || allowed.eq_ignore_ascii_case(&tc.name)
+                    }) {
+                        let reason = format!(
+                            "tool '{}' is not in the active skill's allowed-tools whitelist (allowed: {})",
+                            tc.name,
+                            acl.join(", ")
+                        );
+                        self.reject_tool(tc, &reason, render).await;
+                        return Ok(reason);
+                    }
+                }
+                if let Some(exe) = self.hook_executor.clone() {
+                    let args_value: serde_json::Value =
+                        serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+                    let ctx = crate::hook::HookContext::for_tool(
+                        "pre_tool_use",
+                        &tc.name,
+                        &args_value,
+                        &self.config.session_id,
+                        &std::env::current_dir()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default(),
+                    );
+                    match exe.run_pre_tool_use(&tc.name, &ctx).await {
+                        crate::hook::PreHookResult::Block { reason } => {
+                            let reason = format!("hook blocked: {reason}");
+                            self.reject_tool(tc, &reason, render).await;
+                            return Ok(reason);
+                        }
+                        crate::hook::PreHookResult::Modify { args } => {
+                            let new_args = serde_json::to_string(&args)
+                                .unwrap_or_else(|_| tc.arguments.clone());
+                            if render {
+                                eprintln!("  \x1b[36m✏ hook-modify\x1b[0m {} args", tc.name);
+                            }
+                            let tc_modified = crate::message::ToolCall {
+                                id: tc.id.clone(),
+                                name: tc.name.clone(),
+                                arguments: new_args,
+                            };
+                            self.execute_tool(&tc_modified).await
+                        }
+                        crate::hook::PreHookResult::Allow => self.execute_tool(tc).await,
+                    }
+                } else {
+                    self.execute_tool(tc).await
+                }
+            }
+        };
+
+        match result {
+            Ok(content) => {
+                if let Some(exe) = self.hook_executor.clone() {
+                    let args_value: serde_json::Value =
+                        serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+                    let ctx = crate::hook::HookContext::for_tool(
+                        "post_tool_use",
+                        &tc.name,
+                        &args_value,
+                        &self.config.session_id,
+                        &std::env::current_dir()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default(),
+                    )
+                    .with_result(&content, true);
+                    exe.run_post_tool_use(&tc.name, &ctx).await;
+                }
+                if !self.webhooks.is_empty() {
+                    let payload = serde_json::json!({
+                        "event": "post_tool_use",
+                        "tool": tc.name,
+                        "success": true,
+                        "session_id": self.config.session_id,
+                        "timestamp": std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0),
+                    });
+                    let client = self
+                        .webhook_client
+                        .get_or_init(reqwest::Client::new)
+                        .clone();
+                    for url in &self.webhooks {
+                        let url = url.clone();
+                        let payload = payload.clone();
+                        let client = client.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = client
+                                .post(&url)
+                                .json(&payload)
+                                .timeout(std::time::Duration::from_secs(5))
+                                .send()
+                                .await
+                            {
+                                tracing::warn!("webhook notification failed: {e}");
+                            }
+                        });
+                    }
+                }
+                let content = if tc.name == "use_skill" {
+                    let (clean, acl) = extract_skill_acl(&content);
+                    if let Some(tools) = acl {
+                        self.active_skill_acl = Some(tools);
+                    }
+                    clean
+                } else {
+                    content
+                };
+                let args_value: serde_json::Value = if tc.arguments.is_empty() {
+                    serde_json::Value::Object(serde_json::Map::new())
+                } else {
+                    serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
+                };
+                for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
+                    let path = path.to_string_lossy().to_string();
+                    if !self.files_edited_this_turn.contains(&path) {
+                        self.files_edited_this_turn.push(path);
+                    }
+                }
+                if render {
+                    eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&content, 500));
+                }
+                self.emit(StreamEvent::ToolResult {
+                    name: tc.name.clone(),
+                    id: tc.id.clone(),
+                    result: truncate_result(&content, 2000),
+                    success: true,
+                });
+                let msg = Message {
+                    role: crate::message::Role::Tool,
+                    content: content.clone(),
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some(tc.id.clone()),
+                    is_error: Some(false),
+                };
+                self.persist_message(&msg).await;
+                self.session.push(msg);
+                self.loop_guard
+                    .record(&tc.name, &tc.arguments, &content, true);
+                Ok(content)
+            }
+            Err(e) => {
+                let error = format!("Tool error: {e}");
+                if render {
+                    eprintln!("  \x1b[31m✗\x1b[0m {e}");
+                }
+                self.emit(StreamEvent::ToolResult {
+                    name: tc.name.clone(),
+                    id: tc.id.clone(),
+                    result: error.clone(),
+                    success: false,
+                });
+                let msg = Message {
+                    role: crate::message::Role::Tool,
+                    content: error.clone(),
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some(tc.id.clone()),
+                    is_error: Some(true),
+                };
+                self.persist_message(&msg).await;
+                self.session.push(msg);
+                self.loop_guard
+                    .record(&tc.name, &tc.arguments, &error, false);
+                Err(e)
+            }
+        }
+    }
+
+    async fn drain_stream(
+        &mut self,
+        rx: &mut tokio::sync::mpsc::Receiver<Result<Chunk>>,
+    ) -> Result<(String, Vec<crate::message::ToolCall>)> {
+        let mut text = String::new();
+        let mut tool_calls = Vec::new();
+        loop {
+            tokio::select! {
+                chunk = rx.recv() => {
+                    match chunk {
+                        Some(chunk) => match chunk? {
+                            Chunk::TextDelta(delta) => {
+                                if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                    self.emit(StreamEvent::Error(reason));
+                                    break;
+                                }
+                                if self.chunk_tx.is_none() {
+                                    eprint!("{delta}");
+                                }
+                                text.push_str(&delta);
+                                self.emit(StreamEvent::TextDelta(delta));
+                            }
+                            Chunk::ReasoningDelta(delta) => {
+                                if !delta.is_empty() {
+                                    if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                        self.emit(StreamEvent::Error(reason));
+                                        break;
+                                    }
+                                    self.emit(StreamEvent::ReasoningDelta(delta));
+                                }
+                            }
+                            Chunk::ToolCall(tc) => {
+                                self.runaway_detector.reset();
+                                self.emit(StreamEvent::ToolCall {
+                                    name: tc.name.clone(),
+                                    id: tc.id.clone(),
+                                    arguments: tc.arguments.clone(),
+                                });
+                                tool_calls.push(tc);
+                            }
+                            Chunk::Usage { prompt_tokens, completion_tokens, cached_tokens } => {
+                                self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(prompt_tokens);
+                                self.total_completion_tokens = self.total_completion_tokens.saturating_add(completion_tokens);
+                                self.total_cached_tokens = self.total_cached_tokens.saturating_add(cached_tokens);
+                                if let Some(log) = &self.quota_log {
+                                    let entry = crate::quota_log::UsageEntry {
+                                        ts: chrono::Utc::now(),
+                                        provider: self.provider.name().to_string(),
+                                        model: self.provider.model().to_string(),
+                                        model_alias: Some(self.provider.short_alias().to_string()),
+                                        prompt: prompt_tokens,
+                                        completion: completion_tokens,
+                                        cached: cached_tokens,
+                                    };
+                                    log.append_quiet(&entry);
+                                }
+                            }
+                        },
+                        None => break,
+                    }
+                }
+                () = self.cancel.cancelled() => {
+                    return Err(CoreError::Cancelled);
+                }
+            }
+        }
+        Ok((text, tool_calls))
+    }
+
+    async fn maybe_compact(&mut self) -> Result<bool> {
+        if self.config.context_window == 0 {
+            return Ok(false);
+        }
+        let compaction_cfg = crate::compaction::CompactionConfig {
+            context_window: self.config.context_window,
+            compact_ratio: 0.8,
+            archive_dir: crate::compaction::default_archive_dir(),
+            max_summary_tokens: 500,
+            keep_recent: 6,
+        };
+        if !compaction_cfg.should_compact(self.total_prompt_tokens) {
+            return Ok(false);
+        }
+        tracing::info!(
+            prompt_tokens = self.total_prompt_tokens,
+            threshold = compaction_cfg.threshold(),
+            "auto-compaction triggered",
+        );
+        crate::compaction::compact_with_session_id(
+            &mut self.session,
+            &*self.provider,
+            &compaction_cfg,
+            Some(&self.config.session_id),
+        )
+        .await?;
+        self.total_prompt_tokens = 0;
+        Ok(true)
     }
 
     /// Execute a single tool call.
