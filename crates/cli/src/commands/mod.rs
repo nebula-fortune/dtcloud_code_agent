@@ -177,7 +177,10 @@ pub fn setup_provider_and_registry(
     // 同一份 quota_log handle 也被外露到 ProviderSetup,供 chat/serve/feishu/run
     // 工厂/one-shot agent 通过 `with_quota_log` 挂到 agent 上(Bug C1 修复)。
     let quota_log_path = dtcloud_code_core::quota_log::UsageLog::default_path()
-        .unwrap_or_else(|| std::path::PathBuf::from("/dev/null"));
+        .unwrap_or_else(|| {
+            tracing::warn!("$HOME unset; quota tracking disabled (writing to /dev/null)");
+            std::path::PathBuf::from("/dev/null")
+        });
     let quota_log = std::sync::Arc::new(
         dtcloud_code_core::quota_log::UsageLog::open(quota_log_path),
     );
