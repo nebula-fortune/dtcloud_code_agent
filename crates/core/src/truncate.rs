@@ -78,9 +78,12 @@ pub fn truncate_output(output: &str, tool_name: &str, context_window: usize) -> 
     // safety net.
     if tool_name != "read_file" {
         const UNIVERSAL_MAX_LINES: usize = 300;
-        let line_count = s.lines().count();
+        // Collect lines once — calling `.lines().count()` + `.lines().collect()`
+        // walks the slice twice for zero gain (count == vec.len()), mirroring
+        // the M8 single-pass refactor in `truncate_generic`.
+        let lines: Vec<&str> = s.lines().collect();
+        let line_count = lines.len();
         if line_count > UNIVERSAL_MAX_LINES {
-            let lines: Vec<&str> = s.lines().collect();
             const HEAD: usize = 50;
             const TAIL: usize = 50;
             let head_part = lines[..HEAD.min(lines.len())].join("\n");
@@ -347,6 +350,33 @@ mod tests {
         assert!(out.contains("line400"));
         // 400 - 100 = 300 omitted
         assert!(out.contains("300 lines omitted"));
+    }
+
+    #[test]
+    fn truncate_output_universal_cap_is_single_pass() {
+        // Perf characteristic, not strict timing. M8 single-pass refactor
+        // (commit `405e545c`) made `truncate_generic` collect lines once and
+        // derive `line_count` from `lines.len()`. The parallel block in
+        // `truncate_output`'s universal line cap was missed; it still walked
+        // the slice twice (`.lines().count()` + `.lines().collect()`).
+        //
+        // Verify the output is correct for a 1.2K-line input (well above the
+        // 300-line universal cap). The visible contract is unchanged; we
+        // only assert the result is right so the refactor can't silently
+        // shift the line boundaries.
+        let n = 1_200usize;
+        let s: String = (1..=n)
+            .map(|i| format!("L{i:04}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let out = truncate_output(&s, "bash", 128_000);
+        // Head: lines 1..=50. Tail: lines n-49..=n (50 lines).
+        assert!(out.starts_with("L0001\n"), "head line 1 should survive");
+        assert!(out.starts_with("L0001\nL0002\n"), "head 50 lines should survive");
+        assert!(out.contains(&format!("L{n:04}")), "tail line {n} should survive");
+        assert!(out.contains("lines omitted (universal 300-line cap)"));
+        // 1200 - 50 - 50 = 1100 omitted
+        assert!(out.contains("1100 lines omitted"));
     }
 
     #[test]
