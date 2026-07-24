@@ -666,6 +666,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dtcloud_data_dir_returns_none_when_home_unset() {
         // Round-2 fixed `quota_log::default_path()` to surface a warning
         // when $HOME is unset instead of silently falling back to `.`,
@@ -673,10 +674,19 @@ mod tests {
         // (session_store, dtcloud::dtcloud_code_dir, memory::db_path,
         // bash::dirs_like_bg_dir). This helper funnels them all through a
         // single, loudly-warned lookup.
+        //
+        // `#[serial]` (via `serial_test`) — the `$HOME` mutation races
+        // with any other test in the workspace that reads `$HOME`
+        // (e.g. `feishu_creds_resolve_from_env` reads
+        // `FEISHU_*_FROM_ENV` env vars). Without serial scoping, the
+        // crate-level test runner in parallel mode occasionally sees a
+        // blanked `$HOME` between two unrelated tests.
         let prev = std::env::var_os("HOME");
         // SAFETY: hermetic single-process test isolation. `std::env`
         // mutation is unsafe in 2024+; we save+restore and keep the
-        // unsafe block minimal.
+        // unsafe block minimal. The `#[serial]` attribute above gives
+        // us exclusive access to process-global env state during this
+        // test.
         unsafe {
             std::env::remove_var("HOME");
         }
@@ -693,6 +703,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dtcloud_data_dir_returns_path_when_home_set() {
         let prev = std::env::var_os("HOME");
         unsafe {
@@ -717,6 +728,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dtcloud_data_dir_returns_none_when_home_empty() {
         // An empty HOME string is treated as unset — empty is as
         // nonsensical as missing for our purposes (home-dir-shaped paths
