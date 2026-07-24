@@ -12,6 +12,19 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use tracing::warn;
 
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+
+/// File mode for the `usage.jsonl` log on Unix. 0o600 keeps the user's
+/// per-call token counts (and any model alias embedded in the row) user-private
+/// regardless of the process umask — round-2 fixed the same hole in
+/// `util::atomic_write` for `auth.json` / `last_session.json`, but the quota
+/// log writer used a bare `OpenOptions::new().create(true).append(true)` which
+/// honors `umask` (typically 0o644 on Linux distros), so an existing user
+/// who runs with a wide umask ended up with a world-readable token history.
+#[cfg(unix)]
+const USAGE_LOG_MODE: u32 = 0o600;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UsageEntry {
     pub ts: DateTime<Utc>,
@@ -203,11 +216,18 @@ impl UsageLog {
                 }
             }
         }
-        let f = match OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        // On Unix, force the new file to 0o600 so the per-call token history
+        // never inherits the process umask. Mode is only consumed on `create`,
+        // so existing files keep their (older, possibly wider) mode — we
+        // re-tighten those separately below. Matches the pattern used by
+        // `util::atomic_write_with_mode` for `auth.json` / `last_session.json`.
+        #[cfg(unix)]
         {
+            opts.mode(USAGE_LOG_MODE);
+        }
+        let f = match opts.open(&self.path) {
             Ok(f) => f,
             Err(e) => {
                 warn!(
@@ -218,6 +238,31 @@ impl UsageLog {
                 return Err(e);
             }
         };
+
+        // Pre-existing file was written wider by an older dtcode? Tighten it
+        // now. Cheap metadata read + chmod; only runs on the first append
+        // after the upgrade (subsequent calls are no-ops because the mode
+        // already matches). Best-effort: a permission-set failure must not
+        // block the quota append — the caller is in the LLM call path and
+        // would rather log than fail.
+        #[cfg(unix)]
+        {
+            if let Ok(meta) = std::fs::metadata(&self.path) {
+                use std::os::unix::fs::PermissionsExt;
+                let current = meta.permissions().mode() & 0o777;
+                if current != USAGE_LOG_MODE {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(USAGE_LOG_MODE);
+                    if let Err(e) = std::fs::set_permissions(&self.path, perms) {
+                        warn!(
+                            error = %e,
+                            path = %self.path.display(),
+                            "usage.jsonl chmod 0o600 failed; existing mode preserved"
+                        );
+                    }
+                }
+            }
+        }
         let mut w = BufWriter::new(f);
         let line = serde_json::to_string(entry)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -629,6 +674,51 @@ mod tests {
         assert!(
             result.is_err(),
             "read-only file must cause append to return Err without panicking"
+        );
+    }
+
+    /// `usage.jsonl` is per-user token history — it MUST be created 0o600,
+    /// not inherit the process umask. Regression: round-2 fixed the same hole
+    /// in `util::atomic_write` (auth.json / last_session.json) but missed
+    /// this code path, which used a bare `OpenOptions::new().create(true).append(true)`
+    /// and so honored the umask (typically 0o644 on Linux distros). The user
+    /// could `chmod 0o644 usage.jsonl` and have every token row world-readable.
+    #[test]
+    #[cfg(unix)]
+    fn usage_log_creates_file_with_0600_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m", 10, 20))
+            .unwrap();
+        let meta = std::fs::metadata(log.path()).unwrap();
+        let mode = meta.permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "usage.jsonl must be created 0o600 to keep per-call token history user-private"
+        );
+    }
+
+    /// A pre-existing log written wider by an older dtcode (round-2 bug)
+    /// must be re-tightened to 0o600 the next time we append to it. Without
+    /// this, upgrading users who already have a world-readable
+    /// `usage.jsonl` would stay world-readable forever.
+    #[test]
+    #[cfg(unix)]
+    fn usage_log_tightens_pre_existing_wider_file_to_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("legacy.jsonl");
+        // Simulate an older dtcode that wrote the file at 0o644.
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let log = UsageLog::open(&path);
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m", 1, 1))
+            .unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "pre-existing wider file must be tightened to 0o600 on next append"
         );
     }
 
