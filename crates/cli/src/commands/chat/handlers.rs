@@ -3,482 +3,547 @@ pub enum SlashCommandResult {
     Quit,
 }
 
+enum Slash {
+    Quit,
+    Help,
+    Clear,
+    Image(String),
+    Plugin(String),
+    Skill(String),
+    Bg(String),
+    Undo,
+    Diff,
+    Changes,
+    Discard(String),
+    Cost,
+    Usage,
+    Context,
+    Distill(String),
+    Compact,
+    Sessions,
+    Resume(String),
+    Empty,
+    Unknown(String),
+}
+
+struct SlashCtx<'a> {
+    bg_manager: &'a mut dtcloud_code_core::bg_session::BgManager,
+    state: &'a super::ReplState,
+    bg_tx: &'a tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
+}
+
+fn command_args(input: &str, command: &str) -> String {
+    input.strip_prefix(command).unwrap_or("").trim().to_string()
+}
+
+fn parse_slash(input: &str) -> Option<Slash> {
+    let slash = match input {
+        "/quit" | "/exit" | "/q" => Slash::Quit,
+        "/help" | "/h" => Slash::Help,
+        "/clear" => Slash::Clear,
+        s if s.starts_with("/image") => Slash::Image(command_args(s, "/image")),
+        s if s.starts_with("/plugin") => Slash::Plugin(command_args(s, "/plugin")),
+        s if s == "/skill" || s.starts_with("/skill ") => Slash::Skill(command_args(s, "/skill")),
+        s if s.starts_with("/bg") => Slash::Bg(command_args(s, "/bg")),
+        "/undo" => Slash::Undo,
+        "/diff" => Slash::Diff,
+        "/changes" => Slash::Changes,
+        s if s == "/discard" || s.starts_with("/discard ") => {
+            Slash::Discard(command_args(s, "/discard"))
+        }
+        "/cost" => Slash::Cost,
+        "/usage" => Slash::Usage,
+        "/context" => Slash::Context,
+        s if s == "/distill" || s.starts_with("/distill ") => {
+            Slash::Distill(command_args(s, "/distill"))
+        }
+        "/compact" => Slash::Compact,
+        "/sessions" => Slash::Sessions,
+        s if s.starts_with("/resume ") => Slash::Resume(command_args(s, "/resume")),
+        "/" | "" => Slash::Empty,
+        s if s.starts_with('/') => Slash::Unknown(s.to_string()),
+        _ => return None,
+    };
+    Some(slash)
+}
+
 pub async fn handle_slash_command(
     input: &str,
     bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
     state: &std::sync::Arc<super::ReplState>,
     bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
 ) -> SlashCommandResult {
-    match input {
-        "/quit" | "/exit" | "/q" => {
-            eprintln!("再见！");
-            SlashCommandResult::Quit
-        }
-        "/help" | "/h" => {
-            eprintln!("\x1b[1m斜杠命令:\x1b[0m");
-            eprintln!("  /help, /h                    — 显示帮助");
-            eprintln!("  /quit, /q                    — 退出");
-            eprintln!("  /clear                       — 清空对话历史");
-            eprintln!("  /undo                        — 撤销上一次自动提交 (git reset)");
-            eprintln!("  /diff                        — 查看当前工作区与 HEAD 的差异 (git diff)");
-            eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
-            eprintln!("  /discard [path]              — 逐文件裁决 (Edit History):无参列出与 HEAD 有差异的文件; /discard <path> 回滚单文件到 HEAD (git checkout)");
-            eprintln!("  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启");
-            eprintln!("  /agent [name]                — 查看/切换 agent identity (对标 OpenCode per-agent Ruleset:build 全权限 / plan 只读+落盘,热切换切整套 ruleset+prompt+model)");
-            eprintln!("  /plan [task]                — Plan/Build 双主代理 (对标 OpenCode)：/plan <task> 落盘 plan；/plan exit 切 build 执行");
-            eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启)");
-            eprintln!("  /effort [level]              — 查看/切换 reasoning 强度 (low/medium/high，DeepSeek-R1/o-series/GLM/Anthropic 热生效)");
-            eprintln!("  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)");
-            eprintln!("  /cost                        — 显示累计 token 使用统计");
-            eprintln!("  /usage                       — 显示当前 + 所有已配置模型的剩余 token 额度（小时窗口 + 周窗口）");
-            eprintln!("  /compact                     — 手动触发上下文压缩");
-            eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
-            eprintln!("  /skill [name] [args]         — 列出/调用 skill 模板（从 ~/.dtcloud-code/skills/ 和 ./.dtcloud-code/skills/ 加载，对标参仓 skill 菜单 UI）");
-            eprintln!("  /webui                        — 启动进程内 webui 本地服务器（浏览器打开嵌入 SPA，对标参仓 AtomCode /webui）");
-            eprintln!("  /webui stop                   — 停止 webui 服务器");
-            eprintln!("  /context                     — 显示当前上下文占用");
-            eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
-            eprintln!("  /sessions                    — 列出已保存的会话（含 AI 标题）");
-            eprintln!(
-                "  /resume <id>                 — 恢复指定会话继续对话（用 /sessions 列出 id）"
-            );
-            eprintln!("  /bg <prompt>                 — 后台执行一个任务");
-            eprintln!("  /bg list                     — 列出后台会话");
-            eprintln!("  /bg drop <N>                 — 删除后台会话 N");
-            eprintln!("  /plugin install <git-url>    — 安装插件");
-            eprintln!("  /plugin list                 — 列出已安装插件");
-            eprintln!("  /plugin remove <名称>        — 移除插件");
-            eprintln!();
-            SlashCommandResult::Continue
-        }
-        "/clear" => {
-            // Clear the conversation in place (same agent) so per-agent
-            // settings (/mode gate, /agent identity, /model, /effort) are
-            // preserved. clear_session() drops messages but keeps those fields.
-            match state.fg_agent().await {
-                Ok(a) => {
-                    a.lock().await.clear_session();
-                    eprintln!("\x1b[36m对话已清除。\x1b[0m");
-                }
-                Err(e) => eprintln!("\x1b[31m清除失败: {e}\x1b[0m"),
-            }
-            SlashCommandResult::Continue
-        }
-        s if s.starts_with("/image") => {
-            handle_image_command(s).await;
-            SlashCommandResult::Continue
-        }
-        s if s.starts_with("/plugin") => {
-            handle_plugin_command(s).await;
-            SlashCommandResult::Continue
-        }
-        s if s == "/skill" || s.starts_with("/skill ") => {
-            handle_skill_command(s).await;
-            SlashCommandResult::Continue
-        }
-        s if s.starts_with("/bg") => {
-            handle_bg_command(s, bg_manager, state, bg_tx).await;
-            SlashCommandResult::Continue
-        }
-        "/undo" => {
-            let wf = match state.fg_agent().await {
-                Ok(a) => a.lock().await.git_workflow.clone(),
-                Err(e) => {
-                    eprintln!("\x1b[31m{e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            let result = match wf {
-                Some(wf) => tokio::task::spawn_blocking(move || wf.undo())
-                    .await
-                    .ok()
-                    .flatten(),
-                None => None,
-            };
-            match result {
-                Some(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
-                None => eprintln!("\x1b[33m没有可撤销的提交（已到仓库根）。\x1b[0m"),
-            }
-            SlashCommandResult::Continue
-        }
-        "/diff" => {
-            let wf = match state.fg_agent().await {
-                Ok(a) => a.lock().await.git_workflow.clone(),
-                Err(e) => {
-                    eprintln!("\x1b[31m{e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            let diff = match wf {
-                Some(wf) => tokio::task::spawn_blocking(move || wf.diff())
-                    .await
-                    .unwrap_or_default(),
-                None => String::new(),
-            };
-            if diff.trim().is_empty() {
-                eprintln!("\x1b[33m工作区与 HEAD 一致（无未提交差异）。\x1b[0m");
-            } else {
-                eprintln!("{diff}");
-            }
-            SlashCommandResult::Continue
-        }
-        "/changes" => {
-            let wf = match state.fg_agent().await {
-                Ok(a) => a.lock().await.git_workflow.clone(),
-                Err(e) => {
-                    eprintln!("\x1b[31m{e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            let log = match wf {
-                Some(wf) => tokio::task::spawn_blocking(move || wf.log(10))
-                    .await
-                    .unwrap_or_default(),
-                None => Vec::new(),
-            };
-            if log.is_empty() {
-                eprintln!("\x1b[33m暂无自动提交历史。\x1b[0m");
-            } else {
-                eprintln!("\x1b[1m最近自动提交:\x1b[0m");
-                for e in &log {
-                    eprintln!("  \x1b[33m{}\x1b[0m {}", e.sha, e.subject);
-                }
-            }
-            SlashCommandResult::Continue
-        }
-        s if s == "/discard" || s.starts_with("/discard ") => {
-            // `/discard <path>` — per-file revert to HEAD (Edit History 档A).
-            // Without an arg, list the changed files so the user can pick.
-            let arg = s.strip_prefix("/discard").unwrap_or("").trim();
-            let wf = match state.fg_agent().await {
-                Ok(a) => a.lock().await.git_workflow.clone(),
-                Err(e) => {
-                    eprintln!("\x1b[31m{e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            if arg.is_empty() {
-                let list = match wf {
-                    Some(wf) => tokio::task::spawn_blocking(move || wf.changed_files())
-                        .await
-                        .unwrap_or_default(),
-                    None => Vec::new(),
-                };
-                if list.is_empty() {
-                    eprintln!("\x1b[33m工作区与 HEAD 一致（无文件可 discard）。\x1b[0m");
-                } else {
-                    eprintln!("\x1b[1m当前与 HEAD 有差异的文件:\x1b[0m");
-                    for p in &list {
-                        eprintln!("  \x1b[36m{p}\x1b[0m");
-                    }
-                    eprintln!("\x1b[90m用法: /discard <path> 回滚单文件到 HEAD\x1b[0m");
-                }
-                return SlashCommandResult::Continue;
-            }
-            let path = std::path::PathBuf::from(arg);
-            match wf {
-                Some(wf) => {
-                    let res = tokio::task::spawn_blocking(move || wf.discard_file(&path))
-                        .await
-                        .unwrap_or_else(|e| Err(e.to_string()));
-                    match res {
-                        Ok(msg) => eprintln!("\x1b[36m{msg}\x1b[0m"),
-                        Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
-                    }
-                }
-                None => eprintln!("\x1b[31mgit workflow 未配置。\x1b[0m"),
-            }
-            SlashCommandResult::Continue
-        }
-        "/cost" => {
-            let agent = match state.fg_agent().await {
-                Ok(a) => a,
-                Err(e) => {
-                    eprintln!("\x1b[31m{e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            let agent_lock = agent.lock().await;
-            let (prompt, completion) = agent_lock.token_usage();
-            let total = prompt + completion;
-            eprintln!("\x1b[1;36m累计 Token 使用:\x1b[0m");
-            eprintln!("  输入 (prompt):     \x1b[33m{prompt}\x1b[0m");
-            eprintln!("  输出 (completion): \x1b[33m{completion}\x1b[0m");
-            eprintln!("  总计:              \x1b[1;33m{total}\x1b[0m");
-            SlashCommandResult::Continue
-        }
-        "/usage" => {
-            // Show remaining quota for every configured model. Highlights
-            // the current session's model. Reuses the same aggregate
-            // path as the `check_quota` tool.
-            use dtcloud_code_core::quota_log::UsageLog;
-            use chrono::Utc;
+    let slash = match parse_slash(input) {
+        Some(slash) => slash,
+        None => return SlashCommandResult::Continue,
+    };
+    let mut ctx = SlashCtx {
+        bg_manager,
+        state: state.as_ref(),
+        bg_tx,
+    };
+    run_slash(slash, &mut ctx).await
+}
 
-            // E: read the current model name under the lock, then release it
-            // before the aggregation loop. Without the explicit `drop`, a
-            // future refactor could accidentally extend the lock's scope.
-            let current_model: String = match state.fg_agent().await {
-                Ok(a) => {
-                    let agent_lock = a.lock().await;
-                    // G: prefer `.to_string()` over `format!("{}", x)` to avoid
-                    // clippy::useless_format.
-                    let m = agent_lock.provider().model().to_string();
-                    drop(agent_lock);
-                    m
-                }
-                Err(_) => String::new(),
-            };
-
-            // The config is owned by `chat()`'s scope, and `ReplState`
-            // holds a cheap clone (see Step 5.3).
-            let cfg = state.config.quota.clone();
-
-            let log_path = UsageLog::default_path();
-            let log = match log_path {
-                Some(p) => UsageLog::open(p),
-                None => {
-                    eprintln!("\x1b[33m$HOME 未设置，无法定位 usage.jsonl。\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-
-            if cfg.models.is_empty() {
-                eprintln!("\x1b[33m未在 dtcloud-code.toml 配置 [quota.*]。\x1b[0m");
-                eprintln!("  示例:");
-                eprintln!("    [quota.claude-3-5-sonnet]");
-                eprintln!("    window = \"rolling\"");
-                eprintln!("    window_hours = 5");
-                eprintln!("    tokens_per_window = 200_000");
-                eprintln!("    weekly_tokens = 750_000");
-                return SlashCommandResult::Continue;
-            }
-
-            // F: read JSONL once and aggregate against the snapshot, instead
-            // of re-reading per-model. Avoids N×M disk cost on slow disks.
-            let entries = match log.read_all() {
-                Ok(e) => e,
-                Err(e) => {
-                    eprintln!("\x1b[31m读取 usage.jsonl 失败: {e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-
-            let now = Utc::now();
-            eprintln!("\x1b[1;36mToken 额度（UTC 窗口）:\x1b[0m");
-            // B: deterministic order — HashMap iteration is randomized and
-            // would shift the /usage output on every run.
-            let mut sorted: Vec<(&String, &dtcloud_code_config::quota::ModelQuota)> =
-                cfg.models.iter().collect();
-            sorted.sort_by(|a, b| a.0.cmp(b.0));
-            for (model, q) in sorted {
-                let (used_w, used_week, max_w, max_week) =
-                    UsageLog::aggregate_from(&entries, model, q, now);
-                let label = if model == &current_model {
-                    format!("\x1b[1;36m{model}\x1b[0m  \x1b[36m(current)\x1b[0m")
-                } else {
-                    model.clone()
-                };
-                eprintln!("  {label}");
-                let window_label = format!("窗口（{}）", match q.window {
-                    dtcloud_code_config::quota::WindowType::Rolling => format!("滚动 {}h", q.window_hours),
-                    dtcloud_code_config::quota::WindowType::NaturalHour => "自然小时".into(),
-                    dtcloud_code_config::quota::WindowType::NaturalWeek => "自然周".into(),
-                });
-                print_window(&window_label, used_w, max_w);
-                if max_week > 0 {
-                    print_window("周", used_week, max_week);
-                }
-                // C: 本会话 line for the current model only.
-                if model == &current_model {
-                    if let Ok(agent) = state.fg_agent().await {
-                        let (cur_prompt, cur_completion) = {
-                            let lock = agent.lock().await;
-                            lock.token_usage()
-                        };
-                        eprintln!(
-                            "    本会话:   prompt {cur_prompt} + completion {cur_completion}"
-                        );
-                    }
-                }
-                eprintln!();
-            }
-
+async fn run_slash(slash: Slash, ctx: &mut SlashCtx<'_>) -> SlashCommandResult {
+    match slash {
+        Slash::Quit => handle_quit(),
+        Slash::Help => handle_help(),
+        Slash::Clear => handle_clear(ctx).await,
+        Slash::Image(path) => {
+            handle_image_args(&path).await;
             SlashCommandResult::Continue
         }
-        "/context" => {
-            let agent = match state.fg_agent().await {
-                Ok(a) => a,
-                Err(e) => {
-                    eprintln!("\x1b[31m{e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            let agent_lock = agent.lock().await;
-            let (msgs, tokens) = agent_lock.context_stats();
-            drop(agent_lock);
-            eprintln!("\x1b[1;36m上下文占用:\x1b[0m");
-            eprintln!("  消息数:   \x1b[33m{msgs}\x1b[0m");
-            eprintln!("  估算 token: \x1b[33m{tokens}\x1b[0m (按 ~4 字符/token 粗估)");
+        Slash::Plugin(args) => {
+            handle_plugin_args(&args).await;
             SlashCommandResult::Continue
         }
-        s if s == "/distill" || s.starts_with("/distill ") => {
-            // `/distill [focus]` — manual workflow packaging (对标 MiMo `/distill`).
-            // Spawn a background session carrying the distill system prompt + task
-            // body. The sub-agent uses bash (read-only SQLite on sessions.db) to
-            // discover repeated workflows and writes SKILL.md / command .md assets.
-            let focus = s.strip_prefix("/distill").unwrap_or("").trim();
-            if bg_manager.is_full() {
-                eprintln!("\x1b[31m后台会话已满（最多16个）。请先删除一个。\x1b[0m");
-                return SlashCommandResult::Continue;
-            }
-            // Compose the task: system prompt is injected via the agent's normal
-            // system-prompt channel, but bg sessions reuse the parent agent's
-            // system prompt. We prepend the distill prompt into the task body so
-            // the sub-agent sees it as the first instruction.
-            let task = format!(
-                "{}\n\n---\n\n{}",
-                dtcloud_code_core::distill::distill_prompt(),
-                dtcloud_code_core::distill::distill_task(focus),
-            );
-            // Fresh session so the background distill runs decoupled from the
-            // foreground (doesn't block the REPL, doesn't pollute the main
-            // conversation) — same rationale as /bg.
-            let bg_agent = match state.manager.create_new().await {
-                Ok((_id, a)) => a,
-                Err(e) => {
-                    eprintln!("\x1b[31mdistill 创建会话失败: {e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            let id = bg_manager.spawn(task, bg_agent, bg_tx.clone());
-            eprintln!("\x1b[1;36m[distill bg #{id} spawned]\x1b[0m 回顾近期工作流并打包高置信度候选为 skill/command。用 /bg list 查进度。");
+        Slash::Skill(args) => {
+            handle_skill_args(&args).await;
             SlashCommandResult::Continue
         }
-        "/compact" => {
-            eprintln!("\x1b[90m正在压缩上下文...\x1b[0m");
-            // Resolve the foreground agent once; the three phases below each
-            // briefly take its lock. fg_agent returns a cached Arc after the
-            // first build, so this is cheap.
-            let agent = match state.fg_agent().await {
-                Ok(a) => a,
-                Err(e) => {
-                    eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
-                    return SlashCommandResult::Continue;
-                }
-            };
-            // Split compaction into three phases so the slow LLM summarize
-            // runs WITHOUT the agent lock: phase 1 (partition+archive) and
-            // phase 3 (apply) each briefly take the lock, but phase 2 (the
-            // LLM call) drops it — letting concurrent `/bg`/serve callers
-            // proceed instead of freezing for a whole turn. apply preserves
-            // messages appended during the window, so no data is lost.
-            //
-            // Phase 1: partition + archive + clone the provider Arc.
-            let (plan, provider) = {
-                let agent_lock = agent.lock().await;
-                match agent_lock.compact_plan().await {
-                    Ok(Some(p)) => (p, agent_lock.provider().clone()),
-                    Ok(None) => {
-                        eprintln!("\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m");
-                        return SlashCommandResult::Continue;
-                    }
-                    Err(e) => {
-                        eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
-                        return SlashCommandResult::Continue;
-                    }
-                }
-            };
-            // Phase 2: summarize WITHOUT the lock (the slow LLM call).
-            let summary =
-                match dtcloud_code_core::compaction::summarize_folded(&plan, &*provider).await {
-                    Ok(s) => s,
-                    Err(e) => {
-                        eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
-                        return SlashCommandResult::Continue;
-                    }
-                };
-            // Phase 3: apply under the lock; preserve concurrent appends.
-            let (folded, msgs, tokens) = {
-                let mut agent_lock = agent.lock().await;
-                let folded = agent_lock.compact_apply(&plan, summary);
-                let (msgs, tokens) = agent_lock.context_stats();
-                (folded, msgs, tokens)
-            };
-            eprintln!(
-                "\x1b[1;36m已压缩 {folded} 条消息。当前: {msgs} 消息 / ~{tokens} tokens\x1b[0m"
-            );
+        Slash::Bg(args) => {
+            handle_bg_args(&args, ctx).await;
             SlashCommandResult::Continue
         }
-        "/sessions" => {
-            let sessions =
-                tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
-                    .await
-                    .unwrap_or_default();
-            if sessions.is_empty() {
-                eprintln!("\x1b[33m没有保存的会话。\x1b[0m");
-            } else {
-                eprintln!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
-                for s in &sessions {
-                    let title = if s.title.is_empty() {
-                        &s.preview
-                    } else {
-                        &s.title
-                    };
-                    eprintln!(
-                        "  \x1b[36m{}\x1b[0m  [{} msg]  {}",
-                        s.id.chars().take(16).collect::<String>(),
-                        s.message_count,
-                        title.chars().take(60).collect::<String>(),
-                    );
-                }
-                eprintln!("\x1b[90m用法: /resume <id> 恢复会话\x1b[0m");
-            }
-            SlashCommandResult::Continue
-        }
-        s if s.starts_with("/resume ") => {
-            let id = s.strip_prefix("/resume").unwrap_or("").trim();
-            if id.is_empty() {
-                eprintln!("\x1b[33m用法:\x1b[0m /resume <session-id>   (用 /sessions 列出)");
-                return SlashCommandResult::Continue;
-            }
-            let id_owned = id.to_string();
-            let msgs = tokio::task::spawn_blocking(move || {
-                dtcloud_code_core::session_store::load_session(&id_owned)
-            })
-            .await
-            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
-            match msgs {
-                Ok(msgs) if msgs.is_empty() => {
-                    eprintln!("\x1b[33m会话 {id} 不存在或为空。\x1b[0m");
-                }
-                Ok(_msgs) => {
-                    // Switch the foreground id; the manager revives history on
-                    // the next fg_agent() call (load_session_from under the hood).
-                    state.set_foreground(id).await;
-                    eprintln!(
-                        "\x1b[36m已切换到会话 {}（历史将按需载入）。\x1b[0m",
-                        id.chars().take(16).collect::<String>()
-                    );
-                }
-                Err(e) => {
-                    eprintln!("\x1b[31m恢复会话失败: {e}\x1b[0m");
-                }
-            }
-            SlashCommandResult::Continue
-        }
-        "/" | "" => {
-            // 只输入 `/` 时显示可用命令提示
+        Slash::Undo => handle_undo(ctx).await,
+        Slash::Diff => handle_diff(ctx).await,
+        Slash::Changes => handle_changes(ctx).await,
+        Slash::Discard(path) => handle_discard(&path, ctx).await,
+        Slash::Cost => handle_cost(ctx).await,
+        Slash::Usage => handle_usage(ctx).await,
+        Slash::Context => handle_context(ctx).await,
+        Slash::Distill(focus) => handle_distill(&focus, ctx).await,
+        Slash::Compact => handle_compact(ctx).await,
+        Slash::Sessions => handle_sessions().await,
+        Slash::Resume(id) => handle_resume(&id, ctx).await,
+        Slash::Empty => {
             print_slash_help();
             SlashCommandResult::Continue
         }
-        _ => {
+        Slash::Unknown(input) => {
             eprintln!("\x1b[33m未知命令: {input}\x1b[0m  输入 /help 查看可用命令。");
             SlashCommandResult::Continue
         }
     }
 }
 
-/// 打印斜杠命令帮助列表。
+fn handle_quit() -> SlashCommandResult {
+    eprintln!("再见！");
+    SlashCommandResult::Quit
+}
+
+fn handle_help() -> SlashCommandResult {
+    eprintln!("\x1b[1m斜杠命令:\x1b[0m");
+    eprintln!("  /help, /h                    — 显示帮助");
+    eprintln!("  /quit, /q                    — 退出");
+    eprintln!("  /clear                       — 清空对话历史");
+    eprintln!("  /undo                        — 撤销上一次自动提交 (git reset)");
+    eprintln!("  /diff                        — 查看当前工作区与 HEAD 的差异 (git diff)");
+    eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
+    eprintln!("  /discard [path]              — 逐文件裁决 (Edit History):无参列出与 HEAD 有差异的文件; /discard <path> 回滚单文件到 HEAD (git checkout)");
+    eprintln!(
+        "  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启"
+    );
+    eprintln!("  /agent [name]                — 查看/切换 agent identity (对标 OpenCode per-agent Ruleset:build 全权限 / plan 只读+落盘,热切换切整套 ruleset+prompt+model)");
+    eprintln!("  /plan [task]                — Plan/Build 双主代理 (对标 OpenCode)：/plan <task> 落盘 plan；/plan exit 切 build 执行");
+    eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启)");
+    eprintln!("  /effort [level]              — 查看/切换 reasoning 强度 (low/medium/high，DeepSeek-R1/o-series/GLM/Anthropic 热生效)");
+    eprintln!(
+        "  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)"
+    );
+    eprintln!("  /cost                        — 显示累计 token 使用统计");
+    eprintln!("  /usage                       — 显示当前 + 所有已配置模型的剩余 token 额度（小时窗口 + 周窗口）");
+    eprintln!("  /compact                     — 手动触发上下文压缩");
+    eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
+    eprintln!("  /skill [name] [args]         — 列出/调用 skill 模板（从 ~/.dtcloud-code/skills/ 和 ./.dtcloud-code/skills/ 加载，对标参仓 skill 菜单 UI）");
+    eprintln!("  /webui                        — 启动进程内 webui 本地服务器（浏览器打开嵌入 SPA，对标参仓 AtomCode /webui）");
+    eprintln!("  /webui stop                   — 停止 webui 服务器");
+    eprintln!("  /context                     — 显示当前上下文占用");
+    eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
+    eprintln!("  /sessions                    — 列出已保存的会话（含 AI 标题）");
+    eprintln!("  /resume <id>                 — 恢复指定会话继续对话（用 /sessions 列出 id）");
+    eprintln!("  /bg <prompt>                 — 后台执行一个任务");
+    eprintln!("  /bg list                     — 列出后台会话");
+    eprintln!("  /bg drop <N>                 — 删除后台会话 N");
+    eprintln!("  /plugin install <git-url>    — 安装插件");
+    eprintln!("  /plugin list                 — 列出已安装插件");
+    eprintln!("  /plugin remove <名称>        — 移除插件");
+    eprintln!();
+    SlashCommandResult::Continue
+}
+
+async fn handle_clear(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    match ctx.state.fg_agent().await {
+        Ok(agent) => {
+            agent.lock().await.clear_session();
+            eprintln!("\x1b[36m对话已清除。\x1b[0m");
+        }
+        Err(e) => eprintln!("\x1b[31m清除失败: {e}\x1b[0m"),
+    }
+    SlashCommandResult::Continue
+}
+
+async fn foreground_workflow(
+    ctx: &SlashCtx<'_>,
+) -> std::result::Result<Option<std::sync::Arc<dtcloud_code_core::git_workflow::GitWorkflow>>, String>
+{
+    let agent = ctx.state.fg_agent().await.map_err(|e| e.to_string())?;
+    let workflow = agent.lock().await.git_workflow.clone();
+    Ok(workflow)
+}
+
+async fn handle_undo(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let workflow = match foreground_workflow(ctx).await {
+        Ok(workflow) => workflow,
+        Err(e) => {
+            eprintln!("\x1b[31m{e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let result = match workflow {
+        Some(workflow) => tokio::task::spawn_blocking(move || workflow.undo())
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    match result {
+        Some(message) => eprintln!("\x1b[36m{message}\x1b[0m"),
+        None => eprintln!("\x1b[33m没有可撤销的提交（已到仓库根）。\x1b[0m"),
+    }
+    SlashCommandResult::Continue
+}
+
+async fn handle_diff(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let workflow = match foreground_workflow(ctx).await {
+        Ok(workflow) => workflow,
+        Err(e) => {
+            eprintln!("\x1b[31m{e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let diff = match workflow {
+        Some(workflow) => tokio::task::spawn_blocking(move || workflow.diff())
+            .await
+            .unwrap_or_default(),
+        None => String::new(),
+    };
+    if diff.trim().is_empty() {
+        eprintln!("\x1b[33m工作区与 HEAD 一致（无未提交差异）。\x1b[0m");
+    } else {
+        eprintln!("{diff}");
+    }
+    SlashCommandResult::Continue
+}
+
+async fn handle_changes(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let workflow = match foreground_workflow(ctx).await {
+        Ok(workflow) => workflow,
+        Err(e) => {
+            eprintln!("\x1b[31m{e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let log = match workflow {
+        Some(workflow) => tokio::task::spawn_blocking(move || workflow.log(10))
+            .await
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    if log.is_empty() {
+        eprintln!("\x1b[33m暂无自动提交历史。\x1b[0m");
+    } else {
+        eprintln!("\x1b[1m最近自动提交:\x1b[0m");
+        for entry in &log {
+            eprintln!("  \x1b[33m{}\x1b[0m {}", entry.sha, entry.subject);
+        }
+    }
+    SlashCommandResult::Continue
+}
+
+async fn handle_discard(path: &str, ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let workflow = match foreground_workflow(ctx).await {
+        Ok(workflow) => workflow,
+        Err(e) => {
+            eprintln!("\x1b[31m{e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    if path.is_empty() {
+        let list = match workflow {
+            Some(workflow) => tokio::task::spawn_blocking(move || workflow.changed_files())
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        if list.is_empty() {
+            eprintln!("\x1b[33m工作区与 HEAD 一致（无文件可 discard）。\x1b[0m");
+        } else {
+            eprintln!("\x1b[1m当前与 HEAD 有差异的文件:\x1b[0m");
+            for path in &list {
+                eprintln!("  \x1b[36m{path}\x1b[0m");
+            }
+            eprintln!("\x1b[90m用法: /discard <path> 回滚单文件到 HEAD\x1b[0m");
+        }
+        return SlashCommandResult::Continue;
+    }
+    let path = std::path::PathBuf::from(path);
+    match workflow {
+        Some(workflow) => {
+            let result = tokio::task::spawn_blocking(move || workflow.discard_file(&path))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            match result {
+                Ok(message) => eprintln!("\x1b[36m{message}\x1b[0m"),
+                Err(e) => eprintln!("\x1b[31m{e}\x1b[0m"),
+            }
+        }
+        None => eprintln!("\x1b[31mgit workflow 未配置。\x1b[0m"),
+    }
+    SlashCommandResult::Continue
+}
+
+async fn handle_cost(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let agent = match ctx.state.fg_agent().await {
+        Ok(agent) => agent,
+        Err(e) => {
+            eprintln!("\x1b[31m{e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let agent = agent.lock().await;
+    let (prompt, completion) = agent.token_usage();
+    let total = prompt + completion;
+    eprintln!("\x1b[1;36m累计 Token 使用:\x1b[0m");
+    eprintln!("  输入 (prompt):     \x1b[33m{prompt}\x1b[0m");
+    eprintln!("  输出 (completion): \x1b[33m{completion}\x1b[0m");
+    eprintln!("  总计:              \x1b[1;33m{total}\x1b[0m");
+    SlashCommandResult::Continue
+}
+
+async fn current_model(ctx: &SlashCtx<'_>) -> String {
+    match ctx.state.fg_agent().await {
+        Ok(agent) => {
+            let agent = agent.lock().await;
+            agent.provider().model().to_string()
+        }
+        Err(_) => String::new(),
+    }
+}
+
+async fn handle_usage(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let current_model = current_model(ctx).await;
+    let config = ctx.state.config.quota.clone();
+    let log_path = match dtcloud_code_core::quota_log::UsageLog::default_path() {
+        Some(path) => path,
+        None => {
+            eprintln!("\x1b[33m$HOME 未设置，无法定位 usage.jsonl。\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let log = dtcloud_code_core::quota_log::UsageLog::open(log_path);
+    if config.models.is_empty() {
+        eprintln!("\x1b[33m未在 dtcloud-code.toml 配置 [quota.*]。\x1b[0m");
+        eprintln!("  示例:");
+        eprintln!("    [quota.claude-3-5-sonnet]");
+        eprintln!("    window = \"rolling\"");
+        eprintln!("    window_hours = 5");
+        eprintln!("    tokens_per_window = 200_000");
+        eprintln!("    weekly_tokens = 750_000");
+        return SlashCommandResult::Continue;
+    }
+    let entries = match log.read_all() {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("\x1b[31m读取 usage.jsonl 失败: {e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let now = chrono::Utc::now();
+    eprintln!("\x1b[1;36mToken 额度（UTC 窗口）:\x1b[0m");
+    let mut sorted: Vec<(&String, &dtcloud_code_config::quota::ModelQuota)> =
+        config.models.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(b.0));
+    for (model, quota) in sorted {
+        print_usage_model(ctx, &entries, model, quota, &current_model, now).await;
+    }
+    SlashCommandResult::Continue
+}
+
+async fn print_usage_model(
+    ctx: &SlashCtx<'_>,
+    entries: &[dtcloud_code_core::quota_log::UsageEntry],
+    model: &str,
+    quota: &dtcloud_code_config::quota::ModelQuota,
+    current_model: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let (used_window, used_week, max_window, max_week) =
+        dtcloud_code_core::quota_log::UsageLog::aggregate_from(entries, model, quota, now);
+    let label = if model == current_model {
+        format!("\x1b[1;36m{model}\x1b[0m  \x1b[36m(current)\x1b[0m")
+    } else {
+        model.to_string()
+    };
+    eprintln!("  {label}");
+    let window_label = format!(
+        "窗口（{}）",
+        match quota.window {
+            dtcloud_code_config::quota::WindowType::Rolling => {
+                format!("滚动 {}h", quota.window_hours)
+            }
+            dtcloud_code_config::quota::WindowType::NaturalHour => "自然小时".to_string(),
+            dtcloud_code_config::quota::WindowType::NaturalWeek => "自然周".to_string(),
+        }
+    );
+    print_window(&window_label, used_window, max_window);
+    if max_week > 0 {
+        print_window("周", used_week, max_week);
+    }
+    if model == current_model {
+        if let Ok(agent) = ctx.state.fg_agent().await {
+            let (prompt, completion) = {
+                let agent = agent.lock().await;
+                agent.token_usage()
+            };
+            eprintln!("    本会话:   prompt {prompt} + completion {completion}");
+        }
+    }
+    eprintln!();
+}
+
+async fn handle_context(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let agent = match ctx.state.fg_agent().await {
+        Ok(agent) => agent,
+        Err(e) => {
+            eprintln!("\x1b[31m{e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let agent = agent.lock().await;
+    let (messages, tokens) = agent.context_stats();
+    eprintln!("\x1b[1;36m上下文占用:\x1b[0m");
+    eprintln!("  消息数:   \x1b[33m{messages}\x1b[0m");
+    eprintln!("  估算 token: \x1b[33m{tokens}\x1b[0m (按 ~4 字符/token 粗估)");
+    SlashCommandResult::Continue
+}
+
+async fn handle_distill(focus: &str, ctx: &mut SlashCtx<'_>) -> SlashCommandResult {
+    if ctx.bg_manager.is_full() {
+        eprintln!("\x1b[31m后台会话已满（最多16个）。请先删除一个。\x1b[0m");
+        return SlashCommandResult::Continue;
+    }
+    let task = format!(
+        "{}\n\n---\n\n{}",
+        dtcloud_code_core::distill::distill_prompt(),
+        dtcloud_code_core::distill::distill_task(focus),
+    );
+    let bg_agent = match ctx.state.manager.create_new().await {
+        Ok((_id, agent)) => agent,
+        Err(e) => {
+            eprintln!("\x1b[31mdistill 创建会话失败: {e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let id = ctx.bg_manager.spawn(task, bg_agent, ctx.bg_tx.clone());
+    eprintln!("\x1b[1;36m[distill bg #{id} spawned]\x1b[0m 回顾近期工作流并打包高置信度候选为 skill/command。用 /bg list 查进度。");
+    SlashCommandResult::Continue
+}
+
+async fn handle_compact(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    eprintln!("\x1b[90m正在压缩上下文...\x1b[0m");
+    let agent = match ctx.state.fg_agent().await {
+        Ok(agent) => agent,
+        Err(e) => {
+            eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let (plan, provider) = {
+        let agent = agent.lock().await;
+        match agent.compact_plan().await {
+            Ok(Some(plan)) => (plan, agent.provider().clone()),
+            Ok(None) => {
+                eprintln!("\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m");
+                return SlashCommandResult::Continue;
+            }
+            Err(e) => {
+                eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+                return SlashCommandResult::Continue;
+            }
+        }
+    };
+    let summary = match dtcloud_code_core::compaction::summarize_folded(&plan, &*provider).await {
+        Ok(summary) => summary,
+        Err(e) => {
+            eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let (folded, messages, tokens) = {
+        let mut agent = agent.lock().await;
+        let folded = agent.compact_apply(&plan, summary);
+        let (messages, tokens) = agent.context_stats();
+        (folded, messages, tokens)
+    };
+    eprintln!("\x1b[1;36m已压缩 {folded} 条消息。当前: {messages} 消息 / ~{tokens} tokens\x1b[0m");
+    SlashCommandResult::Continue
+}
+
+async fn handle_sessions() -> SlashCommandResult {
+    let sessions = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
+        .await
+        .unwrap_or_default();
+    if sessions.is_empty() {
+        eprintln!("\x1b[33m没有保存的会话。\x1b[0m");
+    } else {
+        eprintln!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
+        for session in &sessions {
+            let title = if session.title.is_empty() {
+                &session.preview
+            } else {
+                &session.title
+            };
+            eprintln!(
+                "  \x1b[36m{}\x1b[0m  [{} msg]  {}",
+                session.id.chars().take(16).collect::<String>(),
+                session.message_count,
+                title.chars().take(60).collect::<String>(),
+            );
+        }
+        eprintln!("\x1b[90m用法: /resume <id> 恢复会话\x1b[0m");
+    }
+    SlashCommandResult::Continue
+}
+
+async fn handle_resume(id: &str, ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    if id.is_empty() {
+        eprintln!("\x1b[33m用法:\x1b[0m /resume <session-id>   (用 /sessions 列出)");
+        return SlashCommandResult::Continue;
+    }
+    let id_owned = id.to_string();
+    let messages = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::load_session(&id_owned)
+    })
+    .await
+    .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    match messages {
+        Ok(messages) if messages.is_empty() => {
+            eprintln!("\x1b[33m会话 {id} 不存在或为空。\x1b[0m");
+        }
+        Ok(_) => {
+            ctx.state.set_foreground(id).await;
+            eprintln!(
+                "\x1b[36m已切换到会话 {}（历史将按需载入）。\x1b[0m",
+                id.chars().take(16).collect::<String>()
+            );
+        }
+        Err(e) => eprintln!("\x1b[31m恢复会话失败: {e}\x1b[0m"),
+    }
+    SlashCommandResult::Continue
+}
+
 fn print_slash_help() {
     eprintln!("\x1b[1;36m可用斜杠命令:\x1b[0m");
     eprintln!("  \x1b[1m/help\x1b[0m, /h        — 显示完整帮助");
@@ -508,31 +573,24 @@ fn print_slash_help() {
     eprintln!("  输入 \x1b[1m/help\x1b[0m 查看完整帮助");
 }
 
-/// Handle `/bg <prompt>` | `/bg list` | `/bg drop <N>`.
-pub async fn handle_bg_command(
-    input: &str,
-    bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
-    state: &std::sync::Arc<super::ReplState>,
-    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
-) {
-    let rest = input.trim().strip_prefix("/bg").unwrap_or("").trim();
+async fn handle_bg_args(rest: &str, ctx: &mut SlashCtx<'_>) {
     if rest.is_empty() {
         eprintln!("\x1b[33m用法:\x1b[0m /bg <prompt> | /bg list | /bg drop <N>");
         return;
     }
     if rest == "list" {
-        let sessions = bg_manager.list();
+        let sessions = ctx.bg_manager.list();
         if sessions.is_empty() {
             eprintln!("没有后台会话。");
         } else {
             eprintln!("\n\x1b[1m后台会话 ({}):\x1b[0m", sessions.len());
-            for s in sessions {
-                let status = match &s.status {
+            for session in sessions {
+                let status = match &session.status {
                     dtcloud_code_core::bg_session::BgStatus::Running => "\x1b[33m运行中\x1b[0m",
                     dtcloud_code_core::bg_session::BgStatus::Done => "\x1b[32m已完成\x1b[0m",
                     dtcloud_code_core::bg_session::BgStatus::Error(_) => "\x1b[31m错误\x1b[0m",
                 };
-                eprintln!("  #{} [{}] {}", s.id, status, s.prompt);
+                eprintln!("  #{} [{}] {}", session.id, status, session.prompt);
             }
             eprintln!();
         }
@@ -541,7 +599,7 @@ pub async fn handle_bg_command(
     if let Some(drop_arg) = rest.strip_prefix("drop ") {
         match drop_arg.trim().parse::<usize>() {
             Ok(id) => {
-                if bg_manager.drop(id) {
+                if ctx.bg_manager.drop(id) {
                     eprintln!("\x1b[32m✓ Dropped bg #{id}\x1b[0m");
                 } else {
                     eprintln!("\x1b[33mNo bg session #{id}\x1b[0m");
@@ -551,134 +609,140 @@ pub async fn handle_bg_command(
         }
         return;
     }
-    // Otherwise: spawn a background session with the rest as the prompt.
-    if bg_manager.is_full() {
+    if ctx.bg_manager.is_full() {
         eprintln!("\x1b[31m后台会话已满（最多16个）。请先删除一个。\x1b[0m");
         return;
     }
-    // Fresh session so the background task runs decoupled from the foreground
-    // (doesn't block the REPL, doesn't pollute the main conversation).
-    let bg_agent = match state.manager.create_new().await {
-        Ok((_id, a)) => a,
+    let bg_agent = match ctx.state.manager.create_new().await {
+        Ok((_id, agent)) => agent,
         Err(e) => {
             eprintln!("\x1b[31mbg 创建会话失败: {e}\x1b[0m");
             return;
         }
     };
-    let id = bg_manager.spawn(rest.to_string(), bg_agent, bg_tx.clone());
+    let id = ctx
+        .bg_manager
+        .spawn(rest.to_string(), bg_agent, ctx.bg_tx.clone());
     eprintln!("\x1b[1;36m[bg #{id} spawned]\x1b[0m {rest}");
 }
 
-/// Handle `/plugin install|list|remove <arg>`.
-pub async fn handle_plugin_command(input: &str) {
-    // Split off the leading "/plugin", then tokenize the rest.
-    let rest = input.trim().strip_prefix("/plugin").unwrap_or("").trim();
+#[allow(dead_code)]
+pub async fn handle_bg_command(
+    input: &str,
+    bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
+    state: &std::sync::Arc<super::ReplState>,
+    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
+) {
+    let rest = input.trim().strip_prefix("/bg").unwrap_or("").trim();
+    let mut ctx = SlashCtx {
+        bg_manager,
+        state: state.as_ref(),
+        bg_tx,
+    };
+    handle_bg_args(rest, &mut ctx).await;
+}
+
+async fn handle_plugin_args(rest: &str) {
     let mut parts = rest.split_whitespace();
     let sub = parts.next().unwrap_or("");
-
     match sub {
-        "" => {
-            eprintln!("\x1b[33m用法:\x1b[0m /plugin install <git-url> | /plugin list | /plugin remove <name>");
-        }
-        "install" => {
-            let url = if let Some(u) = parts.next() {
-                u
-            } else {
-                eprintln!("\x1b[33m用法:\x1b[0m /plugin install <git-url>");
-                return;
-            };
-            match dtcloud_code_core::plugin_install::install(url) {
-                Ok(_) => {
-                    eprintln!("技能和命令已加载到 ~/.dtcloud-code/，下次会话生效。");
-                    if tokio::fs::read_to_string(
-                        std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins",
-                    )
-                    .await
-                    .is_ok()
-                    {
-                        // Placeholder for future MCP config merge.
-                    }
-                    eprintln!("\x1b[90mNote: restart `dtcode chat` for new MCP servers to register.\x1b[0m");
-                }
-                Err(e) => {
-                    eprintln!("\x1b[31mInstall failed:\x1b[0m {e}");
-                }
-            }
-        }
-        "list" => match dtcloud_code_core::plugin_install::list_installed() {
-            Ok(plugins) if plugins.is_empty() => {
-                eprintln!("没有已安装的插件。试试: /plugin install <git-url>");
-            }
-            Ok(plugins) => {
-                eprintln!("\n\x1b[1mInstalled plugins ({}):\x1b[0m", plugins.len());
-                for (name, path) in &plugins {
-                    let skill_marker = if path.join("SKILL.md").exists()
-                        || path.join(".dtcloud-code").join("skills").is_dir()
-                        || path.join("skills").is_dir()
-                    {
-                        "skills"
-                    } else {
-                        ""
-                    };
-                    let cmd_marker = if path.join(".dtcloud-code").join("commands").is_dir()
-                        || path.join("commands").is_dir()
-                    {
-                        "cmds"
-                    } else {
-                        ""
-                    };
-                    let mcp_marker = if path.join("plugin.toml").exists() {
-                        "mcp"
-                    } else {
-                        ""
-                    };
-                    let markers = [skill_marker, cmd_marker, mcp_marker]
-                        .iter()
-                        .filter(|s| !s.is_empty())
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    let markers = if markers.is_empty() {
-                        "-".to_string()
-                    } else {
-                        markers
-                    };
-                    eprintln!("  \x1b[36m{}\x1b[0m [{}] {}", name, markers, path.display());
-                }
-                eprintln!();
-            }
-            Err(e) => {
-                eprintln!("\x1b[31mList failed:\x1b[0m {e}");
-            }
+        "" => eprintln!(
+            "\x1b[33m用法:\x1b[0m /plugin install <git-url> | /plugin list | /plugin remove <name>"
+        ),
+        "install" => match parts.next() {
+            Some(url) => handle_plugin_install(url).await,
+            None => eprintln!("\x1b[33m用法:\x1b[0m /plugin install <git-url>"),
         },
-        "remove" => {
-            let name = if let Some(n) = parts.next() {
-                n
-            } else {
-                eprintln!("\x1b[33m用法:\x1b[0m /plugin remove <name>");
-                return;
-            };
-            match dtcloud_code_core::plugin_install::remove(name) {
-                Ok(true) => {}
-                Ok(false) => {
-                    eprintln!("\x1b[33mNo plugin named '{name}' is installed.\x1b[0m");
-                }
-                Err(e) => {
-                    eprintln!("\x1b[31mRemove failed:\x1b[0m {e}");
-                }
-            }
-        }
+        "list" => handle_plugin_list(),
+        "remove" => match parts.next() {
+            Some(name) => handle_plugin_remove(name),
+            None => eprintln!("\x1b[33m用法:\x1b[0m /plugin remove <name>"),
+        },
         other => {
-            eprintln!("\x1b[33mUnknown /plugin subcommand:\x1b[0m {other}  (install|list|remove)");
+            eprintln!("\x1b[33mUnknown /plugin subcommand:\x1b[0m {other}  (install|list|remove)")
         }
     }
 }
 
-/// Handle `/skill [name] [args]` — list or invoke skill templates.
-async fn handle_skill_command(input: &str) {
-    let rest = input.trim().strip_prefix("/skill").unwrap_or("").trim();
+async fn handle_plugin_install(url: &str) {
+    match dtcloud_code_core::plugin_install::install(url) {
+        Ok(_) => {
+            eprintln!("技能和命令已加载到 ~/.dtcloud-code/，下次会话生效。");
+            let _ = tokio::fs::read_to_string(
+                std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins",
+            )
+            .await;
+            eprintln!(
+                "\x1b[90mNote: restart `dtcode chat` for new MCP servers to register.\x1b[0m"
+            );
+        }
+        Err(e) => eprintln!("\x1b[31mInstall failed:\x1b[0m {e}"),
+    }
+}
+
+fn handle_plugin_list() {
+    match dtcloud_code_core::plugin_install::list_installed() {
+        Ok(plugins) if plugins.is_empty() => {
+            eprintln!("没有已安装的插件。试试: /plugin install <git-url>");
+        }
+        Ok(plugins) => {
+            eprintln!("\n\x1b[1mInstalled plugins ({}):\x1b[0m", plugins.len());
+            for (name, path) in &plugins {
+                let skill_marker = if path.join("SKILL.md").exists()
+                    || path.join(".dtcloud-code").join("skills").is_dir()
+                    || path.join("skills").is_dir()
+                {
+                    "skills"
+                } else {
+                    ""
+                };
+                let cmd_marker = if path.join(".dtcloud-code").join("commands").is_dir()
+                    || path.join("commands").is_dir()
+                {
+                    "cmds"
+                } else {
+                    ""
+                };
+                let mcp_marker = if path.join("plugin.toml").exists() {
+                    "mcp"
+                } else {
+                    ""
+                };
+                let markers = [skill_marker, cmd_marker, mcp_marker]
+                    .iter()
+                    .filter(|marker| !marker.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let markers = if markers.is_empty() {
+                    "-".to_string()
+                } else {
+                    markers
+                };
+                eprintln!("  \x1b[36m{}\x1b[0m [{}] {}", name, markers, path.display());
+            }
+            eprintln!();
+        }
+        Err(e) => eprintln!("\x1b[31mList failed:\x1b[0m {e}"),
+    }
+}
+
+fn handle_plugin_remove(name: &str) {
+    match dtcloud_code_core::plugin_install::remove(name) {
+        Ok(true) => {}
+        Ok(false) => eprintln!("\x1b[33mNo plugin named '{name}' is installed.\x1b[0m"),
+        Err(e) => eprintln!("\x1b[31mRemove failed:\x1b[0m {e}"),
+    }
+}
+
+#[allow(dead_code)]
+pub async fn handle_plugin_command(input: &str) {
+    let rest = input.trim().strip_prefix("/plugin").unwrap_or("").trim();
+    handle_plugin_args(rest).await;
+}
+
+async fn handle_skill_args(rest: &str) {
     if rest.is_empty() {
-        // 列出所有可用技能
         let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
         registry.load_all();
         let skills = registry.list();
@@ -703,12 +767,9 @@ async fn handle_skill_command(input: &str) {
         }
         return;
     }
-
-    // 调用技能
     let mut parts = rest.splitn(2, ' ');
     let name = parts.next().unwrap_or("");
     let args = parts.next().unwrap_or("");
-
     let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
     registry.load_all();
     match registry.resolve_async(name, args).await {
@@ -724,52 +785,58 @@ async fn handle_skill_command(input: &str) {
     }
 }
 
-/// Handle `/image <path>` — read an image and print metadata + base64 summary.
+#[allow(dead_code)]
 pub async fn handle_image_command(input: &str) {
     let rest = input.trim().strip_prefix("/image").unwrap_or("").trim();
-    if rest.is_empty() {
+    handle_image_args(rest).await;
+}
+
+async fn handle_image_args(path: &str) {
+    if path.is_empty() {
         eprintln!("\x1b[33m用法:\x1b[0m /image <图片路径>");
         return;
     }
-    // Use the read_image tool's execute directly.
     let tool = dtcloud_code_tool_builtin::read_image::ReadImage;
-    let args = serde_json::json!({ "path": rest, "metadata_only": false });
+    let args = serde_json::json!({ "path": path, "metadata_only": false });
     match dtcloud_code_core::tool::Tool::execute(&tool, args).await {
         Ok(output) => {
-            // Print a truncated version — the base64 payload can be huge.
             let lines: Vec<&str> = output.lines().collect();
             let meta_lines = lines
                 .iter()
-                .take_while(|l| !l.starts_with("base64:"))
+                .take_while(|line| !line.starts_with("base64:"))
                 .count();
             for line in &lines[..meta_lines] {
                 eprintln!("  {line}");
             }
             if meta_lines < lines.len() {
-                // Show base64 length only, not the full payload.
-                if let Some(bl) = lines.iter().find(|l| l.starts_with("base64_length:")) {
-                    eprintln!("  {bl}");
+                if let Some(length) = lines.iter().find(|line| line.starts_with("base64_length:")) {
+                    eprintln!("  {length}");
                 }
                 eprintln!(
                     "  \x1b[90m(base64 payload omitted for display — tool has full data)\x1b[0m"
                 );
             }
         }
-        Err(e) => {
-            eprintln!("\x1b[31mError:\x1b[0m {e}");
-        }
+        Err(e) => eprintln!("\x1b[31mError:\x1b[0m {e}"),
     }
 }
 
 fn print_window(label: &str, used: u64, max: u64) {
     let rem = max.saturating_sub(used);
-    let pct = if max > 0 { (rem as f64) / (max as f64) * 100.0 } else { 100.0 };
+    let pct = if max > 0 {
+        (rem as f64) / (max as f64) * 100.0
+    } else {
+        100.0
+    };
     let bar_len = 12;
-    let filled = if max > 0 { (bar_len as f64) * (1.0 - pct / 100.0) } else { 0.0 } as usize;
+    let filled = if max > 0 {
+        (bar_len as f64) * (1.0 - pct / 100.0)
+    } else {
+        0.0
+    } as usize;
     let bar: String = "█".repeat(filled) + &"░".repeat(bar_len - filled);
     let low = pct < 20.0;
     let color = if low { "\x1b[33m" } else { "\x1b[32m" };
-    // D: ⚠ glyph for low remaining (mirrors ANSI yellow tier).
     let warn = if low { " ⚠" } else { "" };
     eprintln!(
         "    {label}: {color}{bar}\x1b[0m  {used} / {max}  (剩 {pct:.1}%{warn})",
@@ -789,9 +856,8 @@ mod tests {
 
     #[test]
     fn print_window_renders_low_pct_in_yellow() {
-        // Manually capture eprintln via a side-effect test: just assert no panic.
-        print_window("test", 95_000, 100_000); // 5% remaining
-        print_window("test2", 0, 0);           // no limit
-        print_window("test3", 50_000, 100_000); // 50% remaining
+        print_window("test", 95_000, 100_000);
+        print_window("test2", 0, 0);
+        print_window("test3", 50_000, 100_000);
     }
 }
