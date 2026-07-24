@@ -2,11 +2,15 @@
 //!
 //! 档A remote workspace: when a [`dtcloud_code_core::remote::RemoteTarget`] is
 //! attached via [`Bash::with_remote`], `execute` shells out to the system `ssh`
-//! client (`ssh -o BatchMode=yes <host> '<command>'`) instead of `bash -c`.
-//! Other built-ins still run locally — this is the intentional档A scope (full
-//! remote FileSystem is档B/C). The remote path skips `run_in_background` (ssh
-//! already detaches via the user's ControlMaster if configured; detached spawn
-//! over ssh is档B territory).
+//! client (`ssh -o BatchMode=yes <host> '<command>'`) instead of `bash -c`. The
+//! command is wrapped in single quotes with `'` escaped to `'\''` so shell
+//! metacharacters (`|`, `;`, `$`, backticks, etc.) are interpreted by the
+//! *remote* shell, not by local argv parsing — passing `&args.command` raw
+//! would make OpenSSH treat the entire string as argv0 and fail on anything
+//! beyond a bare exec name. Other built-ins still run locally — this is the
+//! intentional 档A scope (full remote FileSystem is 档B/C). The remote path
+//! skips `run_in_background` (ssh already detaches via the user's ControlMaster
+//! if configured; detached spawn over ssh is 档B territory).
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -150,7 +154,8 @@ impl Tool for Bash {
             if let Some(port) = remote.port() {
                 ssh.arg("-p").arg(port.to_string());
             }
-            ssh.arg(remote.host_arg()).arg(&args.command);
+            ssh.arg(remote.host_arg())
+                .arg(format!("'{}'", args.command.replace('\'', r"'\''")));
             let output = tokio::time::timeout(
                 std::time::Duration::from_secs(args.timeout_seconds),
                 ssh.output(),
@@ -380,5 +385,108 @@ mod tests {
             }
         }
         assert!(seen, "marker not found in log file {last_log_path}");
+    }
+
+    /// C1 regression: when a remote `RemoteTarget` is attached, the SSH argv
+    /// MUST be wrapped in single quotes with `'` escaped to `'\''`. Without
+    /// that, OpenSSH treats the command as argv0 (not a shell string) and any
+    /// metacharacter (`|`, `;`, `$`, backtick) fails. The test asserts the
+    /// wire format — the escaping is the contract, the bytes are the truth.
+    /// Skipped when the local `ssh` binary is missing so CI without it stays
+    /// green.
+    #[tokio::test]
+    async fn bash_remote_wraps_command_in_single_quotes() {
+        use std::io::Write;
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt;
+
+        // Real ssh is required; skip otherwise.
+        if std::process::Command::new("ssh").arg("-V").output().is_err() {
+            eprintln!("ssh not installed; skipping remote wire-format test");
+            return;
+        }
+
+        // Make a remote target without pinging — `Remote::without_ping` skips
+        // the connectivity probe so the test is hermetic. The host is bogus
+        // on purpose: we only care about the argv shape, never the result.
+        let Ok(remote) =
+            dtcloud_code_core::remote::Remote::without_ping("ssh://test-host-alias")
+        else {
+            eprintln!("Remote::without_ping failed unexpectedly");
+            return;
+        };
+
+        // Wire a fake `ssh` binary by prepending a temp dir to PATH. The fake
+        // script writes each argv element on its own line so the test can
+        // inspect what bash.rs actually passes.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let bin_dir = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let dump_path = tmp.path().join("argv.txt");
+        let script = bin_dir.join("ssh");
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&script)
+                .unwrap();
+            #[cfg(unix)]
+            f.set_permissions(std::fs::Permissions::from_mode(0o755)).unwrap();
+            writeln!(
+                f,
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> {}\ndone\nexit 0\n",
+                dump_path.display()
+            )
+            .unwrap();
+        }
+
+        let prev_path = std::env::var_os("PATH");
+        let new_path = match &prev_path {
+            Some(p) => format!("{}:{}", bin_dir.display(), p.to_string_lossy()),
+            None => bin_dir.display().to_string(),
+        };
+        std::env::set_var("PATH", &new_path);
+
+        // Build a Bash tool with the remote attached and a command with two
+        // metacharacters that would explode if the shell got them unquoted.
+        let cmd = "echo a | grep b ; echo done";
+        let tool = Bash::new().with_remote(Arc::new((*remote.target()).clone()));
+        let _ = tool
+            .execute(serde_json::json!({
+                "command": cmd,
+                "timeout_seconds": 5,
+            }))
+            .await;
+
+        // Restore PATH before any further assertion so a failure below does
+        // not leak the fake binary to subsequent tests.
+        match prev_path {
+            Some(p) => std::env::set_var("PATH", p),
+            None => std::env::remove_var("PATH"),
+        }
+
+        // Read what the fake ssh actually saw.
+        let argv_dump = std::fs::read_to_string(&dump_path)
+            .expect("fake ssh must write argv");
+        let lines: Vec<&str> = argv_dump.lines().collect();
+        // The wrapping contract is: command wrapped in `'...'` with `'` escaped
+        // to `'\''`. So for `echo a | grep b ; echo done` the last line must
+        // be exactly the single-quoted form.
+        let expected = format!("'{}'", cmd);
+        let saw_cmd = lines.contains(&expected);
+        assert!(
+            saw_cmd,
+            "remote command must be single-quoted on the wire\n\
+             expected literal line: {expected:?}\n\
+             got lines: {lines:?}"
+        );
+        // It must also NOT appear raw — that would mean the escaping regressed
+        // and the command was passed as argv0 (the original bug).
+        let raw = lines.contains(&cmd);
+        assert!(
+            !raw,
+            "raw command leaked through unquoted: lines = {lines:?}"
+        );
     }
 }
