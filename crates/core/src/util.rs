@@ -1,5 +1,5 @@
 //! Cross-cutting helpers shared by `core` modules. Currently exposes
-//! [`atomic_write`], a small but important utility for persisting config-like
+//! [`atomic_write`] and [`atomic_write_with_mode`] for persisting config-like
 //! files (OAuth tokens, last-session pointer, ...) without ever leaving the
 //! file half-written if the process is killed mid-write.
 //!
@@ -20,6 +20,14 @@ use std::path::{Path, PathBuf};
 /// (`auth.json`) and the session-resume pointer (`last_session.json`):
 /// truncating either silently loses the user's session.
 ///
+/// On Unix the temp file (and, when applicable, the `.bak` backup) are
+/// created with mode `0o600` so the bearer token is never world-readable,
+/// even for the brief window between the temp file appearing on disk and
+/// the final rename. The previous behavior used `File::create` which
+/// honors the process umask (typically `0o644` on Linux distros), so the
+/// OAuth bearer sat world-readable for the lifetime of the temp file — a
+/// regression after the round-2 atomicity fix.
+///
 /// If `path` already exists at the moment of the rename, the previous
 /// content is backed up at `path.bak` first so an unwary user can recover
 /// the prior state from `path.bak` if a botched write was the only thing
@@ -35,9 +43,21 @@ use std::path::{Path, PathBuf};
 /// `path.bak` write is best-effort: if the backup itself fails we still
 /// proceed with the rename, since the user's intent is to overwrite `path`.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    atomic_write_with_mode(path, bytes, 0o600)
+}
+
+/// Atomic write with an explicit Unix file mode. On non-Unix platforms
+/// `mode` is ignored and the file is created with default permissions.
+///
+/// Use [`atomic_write`] for the common case (OAuth-style secrets, session
+/// pointers — anything user-private). This variant exists for tool-call
+/// output files (edit_file, apply_patch, write_file) that need a wider
+/// mode so collaborators can read them, or for future callers that want
+/// `0o644` deliberately.
+pub fn atomic_write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     let parent = path.parent().map(Path::to_path_buf).unwrap_or_else(|| {
         // `Path::new("name")` has no parent — fall back to the current
-        // directory so `File::create` succeeds in tests using bare names.
+        // directory so the file create succeeds in tests using bare names.
         PathBuf::from(".")
     });
     if !parent.as_os_str().is_empty() && parent != Path::new("/") {
@@ -51,19 +71,42 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
     // Write + fsync the temp file first so the bytes are durable before the
     // rename makes them visible to readers.
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
+    #[cfg(unix)]
+    let mut f = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(mode)
+            .open(&tmp)?
+    };
+    #[cfg(not(unix))]
+    let mut f = std::fs::File::create(&tmp)?;
+
+    f.write_all(bytes)?;
+    f.sync_all()?;
 
     // If `path` already exists, copy it to `path.bak` for recovery before
     // the rename overwrites it. This is best-effort — a backup failure must
     // not block the actual write (the user's intent is to overwrite `path`).
     if path.exists() {
         let bak = with_bak_suffix(path);
-        // Ignore backup failures: the rename below is what actually matters.
-        let _ = std::fs::copy(path, &bak);
+        // `std::fs::copy` copies the source's mode, which may NOT be 0o600
+        // (the previous version of `auth.json` could have been written
+        // world-readable by an older dtcode). Re-apply the requested mode
+        // explicitly so the backup also stays user-private.
+        if std::fs::copy(path, &bak).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(&bak) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(mode);
+                    let _ = std::fs::set_permissions(&bak, perms);
+                }
+            }
+        }
     }
 
     std::fs::rename(&tmp, path)?;
@@ -155,13 +198,52 @@ mod tests {
     fn atomic_write_replaces_extension_correctly_for_tmp() {
         // `with_extension` semantics matter for the temp file path. For
         // `auth.json` the temp must be `auth.json.tmp` (NOT `auth.tmp`,
-        // which would collide with anything else writing `auth.tmp` in the
-        // same dir).
+        // which would collide with anything else writing `auth.tmp` in
+        // the same dir).
         let dir = TempDir::new().unwrap();
         let p = dir.path().join("auth.json");
         atomic_write(&p, b"x").unwrap();
         // The temp file should have been renamed into place; no leftover.
         assert!(!dir.path().join("auth.json.tmp").exists());
         assert!(!dir.path().join("auth.tmp").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_creates_file_with_0600_mode() {
+        // Regression: round-2's atomicity fix used `File::create`, which
+        // honors the process umask (typically 0o644 on Linux distros).
+        // That meant the OAuth bearer sat world-readable for the lifetime
+        // of the temp file before the rename. The fix: create the temp
+        // file via `OpenOptionsExt::mode(0o600)` so the permissions are
+        // never world-readable, regardless of umask.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let p = dir.path().join("auth.json");
+        atomic_write(&p, b"sensitive").unwrap();
+        let meta = std::fs::metadata(&p).unwrap();
+        let mode = meta.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "atomic_write must default to 0o600 mode");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_backup_also_gets_0600() {
+        // Re-apply the requested mode to the .bak file even when the
+        // source file inherited a wider mode from an older dtcode that
+        // didn't enforce 0o600.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let p = dir.path().join("auth.json");
+        std::fs::write(&p, b"old").unwrap();
+        // Pre-existing file with a wider mode (simulates legacy file).
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        atomic_write(&p, b"new").unwrap();
+        let bak = dir.path().join("auth.json.bak");
+        let mode = std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            ".bak file must also be 0o600, not inherit umask"
+        );
     }
 }
