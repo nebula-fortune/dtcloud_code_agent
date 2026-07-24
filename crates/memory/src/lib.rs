@@ -520,6 +520,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn remember_100_times_with_cached_load_is_fast() {
         let mut home = std::env::temp_dir();
         home.push(format!(

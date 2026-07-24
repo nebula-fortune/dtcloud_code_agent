@@ -10,3 +10,6 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { workspace = true }
 tracing = { workspace = true }
 dtcloud-code-core = { workspace = true }
+
+[dev-dependencies]
+serial_test = "3"

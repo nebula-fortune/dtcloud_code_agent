@@ -575,6 +575,7 @@ model = "m1"
     }
 
     #[test]
+    #[serial_test::serial]
     fn load_or_auto_picks_up_deepseek_env_var() {
         let env = ScopedCleanEnv::enter();
         std::env::set_var("DEEPSEEK_API_KEY", "sk-test-deepseek");
@@ -592,6 +593,7 @@ model = "m1"
     }
 
     #[test]
+    #[serial_test::serial]
     fn load_or_auto_returns_empty_when_no_env_vars() {
         let _env = ScopedCleanEnv::enter();
         // ScopedCleanEnv already removed all three API-key vars and pointed
@@ -605,6 +607,7 @@ model = "m1"
     }
 
     #[test]
+    #[serial_test::serial]
     fn load_or_auto_skips_placeholder_env_value() {
         let env = ScopedCleanEnv::enter();
         // Set only the placeholder; OPENAI/ANTHROPIC are already cleared

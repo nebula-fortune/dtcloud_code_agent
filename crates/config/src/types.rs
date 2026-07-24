@@ -706,6 +706,7 @@ app_secret = "secret456"
     }
 
     #[test]
+    #[serial_test::serial]
     fn feishu_creds_resolve_from_env() {
         std::env::set_var("FEISHU_APP_ID", "env_id");
         std::env::set_var("FEISHU_APP_SECRET", "env_secret");
@@ -719,6 +720,7 @@ app_secret = "secret456"
     }
 
     #[test]
+    #[serial_test::serial]
     fn feishu_creds_resolve_from_config_fallback() {
         std::env::remove_var("FEISHU_APP_ID");
         std::env::remove_var("FEISHU_APP_SECRET");
@@ -730,6 +732,7 @@ app_secret = "secret456"
     }
 
     #[test]
+    #[serial_test::serial]
     fn feishu_creds_missing_is_none() {
         std::env::remove_var("FEISHU_APP_ID");
         std::env::remove_var("FEISHU_APP_SECRET");
@@ -738,6 +741,7 @@ app_secret = "secret456"
     }
 
     #[test]
+    #[serial_test::serial]
     fn feishu_creds_env_overrides_config() {
         std::env::set_var("FEISHU_APP_ID", "env_id");
         std::env::set_var("FEISHU_APP_SECRET", "env_secret");
