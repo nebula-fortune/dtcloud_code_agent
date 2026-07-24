@@ -163,8 +163,8 @@ pub fn truncate_generic(
 /// under budget so the model can correlate multi-read fragments without each
 /// re-read showing different truncated slices.
 ///
-/// Mirrors the reference agent `post_process_tool_results`. The reference
-/// agent's version mutates `Vec<Message>` in place; this version returns a new
+/// Mirrors the reference agent `post_process_tool_results`.
+///
 /// Operates **in place** on `messages`: only the trailing `tool_count`
 /// Tool-role messages are mutated (truncated / budgeted); the head is
 /// untouched. This avoids cloning the entire conversation history every
