@@ -531,9 +531,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let innocent = dir.path().join("foo.rs");
         std::fs::write(&innocent, "line1\nline2\nline3\n").unwrap();
-        let malicious_patch = format!(
-            "--- a/foo.rs\n+++ b//etc/passwd\n@@ -1,2 +1,2 @@\n line1\n-line2\n+EVIL\n line3\n"
-        );
+        let malicious_patch = "--- a/foo.rs\n+++ b//etc/passwd\n@@ -1,2 +1,2 @@\n line1\n-line2\n+EVIL\n line3\n".to_string();
         let args = serde_json::json!({
             "path": innocent.to_string_lossy(),
             "patch": malicious_patch,

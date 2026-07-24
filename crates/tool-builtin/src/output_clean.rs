@@ -16,6 +16,7 @@
 //! Per the ROADMAP spec: **only the inline output sent to the LLM is cleaned**.
 //! Disk/TUI keep raw bytes — this function is the only cleaning point.
 
+use dtcloud_code_core::util::redact_secrets;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
@@ -139,7 +140,16 @@ pub fn clean_bash_output(text: &str) -> (String, bool) {
     // stripping it first would leave `[32m` residue the ANSI regexes can't
     // match. Backspace folds before CTRL_BYTES for the same reason (0x08).
     let after_redact = redact(text);
-    let after_ansi = strip_ansi(&after_redact);
+    // M5 fix: `redact` above catches the well-known prefixed tokens (Bearer,
+    // JWT, AWS, GitHub, OpenAI, Anthropic, Slack, PEM, generic KEY=VALUE) but
+    // misses lower-frequency shapes — `Authorization: <opaque>` headers
+    // without `Bearer`, `x-api-key:` headers, env-style assignments
+    // (`MY_TOKEN=shhh`), and the `sk-`/`sk-ant-` prefix classes that the
+    // inline rules also catch. Run the core util's `redact_secrets` for
+    // broader coverage. It's a no-op on the common case (no header / no
+    // `sk-` substring) — `Cow::Borrowed` avoids the string allocation.
+    let after_core_redact = redact_secrets(&after_redact).into_owned();
+    let after_ansi = strip_ansi(&after_core_redact);
 
     // ---- Optional compress layer (lossy, never-worse gated) ----
     // Gate against the *sanitized* text, not the raw input: the sanitize layer
@@ -373,5 +383,52 @@ mod tests {
         let dirty = "\x01col1\tcol2";
         let (out, _) = clean_bash_output(dirty);
         assert_eq!(out, "col1\tcol2");
+    }
+
+    /// M5 regression: a user running `cat .env` shouldn't have AWS-shaped
+    /// keys reach the model verbatim. The inline `redact()` pass already
+    /// catches `AKIA...`, but this test locks in the public contract: the
+    /// model-facing cleaned output never contains an AWS key, even when
+    /// the original stdout printed it as a `KEY=VALUE` assignment inside
+    /// a `docker inspect` env-var dump.
+    #[test]
+    fn clean_bash_output_redacts_secrets_in_stdout() {
+        // Simulate what `cat .env` would produce: a KEY=VALUE line with an
+        // AWS-shaped key. The key string would otherwise survive verbatim
+        // into the LLM context if the cleaning pipeline skipped secret
+        // redaction.
+        let dirty = "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE";
+        let (out, _) = clean_bash_output(dirty);
+        assert!(
+            out.contains("<redacted-aws-key>"),
+            "AWS-prefixed key must be redacted before reaching the LLM; got: {out:?}"
+        );
+        assert!(
+            !out.contains("AKIAIOSFODNN7EXAMPLE"),
+            "AWS key body must NOT appear in the cleaned output; got: {out:?}"
+        );
+    }
+
+    /// M5 deeper check: the inline `redact()` pass does NOT match an
+    /// `Authorization: <opaque>` header without the `Bearer ` prefix —
+    /// only the core util's `redact_secrets` catches that shape. Verifies
+    /// the new wiring isn't dead code. Without `redact_secrets` in the
+    /// pipeline, a `curl -H "Authorization: ..."` error body would leak
+    /// the key to the model.
+    #[test]
+    fn clean_bash_output_runs_core_redact_secrets_for_authorization_header() {
+        // 28 char opaque — long enough to satisfy the 12-char minimum in
+        // `redact_secrets::find_header_credential` but no `Bearer ` prefix
+        // (which the inline `(?i)\b(Bearer|Token)\s+...` regex catches).
+        let dirty = "Authorization: abcdefghijklmnop1234567890";
+        let (out, _) = clean_bash_output(dirty);
+        assert!(
+            out.contains("<redacted-credential>"),
+            "Authorization header (no Bearer) must be redacted by core::util::redact_secrets; got: {out:?}"
+        );
+        assert!(
+            !out.contains("abcdefghijklmnop1234567890"),
+            "Authorization value must NOT appear in the cleaned output; got: {out:?}"
+        );
     }
 }

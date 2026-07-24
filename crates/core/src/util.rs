@@ -497,6 +497,15 @@ fn is_key_tail_byte(b: u8) -> bool {
 /// `KEY|TOKEN|SECRET|PASSWORD` (after uppercasing). Returns
 /// `(name_start, name_end_after_eq, value_end)` so the caller can
 /// preserve the `NAME=` prefix while redacting only the value bytes.
+///
+/// Skips values that already look like a redaction placeholder (e.g.
+/// `<redacted-openai-key>`) so this function is idempotent when chained
+/// behind another redact pass — bash output cleaning runs an inline
+/// token matcher first which leaves `<redacted-...>` placeholders, then
+/// pipes the result through `redact_secrets`. Without the placeholder
+/// check, the env-style matcher would consume the placeholder as the
+/// new value and shrink the more-specific `<redacted-openai-key>` tag
+/// down to a generic `<redacted>`.
 fn find_secret_assignment(s: &str) -> Option<(usize, usize, usize)> {
     let bytes = s.as_bytes();
     let n = bytes.len();
@@ -529,6 +538,15 @@ fn find_secret_assignment(s: &str) -> Option<(usize, usize, usize)> {
                         break;
                     }
                     k += 1;
+                }
+                let value = &s[i + 1..k];
+                // Skip values that already start with `<redacted` — an
+                // upstream pass already scrubbed them, and re-running
+                // would shrink the placeholder's tag (e.g.
+                // `<redacted-openai-key>` → `<redacted>`).
+                if value.starts_with("<redacted") {
+                    i += 1;
+                    continue;
                 }
                 let name_end = i + 1; // include the '='
                 return Some((j, name_end, k));
@@ -863,6 +881,28 @@ mod tests {
         assert!(
             matches!(out, Cow::Borrowed(_)),
             "benign error body with no credential shape must be borrowed; got {out:?}"
+        );
+    }
+
+    /// M5: `redact_secrets` is non-idempotent w.r.t. env-style assignments
+    /// unless it skips already-redacted placeholders. The bash output cleaner
+    /// runs an inline token matcher first (which leaves `<redacted-openai-key>`
+    /// tags), then pipes the result through `redact_secrets`. Without this
+    /// guard, the env-style matcher would consume `<redacted-openai-key>` as
+    /// the new value and shrink the more-specific tag down to a generic
+    /// `<redacted>`. Locking the witness in: callers can chain us behind
+    /// any other redact pass without losing the more-specific tag.
+    #[test]
+    fn redact_secrets_skips_already_redacted_env_values() {
+        // Imagine the inline bash cleaner replaced `sk-abc...` with
+        // `<redacted-openai-key>`. The env-style matcher would naively
+        // re-match `OPENAI_API_KEY=<redacted-openai-key>` and rewrite the
+        // placeholder; the placeholder-skip keeps the tag intact.
+        let body = "OPENAI_API_KEY=<redacted-openai-key>";
+        let out = redact_secrets(body);
+        assert!(
+            out.contains("OPENAI_API_KEY=<redacted-openai-key>"),
+            "already-redacted env-style value must be preserved verbatim; got: {out:?}"
         );
     }
 }

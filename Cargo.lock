@@ -863,6 +863,7 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+ "serial_test",
  "thiserror 1.0.69",
  "toml",
  "tracing",
@@ -912,6 +913,7 @@ dependencies = [
  "dtcloud-code-core",
  "rusqlite",
  "serde",
+ "serial_test",
  "tracing",
 ]
 

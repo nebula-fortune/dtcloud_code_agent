@@ -1789,7 +1789,7 @@ mod tests {
                 selection: vec![],
             }],
         };
-        let csv = generate_access_csv(&std::slice::from_ref(&model));
+        let csv = generate_access_csv(std::slice::from_ref(&model));
         // access 行必须存在 — 描述不直接进入 CSV，但生成过程不能 panic
         assert!(
             csv.contains("access_model_user"),
