@@ -59,6 +59,28 @@ fn purge_old_sessions(conn: &rusqlite::Connection) {
         "DELETE FROM sessions WHERE updated_at < datetime('now', ?1)",
         rusqlite::params![modifier],
     );
+    // C4 fix: archived_messages (compaction history) used to be orphaned.
+    // There is no FK on purpose — the schema is intentionally denormalized
+    // so compaction can stay fast — but that means the row cleanup has to
+    // happen here, mirroring the cascade that `delete_session` does for the
+    // `/drop` path. We drop archived rows whose parent session is older
+    // than the retention window, OR whose parent has already been deleted
+    // (catches sessions that were `/drop`'d by hand before the retention
+    // sweep ran).
+    let _ = conn.execute(
+        "DELETE FROM archived_messages
+         WHERE session_id NOT IN (
+             SELECT id FROM sessions WHERE updated_at >= datetime('now', ?1)
+         )",
+        rusqlite::params![modifier],
+    );
+    // Also catch the orphan tail: sessions that have already been deleted
+    // (e.g. via `/drop`) but left their archived rows behind pre-C4.
+    let _ = conn.execute(
+        "DELETE FROM archived_messages
+         WHERE session_id NOT IN (SELECT id FROM sessions)",
+        [],
+    );
 }
 
 /// 获取或创建全局缓存的 SQLite 连接（首次调用时初始化 schema）。
@@ -707,6 +729,10 @@ mod tests {
             "CREATE TABLE sessions (
                 id TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );
+            CREATE TABLE archived_messages (
+                session_id TEXT NOT NULL,
+                seq INTEGER NOT NULL
             );",
         )
         .unwrap();
@@ -718,6 +744,28 @@ mod tests {
         conn.execute(
             "INSERT INTO sessions (id, updated_at) VALUES (?1, datetime('now', '-89 days'))",
             ["recent"],
+        )
+        .unwrap();
+        // C4: archived_messages rows that belonged to either session must
+        // also be cleaned up — pre-C4 these were orphaned and grew forever.
+        conn.execute(
+            "INSERT INTO archived_messages (session_id, seq) VALUES ('old', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO archived_messages (session_id, seq) VALUES ('old', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO archived_messages (session_id, seq) VALUES ('recent', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO archived_messages (session_id, seq) VALUES ('orphan-no-session', 0)",
+            [],
         )
         .unwrap();
 
@@ -739,6 +787,100 @@ mod tests {
             .unwrap();
         assert_eq!(old_count, 0);
         assert_eq!(recent_count, 1);
+        // C4: archived rows for the old session must be gone; the recent
+        // session's archive must survive; the orphan (no parent session)
+        // row must also be cleaned up.
+        let old_arch: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM archived_messages WHERE session_id = 'old'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let recent_arch: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM archived_messages WHERE session_id = 'recent'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let orphan_arch: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM archived_messages WHERE session_id = 'orphan-no-session'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_arch, 0, "archived rows for purged session must be removed");
+        assert_eq!(recent_arch, 1, "archived rows for live session must survive");
+        assert_eq!(
+            orphan_arch, 0,
+            "archived rows whose parent session was already deleted must also be removed"
+        );
+    }
+
+    /// C4 regression: the round-2 I1 test focused on `sessions` table
+    /// retention. This dedicated test pins down the `archived_messages`
+    /// purge path independently: build a session, archive some messages,
+    /// `/drop` the session, run the purge function, and assert
+    /// `archived_messages` ends empty. Without C4 the orphan path keeps
+    /// the rows alive forever.
+    #[test]
+    fn purge_drops_archived_messages_orphaned_by_session_delete() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE archived_messages (
+                session_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+        // Step 1: create a fresh session + archive 3 messages into it.
+        conn.execute(
+            "INSERT INTO sessions (id, updated_at) VALUES ('s1', datetime('now'))",
+            [],
+        )
+        .unwrap();
+        for i in 0..3 {
+            conn.execute(
+                "INSERT INTO archived_messages (session_id, seq, role, content) \
+                 VALUES ('s1', ?1, 'user', 'old msg')",
+                rusqlite::params![i as i64],
+            )
+            .unwrap();
+        }
+        let pre: i64 = conn
+            .query_row("SELECT COUNT(*) FROM archived_messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pre, 3, "fixture: 3 archived rows");
+
+        // Step 2: delete the session (mimics `/drop`). The on-disk
+        // archive rows remain — that's the orphan condition C4 fixes.
+        conn.execute("DELETE FROM sessions WHERE id = 's1'", [])
+            .unwrap();
+        let after_drop: i64 = conn
+            .query_row("SELECT COUNT(*) FROM archived_messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            after_drop, 3,
+            "right after /drop the orphans are still on disk (the bug)"
+        );
+
+        // Step 3: run the purge function — C4 must remove every row.
+        purge_old_sessions(&conn);
+        let after_purge: i64 = conn
+            .query_row("SELECT COUNT(*) FROM archived_messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            after_purge, 0,
+            "archived_messages must be empty after purge runs"
+        );
     }
 
     // ---- I11 regression: schema migration must warn on unexpected errors ----
