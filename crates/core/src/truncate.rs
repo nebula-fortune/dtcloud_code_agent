@@ -134,11 +134,13 @@ pub fn truncate_generic(
     head_lines: usize,
     tail_lines: usize,
 ) -> String {
-    let line_count = output.lines().count();
+    // Collect lines once — calling `.lines().count()` + `.lines().collect()`
+    // walks the slice twice for zero gain (count == vec.len()).
+    let lines: Vec<&str> = output.lines().collect();
+    let line_count = lines.len();
     if line_count <= max_lines {
         return output.to_string();
     }
-    let lines: Vec<&str> = output.lines().collect();
     let head_part = lines[..head_lines.min(lines.len())].join("\n");
     let tail_part = lines[lines.len().saturating_sub(tail_lines)..].join("\n");
     let omitted = line_count.saturating_sub(head_lines + tail_lines);
