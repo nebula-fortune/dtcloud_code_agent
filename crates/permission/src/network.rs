@@ -351,9 +351,8 @@ fn contains_bare_network_client(cmd: &str) -> bool {
 /// host became `example.com | sh`, swallowing the shell-injection tail into
 /// the matched token (the host compare then over-rejects because no allowlist
 /// entry matches, but the intent of "the URL stops here" is violated).
-static URL_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'`";|&(){}]+"#).expect("URL_RE")
-});
+static URL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'`";|&(){}]+"#).expect("URL_RE"));
 
 /// Matches a known ssh-style client keyword anywhere in the command (word
 /// boundary on both sides so `scp` doesn't match inside `myscript.sh`).
@@ -362,10 +361,11 @@ static SSH_CLIENT_RE: Lazy<Regex> = Lazy::new(|| {
 });
 
 /// Matches a git subcommand that commonly implies network transport
-/// (`git clone|pull|push|fetch|remote`) — used as a gate before scanning for
+/// (`git clone|pull|push|fetch|remote|archive|ls-remote`) — used as a gate before scanning for
 /// `user@host` shorthand (the `git@github.com:repo` ssh-transport form).
 static GIT_SSH_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:^|[\s;|&])git\s+(?:clone|pull|push|fetch|remote)\b").expect("GIT_SSH_RE")
+    Regex::new(r"(?i)(?:^|[\s;|&])git\s+(?:clone|pull|push|fetch|remote|archive|ls-remote)\b")
+        .expect("GIT_SSH_RE")
 });
 
 /// `user@host` — captures (1) user, (2) host. Applied only when a network
@@ -609,6 +609,19 @@ mod tests {
     }
 
     #[test]
+    fn git_ls_remote_ssh_is_detected_as_ssh_client() {
+        let targets = extract_network_targets("git ls-remote user@example.com:repo.git");
+        assert_eq!(targets, vec!["ssh://example.com"]);
+    }
+
+    #[test]
+    fn git_archive_ssh_is_detected_as_ssh_client() {
+        let targets =
+            extract_network_targets("git archive --remote=user@example.com:repo.git HEAD");
+        assert_eq!(targets, vec!["ssh://example.com"]);
+    }
+
+    #[test]
     fn extract_targets_ignores_bare_email() {
         // No ssh/scp/rsync/sftp prefix → not extracted.
         let t = extract_network_targets("echo 'me@example.com' > /tmp/x");
@@ -636,9 +649,7 @@ mod tests {
             Some("https://a.test/x"),
         );
         assert_eq!(
-            URL_RE
-                .find("curl (https://b.test/y)")
-                .map(|m| m.as_str()),
+            URL_RE.find("curl (https://b.test/y)").map(|m| m.as_str()),
             Some("https://b.test/y"),
         );
     }
