@@ -104,6 +104,43 @@ fn ensure_session_exists(id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+struct SessionManagerConfig {
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    registry: Arc<dtcloud_code_core::tool::Registry>,
+    config: Arc<dtcloud_code_config::Config>,
+    system_prompt: String,
+    yolo: bool,
+    max_steps: Option<u32>,
+    auto: bool,
+    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+}
+
+fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
+    let SessionManagerConfig {
+        provider,
+        registry,
+        config,
+        system_prompt,
+        yolo,
+        max_steps,
+        auto,
+        quota_log,
+    } = options;
+    let factory = Arc::new(ChatAgentFactory {
+        provider,
+        registry,
+        config: Arc::clone(&config),
+        system_prompt,
+        yolo,
+        max_steps: max_steps.unwrap_or(config.agent.max_steps),
+        max_subagent_depth: config.agent.max_subagent_depth,
+        context_window: config.agent.context_window,
+        auto_mode: auto || config.agent.auto_mode,
+        quota_log,
+    });
+    SessionManager::with_max_sessions(factory, 32)
+}
+
 /// Run an interactive chat loop.
 pub async fn chat(
     model_override: Option<&str>,
@@ -123,6 +160,7 @@ pub async fn chat(
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
     let quota_log = setup.quota_log;
+    let config = Arc::new(config);
 
     // System prompt (vision notice + DTCloud context) — built once, shared by
     // every session's agent via the factory.
@@ -144,24 +182,16 @@ pub async fn chat(
         system_prompt.push_str(&ctx);
     }
 
-    let factory = Arc::new(ChatAgentFactory {
+    let manager = build_session_manager(SessionManagerConfig {
         provider: provider.clone(),
         registry: registry.clone(),
-        config: Arc::new(config.clone()),
+        config: Arc::clone(&config),
         system_prompt,
         yolo,
-        max_steps: max_steps.unwrap_or(config.agent.max_steps),
-        max_subagent_depth: config.agent.max_subagent_depth,
-        context_window: config.agent.context_window,
-        auto_mode: auto || config.agent.auto_mode,
+        max_steps,
+        auto,
         quota_log: Arc::clone(&quota_log),
     });
-    // Cap the pool so /bg, /distill, and auto-distill (each spawning a fresh
-    // session via create_new) can't grow it unbounded over a long REPL run.
-    // 32 = 1 foreground + up to 16 concurrent bg slots + idle completed bg
-    // sessions that LRU-evict. Foreground is recently-accessed (never the LRU
-    // victim); busy bg sessions aren't evictable; completed ones idle out.
-    let manager = Arc::new(SessionManager::with_max_sessions(factory.clone(), 32));
 
     // Initial foreground session: resume id, else fresh.
     let initial_sid = match resume {
@@ -171,10 +201,23 @@ pub async fn chat(
         }
         None => dtcloud_code_core::session_store::new_session_id(),
     };
+    run_repl(manager, initial_sid, config, provider, provider_entry, yolo).await
+}
+
+async fn run_repl(
+    manager: SessionManager,
+    initial_sid: String,
+    config: Arc<dtcloud_code_config::Config>,
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    provider_entry: dtcloud_code_config::ProviderEntry,
+    yolo: bool,
+) -> anyhow::Result<()> {
+    let manager = Arc::new(manager);
+
     let state = Arc::new(ReplState {
         manager: manager.clone(),
         current_sid: Arc::new(tokio::sync::Mutex::new(initial_sid.clone())),
-        config: Arc::clone(&factory.config),
+        config: Arc::clone(&config),
     });
     // Prime the foreground agent (build + revive history) so the welcome/title
     // path has it ready; errors here are non-fatal.
@@ -268,9 +311,9 @@ pub async fn chat(
                         Ok((_id, bg_agent)) => {
                             let id = bg_manager.spawn(task, bg_agent, bg_tx.clone());
                             eprintln!(
-                                "\x1b[1;36m[auto-distill bg #{id} spawned]\x1b[0m \x1b[2m(interval {}d, 后台回顾近期工作流并打包高置信度候选为 skill/command;用 /bg list 查进度,改 [distill].auto=false 可关)\x1b[0m",
-                                config.distill.interval_days
-                            );
+                            "\x1b[1;36m[auto-distill bg #{id} spawned]\x1b[0m \x1b[2m(interval {}d, 后台回顾近期工作流并打包高置信度候选为 skill/command;用 /bg list 查进度,改 [distill].auto=false 可关)\x1b[0m",
+                            config.distill.interval_days
+                        );
                         }
                         Err(e) => eprintln!("\x1b[31mauto-distill 创建会话失败: {e}\x1b[0m"),
                     }
@@ -483,18 +526,18 @@ pub async fn chat(
                                     }
                                     Err(e) => {
                                         eprintln!(
-                                            "\x1b[31magent 切换失败: provider '{}' 初始化失败: {e}\x1b[0m",
-                                            prov_name
-                                        );
+                                        "\x1b[31magent 切换失败: provider '{}' 初始化失败: {e}\x1b[0m",
+                                        prov_name
+                                    );
                                         continue;
                                     }
                                 }
                             }
                             None => {
                                 eprintln!(
-                                    "\x1b[33m警告: identity '{}' 的 provider '{}' 未在 config 中找到,保留当前 provider\x1b[0m",
-                                    identity.name, prov_name
-                                );
+                                "\x1b[33m警告: identity '{}' 的 provider '{}' 未在 config 中找到,保留当前 provider\x1b[0m",
+                                identity.name, prov_name
+                            );
                             }
                         }
                     }
@@ -635,12 +678,12 @@ pub async fn chat(
             let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
             let plan_file = dtcloud_code_core::plan::plan_path(&cwd, args, now_epoch);
             let plan_hint = format!(
-                "把最终 plan 写到这个文件(用 write_file 工具;plan mode 下该路径可写):\n  {}\n\
-                 plan 文件格式见 system 指令。写完 plan 后告诉用户用 `/plan exit` 切到 build mode 开始执行。\n\n\
-                 ## 用户任务\n{}",
-                plan_file.display(),
-                args,
-            );
+            "把最终 plan 写到这个文件(用 write_file 工具;plan mode 下该路径可写):\n  {}\n\
+             plan 文件格式见 system 指令。写完 plan 后告诉用户用 `/plan exit` 切到 build mode 开始执行。\n\n\
+             ## 用户任务\n{}",
+            plan_file.display(),
+            args,
+        );
             let run_input = format!(
                 "{}\n\n---\n\n{}",
                 dtcloud_code_core::plan::plan_prompt(),

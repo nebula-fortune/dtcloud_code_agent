@@ -456,24 +456,31 @@ pub struct TuiConfig {
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
 }
 
-/// Global handle for the in-process webui server task.
-/// Set by `/webui`, cleared by `/webui stop`.
-static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
-
-/// RAII 守卫：在 Drop 时恢复终端（关闭 raw mode + 退出备用屏）。
-/// 这样 run_tui 中任一 `?` 提前返回也会还原用户 shell，不会停留在
-/// raw 模式 + 备用屏。注意：release 构建为 panic=abort，Drop 无法兜住
-/// panic，但能覆盖所有 `?` 提前返回路径。
-struct TerminalGuard;
-
-impl Drop for TerminalGuard {
-    fn drop(&mut self) {
-        let _ = disable_raw_mode();
-        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
-    }
+struct TuiSetup {
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    registry: Arc<dtcloud_code_core::tool::Registry>,
+    config: dtcloud_code_config::Config,
+    yolo: bool,
+    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
+    app: App,
+    rx: mpsc::UnboundedReceiver<Event>,
+    pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    base_system_prompt: String,
+    plan_registry: Arc<dtcloud_code_core::tool::Registry>,
+    webui_max_steps: u32,
+    webui_max_subagent_depth: u32,
+    webui_context_window: u32,
+    agent: dtcloud_code_core::agent::Agent,
+    project_key: String,
+    extra_dirs: Vec<std::path::PathBuf>,
+    current_sandbox_mode: dtcloud_code_permission::SandboxMode,
 }
 
-pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
+fn build_tui_config(
+    cfg: TuiConfig,
+    shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
+) -> TuiSetup {
     let TuiConfig {
         provider,
         registry,
@@ -484,63 +491,37 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         yolo,
         quota_log,
     } = cfg;
-    enable_raw_mode()?;
-    let mut stdout = std::io::stdout();
-    crossterm::execute!(stdout, EnterAlternateScreen)?;
-    let _guard = TerminalGuard; // 守卫在作用域结束（含 ? 提前返回）时还原终端
-    let backend = CrosstermBackend::new(stdout);
-    let terminal = Terminal::new(backend)?;
-    // Wrap terminal in Arc<Mutex> so the thinking-indicator redraw task can
-    // share it. The main loop locks it poison-tolerantly via into_inner().
-    let shared_terminal = Arc::new(Mutex::new(terminal));
 
     let mut app = App::new();
     app.load_project_files();
     app.input.clear();
     app.cursor_pos = 0;
-    // Populate the status bar's dynamic fields: model name (from the
-    // provider trait) and the current working directory.
     app.model_name = provider.model().to_string();
     app.cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| ".".to_string());
-    // Extract project name from cwd (last component)
     app.project_name = std::env::current_dir()
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
         .unwrap_or_default();
     app.session_start = Some(std::time::Instant::now());
-    app.thinking_at = None; // not thinking at startup
+    app.thinking_at = None;
     app.yolo = yolo;
     refresh_git_branch(&mut app);
 
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    // Shared pause flag: when the TUI approval modal is on screen it sets
-    // this so the event loop yields crossterm's single event source. One
-    // flag covers every gate the TUI builds (initial + /mode-switched) via
-    // the TuiApprover below.
+    let (tx, rx) = mpsc::unbounded_channel();
     let pause = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let _handle = event::spawn_event_loop(tx, pause.clone());
 
-    // Pre-compute the read-only tool registry and capture the base system prompt
-    // for Plan/Build mode switching. In Plan mode write-capable tools
-    // (write_file / edit_file / move_file / bash) are hidden from the agent's
-    // registry entirely so the model cannot even see them; in Build mode the
-    // full registry (the original `registry` Arc) is used.
     let base_system_prompt = agent_config.system_prompt.clone();
     let plan_registry =
         Arc::new(registry.excluding(&["write_file", "edit_file", "move_file", "bash"]));
-    // Save values before agent_config is consumed by Agent::new below.
     let webui_max_steps = agent_config.max_steps;
     let webui_max_subagent_depth = agent_config.max_subagent_depth;
     let webui_context_window = agent_config.context_window;
 
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-
-    // Build the initial permission gate with the TUI approver (modal-based,
-    // coordinates with the event loop via `pause`). The default preset is
-    // Build (workspace-write + OnRequest: edits auto, commands ask).
     let initial_preset = if yolo {
         dtcloud_code_permission::ModePreset::by_name("yolo").expect("yolo preset exists")
     } else {
@@ -552,9 +533,6 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     agent = agent.with_sandbox(sandbox);
     agent = agent.with_network_sandbox(network_sandbox);
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    // Attach the shared usage log so `Chunk::Usage` is appended on every
-    // stream. Same handle as the one passed to the `CheckQuota` tool; sharing
-    // keeps quota aggregation consistent across TUI / `check_quota` / `/usage`.
     agent = agent.with_quota_log(Arc::clone(&quota_log));
 
     {
@@ -564,10 +542,6 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         ));
     }
 
-    // Session resume: pull persisted messages back into the agent's in-memory
-    // session, then mirror them into the TUI transcript so the user sees the
-    // prior conversation on startup. Also persist the pointer so the NEXT
-    // launch finds this session even if the user does nothing.
     let project_key = std::env::current_dir()
         .ok()
         .and_then(|p| p.canonicalize().ok())
@@ -575,9 +549,6 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         .unwrap_or_else(|| ".".to_string());
     let _ = agent.restore_session();
     let _ = dtcloud_code_core::session_store::save_last_session(&project_key, agent.session_id());
-    // Rebuild the transcript from the restored session so the chat history is
-    // visible immediately. Skip the system prompt and tool-result rows (they
-    // are machinery, not user-facing turns); assistant text is what matters.
     for m in agent.session().messages() {
         match m.role {
             dtcloud_code_core::message::Role::User if !m.content.trim().is_empty() => {
@@ -595,11 +566,74 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         ));
     }
 
-    // Runtime sandbox state (mirrors chat REPL): `/add-dir` appends writable
-    // roots, `/mode` hot-switches the preset. Both interact — switching mode
-    // must rebuild the sandbox with the accumulated extras.
-    let mut extra_dirs: Vec<std::path::PathBuf> = Vec::new();
-    let mut current_sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+    TuiSetup {
+        provider,
+        registry,
+        config,
+        yolo,
+        quota_log,
+        shared_terminal,
+        app,
+        rx,
+        pause,
+        base_system_prompt,
+        plan_registry,
+        webui_max_steps,
+        webui_max_subagent_depth,
+        webui_context_window,
+        agent,
+        project_key,
+        extra_dirs: Vec::new(),
+        current_sandbox_mode: dtcloud_code_permission::SandboxMode::default(),
+    }
+}
+
+static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+/// RAII 守卫：在 Drop 时恢复终端（关闭 raw mode + 退出备用屏）。
+/// 这样 run_tui 中任一 `?` 提前返回也会还原用户 shell，不会停留在
+/// raw 模式 + 备用屏。注意：release 构建为 panic=abort，Drop 无法兜住
+/// panic，但能覆盖所有 `?` 提前返回路径。
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
+    }
+}
+
+pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
+    enable_raw_mode()?;
+    let mut stdout = std::io::stdout();
+    crossterm::execute!(stdout, EnterAlternateScreen)?;
+    let _guard = TerminalGuard; // 守卫在作用域结束（含 ? 提前返回）时还原终端
+    let backend = CrosstermBackend::new(stdout);
+    let terminal = Terminal::new(backend)?;
+    // Wrap terminal in Arc<Mutex> so the thinking-indicator redraw task can
+    // share it. The main loop locks it poison-tolerantly via into_inner().
+    let shared_terminal = Arc::new(Mutex::new(terminal));
+
+    let TuiSetup {
+        provider,
+        registry,
+        config,
+        yolo,
+        quota_log,
+        shared_terminal,
+        mut app,
+        mut rx,
+        pause,
+        base_system_prompt,
+        plan_registry,
+        webui_max_steps,
+        webui_max_subagent_depth,
+        webui_context_window,
+        mut agent,
+        project_key,
+        mut extra_dirs,
+        mut current_sandbox_mode,
+    } = build_tui_config(cfg, shared_terminal);
 
     loop {
         app.animation_frame = app.animation_frame.wrapping_add(1);
