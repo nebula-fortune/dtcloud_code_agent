@@ -15,6 +15,7 @@ use std::time::Duration;
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::message::{Message, Role};
 use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
+use dtcloud_code_core::util::redact_secrets;
 use reqwest::Client;
 
 /// 限制连接建立（握手）阶段的挂起，不限制流式响应的整体时长。
@@ -311,16 +312,24 @@ impl Provider for ClaudeProvider {
                             let retryable = status.as_u16() == 429 || status.is_server_error();
                             if !retryable || attempt > MAX_RETRIES {
                                 let text = r.text().await.unwrap_or_default();
+                                // Anthropic echoes `x-api-key` /
+                                // `Authorization` back in 4xx bodies on
+                                // misconfigured auth. Strip the
+                                // credentials before they reach the
+                                // LLM.
+                                let safe = redact_secrets(&text);
                                 return Err(CoreError::ProviderError(format!(
-                                    "Anthropic API error {status}: {text}"
+                                    "Anthropic API error {status}: {safe}"
                                 )));
                             }
                             tracing::warn!(%status, attempt, "可重试的 API 错误，指数退避后重试");
                         }
                         Err(e) => {
                             if attempt > MAX_RETRIES {
+                                let msg = e.to_string();
+                                let safe = redact_secrets(&msg);
                                 return Err(CoreError::ProviderError(format!(
-                                    "HTTP request failed: {e}"
+                                    "HTTP request failed: {safe}"
                                 )));
                             }
                             tracing::warn!(error = %e, attempt, "连接级错误，指数退避后重试");

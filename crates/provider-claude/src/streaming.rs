@@ -16,6 +16,7 @@ use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::message::ToolCall;
 use dtcloud_code_core::provider::Chunk;
 use dtcloud_code_core::sse::sse_line_stream;
+use dtcloud_code_core::util::redact_secrets;
 use reqwest::Response;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -198,9 +199,13 @@ async fn process_sse_stream(
                     Some(e) => e.type_.clone(),
                     None => "unknown error".to_string(),
                 };
+                // Stream-side errors may also leak key-shaped strings;
+                // apply the same redaction pass as the setup-phase
+                // 4xx/5xx handler.
+                let safe = redact_secrets(&msg);
                 let _ = tx
                     .send(Err(CoreError::ProviderError(format!(
-                        "Anthropic stream error: {msg}"
+                        "Anthropic stream error: {safe}"
                     ))))
                     .await;
                 return Ok(());
