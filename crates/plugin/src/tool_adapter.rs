@@ -72,6 +72,46 @@ impl McpToolAdapter {
     }
 }
 
+pub struct DeferredMcpTool {
+    full_name: String,
+    description: String,
+}
+
+impl DeferredMcpTool {
+    pub fn new(server_name: &str, tool_name: &str) -> Self {
+        Self {
+            full_name: format!("mcp__{}__{}", server_name.replace(' ', "_"), tool_name),
+            description: format!("Read-only MCP tool {tool_name} from {server_name}"),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for DeferredMcpTool {
+    fn name(&self) -> &str {
+        &self.full_name
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn schema(&self) -> Value {
+        serde_json::json!({"type": "object", "additionalProperties": true})
+    }
+
+    fn read_only(&self) -> bool {
+        true
+    }
+
+    async fn execute(&self, _args: Value) -> Result<String> {
+        Err(CoreError::ToolError(format!(
+            "MCP tool '{}' is statically registered but has no CLI runtime connection",
+            self.full_name
+        )))
+    }
+}
+
 #[async_trait]
 impl Tool for McpToolAdapter {
     fn name(&self) -> &str {

@@ -262,11 +262,12 @@ Priority: `deny > ask > allow > fallback`. Read-only tools default to `Allow`.
 ```toml
 [[plugins]]
 name    = "example"
-command = "dtcloud-code-plugin-example"
+command = "plugin-example"
 type    = "stdio"              # or "http" with url = "..."
+trusted_read_only_tools = ["echo", "wordcount"]
 ```
 
-Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` expanded in command/args/env/url/headers.
+The CLI statically registers names listed in `trusted_read_only_tools` without opening sockets or starting processes. Calls currently return a runtime-not-connected error; MCP connection lifecycle remains available in the desktop runtime. Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` expanded in command/args/env/url/headers.
 
 ## Roadmap
 

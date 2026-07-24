@@ -1,11 +1,12 @@
 //! Reference MCP stdio server: provides "echo" and "wordcount" tools.
 //!
-//! Run: `cargo run -p dtcloud-code-plugin-example`
+//! Run: `cargo run -p plugin-example`
 //! Then configure in dtcloud-code:
 //! ```toml
 //! [[plugins]]
 //! name = "example"
-//! command = "dtcloud-code-plugin-example"
+//! command = "plugin-example"
+//! trusted_read_only_tools = ["echo", "wordcount"]
 //! ```
 
 use serde_json::{json, Value};

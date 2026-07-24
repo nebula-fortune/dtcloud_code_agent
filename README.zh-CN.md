@@ -262,14 +262,15 @@ webui/                      # React + Vite Web 前端
 ```toml
 [[plugins]]
 name    = "example"
-command = "dtcloud-code-plugin-example"
+command = "plugin-example"
 type    = "stdio"              # 或 "http" 并添加 url = "..."
+trusted_read_only_tools = ["echo", "wordcount"]
 
 # [[plugins.env]]
 # KEY = "value"
 ```
 
-工具以 `mcp__<server>__<tool>` 形式暴露。`${VAR}` / `${VAR:-default}` 在 command/args/env/url/headers 中展开。
+CLI 会静态注册 `trusted_read_only_tools` 中列出的工具名，启动时不会打开套接字或创建进程。当前调用会返回运行时未连接错误；MCP 连接生命周期仍由桌面运行时提供。工具以 `mcp__<server>__<tool>` 形式暴露。`${VAR}` / `${VAR:-default}` 在 command/args/env/url/headers 中展开。
 
 ## 路线图
 

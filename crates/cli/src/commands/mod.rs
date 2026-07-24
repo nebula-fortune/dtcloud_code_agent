@@ -8,6 +8,7 @@ pub mod feishu;
 pub mod init;
 pub mod login;
 pub mod plugin;
+pub mod plugin_tools;
 pub mod run;
 pub mod serve;
 pub mod setup;
@@ -170,6 +171,9 @@ pub fn setup_provider_and_registry(
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
+        registry.register(tool);
+    }
+    for tool in plugin_tools::configured_tools(config) {
         registry.register(tool);
     }
     // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
