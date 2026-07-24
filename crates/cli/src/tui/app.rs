@@ -1392,6 +1392,11 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     );
                                     let provider = provider.clone();
                                     let registry = registry.clone();
+                                    // Round-2 review fix: share the TUI's
+                                    // quota_log with the spawned agent so its
+                                    // `Chunk::Usage` events append to the same
+                                    // JSONL that `check_quota` reads.
+                                    let ql = Arc::clone(&quota_log);
                                     tokio::spawn(async move {
                                         // Build a minimal agent to run the distill.
                                         let cfg = dtcloud_code_core::agent::AgentConfig {
@@ -1405,6 +1410,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                         let mut da = dtcloud_code_core::agent::Agent::new(
                                             provider, registry, cfg,
                                         );
+                                        da = da.with_quota_log(Arc::clone(&ql));
                                         let _ = da.run("Distill recent workflows and package high-confidence patterns as skills.").await;
                                     });
                                     "已启动 distill (后台运行)".to_string()
@@ -1416,6 +1422,11 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     } else {
                                         let provider = provider.clone();
                                         let registry = registry.clone();
+                                        // Round-2 review fix: share the TUI's
+                                        // quota_log with the spawned agent so its
+                                        // `Chunk::Usage` events append to the same
+                                        // JSONL that `check_quota` reads.
+                                        let ql = Arc::clone(&quota_log);
                                         let prompt_owned = prompt.to_string();
                                         let prompt_display = prompt_owned.clone();
                                         tokio::spawn(async move {
@@ -1430,6 +1441,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                             let mut ba = dtcloud_code_core::agent::Agent::new(
                                                 provider, registry, cfg,
                                             );
+                                            ba = ba.with_quota_log(Arc::clone(&ql));
                                             let _ = ba.run(&prompt_owned).await;
                                         });
                                         format!("已启动后台任务: {prompt_display}")

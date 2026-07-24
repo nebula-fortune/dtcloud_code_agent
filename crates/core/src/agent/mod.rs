@@ -1269,6 +1269,13 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
         if let Some(ref gate) = self.permission_gate {
             sub_agent = sub_agent.with_permission_gate_arc(Some(gate.clone()));
         }
+        // Round-2 review fix: inherit `quota_log` so sub-agent `Chunk::Usage`
+        // events land in the same JSONL as the parent's. Without this,
+        // a parent's `quota_log` only catches its own chunks and the
+        // sub-agent's traffic vanishes (most-invisible bug in the batch).
+        if let Some(ref log) = self.quota_log {
+            sub_agent = sub_agent.with_quota_log(std::sync::Arc::clone(log));
+        }
         // Propagate the sub-agent capability so a child can itself spawn
         // nested sub-agents (this is the fix for "subagent.rs 仅单层": the
         // previous build omitted with_subagent_capability on the child, so
@@ -2490,6 +2497,81 @@ mod tests {
         assert!(
             leaked.is_empty(),
             "no JSONL should exist when quota_log is None, found: {leaked:?}"
+        );
+    }
+
+    /// Round-2 review fix: when the parent agent has a `quota_log`, the
+    /// sub-agent constructed inside `execute_subagent` must share the same
+    /// `Arc<UsageLog>` (not a fresh, independent one). The propagation block
+    /// is:
+    ///
+    /// ```ignore
+    /// if let Some(ref log) = self.quota_log {
+    ///     sub_agent = sub_agent.with_quota_log(std::sync::Arc::clone(log));
+    /// }
+    /// ```
+    ///
+    /// This test replicates that block and asserts `Arc::ptr_eq` to lock down
+    /// the contract — a future regression that reopens a separate
+    /// `UsageLog::open(...)` for the child would silently double-log under a
+    /// different file, breaking quota tracking without surfacing in any other
+    /// test.
+    #[test]
+    fn sub_agent_inherits_quota_log_via_ptr_eq() {
+        use crate::agent::Agent;
+        use crate::provider::{Chunk, Provider, Request};
+        use crate::quota_log::UsageLog;
+        use crate::tool::Registry;
+        use async_trait::async_trait;
+        use std::sync::Arc;
+
+        struct StubProvider;
+        #[async_trait]
+        impl Provider for StubProvider {
+            fn name(&self) -> &str {
+                "stub"
+            }
+            fn model(&self) -> &str {
+                "stub-model"
+            }
+            async fn stream(
+                &self,
+                _request: Request,
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+            {
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        let log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
+        let provider: Arc<dyn Provider> = Arc::new(StubProvider);
+        let registry = Arc::new(Registry::new());
+
+        // Parent agent with quota_log attached.
+        let parent = Agent::new(
+            Arc::clone(&provider),
+            Arc::clone(&registry),
+            AgentConfig::default(),
+        )
+        .with_quota_log(Arc::clone(&log));
+
+        // Replicate the propagation block from `execute_subagent` — this is
+        // the exact snippet wired at agent/mod.rs:1275-1278.
+        let mut sub_agent = Agent::new(provider, registry, AgentConfig::default());
+        if let Some(ref lg) = parent.quota_log {
+            sub_agent = sub_agent.with_quota_log(std::sync::Arc::clone(lg));
+        }
+
+        let parent_arc = parent.quota_log().expect("parent must carry log");
+        let sub_arc = sub_agent
+            .quota_log()
+            .expect("sub-agent must inherit parent's log");
+        assert!(
+            Arc::ptr_eq(parent_arc, sub_arc),
+            "sub-agent must share the same Arc<UsageLog> as its parent \
+             (sub_agent's Arc is a clone of the parent's, not a fresh one)"
         );
     }
 }

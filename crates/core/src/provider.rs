@@ -154,8 +154,22 @@ pub trait Provider: Send + Sync {
     /// `aggregate_from` matches on either `model` or `model_alias`, which is
     /// what makes `check_quota` survive the
     /// "user wrote `[quota.X]` with a short name" mismatch (Bug C2).
+    ///
+    /// Heuristic for backwards compat (round-2 review fix): when the
+    /// wire-level model id ends with an 8-digit date suffix (Anthropic's
+    /// `claude-3-5-sonnet-20240620`, OpenAI's `gpt-4o-2024-08-06`, etc.),
+    /// strip it so existing users without an explicit `model_alias`
+    /// config entry still get a usable alias. Falls back to `self.model()`
+    /// when no date suffix matches (preserves the round-1 default).
     fn short_alias(&self) -> &str {
-        self.model()
+        let m = self.model();
+        if let Some(idx) = m.rfind('-') {
+            let suffix = &m[idx + 1..];
+            if suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_digit()) {
+                return &m[..idx];
+            }
+        }
+        m
     }
 
     /// Stream a chat completion request.
@@ -469,13 +483,60 @@ mod tests {
     /// Bug C2: `Provider::short_alias` must default to `self.model()` so
     /// providers that don't override it (e.g. `MockProvider`) keep the same
     /// behaviour. This is the backwards-compat contract; concrete providers
-    /// that take a `model_alias` config field override it.
+    /// that take a `model_alias` config field override it. Round-2 review
+    /// note: this assertion now uses a model id *without* the Anthropic
+    /// date suffix so the default passthrough path is exercised in
+    /// isolation from the new heuristic.
     #[test]
     fn test_short_alias_defaults_to_model() {
         // The test mock provider does not override `short_alias`, so the
         // default trait impl applies and returns `self.model()`.
-        let p = MockProvider::new("test", "claude-3-5-sonnet-20240620");
-        assert_eq!(p.short_alias(), "claude-3-5-sonnet-20240620");
+        let p = MockProvider::new("test", "deepseek-chat");
+        assert_eq!(p.short_alias(), "deepseek-chat");
         assert_eq!(p.short_alias(), p.model());
+    }
+
+    /// Round-2 review fix: an Anthropic-style `claude-3-5-sonnet-20240620`
+    /// model id must strip the `-YYYYMMDD` suffix so existing users without
+    /// `model_alias = "..."` in their config still get a usable alias and
+    /// `check_quota` can match `[quota.claude-3-5-sonnet]`. The heuristic
+    /// looks for an 8-digit ASCII-numeric suffix after the *last* `-`, so
+    /// hyphens inside the date (e.g. OpenAI's `gpt-4o-2024-08-06`) are not
+    /// confused with the suffix delimiter — only Anthropic's compact
+    /// `-YYYYMMDD` form qualifies.
+    #[test]
+    fn short_alias_strips_anthropic_date_suffix() {
+        // Standard Anthropic form (single 8-digit date block).
+        let p = MockProvider::new("anthropic", "claude-3-5-sonnet-20240620");
+        assert_eq!(p.short_alias(), "claude-3-5-sonnet");
+        // Older Anthropic alias with a different version boundary.
+        let p = MockProvider::new("anthropic", "claude-3-haiku-20240307");
+        assert_eq!(p.short_alias(), "claude-3-haiku");
+        // claude-opus variant.
+        let p = MockProvider::new("anthropic", "claude-opus-4-20250514");
+        assert_eq!(p.short_alias(), "claude-opus-4");
+    }
+
+    /// Round-2 review fix: passthrough must hold for ids without a trailing
+    /// 8-digit date — `deepseek-chat`, `gpt-4o` (no date), older family
+    /// names. Stripping must only fire when the suffix actually matches.
+    #[test]
+    fn short_alias_passthrough_when_no_date() {
+        let p = MockProvider::new("deepseek", "deepseek-chat");
+        assert_eq!(p.short_alias(), "deepseek-chat");
+        let p = MockProvider::new("openai", "gpt-4o");
+        assert_eq!(p.short_alias(), "gpt-4o");
+        // OpenAI-style date has hyphens *inside* the date (`-2024-08-06`),
+        // so the heuristic sees `06` after the last `-` — length 2, not 8.
+        // Must NOT be stripped (would risk stripping parts of a real name).
+        let p = MockProvider::new("openai", "gpt-4o-2024-08-06");
+        assert_eq!(p.short_alias(), "gpt-4o-2024-08-06");
+        // Non-digit trailing token: `claude-3-5-sonnet-latest` must NOT be
+        // touched even though there's a hyphen near the end.
+        let p = MockProvider::new("anthropic", "claude-3-5-sonnet-latest");
+        assert_eq!(p.short_alias(), "claude-3-5-sonnet-latest");
+        // 8 chars but contains a letter — refuse to strip.
+        let p = MockProvider::new("anything", "model-2024abcd");
+        assert_eq!(p.short_alias(), "model-2024abcd");
     }
 }

@@ -66,6 +66,12 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
+    // Round-2 review fix: `task_run` was missed by the C1 sweep. Without this
+    // attach, every `Chunk::Usage` from this detached task-queue runner is
+    // silently dropped (no JSONL line, no `check_quota` visibility). Same
+    // pattern as chat/serve/feishu/run — use the `Arc<UsageLog>` returned by
+    // `setup_provider_and_registry`.
+    agent = agent.with_quota_log(std::sync::Arc::clone(&setup.quota_log));
 
     // Wire sandbox / permission gate / network sandbox (non-interactive, like
     // feishu.rs). task-run reads arbitrary prompts from the queue dir, so it

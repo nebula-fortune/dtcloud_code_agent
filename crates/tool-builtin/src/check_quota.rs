@@ -78,7 +78,27 @@ impl Tool for CheckQuota {
         }
         let quota = match self.config.models.get(&model) {
             Some(q) => q,
-            None => return Ok(format!("no quota configured for model '{model}'")),
+            None => {
+                // Round-2 review fix: when the model name the model called
+                // us with doesn't match any `[quota.*]` key, try to find a
+                // near-match (substring in either direction) and surface it
+                // as a `did you mean`. This unblocks the common case where
+                // the model uses its wire id (`claude-3-5-sonnet-20240620`)
+                // but the user wrote the short family name
+                // (`claude-3-5-sonnet`) in their config. Stays quiet when
+                // nothing resembles the input so the legacy "no quota
+                // configured" message remains truthful for unknowns.
+                let suggestion = self
+                    .config
+                    .models
+                    .keys()
+                    .find(|k| k.contains(&model) || model.contains(k.as_str()))
+                    .map(|k| format!(" (did you mean `{k}`?)"));
+                return Ok(format!(
+                    "no quota configured for model '{model}'{maybe}",
+                    maybe = suggestion.unwrap_or_default(),
+                ));
+            }
         };
         let now = Utc::now();
         let (used_w, used_week, max_w, max_week) = self.log.aggregate(&model, quota, now)
@@ -208,6 +228,67 @@ mod tests {
             .await
             .unwrap();
         assert!(out.contains("no quota configured"), "{out}");
+        // 无相似键时不应有 did-you-mean 后缀.
+        assert!(!out.contains("did you mean"), "{out}");
+    }
+
+    /// Round-2 review fix: when the queried model doesn't match a config
+    /// key but a substring-overlapping key exists, surface it as a
+    /// `did you mean` hint so the model/user can spot the typo or alias
+    /// mismatch instead of staring at a blank "no quota configured".
+    /// Conversely, an unrelated name must NOT trigger a misleading hint.
+    #[tokio::test]
+    async fn reports_did_you_mean_on_partial_match() {
+        let dir = TempDir::new().unwrap();
+        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+        // Scenario 1: config uses the short family name, model queries
+        // with the dated wire id — substring match in the model-to-key
+        // direction surfaces the configured key.
+        let tool = build_check_quota(quota_with(0), &log);
+        let out = tool
+            .execute(serde_json::json!({"model": "claude-3-5-sonnet-20240620"}))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("did you mean `claude-3-5-sonnet`?"),
+            "did-you-mean should hint at the configured short name, got: {out}"
+        );
+
+        // Scenario 2: config uses the dated wire id, model queries
+        // with the short family name — substring match in the
+        // key-to-model direction.
+        let dir2 = TempDir::new().unwrap();
+        let log2 = Arc::new(UsageLog::open(dir2.path().join("u.jsonl")));
+        let mut models = HashMap::new();
+        models.insert(
+            "claude-3-5-sonnet-20240620".into(),
+            ModelQuota {
+                window: WindowType::Rolling,
+                window_hours: 5,
+                tokens_per_window: 200_000,
+                weekly_tokens: Some(750_000),
+            },
+        );
+        let tool = build_check_quota(QuotaConfig { models }, &log2);
+        let out = tool
+            .execute(serde_json::json!({"model": "claude-3-5-sonnet"}))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("did you mean `claude-3-5-sonnet-20240620`?"),
+            "did-you-mean should hint at the configured long name, got: {out}"
+        );
+
+        // Scenario 3: completely unrelated name must NOT trigger a hint —
+        // silence is more truthful than a wrong suggestion.
+        let out = tool
+            .execute(serde_json::json!({"model": "totally-different-name"}))
+            .await
+            .unwrap();
+        assert!(
+            !out.contains("did you mean"),
+            "irrelevant input must not trigger did-you-mean, got: {out}"
+        );
     }
 
     #[tokio::test]
