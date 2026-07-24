@@ -913,6 +913,15 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
     ) -> Result<(String, Vec<crate::message::ToolCall>)> {
         let mut text = String::new();
         let mut tool_calls = Vec::new();
+        // Cache provider identity strings — they are &str returners that may
+        // touch behind-the-scenes state (e.g. Anthropic model resolution);
+        // Chunk::Usage arrives once per LLM call, so caching here avoids
+        // re-computing on every chunk.
+        let (prov_name, prov_model, prov_alias) = (
+            self.provider.name(),
+            self.provider.model(),
+            self.provider.short_alias(),
+        );
         loop {
             tokio::select! {
                 chunk = rx.recv() => {
@@ -954,9 +963,9 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                                 if let Some(log) = &self.quota_log {
                                     let entry = crate::quota_log::UsageEntry {
                                         ts: chrono::Utc::now(),
-                                        provider: self.provider.name().to_string(),
-                                        model: self.provider.model().to_string(),
-                                        model_alias: Some(self.provider.short_alias().to_string()),
+                                        provider: prov_name.to_string(),
+                                        model: prov_model.to_string(),
+                                        model_alias: Some(prov_alias.to_string()),
                                         prompt: prompt_tokens,
                                         completion: completion_tokens,
                                         cached: cached_tokens,
