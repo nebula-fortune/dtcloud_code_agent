@@ -176,11 +176,20 @@ pub fn setup_provider_and_registry(
     // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
     // 同一份 quota_log handle 也被外露到 ProviderSetup,供 chat/serve/feishu/run
     // 工厂/one-shot agent 通过 `with_quota_log` 挂到 agent 上(Bug C1 修复)。
-    let quota_log_path = dtcloud_code_core::quota_log::UsageLog::default_path()
-        .unwrap_or_else(|| {
-            tracing::warn!("$HOME unset; quota tracking disabled (writing to /dev/null)");
-            std::path::PathBuf::from("/dev/null")
-        });
+    //
+    // Resolution goes through the shared `dtcloud_data_dir()` helper so the
+    // HOME-unset warning lives in exactly one place and stays consistent with
+    // `/usage` (which uses the same helper and surfaces the warning via
+    // `tracing` before bailing). M6 reconciliation: both call sites emit the
+    // same `tracing::warn!` line, then diverge on action (`/usage` skips,
+    // `setup_provider_and_registry` falls back to `/dev/null`).
+    let quota_log_path =
+        dtcloud_code_core::util::dtcloud_data_dir()
+            .map(|dir| dir.join("usage.jsonl"))
+            .unwrap_or_else(|| {
+                tracing::warn!("$HOME unset; quota tracking disabled (writing to /dev/null)");
+                std::path::PathBuf::from("/dev/null")
+            });
     let quota_log = std::sync::Arc::new(
         dtcloud_code_core::quota_log::UsageLog::open(quota_log_path),
     );

@@ -335,13 +335,24 @@ async fn current_model(ctx: &SlashCtx<'_>) -> String {
 async fn handle_usage(ctx: &SlashCtx<'_>) -> SlashCommandResult {
     let current_model = current_model(ctx).await;
     let config = ctx.state.config.quota.clone();
-    let log_path = match dtcloud_code_core::quota_log::UsageLog::default_path() {
-        Some(path) => path,
+    // Resolve the dtcloud data dir via the shared helper used by all the other
+    // HOME-dependent sites (session_store / memory / dtcloud_code_dir). The
+    // helper emits a single `tracing::warn!` when `$HOME` is unset — exactly
+    // the warning `setup_provider_and_registry` already produces, so the two
+    // paths now surface the same diagnostic. `/usage` then refuses to read
+    // (no path to read from), while `setup_provider_and_registry` falls back
+    // to `/dev/null` so quota tracking is silently disabled instead of
+    // hard-failing the agent.
+    let data_dir = match dtcloud_code_core::util::dtcloud_data_dir() {
+        Some(dir) => dir,
         None => {
-            eprintln!("\x1b[33m$HOME 未设置，无法定位 usage.jsonl。\x1b[0m");
+            eprintln!(
+                "\x1b[33m$HOME 未设置或为空，无法定位 usage.jsonl。\x1b[0m"
+            );
             return SlashCommandResult::Continue;
         }
     };
+    let log_path = data_dir.join("usage.jsonl");
     let log = dtcloud_code_core::quota_log::UsageLog::open(log_path);
     if config.models.is_empty() {
         eprintln!("\x1b[33m未在 dtcloud-code.toml 配置 [quota.*]。\x1b[0m");
