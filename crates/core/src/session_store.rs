@@ -8,6 +8,7 @@ use crate::util::atomic_write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use tracing::warn;
 
 /// Monotonic counter to guarantee uniqueness within the same nanosecond.
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -18,6 +19,37 @@ static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// 在 agent 的 hot loop（persist_message 每条消息一次）里开销很大。
 /// 改为 OnceCell 缓存一个 Connection，schema 只在首次打开时初始化。
 static DB: std::sync::OnceLock<Mutex<rusqlite::Connection>> = std::sync::OnceLock::new();
+
+/// Run a single idempotent `ALTER TABLE ... ADD COLUMN` migration.
+///
+/// On success: no-op.
+/// On "duplicate column name" error (column already added by an earlier
+/// schema version): swallowed silently — expected.
+/// On any other error: logged via `tracing::warn!` so a corrupt migration
+/// surfaces in logs instead of vanishing. Callers always proceed — the
+/// `OnceLock<Mutex<Connection>>` caches success forever, so partial
+/// failures would otherwise be invisible for the process lifetime.
+fn migrate_add_column(conn: &rusqlite::Connection, sql: &str, column_name: &str) {
+    if let Err(e) = conn.execute(sql, []) {
+        // rusqlite surfaces SQLite errors as `Error` with code
+        // `SQLITE_ERROR` (1) and a message containing the column name.
+        // Match on the message rather than downcasting — stable across
+        // rusqlite minor versions.
+        let msg = e.to_string();
+        if msg.contains("duplicate column name") || msg.contains(&format!("\"{column_name}\"")) {
+            // Expected — column already exists. Silently proceed.
+            return;
+        }
+        warn!(
+            column = column_name,
+            error = %msg,
+            "schema migration ALTER TABLE failed; \
+             OnceLock caches the connection, so this warning is the only \
+             signal a future caller will get — investigate before relying on \
+             this column"
+        );
+    }
+}
 
 /// 获取或创建全局缓存的 SQLite 连接（首次调用时初始化 schema）。
 fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
@@ -54,16 +86,23 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
     // Schema migration: ADD COLUMN has no IF NOT EXISTS in SQLite — must
     // run each as a separate statement (execute_batch is atomic: if the
     // first fails the second never runs).
-    conn.execute(
+    //
+    // Each ALTER: silently ignore "duplicate column name" (SQLITE_ERROR 1
+    // with that exact message → column already added by a previous run),
+    // but for any OTHER error we MUST log and continue without aborting.
+    // OnceLock caches this connection for the process lifetime — if
+    // migration silently half-fails, every subsequent call inherits the
+    // broken schema, so a warn! is the minimum due diligence here.
+    migrate_add_column(
+        &conn,
         "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
-        [],
-    )
-    .ok();
-    conn.execute(
+        "title",
+    );
+    migrate_add_column(
+        &conn,
         "ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0",
-        [],
-    )
-    .ok();
+        "ai_named",
+    );
     // get_or_try_init 是 unstable，用 set + get 两步走（set 失败说明并发竞争，
     // 直接 get 即可）。
     let _ = DB.set(Mutex::new(conn));
@@ -613,5 +652,99 @@ mod tests {
     fn load_archived_nonexistent_is_empty() {
         let loaded = load_archived("definitely-no-archive-99999").unwrap();
         assert!(loaded.is_empty());
+    }
+
+    // ---- I11 regression: schema migration must warn on unexpected errors ----
+    //
+    // Bug: `ALTER TABLE ... .ok()` silently swallowed every error, and the
+    // migration runs inside OnceLock::set_or_init which caches the broken
+    // connection forever. The fix: distinguish "duplicate column" (expected
+    // on second-run) from any other error and log the latter.
+
+    /// In-memory sessions table that mimics the production schema (without
+    /// the post-migration columns). Lets us exercise `migrate_add_column`
+    /// against a fresh DB without touching `~/.dtcloud-code/sessions.db`.
+    fn fresh_test_db() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch(
+            "CREATE TABLE sessions (
+                id          TEXT NOT NULL,
+                seq         INTEGER NOT NULL,
+                role        TEXT NOT NULL,
+                content     TEXT NOT NULL,
+                tool_calls  TEXT NOT NULL DEFAULT '[]',
+                tool_call_id TEXT,
+                is_error    INTEGER NOT NULL DEFAULT 0,
+                created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (id, seq)
+             );",
+        )
+        .expect("create sessions table");
+        conn
+    }
+
+    #[test]
+    fn migrate_add_column_succeeds_on_fresh_db() {
+        let conn = fresh_test_db();
+        // Column doesn't exist yet → migration must add it without panic/warn.
+        migrate_add_column(
+            &conn,
+            "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+            "title",
+        );
+        // Column now exists; write + read round-trip.
+        conn.execute(
+            "INSERT INTO sessions (id, seq, role, content, title) \
+             VALUES ('s1', 1, 'user', 'hello', 'test-title')",
+            [],
+        )
+        .expect("insert with new column");
+        let title: String = conn
+            .query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| r.get(0))
+            .expect("read back title");
+        assert_eq!(title, "test-title");
+    }
+
+    #[test]
+    fn migrate_add_column_is_idempotent_no_double_add_panic() {
+        // Running the same ALTER twice must NOT panic or warn — second run
+        // hits "duplicate column name" which the helper swallows.
+        let conn = fresh_test_db();
+        migrate_add_column(
+            &conn,
+            "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+            "title",
+        );
+        // Second invocation on the same connection — this is the regression
+        // case: previously `.ok()` hid the error silently; the fix keeps
+        // that behavior (idempotent) but logs a warn if a *different* error
+        // appears. A duplicate-column error must NOT log.
+        migrate_add_column(
+            &conn,
+            "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+            "title",
+        );
+    }
+
+    #[test]
+    fn migrate_add_column_does_not_panic_on_unexpected_error() {
+        // Targeting a non-existent table produces a "no such table" error,
+        // NOT a "duplicate column" error. The helper must NOT panic, even
+        // though it logs a warning. Capturing `tracing` output is fragile,
+        // so we just assert the call returns cleanly and the connection is
+        // still usable for the next operation.
+        let conn = fresh_test_db();
+        migrate_add_column(
+            &conn,
+            "ALTER TABLE definitely_does_not_exist ADD COLUMN ghost TEXT",
+            "ghost",
+        );
+        // No panic → the previous code with `.ok()` would also have
+        // returned silently, but here we verify the connection is still
+        // usable (OnceLock caches success forever; a poison-panic would
+        // brick the process).
+        let _: i64 = conn
+            .query_row("SELECT 1", [], |r| r.get(0))
+            .expect("conn still usable after bad migration");
     }
 }
