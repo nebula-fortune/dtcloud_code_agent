@@ -28,6 +28,8 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::util::dtcloud_data_dir;
+
 /// DTCloud 仓库地址（Gitee 镜像）。
 pub(super) const DTCLOUD_REPO: &str = "https://gitee.com/dtcloud360/dtcloud.git";
 
@@ -48,20 +50,44 @@ const PYTHON_MIN_VERSION: (u8, u8) = (3, 8);
 // 路径工具
 // ---------------------------------------------------------------------------
 
-/// DTCloud 基础数据目录：`~/.dtcloud-code/`
-pub fn dtcloud_code_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".dtcloud-code")
+/// DTCloud 基础数据目录：`$HOME/.dtcloud-code/`
+///
+/// Returns `None` when `$HOME` is unset — callers decide whether to
+/// skip the operation (e.g. a non-essential tool feature) or to
+/// hard-fail (e.g. project scaffolding, company-ai-rules clone). The
+/// previous implementation silently fell back to `.` (the process cwd),
+/// which leaked state into whatever the agent was working on; that's
+/// the regression C2 of this batch catches for this site.
+#[must_use]
+pub fn dtcloud_code_dir() -> Option<PathBuf> {
+    dtcloud_data_dir()
 }
 
 /// DTCloud 源码路径：`~/.dtcloud-code/dtcloud/`
+///
+/// Panics on `$HOME` unset via [`dtcloud_code_dir_required`] — clone
+/// operations must succeed or fail loudly, never silently write into
+/// the project cwd.
 pub fn dtcloud_base_path() -> PathBuf {
-    dtcloud_code_dir().join(DTCLOUD_DIR)
+    dtcloud_code_dir_required().join(DTCLOUD_DIR)
 }
 
 /// 企业级 AI 规范路径：`~/.dtcloud-code/company-ai-rules/`
 pub fn company_ai_rules_path() -> PathBuf {
-    dtcloud_code_dir().join(COMPANY_AI_RULES_DIR)
+    dtcloud_code_dir_required().join(COMPANY_AI_RULES_DIR)
+}
+
+/// Same as [`dtcloud_code_dir`] but panics if `$HOME` is unset. Used by
+/// callers whose operation is mandatory (clone / ensure / scaffold)
+/// rather than optional (background log, scaffold of an optional
+/// sub-project).
+pub fn dtcloud_code_dir_required() -> PathBuf {
+    dtcloud_code_dir().unwrap_or_else(|| {
+        panic!(
+            "$HOME is unset; cannot resolve ~/.dtcloud-code. \
+             Set the HOME environment variable to a writable directory and retry."
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1542,7 +1568,7 @@ const DTCLOUD_PLUS_DIR: &str = "dtcloud-plus";
 
 /// DTCloud-Plus 前端框架路径：`~/.dtcloud-code/dtcloud-plus/`
 pub fn dtcloud_plus_path() -> PathBuf {
-    dtcloud_code_dir().join(DTCLOUD_PLUS_DIR)
+    dtcloud_code_dir_required().join(DTCLOUD_PLUS_DIR)
 }
 
 /// 检测 DTCloud-Plus 前端框架是否已安装。
@@ -1596,7 +1622,7 @@ pub fn clone_dtcloud_plus() -> Result<(), String> {
     eprintln!("   来源: {DTCLOUD_PLUS_REPO}");
     eprintln!("   目标: {}", target.display());
 
-    std::fs::create_dir_all(dtcloud_code_dir())
+    std::fs::create_dir_all(dtcloud_code_dir_required())
         .map_err(|e| format!("创建 ~/.dtcloud-code/ 失败: {e}"))?;
 
     let status = Command::new("git")
@@ -2654,7 +2680,7 @@ mod tests {
 
     #[test]
     fn test_dtcloud_code_dir() {
-        let dir = dtcloud_code_dir();
+        let dir = dtcloud_code_dir().expect("HOME must be set in test env");
         assert!(dir.ends_with(".dtcloud-code"));
     }
 

@@ -22,17 +22,24 @@ use std::sync::Arc;
 static BG_HANDLE: AtomicU64 = AtomicU64::new(1);
 
 /// Log path keyed by a local handle (disambiguates files), NOT the OS pid.
-fn bg_log_path(handle: u64) -> String {
-    let dir = dirs_like_bg_dir();
-    format!("{dir}/{handle}.log")
+/// Returns `None` when `$HOME` is unset — the spawned background process
+/// still runs to completion; only the on-disk log file is omitted.
+fn bg_log_path(handle: u64) -> Option<String> {
+    let dir = dirs_like_bg_dir()?;
+    Some(format!("{dir}/{handle}.log"))
 }
 
 /// Resolve the background log directory, creating it if needed.
-fn dirs_like_bg_dir() -> String {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = format!("{home}/.dtcloud-code/bg");
+///
+/// Resolves via [`dtcloud_code_core::util::dtcloud_data_dir`]. On `$HOME`
+/// unset we return `None` — the bg process still runs, it just has no
+/// on-disk log (the parent had nothing to point it at). The brief
+/// allows this no-op because the foreground command result is unaffected.
+fn dirs_like_bg_dir() -> Option<String> {
+    let base = dtcloud_code_core::util::dtcloud_data_dir()?;
+    let dir = base.join("bg");
     let _ = std::fs::create_dir_all(&dir);
-    dir
+    Some(dir.to_string_lossy().into_owned())
 }
 
 /// bash tool. When `remote` is `Some`, commands route over SSH to the remote
@@ -226,28 +233,47 @@ impl Bash {
     async fn spawn_background(&self, command: &str) -> Result<String> {
         // Local handle only labels the log file; it is NOT the pid we return.
         let handle = BG_HANDLE.fetch_add(1, Ordering::SeqCst);
-        let log_path = bg_log_path(handle);
+        // `$HOME` may be unset on minimal containers — in that case the
+        // bg process still runs (the user's command output just has no
+        // on-disk log to tail). The caller gets a clear "no log" line
+        // instead of a relative path that resolves into cwd.
+        let log_path_opt = bg_log_path(handle);
+        let log_path_display = match &log_path_opt {
+            Some(p) => p.clone(),
+            None => "<no log: $HOME unset>".to_string(),
+        };
 
-        let log_for_spawn = log_path.clone();
         let cmd_for_spawn = command.to_string();
 
-        // Detached spawn: std{out,err} → log file, stdin → /dev/null,
-        // process detached from the agent's process group.
+        // Detached spawn: std{out,err} → log file (when available), stdin
+        // → /dev/null, process detached from the agent's process group.
         // We return the real OS pid reported by the kernel so callers can
         // actually `kill <pid>` (previously we returned this counter, which
         // made the advertised pid useless).
         let pid = tokio::task::spawn_blocking(move || -> std::io::Result<u32> {
-            let log_file = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&log_for_spawn)?;
+            let log_file = match log_path_opt {
+                Some(path) => Some(
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .truncate(true)
+                        .open(&path)?,
+                ),
+                None => None,
+            };
 
             let mut child = std::process::Command::new("bash");
             child.arg("-c").arg(&cmd_for_spawn);
             child.stdin(std::process::Stdio::null());
-            child.stdout(log_file.try_clone()?);
-            child.stderr(log_file);
+            if let Some(ref lf) = log_file {
+                child.stdout(lf.try_clone()?);
+                child.stderr(lf.try_clone()?);
+            } else {
+                // `$HOME` unset: drop stdout/stderr (no log file to
+                // write to). The child still runs detached.
+                child.stdout(std::process::Stdio::null());
+                child.stderr(std::process::Stdio::null());
+            }
 
             #[cfg(unix)]
             {
@@ -287,7 +313,7 @@ impl Bash {
         })?;
 
         Ok(format!(
-            "Started in background.\npid: {pid}\nlog: {log_path}\nFollow output with: tail -f {log_path}"
+            "Started in background.\npid: {pid}\nlog: {log_path_display}\nFollow output with: tail -f {log_path_display}"
         ))
     }
 }

@@ -908,6 +908,7 @@ dependencies = [
 name = "dtcloud-code-memory"
 version = "0.2.0"
 dependencies = [
+ "dtcloud-code-core",
  "rusqlite",
  "serde",
  "tracing",

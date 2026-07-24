@@ -1,9 +1,10 @@
 //! Memory store: SQLite-backed key-value store with FTS5 full-text search.
 //!
-//! Database: `~/.dtcloud-code/memory.db`
+//! Database: `$HOME/.dtcloud-code/memory.db`
 //! Table: `entries` (key TEXT PRIMARY KEY, value TEXT)
 //! Virtual table: `entries_fts` (FTS5 on key + value)
 
+use dtcloud_code_core::util::dtcloud_data_dir;
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
 
@@ -25,7 +26,16 @@ impl Memory {
     /// Load (or create) the memory database.
     #[must_use]
     pub fn load() -> Self {
-        let path = db_path();
+        // `$HOME` unset → no writable location for memory.db. Honor the
+        // existing "memory disabled" contract: every method becomes a
+        // no-op so the agent never panics because of a missing DB.
+        let path = match db_path() {
+            Some(p) => p,
+            None => {
+                tracing::warn!("$HOME unset; memory subsystem disabled (no-op)");
+                return Self { db: None };
+            }
+        };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
@@ -261,9 +271,12 @@ impl Memory {
 }
 
 /// Get the database path.
-fn db_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".dtcloud-code").join("memory.db")
+///
+/// Resolves via [`dtcloud_data_dir`] — returns `None` when `$HOME` is
+/// unset (caller treats it as "memory disabled"; the `Memory::load`
+/// function already has a "no-op" path that handles a missing DB).
+fn db_path() -> Option<PathBuf> {
+    Some(dtcloud_data_dir()?.join("memory.db"))
 }
 
 #[cfg(test)]

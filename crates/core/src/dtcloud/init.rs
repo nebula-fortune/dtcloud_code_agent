@@ -1,7 +1,7 @@
 use super::git;
 use super::{
     ask_confirm, ask_dtcloud_project, clone_company_ai_rules, detect_company_ai_rules,
-    detect_dtcloud, dtcloud_base_path, dtcloud_code_dir, ensure_database,
+    detect_dtcloud, dtcloud_base_path, dtcloud_code_dir_required, ensure_database,
     setup_dtcloud_environment, DTCLOUD_REPO,
 };
 
@@ -27,7 +27,7 @@ pub fn clone_dtcloud() -> Result<(), String> {
     eprintln!("   目标: {}", target.display());
 
     // 确保父目录存在
-    std::fs::create_dir_all(dtcloud_code_dir())
+    std::fs::create_dir_all(dtcloud_code_dir_required())
         .map_err(|e| format!("创建 ~/.dtcloud-code/ 失败: {e}"))?;
 
     let status = git::run_git()

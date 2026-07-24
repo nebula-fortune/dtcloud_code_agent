@@ -4,7 +4,7 @@
 //! DB: `~/.dtcloud-code/sessions.db`
 
 use crate::message::Message;
-use crate::util::atomic_write;
+use crate::util::{atomic_write, dtcloud_data_dir};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -122,11 +122,26 @@ where
 }
 
 /// Base data directory.
+///
+/// Resolves through [`crate::util::dtcloud_data_dir`]. On `$HOME` unset
+/// the agent can't function (no writable sessions.db → can't record
+/// any turns), so we panic with a clear message — same contract the
+/// other data-dir call sites enforce via shared helper logic.
 fn data_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = PathBuf::from(home).join(".dtcloud-code");
-    std::fs::create_dir_all(&dir).ok();
-    dir
+    match dtcloud_data_dir() {
+        Some(dir) => {
+            // Best-effort create the directory tree so callers don't have
+            // to chase down ENOENT on the first sqlite open.
+            let _ = std::fs::create_dir_all(&dir);
+            dir
+        }
+        None => {
+            panic!(
+                "$HOME is unset; cannot determine where to store sessions.db. \
+                 Set the HOME environment variable to a writable directory and retry."
+            );
+        }
+    }
 }
 
 /// Path to the `SQLite` database.

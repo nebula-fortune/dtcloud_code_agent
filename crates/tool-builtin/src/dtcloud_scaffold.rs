@@ -565,7 +565,12 @@ impl Generator for DartMobileGenerator {
         if let Some(dart_files) =
             generate_dart_api_files(&ctx.module, &ctx.summary, &ctx.models)
         {
-            let app_dir = dtcloud::dtcloud_code_dir().join("dtcloud_app");
+            // `$HOME` unset: skip the optional mobile-API dart emit
+            // instead of silently writing into cwd (round-2 regression).
+            let Some(code_dir) = dtcloud::dtcloud_code_dir() else {
+                return Ok(());
+            };
+            let app_dir = code_dir.join("dtcloud_app");
             for (rel_path, content) in &dart_files {
                 let full_path = app_dir.join(rel_path);
                 if let Some(parent) = full_path.parent() {

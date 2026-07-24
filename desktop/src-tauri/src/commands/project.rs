@@ -104,8 +104,9 @@ pub async fn setup_dtcloud_framework(mode: String, path: Option<String>) -> Resu
                 );
             }
             // 写入 dtcloud.conf 或创建 symlink 指向框架路径
+            let code_dir = dtcloud_code_core::dtcloud::dtcloud_code_dir_required();
             std::fs::write(
-                dtcloud_code_core::dtcloud::dtcloud_code_dir().join("framework_path"),
+                code_dir.join("framework_path"),
                 &framework_path,
             )
             .map_err(|e| format!("写入框架路径失败: {e}"))?;

@@ -123,6 +123,31 @@ fn with_bak_suffix(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Resolve `$HOME/.dtcloud-code` for callers that need a writable data
+/// directory (sessions.db, memory.db, usage.jsonl, scaffold state, ...).
+///
+/// Returns `Some(path)` when `$HOME` is set and non-empty. Returns `None`
+/// and emits a single `tracing::warn!` when `$HOME` is unset or empty —
+/// callers then decide whether to skip the operation (e.g. quota log:
+/// no-op is fine) or to hard-fail (e.g. session_store: agent can't run
+/// without sessions.db so it panics with a clear message).
+///
+/// We deliberately do NOT silently fall back to `.` (the process's cwd).
+/// Doing so drops the user's data into whatever directory the agent was
+/// launched from, which is almost always the project they're working on —
+/// that leakage is worse than a noisy failure. Centralizing the lookup
+/// here keeps all four call sites in lock-step.
+#[must_use]
+pub fn dtcloud_data_dir() -> Option<PathBuf> {
+    match std::env::var_os("HOME") {
+        Some(h) if !h.is_empty() => Some(PathBuf::from(h).join(".dtcloud-code")),
+        _ => {
+            tracing::warn!("$HOME unset; dtcloud data dir disabled");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +269,82 @@ mod tests {
         assert_eq!(
             mode, 0o600,
             ".bak file must also be 0o600, not inherit umask"
+        );
+    }
+
+    #[test]
+    fn dtcloud_data_dir_returns_none_when_home_unset() {
+        // Round-2 fixed `quota_log::default_path()` to surface a warning
+        // when $HOME is unset instead of silently falling back to `.`,
+        // but the same anti-pattern persisted in 4 other call sites
+        // (session_store, dtcloud::dtcloud_code_dir, memory::db_path,
+        // bash::dirs_like_bg_dir). This helper funnels them all through a
+        // single, loudly-warned lookup.
+        let prev = std::env::var_os("HOME");
+        // SAFETY: hermetic single-process test isolation. `std::env`
+        // mutation is unsafe in 2024+; we save+restore and keep the
+        // unsafe block minimal.
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+        let got = dtcloud_data_dir();
+        if let Some(p) = prev.as_ref() {
+            unsafe {
+                std::env::set_var("HOME", p);
+            }
+        }
+        assert!(
+            got.is_none(),
+            "HOME unset -> dtcloud_data_dir must return None, not fall back to cwd"
+        );
+    }
+
+    #[test]
+    fn dtcloud_data_dir_returns_path_when_home_set() {
+        let prev = std::env::var_os("HOME");
+        unsafe {
+            std::env::set_var("HOME", "/tmp/fake-home-for-dtcloud-data-dir-test");
+        }
+        let got = dtcloud_data_dir();
+        if let Some(p) = prev {
+            unsafe {
+                std::env::set_var("HOME", p);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("HOME");
+            }
+        }
+        let p = got.expect("HOME set -> dtcloud_data_dir must return Some");
+        assert_eq!(
+            p,
+            std::path::PathBuf::from("/tmp/fake-home-for-dtcloud-data-dir-test")
+                .join(".dtcloud-code")
+        );
+    }
+
+    #[test]
+    fn dtcloud_data_dir_returns_none_when_home_empty() {
+        // An empty HOME string is treated as unset — empty is as
+        // nonsensical as missing for our purposes (home-dir-shaped paths
+        // can't be derived from `""`).
+        let prev = std::env::var_os("HOME");
+        unsafe {
+            std::env::set_var("HOME", "");
+        }
+        let got = dtcloud_data_dir();
+        if let Some(p) = prev {
+            unsafe {
+                std::env::set_var("HOME", p);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("HOME");
+            }
+        }
+        assert!(
+            got.is_none(),
+            "HOME empty -> dtcloud_data_dir must return None"
         );
     }
 }
