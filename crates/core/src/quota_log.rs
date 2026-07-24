@@ -47,7 +47,6 @@ pub struct QuotaEnforcer {
     config: QuotaConfig,
     log: UsageLog,
     model: String,
-    prompt_tokens: u32,
 }
 
 impl QuotaEnforcer {
@@ -56,14 +55,15 @@ impl QuotaEnforcer {
             config,
             log,
             model: model.into(),
-            prompt_tokens: 0,
         }
     }
 
-    pub fn set_prompt_tokens(&mut self, prompt_tokens: u32) {
-        self.prompt_tokens = prompt_tokens;
-    }
-
+    /// Returns true when the rolling-window usage from the log already exceeds
+    /// `quota.tokens_per_window` for this model. The log is the SINGLE source
+    /// of truth — every `Chunk::Usage` is appended as one `UsageEntry`
+    /// (`prompt + completion`), so re-adding the in-flight `prompt_tokens`
+    /// here would double-count. C2 fix: dropped the `prompt_tokens` field
+    /// entirely (it became dead state once the double-count was removed).
     pub fn is_over_quota(&self) -> bool {
         if !self.config.quota_enforcement {
             return false;
@@ -73,10 +73,7 @@ impl QuotaEnforcer {
         };
         self.log
             .aggregate(&self.model, quota, Utc::now())
-            .map(|(used_window, _, _, _)| {
-                used_window.saturating_add(u64::from(self.prompt_tokens))
-                    > quota.tokens_per_window
-            })
+            .map(|(used_window, _, _, _)| used_window > quota.tokens_per_window)
             .unwrap_or(false)
     }
 }

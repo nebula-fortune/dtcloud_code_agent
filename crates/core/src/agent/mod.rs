@@ -991,9 +991,6 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                                     };
                                     log.append_quiet(&entry);
                                 }
-                                if let Some(enforcer) = &mut self.quota_enforcer {
-                                    enforcer.set_prompt_tokens(prompt_tokens);
-                                }
                             }
                         },
                         None => break,
@@ -2406,9 +2403,17 @@ mod tests {
                 _cancel: tokio_util::sync::CancellationToken,
             ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
                 let (tx, rx) = tokio::sync::mpsc::channel(2);
+                // C2 regression: realistic values — prompt=50 + completion=200 = 250
+                // used tokens after this round. Pre-fix the enforcer would also
+                // add prompt_tokens (50), pushing the sum to 300 against the
+                // 300-token limit. With `>` that's a false-positive block; with
+                // `>=` it's a false-positive too. Removing the double-count keeps
+                // it at 250 ≤ 300 (no block on this round); see
+                // `enforcement_blocks_when_logged_total_exceeds_limit` for the
+                // matching positive case.
                 tx.send(Ok(Chunk::Usage {
-                    prompt_tokens: 60,
-                    completion_tokens: 0,
+                    prompt_tokens: 50,
+                    completion_tokens: 200,
                     cached_tokens: 0,
                 })).await.unwrap();
                 drop(tx);
@@ -2420,7 +2425,7 @@ mod tests {
         models.insert("quota-model".to_string(), ModelQuota {
             window: WindowType::Rolling,
             window_hours: 1,
-            tokens_per_window: 100,
+            tokens_per_window: 300,
             weekly_tokens: None,
         });
         let quota = QuotaConfig { quota_enforcement: true, models };
@@ -2432,11 +2437,176 @@ mod tests {
             AgentConfig { quota, ..Default::default() },
         ).with_quota_log(log);
 
+        // After drain_stream, the log has 250 used. 250 ≤ 300 → NOT over
+        // → agent returns Ok. Pre-fix this wrongly returned QuotaExceeded
+        // because the enforcer added the 50 prompt_tokens again.
+        let outcome = agent.run("hello").await;
+        assert!(
+            !matches!(outcome, Err(CoreError::QuotaExceeded)),
+            "C2 fix: 50+200=250 ≤ 300 must NOT trip enforcement"
+        );
+    }
+
+    /// C2 regression: when the log total ALREADY exceeds the limit (this round's
+    /// entry pushes it past the boundary), the enforcer fires exactly once on
+    /// the next drain — not before. Pre-fix the bogus `prompt_tokens` add made
+    /// this fire too early; the fix lands the boundary at the real `log` total.
+    #[tokio::test]
+    async fn enforcement_blocks_when_logged_total_exceeds_limit() {
+        use crate::provider::{Chunk, Provider, Request};
+        use crate::quota_log::UsageLog;
+        use crate::tool::Registry;
+        use async_trait::async_trait;
+        use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        struct OneShotProvider;
+        #[async_trait]
+        impl Provider for OneShotProvider {
+            fn name(&self) -> &str { "test" }
+            fn model(&self) -> &str { "quota-model" }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
+                let (tx, rx) = tokio::sync::mpsc::channel(2);
+                // 400 tokens logged → 400 > 300 limit → enforcer fires AFTER
+                // drain_stream returns (the log append happens inside the
+                // Chunk::Usage arm of drain_stream).
+                tx.send(Ok(Chunk::Usage {
+                    prompt_tokens: 100,
+                    completion_tokens: 300,
+                    cached_tokens: 0,
+                })).await.unwrap();
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        let mut models = HashMap::new();
+        models.insert("quota-model".to_string(), ModelQuota {
+            window: WindowType::Rolling,
+            window_hours: 1,
+            tokens_per_window: 300,
+            weekly_tokens: None,
+        });
+        let quota = QuotaConfig { quota_enforcement: true, models };
+        let dir = tempfile::TempDir::new().unwrap();
+        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+        let mut agent = Agent::new(
+            Arc::new(OneShotProvider),
+            Arc::new(Registry::new()),
+            AgentConfig { quota, ..Default::default() },
+        ).with_quota_log(Arc::clone(&log));
+
         let error = agent.run("hello").await.unwrap_err();
         assert!(matches!(error, CoreError::QuotaExceeded));
         assert!(agent.session.messages().iter().any(|message| {
             message.content.contains("quota exceeded for this window")
         }));
+        // The log must hold exactly one entry — the one we just appended.
+        let entries = log.read_all().unwrap();
+        assert_eq!(entries.len(), 1, "must count each round exactly once");
+        assert_eq!(entries[0].prompt, 100);
+        assert_eq!(entries[0].completion, 300);
+    }
+
+    /// C2 regression: across N rounds, the cumulative count matches log entries
+    /// 1:1 — no double-counting (pre-fix each round re-added prompt_tokens
+    /// into the comparison, hiding the fact that the log itself already grew
+    /// by that much). This test runs 3 turns (one round each, since empty
+    /// tool_calls exits the run) with increasing usage and verifies the log
+    /// holds exactly 3 entries and the limit trips on the third turn.
+    #[tokio::test]
+    async fn enforcement_counts_each_round_once() {
+        use crate::provider::{Chunk, Provider, Request};
+        use crate::quota_log::UsageLog;
+        use crate::tool::Registry;
+        use async_trait::async_trait;
+        use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        struct TurnProvider {
+            // (prompt, completion) per turn.
+            rounds: Vec<(u32, u32)>,
+            idx: std::sync::atomic::AtomicUsize,
+        }
+        #[async_trait]
+        impl Provider for TurnProvider {
+            fn name(&self) -> &str { "test" }
+            fn model(&self) -> &str { "quota-model" }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
+                let (tx, rx) = tokio::sync::mpsc::channel(2);
+                let i = self.idx.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (p, c) = self.rounds.get(i).copied().unwrap_or((0, 0));
+                tx.send(Ok(Chunk::TextDelta("ok".into()))).await.unwrap();
+                tx.send(Ok(Chunk::Usage {
+                    prompt_tokens: p,
+                    completion_tokens: c,
+                    cached_tokens: 0,
+                })).await.unwrap();
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        // Turn 1: 30+70=100  → log=100, 100≤500 (continue)
+        // Turn 2: 80+120=200 → log=300, 300≤500 (continue)
+        // Turn 3: 100+200=300 → log=600, 600>500 (block)
+        let rounds = vec![(30u32, 70u32), (80, 120), (100, 200)];
+        let mut models = HashMap::new();
+        models.insert("quota-model".to_string(), ModelQuota {
+            window: WindowType::Rolling,
+            window_hours: 1,
+            tokens_per_window: 500,
+            weekly_tokens: None,
+        });
+        let quota = QuotaConfig { quota_enforcement: true, models };
+        let dir = tempfile::TempDir::new().unwrap();
+        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+        let provider = Arc::new(TurnProvider {
+            rounds,
+            idx: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let mut agent = Agent::new(
+            provider,
+            Arc::new(Registry::new()),
+            AgentConfig { max_steps: 5, quota, ..Default::default() },
+        ).with_quota_log(Arc::clone(&log));
+
+        // Turns 1 + 2 return Ok; turn 3 must trip QuotaExceeded.
+        let r1 = agent.run("hello 1").await;
+        assert!(r1.is_ok(), "turn 1 (100/500) must not block: {r1:?}");
+        let r2 = agent.run("hello 2").await;
+        assert!(r2.is_ok(), "turn 2 (300/500) must not block: {r2:?}");
+        let r3 = agent.run("hello 3").await;
+        assert!(
+            matches!(r3, Err(CoreError::QuotaExceeded)),
+            "turn 3 (600/500) must trip enforcement, got {r3:?}"
+        );
+        // Exactly 3 entries — no double counting, no dropped appends.
+        let entries = log.read_all().unwrap();
+        assert_eq!(
+            entries.len(),
+            3,
+            "log must hold exactly one entry per turn, got {} entries",
+            entries.len()
+        );
+        let totals: Vec<u32> = entries
+            .iter()
+            .map(|e| e.prompt + e.completion)
+            .collect();
+        assert_eq!(totals, vec![100, 200, 300]);
+        // Cumulative log total = 600; limit = 500 → fired.
+        let sum: u64 = totals.iter().map(|&x| u64::from(x)).sum();
+        assert_eq!(sum, 600, "cumulative logged tokens");
     }
 
     /// Without `with_quota_log`, the agent must not create a JSONL on disk.
