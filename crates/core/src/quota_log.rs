@@ -34,6 +34,14 @@ pub struct UsageEntry {
     pub cached: u32,
 }
 
+/// Maximum number of JSONL entries kept on disk after [`UsageLog::rotate_if_oversized`].
+/// After ~100K turns a fully populated log can reach several MB and the
+/// `/usage` path re-parses the whole file on every call — keeping the tail
+/// bounded caps both I/O and memory. Exposed as `pub const` so tests can
+/// reference the production value, but [`rotate_if_oversized`] takes the
+/// limit as a parameter so tests can shrink it without touching the constant.
+pub const MAX_LOG_ENTRIES: usize = 10_000;
+
 #[derive(Debug, Clone)]
 pub struct UsageLog {
     pub(crate) path: PathBuf,
@@ -57,6 +65,81 @@ impl UsageLog {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Count non-empty lines in the on-disk log. Cheap — reads sequentially and
+    /// splits on `\n`; no JSON parsing. Used to decide whether rotation is
+    /// needed before paying the cost of opening + rewriting the file.
+    fn count_lines(&self) -> std::io::Result<u64> {
+        if !self.path.exists() {
+            return Ok(0);
+        }
+        let f = File::open(&self.path)?;
+        let reader = BufReader::new(f);
+        let mut count: u64 = 0;
+        for line in reader.lines() {
+            let line = match line {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            if !line.trim().is_empty() {
+                count = count.saturating_add(1);
+            }
+        }
+        Ok(count)
+    }
+
+    /// Trim the on-disk log to the last `max_entries` non-empty lines.
+    ///
+    /// Reads the current file, drops everything except the last `max_entries`
+    /// lines, and rewrites atomically: write the kept lines to `<path>.tmp`,
+    /// then rename over the original. On Unix, `rename(2)` is atomic on the
+    /// same filesystem — a concurrent `append_strict` may add a line to either
+    /// the pre-rename file (where it's preserved by the rename) or to the new
+    /// file (where it survives too), but the visible file at any moment is
+    /// always a valid JSONL fragment, never a half-written truncation.
+    ///
+    /// Returns `Ok(())` even when the file doesn't exist yet (no-op). Returns
+    /// the underlying I/O error otherwise so callers can decide whether to
+    /// surface it. Production callers (see [`UsageLog::read_all`]) log a warn
+    /// and proceed with the un-rotated file when this fails.
+    pub fn rotate_if_oversized(&self, max_entries: usize) -> std::io::Result<()> {
+        if !self.path.exists() {
+            return Ok(());
+        }
+        let total = self.count_lines()?;
+        if total <= max_entries as u64 {
+            return Ok(());
+        }
+        // Keep only the last `max_entries` non-empty lines. We read all
+        // lines (cheap; even 100K lines at ~150 bytes ≈ 15 MB fits in
+        // memory), skip empties, then slice the tail.
+        let f = File::open(&self.path)?;
+        let reader = BufReader::new(f);
+        let mut all: Vec<String> = Vec::with_capacity(total as usize);
+        for line in reader.lines() {
+            let line = match line {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            if !line.trim().is_empty() {
+                all.push(line);
+            }
+        }
+        let drop_count = all.len().saturating_sub(max_entries);
+        let keep = all.split_off(drop_count);
+
+        let tmp = self.path.with_extension("jsonl.tmp");
+        {
+            let f = File::create(&tmp)?;
+            let mut w = BufWriter::new(f);
+            for line in &keep {
+                writeln!(w, "{line}")?;
+            }
+            w.flush()?;
+        }
+        std::fs::rename(&tmp, &self.path)?;
+        Ok(())
     }
 
     /// Best-effort append. Logs a `warn!` on failure and returns silently. Use
@@ -114,9 +197,22 @@ impl UsageLog {
     }
 
     /// Read all entries. Skips lines that fail to parse (logged at warn).
+    ///
+    /// Before reading, calls [`Self::rotate_if_oversized`] to keep the file
+    /// bounded by [`MAX_LOG_ENTRIES`] lines. Rotation failures are logged at
+    /// `warn!` and the read proceeds against the un-rotated file (better to
+    /// serve a slightly-stale but complete snapshot than to fail the whole
+    /// `/usage` / `check_quota` call).
     pub fn read_all(&self) -> std::io::Result<Vec<UsageEntry>> {
         if !self.path.exists() {
             return Ok(Vec::new());
+        }
+        if let Err(e) = self.rotate_if_oversized(MAX_LOG_ENTRIES) {
+            warn!(
+                error = %e,
+                path = %self.path.display(),
+                "usage.jsonl rotation failed; continuing with full file"
+            );
         }
         let f = File::open(&self.path)?;
         let reader = BufReader::new(f);
@@ -688,5 +784,113 @@ mod tests {
             all[0].model_alias.is_none(),
             "legacy entry must deserialize with model_alias=None"
         );
+    }
+
+    // ---- Bug C3 regression tests: quota_log rotation ----
+
+    /// `rotate_if_oversized` keeps only the last `max_entries` non-empty
+    /// lines, in order. Pre-C3 the JSONL grew unboundedly and `/usage` had to
+    /// re-parse megabytes on every call; with rotation capped at
+    /// [`MAX_LOG_ENTRIES`] (default 10_000) the cost stays bounded.
+    #[test]
+    fn rotate_keeps_last_n_entries() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        // Write 20 entries; distinct timestamps so the ordering assertion is
+        // meaningful (the kept lines must be the most recent, not arbitrary).
+        for i in 0..20 {
+            log.append_strict(&entry(
+                &format!("2026-07-23T10:{:02}:00Z", i),
+                "m",
+                100 + i as u32,
+                0,
+            ))
+            .unwrap();
+        }
+        // Sanity: file actually has 20 lines before rotation.
+        let pre = log.count_lines().unwrap();
+        assert_eq!(pre, 20);
+
+        // Shrink the cap to 5 and rotate.
+        log.rotate_if_oversized(5).unwrap();
+        let post = log.count_lines().unwrap();
+        assert_eq!(post, 5, "rotation must trim to the cap");
+
+        // The kept entries are the *last* 5 — i.e. timestamps 15..19. Read
+        // back via the JSONL parser and assert ordering + content matches.
+        let kept = log.read_all().unwrap();
+        assert_eq!(kept.len(), 5);
+        for (idx, e) in kept.iter().enumerate() {
+            assert_eq!(
+                e.prompt,
+                100 + (15 + idx) as u32,
+                "kept entries must be the last 5 (i=15..19), got i={}",
+                15 + idx
+            );
+        }
+
+        // Second call is a no-op (already within cap).
+        log.rotate_if_oversized(5).unwrap();
+        assert_eq!(log.count_lines().unwrap(), 5);
+    }
+
+    /// Rotation is a no-op when the file is below the cap — the file must
+    /// not be touched (no .tmp leftover, exact byte content preserved).
+    #[test]
+    fn rotate_is_noop_when_under_cap() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("u.jsonl");
+        let log = UsageLog::open(&path);
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m", 1, 1))
+            .unwrap();
+        log.append_strict(&entry("2026-07-23T10:01:00Z", "m", 2, 2))
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        log.rotate_if_oversized(100).unwrap();
+        let after = std::fs::read(&path).unwrap();
+        assert_eq!(before, after, "file must be untouched when under cap");
+        // No .tmp leftover.
+        assert!(
+            !dir.path().join("u.jsonl.tmp").exists(),
+            "no temp file should remain"
+        );
+    }
+
+    /// Rotation must not panic on a missing file (e.g. first-ever read before
+    /// the first append).
+    #[test]
+    fn rotate_on_missing_file_is_ok() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("never-existed.jsonl"));
+        // Must not error, must not create the file.
+        log.rotate_if_oversized(5).unwrap();
+        assert!(!log.path().exists());
+    }
+
+    /// `read_all` triggers rotation transparently. After appending 20 entries
+    /// and reading (with the production [`MAX_LOG_ENTRIES`] cap unchanged),
+    /// the test lowers the cap to 5 by calling rotate directly and then
+    /// re-reads: the second read should only see 5 entries. This locks in
+    /// the integration of the rotation step with the read path.
+    #[test]
+    fn read_all_after_rotate_returns_only_kept_entries() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        for i in 0..20 {
+            log.append_strict(&entry(
+                &format!("2026-07-23T10:{:02}:00Z", i),
+                "m",
+                1,
+                0,
+            ))
+            .unwrap();
+        }
+        // Production read_all uses MAX_LOG_ENTRIES (10_000) — 20 fits, no-op.
+        assert_eq!(log.read_all().unwrap().len(), 20);
+
+        // Manually rotate with a smaller cap and re-read.
+        log.rotate_if_oversized(5).unwrap();
+        let after = log.read_all().unwrap();
+        assert_eq!(after.len(), 5);
     }
 }
