@@ -1483,6 +1483,16 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
         self.quota_log.as_ref()
     }
 
+    /// Get a reference to this agent's quota configuration. Mirrors
+    /// [`Self::quota_log`] — a read-only diagnostic / test accessor so callers
+    /// (e.g. the TUI's `/bg` and `/distill` spawn sites) can verify that a
+    /// propagated `QuotaConfig` survives construction. C3 fix added this so
+    /// the propagation is testable from outside the `core` crate.
+    #[must_use]
+    pub fn quota_config(&self) -> &dtcloud_code_config::quota::QuotaConfig {
+        &self.config.quota
+    }
+
     /// Get the current reasoning-effort hint (set via `/effort`), or `None`.
     #[must_use]
     pub fn reasoning_effort(&self) -> Option<crate::provider::ReasoningEffort> {

@@ -462,6 +462,13 @@ struct TuiSetup {
     config: dtcloud_code_config::Config,
     yolo: bool,
     quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    /// User's quota config propagated from the parent `AgentConfig`. Stored
+    /// here so the `/bg` and `/distill` spawn sites can build their child
+    /// agents with the same quota — pre-C3 these hard-coded
+    /// `QuotaConfig::default()` which meant background tasks silently bypassed
+    /// the enforcement gate the user's `[quota.*]` config was supposed to
+    /// enable.
+    quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
     shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
     app: App,
     rx: mpsc::UnboundedReceiver<Event>,
@@ -475,6 +482,31 @@ struct TuiSetup {
     project_key: String,
     extra_dirs: Vec<std::path::PathBuf>,
     current_sandbox_mode: dtcloud_code_permission::SandboxMode,
+}
+
+/// Build a minimal `Agent` for a `/bg` or `/distill` background task. C3
+/// fix: the spawned agent must inherit the parent's `QuotaConfig` so the
+/// user's `[quota.*]` enforcement applies to background tasks too — pre-C3
+/// this hard-coded `QuotaConfig::default()` and silently bypassed
+/// enforcement for `/bg` and `/distill`.
+fn build_background_agent(
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    registry: Arc<dtcloud_code_core::tool::Registry>,
+    quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
+    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    system_prompt: String,
+) -> dtcloud_code_core::agent::Agent {
+    let cfg = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 10,
+        system_prompt,
+        session_id: String::new(),
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+        quota: (*quota_config).clone(),
+    };
+    dtcloud_code_core::agent::Agent::new(provider, registry, cfg)
+        .with_quota_log(quota_log)
 }
 
 fn build_tui_config(
@@ -519,6 +551,11 @@ fn build_tui_config(
     let webui_max_steps = agent_config.max_steps;
     let webui_max_subagent_depth = agent_config.max_subagent_depth;
     let webui_context_window = agent_config.context_window;
+    // Capture the parent's quota so `/bg` and `/distill` can clone it into
+    // their spawned agents (C3 fix). Without this Arc, the spawn sites would
+    // either need to thread the original through 6+ stack frames or fall
+    // back to `QuotaConfig::default()` and silently bypass enforcement.
+    let quota_config = Arc::new(agent_config.quota.clone());
 
     let mut agent =
         dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
@@ -572,6 +609,7 @@ fn build_tui_config(
         config,
         yolo,
         quota_log,
+        quota_config,
         shared_terminal,
         app,
         rx,
@@ -620,6 +658,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         config,
         yolo,
         quota_log,
+        quota_config,
         shared_terminal,
         mut app,
         mut rx,
@@ -1424,28 +1463,25 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                         dtcloud_code_core::distill::distill_prompt(),
                                         dtcloud_code_core::distill::distill_task(focus),
                                     );
-                                    let provider = provider.clone();
-                                    let registry = registry.clone();
                                     // Round-2 review fix: share the TUI's
                                     // quota_log with the spawned agent so its
                                     // `Chunk::Usage` events append to the same
                                     // JSONL that `check_quota` reads.
+                                    // C3 fix: propagate the parent's
+                                    // `QuotaConfig` so background tasks respect
+                                    // the user's `[quota.*]` enforcement gate.
+                                    let provider = provider.clone();
+                                    let registry = registry.clone();
+                                    let qc = Arc::clone(&quota_config);
                                     let ql = Arc::clone(&quota_log);
                                     tokio::spawn(async move {
-                                        // Build a minimal agent to run the distill.
-                                        let cfg = dtcloud_code_core::agent::AgentConfig {
-                                            max_steps: 10,
-                                            system_prompt: task,
-                                            session_id: String::new(),
-                                            max_subagent_depth: 1,
-                                            context_window: 0,
-                                            auto_mode: false,
-                                            quota: dtcloud_code_config::quota::QuotaConfig::default(),
-                                        };
-                                        let mut da = dtcloud_code_core::agent::Agent::new(
-                                            provider, registry, cfg,
+                                        let mut da = build_background_agent(
+                                            provider,
+                                            registry,
+                                            qc,
+                                            ql,
+                                            task,
                                         );
-                                        da = da.with_quota_log(Arc::clone(&ql));
                                         let _ = da.run("Distill recent workflows and package high-confidence patterns as skills.").await;
                                     });
                                     "已启动 distill (后台运行)".to_string()
@@ -1455,29 +1491,27 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     if prompt.is_empty() {
                                         "用法: /bg <prompt>  在后台执行任务".to_string()
                                     } else {
-                                        let provider = provider.clone();
-                                        let registry = registry.clone();
                                         // Round-2 review fix: share the TUI's
                                         // quota_log with the spawned agent so its
                                         // `Chunk::Usage` events append to the same
                                         // JSONL that `check_quota` reads.
+                                        // C3 fix: propagate the parent's
+                                        // `QuotaConfig` so background tasks respect
+                                        // the user's `[quota.*]` enforcement gate.
+                                        let provider = provider.clone();
+                                        let registry = registry.clone();
+                                        let qc = Arc::clone(&quota_config);
                                         let ql = Arc::clone(&quota_log);
                                         let prompt_owned = prompt.to_string();
                                         let prompt_display = prompt_owned.clone();
                                         tokio::spawn(async move {
-                                            let cfg = dtcloud_code_core::agent::AgentConfig {
-                                                max_steps: 10,
-                                                system_prompt: String::new(),
-                                                session_id: String::new(),
-                                                max_subagent_depth: 1,
-                                                context_window: 0,
-                                                auto_mode: false,
-                                            quota: dtcloud_code_config::quota::QuotaConfig::default(),
-                                            };
-                                            let mut ba = dtcloud_code_core::agent::Agent::new(
-                                                provider, registry, cfg,
+                                            let mut ba = build_background_agent(
+                                                provider,
+                                                registry,
+                                                qc,
+                                                ql,
+                                                String::new(),
                                             );
-                                            ba = ba.with_quota_log(Arc::clone(&ql));
                                             let _ = ba.run(&prompt_owned).await;
                                         });
                                         format!("已启动后台任务: {prompt_display}")
@@ -1936,7 +1970,7 @@ fn build_network_sandbox(
 /// Try to paste text from the system clipboard.
 ///
 /// Uses `xclip` (X11), `wl-paste` (Wayland), or `powershell` (Windows) via
-/// `sh -c`. Returns `None` if no clipboard tool is available or the clipboard
+/// `sh -c`. Returns `None` when no clipboard tool is available or the clipboard
 /// is empty. Preserves all whitespace including spaces, tabs and newlines.
 fn paste_text_from_clipboard() -> Option<String> {
     let cmds = [
@@ -1955,4 +1989,130 @@ fn paste_text_from_clipboard() -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+    use dtcloud_code_core::provider::{Chunk, Provider, Request};
+    use dtcloud_code_core::quota_log::UsageLog;
+    use dtcloud_code_core::tool::Registry;
+    use std::collections::HashMap;
+
+    /// C3 regression: the agent built for `/bg` and `/distill` background
+    /// tasks must inherit the parent's `QuotaConfig`. Pre-C3 it was hard-coded
+    /// to `QuotaConfig::default()` and silently bypassed the user's
+    /// `[quota.*]` enforcement gate. This test asserts the propagated config
+    /// survives end-to-end into the spawned Agent's `AgentConfig.quota`.
+    #[tokio::test]
+    async fn background_agent_inherits_parent_quota_config() {
+        struct NoopProvider;
+        #[async_trait]
+        impl Provider for NoopProvider {
+            fn name(&self) -> &str { "noop" }
+            fn model(&self) -> &str { "noop-model" }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
+            ) -> dtcloud_code_core::error::Result<tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>>
+            {
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        // Build a parent quota with enforcement ON and a known model cap.
+        let mut models = HashMap::new();
+        models.insert(
+            "noop-model".to_string(),
+            ModelQuota {
+                window: WindowType::Rolling,
+                window_hours: 1,
+                tokens_per_window: 9_999,
+                weekly_tokens: Some(99_999),
+            },
+        );
+        let parent_quota = QuotaConfig {
+            quota_enforcement: true,
+            models,
+        };
+        let quota_config = Arc::new(parent_quota.clone());
+        let dir = tempfile::TempDir::new().unwrap();
+        let quota_log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+
+        let provider: Arc<dyn Provider> = Arc::new(NoopProvider);
+        let registry = Arc::new(Registry::new());
+
+        // The exact helper the `/bg` and `/distill` spawn sites use.
+        let bg = build_background_agent(
+            Arc::clone(&provider),
+            Arc::clone(&registry),
+            Arc::clone(&quota_config),
+            Arc::clone(&quota_log),
+            "system prompt for bg".to_string(),
+        );
+
+        // Inherited enforcement flag and per-model cap must match the parent
+        // exactly. Use the public `quota_config()` accessor (C3) so the
+        // assertion works without reaching into private fields.
+        let roundtrip = bg.quota_config();
+        assert!(roundtrip.quota_enforcement, "enforcement must propagate");
+        assert_eq!(
+            roundtrip.models.get("noop-model").map(|m| m.tokens_per_window),
+            Some(9_999),
+            "tokens_per_window must propagate"
+        );
+        assert_eq!(
+            roundtrip.models.get("noop-model").and_then(|m| m.weekly_tokens),
+            Some(99_999),
+            "weekly_tokens must propagate"
+        );
+        // And the log must be attached (Round-2 fix is preserved alongside
+        // the new C3 propagation).
+        assert!(bg.quota_log().is_some(), "quota_log must remain attached");
+    }
+
+    /// C3 regression: when the parent's quota has `quota_enforcement = false`
+    /// (the default), the spawned background agent's config must match —
+    /// i.e. the helper faithfully forwards whatever it gets. This guards
+    /// against a "fix" that hard-coded enforcement=true in the helper.
+    #[test]
+    fn background_agent_forwards_default_quota_unchanged() {
+        let quota_config = Arc::new(QuotaConfig::default());
+        let dir = tempfile::TempDir::new().unwrap();
+        let quota_log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+
+        struct NoopProvider;
+        #[async_trait]
+        impl Provider for NoopProvider {
+            fn name(&self) -> &str { "noop" }
+            fn model(&self) -> &str { "noop-model" }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
+            ) -> dtcloud_code_core::error::Result<tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>>
+            {
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        let provider: Arc<dyn Provider> = Arc::new(NoopProvider);
+        let registry = Arc::new(Registry::new());
+        let bg = build_background_agent(
+            Arc::clone(&provider),
+            Arc::clone(&registry),
+            Arc::clone(&quota_config),
+            Arc::clone(&quota_log),
+            String::new(),
+        );
+        assert!(!bg.quota_config().quota_enforcement);
+        assert!(bg.quota_config().models.is_empty());
+    }
 }
