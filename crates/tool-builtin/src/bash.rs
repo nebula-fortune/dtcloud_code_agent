@@ -474,7 +474,7 @@ mod tests {
         // to `'\''`. So for `echo a | grep b ; echo done` the last line must
         // be exactly the single-quoted form.
         let expected = format!("'{}'", cmd);
-        let saw_cmd = lines.contains(&expected);
+        let saw_cmd = lines.contains(&expected.as_str());
         assert!(
             saw_cmd,
             "remote command must be single-quoted on the wire\n\
