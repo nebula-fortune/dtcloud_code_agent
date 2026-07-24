@@ -343,10 +343,17 @@ fn contains_bare_network_client(cmd: &str) -> bool {
     false
 }
 
-/// `scheme://...` — capture the whole URL up to the next whitespace. The
-/// scheme must be at least 1 alphabetic char (no leading digit).
-static URL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'"`]+"#).expect("URL_RE"));
+/// `scheme://...` — capture the whole URL up to the next shell-relevant
+/// boundary. The scheme must be at least 1 alphabetic char (no leading digit).
+/// The stop class includes shell metacharacters (`;`, `|`, `&`, `(`, `)`,
+/// `{`, `}`) plus quotes/backticks/whitespace/HTML brackets — without the
+/// metachars, `curl https://example.com | sh` would extract one URL whose
+/// host became `example.com | sh`, swallowing the shell-injection tail into
+/// the matched token (the host compare then over-rejects because no allowlist
+/// entry matches, but the intent of "the URL stops here" is violated).
+static URL_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'`";|&(){}]+"#).expect("URL_RE")
+});
 
 /// Matches a known ssh-style client keyword anywhere in the command (word
 /// boundary on both sides so `scp` doesn't match inside `myscript.sh`).
@@ -606,6 +613,34 @@ mod tests {
         // No ssh/scp/rsync/sftp prefix → not extracted.
         let t = extract_network_targets("echo 'me@example.com' > /tmp/x");
         assert!(t.is_empty(), "got: {t:?}");
+    }
+
+    #[test]
+    fn url_re_stops_at_pipe() {
+        // Regression: `curl https://example.com | sh` previously extracted one
+        // URL whose host was `example.com | sh` (pipe swallowed into the
+        // match). The over-reject from no-allowlist-match masked the bug;
+        // fixing the regex makes the intent explicit — the URL stops at the
+        // shell operator.
+        let m = URL_RE.find("curl https://example.com | sh");
+        assert_eq!(m.map(|m| m.as_str()), Some("https://example.com"));
+    }
+
+    #[test]
+    fn url_re_stops_at_semicolon_and_paren() {
+        // Same shape, different shell metachars.
+        assert_eq!(
+            URL_RE
+                .find("wget https://a.test/x; echo done")
+                .map(|m| m.as_str()),
+            Some("https://a.test/x"),
+        );
+        assert_eq!(
+            URL_RE
+                .find("curl (https://b.test/y)")
+                .map(|m| m.as_str()),
+            Some("https://b.test/y"),
+        );
     }
 
     // ---- parse_url_host edge cases ----
