@@ -54,16 +54,41 @@ pub fn auth_store_path() -> Option<PathBuf> {
 }
 
 /// Load the auth store from disk. Missing file → empty store.
+///
+/// On JSON parse error: log a warning, rename the bad file to
+/// `auth.json.bak.<unix_secs>` so it survives for inspection, and return an
+/// empty store. The previous behavior silently returned an empty store and
+/// left the bad file in place — making a follow-up `save_store()` overwrite
+/// it with a fresh (and now-empty) store, losing the user's recovered tokens.
 #[must_use]
 pub fn load_store() -> AuthStore {
     let path = match auth_store_path() {
         Some(p) => p,
         None => return AuthStore::default(),
     };
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => return AuthStore::default(),
+    };
+    match serde_json::from_str(&text) {
+        Ok(store) => store,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                path = %path.display(),
+                "auth store is corrupt; renaming to .bak and starting fresh"
+            );
+            let backup = path.with_extension(format!(
+                "json.bak.{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::rename(&path, &backup);
+            AuthStore::default()
+        }
+    }
 }
 
 /// Save the auth store to disk (creates `~/.dtcloud-code` if missing).

@@ -36,8 +36,13 @@ impl Memory {
         });
         let db = match db {
             Ok(db) => {
-                // Create tables if they don't exist.
-                db.execute_batch(
+                // Create tables if they don't exist. If schema creation fails
+                // (corrupt db, FTS5 unsupported, etc.), disable memory entirely
+                // instead of handing back a half-broken handle whose subsequent
+                // queries would explode — the previous behavior silently kept
+                // the open connection with no schema and every `remember()`
+                // silently failed.
+                match db.execute_batch(
             "CREATE TABLE IF NOT EXISTS entries (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -56,14 +61,20 @@ impl Memory {
                 INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
                 INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
             END;",
-        )
-        .unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "failed to create memory schema");
-        });
-
-                // Migrate from legacy .md files if they exist.
-                Self::migrate_legacy(&db);
-                Some(db)
+        ) {
+                    Ok(()) => {
+                        // Migrate from legacy .md files if they exist.
+                        Self::migrate_legacy(&db);
+                        Some(db)
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            "failed to create memory schema; memory disabled (no-op)"
+                        );
+                        None
+                    }
+                }
             }
             Err(e) => {
                 // 任何 DB 都打不开时进入禁用态，绝不 panic 整个 agent。
