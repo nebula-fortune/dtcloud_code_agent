@@ -59,7 +59,7 @@ pub fn extract_write_paths(tool_name: &str, args: &serde_json::Value) -> Vec<std
     };
 
     match tool_name {
-        "write_file" | "edit_file" => get_str("path")
+        "write_file" | "edit_file" | "apply_patch" => get_str("path")
             .map(|p| vec![PathBuf::from(p)])
             .unwrap_or_default(),
         "move_file" => {
@@ -147,6 +147,32 @@ mod tests {
     fn test_extract_write_paths_unknown_tool() {
         let args = json!({"path": "file.txt"});
         let paths = extract_write_paths("unknown_tool", &args);
+        assert!(paths.is_empty());
+    }
+
+    #[test]
+    fn test_extract_write_paths_includes_apply_patch() {
+        // Regression: `apply_patch` edits a single file via a `path`
+        // arg (same shape as `edit_file`). Previously the match arm
+        // silently dropped it, so the auto-commit snapshot logic in
+        // `commit_auto` never saw the touched path and the user's
+        // working tree drifted from the conversation's recorded edits.
+        let args = json!({
+            "path": "src/lib/foo.rs",
+            "patch": "--- a/src/lib/foo.rs\n+++ b/src/lib/foo.rs\n@@ -1 +1 @@\n-old\n+new\n"
+        });
+        let paths = extract_write_paths("apply_patch", &args);
+        assert_eq!(paths.len(), 1, "apply_patch must surface exactly one path");
+        assert_eq!(paths[0].to_str().unwrap(), "src/lib/foo.rs");
+    }
+
+    #[test]
+    fn test_extract_write_paths_apply_patch_missing_path() {
+        // `path` missing or non-string yields an empty path list — same
+        // behavior as the other write tools. Defensive guard against
+        // an upstream schema change silently dropping.
+        let args = json!({"patch": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n"});
+        let paths = extract_write_paths("apply_patch", &args);
         assert!(paths.is_empty());
     }
 
