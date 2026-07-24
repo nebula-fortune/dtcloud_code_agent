@@ -47,7 +47,7 @@ impl Tool for Remember {
         // !Send) — run load + op on a blocking thread so we never hold it
         // across an await or block the async runtime.
         tokio::task::spawn_blocking(move || {
-            let mut mem = dtcloud_code_memory::Memory::load();
+            let mem = dtcloud_code_memory::Memory::load();
             mem.remember(&args.key, &args.value);
         })
         .await
@@ -151,7 +151,7 @@ impl Tool for Forget {
         })?;
         // rusqlite is synchronous + !Send → run on a blocking thread.
         tokio::task::spawn_blocking(move || {
-            let mut mem = dtcloud_code_memory::Memory::load();
+            let mem = dtcloud_code_memory::Memory::load();
             if mem.forget(&args.key) {
                 format!("Forgot: {}", args.key)
             } else {
@@ -196,7 +196,7 @@ mod tests {
                     .as_nanos(),
                 rand_suffix(),
             ));
-            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(&p, []).unwrap();
             let prev = std::env::var("HOME").ok();
             std::env::set_var("HOME", &p);
             Self {
@@ -213,7 +213,7 @@ mod tests {
                 Some(v) => std::env::set_var("HOME", v),
                 None => std::env::remove_var("HOME"),
             }
-            let _ = std::fs::remove_dir_all(&self.path);
+            let _ = std::fs::remove_file(&self.path);
         }
     }
 

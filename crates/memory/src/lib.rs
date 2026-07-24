@@ -7,13 +7,18 @@
 use dtcloud_code_core::util::dtcloud_data_dir;
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+type SharedDb = Arc<Mutex<Connection>>;
+
+static DB: OnceLock<Option<SharedDb>> = OnceLock::new();
 
 /// Memory store: key-value pairs persisted to SQLite with FTS5 full-text search.
 #[derive(Debug)]
 pub struct Memory {
     /// `None` 表示记忆不可用（DB 打开失败），此时所有方法静默 no-op，
     /// 绝不让 agent 因记忆子系统崩溃而 panic。
-    db: Option<Connection>,
+    db: Option<SharedDb>,
 }
 
 impl Default for Memory {
@@ -26,74 +31,81 @@ impl Memory {
     /// Load (or create) the memory database.
     #[must_use]
     pub fn load() -> Self {
-        // `$HOME` unset → no writable location for memory.db. Honor the
-        // existing "memory disabled" contract: every method becomes a
-        // no-op so the agent never panics because of a missing DB.
-        let path = match db_path() {
-            Some(p) => p,
-            None => {
-                tracing::warn!("$HOME unset; memory subsystem disabled (no-op)");
-                return Self { db: None };
-            }
-        };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).ok();
-        }
+        let db = DB
+            .get_or_init(|| {
+                let path = match db_path() {
+                    Some(p) => p,
+                    None => {
+                        tracing::warn!("$HOME unset; memory subsystem disabled (no-op)");
+                        return None;
+                    }
+                };
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
 
-        let db = Connection::open(&path).or_else(|e| {
-            tracing::warn!(error = %e, "failed to open memory db, using in-memory fallback");
-            Connection::open_in_memory()
-        });
-        let db = match db {
-            Ok(db) => {
-                // Create tables if they don't exist. If schema creation fails
-                // (corrupt db, FTS5 unsupported, etc.), disable memory entirely
-                // instead of handing back a half-broken handle whose subsequent
-                // queries would explode — the previous behavior silently kept
-                // the open connection with no schema and every `remember()`
-                // silently failed.
-                match db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS entries (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL,
-                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-            CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
-                key, value, content='entries', content_rowid='rowid'
-            );
-            CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
-                INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
-            END;
-            CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
-                INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
-            END;
-            CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
-                INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
-                INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
-            END;",
-        ) {
-                    Ok(()) => {
-                        // Migrate from legacy .md files if they exist.
-                        Self::migrate_legacy(&db);
-                        Some(db)
+                let db = Connection::open(&path).or_else(|e| {
+                    tracing::warn!(error = %e, "failed to open memory db, using in-memory fallback");
+                    Connection::open_in_memory()
+                });
+                match db {
+                    Ok(db) => {
+                        match db.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS entries (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL,
+                        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                    );
+                    CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+                        key, value, content='entries', content_rowid='rowid'
+                    );
+                    CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+                        INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+                        INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
+                        INSERT INTO entries_fts(entries_fts, rowid, key, value) VALUES('delete', old.rowid, old.key, old.value);
+                        INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
+                    END;",
+                ) {
+                            Ok(()) => {
+                                Self::migrate_legacy(&db);
+                                Some(Arc::new(Mutex::new(db)))
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    error = %e,
+                                    "failed to create memory schema; memory disabled (no-op)"
+                                );
+                                None
+                            }
+                        }
                     }
                     Err(e) => {
-                        tracing::warn!(
+                        tracing::error!(
                             error = %e,
-                            "failed to create memory schema; memory disabled (no-op)"
+                            "failed to open any memory db; memory disabled (no-op)"
                         );
                         None
                     }
                 }
-            }
-            Err(e) => {
-                // 任何 DB 都打不开时进入禁用态，绝不 panic 整个 agent。
-                tracing::error!(error = %e, "failed to open any memory db; memory disabled (no-op)");
-                None
-            }
-        };
+            })
+            .clone();
 
         Self { db }
+    }
+
+    fn locked_db(&self) -> Option<MutexGuard<'_, Connection>> {
+        let db = self.db.as_ref()?;
+        match db.lock() {
+            Ok(guard) => Some(guard),
+            Err(e) => {
+                tracing::warn!(error = %e, "memory database mutex poisoned");
+                None
+            }
+        }
     }
 
     /// Migrate legacy .md files into SQLite.
@@ -141,8 +153,8 @@ impl Memory {
     }
 
     /// Remember a key-value pair.
-    pub fn remember(&mut self, key: &str, value: &str) {
-        let Some(db) = &mut self.db else { return };
+    pub fn remember(&self, key: &str, value: &str) {
+        let Some(db) = self.locked_db() else { return };
         if let Err(e) = db
             .execute(
                 "INSERT OR REPLACE INTO entries (key, value, updated_at) VALUES (?1, ?2, datetime('now'))",
@@ -155,8 +167,10 @@ impl Memory {
 
     /// Forget a key.
     /// Returns true if the key existed and was removed.
-    pub fn forget(&mut self, key: &str) -> bool {
-        let Some(db) = &mut self.db else { return false };
+    pub fn forget(&self, key: &str) -> bool {
+        let Some(db) = self.locked_db() else {
+            return false;
+        };
         db.execute("DELETE FROM entries WHERE key = ?1", params![key])
             .unwrap_or(0)
             > 0
@@ -165,7 +179,7 @@ impl Memory {
     /// Recall a value by key.
     #[must_use]
     pub fn recall(&self, key: &str) -> Option<String> {
-        let Some(db) = &self.db else { return None };
+        let db = self.locked_db()?;
         db.query_row(
             "SELECT value FROM entries WHERE key = ?1",
             params![key],
@@ -202,7 +216,7 @@ impl Memory {
             .collect::<Vec<_>>()
             .join(" AND ");
 
-        let Some(db) = &self.db else {
+        let Some(db) = self.locked_db() else {
             return Vec::new();
         };
         let mut stmt = match db.prepare(
@@ -229,7 +243,7 @@ impl Memory {
 
     /// Return the most recent k entries (by updated_at).
     fn recent_k(&self, k: usize) -> Vec<(String, String)> {
-        let Some(db) = &self.db else {
+        let Some(db) = self.locked_db() else {
             return Vec::new();
         };
         let mut stmt =
@@ -251,7 +265,7 @@ impl Memory {
     /// List all memory entries, sorted by key.
     #[must_use]
     pub fn list(&self) -> Vec<(String, String)> {
-        let Some(db) = &self.db else {
+        let Some(db) = self.locked_db() else {
             return Vec::new();
         };
         let mut stmt = match db.prepare("SELECT key, value FROM entries ORDER BY key") {
@@ -307,12 +321,14 @@ mod tests {
             END;",
         )
         .unwrap();
-        Memory { db: Some(db) }
+        Memory {
+            db: Some(Arc::new(Mutex::new(db))),
+        }
     }
 
     #[test]
     fn test_remember_and_recall() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("rust", "Rust is a systems programming language");
         assert_eq!(
             m.recall("rust"),
@@ -323,7 +339,7 @@ mod tests {
 
     #[test]
     fn test_forget() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("key1", "value1");
         assert!(m.forget("key1"));
         assert!(!m.forget("key1"));
@@ -332,7 +348,7 @@ mod tests {
 
     #[test]
     fn test_search_fts() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("rust", "Rust is a systems programming language");
         m.remember("python", "Python is a scripting language");
         m.remember("go", "Go is a compiled language");
@@ -349,7 +365,7 @@ mod tests {
 
     #[test]
     fn test_search_no_match() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("key", "unique content");
         let results = m.search("zzzzzzzzzzz");
         assert!(results.is_empty());
@@ -363,7 +379,7 @@ mod tests {
 
     #[test]
     fn test_list_returns_sorted() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("z", "last");
         m.remember("a", "first");
         let list = m.list();
@@ -373,7 +389,7 @@ mod tests {
 
     #[test]
     fn test_update_existing_key() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("key", "original");
         m.remember("key", "updated");
         assert_eq!(m.recall("key"), Some("updated".to_string()));
@@ -381,7 +397,7 @@ mod tests {
 
     #[test]
     fn test_chinese_text_storage() {
-        let mut m = test_memory();
+        let m = test_memory();
         let text = "Rust 是一门系统编程语言，注重安全和性能。";
         m.remember("zh", text);
         // Verify storage and retrieval work for Chinese text
@@ -392,21 +408,21 @@ mod tests {
 
     #[test]
     fn test_empty_key_remember() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("", "empty key value");
         assert_eq!(m.recall(""), Some("empty key value".to_string()));
     }
 
     #[test]
     fn test_empty_value_remember() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("empty-val", "");
         assert_eq!(m.recall("empty-val"), Some("".to_string()));
     }
 
     #[test]
     fn test_special_characters_in_key() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("key-with-dashes", "value1");
         m.remember("key.with.dots", "value2");
         m.remember("key/with/slashes", "value3");
@@ -417,7 +433,7 @@ mod tests {
 
     #[test]
     fn test_large_value_storage() {
-        let mut m = test_memory();
+        let m = test_memory();
         let large = "A".repeat(10000);
         m.remember("large", &large);
         let stored = m.recall("large").unwrap();
@@ -427,7 +443,7 @@ mod tests {
 
     #[test]
     fn test_multiple_entries_and_search_ranking() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("k1", "Rust async programming with tokio");
         m.remember("k2", "Rust systems programming");
         m.remember("k3", "Python async programming");
@@ -441,13 +457,13 @@ mod tests {
 
     #[test]
     fn test_forget_nonexistent_key() {
-        let mut m = test_memory();
+        let m = test_memory();
         assert!(!m.forget("i-dont-exist"));
     }
 
     #[test]
     fn test_remember_overwrite_updates_fts() {
-        let mut m = test_memory();
+        let m = test_memory();
         m.remember("key", "original content");
         // Search should find it
         assert!(!m.search("original").is_empty());
@@ -462,6 +478,40 @@ mod tests {
         assert!(
             !m.search("different").is_empty(),
             "FTS should find new content"
+        );
+    }
+
+    #[test]
+    fn remember_100_times_with_cached_load_is_fast() {
+        let mut home = std::env::temp_dir();
+        home.push(format!(
+            "dtcloud-memory-perf-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        let previous_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &home);
+
+        let started = std::time::Instant::now();
+        for i in 0..100 {
+            let memory = Memory::load();
+            memory.remember(&format!("perf-{i}"), "cached connection");
+        }
+        let elapsed = started.elapsed();
+
+        match previous_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = std::fs::remove_dir_all(home);
+
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "100 cached remember calls took {elapsed:?}"
         );
     }
 }
