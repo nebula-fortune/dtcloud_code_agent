@@ -626,11 +626,25 @@ impl HookExecutor {
         // once a hook writes more than the OS pipe buffer (~64KB): the child
         // blocks in write() while we block in wait(), forcing a spurious
         // timeout that kills an otherwise-healthy hook.
+        //
+        // The stdin write task is awaited via a oneshot so the EOF arrives
+        // BEFORE wait_with_output starts reaping. Detached tokio::spawn
+        // racing wait_with_output could close the pipe before the payload
+        // was actually written — the hook would see EOF and exit without
+        // reading its input, silently dropping the JSON context.
+        let (write_done_tx, write_done_rx) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let _ = tokio::io::AsyncWriteExt::write_all(&mut stdin, payload.as_bytes()).await;
+            let _ = tokio::io::AsyncWriteExt::flush(&mut stdin).await;
             // Drop stdin to send EOF so the hook can flush.
             drop(stdin);
+            let _ = write_done_tx.send(());
         });
+        // Best-effort wait for the write+EOF to land before we start reaping.
+        // We don't error if the writer panicked — the read side will surface
+        // any real issue. This avoids the race where wait_with_output starts
+        // before the child's stdin has been closed.
+        let _ = write_done_rx.await;
 
         let timeout = Duration::from_millis(hook.timeout_ms);
         match tokio::time::timeout(timeout, child.wait_with_output()).await {
@@ -1000,6 +1014,60 @@ mod executor_tests {
         match r {
             UserPromptHookResult::Block(s) => assert!(s.contains("non-zero")),
             _ => panic!("expected Block"),
+        }
+    }
+
+    // ── stdin write must complete before reap ──
+
+    /// Regression: `execute_hook` previously fired the stdin write into a
+    /// detached `tokio::spawn` and immediately awaited `wait_with_output`. The
+    /// child could see EOF and exit before the payload bytes were actually
+    /// written — silently dropping the JSON context. This test runs a hook
+    /// command that copies its stdin to stdout (`cat`) and asserts the echoed
+    /// bytes match the JSON payload we built for the hook context. The fix
+    /// awaits a `oneshot` from the writer before reaping so EOF cannot land
+    /// ahead of the data.
+    ///
+    /// The hook command is `printf HOOK-ECHO\\n; cat` so the stdout starts
+    /// with a non-JSON prefix — `run_user_prompt_submit` would otherwise
+    /// parse the (valid) payload as `UserPromptSubmitOutput` and find no
+    /// `additionalContext`, hiding the race behind a `Continue` result.
+    #[tokio::test]
+    async fn hook_stdin_write_completes_before_wait() {
+        let ex = HookExecutor::new(vec![make_hook(
+            HookEvent::UserPromptSubmit,
+            None,
+            "printf 'HOOK-ECHO\\n'; cat",
+        )]);
+        // Use a context whose serialized payload is identifiable and not
+        // trivially empty, so a missing/raced write would surface as a
+        // payload mismatch (not as an empty-string false positive).
+        let ctx = HookContext::for_tool(
+            "user_prompt_submit",
+            "bash",
+            &serde_json::json!({"cmd": "ls -la"}),
+            "sess-stdin-race",
+            "/tmp",
+        );
+        let payload = serde_json::to_string(&ctx).expect("ctx serializes");
+        assert!(
+            payload.contains("sess-stdin-race"),
+            "test payload must be identifiable, got: {payload}",
+        );
+
+        let r = ex.run_user_prompt_submit(&ctx).await;
+        match r {
+            UserPromptHookResult::Inject(s) => {
+                assert!(
+                    s.starts_with("HOOK-ECHO"),
+                    "hook prefix must precede echoed stdin, got: {s:?}",
+                );
+                assert!(
+                    s.contains("sess-stdin-race"),
+                    "echoed stdin must contain the payload, got: {s:?}",
+                );
+            }
+            other => panic!("expected Inject (echoed stdin), got: {other:?}"),
         }
     }
 }
