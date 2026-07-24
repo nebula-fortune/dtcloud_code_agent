@@ -670,11 +670,19 @@ impl Agent {
                                     // is best-effort: any I/O failure is warned
                                     // inside `UsageLog` and never bubbles back here,
                                     // so quota logging cannot stall an LLM call.
+                                    //
+                                    // Bug C2: write both the wire-level `model` and
+                                    // the user-facing `model_alias` (defaults to
+                                    // `model`). `aggregate_from` matches on either
+                                    // so `check_quota` survives the
+                                    // "user wrote `[quota.X]` with a short name"
+                                    // mismatch.
                                     if let Some(log) = &self.quota_log {
                                         let entry = crate::quota_log::UsageEntry {
                                             ts: chrono::Utc::now(),
                                             provider: self.provider.name().to_string(),
                                             model: self.provider.model().to_string(),
+                                            model_alias: Some(self.provider.short_alias().to_string()),
                                             prompt: prompt_tokens,
                                             completion: completion_tokens,
                                             cached: cached_tokens,

@@ -124,6 +124,14 @@ pub struct ProviderEntry {
     pub models: Vec<String>,
     #[serde(default)]
     pub extra: HashMap<String, serde_json::Value>,
+    /// User-facing short alias for the model (e.g. `claude-3-5-sonnet`). When
+    /// set, the provider exposes it via `Provider::short_alias()` and the
+    /// `Chunk::Usage` handler writes it into `UsageEntry.model_alias`. The
+    /// wire-level `model` is still used for the API call. Defaults to
+    /// `model` when unset. Fixes the Bug C2 mismatch between
+    /// `[quota.X]` short names and the full wire model id.
+    #[serde(default)]
+    pub model_alias: Option<String>,
 }
 
 /// Tool configuration.

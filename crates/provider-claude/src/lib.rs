@@ -43,6 +43,10 @@ pub fn register() {
 pub struct ClaudeProvider {
     name: String,
     model: String,
+    /// User-facing short alias from `[[providers]].model_alias`. Falls back to
+    /// `self.model` when unset, so existing configs (and the `Provider`
+    /// default trait impl) keep the same behaviour.
+    model_alias: String,
     base_url: String,
     api_key: String,
     /// `max_tokens` is required by Anthropic. Default 8192.
@@ -76,9 +80,12 @@ impl ClaudeProvider {
             .map(|v| v as u32)
             .unwrap_or(8192);
 
+        let model_alias = cfg.model_alias.unwrap_or_else(|| cfg.model.clone());
+
         Ok(Self {
             name: cfg.name,
             model: cfg.model,
+            model_alias,
             base_url,
             api_key,
             max_tokens,
@@ -256,6 +263,10 @@ impl Provider for ClaudeProvider {
         &self.model
     }
 
+    fn short_alias(&self) -> &str {
+        &self.model_alias
+    }
+
     fn stream<'life0, 'async_trait>(
         &'life0 self,
         request: Request,
@@ -335,6 +346,7 @@ mod tests {
         ClaudeProvider {
             name: "test".into(),
             model: "claude-sonnet-4-test".into(),
+            model_alias: "claude-sonnet-4-test".into(),
             base_url: "https://api.anthropic.com/v1".into(),
             api_key: "sk-ant-test".into(),
             max_tokens: 8192,
@@ -519,6 +531,7 @@ mod tests {
             api_key: "k".into(),
             api_key_env: String::new(),
             extra: std::collections::HashMap::new(),
+            model_alias: None,
         };
         cfg.extra
             .insert("max_tokens".into(), serde_json::json!(4096));

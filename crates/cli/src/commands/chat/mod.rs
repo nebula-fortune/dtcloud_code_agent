@@ -23,6 +23,12 @@ pub struct ChatAgentFactory {
     pub max_subagent_depth: u32,
     pub context_window: u32,
     pub auto_mode: bool,
+    /// Shared usage log handle. Attached via `with_quota_log` so every
+    /// `Chunk::Usage` from the provider is appended to
+    /// `~/.dtcloud-code/usage.jsonl`. The same handle is also passed to the
+    /// `CheckQuota` tool in `setup_provider_and_registry`; sharing keeps the
+    /// tool reads and the agent writes hitting the same file.
+    pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
 }
 
 impl AgentFactory for ChatAgentFactory {
@@ -55,11 +61,10 @@ impl AgentFactory for ChatAgentFactory {
         agent = agent.with_git_workflow(std::sync::Arc::new(
             dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
-        if let Some(path) = dtcloud_code_core::quota_log::UsageLog::default_path() {
-            agent = agent.with_quota_log(std::sync::Arc::new(
-                dtcloud_code_core::quota_log::UsageLog::open(path),
-            ));
-        }
+        // Attach the shared usage log so `Chunk::Usage` is appended on every
+        // stream. `setup_provider_and_registry` builds the same handle, so
+        // `/dev/null` fallback is already applied if HOME is unset.
+        agent = agent.with_quota_log(Arc::clone(&self.quota_log));
         Ok(agent)
     }
 }
@@ -117,6 +122,7 @@ pub async fn chat(
     let provider = setup.provider;
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
+    let quota_log = setup.quota_log;
 
     // System prompt (vision notice + DTCloud context) — built once, shared by
     // every session's agent via the factory.
@@ -148,6 +154,7 @@ pub async fn chat(
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
+        quota_log: Arc::clone(&quota_log),
     });
     // Cap the pool so /bg, /distill, and auto-distill (each spawning a fresh
     // session via create_new) can't grow it unbounded over a long REPL run.
@@ -457,6 +464,7 @@ pub async fn chat(
                                     api_key: p.api_key.clone(),
                                     api_key_env: p.api_key_env.clone(),
                                     extra: p.extra.clone(),
+                                    model_alias: p.model_alias.clone(),
                                 });
                         match new_cfg {
                             Some(cfg) => {
@@ -1084,6 +1092,7 @@ pub async fn chat_tui(
     let provider = setup.provider;
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
+    let quota_log = setup.quota_log;
 
     // Session resume: look up the most recent session for this project. If a
     // pointer exists, reuse that id so the agent restores the prior
@@ -1142,6 +1151,7 @@ pub async fn chat_tui(
         ),
         config,
         yolo: _yolo,
+        quota_log,
     })
     .await
 }
@@ -1227,6 +1237,7 @@ async fn apply_owned_identity(
                 api_key: p.api_key.clone(),
                 api_key_env: p.api_key_env.clone(),
                 extra: p.extra.clone(),
+                model_alias: p.model_alias.clone(),
             });
         match new_cfg {
             Some(cfg) => match dtcloud_code_core::provider::new_provider(cfg) {
@@ -1306,4 +1317,49 @@ fn build_permission_gate(
             Some(std::sync::Arc::new(dtcloud_code_permission::StdinApprover)),
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dtcloud_code_core::provider::MockProvider;
+    use dtcloud_code_core::quota_log::UsageLog;
+    use dtcloud_code_core::session_manager::AgentFactory;
+    use dtcloud_code_core::tool::Registry;
+
+    /// Bug C1 regression: `ChatAgentFactory::build` must attach the shared
+    /// `quota_log` (no longer constructing a fresh one). Before the fix the
+    /// factory opened a brand-new `UsageLog` from `default_path()` which
+    /// happened to match what `setup_provider_and_registry` gave the
+    /// `CheckQuota` tool, so chat happened to work — but the path is now
+    /// shared, so any future divergence between the two can't silently
+    /// disconnect the tool from the agent's writes.
+    #[test]
+    fn chat_factory_attaches_shared_quota_log() {
+        let provider: Arc<dyn dtcloud_code_core::provider::Provider> =
+            Arc::new(MockProvider::new("mock", "mock-model"));
+        let registry = Arc::new(Registry::new());
+        let config = Arc::new(dtcloud_code_config::Config::default());
+        let quota_log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
+        let factory = ChatAgentFactory {
+            provider: provider.clone(),
+            registry,
+            config,
+            system_prompt: String::new(),
+            yolo: true,
+            max_steps: 1,
+            max_subagent_depth: 0,
+            context_window: 0,
+            auto_mode: false,
+            quota_log: Arc::clone(&quota_log),
+        };
+        let agent = factory.build("session-1").expect("build");
+        let attached = agent
+            .quota_log()
+            .expect("ChatAgentFactory::build must attach quota_log");
+        assert!(
+            Arc::ptr_eq(attached, &quota_log),
+            "factory must share the same Arc<UsageLog> handle (Bug C1)"
+        );
+    }
 }

@@ -163,6 +163,10 @@ mod tests {
             ts,
             provider: "test".into(),
             model: model.into(),
+            // Match production: tests pre-C2 passed only the model id; the
+            // aggregate path now also consults `model_alias`, so the tests
+            // here intentionally leave it None (the old behaviour still works).
+            model_alias: None,
             prompt,
             completion,
             cached: 0,

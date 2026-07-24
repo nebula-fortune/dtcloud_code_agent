@@ -146,6 +146,9 @@ pub fn preset_to_config(name: &str, preset: &ProviderPreset) -> ProviderConfig {
         api_key: preset.api_key.clone(),
         api_key_env: preset.api_key_env.clone(),
         extra: HashMap::new(),
+        // Presets don't carry a short alias distinct from the wire model
+        // id, so leave it `None` and let the provider fall back to `model`.
+        model_alias: None,
     }
 }
 

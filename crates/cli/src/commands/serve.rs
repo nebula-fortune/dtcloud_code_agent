@@ -17,6 +17,12 @@ pub struct ServeAgentFactory {
     pub max_subagent_depth: u32,
     pub context_window: u32,
     pub auto_mode: bool,
+    /// Shared usage log handle. Attached via `with_quota_log` so every
+    /// `Chunk::Usage` from the provider is appended to
+    /// `~/.dtcloud-code/usage.jsonl`. The same handle is also passed to the
+    /// `CheckQuota` tool in `setup_provider_and_registry`; sharing keeps the
+    /// tool reads and the agent writes hitting the same file.
+    pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
 }
 
 impl AgentFactory for ServeAgentFactory {
@@ -45,6 +51,11 @@ impl AgentFactory for ServeAgentFactory {
         agent =
             agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
         agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
+        // Attach the shared usage log so `Chunk::Usage` is appended on every
+        // stream. Bug C1: this used to be missing, so serve-side traffic never
+        // reached `~/.dtcloud-code/usage.jsonl` and `check_quota` returned
+        // zero entries.
+        agent = agent.with_quota_log(Arc::clone(&self.quota_log));
         Ok(agent)
     }
 }
@@ -111,6 +122,7 @@ pub async fn serve(
     let provider = setup.provider;
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
+    let quota_log = setup.quota_log;
 
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
@@ -131,6 +143,7 @@ pub async fn serve(
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
+        quota_log: Arc::clone(&quota_log),
     });
     let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
 
@@ -782,5 +795,51 @@ mod tests {
         h2.insert("x-session-id", "  ".parse().unwrap());
         let err = require_session_id(&h2).expect_err("whitespace header must error");
         assert_eq!(err.0, axum::http::StatusCode::BAD_REQUEST);
+    }
+
+    /// Bug C1 regression: `ServeAgentFactory::build` must attach the shared
+    /// `quota_log` so `Chunk::Usage` events from each session's agent are
+    /// appended to `~/.dtcloud-code/usage.jsonl`. Before the fix the factory
+    /// skipped `with_quota_log`, so serve-side traffic was silently lost and
+    /// `check_quota` saw zero usage.
+    ///
+    /// `Agent::quota_log()` exposes the attached handle, so a non-`None`
+    /// result is sufficient evidence the wiring is in place.
+    #[test]
+    fn serve_factory_attaches_quota_log() {
+        use dtcloud_code_core::agent::Agent;
+        use dtcloud_code_core::provider::MockProvider;
+        use dtcloud_code_core::quota_log::UsageLog;
+        use dtcloud_code_core::session_manager::AgentFactory;
+        use dtcloud_code_core::tool::Registry;
+
+        let provider: Arc<dyn dtcloud_code_core::provider::Provider> =
+            Arc::new(MockProvider::new("mock", "mock-model"));
+        let registry = Arc::new(Registry::new());
+        let config = Arc::new(dtcloud_code_config::Config::default());
+        let quota_log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
+        let factory = ServeAgentFactory {
+            provider: provider.clone(),
+            registry,
+            config,
+            system_prompt: String::new(),
+            yolo: true,
+            max_steps: 1,
+            max_subagent_depth: 0,
+            context_window: 0,
+            auto_mode: false,
+            quota_log: Arc::clone(&quota_log),
+        };
+        let agent: Agent = factory.build("test-session").expect("build");
+        // The agent must carry the same `quota_log` Arc we constructed (not a
+        // fresh, independent one). `quota_log()` returns the Option<&Arc>,
+        // so pointer-style Arc::ptr_eq is the right equality check.
+        let attached = agent
+            .quota_log()
+            .expect("ServeAgentFactory::build must attach quota_log");
+        assert!(
+            Arc::ptr_eq(attached, &quota_log),
+            "factory must share the same Arc<UsageLog> handle"
+        );
     }
 }

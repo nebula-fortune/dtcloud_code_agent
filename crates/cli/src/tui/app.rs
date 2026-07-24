@@ -448,6 +448,12 @@ pub struct TuiConfig {
     pub network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
     pub config: dtcloud_code_config::Config,
     pub yolo: bool,
+    /// Shared usage log handle. Attached via `with_quota_log` so every
+    /// `Chunk::Usage` from the provider is appended to
+    /// `~/.dtcloud-code/usage.jsonl`. Same handle as the one passed to the
+    /// `CheckQuota` tool in `setup_provider_and_registry`; sharing keeps the
+    /// tool reads and the agent writes hitting the same file.
+    pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
 }
 
 /// Global handle for the in-process webui server task.
@@ -476,6 +482,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         network_sandbox,
         config,
         yolo,
+        quota_log,
     } = cfg;
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
@@ -545,6 +552,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     agent = agent.with_sandbox(sandbox);
     agent = agent.with_network_sandbox(network_sandbox);
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
+    // Attach the shared usage log so `Chunk::Usage` is appended on every
+    // stream. Same handle as the one passed to the `CheckQuota` tool; sharing
+    // keeps quota aggregation consistent across TUI / `check_quota` / `/usage`.
+    agent = agent.with_quota_log(Arc::clone(&quota_log));
 
     {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -1075,6 +1086,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     max_subagent_depth: webui_max_subagent_depth,
                                     context_window: webui_context_window,
                                     auto_mode: false,
+                                    quota_log: Arc::clone(&quota_log),
                                 });
                                 let manager = Arc::new(
                                     dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),

@@ -9,6 +9,7 @@ use crate::error::{CoreError, Result};
 use crate::goal_judge::{self, GoalJudgement};
 use crate::network::NetworkSandbox;
 use crate::provider::Provider;
+use crate::quota_log::UsageLog;
 use crate::sandbox::FileSandbox;
 use crate::tool::Registry;
 use std::sync::Arc;
@@ -27,6 +28,11 @@ pub struct CoordinatorConfig {
     pub sandbox: Option<Arc<dyn FileSandbox>>,
     /// Optional network sandbox shared by both agents.
     pub network_sandbox: Option<Arc<dyn NetworkSandbox>>,
+    /// Optional shared usage log. Attached to both the planner and the
+    /// executor so `Chunk::Usage` events from either model are appended to
+    /// `~/.dtcloud-code/usage.jsonl`. Without this, `--planner` mode would
+    /// silently skip quota tracking (Bug C1).
+    pub quota_log: Option<Arc<UsageLog>>,
 }
 
 /// Coordinator: orchestrates two models (planner + executor) for complex tasks.
@@ -59,14 +65,20 @@ impl Coordinator {
         executor_tools: Arc<Registry>,
         config: CoordinatorConfig,
     ) -> Self {
-        let planner = Agent::new(planner_provider, planner_tools, config.planner_config)
+        let mut planner = Agent::new(planner_provider, planner_tools, config.planner_config)
             .with_permission_gate_arc(config.permission_gate.clone())
             .with_sandbox(config.sandbox.clone())
             .with_network_sandbox(config.network_sandbox.clone());
-        let executor = Agent::new(executor_provider, executor_tools, config.executor_config)
+        if let Some(log) = config.quota_log.as_ref() {
+            planner = planner.with_quota_log(Arc::clone(log));
+        }
+        let mut executor = Agent::new(executor_provider, executor_tools, config.executor_config)
             .with_permission_gate_arc(config.permission_gate)
             .with_sandbox(config.sandbox)
             .with_network_sandbox(config.network_sandbox);
+        if let Some(log) = config.quota_log.as_ref() {
+            executor = executor.with_quota_log(Arc::clone(log));
+        }
         let cancel = CancellationToken::new();
 
         Self {
@@ -350,12 +362,14 @@ mod tests {
             permission_gate: None,
             sandbox: None,
             network_sandbox: None,
+            quota_log: None,
         };
         assert_eq!(cfg.planner_config.session_id, "s1");
         assert_eq!(cfg.executor_config.session_id, "s2");
         assert!(cfg.permission_gate.is_none());
         assert!(cfg.sandbox.is_none());
         assert!(cfg.network_sandbox.is_none());
+        assert!(cfg.quota_log.is_none());
     }
 
     #[test]
@@ -425,6 +439,7 @@ mod tests {
             permission_gate: None,
             sandbox: None,
             network_sandbox: None,
+            quota_log: None,
         };
 
         let coord = Coordinator::new(provider.clone(), provider, tools.clone(), tools, config);

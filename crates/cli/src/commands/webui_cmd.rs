@@ -26,6 +26,7 @@ pub async fn webui(
     )?;
     let provider = setup.provider;
     let registry = setup.registry;
+    let quota_log = setup.quota_log;
 
     // Build a per-session agent factory + pool (multi-session: each
     // X-Session-Id gets its own agent). Mirrors `serve()`.
@@ -42,6 +43,7 @@ pub async fn webui(
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
+        quota_log: Arc::clone(&quota_log),
     });
     let manager = Arc::new(
         dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),

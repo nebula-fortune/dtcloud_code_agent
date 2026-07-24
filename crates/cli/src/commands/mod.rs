@@ -97,6 +97,12 @@ pub struct ProviderSetup {
     /// The resolved provider entry (owned clone). Used by `build_vision_notice`
     /// and per-command model menus.
     pub provider_entry: dtcloud_code_config::ProviderEntry,
+    /// Shared usage log handle. `chat` / `serve` / `feishu` factories, and the
+    /// `run` one-shot agent, must all attach this via `with_quota_log` so
+    /// `Chunk::Usage` events are appended to `~/.dtcloud-code/usage.jsonl`.
+    /// `run`/`serve`/`feishu` previously skipped the attach and silently
+    /// dropped quota tracking (Bug C1).
+    pub quota_log: std::sync::Arc<dtcloud_code_core::quota_log::UsageLog>,
 }
 
 /// Assemble the agent prelude shared by every command:
@@ -142,6 +148,12 @@ pub fn setup_provider_and_registry(
         api_key: provider_entry.api_key.clone(),
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
+        // Bug C2: when the user wrote a short alias in `[[providers]]` (e.g.
+        // `model_alias = "claude-3-5-sonnet"` while the wire model is
+        // `claude-3-5-sonnet-20240620`), plumb it through so the provider
+        // can expose it via `Provider::short_alias()` and `check_quota`
+        // matches the user's `[quota.<name>]` lookup key.
+        model_alias: provider_entry.model_alias.clone(),
     };
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
@@ -162,6 +174,8 @@ pub fn setup_provider_and_registry(
     }
     // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
     // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
+    // 同一份 quota_log handle 也被外露到 ProviderSetup,供 chat/serve/feishu/run
+    // 工厂/one-shot agent 通过 `with_quota_log` 挂到 agent 上(Bug C1 修复)。
     let quota_log_path = dtcloud_code_core::quota_log::UsageLog::default_path()
         .unwrap_or_else(|| std::path::PathBuf::from("/dev/null"));
     let quota_log = std::sync::Arc::new(
@@ -170,7 +184,7 @@ pub fn setup_provider_and_registry(
     registry.register(std::sync::Arc::new(
         dtcloud_code_tool_builtin::CheckQuota::new(
             std::sync::Arc::new(config.quota.clone()),
-            quota_log,
+            std::sync::Arc::clone(&quota_log),
         ),
     ));
     let registry = std::sync::Arc::new(registry);
@@ -179,6 +193,7 @@ pub fn setup_provider_and_registry(
         provider,
         registry,
         provider_entry: provider_entry.clone(),
+        quota_log,
     })
 }
 
@@ -218,6 +233,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     let provider = setup.provider;
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
+    let quota_log = setup.quota_log;
 
     // Build permission gate.
     let permission_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
@@ -275,6 +291,12 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     // Wire webhook notifications for tool execution events.
     agent = agent.with_webhooks(crate::commands::build_webhooks(&config));
+    // Wire the persistent usage log so `Chunk::Usage` events are appended to
+    // `~/.dtcloud-code/usage.jsonl` and `check_quota` / `/usage` can aggregate
+    // them. The same log handle is shared with the CheckQuota tool; the
+    // `/dev/null` fallback in `setup_provider_and_registry` makes the call
+    // side-effect-free when HOME is unset.
+    agent = agent.with_quota_log(std::sync::Arc::clone(&quota_log));
 
     // Wire up Ctrl-C.
     let cancel = agent.cancel_token();
@@ -315,6 +337,11 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             permission_gate: build_permission_gate(&config, yolo, approval_policy, sandbox_mode),
             sandbox: build_sandbox(&config, sandbox_mode),
             network_sandbox: build_network_sandbox(&config, sandbox_mode),
+            // Share the same usage log handle the single-agent path uses so
+            // `Chunk::Usage` from both the planner and the executor are
+            // appended. Without this, `--planner` would drop quota tracking
+            // (Bug C1).
+            quota_log: Some(std::sync::Arc::clone(&quota_log)),
         };
         // Goal/Stop judge (MiMo Goal/Stop Condition): if `[goal].judge_enabled`
         // is set, attach an independent judge model that verifies goal

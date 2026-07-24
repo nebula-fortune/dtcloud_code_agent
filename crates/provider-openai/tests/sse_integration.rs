@@ -26,6 +26,7 @@ fn test_provider(base_url: String) -> OpenAiProvider {
         api_key: "sk-test".into(),
         api_key_env: String::new(),
         extra: Default::default(),
+        model_alias: None,
     })
     .expect("test provider construction")
 }
@@ -140,6 +141,7 @@ async fn stream_sends_bearer_auth_header() {
         api_key: "my-secret-key-123".into(),
         api_key_env: String::new(),
         extra: Default::default(),
+        model_alias: None,
     })
     .expect("test provider construction");
 

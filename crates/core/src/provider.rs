@@ -125,6 +125,14 @@ pub struct ProviderConfig {
     pub api_key_env: String,
     #[serde(default)]
     pub extra: HashMap<String, serde_json::Value>,
+    /// User-facing short alias for the model (e.g. `claude-3-5-sonnet`). When
+    /// set, providers expose it via `Provider::short_alias()` and the
+    /// `Chunk::Usage` handler writes it into `UsageEntry.model_alias`. The
+    /// wire-level `model` is still used for the API call. Defaults to
+    /// `self.model()` when unset. Fixes the Bug C2 mismatch between
+    /// `[quota.X]` short names and the full wire model id.
+    #[serde(default)]
+    pub model_alias: Option<String>,
 }
 
 /// A model provider (e.g. OpenAI-compatible endpoint).
@@ -135,6 +143,20 @@ pub trait Provider: Send + Sync {
 
     /// The model identifier (e.g. "deepseek-chat").
     fn model(&self) -> &str;
+
+    /// The user-facing short alias the model is configured under
+    /// (e.g. `claude-3-5-sonnet` rather than the wire-level
+    /// `claude-3-5-sonnet-20240620`). Defaults to `self.model()` so
+    /// providers that don't override it behave unchanged; concrete providers
+    /// (OpenAI / Claude) override this when the user sets a
+    /// `model_alias = "..."` in their `[[providers]]` config. The
+    /// `Chunk::Usage` handler writes this into `UsageEntry.model_alias` and
+    /// `aggregate_from` matches on either `model` or `model_alias`, which is
+    /// what makes `check_quota` survive the
+    /// "user wrote `[quota.X]` with a short name" mismatch (Bug C2).
+    fn short_alias(&self) -> &str {
+        self.model()
+    }
 
     /// Stream a chat completion request.
     async fn stream(&self, request: Request) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>;
@@ -339,6 +361,7 @@ mod tests {
             api_key: String::new(),
             api_key_env: "KEY".into(),
             extra: HashMap::new(),
+            model_alias: None,
         };
         let provider = new_provider(cfg).unwrap();
         assert_eq!(provider.name(), "test");
@@ -355,6 +378,7 @@ mod tests {
             api_key: String::new(),
             api_key_env: String::new(),
             extra: HashMap::new(),
+            model_alias: None,
         });
         assert!(result.is_err());
         match result {
@@ -429,7 +453,7 @@ mod tests {
     fn test_request_with_reasoning_effort_serde() {
         let req = Request {
             messages: Arc::new(vec![Message::user("think hard")]),
-            tools: Arc::new(vec![]),
+            tools: Arc::new(Vec::new()),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
         };
@@ -440,5 +464,18 @@ mod tests {
         );
         let back: Request = serde_json::from_str(&json).unwrap();
         assert_eq!(back.reasoning_effort, Some(ReasoningEffort::High));
+    }
+
+    /// Bug C2: `Provider::short_alias` must default to `self.model()` so
+    /// providers that don't override it (e.g. `MockProvider`) keep the same
+    /// behaviour. This is the backwards-compat contract; concrete providers
+    /// that take a `model_alias` config field override it.
+    #[test]
+    fn test_short_alias_defaults_to_model() {
+        // The test mock provider does not override `short_alias`, so the
+        // default trait impl applies and returns `self.model()`.
+        let p = MockProvider::new("test", "claude-3-5-sonnet-20240620");
+        assert_eq!(p.short_alias(), "claude-3-5-sonnet-20240620");
+        assert_eq!(p.short_alias(), p.model());
     }
 }

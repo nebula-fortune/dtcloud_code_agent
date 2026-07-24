@@ -32,6 +32,10 @@ pub fn register() {
 pub struct OpenAiProvider {
     name: String,
     model: String,
+    /// User-facing short alias from `[[providers]].model_alias`. Falls back to
+    /// `self.model` when unset, so existing configs (and the `Provider`
+    /// default trait impl) keep the same behaviour.
+    model_alias: String,
     base_url: String,
     api_key: String,
     client: Client,
@@ -55,9 +59,12 @@ impl OpenAiProvider {
             .build()
             .map_err(|e| e.to_string())?;
 
+        let model_alias = cfg.model_alias.unwrap_or_else(|| cfg.model.clone());
+
         Ok(Self {
             name: cfg.name,
             model: cfg.model,
+            model_alias,
             base_url,
             api_key,
             client,
@@ -168,6 +175,10 @@ impl Provider for OpenAiProvider {
         &self.model
     }
 
+    fn short_alias(&self) -> &str {
+        &self.model_alias
+    }
+
     fn stream<'life0, 'async_trait>(
         &'life0 self,
         request: Request,
@@ -245,6 +256,7 @@ mod tests {
         OpenAiProvider {
             name: "test".into(),
             model: "test-model".into(),
+            model_alias: "test-model".into(),
             base_url: "https://api.example.com".into(),
             api_key: "sk-test".into(),
             client: Client::new(),

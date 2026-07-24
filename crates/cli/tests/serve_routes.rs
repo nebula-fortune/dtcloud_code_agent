@@ -15,6 +15,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use dtcloud_code_cli::commands::serve::{build_app, AppState, ServeAgentFactory};
     use dtcloud_code_core::provider::MockProvider;
+    use dtcloud_code_core::quota_log::UsageLog;
     use dtcloud_code_core::session_manager::SessionManager;
     use dtcloud_code_core::tool::Registry;
     use dtcloud_code_tool_builtin::all_builtins;
@@ -30,6 +31,11 @@ mod tests {
         }
         let registry = Arc::new(registry);
         let config = Arc::new(dtcloud_code_config::Config::default());
+        // Inert quota log: HOME is not unset here, so the real default
+        // path resolves, but the routes under test never trigger an LLM
+        // call that would append to it. /dev/null makes the writes no-ops
+        // and keeps tests hermetic.
+        let quota_log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
         let factory = Arc::new(ServeAgentFactory {
             provider,
             registry: registry.clone(),
@@ -40,6 +46,7 @@ mod tests {
             max_subagent_depth: 0,
             context_window: 0,
             auto_mode: false,
+            quota_log,
         });
         let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
         AppState {

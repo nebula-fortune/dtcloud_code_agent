@@ -127,6 +127,9 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
                     api_key_env: String::new(),
                     models: vec![],
                     extra: std::collections::HashMap::new(),
+                    // No `model_alias` for auto-detected providers: the user
+                    // didn't set one, so the provider falls back to `model`.
+                    model_alias: None,
                 };
                 config.providers.push(provider);
                 return config;
@@ -175,6 +178,11 @@ fn merge_into(base: &mut Config, overlay: Config) {
                 }
                 if !ov.extra.is_empty() {
                     base_p.extra = ov.extra.clone();
+                }
+                // model_alias: overlay wins when set; `None` preserves base.
+                // The provider falls back to `model` if neither side sets it.
+                if ov.model_alias.is_some() {
+                    base_p.model_alias = ov.model_alias.clone();
                 }
             } else {
                 merged.push(ov.clone());
@@ -407,6 +415,7 @@ mod tests {
             api_key_env: "k".into(),
             models: vec![],
             extra: Default::default(),
+            model_alias: None,
         });
         merge_into(&mut base, overlay);
         assert_eq!(base.providers.len(), 1);

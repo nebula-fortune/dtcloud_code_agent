@@ -17,6 +17,15 @@ pub struct UsageEntry {
     pub ts: DateTime<Utc>,
     pub provider: String,
     pub model: String,
+    /// Optional short alias the user wrote in `[quota.<alias>]`. The provider
+    /// writes the full API model id into `model`, but the config-side alias
+    /// (e.g. `claude-3-5-sonnet` vs the full `claude-3-5-sonnet-20240620`) is
+    /// what `check_quota` / `/usage` look up. `aggregate_from` matches on
+    /// either field, so this serves as a lookup key independent of the wire
+    /// model id. Old log lines (pre-`model_alias`) deserialize with `None` via
+    /// `#[serde(default)]`.
+    #[serde(default)]
+    pub model_alias: Option<String>,
     pub prompt: u32,
     pub completion: u32,
     /// Prompt tokens served from the LLM's prompt cache. Tracked but not
@@ -159,7 +168,11 @@ impl UsageLog {
         let mut used_window: u64 = 0;
         let mut used_week: u64 = 0;
         for e in entries {
-            if e.model != model {
+            // Bug C2 fix: match either the full model id OR the user's short
+            // alias. Old entries (pre-`model_alias`) only had `model` set, so
+            // they still match via the first branch. New entries get both
+            // fields populated by the Chunk::Usage handler.
+            if e.model != model && e.model_alias.as_deref() != Some(model) {
                 continue;
             }
             // 不计 cached（任务确认：默认不计入，仅参考）
@@ -213,6 +226,7 @@ mod tests {
                 .with_timezone(&Utc),
             provider: "test".into(),
             model: model.into(),
+            model_alias: None,
             prompt,
             completion,
             cached: 0,
@@ -367,7 +381,11 @@ mod tests {
     }
 
     #[test]
-    fn serialized_json_keys_are_exactly_six_fields() {
+    fn serialized_json_keys_are_exactly_seven_fields() {
+        // Bug C2: the entry now carries `model_alias` as well, so the JSON
+        // shape has 7 fields. Legacy lines (pre-`model_alias`) still parse
+        // because the field has `#[serde(default)]`, but every entry written
+        // after this commit serializes the alias too.
         let e = entry("2026-07-23T10:00:00Z", "m", 10, 20);
         let v: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
@@ -376,7 +394,15 @@ mod tests {
         keys.sort();
         assert_eq!(
             keys,
-            vec!["cached", "completion", "model", "prompt", "provider", "ts"]
+            vec![
+                "cached",
+                "completion",
+                "model",
+                "model_alias",
+                "prompt",
+                "provider",
+                "ts"
+            ]
         );
     }
 
@@ -498,5 +524,169 @@ mod tests {
         log.append_quiet(&entry); // must not panic
                                   // entry NOT appended (because file is read-only)
         assert!(log.read_all().unwrap().is_empty());
+    }
+
+    // ---- Bug C2 regression tests: model_alias must satisfy the same
+    //      aggregate lookups as the wire-level `model` field. Without this,
+    //      `check_quota` would return "no quota configured" for the common
+    //      case where the user wrote `[quota.claude-3-5-sonnet]` (short
+    //      alias) but the wire model is `claude-3-5-sonnet-20240620`.
+
+    /// Build a UsageEntry with an optional alias. Wraps the existing
+    /// `entry` helper so we don't repeat the boilerplate.
+    fn entry_with_alias(
+        ts: &str,
+        model: &str,
+        alias: Option<&str>,
+        prompt: u32,
+        completion: u32,
+    ) -> UsageEntry {
+        let mut e = entry(ts, model, prompt, completion);
+        e.model_alias = alias.map(str::to_string);
+        e
+    }
+
+    /// `aggregate_from` must match on `model_alias` even when the wire-level
+    /// `model` field is different. This is the core Bug C2 scenario:
+    /// the provider's full model id (`claude-3-5-sonnet-20240620`) is written
+    /// into `model`, but the user's `[quota.<name>]` is the short alias
+    /// (`claude-3-5-sonnet`).
+    #[test]
+    fn aggregate_from_matches_on_model_alias() {
+        let entries = vec![
+            entry_with_alias(
+                "2026-07-23T10:00:00Z",
+                "claude-3-5-sonnet-20240620",
+                Some("claude-3-5-sonnet"),
+                100,
+                50,
+            ),
+            entry_with_alias(
+                "2026-07-23T10:01:00Z",
+                "claude-3-5-sonnet-20240620",
+                Some("claude-3-5-sonnet"),
+                200,
+                75,
+            ),
+        ];
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: Some(500_000),
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        // Query by the *alias* the user wrote in `[quota.claude-3-5-sonnet]`.
+        let (uw, week, _, _) = UsageLog::aggregate_from(&entries, "claude-3-5-sonnet", &q, now);
+        assert_eq!(uw, 425, "150 + 275 = 425 tokens in the hour");
+        assert_eq!(week, 425, "weekly total mirrors the hour total here");
+    }
+
+    /// Backwards compatibility: pre-`model_alias` log lines (which deserialize
+    /// with `model_alias: None`) must still match the wire-level model id.
+    /// A `model == alias` query must find them.
+    #[test]
+    fn aggregate_from_legacy_entries_match_on_model() {
+        let entries = vec![entry("2026-07-23T10:00:00Z", "claude-3-5-sonnet", 100, 50)];
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: None,
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (uw, _, _, _) = UsageLog::aggregate_from(&entries, "claude-3-5-sonnet", &q, now);
+        assert_eq!(uw, 150, "legacy entries with model only must still match");
+    }
+
+    /// `aggregate_from` must NOT match a different alias — i.e. the alias
+    /// match is exact, not a prefix or partial. This guards against
+    /// `claude-3-5-sonnet` accidentally matching `claude-3-5-sonnet-2`.
+    #[test]
+    fn aggregate_from_does_not_cross_match_distinct_aliases() {
+        let entries = vec![entry_with_alias(
+            "2026-07-23T10:00:00Z",
+            "claude-3-5-sonnet-20240620",
+            Some("claude-3-5-sonnet"),
+            100,
+            50,
+        )];
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: None,
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        // Querying for an unrelated alias must return 0.
+        let (uw, _, _, _) =
+            UsageLog::aggregate_from(&entries, "claude-3-5-sonnet-2", &q, now);
+        assert_eq!(uw, 0, "distinct alias must not match");
+    }
+
+    /// When `model` and `model_alias` are both populated and point at
+    /// different model families, querying one must not pull entries from
+    /// the other. This catches regressions where the new branch is wired
+    /// with an `||` that accidentally widens the match.
+    #[test]
+    fn aggregate_from_does_not_mix_model_and_alias() {
+        let entries = vec![
+            // `model=m1`, `model_alias=alias1` — should match "m1" or "alias1"
+            entry_with_alias(
+                "2026-07-23T10:00:00Z",
+                "m1",
+                Some("alias1"),
+                100,
+                0,
+            ),
+            // `model=m2`, `model_alias=alias2` — should match "m2" or "alias2"
+            entry_with_alias("2026-07-23T10:01:00Z", "m2", Some("alias2"), 200, 0),
+        ];
+        let q = ModelQuota {
+            window: WindowType::NaturalHour,
+            window_hours: 0,
+            tokens_per_window: 100_000,
+            weekly_tokens: None,
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-23T10:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (uw_alias1, _, _, _) = UsageLog::aggregate_from(&entries, "alias1", &q, now);
+        assert_eq!(uw_alias1, 100, "alias1 lookup must see only its entry");
+        let (uw_alias2, _, _, _) = UsageLog::aggregate_from(&entries, "alias2", &q, now);
+        assert_eq!(uw_alias2, 200, "alias2 lookup must see only its entry");
+        // A model that matches neither returns 0.
+        let (uw_none, _, _, _) = UsageLog::aggregate_from(&entries, "absent", &q, now);
+        assert_eq!(uw_none, 0);
+    }
+
+    /// Deserializing legacy JSONL (no `model_alias` field) must default the
+    /// alias to `None`, keeping old log lines queryable by `model` alone.
+    #[test]
+    fn legacy_jsonl_without_model_alias_deserializes() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("legacy.jsonl");
+        let mut f = File::create(&path).unwrap();
+        // Pre-C2 line: only `ts`, `provider`, `model`, `prompt`, `completion`.
+        writeln!(
+            f,
+            r#"{{"ts":"2026-07-23T10:00:00Z","provider":"p","model":"m","prompt":10,"completion":20}}"#
+        )
+        .unwrap();
+        drop(f);
+        let log = UsageLog::open(path);
+        let all = log.read_all().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].model, "m");
+        assert!(
+            all[0].model_alias.is_none(),
+            "legacy entry must deserialize with model_alias=None"
+        );
     }
 }
