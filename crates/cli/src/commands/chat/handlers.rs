@@ -626,22 +626,6 @@ async fn handle_bg_args(rest: &str, ctx: &mut SlashCtx<'_>) {
     eprintln!("\x1b[1;36m[bg #{id} spawned]\x1b[0m {rest}");
 }
 
-#[allow(dead_code)]
-pub async fn handle_bg_command(
-    input: &str,
-    bg_manager: &mut dtcloud_code_core::bg_session::BgManager,
-    state: &std::sync::Arc<super::ReplState>,
-    bg_tx: &tokio::sync::mpsc::UnboundedSender<(usize, dtcloud_code_core::bg_session::BgStatus)>,
-) {
-    let rest = input.trim().strip_prefix("/bg").unwrap_or("").trim();
-    let mut ctx = SlashCtx {
-        bg_manager,
-        state: state.as_ref(),
-        bg_tx,
-    };
-    handle_bg_args(rest, &mut ctx).await;
-}
-
 async fn handle_plugin_args(rest: &str) {
     let mut parts = rest.split_whitespace();
     let sub = parts.next().unwrap_or("");
@@ -735,12 +719,6 @@ fn handle_plugin_remove(name: &str) {
     }
 }
 
-#[allow(dead_code)]
-pub async fn handle_plugin_command(input: &str) {
-    let rest = input.trim().strip_prefix("/plugin").unwrap_or("").trim();
-    handle_plugin_args(rest).await;
-}
-
 async fn handle_skill_args(rest: &str) {
     if rest.is_empty() {
         let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
@@ -783,12 +761,6 @@ async fn handle_skill_args(rest: &str) {
             eprintln!("用 /skill 查看可用技能列表。");
         }
     }
-}
-
-#[allow(dead_code)]
-pub async fn handle_image_command(input: &str) {
-    let rest = input.trim().strip_prefix("/image").unwrap_or("").trim();
-    handle_image_args(rest).await;
 }
 
 async fn handle_image_args(path: &str) {
