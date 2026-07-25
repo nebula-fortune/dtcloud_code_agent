@@ -4,6 +4,7 @@ use std::path::Path;
 
 pub mod auto_distill;
 pub mod chat;
+pub mod doctor;
 pub mod editor;
 pub mod feishu;
 pub mod init;

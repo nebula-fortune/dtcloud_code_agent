@@ -31,6 +31,29 @@ rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/nebula/DeepSeek-Rust"
 
+# Workspace-wide clippy lints. Kept as a small, high-signal subset rather
+# than enabling full `clippy::perf`/`clippy::style` (those would generate
+# hundreds of nitpicks in vendored OAT-code and drown the review queue).
+# The chosen lints are the ones that flag *behavioural* allocations or
+# measurable slowdowns in our hot paths (agent loop, tool execution,
+# persistence batching) — not stylistic preferences.
+[workspace.lints.clippy]
+# `or_fun_call` / `expect_fun_call` flag `unwrap_or(slow_call())` where
+# the slow call runs even on the success branch. Common when reading
+# `env::var` or `HashMap::get` in error paths.
+or_fun_call = "warn"
+expect_fun_call = "warn"
+# `needless_collect` flags `vec.into_iter().map(...).collect()` where the
+# intermediate `Vec` is only iterated once — letting the iterator chain
+# avoid the allocation entirely.
+needless_collect = "warn"
+# `redundant_clone` flags `x.clone()` where `&x` would suffice.
+redundant_clone = "warn"
+# `inefficient_to_string` flags `&T: ToString` impls that allocate when a
+# cheaper `Display` exists. The agent hot path calls `format!`/`to_string`
+# on every chunk; this catches the worst offenders.
+inefficient_to_string = "warn"
+
 [workspace.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "io-util", "time", "net", "rt", "test-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
@@ -52,6 +75,7 @@ ratatui = "0.29"
 crossterm = "0.28"
 pulldown-cmark = { version = "0.12", default-features = false }
 unicode-width = "0.2"
+memchr = "2"
 
 # Cross-process task chain dependencies
 notify = { version = "6", default-features = false }

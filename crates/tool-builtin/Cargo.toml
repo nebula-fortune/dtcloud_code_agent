@@ -22,3 +22,4 @@ regex = "1"
 once_cell = { workspace = true }
 base64 = "0.22"
 tempfile = "3"
+memchr = "2"

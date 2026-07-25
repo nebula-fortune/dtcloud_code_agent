@@ -7,14 +7,16 @@
 //! 4. `${CLAUDE_SESSION_ID}` → `DTCLOUD_CODE_SESSION_ID` env var (agent exports it on run)
 //! 5. `${CLAUDE_SKILL_DIR}`  → absolute path of the skill's directory
 //! 6. `` !`command` ``       → preprocess: run shell command, insert trimmed stdout
+//!
+//! The expansion helpers (`replace_positional_short`, `expand_shell_injections`,
+//! `run_shell_command`, `current_session_id`) live in `skills/expand.rs`.
+
+mod expand;
+use expand::{current_session_id, expand_shell_injections, replace_positional_short};
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-/// A skill definition loaded from a SKILL.md file.
-///
 /// Frontmatter multi-field protocol (軚量对标参仓 `atomcode-core/src/skill.rs`):
 /// `disable_model_invocation` / `user_invocable` / `argument_hint` /
 /// `allowed_tools` are parsed from YAML frontmatter and stored verbatim.
@@ -464,14 +466,6 @@ impl SkillRegistry {
     }
 }
 
-/// 读取当前 session_id：优先 task_local（`Agent::run` 作用域内），回退 env var。
-/// 替代各处直接读 `DTCLOUD_CODE_SESSION_ID`，统一并发安全的行为。
-fn current_session_id() -> String {
-    crate::SESSION_ID
-        .try_get()
-        .unwrap_or_else(|_| std::env::var("DTCLOUD_CODE_SESSION_ID").unwrap_or_default())
-}
-
 /// Extract a description from the first non-empty paragraph of the template
 /// that isn't a markdown heading, used as a fallback when `description` is
 /// absent in frontmatter (对标参仓 `first_paragraph`).
@@ -599,70 +593,8 @@ pub(crate) fn expand_template(
     result
 }
 
-/// Replace `$N` (where N matches `n`) only when the character immediately after
-/// is not a digit — so `$1` does not accidentally match inside `$10`.
-fn replace_positional_short(s: &str, n: usize, replacement: &str) -> String {
-    let pattern = format!("${}", n);
-    let pat = pattern.as_bytes();
-    let src = s.as_bytes();
-    let mut out = Vec::with_capacity(s.len());
-    let mut i = 0;
 
-    while i < src.len() {
-        if src[i..].starts_with(pat) {
-            let after = i + pat.len();
-            let next_is_digit = src.get(after).map(|b| b.is_ascii_digit()).unwrap_or(false);
-            if !next_is_digit {
-                out.extend_from_slice(replacement.as_bytes());
-                i += pat.len();
-                continue;
-            }
-        }
-        out.push(src[i]);
-        i += 1;
-    }
 
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Find all `` !`…` `` occurrences, execute them via `sh -c`, and substitute
-/// their trimmed stdout in-place. Stops on unclosed backtick (leaves as-is).
-fn expand_shell_injections(template: &str) -> String {
-    let mut result = template.to_string();
-
-    while let Some(start) = result.find("!`") {
-        let search_from = start + 2;
-        let Some(rel_end) = result[search_from..].find('`') else {
-            break; // unclosed — leave as-is
-        };
-        let end = search_from + rel_end;
-        let cmd = result[search_from..end].to_string();
-        let output = run_shell_command(&cmd);
-        result = format!("{}{}{}", &result[..start], output, &result[end + 1..]);
-    }
-
-    result
-}
-
-fn run_shell_command(cmd: &str) -> String {
-    let mut command = Command::new("sh");
-    command.arg("-c").arg(cmd);
-    match command.output() {
-        Ok(out) => {
-            let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                if !stderr.trim().is_empty() {
-                    s.push('\n');
-                    s.push_str(stderr.trim());
-                }
-            }
-            // Trim trailing whitespace so inline substitution looks clean
-            s.trim_end().to_string()
-        }
-        Err(e) => format!("[error: {}]", e),
-    }
-}
 
 #[cfg(test)]
 mod tests {

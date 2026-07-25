@@ -173,6 +173,18 @@ pub fn clean_bash_output(text: &str) -> (String, bool) {
 /// text after the last `\r`. A trailing `\r` (with no following content) is
 /// dropped.
 fn fold_progress(text: &str) -> String {
+    // Fast path: the common case is "no progress bar" — pure program output
+    // with no `\r` carriage returns. The original implementation always
+    // allocated a `Vec<String>` via `.lines().map(...).collect().join("\n")`
+    // even when nothing needed folding; on a 50 KB test output that's a
+    // ~50 KB throwaway allocation per bash invocation. Probing with
+    // `memchr` (SIMD-accelerated) for any `\r` byte first lets us return the
+    // original `&str` as an owned `String` clone only when work is actually
+    // needed. The clone is unavoidable (signature returns `String`) but we
+    // skip the split/collect entirely on the hot path.
+    if memchr::memchr(b'\r', text.as_bytes()).is_none() {
+        return text.to_string();
+    }
     text.split('\n')
         .map(|line| {
             // Drop a trailing lone \r that was mid-line.
@@ -259,6 +271,29 @@ mod tests {
         assert!(out.contains("loading 100%"));
         assert!(!out.contains("loading 1%\r"));
         assert!(out.contains("done"));
+    }
+
+    /// `fold_progress` must take the fast path when the input has no `\r`
+    /// at all — the common case for normal program output (compiler errors,
+    /// test results, file listings, etc.). The fast path skips the
+    /// `split('\n').map(...).collect().join("\n")` round-trip and just clones
+    /// the input. On a 50 KB output the saved allocation is the size of the
+    /// output itself.
+    #[test]
+    fn fold_progress_fast_path_no_carriage_return() {
+        let plain = "compile error: expected `;`\n  --> src/main.rs:42:5\n";
+        let out = fold_progress(plain);
+        assert_eq!(out, plain, "no \\r → return input verbatim (only a clone)");
+    }
+
+    /// Fast path must NOT collapse legitimate `\r` content — the slow path
+    /// still fires when a `\r` byte is present, even mid-line.
+    #[test]
+    fn fold_progress_slow_path_when_carriage_return_present() {
+        let dirty = "loading 1%\rloading 100%";
+        let out = fold_progress(dirty);
+        // Mid-line `\r` folds everything before to the last frame.
+        assert_eq!(out, "loading 100%");
     }
 
     #[test]

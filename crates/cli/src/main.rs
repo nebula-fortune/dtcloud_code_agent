@@ -4,7 +4,7 @@ mod commands;
 mod tui;
 mod webui;
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 #[derive(Parser)]
 #[command(name = "dtcloud-code")]
@@ -271,10 +271,38 @@ enum Commands {
         #[arg(long)]
         task_id: String,
     },
+    /// Print shell completion script to stdout. Usage:
+    ///   dtcode completions bash > /etc/bash_completion.d/dtcode
+    ///   dtcode completions zsh  > "${fpath[1]}/_dtcode"
+    ///   dtcode completions fish > ~/.config/fish/completions/dtcode.fish
+    ///   dtcode completions powershell | Out-String | Invoke-Expression
+    Completions {
+        /// Shell to generate completion for.
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Run diagnostic checks (config, env, network) and print a report.
+    /// Useful for "is my install actually working" smoke tests and CI
+    /// pre-flight. Exits non-zero if any check fails.
+    Doctor,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Handle the `completions` + `doctor` subcommands before tracing init
+    // — the script is just a stdout write, doctor is read-only diagnostics.
+    if let Some(args) = Cli::command().get_matches().subcommand_matches("completions") {
+        if let Some(shell) = args.get_one::<clap_complete::Shell>("shell").copied() {
+            let mut cmd = Cli::command();
+            let bin_name = cmd.get_name().to_string();
+            clap_complete::generate(shell, &mut cmd, bin_name, &mut std::io::stdout());
+            return Ok(());
+        }
+    }
+    if Cli::command().get_matches().subcommand_matches("doctor").is_some() {
+        return commands::doctor::run();
+    }
+
     // Init tracing.
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -587,6 +615,16 @@ async fn main() -> anyhow::Result<()> {
             .await?;
         }
         Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
+        Some(Commands::Completions { .. }) => {
+            // Handled above (before tracing init). This branch is
+            // unreachable but required for match exhaustiveness.
+            unreachable!("completions subcommand is handled before main()")
+        }
+        Some(Commands::Doctor) => {
+            // Handled above (before tracing init). Unreachable but
+            // required for match exhaustiveness.
+            unreachable!("doctor subcommand is handled before main()")
+        }
         Some(Commands::Setup) => commands::setup().await?,
     }
 

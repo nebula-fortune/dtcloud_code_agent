@@ -66,8 +66,19 @@ else
 
     cd "$BUILD_DIR"
     echo -e "${BLUE}==>${NC} Building release binary (this may take a few minutes)…"
-    cargo build --release --quiet 2>&1 | tail -5
-    cp "target/release/${APP_NAME}" "${INSTALL_DIR}/${APP_NAME}"
+    # `release-lto` profile: `lto = "fat"` + `codegen-units = 1` — produces a
+    # ~15-20% smaller binary than the default `release` profile (which uses
+    # `lto = "thin"`). Build time is ~3-5x longer (currently ~5 min on a
+    # modern laptop), so a `DTCODE_SKIP_LTO=1` env var is honoured for fast
+    # dev installs.
+    if [ -n "${DTCODE_SKIP_LTO:-}" ]; then
+        echo -e "${BLUE}==>${NC} DTCODE_SKIP_LTO set; using default release profile (faster)"
+        cargo build --release --quiet 2>&1 | tail -5
+        cp "target/release/${APP_NAME}" "${INSTALL_DIR}/${APP_NAME}"
+    else
+        cargo build --profile release-lto --quiet 2>&1 | tail -5
+        cp "target/release-lto/${APP_NAME}" "${INSTALL_DIR}/${APP_NAME}"
+    fi
     cd / && rm -rf "$BUILD_DIR"
 fi
 

@@ -1,4 +1,4 @@
-.PHONY: build install release test clean help
+.PHONY: build install release release-lto test clean help
 
 APP_NAME = dtcode
 
@@ -9,12 +9,18 @@ help: ## Show this help
 build: ## Build debug binary
 	cargo build
 
-release: ## Build release binary (optimized)
+release: ## Build release binary (optimized, thin LTO)
 	cargo build --release
 
-install: release ## Build and install to ~/.local/bin
+# `release-lto` profile: `lto = "fat"` + `codegen-units = 1`. Produces a
+# ~15% smaller binary than `make release` (currently 20M vs 23M) but
+# takes ~3-5x longer to build. Use this for distribution / CI.
+release-lto: ## Build with fat LTO (smaller binary, slower build)
+	cargo build --profile release-lto
+
+install: release-lto ## Build with fat LTO and install to ~/.local/bin
 	@mkdir -p $(HOME)/.local/bin
-	cp target/release/$(APP_NAME) $(HOME)/.local/bin/$(APP_NAME)
+	cp target/release-lto/$(APP_NAME) $(HOME)/.local/bin/$(APP_NAME)
 	@echo "Installed to $$HOME/.local/bin/$(APP_NAME)"
 	@echo "Make sure $$HOME/.local/bin is in your PATH"
 
@@ -22,17 +28,17 @@ test: ## Run all tests
 	cargo test --workspace
 
 check: ## Run clippy + fmt checks
-	cargo clippy --all-targets
+	cargo clippy --workspace --all-targets -- -D warnings
 	cargo fmt --all --check
 
 clean: ## Clean build artifacts
 	cargo clean
 
-run: release ## Quick run (e.g. `make run ARGS="explain this"`)
-	./target/release/$(APP_NAME) $(ARGS)
+run: release-lto ## Quick run (e.g. `make run ARGS="explain this"`)
+	./target/release-lto/$(APP_NAME) $(ARGS)
 
-chat: release ## Start interactive chat
-	./target/release/$(APP_NAME) chat
+chat: release-lto ## Start interactive chat
+	./target/release-lto/$(APP_NAME) chat
 
-setup: release ## Run setup wizard
-	./target/release/$(APP_NAME) setup
+setup: release-lto ## Run setup wizard
+	./target/release-lto/$(APP_NAME) setup

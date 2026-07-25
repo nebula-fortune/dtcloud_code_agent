@@ -17,6 +17,21 @@ pub trait AgentFactory: Send + Sync {
     fn build(&self, session_id: &str) -> Result<Agent>;
 }
 
+/// Read-only snapshot of session pool health. Returned by
+/// [`SessionManager::stats`] and serialised as JSON for the
+/// `/api/admin/stats` HTTP endpoint.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionStats {
+    /// Total agents currently in the pool (idle + busy).
+    pub total_sessions: usize,
+    /// Agents currently running a turn (lock held by another task).
+    pub busy_sessions: usize,
+    /// Agents parked in the pool, lock acquirable.
+    pub idle_sessions: usize,
+    /// Configured cap; `None` = unbounded.
+    pub max_sessions: Option<usize>,
+}
+
 struct PoolState {
     agents: HashMap<String, Arc<Mutex<Agent>>>,
     last_access: HashMap<String, Instant>,
@@ -48,6 +63,32 @@ impl SessionManager {
 
     pub async fn ids(&self) -> Vec<String> {
         self.state.lock().await.agents.keys().cloned().collect()
+    }
+
+    /// Aggregate health snapshot for the `/api/admin/stats` endpoint and
+    /// any future ops monitoring. Read-only — locks the pool briefly to
+    /// count live agents and report the configured cap, then returns
+    /// without holding the lock across any I/O.
+    ///
+    /// `idle` = agents whose lock is currently acquirable (i.e. no turn in
+    /// flight); `busy` = the complement. The split lets a monitoring
+    /// dashboard distinguish "100 sessions parked" from "100 sessions
+    /// actively burning tokens" — same `len`, very different ops story.
+    pub async fn stats(&self) -> SessionStats {
+        let state = self.state.lock().await;
+        let total = state.agents.len();
+        let mut busy = 0usize;
+        for arc in state.agents.values() {
+            if arc.try_lock().is_err() {
+                busy += 1;
+            }
+        }
+        SessionStats {
+            total_sessions: total,
+            busy_sessions: busy,
+            idle_sessions: total.saturating_sub(busy),
+            max_sessions: self.max_sessions,
+        }
     }
 
     pub async fn get_or_create(&self, session_id: &str) -> Result<Arc<Mutex<Agent>>> {
@@ -366,5 +407,33 @@ mod tests {
         // The Arc clone keeps the agent alive regardless:
         drop(_guard);
         assert!(mgr.evict("live").await, "evictable once idle");
+    }
+
+    #[tokio::test]
+    async fn stats_reports_total_busy_idle_and_max() {
+        // Cap=2 so we can pin down the max field. Seed two idle agents.
+        let mgr = SessionManager::with_max_sessions(Arc::new(CountingFactory::new()), 2);
+        let _ = mgr.get_or_create("a").await.unwrap();
+        let _ = mgr.get_or_create("b").await.unwrap();
+
+        // Before any turn: total=2, busy=0, idle=2.
+        let s0 = mgr.stats().await;
+        assert_eq!(s0.total_sessions, 2);
+        assert_eq!(s0.busy_sessions, 0);
+        assert_eq!(s0.idle_sessions, 2);
+        assert_eq!(s0.max_sessions, Some(2));
+
+        // Hold one lock → that agent moves to busy.
+        let a = mgr.get_or_create("a").await.unwrap();
+        let _g = a.lock().await;
+        let s1 = mgr.stats().await;
+        assert_eq!(s1.total_sessions, 2);
+        assert_eq!(s1.busy_sessions, 1);
+        assert_eq!(s1.idle_sessions, 1);
+
+        // Cap=None → unbounded.
+        let unbounded = SessionManager::new(Arc::new(CountingFactory::new()));
+        let s2 = unbounded.stats().await;
+        assert_eq!(s2.max_sessions, None);
     }
 }

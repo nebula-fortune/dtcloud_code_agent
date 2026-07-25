@@ -182,7 +182,7 @@ impl Agent {
                     tool_call_id: Some(tc.id.clone()),
                     is_error: Some(false),
                 };
-                self.persist_message(&msg).await;
+                self.persist_message(&msg);
                 self.session.push(msg);
                 self.loop_guard
                     .record(&tc.name, &tc.arguments, &content, true);
@@ -206,7 +206,7 @@ impl Agent {
                     tool_call_id: Some(tc.id.clone()),
                     is_error: Some(true),
                 };
-                self.persist_message(&msg).await;
+                self.persist_message(&msg);
                 self.session.push(msg);
                 self.loop_guard
                     .record(&tc.name, &tc.arguments, &error, false);

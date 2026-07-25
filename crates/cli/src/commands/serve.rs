@@ -222,6 +222,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/tools", get(tools_handler))
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
         .route("/api/modes", get(list_modes_handler))
+        .route("/api/admin/stats", get(admin_stats_handler))
         .layer(axum::middleware::from_fn(crate::webui::require_session));
 
     // Asset router — accepts EITHER a valid session cookie OR an
@@ -247,6 +248,24 @@ async fn health() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION")
+    }))
+}
+
+/// Admin health snapshot: live session counts, busy vs idle split, pool
+/// capacity. Useful for ops dashboards and CI smoke tests; not user-facing.
+/// Gated by the same session-cookie middleware as the chat endpoints so
+/// unauthenticated probes can't enumerate session counts.
+async fn admin_stats_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let stats = state.manager.stats().await;
+    axum::Json(serde_json::json!({
+        "sessions": {
+            "total": stats.total_sessions,
+            "busy": stats.busy_sessions,
+            "idle": stats.idle_sessions,
+            "max": stats.max_sessions,
+        }
     }))
 }
 

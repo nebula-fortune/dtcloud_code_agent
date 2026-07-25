@@ -510,6 +510,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap_complete"
+version = "4.6.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db8b397918185f0161ff3d6fcaa9e4bfc09b8367caf6e1d4a2848e5477ed027b"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "clap_derive"
 version = "4.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -825,6 +834,7 @@ dependencies = [
  "base64",
  "chrono",
  "clap",
+ "clap_complete",
  "crossterm",
  "ctrlc",
  "dtcloud-code-config",
@@ -1004,6 +1014,7 @@ dependencies = [
  "dtcloud-code-memory",
  "dtcloud-code-permission",
  "glob",
+ "memchr",
  "once_cell",
  "regex",
  "serde",

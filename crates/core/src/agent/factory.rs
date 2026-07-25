@@ -27,6 +27,11 @@ pub(crate) fn empty_state(
     if !config.session_id.is_empty() {
         std::env::set_var("DTCLOUD_CODE_SESSION_ID", &config.session_id);
     }
+    // Initialise the global message batcher on first agent construction.
+    // Idempotent — repeated calls across many agents in serve/feishu/chat
+    // are no-ops. Spawns one background task per process, lifetime tied
+    // to the runtime.
+    super::batcher::init();
     Agent {
         // wiring
         provider,

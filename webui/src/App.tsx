@@ -1,12 +1,32 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense, lazy } from "react";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
-import { ChatPanel } from "./components/chat/ChatPanel";
 import { useTheme } from "./hooks/useTheme";
 import { useSession } from "./hooks/useSession";
 import type { SidebarPanel, AppMode } from "./types";
+
+// Code splitting: the chat panel is the heaviest module (useChat hook +
+// MessageBubble + streaming state machine + Markdown renderer). Lazy-load
+// it so the initial paint only ships the title / activity bar / status
+// bar / placeholder editor. The Suspense fallback shows a "Loading chat…"
+// placeholder while the chunk is being fetched (dev) or parsed (prod).
+//
+// Vite's rollup auto-splits the lazy() import into a separate chunk; the
+// cost shows up as one extra HTTP request on first session open, not on
+// the initial bundle. The chat chunk also gets preloaded in the
+// background as soon as the user lands on the page (see the link rel
+// in index.html) so the first interaction doesn't pay the latency.
+const ChatPanel = lazy(() => import("./components/chat/ChatPanel").then((m) => ({ default: m.ChatPanel })));
+
+function ChatPanelFallback() {
+  return (
+    <aside className="w-96 bg-surface border-l border-border shrink-0 min-w-0 flex items-center justify-center text-muted text-sm">
+      Loading chat…
+    </aside>
+  );
+}
 
 export function App() {
   const [mode, setMode] = useState<AppMode>("build");
@@ -68,10 +88,14 @@ export function App() {
             </div>
           </main>
 
-          {/* AI Chat Panel */}
-          <aside className="w-96 bg-surface border-l border-border shrink-0 min-w-0">
-            <ChatPanel key={sessionId ?? "loading"} sessionId={sessionId ?? ""} onNewSession={startNew} />
-          </aside>
+          {/* AI Chat Panel (lazy-loaded chunk) */}
+          <Suspense fallback={<ChatPanelFallback />}>
+            <ChatPanel
+              key={sessionId ?? "loading"}
+              sessionId={sessionId ?? ""}
+              onNewSession={startNew}
+            />
+          </Suspense>
         </div>
 
         <StatusBar mode={mode} />

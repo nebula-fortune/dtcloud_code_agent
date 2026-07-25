@@ -264,6 +264,79 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Append a batch of `(session_id, message)` pairs in a single SQLite
+/// transaction. The caller must pre-group by session id (the batch writer
+/// in `agent/mod.rs` already does this); all rows for one session land in
+/// one transaction so the per-row `SELECT MAX(seq) + INSERT` pair runs once
+/// per session per batch instead of once per message.
+///
+/// On any per-session error, the whole transaction is rolled back and the
+/// error returned to the caller; no partial writes. The single-row
+/// `append_message` remains for callers that genuinely need one-at-a-time
+/// semantics (e.g. test fixtures).
+pub fn append_messages_batch(items: &[(String, Message)]) -> std::io::Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    with_db(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        // Group by session_id so each session gets one MAX(seq) query
+        // followed by N inserts in a single transaction.
+        let mut groups: std::collections::HashMap<&str, &Message> =
+            std::collections::HashMap::new();
+        for (id, msg) in items {
+            // HashMap::insert overwrites with the latest — we only need
+            // any message per group for the seq lookup, then we insert
+            // all of them in pass 2 below.
+            groups.entry(id.as_str()).or_insert(msg);
+        }
+        for id in groups.keys() {
+            let max: Option<i64> = tx
+                .query_row(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM sessions WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .ok()
+                .flatten();
+            let next_seq_start = max.unwrap_or(1);
+            for (next_seq, (item_id, msg)) in (next_seq_start..)
+                .zip(items.iter().filter(|(i, _)| i.as_str() == *id))
+            {
+                let tool_calls = serde_json::to_string(&msg.tool_calls).unwrap_or_default();
+                let is_error = i32::from(msg.is_error.unwrap_or(false));
+                let role_str = match msg.role {
+                    crate::message::Role::User => "user",
+                    crate::message::Role::Assistant => "assistant",
+                    crate::message::Role::Tool => "tool",
+                    crate::message::Role::System => "system",
+                };
+                tx.execute(
+                    "INSERT INTO sessions (id, seq, role, content, tool_calls, tool_call_id, is_error)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![
+                        item_id,
+                        next_seq,
+                        role_str,
+                        &msg.content,
+                        &tool_calls,
+                        msg.tool_call_id.as_deref().unwrap_or(""),
+                        is_error,
+                    ],
+                )?;
+            }
+            tx.execute(
+                "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(())
+}
+
 /// Load all messages from a session, in order.
 pub fn load_session(id: &str) -> std::io::Result<Vec<Message>> {
     with_db(|conn| {
@@ -645,6 +718,45 @@ mod tests {
         assert_eq!(msgs.len(), 5);
         assert_eq!(msgs[2].content, "msg 2");
         delete_session(&sid).unwrap();
+    }
+
+    #[test]
+    fn append_messages_batch_round_trip() {
+        // Batched append: N messages across two sessions land in one
+        // transaction, in the original order, with contiguous seq numbers
+        // per session.
+        let sid_a = format!("batch-a-{}", new_session_id());
+        let sid_b = format!("batch-b-{}", new_session_id());
+        let mk = |c: &str| Message {
+            role: Role::User,
+            content: c.to_string(),
+            tool_calls: vec![],
+            tool_call_id: None,
+            is_error: None,
+        };
+        let items = vec![
+            (sid_a.clone(), mk("a1")),
+            (sid_a.clone(), mk("a2")),
+            (sid_b.clone(), mk("b1")),
+            (sid_a.clone(), mk("a3")),
+        ];
+        append_messages_batch(&items).unwrap();
+        let a = load_session(&sid_a).unwrap();
+        let b = load_session(&sid_b).unwrap();
+        assert_eq!(a.len(), 3, "session A must have 3 messages");
+        assert_eq!(a[0].content, "a1");
+        assert_eq!(a[1].content, "a2");
+        assert_eq!(a[2].content, "a3");
+        assert_eq!(b.len(), 1, "session B must have 1 message");
+        assert_eq!(b[0].content, "b1");
+        delete_session(&sid_a).unwrap();
+        delete_session(&sid_b).unwrap();
+    }
+
+    #[test]
+    fn append_messages_batch_empty_is_noop() {
+        // Empty input must not touch the DB (no transaction, no error).
+        append_messages_batch(&[]).unwrap();
     }
 
     #[test]

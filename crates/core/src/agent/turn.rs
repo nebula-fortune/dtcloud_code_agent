@@ -1,0 +1,215 @@
+//! The agent turn: the main loop that drives provider → tool calls → ... → finish.
+//!
+//! Single entry point: [`Agent::run`] (which scopes `Agent::run_inner` under
+//! the `SESSION_ID` task-local so concurrent agents in serve/feishu don't
+//! see each other's session ids). This file is the per-turn state machine:
+//!
+//! 1. Push the user message, gate it through `UserPromptSubmit` hooks.
+//! 2. Loop: build a `Request`, stream from the provider, dispatch tool
+//!    calls, post-process tool results via `truncate::post_process_tool_results`.
+//! 3. On empty-tool round, inject the verify nudge (when files were
+//!    edited) and the auto-mode self-eval prompt, then return.
+//!
+//! The methods it calls (`drain_stream`, `handle_tool_calls`, `maybe_compact`,
+//! `execute_subagent`) all live in `dispatch.rs` / `subagent.rs` — `turn.rs`
+//! is the orchestrator, not the executor.
+
+use super::Agent;
+use super::StreamEvent;
+use crate::error::{CoreError, Result};
+use crate::message::Message;
+use crate::provider::Request;
+
+impl Agent {
+    /// The per-turn agent loop. See module docs for the full protocol.
+    pub(crate) async fn run_inner(&mut self, input: &str) -> Result<()> {
+        let mut user_msg = Message::user(input);
+        // ── UserPromptSubmit hook gate ──
+        // Allows hooks bound to `user_prompt_submit` to inject context, block
+        // the prompt, or warn before the message reaches the LLM.
+        if let Some(exe) = &self.hook_executor {
+            let cwd = std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
+            match exe.run_user_prompt_submit(&ctx).await {
+                crate::hook::UserPromptHookResult::Inject(extra) => {
+                    if !extra.is_empty() {
+                        user_msg.content.push_str("\n\n---\n\n");
+                        user_msg.content.push_str(&extra);
+                    }
+                }
+                crate::hook::UserPromptHookResult::Block(reason) => {
+                    return Err(CoreError::ToolError(format!(
+                        "User prompt blocked by hook: {reason}"
+                    )));
+                }
+                crate::hook::UserPromptHookResult::Warning(msg) => {
+                    eprintln!("⚠ hook warning: {msg}");
+                }
+                crate::hook::UserPromptHookResult::Continue => {}
+            }
+        }
+        self.persist_message(&user_msg);
+        self.session.push(user_msg);
+        // Per-user-message boundary: clear the cross-batch loop guard window
+        // so repeats from the prior turn don't bleed into this one.
+        self.loop_guard.clear();
+        // Per-skill tool ACL is also per-turn: clear so the prior turn's
+        // active skill whitelist doesn't bleed into this one (对标参仓 turn
+        // runner `allowed_tools` being per-turn, not session-global).
+        self.active_skill_acl = None;
+        // Per-turn edited-files tracker and verify-injected flag: clear so
+        // edits / verify nudges from the prior turn don't bleed into this one
+        // (对标参仓 `files_edited_this_turn` / `verify_injected` clear at
+        // turn boundary).
+        self.files_edited_this_turn.clear();
+        self.verify_injected = false;
+        self.auto_eval_injected = false;
+        // Per-turn boundary: reset the runaway detector so
+        // autoregressive-repeats from the prior turn don't bleed in.
+        self.runaway_detector.reset();
+        let mut step = 0u32;
+
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            if self.config.max_steps > 0 && step >= self.config.max_steps {
+                return Err(CoreError::MaxStepsExceeded);
+            }
+            step += 1;
+
+            let request = Request {
+                messages: self.session.messages_arc(),
+                tools: self.tool_registry.schemas(),
+                model: self.model_override.clone(),
+                reasoning_effort: self.reasoning_effort,
+            };
+
+            let mut rx = self
+                .provider
+                .stream(request, self.cancel.clone())
+                .await?;
+            self.total_rounds = self.total_rounds.saturating_add(1);
+
+            let (text, tool_calls) = self.drain_stream(&mut rx).await?;
+            if self
+                .quota_enforcer
+                .as_ref()
+                .is_some_and(crate::quota_log::QuotaEnforcer::is_over_quota)
+            {
+                let warning = "quota exceeded for this window; continuing would exceed user's configured limit";
+                self.emit(StreamEvent::TextDelta(warning.to_string()));
+                let msg = Message::assistant(warning);
+                self.persist_message(&msg);
+                self.session.push(msg);
+                return Err(CoreError::QuotaExceeded);
+            }
+            if self.chunk_tx.is_none() {
+                eprintln!();
+            }
+
+            self.maybe_compact().await?;
+
+            if tool_calls.is_empty() {
+                // Turn-end verify nudge: if the model edited files this turn
+                // but never ran a successful bash/build command afterwards, ask
+                // it to verify its work before declaring success. Mirrors the
+                // reference agent `should_verify` + `inject_verify_prompt`
+                // invariant — prevents the "edit then immediately stop" pattern
+                // that leaves type errors / missing imports uncaught. The nudge
+                // is injected as a user message so the model sees it and runs
+                // another LLM round to act on it; we only inject once per turn.
+                if self.should_verify(step) {
+                    self.inject_verify_prompt();
+                    continue;
+                }
+                let msg = Message::assistant(&text);
+                self.persist_message(&msg);
+                self.session.push(msg);
+                self.emit(StreamEvent::Done);
+
+                // ── Auto mode: self-evaluate and continue ──
+                // When auto_mode is enabled, the agent asks itself whether the
+                // task is complete. The model replies "YES <summary>" or
+                // "NO <what remains>". We parse that answer: YES ends the turn,
+                // NO loops back for another working round. A max-step cap plus
+                // the `auto_eval_injected` flag prevent infinite loops and
+                // re-injecting the eval prompt forever.
+                if self.config.auto_mode && step < self.config.max_steps.max(20) {
+                    // If we already injected an eval prompt last round, the
+                    // current `text` is the model's YES/NO answer — inspect it
+                    // instead of injecting again.
+                    if self.auto_eval_injected {
+                        let first_line = text.lines().next().unwrap_or("").trim();
+                        if first_line.to_ascii_uppercase().starts_with("YES") {
+                            // Model confirmed completion — finish the turn.
+                            return Ok(());
+                        }
+                        // NO (or unparseable): model should keep working. Clear
+                        // the flag so a subsequent empty round re-evaluates.
+                        self.auto_eval_injected = false;
+                        // Push the assistant's YES/NO answer to history so the
+                        // next round sees the self-assessment in context.
+                        let ans = Message::assistant(&text);
+                        self.persist_message(&ans);
+                        self.session.push(ans);
+                        continue;
+                    }
+                    // First empty round this turn: ask the model to self-evaluate.
+                    let eval_prompt = "\
+[SYSTEM: Self-evaluation required. Has the user's original task been fully \
+completed? Consider all aspects of the request. Reply with EXACTLY one line:
+- If COMPLETE: \"YES <summary of what was done>\"
+- If NOT complete: \"NO <what remains to be done>\"]";
+                    let eval_msg = Message::user(eval_prompt);
+                    self.session.push(eval_msg);
+                    self.auto_eval_injected = true;
+                    continue;
+                }
+                return Ok(());
+            }
+
+            let msg = Message::assistant_with_tool_calls(&text, tool_calls.clone());
+            self.persist_message(&msg);
+            self.session.push(msg);
+
+            // Render to stderr only in non-streaming mode (one-shot `run` /
+            // `--simple`). When a chunk sender is attached (serve / TUI), the
+            // structured StreamEvent channel is the sole output path and we
+            // must not pollute stderr.
+            let render = self.chunk_tx.is_none();
+            self.handle_tool_calls(&tool_calls).await?;
+            // Per-turn tool-output truncation: cap each result by its tool's
+            // rules (read_file exempt, bash universal caps, web_fetch 150-line)
+            // + enforce a per-turn budget so multi-read turns show the model
+            // consistent fragments rather than different truncated slices each
+            // re-read (对标参仓 `ctx/truncate::post_process_tool_results`). The
+            // swap is atomic — we replace the whole session message vec with the
+            // truncated version so the next LLM round sees uniform caps applied.
+            // `context_window` 0 = use the 32K defensive floor (truncation still
+            // protects long sessions when the provider hasn't reported a window).
+            {
+                let ctx_window = if self.config.context_window == 0 {
+                    32_000
+                } else {
+                    self.config.context_window as usize
+                };
+                // current_tool_name: fallback for orphaned results with no
+                // paired ATC in the vec (defensive — shouldn't happen in the
+                // run loop but truncate must not panic on it).
+                let current_tool_name = tool_calls.last().map(|tc| tc.name.as_str()).unwrap_or("");
+                crate::truncate::post_process_tool_results(
+                    self.session.messages_mut(),
+                    tool_calls.len(),
+                    current_tool_name,
+                    ctx_window,
+                );
+            }
+            if render {
+                eprintln!();
+            }
+        }
+    }
+}

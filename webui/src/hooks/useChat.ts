@@ -92,8 +92,17 @@ export function useChat(sessionId: string) {
 
   // On unmount (e.g. New Session remount): abort the local stream and cancel
   // the old session's server-side turn so it doesn't keep running.
+  //
+  // `isMountedRef` is the **race-fix** half of this cleanup: an rAF callback
+  // already in flight at unmount time can still fire AFTER React has torn
+  // down the component, calling setState on a detached instance (modern
+  // React swallows it but the queued work still runs to completion and
+  // holds a strong ref to the closed-over state). The flag is checked at
+  // every commit point so a race-window setState simply no-ops.
+  const isMountedRef = useRef(true);
   useEffect(() => {
     return () => {
+      isMountedRef.current = false;
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
@@ -118,6 +127,11 @@ export function useChat(sessionId: string) {
     if (rafIdRef.current !== null) return;
     const flush = () => {
       rafIdRef.current = null;
+      // Race fix: if the component unmounted between scheduling and firing
+      // (e.g. user clicked New Session mid-stream), the cleanup cancelled
+      // our rAF but the browser may have already begun executing the
+      // callback. Bail before any setState.
+      if (!isMountedRef.current) return;
       const pending = pendingTextRef.current;
       // Skip setState if nothing actually changed since the last frame —
       // `setStreamingContent` would still bail out via React's Object.is,

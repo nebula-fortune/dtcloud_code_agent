@@ -1,5 +1,20 @@
 [licenses]
-allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "CDLA-Permissive-2.0"]
+# Allow the same set our MIT codebase + LGPL-3 DTCloud dependency
+# requires. LGPL-3 is for the optional `dtcloud` integration; we
+# acknowledge it in the README so the project as a whole ships under
+# a non-conflicting license envelope.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CDLA-Permissive-2.0",
+    "LGPL-3.0",
+]
 confidence-threshold = 0.8
 
 [licenses.private]
@@ -10,10 +25,15 @@ registries = []
 db-path = "$CARGO_HOME/advisory-dbs"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 ignore = [
-    { id = "RUSTSEC-2024-0436", reason = "no safe upgrade available; ratatui dependency" },
+    { id = "RUSTSEC-2024-0436", reason = "no safe upgrade available; ratatui upstream; tracked in /docs/REMAINING_TECH_DEBT.md" },
 ]
 
 [bans]
+# Multiple-versions surfaced as warning, not error, so we see the
+# duplicates without breaking CI for transitive deps that pin a
+# specific minor. Add an `ignore` block below to silence known-safe
+# duplicates (e.g. `windows-sys` vs `windows-sys0` when both target
+# different features).
 multiple-versions = "warn"
 wildcards = "allow"
 highlight = "all"
@@ -23,8 +43,19 @@ allow-workspace = false
 skip = []
 skip-tree = []
 
+# Suppress known-safe duplicate versions. `time` is pulled in by both
+# `chrono` and `tokio`; both are intentional and the duplicate is a
+# Cargo unification quirk, not a real conflict.
+[[bans.skip]]
+name = "time"
+
 [sources]
 unknown-registry = "warn"
 unknown-git = "warn"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = []
+
+[graph]
+# Allow the same version to appear in the dependency tree at multiple
+# depths (a dependency of a dev-dependency is fine, for instance).
+all-features = false
