@@ -2,6 +2,95 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [0.3.0] — 2026-07-23 — 额度追踪 + WebUI 加固 + 5 轮审计扫荡
+
+5 轮审计 74 个 commit。一次真正的新功能（LLM 额度追踪）、一个 WebUI breaking change，加上几十个 bug / regression 修复。
+
+### Breaking changes
+
+- **WebUI 现在需要认证**（`caa42f1e`）。`consume_token()` 之前会在 bootstrap token 路径上关闭认证，绑定非 loopback 时 `/api/*` 全暴露。已替换为 bootstrap → session-cookie 交换 + Axum middleware。**任何打 WebUI 的自动化必须先用 bootstrap token 换 session。** 非 loopback 绑定需要新 flag `--allow-public-bind`；CLI 默认会打印明显警告。
+
+### 新功能：LLM token 额度追踪
+
+面向用户的额度系统：按模型限 token 用量，让模型在对话中能查自己的剩余预算。
+
+- **`config::quota::QuotaConfig`** — `[quota.<model>]` TOML 段，`WindowType::{Rolling | NaturalHour | NaturalWeek}`
+- **`core::quota_log::UsageLog`** — append-only `~/.dtcloud-code/usage.jsonl`，旋转（保留最近 10K 条）；`append_quiet`（生产路径，warn-and-continue）和 `append_strict`（测试路径）
+- **`Agent::with_quota_log(...)`** — 每个 `Chunk::Usage` 自动持久化
+- **`check_quota` 工具** — 模型可调用；`{"model": "..."}` 返回剩余窗口/周 token + 百分比
+- **`/usage` 斜杠命令** — 用户视角；当前模型 + 所有已配置模型的进度条
+- **可选 enforcement** — 当 `[quota].enforcement = true`，agent 到达限额时中止并返回 "quota exceeded" 消息
+- **Provider alias 启发式** — `Provider::short_alias()` 去掉 `-YYYYMMDD`，这样 `[quota.claude-3-5-sonnet]` 能匹配 `model = "claude-3-5-sonnet-20240620"`
+
+### 新功能：MCP 插件 runtime
+
+`crates/plugin/`（1048 行）真正接入了 `setup_provider_and_registry`。stdio + HTTP 传输，真实的 `McpClient::connect_*`，真实往返 `initialize / tools/list / tools/call`，每 server 可配 `call_timeout_seconds`，并发连接。
+
+### Agent 核心
+
+- **`Agent::run_inner` 拆分** — `dispatch_tool_call` + `drain_stream` + `maybe_compact`（`d3effdcf`）
+- **`dtcloud.rs` 拆分** — 单文件 3359 行拆成 `git` / `meta` / `pin` / `update` / `init` / `company_ai_rules`（`e4392d68`）
+- **所有持久化走 atomic write** — `auth.json`、`session_store::last_session`、`dtcloud-meta.json`、`.dtcloud-lock`、`usage.jsonl`、`auth.rs::save_store`。0600 默认；`atomic_write_with_mode` 的 tmpreplace 模式
+- **SSE 取消终于能用** — `provider-{claude,openai}::stream` 响应 `CancellationToken`，Ctrl-C 真的能中断流（`c8838f45`）
+- **流式截断单次遍历** — `truncate_output` 和 `truncate_generic` 都单次走完（M8）
+- **`handle_slash_command` 拆 `Slash` enum + `parse_slash` + `run_slash`**（`fab7e8d9`）
+- **Memory OnceLock + 一次性 purge** — `Memory::load()` 缓存；`entries` 上限 5000；`sessions` 超 90 天清；`archived_messages` 与 sessions 一起清
+- **auto-distill 真正能触发** — 持久化 `~/.dtcloud-code/distill-meta.json`，`interval_days` 强制；chat + TUI 共享触发（`cc6d2486`）
+- **LSP 客户端池** — `(server, project_root)` 键化，跨查询复用，stdout EOF 自动 respawn（`0903ac26`）
+- **workspace 符号锚点** — 语言感知 Rust/C#/Go/Java/JS 检测，有界递归扫描排除 `target/` / `node_modules/`（`f7063fda`）
+
+### WebUI
+
+- 流式 markdown 从 O(N²) 变 O(1)：delta 合并到 requestAnimationFrame，流中按纯文本渲染，最终 markdown 完成后渲染，历史 `MessageBubble` memoize（`3e388273`）
+- 删 fallback SPA parser，改用 bundler 自带 escape 流水线；静态资源路由加 CSP `default-src 'self'`（`79eb93f6`）
+- Bootstrap → session-cookie 交换；cookie 是 `HttpOnly` + `SameSite=Lax`
+
+### CLI
+
+- **`--goal` 语义对齐文档** — `Option<String>` sentinel 换 `enum GoalSelection::{Create{...}, Resume{...}}`；`--goal "fix the login bug"` 现在创建（之前报 error）；`--goal "new"` sentinel 删除（`7e328c20`）
+- **`--goal-mode`** 改 `Option<String>` resume（`cb39f41f`）
+- **`/bg`、`/distill`、`task_run` 响应 Ctrl-C** — `task_run` 装 `ctrlc::set_handler` 并把 cancellation 传给子 task（`d3b7984f`、`c52b9fb`）
+- **插件 dedupe collision 写到 stderr** — 用户可见，不只是 `tracing::warn!`（`bd253f11`）
+
+### 安全
+
+- **OAuth bearer 不再 world-readable** — `atomic_write_with_mode` 默认 0600；旧 0644 文件在 rewrite 时 chmod（`f002e263`）
+- **Provider 4xx/5xx body 脱敏再到 LLM** — `core::util::redact_secrets` 脱 `Authorization`、`x-api-key`、`sk-…`、`KEY=value`（`385d80a2`、`217b140f`）
+- **`apply_patch` body-path 检查** — `+++ b/<path>` 指向沙箱外时直接拒（`1c4bd685`）
+- **Bash remote 命令正确加引号** — `ssh '<command>'` + `'\''` 转义；`|` / `;` / `$` 都能用了（`5416bacf`）
+- **`HOME` unset** — 统一 `dtcloud_data_dir()` helper；warn-and-skip 应用到全部 5 个之前静默写 cwd 的地方（`bde0bebb`）
+- **`usage.jsonl` 0o600** — round-3 chmod 模式应用到额度日志（`b5d75a5d`）
+- **URL regex 在 shell 元字符停** — `;|(&` 加进 stop class（`da3c97b4`）
+- **Git SSH 检测覆盖 `git archive` / `git ls-remote`** — 关掉 user@host egress 漏洞（`d0b17d92`）
+
+### 测试卫生
+
+- `#[serial_test::serial]` 加到 `config::types`、`config::loader`、`memory::lib` 里所有改 env 的测试（`4f1c7b83` + batch-5 fixup `c52b9fb`）— 干掉 `HOME` / `FEISHU_APP_*` 的并行测试竞争
+- 0 测试覆盖的模块补测试：`dtcloud_scaffold`（4 个）、`dtcloud.rs` 更新、quota_log、check_quota、agent quota enforcement
+
+### 其他修复
+
+- `redact_secrets` 接入 bash stdout（在 LLM 看到之前）
+- `QuotaLog::is_over_quota` 不再双计数 `prompt_tokens`（batch 10 修了 round-3 引入的回归）
+- `extract_write_paths` 覆盖 `apply_patch`（所有写工具都能触发自动 commit）
+- `plugin_tools.rs` dedupe 把空格规范成下划线（对齐 `McpToolAdapter` 命名空间）
+- `truncate_generic` 和 `truncate_output` 都单次遍历
+- 删 `tui/state.rs` 里 round-2 refactor 后的 stale `#[allow(dead_code)]`
+
+### 验证
+
+- `cargo test --workspace` — **1540 通过 / 0 失败**
+- `cargo clippy --workspace --all-targets -- -D warnings` — 干净
+- WebUI `npm test` — 14 通过
+- 5 轮审计全部关闭；总账见 `docs/superpowers/progress.md`
+
+### 升级注意
+
+- **WebUI 用户**：升级后请刷新页面——启动时打印的 bootstrap tokens 现在是一次性。升级前发的 session cookies 失效。
+- **WebUI 操作员（非 loopback 绑定）**：必须显式 `--allow-public-bind`。Cookie 属性不含 TLS 保证；公网暴露需要前面挂 HTTPS 反代。
+- **`[goal]` 用户**：`"new"` sentinel 不再有效——`--goal "new"` 会报错。改成实际描述（`--goal "fix the login bug"`）。
+- **额度配置用户**：现有的 `[quota.claude-3-5-sonnet]` 单名 block 现在能自动匹配 Anthropic `-YYYYMMDD` model id，不需要 `model_alias = "..."`。
+
 ## [Unreleased] — 2026-07-17
 
 ### 并发：每 session agent 池（跨会话真并发）

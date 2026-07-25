@@ -26,7 +26,7 @@ edition = "2021"
 #   - MINOR: backward-compatible new feature (default for our per-stage work)
 #   - PATCH: backward-compatible bug fix
 #   - MAJOR: breaking API change (only on first stable 1.0.0 release commitment)
-version = "0.2.0"
+version = "0.3.0"
 rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/nebula/DeepSeek-Rust"

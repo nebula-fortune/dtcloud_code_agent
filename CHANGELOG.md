@@ -2,6 +2,96 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] — 2026-07-23 — Quota tracking + WebUI hardening + 5-round audit sweep
+
+74 commits across 5 review rounds. Major new feature (LLM quota tracking), one breaking WebUI change, and dozens of bug/regression fixes swept up in audit.
+
+### Breaking changes
+
+- **WebUI now requires authentication** (`caa42f1e`). `consume_token()` used to disable authentication on the bootstrap-token path, exposing every `/api/*` route when bound beyond loopback. Replaced with bootstrap → session-cookie exchange + Axum middleware. **Any out-of-band automation hitting the WebUI must exchange the bootstrap token first.** Binding to non-loopback requires the new `--allow-public-bind` flag; the CLI emits a loud warning either way.
+
+### New: LLM token quota tracking
+
+A user-facing quota system that lets you bound per-model token usage and gives the model a tool to read its own remaining budget mid-conversation.
+
+- **`config::quota::QuotaConfig`** — `[quota.<model>]` TOML section, `WindowType::{Rolling | NaturalHour | NaturalWeek}`
+- **`core::quota_log::UsageLog`** — append-only `~/.dtcloud-code/usage.jsonl` with rotation (keep last 10K entries); `append_quiet` (production, warn-and-continue) and `append_strict` (test) APIs
+- **`Agent::with_quota_log(...)`** — every `Chunk::Usage` is now persisted
+- **`check_quota` tool** — model-callable; `{"model": "..."}` returns remaining window / weekly tokens + percent
+- **`/usage` slash command** — user-view; progress bars for current + every configured model
+- **Opt-in enforcement** — when `[quota].enforcement = true`, the agent halts at the configured limit with a clear "quota exceeded" message instead of continuing
+- **Provider alias heuristic** — `Provider::short_alias()` strips `-YYYYMMDD` from Anthropic/OpenAI model ids so `[quota.claude-3-5-sonnet]` matches `model = "claude-3-5-sonnet-20240620"`
+
+### New: MCP plugin runtime
+
+`crates/plugin/` (1048 LOC) is now actually wired into `crates/cli/src/commands/setup_provider_and_registry`. Stdio + HTTP transports, real `McpClient::connect_*`, real round-trip `initialize / tools/list / tools/call`, configurable `call_timeout_seconds` per server, parallel server connect with bounded concurrency.
+
+### Agent core
+
+- **`Agent::run_inner` split** — `dispatch_tool_call` + `drain_stream` + `maybe_compact` (`d3effdcf`)
+- **`dtcloud.rs` split** — single 3359-line file split into `git` / `meta` / `pin` / `update` / `init` / `company_ai_rules` (`e4392d68`)
+- **Atomic writes everywhere** — `auth.json`, `session_store::last_session`, `dtcloud-meta.json`, `.dtcloud-lock`, `usage.jsonl`, `auth.rs::save_store`. Files are 0600 by default; tmpreplace pattern from `atomic_write_with_mode`
+- **SSE cancellation finally works** — `provider-{claude,openai}::stream` now respects `CancellationToken`. Ctrl-C actually interrupts mid-stream (`c8838f45`)
+- **Streaming truncation is single-pass** — both `truncate_output` and `truncate_generic` walk the string once (M8)
+- **`handle_slash_command` split into `Slash` enum + `parse_slash` + `run_slash`** (`fab7e8d9`)
+- **Memory OnceLock + once-per-process purge** — `Memory::load()` cached, `entries` capped at 5000 most-recent, `sessions` purged after 90 days, `archived_messages` purged alongside sessions
+- **Auto-distill actually fires** — persisted `~/.dtcloud-code/distill-meta.json`, `interval_days` enforced; chat + TUI share the trigger (`cc6d2486`)
+- **LSP client pool** — `(server, project_root)` keyed, cross-query reuse, auto-respawn on stdout EOF (`0903ac26`)
+- **Workspace symbol anchors** — language-aware Rust/C#/Go/Java/JS detection, bounded recursive scan excluding `target/` / `node_modules/` (`f7063fda`)
+
+### WebUI
+
+- Streaming markdown rendering went from O(N²) to O(1): deltas coalesced into requestAnimationFrame, plain-text rendering while streaming, final markdown on completion, historical `MessageBubble` memoized (`3e388273`)
+- Fallback SPA parser **deleted** in favor of the bundler's escape pipeline; CSP `default-src 'self'` enforced on the static asset route (`79eb93f6`)
+- Bootstrap → session-cookie exchange; long-lived cookie is `HttpOnly` + `SameSite=Lax`
+
+### CLI
+
+- **`--goal` semantics match docs** — replaced `Option<String>` sentinel with `enum GoalSelection::{Create{...}, Resume{...}}`; `--goal "fix the login bug"` now creates (previously errored); `--goal "new"` sentinel removed (`7e328c20`)
+- **`--goal-mode`** now takes `Option<String>` and resumes by id (`cb39f41f`)
+- **`/bg`, `/distill`, `task_run` respect Ctrl-C** — `task_run` installs a `ctrlc::set_handler` and propagates cancellation to child tasks (`d3b7984f`, `c52b9fb`)
+- **Plugin dedupe collision warns to stderr** — visible to users, not just `tracing::warn!` (`bd253f11`)
+
+### Security
+
+- **OAuth bearer no longer world-readable** — `atomic_write_with_mode` defaults 0600; pre-existing 0644 files get chmod on rewrite (`f002e263`)
+- **Provider 4xx/5xx body redacted before reaching LLM** — `core::util::redact_secrets` strips `Authorization`, `x-api-key`, `sk-…`, `KEY=value` patterns (`385d80a2`, `217b140f`)
+- **`apply_patch` body-path check** — patches whose `+++ b/<path>` headers point outside the sandbox are rejected (`1c4bd685`)
+- **Bash remote commands properly quoted** — `ssh '<command>'` with `'\''` escaping; `|` / `;` / `$` now work (`5416bacf`)
+- **`HOME` unset** — unified `dtcloud_data_dir()` helper; warn-on-skip pattern applied to all 5 sites that previously silently wrote to `cwd` (`bde0bebb`)
+- **`usage.jsonl` mode 0o600** — round-3 chmod pattern applied to the quota log (`b5d75a5d`)
+- **URL regex stops at shell metachars** — `;|(&` added to the stop class (`da3c97b4`)
+- **Git SSH detection covers `git archive` / `git ls-remote`** — closes the user@host egress gap (`d0b17d92`)
+
+### Test hygiene
+
+- `#[serial_test::serial]` on every env-mutating test in `config::types`, `config::loader`, `memory::lib` (`4f1c7b83`, plus batch-5 fixup `c52b9fb`) — eliminates parallel-test races on `HOME` / `FEISHU_APP_*`
+- Test coverage added for previously zero-test modules: `dtcloud_scaffold` (4 tests), `dtcloud.rs` updates, quota_log, check_quota, agent quota enforcement
+
+### Misc fixes
+
+- `redact_secrets` reaches bash stdout before LLM sees it
+- `QuotaLog::is_over_quota` no longer double-counts `prompt_tokens` (round-3 regression fix in batch 10)
+- `extract_write_paths` now covers `apply_patch` (auto-commit fires on all write tools)
+- `plugin_tools.rs` dedupe normalizes spaces → underscores (matches `McpToolAdapter` namespace)
+- `truncate_generic` and `truncate_output` are both single-pass
+- `dtcode_modules` / `dtcloud_modules` etc. were touched to track the refactor; no behavior change
+- Stale `#[allow(dead_code)]` removed from `tui/state.rs` after round-2 refactor
+
+### Verified
+
+- `cargo test --workspace` — **1540 passed / 0 failed**
+- `cargo clippy --workspace --all-targets -- -D warnings` — clean
+- WebUI `npm test` — 14 passed
+- 5 audit rounds closed; ledger in `docs/superpowers/progress.md`
+
+### Migration notes
+
+- WebUI users: refresh the page after upgrading — bootstrap tokens printed at startup are now single-use. Existing session cookies issued before this release are invalid.
+- WebUI operators on non-loopback binds: pass `--allow-public-bind` explicitly. Cookie attributes do NOT include TLS guarantees; reverse-proxy with HTTPS is required for public exposure.
+- `[goal]` users: the `"new"` sentinel is no longer valid — `--goal "new"` errors. Pass the actual description (`--goal "fix the login bug"`).
+- Quota config users: existing single-name `[quota.claude-3-5-sonnet]` blocks now auto-match Anthropic `-YYYYMMDD` model ids without needing `model_alias = "..."`.
+
 ## [Unreleased] — 2026-07-17
 
 ### Concurrency: per-session agent pool (cross-session concurrent turns)
