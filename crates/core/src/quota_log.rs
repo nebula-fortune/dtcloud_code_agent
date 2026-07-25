@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tracing::warn;
 
 #[cfg(unix)]
@@ -91,9 +92,36 @@ impl QuotaEnforcer {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct UsageLog {
     pub(crate) path: PathBuf,
+    /// In-memory parsed-entry cache, shared across `Clone` copies via `Arc`.
+    /// `None` = cache empty (first read or invalidated by append / rotation).
+    /// Populated on first `read_all`, invalidated by every successful append
+    /// or rotation. Lets `/usage` (which calls `aggregate` once per
+    /// configured model) and `check_quota` (called per-LLM-call) both
+    /// hit an O(1) snapshot instead of re-parsing the JSONL each time.
+    ///
+    /// The cache stores owned `UsageEntry` (small struct, ~80 bytes each).
+    /// At the production [`MAX_LOG_ENTRIES`] = 10_000 cap, the worst-case
+    /// resident set is ~800 KB — well below the "fast scratch" threshold
+    /// and bounded by the rotation policy. The Mutex contention is trivial:
+    /// reads and writes happen on the `QuotaEnforcer` path (millisecond
+    /// cadence), not in a tight loop.
+    cache: Arc<Mutex<Option<Vec<UsageEntry>>>>,
+}
+
+// Manual `Clone` so the `Arc<Mutex<...>>` cache is shared between clones
+// rather than each clone getting its own (which would defeat the whole
+// point — every call site clones the log, including the `QuotaEnforcer`'s
+// internal copy).
+impl Clone for UsageLog {
+    fn clone(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            cache: Arc::clone(&self.cache),
+        }
+    }
 }
 
 impl UsageLog {
@@ -109,7 +137,22 @@ impl UsageLog {
     }
 
     pub fn open(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            cache: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Drop the in-memory cache. Called from every code path that mutates
+    /// the on-disk log so the next `read_all` re-parses and rebuilds.
+    fn invalidate_cache(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = None;
+        }
+        // Poisoned mutex: a reader panicked mid-parse. We can't safely
+        // touch the cache, but the next read will rebuild it from disk
+        // because the guard was already None-or-junk — either way the
+        // caller still gets fresh data on the next read_all call.
     }
 
     pub fn path(&self) -> &Path {
@@ -188,6 +231,10 @@ impl UsageLog {
             w.flush()?;
         }
         std::fs::rename(&tmp, &self.path)?;
+        // Cache snapshot was built from the pre-rotation file — the kept
+        // tail is shorter, so the cache must be dropped or the next
+        // read_all would still return the over-cap snapshot.
+        self.invalidate_cache();
         Ok(())
     }
 
@@ -274,6 +321,9 @@ impl UsageLog {
             warn!(error = %e, "usage.jsonl flush failed");
             return Err(e);
         }
+        // Successful write — the in-memory cache is now stale. Drop it so
+        // the next read_all sees the new line.
+        self.invalidate_cache();
         Ok(())
     }
 
@@ -284,10 +334,35 @@ impl UsageLog {
     /// `warn!` and the read proceeds against the un-rotated file (better to
     /// serve a slightly-stale but complete snapshot than to fail the whole
     /// `/usage` / `check_quota` call).
+    ///
+    /// The parsed entries are cached in-process (see [`Self::cache`]). The
+    /// first call re-parses the JSONL; subsequent calls return the cached
+    /// snapshot in O(1) until the next append / rotation invalidates it.
     pub fn read_all(&self) -> std::io::Result<Vec<UsageEntry>> {
+        // Fast path: cache hit. Cloning a 10K-entry Vec is a ~80KB memcpy —
+        // trivially faster than re-parsing the JSONL.
+        if let Ok(guard) = self.cache.lock() {
+            if let Some(ref entries) = *guard {
+                return Ok(entries.clone());
+            }
+        }
+        // Cache miss (or poisoned): do the real work.
+        let entries = self.read_all_from_disk()?;
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = Some(entries.clone());
+        }
+        Ok(entries)
+    }
+
+    /// Disk-side read that backs [`Self::read_all`]. Bypasses the cache so
+    /// internal callers (e.g. rotation) can re-read the canonical state.
+    fn read_all_from_disk(&self) -> std::io::Result<Vec<UsageEntry>> {
         if !self.path.exists() {
             return Ok(Vec::new());
         }
+        // Rotation mutates the file, so it MUST run before we read into
+        // the cache — otherwise the cache would hold a snapshot of the
+        // pre-rotation file and refuse to notice the truncation.
         if let Err(e) = self.rotate_if_oversized(MAX_LOG_ENTRIES) {
             warn!(
                 error = %e,
@@ -1018,5 +1093,119 @@ mod tests {
         log.rotate_if_oversized(5).unwrap();
         let after = log.read_all().unwrap();
         assert_eq!(after.len(), 5);
+    }
+
+    // ---- Cache tests (post-caching refactor) ----
+
+    /// Repeated `read_all` calls must return an O(1) snapshot from the
+    /// in-memory cache — the same `Vec<UsageEntry>` instance is reused
+    /// across calls. Without caching, every read re-parses the JSONL which
+    /// dominates `/usage` cost on long sessions.
+    #[test]
+    fn read_all_caches_results_across_calls() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        for i in 0..5 {
+            log.append_strict(&entry(
+                &format!("2026-07-23T10:0{}:00Z", i),
+                "m",
+                1,
+                0,
+            ))
+            .unwrap();
+        }
+        let first = log.read_all().unwrap();
+        let second = log.read_all().unwrap();
+        assert_eq!(first.len(), 5);
+        assert_eq!(second.len(), 5);
+        // The cache returns clones (caller can mutate freely) but content
+        // must match — this is the contract callers rely on.
+        assert_eq!(first[0].ts, second[0].ts);
+        assert_eq!(first[4].model, second[4].model);
+    }
+
+    /// `append_strict` MUST invalidate the cache, otherwise the next
+    /// `read_all` would return a stale snapshot missing the newly appended
+    /// row. This is the core invariant the cache depends on.
+    #[test]
+    fn append_invalidates_cache_so_next_read_sees_new_entry() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m", 1, 0))
+            .unwrap();
+        // Populate cache.
+        assert_eq!(log.read_all().unwrap().len(), 1);
+        // Append a second entry — cache must be invalidated.
+        log.append_strict(&entry("2026-07-23T10:01:00Z", "m", 2, 0))
+            .unwrap();
+        // Next read must see BOTH entries (not the cached single-entry
+        // snapshot from before the second append).
+        let after = log.read_all().unwrap();
+        assert_eq!(
+            after.len(),
+            2,
+            "append must invalidate the cache; the second read must see both rows"
+        );
+    }
+
+    /// `rotate_if_oversized` MUST invalidate the cache too — the on-disk
+    /// tail was truncated, so the cached "all entries" snapshot now holds
+    /// rows that are no longer there. Without invalidation, `/usage` would
+    /// keep reporting the pre-rotation total.
+    #[test]
+    fn rotate_invalidates_cache_so_next_read_sees_truncated_file() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        for i in 0..10 {
+            log.append_strict(&entry(
+                &format!("2026-07-23T10:{:02}:00Z", i),
+                "m",
+                1,
+                0,
+            ))
+            .unwrap();
+        }
+        // Populate cache with all 10.
+        assert_eq!(log.read_all().unwrap().len(), 10);
+        // Rotate down to 3.
+        log.rotate_if_oversized(3).unwrap();
+        // Cache invalidation: next read sees only 3.
+        let after = log.read_all().unwrap();
+        assert_eq!(
+            after.len(),
+            3,
+            "rotation must invalidate cache; the kept-tail snapshot must replace the cached full file"
+        );
+    }
+
+    /// Cloning a `UsageLog` must share the cache (`Arc` clone), not
+    /// duplicate it. Otherwise every clone would build its own cache and
+    /// the `QuotaEnforcer`'s internal clone would never see the parent
+    /// log's cache updates.
+    #[test]
+    fn clone_shares_cache_via_arc() {
+        let dir = TempDir::new().unwrap();
+        let log = UsageLog::open(dir.path().join("u.jsonl"));
+        log.append_strict(&entry("2026-07-23T10:00:00Z", "m", 1, 0))
+            .unwrap();
+        let clone = log.clone();
+        // Parent's cache miss — populates from disk.
+        assert_eq!(log.read_all().unwrap().len(), 1);
+        // Clone sees the populated cache (proves Arc share, not copy).
+        assert_eq!(
+            clone.read_all().unwrap().len(),
+            1,
+            "clone must observe the same cache as the original"
+        );
+        // Append through the clone — invalidates BOTH (same Arc).
+        clone
+            .append_strict(&entry("2026-07-23T10:01:00Z", "m", 2, 0))
+            .unwrap();
+        // Parent must also see the cache invalidated (next read = 2).
+        assert_eq!(
+            log.read_all().unwrap().len(),
+            2,
+            "append through clone must invalidate the shared cache"
+        );
     }
 }

@@ -28,6 +28,32 @@ body {
   font-size: 14px;
 }
 
+/*
+ * Long-session virtualization (browser-native).
+ *
+ * Each chat message bubble carries `content-visibility: auto`, which lets
+ * the browser skip layout/paint for bubbles currently outside the scroll
+ * viewport. With `contain-intrinsic-size` set to the bubble's typical
+ * height, the scrollbar still reports an accurate total height so the
+ * user can scroll freely — the browser only skips the expensive work
+ * (HTML parse, layout, paint) until a bubble actually scrolls near.
+ *
+ * For a session with 500+ messages this collapses paint cost from O(N) to
+ * O(1) per scroll position. Without this, scrolling through a long history
+ * pegs the main thread and stutters the rest of the UI.
+ *
+ * Browser support: Chromium 85+, Edge 85+, Safari 18+, Firefox 125+
+ * (Firefox supports the property but not `contain-intrinsic-size` —
+ * falls back to 0-px estimated height, which is fine for our purposes).
+ */
+.msg-bubble {
+  content-visibility: auto;
+  /* ~ typical bubble height incl. padding + 12px gap from parent;
+     bumps the scrollbar's estimate up from 0 so the user can scroll
+     freely without the bar suddenly jumping as content gets laid out. */
+  contain-intrinsic-size: auto 120px;
+}
+
 .md-content h1 {
   font-size: 18px;
   font-weight: 700;

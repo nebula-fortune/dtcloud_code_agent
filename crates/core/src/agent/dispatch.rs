@@ -1,0 +1,413 @@
+//! Tool dispatch: hooks, skill ACL, loop guard, sandbox, and the actual
+//! tool execution. Implements the post-stream half of the agent loop:
+//! for each `ToolCall` the model emits, decide whether to allow / block /
+//! modify, then run the tool and record the result in the session.
+//!
+//! Lives in its own file so the 300-line dispatch logic doesn't bloat the
+//! main `agent/mod.rs`. The impl block here re-enters `impl Agent` in the
+//! same module tree, so private fields and methods of `Agent` are visible
+//! without any visibility tweaks.
+
+use super::helpers::{canonical_family, extract_skill_acl};
+use super::Agent;
+use super::StreamEvent;
+use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_result};
+use crate::error::{CoreError, Result};
+use crate::message::Message;
+use crate::provider::Chunk;
+
+impl Agent {
+    pub(crate) async fn handle_tool_calls(&mut self, tool_calls: &[crate::message::ToolCall]) -> Result<()> {
+        let render = self.chunk_tx.is_none();
+        for tc in tool_calls {
+            if self.cancel.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            self.total_tool_calls = self.total_tool_calls.saturating_add(1);
+            if render {
+                eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
+                if !tc.arguments.is_empty() {
+                    eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
+                }
+            }
+            let _ = self.dispatch_tool_call(tc).await;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn dispatch_tool_call(&mut self, tc: &crate::message::ToolCall) -> Result<String> {
+        let render = self.chunk_tx.is_none();
+        let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
+            crate::loop_guard::LoopGuardDecision::Block(reason) => {
+                self.reject_tool(tc, &reason, render).await;
+                return Ok(reason);
+            }
+            crate::loop_guard::LoopGuardDecision::Allow => {
+                if let Some(acl) = self.active_skill_acl.clone() {
+                    let family = canonical_family(&tc.name);
+                    if !acl.iter().any(|allowed| {
+                        allowed.eq_ignore_ascii_case(&family)
+                            || allowed.eq_ignore_ascii_case(&tc.name)
+                    }) {
+                        let reason = format!(
+                            "tool '{}' is not in the active skill's allowed-tools whitelist (allowed: {})",
+                            tc.name,
+                            acl.join(", ")
+                        );
+                        self.reject_tool(tc, &reason, render).await;
+                        return Ok(reason);
+                    }
+                }
+                if let Some(exe) = self.hook_executor.clone() {
+                    let args_value: serde_json::Value =
+                        serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+                    let ctx = crate::hook::HookContext::for_tool(
+                        "pre_tool_use",
+                        &tc.name,
+                        &args_value,
+                        &self.config.session_id,
+                        &std::env::current_dir()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default(),
+                    );
+                    match exe.run_pre_tool_use(&tc.name, &ctx).await {
+                        crate::hook::PreHookResult::Block { reason } => {
+                            let reason = format!("hook blocked: {reason}");
+                            self.reject_tool(tc, &reason, render).await;
+                            return Ok(reason);
+                        }
+                        crate::hook::PreHookResult::Modify { args } => {
+                            let new_args = serde_json::to_string(&args)
+                                .unwrap_or_else(|_| tc.arguments.clone());
+                            if render {
+                                eprintln!("  \x1b[36m✏ hook-modify\x1b[0m {} args", tc.name);
+                            }
+                            let tc_modified = crate::message::ToolCall {
+                                id: tc.id.clone(),
+                                name: tc.name.clone(),
+                                arguments: new_args,
+                            };
+                            self.execute_tool(&tc_modified).await
+                        }
+                        crate::hook::PreHookResult::Allow => self.execute_tool(tc).await,
+                    }
+                } else {
+                    self.execute_tool(tc).await
+                }
+            }
+        };
+
+        match result {
+            Ok(content) => {
+                if let Some(exe) = self.hook_executor.clone() {
+                    let args_value: serde_json::Value =
+                        serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+                    let ctx = crate::hook::HookContext::for_tool(
+                        "post_tool_use",
+                        &tc.name,
+                        &args_value,
+                        &self.config.session_id,
+                        &std::env::current_dir()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default(),
+                    )
+                    .with_result(&content, true);
+                    exe.run_post_tool_use(&tc.name, &ctx).await;
+                }
+                if !self.webhooks.is_empty() {
+                    let payload = serde_json::json!({
+                        "event": "post_tool_use",
+                        "tool": tc.name,
+                        "success": true,
+                        "session_id": self.config.session_id,
+                        "timestamp": std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0),
+                    });
+                    let client = self
+                        .webhook_client
+                        .get_or_init(reqwest::Client::new)
+                        .clone();
+                    for url in &self.webhooks {
+                        let url = url.clone();
+                        let payload = payload.clone();
+                        let client = client.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = client
+                                .post(&url)
+                                .json(&payload)
+                                .timeout(std::time::Duration::from_secs(5))
+                                .send()
+                                .await
+                            {
+                                tracing::warn!("webhook notification failed: {e}");
+                            }
+                        });
+                    }
+                }
+                let content = if tc.name == "use_skill" {
+                    let (clean, acl) = extract_skill_acl(&content);
+                    if let Some(tools) = acl {
+                        self.active_skill_acl = Some(tools);
+                    }
+                    clean
+                } else {
+                    content
+                };
+                let args_value: serde_json::Value = if tc.arguments.is_empty() {
+                    serde_json::Value::Object(serde_json::Map::new())
+                } else {
+                    serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
+                };
+                for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
+                    let path = path.to_string_lossy().to_string();
+                    if !self.files_edited_this_turn.contains(&path) {
+                        self.files_edited_this_turn.push(path);
+                    }
+                }
+                if render {
+                    eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&content, 500));
+                }
+                self.emit(StreamEvent::ToolResult {
+                    name: tc.name.clone(),
+                    id: tc.id.clone(),
+                    result: truncate_result(&content, 2000),
+                    success: true,
+                });
+                let msg = Message {
+                    role: crate::message::Role::Tool,
+                    content: content.clone(),
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some(tc.id.clone()),
+                    is_error: Some(false),
+                };
+                self.persist_message(&msg).await;
+                self.session.push(msg);
+                self.loop_guard
+                    .record(&tc.name, &tc.arguments, &content, true);
+                Ok(content)
+            }
+            Err(e) => {
+                let error = format!("Tool error: {e}");
+                if render {
+                    eprintln!("  \x1b[31m✗\x1b[0m {e}");
+                }
+                self.emit(StreamEvent::ToolResult {
+                    name: tc.name.clone(),
+                    id: tc.id.clone(),
+                    result: error.clone(),
+                    success: false,
+                });
+                let msg = Message {
+                    role: crate::message::Role::Tool,
+                    content: error.clone(),
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some(tc.id.clone()),
+                    is_error: Some(true),
+                };
+                self.persist_message(&msg).await;
+                self.session.push(msg);
+                self.loop_guard
+                    .record(&tc.name, &tc.arguments, &error, false);
+                Err(e)
+            }
+        }
+    }
+
+    pub(crate) async fn drain_stream(
+        &mut self,
+        rx: &mut tokio::sync::mpsc::Receiver<Result<Chunk>>,
+    ) -> Result<(String, Vec<crate::message::ToolCall>)> {
+        let mut text = String::new();
+        let mut tool_calls = Vec::new();
+        // Cache provider identity strings — they are &str returners that may
+        // touch behind-the-scenes state (e.g. Anthropic model resolution);
+        // Chunk::Usage arrives once per LLM call, so caching here avoids
+        // re-computing on every chunk.
+        let (prov_name, prov_model, prov_alias) = (
+            self.provider.name(),
+            self.provider.model(),
+            self.provider.short_alias(),
+        );
+        loop {
+            tokio::select! {
+                chunk = rx.recv() => {
+                    match chunk {
+                        Some(chunk) => match chunk? {
+                            Chunk::TextDelta(delta) => {
+                                if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                    self.emit(StreamEvent::Error(reason));
+                                    break;
+                                }
+                                if self.chunk_tx.is_none() {
+                                    eprint!("{delta}");
+                                }
+                                text.push_str(&delta);
+                                self.emit(StreamEvent::TextDelta(delta));
+                            }
+                            Chunk::ReasoningDelta(delta) => {
+                                if !delta.is_empty() {
+                                    if let Some(reason) = self.runaway_detector.feed(&delta) {
+                                        self.emit(StreamEvent::Error(reason));
+                                        break;
+                                    }
+                                    self.emit(StreamEvent::ReasoningDelta(delta));
+                                }
+                            }
+                            Chunk::ToolCall(tc) => {
+                                self.runaway_detector.reset();
+                                self.emit(StreamEvent::ToolCall {
+                                    name: tc.name.clone(),
+                                    id: tc.id.clone(),
+                                    arguments: tc.arguments.clone(),
+                                });
+                                tool_calls.push(tc);
+                            }
+                            Chunk::Usage { prompt_tokens, completion_tokens, cached_tokens } => {
+                                self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(prompt_tokens);
+                                self.total_completion_tokens = self.total_completion_tokens.saturating_add(completion_tokens);
+                                self.total_cached_tokens = self.total_cached_tokens.saturating_add(cached_tokens);
+                                if let Some(log) = &self.quota_log {
+                                    let entry = crate::quota_log::UsageEntry {
+                                        ts: chrono::Utc::now(),
+                                        provider: prov_name.to_string(),
+                                        model: prov_model.to_string(),
+                                        model_alias: Some(prov_alias.to_string()),
+                                        prompt: prompt_tokens,
+                                        completion: completion_tokens,
+                                        cached: cached_tokens,
+                                    };
+                                    log.append_quiet(&entry);
+                                }
+                            }
+                        },
+                        None => break,
+                    }
+                }
+                () = self.cancel.cancelled() => {
+                    return Err(CoreError::Cancelled);
+                }
+            }
+        }
+        Ok((text, tool_calls))
+    }
+
+    pub(crate) async fn maybe_compact(&mut self) -> Result<bool> {
+        if self.config.context_window == 0 {
+            return Ok(false);
+        }
+        let compaction_cfg = crate::compaction::CompactionConfig {
+            context_window: self.config.context_window,
+            compact_ratio: 0.8,
+            archive_dir: crate::compaction::default_archive_dir(),
+            max_summary_tokens: 500,
+            keep_recent: 6,
+        };
+        if !compaction_cfg.should_compact(self.total_prompt_tokens) {
+            return Ok(false);
+        }
+        tracing::info!(
+            prompt_tokens = self.total_prompt_tokens,
+            threshold = compaction_cfg.threshold(),
+            "auto-compaction triggered",
+        );
+        crate::compaction::compact_with_session_id(
+            &mut self.session,
+            &*self.provider,
+            &compaction_cfg,
+            Some(&self.config.session_id),
+        )
+        .await?;
+        self.total_prompt_tokens = 0;
+        Ok(true)
+    }
+
+    /// Execute a single tool call.
+    pub(crate) async fn execute_tool(&self, tc: &crate::message::ToolCall) -> Result<String> {
+        let tool = self
+            .tool_registry
+            .get(&tc.name)
+            .ok_or_else(|| CoreError::ToolNotFound(tc.name.clone()))?;
+
+        let args: serde_json::Value = if tc.arguments.is_empty() {
+            serde_json::Value::Object(serde_json::Map::new())
+        } else {
+            // Repair common JSON issues (trailing commas, single quotes,
+            // unquoted keys, Python literals, markdown fences) before
+            // parsing — LLMs frequently emit malformed tool-call args.
+            let repaired = crate::json_repair::repair_tool_args(&tc.name, &tc.arguments);
+            serde_json::from_str(&repaired)?
+        };
+
+        // Special handling for the "subagent" tool: spawn a child agent.
+        if tc.name == "subagent" {
+            return self.execute_subagent(&args).await;
+        }
+
+        if let Err(reason) = self
+            .check_permission(tool.name(), tool.read_only(), &args)
+            .await
+        {
+            return Err(CoreError::ToolError(format!("Permission denied: {reason}")));
+        }
+
+        // Network sandbox: gate every tool that can open an outbound
+        // connection (web_fetch / web_search via `url`, bash via command
+        // sniffing). Tools that don't touch the network pass through.
+        self.check_network(tool.name(), &args)?;
+
+        // Sandbox: gate every file-touching tool by path before dispatch.
+        // Read-only tools (read_file, ls, glob, grep, read_image, codegraph
+        // inspection tools) are checked with `check_read`; mutating tools
+        // (write_file, edit_file, move_file, search_replace) with `check_write`.
+        self.check_sandbox(tool.read_only(), &args)?;
+
+        // Capture the paths this tool will mutate so we can auto-commit them
+        // *after* a successful execution (Aider route: git is the single
+        // source of truth, replacing the old pre-write snapshot stack).
+        let write_paths = if !tool.read_only() {
+            extract_write_paths(tool.name(), &args)
+        } else {
+            Vec::new()
+        };
+
+        let result = tokio::select! {
+            result = tool.execute(args) => result,
+            () = self.cancel.cancelled() => return Err(CoreError::Cancelled),
+        };
+
+        // On success of a mutating tool, hand the change to git. Failures here
+        // are best-effort: a missing `git` binary must never turn a successful
+        // edit into an error the model has to reason about.
+        //
+        // Commit summary: extract from the assistant message that preceded
+        // this tool_call (pushed at the top of the loop). Aider-style — the
+        // model's explanation becomes the commit subject, falling back to the
+        // "tool: paths" template in commit_auto when the assistant gave no
+        // usable prose.
+        if result.is_ok() && !write_paths.is_empty() {
+            if let Some(wf) = self.git_workflow.clone() {
+                let tool_name = tool.name().to_string();
+                let paths = write_paths.clone();
+                let summary = self
+                    .session
+                    .messages()
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == crate::message::Role::Assistant)
+                    .map(|m| m.content.clone());
+                // commit_auto 同步跑多次 git 子进程（fork+exec+wait）。
+                // 放到 spawn_blocking 上，避免阻塞 tokio worker 运行时——这在
+                // serve 多 agent 并发时尤其关键。
+                let _ = tokio::task::spawn_blocking(move || {
+                    wf.commit_auto(&tool_name, &paths, summary.as_deref())
+                })
+                .await;
+            }
+        }
+
+        result
+    }
+
+}

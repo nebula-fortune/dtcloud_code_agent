@@ -43,6 +43,16 @@ export function useChat(sessionId: string) {
   // setState calls when no new chunk arrived in a given frame.
   const committedTextRef = useRef("");
   const rafIdRef = useRef<number | null>(null);
+  // Tool annotations: mutable ref holds the canonical list (pushed-to during
+  // the SSE loop), state mirrors a snapshot of it at most once per rAF tick.
+  // Previous shape (push + `[...annotations]` + setState per event) produced
+  // an O(n²) clone + re-render storm when a single turn issued a dozen tool
+  // calls back-to-back — each push cloned the whole array and forced every
+  // consumer of `toolAnnotations` to diff. Now the SSE loop pushes into the
+  // ref at provider speed and one setState commit per animation frame
+  // surfaces the new snapshot to the panel.
+  const annotationsRef = useRef<ToolAnnotation[]>([]);
+  const annotationsRafRef = useRef<number | null>(null);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -88,6 +98,7 @@ export function useChat(sessionId: string) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
+      cancelAnnotationsCommit();
       abortRef.current?.abort();
       if (sidRef.current) {
         cancelChat(sidRef.current).catch(() => {});
@@ -123,6 +134,42 @@ export function useChat(sessionId: string) {
     }
   }, []);
 
+  /**
+   * Schedule a tool-annotations commit to the next animation frame. Pushes
+   * already landed in `annotationsRef`; this just decides whether the
+   * committed `toolAnnotations` state should advance. Single setState per
+   * frame regardless of how many tool_call/tool_result events arrived in
+   * the interval.
+   */
+  const scheduleAnnotationsCommit = useCallback(() => {
+    if (annotationsRafRef.current !== null) return;
+    const flush = () => {
+      annotationsRafRef.current = null;
+      // Only fire setState if the live array diverges from what the panel
+      // last saw. Each commit still allocates a fresh array (React state
+      // identity must change for the diff to notice), but we do it at
+      // most once per frame instead of once per event.
+      const pending = annotationsRef.current;
+      setToolAnnotations([...pending]);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      annotationsRafRef.current = requestAnimationFrame(flush);
+    } else {
+      annotationsRafRef.current = setTimeout(flush, 16) as unknown as number;
+    }
+  }, []);
+
+  const cancelAnnotationsCommit = useCallback(() => {
+    if (annotationsRafRef.current !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(annotationsRafRef.current);
+      } else {
+        clearTimeout(annotationsRafRef.current);
+      }
+      annotationsRafRef.current = null;
+    }
+  }, []);
+
   const resetStreamingBuffers = useCallback(() => {
     pendingTextRef.current = "";
     committedTextRef.current = "";
@@ -149,13 +196,14 @@ export function useChat(sessionId: string) {
       setStreaming(true);
       setStreamingContent("");
       setToolAnnotations([]);
+      annotationsRef.current = [];
+      cancelAnnotationsCommit();
       setReasoning("");
       resetStreamingBuffers();
       startTimer();
 
       let assistantText = "";
       const assistantId = `a-${++msgId.current}`;
-      const annotations: ToolAnnotation[] = [];
       const abortController = new AbortController();
       abortRef.current = abortController;
 
@@ -167,21 +215,27 @@ export function useChat(sessionId: string) {
               scheduleFlush(assistantText);
               break;
             case "tool_call":
-              annotations.push({ label: event.data.name, type: "call" });
-              setToolAnnotations([...annotations]);
+              annotationsRef.current.push({ label: event.data.name, type: "call" });
+              scheduleAnnotationsCommit();
               break;
             case "tool_result":
-              annotations.push({
+              annotationsRef.current.push({
                 label: event.data.name,
                 type: "result",
                 success: event.data.success,
               });
-              setToolAnnotations([...annotations]);
+              scheduleAnnotationsCommit();
               break;
             case "reasoning":
               setReasoning((prev) => prev + event.data);
               break;
             case "done":
+              // Force-flush any in-flight annotation commit before the
+              // reset below clears the array, so the panel sees the
+              // final list and doesn't visually "lose" the last tool
+              // tick that arrived < 1 frame before `done`.
+              cancelAnnotationsCommit();
+              setToolAnnotations([...annotationsRef.current]);
               if (assistantText.trim()) {
                 setMessages((prev) => [
                   ...prev,
@@ -191,12 +245,14 @@ export function useChat(sessionId: string) {
               resetStreamingBuffers();
               setStreamingContent("");
               setToolAnnotations([]);
+              annotationsRef.current = [];
               setReasoning("");
               setStreaming(false);
               abortRef.current = null;
               stopTimer();
               break;
             case "error":
+              cancelAnnotationsCommit();
               setMessages((prev) => [
                 ...prev,
                 { role: "assistant", content: `错误: ${event.data}`, id: `e-${++msgId.current}` },
@@ -209,6 +265,7 @@ export function useChat(sessionId: string) {
         }
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
+        cancelAnnotationsCommit();
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: `错误: ${e}`, id: `e-${++msgId.current}` },
@@ -219,12 +276,14 @@ export function useChat(sessionId: string) {
       } finally {
         resetStreamingBuffers();
         setStreamingContent("");
+        annotationsRef.current = [];
+        cancelAnnotationsCommit();
         setToolAnnotations([]);
         abortRef.current = null;
         stopTimer();
       }
     },
-    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, resetStreamingBuffers]
+    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleAnnotationsCommit, cancelAnnotationsCommit, resetStreamingBuffers]
   );
 
   const stop = useCallback(async () => {
@@ -250,8 +309,10 @@ export function useChat(sessionId: string) {
     }
     resetStreamingBuffers();
     setStreamingContent("");
+    cancelAnnotationsCommit();
+    annotationsRef.current = [];
     setToolAnnotations([]);
-  }, [sessionId, stopTimer, resetStreamingBuffers]);
+  }, [sessionId, stopTimer, resetStreamingBuffers, cancelAnnotationsCommit]);
 
   return {
     messages,

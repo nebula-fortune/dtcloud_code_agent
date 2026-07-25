@@ -1,30 +1,24 @@
 //! TUI rendering.
 
+use crate::tui::format::{
+    fmt_duration, fmt_duration_precise, fmt_tokens, fmt_tokens_precise, truncate_suffix,
+    wrap_simple,
+};
 use crate::tui::state::{
     file_icon, App, BottomPanelTab, ChangesView, ChatEntry, TaskNode, TaskStatus, Theme,
 };
+use crate::tui::theme::{
+    ACCENT, BRAND, DIM, ERR_FG, ROLE_ASSISTANT, ROLE_USER, SIDEBAR_FG, SYS_ACCENT, WARN_FG,
+};
+use crate::tui::widgets;
 use ratatui::{
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
-
-// ── 语义配色体系 ──
-// 统一全 UI 的颜色语义，避免之前青色(Cyan)被滥用的问题。
-// 品牌/标题 = 紫, 用户 = 绿, 助手 = 青, 警告 = 黄, 错误 = 红,
-// 系统/边框 = 暗灰, 强调文字 = 黄。
-const BRAND: Color = Color::Magenta;
-const ROLE_USER: Color = Color::Green;
-const ROLE_ASSISTANT: Color = Color::Cyan;
-const WARN_FG: Color = Color::Yellow;
-const ERR_FG: Color = Color::Red;
-const DIM: Color = Color::DarkGray;
-const ACCENT: Color = Color::Yellow;
-const SIDEBAR_FG: Color = Color::Gray;
-const SYS_ACCENT: Color = Color::Blue;
 
 /// A single character together with its style, used as the unit for wrapping.
 type Cell = (char, Style);
@@ -103,16 +97,16 @@ pub fn render(f: &mut Frame, app: &App) {
 
     // ── 弹窗覆盖层 ──
     if app.file_picker.active {
-        render_file_picker(f, app);
+        widgets::render_file_picker(f, app);
     }
     if app.show_changes {
         render_changes_panel(f, app);
     }
     if app.skill_picker.active {
-        render_skill_picker(f, app);
+        widgets::render_skill_picker(f, app);
     }
     if app.help_panel.active {
-        render_help_panel(f, app);
+        widgets::render_help_panel(f, app);
     }
 }
 
@@ -1024,51 +1018,6 @@ fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'sta
     ])
 }
 
-/// Compact token-count formatting: 1234 → "1.2K", 1234567 → "1.2M".
-fn fmt_tokens(n: u32) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}K", n as f64 / 1_000.0)
-    } else {
-        n.to_string()
-    }
-}
-
-/// Compact duration: 90s → "1m", 1h30m → "1h30m", <60s → "Ns".
-fn fmt_duration(d: std::time::Duration) -> String {
-    let s = d.as_secs();
-    if s >= 3600 {
-        format!("{}h{}m", s / 3600, (s % 3600) / 60)
-    } else if s >= 60 {
-        format!("{}m", s / 60)
-    } else {
-        format!("{}s", s)
-    }
-}
-
-/// Precise duration for the summary line: 356s → "5m56s", 90s → "1m30s",
-/// 45s → "45s". Always shows seconds, shows minutes only when ≥ 60s.
-fn fmt_duration_precise(d: std::time::Duration) -> String {
-    let s = d.as_secs();
-    if s >= 60 {
-        format!("{}m{}s", s / 60, s % 60)
-    } else {
-        format!("{}s", s)
-    }
-}
-
-/// Token count with 2 decimals for the summary line: 27550 → "27.55K".
-fn fmt_tokens_precise(n: u32) -> String {
-    if n >= 1_000_000 {
-        format!("{:.2}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.2}K", n as f64 / 1_000.0)
-    } else {
-        n.to_string()
-    }
-}
-
 /// Thinking indicator: "🤔 思考中... 0:05" with elapsed time.
 fn render_thinking_line(start_time: &std::time::Instant, _app: &App) -> Line<'static> {
     let elapsed = start_time.elapsed();
@@ -1209,88 +1158,6 @@ fn render_summary_line(
         Span::styled(body, Style::default().fg(ROLE_USER)),
         Span::styled("─".repeat(right), rule_style),
     ])
-}
-
-/// Truncate `s` to at most `max` display columns; if shorter, return as-is.
-/// On overflow, keep the head and add an ellipsis "…" at the end.
-fn truncate_suffix(s: &str, max: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    if max == 0 {
-        return String::new();
-    }
-    let full_w = UnicodeWidthStr::width(s);
-    if full_w <= max {
-        return s.to_string();
-    }
-    // Reserve 1 col for the ellipsis.
-    let budget = max.saturating_sub(1);
-    let mut out = String::new();
-    let mut w = 0usize;
-    for c in s.chars() {
-        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if w + cw > budget {
-            break;
-        }
-        out.push(c);
-        w += cw;
-    }
-    out.push('…');
-    out
-}
-
-/// Render a popup overlay with file picker results.
-fn render_file_picker(f: &mut Frame, app: &App) {
-    let area = f.area();
-    // Popup size: 60% width, 40% height, centered.
-    let popup_width = (f32::from(area.width) * 0.6) as u16;
-    let popup_height = (f32::from(area.height) * 0.4).min(15.0) as u16;
-    let popup_x = (area.width.saturating_sub(popup_width)) / 2;
-    let popup_y = (area.height.saturating_sub(popup_height)) / 2;
-    let popup = Rect::new(popup_x, popup_y, popup_width.max(30), popup_height.max(5));
-
-    f.render_widget(Clear, popup);
-
-    let items: Vec<ListItem> = if app.file_picker.matches.is_empty() {
-        if app.file_picker.query.is_empty() {
-            vec![ListItem::new(Line::from(Span::styled(
-                " 输入搜索文件… (Esc 取消)",
-                Style::default().fg(DIM),
-            )))]
-        } else {
-            vec![ListItem::new(Line::from(Span::styled(
-                " 无匹配文件",
-                Style::default().fg(ERR_FG),
-            )))]
-        }
-    } else {
-        app.file_picker
-            .matches
-            .iter()
-            .enumerate()
-            .map(|(i, path)| {
-                let style = if i == app.file_picker.selected {
-                    Style::default()
-                        .fg(Color::Black)
-                        .bg(ROLE_ASSISTANT)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(Color::White)
-                };
-                ListItem::new(Line::from(Span::styled(format!(" {path}"), style)))
-            })
-            .collect()
-    };
-
-    let list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(BRAND))
-            .title(Span::styled(
-                format!(" @ 文件查找 · {} ", app.file_picker.query),
-                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
-            )),
-    );
-    f.render_widget(list, popup);
 }
 
 /// Render a popup overlay with recent file changes.
@@ -1436,187 +1303,4 @@ fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
             ))
         })
         .collect()
-}
-
-/// 简单的按宽度折行（用于侧边栏的长文本，如模型名/cwd）。
-/// 不处理样式，只返回字符串切片。
-fn wrap_simple(s: &str, max_width: usize) -> Vec<String> {
-    if max_width == 0 {
-        return vec![s.to_string()];
-    }
-    let mut out: Vec<String> = Vec::new();
-    for line in s.lines() {
-        let mut cur = String::new();
-        let mut cur_w = 0usize;
-        for ch in line.chars() {
-            let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-            if cur_w + w > max_width && !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-                cur_w = 0;
-            }
-            cur.push(ch);
-            cur_w += w;
-        }
-        if !cur.is_empty() || out.is_empty() {
-            out.push(cur);
-        }
-    }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
-}
-
-/// Render the skill picker overlay (Ctrl+K).
-fn render_skill_picker(f: &mut Frame, app: &App) {
-    let area = f.area();
-    // Popup: centered, 50% width, max 60% height.
-    let popup_w = (area.width as usize).clamp(40, 80) as u16;
-    let popup_h = (area.height as usize).clamp(8, 24) as u16;
-    let x = (area.width.saturating_sub(popup_w)) / 2;
-    let y = (area.height.saturating_sub(popup_h)) / 3; // slightly above center
-    let popup = Rect::new(x, y, popup_w, popup_h);
-
-    // Clear the area behind the popup.
-    f.render_widget(Clear, popup);
-
-    let skills = &app.skill_picker.skills;
-    let selected = app.skill_picker.selected;
-
-    // Build list items.
-    let items: Vec<ListItem> = if skills.is_empty() {
-        vec![ListItem::new(Line::from(Span::styled(
-            "  (未加载可调用技能)",
-            Style::default().fg(DIM),
-        )))]
-    } else {
-        skills
-            .iter()
-            .enumerate()
-            .map(|(i, skill)| {
-                let prefix = if i == selected { "▸ " } else { "  " };
-                let name = &skill.name;
-                let desc = if skill.description.is_empty() {
-                    ""
-                } else {
-                    &skill.description
-                };
-                let hint = skill.argument_hint.as_deref().unwrap_or("");
-                let style = if i == selected {
-                    Style::default().fg(Color::Black).bg(ROLE_ASSISTANT)
-                } else {
-                    Style::default().fg(Color::White)
-                };
-                let name_style = if i == selected {
-                    style
-                } else {
-                    Style::default().fg(ROLE_ASSISTANT)
-                };
-                let hint_part = if hint.is_empty() {
-                    String::new()
-                } else {
-                    format!(" [{hint}]")
-                };
-                let desc_part = if desc.is_empty() {
-                    String::new()
-                } else {
-                    format!("  {}", desc.chars().take(40).collect::<String>())
-                };
-                ListItem::new(Line::from(vec![
-                    Span::styled(prefix, style),
-                    Span::styled(name.to_string(), name_style),
-                    Span::styled(hint_part, Style::default().fg(ACCENT)),
-                    Span::styled(desc_part, Style::default().fg(DIM)),
-                ]))
-            })
-            .collect()
-    };
-
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(Span::styled(
-                    " 技能选择 (↑↓ 选择 · Enter 调用 · Esc/q 关闭) ",
-                    Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
-                ))
-                .title_alignment(ratatui::layout::Alignment::Center)
-                .border_style(Style::default().fg(BRAND)),
-        )
-        .highlight_style(
-            Style::default()
-                .bg(ROLE_ASSISTANT)
-                .add_modifier(Modifier::BOLD),
-        );
-
-    f.render_widget(list, popup);
-}
-
-/// Render the help panel overlay (Ctrl+H).
-fn render_help_panel(f: &mut Frame, app: &App) {
-    let area = f.area();
-    let popup_w = (area.width as usize).clamp(50, 100) as u16;
-    let popup_h = (area.height as usize).clamp(12, 30) as u16;
-    let x = (area.width.saturating_sub(popup_w)) / 2;
-    let y = (area.height.saturating_sub(popup_h)) / 3;
-    let popup = Rect::new(x, y, popup_w, popup_h);
-
-    f.render_widget(Clear, popup);
-
-    let help_lines = vec![
-        ("/mode [build|plan]", "切换沙箱/审批模式"),
-        ("/agent [名称]", "切换内置代理身份"),
-        ("/effort [low|med|high]", "设置推理强度"),
-        ("/model [名称]", "切换模型"),
-        ("/skill [名称] [参数]", "调用技能 (^K: 选择器)"),
-        ("/plan [任务] / exit", "进入/退出规划模式"),
-        ("/bg [任务] / list / drop N", "后台会话管理"),
-        ("/distill [焦点]", "自动提炼工作流为技能"),
-        ("/undo", "Git reset — 回滚上一个工具轮次"),
-        ("/discard [路径]", "单文件回滚到 HEAD"),
-        ("/diff /changes /log", "Git diff / 变更 / 日志"),
-        ("/compact", "手动触发上下文压缩"),
-        ("/image <路径>", "读取图片 (base64 + 元数据)"),
-        ("/plugin install|list|remove", "插件管理"),
-        ("/webui / stop", "启动/停止 Web UI"),
-        ("/sessions", "列出所有会话"),
-        ("/resume <id>", "恢复之前的会话"),
-        ("/clear", "清空聊天记录"),
-        ("/help", "显示本面板 (^H)"),
-        ("!<命令>", "执行本地 shell 命令"),
-        ("^K", "打开技能选择器"),
-        ("^O", "打开变更面板 (Diff/文件/日志)"),
-        ("^C", "中断当前代理执行"),
-        ("↑↓ / PgUp/PgDn", "滚动聊天或导航列表"),
-    ];
-
-    let scroll = app
-        .help_panel
-        .scroll
-        .min(help_lines.len().saturating_sub(popup_h as usize - 3));
-
-    let items: Vec<ListItem> = help_lines
-        .iter()
-        .skip(scroll)
-        .take(popup_h as usize - 3)
-        .map(|(cmd, desc)| {
-            ListItem::new(Line::from(vec![
-                Span::styled(format!(" {:<26}", cmd), Style::default().fg(ROLE_ASSISTANT)),
-                Span::styled(*desc, Style::default().fg(Color::White)),
-            ]))
-        })
-        .collect();
-
-    let list = ratatui::widgets::List::new(items).block(
-        ratatui::widgets::Block::default()
-            .borders(Borders::ALL)
-            .title(Span::styled(
-                " 帮助 (^H) — ↑↓ 滚动 · Esc/q 关闭 ",
-                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
-            ))
-            .title_alignment(Alignment::Center)
-            .border_style(Style::default().fg(BRAND)),
-    );
-
-    f.render_widget(list, popup);
 }

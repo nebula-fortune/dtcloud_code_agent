@@ -26,7 +26,7 @@ function MessageBubbleInner({ message }: Props) {
 
   if (isTool) {
     return (
-      <div className="flex justify-start">
+      <div className="msg-bubble flex justify-start">
         <div className="text-xs rounded px-3 py-2 max-w-[80%] font-mono"
           style={{
             background: "rgba(40, 167, 69, 0.15)",
@@ -40,7 +40,7 @@ function MessageBubbleInner({ message }: Props) {
   }
 
   return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+    <div className={`msg-bubble flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
         className={`rounded-lg px-4 py-3 max-w-[80%] ${
           isUser ? "text-white" : "text-content"
