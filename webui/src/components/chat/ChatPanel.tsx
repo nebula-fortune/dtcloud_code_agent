@@ -3,13 +3,12 @@ import { useChat } from "../../hooks/useChat";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
 import { Icon } from "../common/Icons";
-import { renderMarkdown } from "../../lib/markdown";
 
 export function ChatPanel({ sessionId, onNewSession }: { sessionId: string; onNewSession: () => void }) {
   const {
     messages,
     streaming,
-    currentAssistant,
+    streamingContent,
     toolAnnotations,
     reasoning,
     elapsed,
@@ -20,17 +19,20 @@ export function ChatPanel({ sessionId, onNewSession }: { sessionId: string; onNe
 
   const chatRef = useRef<HTMLDivElement>(null);
 
-  const scrollToBottom = () => {
-    setTimeout(() => {
-      if (chatRef.current) {
-        chatRef.current.scrollTop = chatRef.current.scrollHeight;
-      }
-    }, 10);
-  };
-
+  // Auto-scroll when content grows. We watch the last message's content
+  // length (cheap scalar) plus the streaming text length — both grow
+  // monotonically during a stream. Using `scrollIntoView` with smooth
+  // behavior replaces the previous `setTimeout(..., 0)` polling loop.
+  const lastMessage = messages[messages.length - 1];
+  const lastContentLen = lastMessage?.content.length ?? 0;
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, currentAssistant, toolAnnotations]);
+    if (!chatRef.current) return;
+    chatRef.current.scrollTo({
+      top: chatRef.current.scrollHeight,
+      behavior: "smooth",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full">
@@ -86,12 +88,17 @@ export function ChatPanel({ sessionId, onNewSession }: { sessionId: string; onNe
                 <div className="mt-1 px-2 py-1 bg-surface-2 rounded text-muted whitespace-pre-wrap">{reasoning}</div>
               </details>
             )}
-            {currentAssistant && (
+            {streamingContent && (
               <div className="rounded-lg px-4 py-3 max-w-[80%] self-start bg-surface-2">
-                <div
-                  className="md-content max-w-none text-content"
-                  dangerouslySetInnerHTML={{ __html: renderMarkdown(currentAssistant) }}
-                />
+                {/* During streaming: render escaped plain text, NOT markdown.
+                    Markdown parsing is deferred to stream completion
+                    (when the message becomes a finalized `Message` and is
+                    rendered by <MessageBubble>). This eliminates the O(N²)
+                    re-parse on every delta and the markdown-XSS window
+                    during partial streams. */}
+                <div className="md-content max-w-none text-content whitespace-pre-wrap break-words">
+                  {streamingContent}
+                </div>
               </div>
             )}
           </div>

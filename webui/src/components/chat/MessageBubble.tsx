@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Message } from "../../types";
 import { renderMarkdown } from "../../lib/markdown";
 
@@ -5,7 +6,21 @@ interface Props {
   message: Message;
 }
 
-export function MessageBubble({ message }: Props) {
+/**
+ * Memoized historical message bubble.
+ *
+ * Without `React.memo`, every parent re-render (and there are plenty —
+ * each streaming delta triggers one) re-runs `MessageBubble` for every
+ * historical message in the list, including a fresh `renderMarkdown()` call
+ * on each. That's O(N) markdown re-parses per delta. With `React.memo` keyed
+ * by `(message.id, message.content)`, a bubble whose content didn't change
+ * is skipped entirely.
+ *
+ * The custom comparator matters: React.memo's default shallow check would
+ * still re-render if any field on `message` changed. Since `id` and
+ * `content` are the only fields we render, keying on those is enough.
+ */
+function MessageBubbleInner({ message }: Props) {
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
 
@@ -46,3 +61,11 @@ export function MessageBubble({ message }: Props) {
     </div>
   );
 }
+
+export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
+  return (
+    prev.message.id === next.message.id &&
+    prev.message.content === next.message.content &&
+    prev.message.role === next.message.role
+  );
+});
