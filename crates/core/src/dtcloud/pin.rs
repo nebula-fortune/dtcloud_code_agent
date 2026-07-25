@@ -53,7 +53,7 @@ pub(super) fn pin_at_impl(
     });
     let lock_json = serde_json::to_string_pretty(&lock)
         .map_err(|e| UpdateError::Git(format!("序列化 {} 失败: {e}", lock_path.display())))?;
-    std::fs::write(&lock_path, lock_json)
+    crate::util::atomic_write_with_mode(&lock_path, lock_json.as_bytes(), 0o600)
         .map_err(|e| UpdateError::Git(format!("写 {} 失败: {e}", lock_path.display())))?;
     let report = UpdateReport {
         component: component.to_string(),

@@ -14,7 +14,7 @@ mod update;
 pub use company_ai_rules::clone_company_ai_rules;
 pub use init::{clone_dtcloud, ensure_dtcloud_environment};
 #[cfg(test)]
-use meta::{read_meta, short_sha, write_meta};
+use meta::{meta_path_for, read_meta, short_sha, write_meta};
 #[cfg(test)]
 use pin::pin_at_impl;
 pub use pin::{pin_company_ai_rules, pin_company_ai_rules_at, pin_dtcloud, pin_dtcloud_at};
@@ -2243,6 +2243,7 @@ mod tests {
         std::fs::create_dir_all(&remote).unwrap();
         // 初始化裸仓库风格（带 working tree），方便后续 clone。
         let init = Command::new("git")
+            .current_dir(tmp)
             .args(["init", "-q", "-b", "main", &remote.to_string_lossy()])
             .status();
         assert!(
@@ -2252,6 +2253,7 @@ mod tests {
         // 配置 user（避免 commit 时缺 user.email/user.name）。
         for kv in [("user.email", "test@test.com"), ("user.name", "Test")] {
             let s = Command::new("git")
+                .current_dir(tmp)
                 .args(["-C", &remote.to_string_lossy(), "config", kv.0, kv.1])
                 .status()
                 .expect("spawn git config");
@@ -2259,10 +2261,12 @@ mod tests {
         }
         std::fs::write(remote.join("README.md"), "v1\n").unwrap();
         let add = Command::new("git")
+            .current_dir(tmp)
             .args(["-C", &remote.to_string_lossy(), "add", "."])
             .status();
         assert!(add.map(|s| s.success()).unwrap_or(false), "git add failed");
         let commit = Command::new("git")
+            .current_dir(tmp)
             .args(["-C", &remote.to_string_lossy(), "commit", "-q", "-m", "v1"])
             .status();
         assert!(
@@ -2274,6 +2278,7 @@ mod tests {
 
     fn clone_at(local: &std::path::Path, remote: &std::path::Path) {
         let s = Command::new("git")
+            .current_dir(local.parent().unwrap_or_else(|| Path::new(".")))
             .args([
                 "clone",
                 "-q",
@@ -2285,6 +2290,7 @@ mod tests {
         assert!(s.success(), "git clone failed: {:?}", local);
         for kv in [("user.email", "test@test.com"), ("user.name", "Test")] {
             let _ = Command::new("git")
+                .current_dir(local)
                 .args(["-C", &local.to_string_lossy(), "config", kv.0, kv.1])
                 .status();
         }
@@ -2293,11 +2299,13 @@ mod tests {
     fn add_commit(repo: &std::path::Path, msg: &str) {
         std::fs::write(repo.join("README.md"), format!("{msg}\n")).unwrap();
         let s = Command::new("git")
+            .current_dir(repo)
             .args(["-C", &repo.to_string_lossy(), "add", "."])
             .status()
             .expect("spawn git add");
         assert!(s.success(), "git add failed in fixture");
         let s = Command::new("git")
+            .current_dir(repo)
             .args(["-C", &repo.to_string_lossy(), "commit", "-q", "-m", msg])
             .status()
             .expect("spawn git commit");
@@ -2306,6 +2314,7 @@ mod tests {
 
     fn read_head(repo: &std::path::Path) -> String {
         let out = Command::new("git")
+            .current_dir(repo)
             .args(["-C", &repo.to_string_lossy(), "rev-parse", "HEAD"])
             .output()
             .expect("git rev-parse");
@@ -2655,6 +2664,78 @@ mod tests {
     }
 
     /// 老 meta 文件（没有 `remote_ahead` 字段）应能被新代码读取（`#[serde(default)]`）。
+    #[test]
+    fn test_concurrent_meta_writes_remain_valid_json() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let report_a = UpdateReport {
+            component: "dtcloud".to_string(),
+            path: root.to_path_buf(),
+            source: "source-a".to_string(),
+            local_before: "aaaaaaa".to_string(),
+            local_after: "bbbbbbb".to_string(),
+            remote_ahead: 1,
+            tags: vec!["a".to_string()],
+            status: UpdateStatus::Updated,
+            pinned: false,
+        };
+        let report_b = UpdateReport {
+            source: "source-b".to_string(),
+            local_before: "ccccccc".to_string(),
+            local_after: "ddddddd".to_string(),
+            remote_ahead: 2,
+            tags: vec!["b".to_string()],
+            status: UpdateStatus::UpToDate,
+            ..report_a.clone()
+        };
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..8 {
+                    write_meta(root, &report_a).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for _ in 0..8 {
+                    write_meta(root, &report_b).unwrap();
+                }
+            });
+        });
+
+        for _ in 0..2 {
+            let data = std::fs::read_to_string(meta_path_for(root)).unwrap();
+            serde_json::from_str::<serde_json::Value>(&data).unwrap();
+            assert!(read_meta(root).is_some());
+        }
+    }
+
+    #[test]
+    fn test_concurrent_pin_lock_writes_remain_valid_json() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtc");
+        let local_a = tmp.path().join("dtcloud-a");
+        let local_b = tmp.path().join("dtcloud-b");
+        clone_at(&local_a, &remote);
+        clone_at(&local_b, &remote);
+        let head = read_head(&local_a);
+
+        let results = std::thread::scope(|scope| {
+            let first =
+                scope.spawn(|| pin_at_impl(&local_a, "dtcloud", "test-remote", &head, tmp.path()));
+            let second =
+                scope.spawn(|| pin_at_impl(&local_b, "dtcloud", "test-remote", &head, tmp.path()));
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert!(results.iter().all(|result| result.is_ok()));
+
+        let lock_path = tmp.path().join(".dtcloud.lock");
+        for _ in 0..2 {
+            let data = std::fs::read_to_string(&lock_path).unwrap();
+            let lock: serde_json::Value = serde_json::from_str(&data).unwrap();
+            assert!(lock.get("commit").is_some());
+        }
+    }
+
     #[test]
     fn test_meta_backward_compat_missing_remote_ahead() {
         let tmp = TempDir::new().unwrap();

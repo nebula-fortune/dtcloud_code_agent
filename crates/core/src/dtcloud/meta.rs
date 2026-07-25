@@ -18,7 +18,8 @@ pub(super) fn write_meta(
     let p = meta_path_for(component_root);
     let data =
         serde_json::to_string_pretty(report).map_err(|e| format!("序列化 meta 失败: {e}"))?;
-    std::fs::write(&p, data).map_err(|e| format!("写 {} 失败: {e}", p.display()))
+    crate::util::atomic_write_with_mode(&p, data.as_bytes(), 0o600)
+        .map_err(|e| format!("写 {} 失败: {e}", p.display()))
 }
 
 pub(super) fn short_sha(s: &str) -> String {

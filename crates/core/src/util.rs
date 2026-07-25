@@ -11,6 +11,9 @@
 use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ATOMIC_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Atomic write: stage `bytes` at `path.tmp`, then `rename(2)` over `path`.
 ///
@@ -65,9 +68,15 @@ pub fn atomic_write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::
         std::fs::create_dir_all(&parent)?;
     }
 
+    let counter = ATOMIC_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(match path.extension() {
-        Some(ext) => format!("{}.tmp", ext.to_string_lossy()),
-        None => "tmp".to_string(),
+        Some(ext) => format!(
+            "{}.tmp.{}.{}",
+            ext.to_string_lossy(),
+            std::process::id(),
+            counter
+        ),
+        None => format!("tmp.{}.{}", std::process::id(), counter),
     });
 
     // Write + fsync the temp file first so the bytes are durable before the
@@ -199,7 +208,11 @@ pub fn redact_secrets(input: &str) -> Cow<'_, str> {
                 out.push_str(rest);
                 break;
             }
-            Some(RedactHit::Plain { start, len, replacement }) => {
+            Some(RedactHit::Plain {
+                start,
+                len,
+                replacement,
+            }) => {
                 any_change = true;
                 out.push_str(&rest[..start]);
                 out.push_str(replacement);
@@ -533,8 +546,7 @@ fn find_secret_assignment(s: &str) -> Option<(usize, usize, usize)> {
                 }
                 while k < n {
                     let b = bytes[k];
-                    if (b as char).is_ascii_whitespace() || b == b'&' || b == b'"' || b == b'\''
-                    {
+                    if (b as char).is_ascii_whitespace() || b == b'&' || b == b'"' || b == b'\'' {
                         break;
                     }
                     k += 1;
@@ -794,8 +806,7 @@ mod tests {
 
     #[test]
     fn redact_secrets_strips_openai_key() {
-        let body =
-            "err: invalid api key sk-proj1234567890abcdefghijklmnopqrstuvwxyz used";
+        let body = "err: invalid api key sk-proj1234567890abcdefghijklmnopqrstuvwxyz used";
         let out = redact_secrets(body);
         assert!(out.contains("<redacted-openai-key>"));
         assert!(
@@ -813,8 +824,7 @@ mod tests {
         // either way the literal key must be gone and a placeholder
         // must replace it.
         assert!(
-            out.contains("<redacted-credential>")
-                || out.contains("<redacted-anthropic-key>"),
+            out.contains("<redacted-credential>") || out.contains("<redacted-anthropic-key>"),
             "Anthropic key must be replaced with a placeholder"
         );
         assert!(
@@ -876,7 +886,8 @@ mod tests {
         // trigger our env-assignment matcher because `KEY` is in the
         // match set case-insensitively — that's by design (the brief
         // explicitly says "any env var whose name contains KEY").
-        let body = "stack trace: skeleton's skeleton.txt at frame 0xdeadbeef, alpha=beta gamma=delta";
+        let body =
+            "stack trace: skeleton's skeleton.txt at frame 0xdeadbeef, alpha=beta gamma=delta";
         let out = redact_secrets(body);
         assert!(
             matches!(out, Cow::Borrowed(_)),
