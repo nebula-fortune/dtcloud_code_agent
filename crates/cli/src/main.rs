@@ -117,10 +117,9 @@ enum Commands {
         /// Enable planner+executor two-model coordination.
         #[arg(long)]
         planner: bool,
-        /// Start a resumable Goal Mode task from this prompt (creates a new
-        /// goal). Pair with `--resume <id>` to continue an existing goal.
-        #[arg(long = "goal-mode")]
-        goal_mode: bool,
+        /// Start a goal with this id (alias for `--goal` when used with `run`).
+        #[arg(long = "goal-mode", value_name = "id")]
+        goal_mode: Option<String>,
         /// Resume an existing goal by id.
         #[arg(long)]
         resume: Option<String>,
@@ -433,13 +432,7 @@ async fn main() -> anyhow::Result<()> {
             resume,
         }) => {
             // Subcommand-level --goal-mode/--resume override the global flags.
-            let sub_goal_id: Option<String> = resume.clone().or_else(|| {
-                if goal_mode {
-                    cli.goal.clone().or(Some("new".to_string()))
-                } else {
-                    goal_id.clone()
-                }
-            });
+            let sub_goal_id = resume.clone().or(goal_mode).or_else(|| goal_id.clone());
             let prompt = prompt.or_else(|| {
                 // If Run subcommand has no prompt, use the top-level positional.
                 if !cli.prompt.as_deref().unwrap_or("").is_empty() {
@@ -597,4 +590,21 @@ fn parse_sandbox(s: &str) -> Result<dtcloud_code_permission::SandboxMode, String
 fn parse_approval(s: &str) -> Result<dtcloud_code_permission::ApprovalPolicy, String> {
     use std::str::FromStr;
     dtcloud_code_permission::ApprovalPolicy::from_str(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_goal_mode_parses_an_explicit_goal_id() {
+        let cli =
+            Cli::try_parse_from(["dtcode", "run", "prompt", "--goal-mode", "goal-1"]).unwrap();
+        match cli.command {
+            Some(Commands::Run { goal_mode, .. }) => {
+                assert_eq!(goal_mode.as_deref(), Some("goal-1"))
+            }
+            _ => panic!("expected run command"),
+        }
+    }
 }
