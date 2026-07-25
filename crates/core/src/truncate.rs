@@ -156,11 +156,15 @@ pub fn truncate_generic(
 ///
 /// `messages` is the full session message vec; `tool_count` is how many Tool
 /// messages were pushed this round (the trailing `tool_count` messages). We
-/// key each result by the real tool that produced it (via the paired
-/// `AssistantWithToolCalls` message earlier in the vec) so a mixed-tool turn
-/// (e.g. read_file → bash) is truncated by each result's own rules — without
-/// this, every result would be truncated under whichever tool ran last,
-/// inverting read_file's cap exemption.
+/// key each result by the real tool that produced it (via `call_id_to_tool`
+/// when supplied, or by scanning ALL messages as a fallback) so a mixed-tool
+/// turn (e.g. read_file → bash) is truncated by each result's own rules.
+///
+/// `call_id_to_tool`: optional pre-built `(call_id, tool_name)` map from the
+/// ATC message that triggered this round. When supplied, the O(n) full-session
+/// scan is skipped entirely — for a 200-message session this cuts ~200
+/// allocations per LLM round. Pass `None` for the legacy fallback (scan all
+/// messages).
 ///
 /// Per-turn budget: `(context_window / 4).min(64_000).max(4_000)` chars.
 /// When total chars exceed it, shrink every result proportionally (keep head
@@ -180,6 +184,7 @@ pub fn post_process_tool_results(
     tool_count: usize,
     current_tool_name: &str,
     context_window: usize,
+    call_id_to_tool: Option<Vec<(String, String)>>,
 ) {
     let len = messages.len();
     let start = len.saturating_sub(tool_count);
@@ -188,17 +193,22 @@ pub fn post_process_tool_results(
     }
 
     // Build call_id → real tool_name lookup so each ToolResult is truncated
-    // by the rules of the tool that actually produced it. Without this a
-    // mixed-tool turn (e.g. read_file → bash) would truncate every result
-    // under whichever tool ran last, inverting read_file's cap exemption
-    // and shrinking file contents to ~30 lines.
-    let mut call_id_to_tool: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    for msg in messages.iter() {
-        for tc in &msg.tool_calls {
-            call_id_to_tool.insert(tc.id.clone(), tc.name.clone());
+    // by the rules of the tool that actually produced it. When `call_id_to_tool`
+    // is supplied (the common path from the agent loop), we skip the O(n)
+    // full-session scan entirely — only the ATC message's tool_call entries
+    // need to be indexed.
+    let lookup: std::collections::HashMap<String, String> = match call_id_to_tool {
+        Some(pairs) => pairs.into_iter().collect(),
+        None => {
+            let mut m = std::collections::HashMap::new();
+            for msg in messages.iter() {
+                for tc in &msg.tool_calls {
+                    m.insert(tc.id.clone(), tc.name.clone());
+                }
+            }
+            m
         }
-    }
+    };
 
     // Pass 1: per-result truncation, keyed by each result's real tool.
     // `current_tool_name` is the fallback for results with no paired
@@ -207,7 +217,7 @@ pub fn post_process_tool_results(
         let tool_name = msg
             .tool_call_id
             .as_deref()
-            .and_then(|id| call_id_to_tool.get(id).map(String::as_str))
+            .and_then(|id| lookup.get(id).map(String::as_str))
             .unwrap_or(current_tool_name);
         // Only truncate Tool-role messages; skip anything else that might
         // have landed in the tail (defensive — the run loop only pushes Tool
@@ -475,14 +485,14 @@ mod tests {
     #[test]
     fn post_process_empty_messages_unchanged() {
         let mut msgs: Vec<Message> = vec![];
-        post_process_tool_results(&mut msgs, 0, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 0, "bash", 128_000, None);
         assert!(msgs.is_empty());
     }
 
     #[test]
     fn post_process_no_tool_messages_unchanged() {
         let mut msgs = vec![make_user("hello"), make_user("world")];
-        post_process_tool_results(&mut msgs, 0, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 0, "bash", 128_000, None);
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].content, "hello");
         assert_eq!(msgs[1].content, "world");
@@ -511,7 +521,7 @@ mod tests {
             make_tool_result(bash_call_id, &bash_huge),
         ];
         // 2 tool results this round:
-        post_process_tool_results(&mut msgs, 2, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 2, "bash", 128_000, None);
         // read_file result exempt → unchanged
         assert_eq!(msgs[2].content, read_huge);
         // bash result hit universal 300-line cap
@@ -534,7 +544,7 @@ mod tests {
             // current_tool_name passed as "bash" — but read_call_id maps to read_file
             make_tool_result(read_call_id, &read_huge),
         ];
-        post_process_tool_results(&mut msgs, 1, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 1, "bash", 128_000, None);
         // read_file keyed → exempt → unchanged
         assert_eq!(msgs[1].content, read_huge);
     }
@@ -553,7 +563,7 @@ mod tests {
             make_tool_result("c1", &r1),
             make_tool_result("c2", &r2),
         ];
-        post_process_tool_results(&mut msgs, 2, "bash", 0);
+        post_process_tool_results(&mut msgs, 2, "bash", 0, None);
         assert!(msgs[2].content.contains("trimmed to fit turn budget"));
         assert!(msgs[3].content.contains("trimmed to fit turn budget"));
         // Each shrunk: content < original 2500
@@ -570,7 +580,7 @@ mod tests {
             make_atc("c1", "bash"),
             make_tool_result("c1", "small output"),
         ];
-        post_process_tool_results(&mut msgs, 1, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 1, "bash", 128_000, None);
         assert_eq!(msgs[1].content, "small output");
     }
 
@@ -583,7 +593,7 @@ mod tests {
             make_tool_result("c1", "tool output"),
             make_user("interleaved user msg"), // shouldn't be here but defensive
         ];
-        post_process_tool_results(&mut msgs, 2, "bash", 128_000);
+        post_process_tool_results(&mut msgs, 2, "bash", 128_000, None);
         // The user msg should survive verbatim (not treated as a Tool result)
         assert_eq!(msgs[2].role, Role::User);
         assert_eq!(msgs[2].content, "interleaved user msg");

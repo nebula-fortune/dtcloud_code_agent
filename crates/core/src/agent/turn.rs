@@ -200,11 +200,20 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 // paired ATC in the vec (defensive — shouldn't happen in the
                 // run loop but truncate must not panic on it).
                 let current_tool_name = tool_calls.last().map(|tc| tc.name.as_str()).unwrap_or("");
+                // Pre-build the call_id → tool_name map from the ATC
+                // message that triggered this round. The old code scanned
+                // all session messages (O(n) per round); this is O(k)
+                // where k = number of tool calls this round.
+                let id_tool_pairs: Vec<(String, String)> = tool_calls
+                    .iter()
+                    .map(|tc| (tc.id.clone(), tc.name.clone()))
+                    .collect();
                 crate::truncate::post_process_tool_results(
                     self.session.messages_mut(),
                     tool_calls.len(),
                     current_tool_name,
                     ctx_window,
+                    Some(id_tool_pairs),
                 );
             }
             if render {
