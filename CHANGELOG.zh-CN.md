@@ -2,6 +2,36 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [未发布] — TUI/UX 全面重设计 + Tool 系统形式化
+
+### TUI 操作体验重设计
+- **鼠标支持**: 点击底部面板标签/模式切换/关闭按钮
+- **快捷键栏**: VS Code 风格底部状态栏, 显示 `Tab Mode · ^B Explorer · ^J Panel · ^O Changes · ^H Help · ^T Theme · ^V Paste`
+- **语法高亮**: syntect 集成, 支持 100+ 语言着色
+- **可折叠文件树**: 目录展开/收起, ↑↓ 导航, Enter 切换, @ 搜索过滤
+- **底部面板数据**: Bash 输出实时到 Terminal, 工具结果到 Output/Problems
+- **浅/深色主题**: Ctrl+T 完整色板重映射 (RGB-based), 不再只换背景
+- **斜杠命令补齐**: `/loop` `/app` `/usage`, TUI 与 REPL 命令集完全对齐
+
+### 设计令牌统一
+- `packages/design-tokens/`: 完整色板+排版+间距+动效+z-index+TUI RGB, 三端共享
+
+### WebUI 重构
+- 移除死编辑区, Chat 全宽 + 侧栏 + 底部面板 + 命令面板 (Ctrl+P)
+- 十个实际侧边栏面板, 底部 Terminal/Output/Problems/Debug 标签页
+- 空状态示例提示 + 快捷键引导
+
+### Tool 系统形式化 (对标 OpenCode V2)
+- 输出分层存储: 超大输出落盘, LLM 仅见摘要+路径. `[output].retention_threshold_bytes`
+- Stale rejection: Registry 版本号, 工具调用时校验注册表防过时
+- Scoped registration: `push_scope()`/`pop_scope()` 嵌套作用域
+- toModelOutput 投影: Tool trait 新增投影方法
+
+### 新增功能
+- `/loop` 命令: 循环执行任务, `/loop stop` / `status` / `max N`
+- `/app` 命令: 终端 QR 码 + 局域网 IP, 手机扫码同步
+- 企业微信集成: `dtcode wecom` 子命令, `WECOM_WEBHOOK_URL` 配置
+
 ## [0.3.0] — 2026-07-23 — 额度追踪 + WebUI 加固 + 5 轮审计扫荡
 
 5 轮审计 74 个 commit。一次真正的新功能（LLM 额度追踪）、一个 WebUI breaking change，加上几十个 bug / regression 修复。

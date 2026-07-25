@@ -277,6 +277,9 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 |----|------|------|
 | ~~`ast_grep` 工具~~ | ✅ **已完成 2026-07-03**（第 4 档，Aider Repo Map 路线）— 见下方"七家对照排期"第 4 项。**未做成 ast-grep 二进制 wrapper，而是 Aider 原教旨的 `repo_map` 工具**：tree-sitter 真实 AST tag 提取 + 文件级引用图 + PageRank 排序 + token 预算渲染 + 进程级 mtime 缓存。补的是"模型看不到仓库结构"这个根问题，比 ast-grep 的"按 pattern 搜代码"价值更大。 | `tool-codegraph` crate |
 | ~~`open_file` 工具~~ | ✅ **已完成（commit `5a71bcb`）**：跨平台 `xdg-open`/`open`/`wslview` 派发，WSL 自动检测；detached spawn 不阻塞；6 个 unit test。第 21 个内置工具。 | `tool-builtin` |
+| ~~Tool 系统形式化~~ | ✅ **已完成 2026-07-26**（commit `9b8c0e32`）：输出分层存储（managed output，超大结果落盘+摘要，`[output].retention_threshold_bytes`）；stale rejection（Registry 版本号，LLM 轮次前捕获、执行时校验）；scoped registration（`push_scope`/`pop_scope`）；toModelOutput 投影层。对标 OpenCode V2 Tool Definition + Output Bounding 设计。 | `crates/core/src/tool.rs`, `dispatch.rs`, `truncate.rs` |
+| ~~TUI/UX 全面重设计~~ | ✅ **已完成 2026-07-26**（commits `e4ca6cfd`/`e1198ea6`）：鼠标支持（点击标签页/面板/模式切换）；快捷键栏（VS Code 风格底部状态栏）；语法高亮（syntect，100+ 语言）；可折叠文件树（↑↓ Enter @搜索）；底部面板实时数据（Bash输出→Terminal，工具结果→Output/Problems）；浅/深色独立色板重映射；斜杠命令补齐（`/loop` `/app` `/usage`）；帮助面板更新。WebUI 重构（移除死编辑区、10个实际侧栏面板、底部面板、命令面板 Ctrl+P、引导空状态）。三端统一设计令牌。 | TUI: `app.rs` `ui.rs` `theme.rs` `markdown.rs` `event.rs` `widgets.rs` `state.rs`; WebUI: `App.tsx` `ChatPanel.tsx` `CommandPalette.tsx` `SidebarPanel.tsx` `BottomPanel.tsx` `StatusBar.tsx` `styles.css`; Design: `tokens.json` `globals.css` `tailwind.config.ts` |
+| ~~企业微信集成~~ | ✅ **已完成 2026-07-26**（commit `9b8c0e32`）：`dtcode wecom` 子命令，复用 SessionManager 架构，企微群机器人消息→Agent处理→webhook回复，`WECOM_WEBHOOK_URL` 环境变量。 | `crates/cli/src/commands/wecom.rs` |
 
 > **文档债纠正**：此前 README/ROADMAP/CHANGELOG 三处称 `list_symbols` 是 "tree-sitter AST" 实现——**不实**。实际 `list_symbols`/`trace_callers`/`trace_callees`/`blast_radius` 全是 regex/文本匹配，本仓此前**从未引入 tree-sitter**。第 4 档 `repo_map` 是首个真实 tree-sitter 使用点。README/CHANGELOG 文案将随后续档期统一修正，暂不动以免冲淡本轮 commit。
 

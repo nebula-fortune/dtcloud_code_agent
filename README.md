@@ -18,7 +18,7 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Permission & sandbox.** Per-call gate: deny > ask > allow > fallback. File-write confinement, forbidden reads, bash safety. **Dual-axis approval** (ZCode Auto Edit: edits auto-apply, commands still ask). **Runtime hot-swap** via `/mode` slash. **Per-agent identity** (`/agent`) switches full ruleset+prompt+model.
 - **git-centric workflow.** Auto-commit after every write-tool call, `/undo`=`git reset`, `/diff`=`git diff`, `/changes`=`git log`. Optional `--worktree` isolation runs the agent in a throwaway branch.
 - **Skills system.** `SKILL.md` with frontmatter, loaded from `~/.dtcloud-code/skills/` + `.dtcloud-code/skills/`. `use_skill` tool + `/skill` slash menu. 6-stage expand protocol (`$ARGUMENTS[N]` / `$N` / `${CLAUDE_SESSION_ID}` / `${CLAUDE_SKILL_DIR}` / `` !`cmd` `` shell pre-injection). per-skill tool ACL whitelist.
-- **TUI (Terminal UI).** ratatui-based rich terminal interface with Ctrl+K skill picker, Ctrl+H help panel, Ctrl+O changes panel (Diff/Files/Log), file picker (`@file`), status bar with model/cwd/tokens/git branch.
+- **TUI (Terminal UI).** ratatui-based rich terminal interface with **mouse support** (click tabs/panels/mode toggle), **syntax-highlighted code blocks** (syntect, 100+ languages), **collapsible file tree** (↑↓ navigate, Enter expand/collapse, @ search filter), **VS Code-style shortcut bar** (`Tab Mode · ^B Explorer · ^J Panel · ^O Changes · ^H Help · ^T Theme · ^V Paste`), **proper light/dark theme re-mapping** (Ctrl+T), bottom panel with real Terminal/Problems/Output data, Ctrl+K skill picker, Ctrl+O changes panel (Diff/Files/Log), file picker (`@file`), status bar with model/cwd/tokens/git branch.
 - **Reasoning control.** `/effort [low|medium|high]` adjusts reasoning budget for DeepSeek-R1 / Claude thinking / OpenAI o-series. Streams `reasoning_content` side-channel for thinking models.
 - **Plan/Build dual agent.** `/plan [task]` enters read-only plan mode with plan file drop to `.dtcloud-code/plans/`. `plan_exit` tool asks user to switch to build mode. Explore subagent allowed in plan mode.
 - **Agent identity.** `/agent [name]` switches full ruleset+prompt+model in one command (build/plan/general/explore/compaction + custom agents from `.dtcloud-code/agents/*.md`).
@@ -40,6 +40,14 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Vision support.** Auto-selects 国产 VL model (glm-4v / qwen-vl-plus / deepseek-vl2) when active model isn't vision-capable; `<vision-capability>` notice tells agent to dispatch a vision subagent.
 - **DTCloud project initialization.** `dtcode new dtcloud <project-name>` creates a complete DTCloud project: auto-clones the DTCloud framework from Gitee, sets up Python venv + dependencies, generates `AGENTS.md` with DTCloud conventions, and creates a full addon module skeleton (`__manifest__.py`, models, views, security, tests, i18n, static assets). `dtcode init dtcloud` initializes DTCloud in the current directory.
 - **Enterprise AI rules.** `~/.dtcloud-code/company-ai-rules/` is automatically loaded as a system prompt layer (Global → Enterprise AI → Workspace), providing enterprise-level AI coding conventions for DTCloud development.
+- **Managed output.** Large tool outputs automatically saved to `~/.dtcloud-code/outputs/<session>/<call_id>.txt`; LLM sees only summary + path. Configurable via `[output].retention_threshold_bytes`. 对标 OpenCode V2 output bounding.
+- **Registry versioning.** Monotonically-increasing registry version; tool calls rejected as stale when the registry changes between LLM request and execution (stale rejection — 对标 OpenCode V2).
+- **Scoped registration.** `push_scope()`/`pop_scope()` for temporary tool registrations; tools registered within a scope are automatically removed when the scope is popped.
+- **/loop command.** Repeat a task automatically (`/loop <prompt>`, max 100 iterations); `/loop stop` / `status` for control. 对标 AtomCode `/loop`.
+- **/app command.** Display local network IP + QR code for mobile phone sync. 对标 AtomCode Mobile App Remote.
+- **WeCom integration.** `dtcode wecom` subcommand receives WeCom group bot messages, processes through Agent, replies via webhook. Same SessionManager architecture as feishu.
+- **Command palette (WebUI).** Ctrl+P opens a global command search with keyboard navigation.
+- **Unified design tokens.** `packages/design-tokens/` provides shared CSS custom properties + Tailwind config + TUI RGB palette across all three surfaces (WebUI / Desktop / TUI).
 - **DTCloud module development toolkit.** 4 specialized tools (`dtcloud_modules` / `dtcloud_scaffold` / `dtcloud_validate` / `dtcloud_server`) covering the complete module lifecycle: search reusable modules → generate skeleton (Python + XML + Controller + Vue3 + Flutter) → install/update/test → hot-reload dev server. `addons_ai/` directory separates AI-generated modules from official `addons/`.
 - **PostgreSQL lifecycle.** Auto-detect, auto-install (apt/yum/brew), create database user + database. Database status injected into system prompt.
 - **DTCloud-Plus frontend integration.** Optional Vue3 + Element Plus frontend framework support — `dtcloud_scaffold(generate_vue=true)` generates pages + API modules.
@@ -178,7 +186,7 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 
 ### Built-in Tools
 
-23 built-in tools across two crates:
+28 built-in tools across two crates:
 
 **Core file/shell tools** (`tool-builtin`):
 
@@ -204,6 +212,12 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 | `plan_exit` | Plan mode: ask user to switch to build agent | ✅ |
 | `todowrite` | Tree-structured todo tracking, persisted | ❌ |
 | `code_review` | Review git diff with 3-priority framework | ✅ |
+| `subagent` | Spawn child agent for subtask delegation | ❌ |
+| `check_quota` | Read remaining token quota mid-conversation | ✅ |
+| `dtcloud_modules` | Query DTCloud ERP module list | ✅ |
+| `dtcloud_scaffold` | Generate DTCloud module skeleton (Python+XML+Vue3+Flutter) | ❌ |
+| `dtcloud_validate` | Validate DTCloud module structure + conventions | ✅ |
+| `dtcloud_server` | Manage DTCloud dev server (start/stop/restart) | ❌ |
 
 **Code-graph + web tools** (`tool-codegraph`):
 
@@ -247,6 +261,12 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 | `/add-dir <path>` | Add writable directory |
 | `/plugin install <url>` / `list` / `remove <name>` | Manage plugins |
 | `/webui` / `/webui stop` | Start/stop webui side-frontend inside TUI |
+| `/loop <prompt>` / `stop` / `status` | Loop task execution (max 100 iterations) |
+| `/app` | Display local network IP + QR code for mobile sync |
+| `/usage` | Per-model token usage summary |
+| `/sessions` | List all saved sessions with AI titles |
+| `/resume <id>` | Resume a previous session |
+| `/new` | Start a fresh session |
 
 ### Permission Rules
 

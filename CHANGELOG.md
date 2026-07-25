@@ -2,6 +2,54 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased] — TUI/UX 全面重设计 + Tool 系统形式化
+
+### TUI 操作体验重设计
+
+- **鼠标支持**: `EnableMouseCapture` + 点击底部面板标签/模式切换/关闭按钮
+- **快捷键栏**: VS Code 风格底部状态栏, 显示 `Tab Mode · ^B Explorer · ^J Panel · ^O Changes · ^H Help · ^T Theme · ^V Paste`
+- **语法高亮**: syntect 集成到 fenced code block 渲染, 支持 100+ 语言着色
+- **可折叠文件树**: 目录展开/收起, ↑↓ 导航, Enter 切换, @ 搜索过滤, 鼠标点击展开
+- **底部面板数据**: Bash 工具输出实时显示到 Terminal 标签, 工具结果到 Output/Problems 标签
+- **浅/深色主题**: Ctrl+T 完整色板重映射 (RGB-based Palette), 不再只换背景色
+- **斜杠命令补齐**: 新增 `/loop` `/app` `/usage`, TUI 与 REPL 命令集完全对齐
+- **帮助面板更新**: Ctrl+H 面板补充 /loop /app /cost /usage /^T /Enter 等条目
+
+### 设计令牌统一
+
+- `packages/design-tokens/tokens.json`: 完整暗/亮色板 + 排版 + 间距 + 动效 + z-index + TUI RGB 值
+- `globals.css`: CSS 自定义属性, 双主题变量 (`[data-theme="dark"]` / `[data-theme="light"]`)
+- `tailwind.config.ts`: 新增 brand/surface/border/content 色阶, 排版 scale, motion duration/easing
+- `index.ts`: TS 导出 + `themeVar()` / `tuiRgb()` 辅助函数
+- `crates/cli/src/tui/theme.rs`: `Palette` 结构体 + `active()` 动态主题函数 (替换旧 `const`)
+
+### WebUI 重构
+
+- **布局**: 移除死编辑区占位 ("编辑器将在计划2中实现"), Chat 全宽 + 侧栏 + 底部面板 + 命令面板
+- **侧边栏**: FileExplorer / Search / Git / Skills / Rules / Memories / MCP / Tools / Settings / Sessions 十个实际面板
+- **底部面板**: Terminal / Output / Problems / Debug 标签页
+- **命令面板**: Ctrl+P 全局命令搜索, ↑↓ 导航 Enter 执行
+- **空状态**: 示例提示卡片 + 快捷键引导
+- **StatusBar**: 显示 `Ctrl+B Sidebar · Ctrl+J Terminal · Ctrl+P Commands` 快捷键提示
+
+### Tool 系统形式化 (对标 OpenCode V2)
+
+- **输出分层存储**: 超大工具输出落盘至 `~/.dtcloud-code/outputs/<session>/<call_id>.txt`, LLM 仅看到摘要+路径引用. 配置: `[output].retention_threshold_bytes`
+- **Stale rejection**: `Registry` 版本号单调递增, LLM 轮次前捕获版本, 工具执行时校验 — 注册表有变则拒绝调用
+- **Scoped registration**: `push_scope()` / `pop_scope()` 嵌套作用域, scope 内注册的工具在 scope 移除时自动清理
+- **toModelOutput 投影**: `Tool` trait 新增 `to_model_output(input, output) -> String` 方法, 默认透传
+
+### 新增功能
+
+- **`/loop` 命令** (REPL + TUI): 循环执行任务, `/loop stop` / `status` / `max N`
+- **`/app` 命令** (REPL + TUI): 生成终端 Unicode QR 码 + 局域网 IP, 手机扫码实时查看 session
+- **企业微信集成**: `dtcode wecom` 子命令, 企微群机器人 → Agent 处理 → webhook 回复, `WECOM_WEBHOOK_URL` 环境变量
+
+### 新增 crate 依赖
+
+- `qrcode` (CLI): `/app` 命令 QR 码终端渲染
+- `syntect` (CLI): TUI 代码块语法高亮
+
 ## [0.3.0] — 2026-07-23 — Quota tracking + WebUI hardening + 5-round audit sweep
 
 74 commits across 5 review rounds. Major new feature (LLM quota tracking), one breaking WebUI change, and dozens of bug/regression fixes swept up in audit.
