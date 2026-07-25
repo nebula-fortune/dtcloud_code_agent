@@ -27,7 +27,7 @@ use crate::transport;
 use dtcloud_code_core::error::{CoreError, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
@@ -47,6 +47,11 @@ struct Inner {
     /// Map from request `id` → oneshot sender awaiting its response.
     pending: Mutex<HashMap<u64, oneshot::Sender<serde_json::Value>>>,
     next_id: AtomicU64,
+    /// True while the server is healthy. Flipped to `false` by the
+    /// reader pump on EOF/parse failure and by `request_raw` on write
+    /// failures; consulted by pool callers via `LspClient::is_alive`
+    /// before reusing a pooled client.
+    healthy: AtomicBool,
     _child: Mutex<Child>, // kept so Drop can kill
 }
 
@@ -100,6 +105,7 @@ impl LspClient {
             stdin: Mutex::new(stdin),
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
+            healthy: AtomicBool::new(true),
             _child: Mutex::new(child),
         });
 
@@ -151,6 +157,23 @@ impl LspClient {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.inner.root
+    }
+
+    /// Is this client still healthy? Flips to `false` once the reader
+    /// pump observes EOF (server exited) or a write fails. Pool callers
+    /// check this before reusing the entry — an unhealthy client must
+    /// be evicted and respawned.
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.inner.healthy.load(Ordering::Acquire)
+    }
+
+    /// Mark this client as dead (idempotent). The next `is_alive()` call
+    /// returns `false`. Does NOT actively shut down the child — that's
+    /// the pool's job. The `Drop` impl on `Inner` still kills the child
+    /// via `kill_on_drop(true)` when the last clone drops.
+    pub async fn mark_dead(&self) {
+        self.inner.healthy.store(false, Ordering::Release);
     }
 
     // -------------------------------------------------------------------
@@ -427,7 +450,12 @@ impl LspClient {
 
         {
             let mut stdin = self.inner.stdin.lock().await;
-            transport::write_message(&mut *stdin, &value).await?;
+            if let Err(e) = transport::write_message(&mut *stdin, &value).await {
+                // Write failure: child stdin is gone, every subsequent
+                // call would also fail. Mark unhealthy so the pool evicts.
+                self.inner.healthy.store(false, Ordering::Release);
+                return Err(e);
+            }
         }
 
         // Drive the reader pump to completion while waiting for our slot.
@@ -506,10 +534,20 @@ where
         // Read raw bytes incrementally; transport works off a slice.
         let mut chunk = [0u8; 4096];
         let n = match reader.read(&mut chunk).await {
-            Ok(0) => break, // EOF
+            Ok(0) => {
+                // Server stdout closed: server is gone. Mark the inner
+                // unhealthy so the pool evicts on next get_or_start.
+                if let Some(inner) = inner.upgrade() {
+                    inner.healthy.store(false, Ordering::Release);
+                }
+                break;
+            }
             Ok(n) => n,
             Err(e) => {
                 tracing::debug!(error = %e, "LSP stdout read error");
+                if let Some(inner) = inner.upgrade() {
+                    inner.healthy.store(false, Ordering::Release);
+                }
                 break;
             }
         };

@@ -53,12 +53,14 @@
 
 pub mod client;
 pub mod detect;
+pub mod pool;
 pub mod protocol;
 pub mod transport;
 
 // Flat re-exports for the symbols callers actually use.
 pub use client::LspClient;
 pub use detect::{file_uri, find_project_root, language_id, server_for_file, LanguageServer};
+pub use pool::{LspClientPool, PoolKey};
 pub use protocol::{
     symbol_kind_name, CallHierarchyIncomingCall, CallHierarchyItem, CallHierarchyOutgoingCall,
     DocumentSymbol, Location, Position, Range, SymbolInformation,

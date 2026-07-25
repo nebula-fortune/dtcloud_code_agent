@@ -25,10 +25,17 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::tool::Tool;
-use dtcloud_code_lsp::{symbol_kind_name, LspClient};
+use dtcloud_code_lsp::{symbol_kind_name, LspClientPool};
 use serde::Deserialize;
+use std::sync::{Arc, LazyLock};
 
 pub struct LspQuery;
+
+/// Process-global LSP client pool. `LspQuery` is a singleton (`&self` tool
+/// impl) so it has nowhere to keep per-instance state; we lazy-init a
+/// shared pool instead. Pooling cuts the per-call 5–30 s rust-analyzer
+/// index warm-up for all but the first call to a given project root.
+static POOL: LazyLock<Arc<LspClientPool>> = LazyLock::new(|| Arc::new(LspClientPool::new()));
 
 #[derive(Deserialize)]
 struct Args {
@@ -146,81 +153,127 @@ impl Tool for LspQuery {
             0
         };
 
-        // Boot the LSP client for this file's language.
-        let client = if needs_file {
-            LspClient::start_for_file(&file_path).await?
+        // Boot the LSP client for this file's language (pooled across calls).
+        // The pool reuses a healthy entry for the same `(server, root)` so
+        // rust-analyzer's cold-start cost is paid once per session, not per
+        // tool invocation. On error after a query, we invalidate the entry
+        // so the next call respawns instead of handing out a broken client.
+        let (client, query_server, query_anchor) = if needs_file {
+            let server = dtcloud_code_lsp::detect::server_for_file(&file_path)
+                .ok_or_else(|| {
+                    CoreError::ToolError(format!(
+                        "no LSP server registered for '{file_path}'. Supported extensions: \
+                         .rs, .ts/.tsx/.mts/.cts, .js/.jsx/.mjs/.cjs, .py/.pyi, .go, \
+                         .c/.h/.cc/.cpp/.cxx/.hpp/.hxx, .java, .cs, .rb"
+                    ))
+                })?;
+            let key = POOL.key_for(&server, std::path::Path::new(&file_path)).await;
+            let client = match POOL
+                .get_or_start(&server, std::path::Path::new(&file_path))
+                .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = POOL.invalidate(&key).await;
+                    return Err(e);
+                }
+            };
+            (client, Some(server), std::path::PathBuf::from(&file_path))
         } else {
             // workspaceSymbol: we still need a server, but we have no file to
             // pick one from. Try to detect from the cwd if it's a known project.
-            LspClient::start_for_file(&pick_anchor_file_from_cwd().await).await?
+            let anchor = pick_anchor_file_from_cwd().await;
+            let server =
+                dtcloud_code_lsp::detect::server_for_file(&anchor).ok_or_else(|| {
+                    CoreError::ToolError(format!(
+                        "no LSP server could be detected from anchor '{anchor}'. \
+                         Supported extensions: .rs, .ts/.tsx/.mts/.cts, .js/.jsx/.mjs/.cjs, \
+                         .py/.pyi, .go, .c/.h/.cc/.cpp/.cxx/.hpp/.hxx, .java, .cs, .rb"
+                    ))
+                })?;
+            let key = POOL.key_for(&server, std::path::Path::new(&anchor)).await;
+            let client = match POOL
+                .get_or_start(&server, std::path::Path::new(&anchor))
+                .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = POOL.invalidate(&key).await;
+                    return Err(e);
+                }
+            };
+            (client, Some(server), std::path::PathBuf::from(anchor))
         };
 
-        let out = match args.query.as_str() {
+        // Run the LSP query. Pool invalidation on Err ensures a poisoned
+        // entry doesn't get handed to the next call.
+        let query_result: Result<String> = (async {
+            match args.query.as_str() {
             "definition" => {
                 let locs = client.definition(&file_path, line, column).await?;
                 if locs.is_empty() {
-                    "No definition found.".to_string()
+                    Ok("No definition found.".to_string())
                 } else {
-                    locs.iter()
+                    Ok(locs.iter()
                         .map(|l| l.display())
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n"))
                 }
             }
             "typeDefinition" => {
                 let locs = client.type_definition(&file_path, line, column).await?;
                 if locs.is_empty() {
-                    "No type definition found.".to_string()
+                    Ok("No type definition found.".to_string())
                 } else {
-                    locs.iter()
+                    Ok(locs.iter()
                         .map(|l| l.display())
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n"))
                 }
             }
             "implementation" => {
                 let locs = client.implementation(&file_path, line, column).await?;
                 if locs.is_empty() {
-                    "No implementations found.".to_string()
+                    Ok("No implementations found.".to_string())
                 } else {
-                    locs.iter()
+                    Ok(locs.iter()
                         .map(|l| l.display())
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n"))
                 }
             }
             "references" => {
                 let locs = client.references(&file_path, line, column).await?;
                 if locs.is_empty() {
-                    "No references found.".to_string()
+                    Ok("No references found.".to_string())
                 } else {
-                    locs.iter()
+                    Ok(locs.iter()
                         .map(|l| l.display())
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n"))
                 }
             }
             "hover" => match client.hover(&file_path, line, column).await? {
-                Some(text) => text,
-                None => "No hover information.".to_string(),
+                Some(text) => Ok(text),
+                None => Ok("No hover information.".to_string()),
             },
             "documentSymbol" => {
                 let syms = client.document_symbols(&file_path).await?;
                 if syms.is_empty() {
-                    "No symbols in document.".to_string()
+                    Ok("No symbols in document.".to_string())
                 } else {
                     let mut out = Vec::new();
                     flatten_symbols(&syms, 0, &mut out);
-                    out.join("\n")
+                    Ok(out.join("\n"))
                 }
             }
             "workspaceSymbol" => {
                 let q = args.symbol_query.as_deref().unwrap_or("");
                 let syms = client.workspace_symbols(q).await?;
                 if syms.is_empty() {
-                    "No symbols matched.".to_string()
+                    Ok("No symbols matched.".to_string())
                 } else {
-                    syms.iter()
+                    Ok(syms.iter()
                         .map(|s| {
                             let kind = symbol_kind_name(s.kind);
                             let loc = s
@@ -236,44 +289,54 @@ impl Tool for LspQuery {
                             format!("{kind:<10} {}{container}{loc}", s.name)
                         })
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n"))
                 }
             }
             "incomingCalls" => {
                 let items = client.incoming_calls(&file_path, line, column).await?;
                 if items.is_empty() {
-                    "No incoming calls.".to_string()
+                    Ok("No incoming calls.".to_string())
                 } else {
-                    items
+                    Ok(items
                         .iter()
                         .map(|i| format!("call from  {}", i.display()))
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n"))
                 }
             }
             "outgoingCalls" => {
                 let items = client.outgoing_calls(&file_path, line, column).await?;
                 if items.is_empty() {
-                    "No outgoing calls.".to_string()
+                    Ok("No outgoing calls.".to_string())
                 } else {
-                    items
+                    Ok(items
                         .iter()
                         .map(|i| format!("calls      {}", i.display()))
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n"))
                 }
             }
-            other => {
-                return Err(CoreError::ToolError(format!(
-                    "unknown query type '{other}'. Supported: definition, typeDefinition, \
-                     implementation, references, hover, documentSymbol, workspaceSymbol, \
-                     incomingCalls, outgoingCalls"
-                )));
-            }
-        };
+            other => Err(CoreError::ToolError(format!(
+                "unknown query type '{other}'. Supported: definition, typeDefinition, \
+                 implementation, references, hover, documentSymbol, workspaceSymbol, \
+                 incomingCalls, outgoingCalls"
+            ))),
+        }
+        })
+        .await;
 
-        client.shutdown().await;
-        Ok(out)
+        // Pool-aware error path: if the query errored, evict the pooled
+        // entry so the next call gets a fresh server.
+        match query_result {
+            Ok(s) => Ok(s),
+            Err(e) => {
+                if let Some(srv) = &query_server {
+                    let key = POOL.key_for(srv, &query_anchor).await;
+                    let _ = POOL.invalidate(&key).await;
+                }
+                Err(e)
+            }
+        }
     }
 }
 
