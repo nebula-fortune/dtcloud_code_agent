@@ -82,7 +82,6 @@ impl Tool for WebSearch {
 fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
     let mut results = Vec::new();
     let re_result = RESULT_RE.clone();
-    let _re_snippet = SNIPPET_RE.clone();
 
     for (i, cap) in re_result.captures_iter(html).enumerate() {
         if i >= max {
@@ -119,10 +118,6 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
 
 static RESULT_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#)
-        .expect("valid static regex literal")
-});
-static SNIPPET_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#)
         .expect("valid static regex literal")
 });
 static LINK_RE: Lazy<Regex> =
