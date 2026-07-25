@@ -450,8 +450,8 @@ fn civil_days_from_epoch(y: i64, m: i64, d: i64) -> Option<i64> {
     }
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as i64; // [0, 399]
-    let doy = ((153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1) as i64;
+    let yoe = y - era * 400; // [0, 399]
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
     Some(era * 146097 + doe - 719468)
 }
@@ -528,7 +528,7 @@ fn civil_from_epoch_days(days: i64) -> (i64, i64, i64) {
     // so the algorithm runs in O(1) rather than a per-month loop.
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 399 } / 146_097;
-    let doe = (z - era * 146_097) as i64; // [0, 146096]
+    let doe = z - era * 146_097; // [0, 146096]
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
@@ -730,8 +730,10 @@ mod tests {
     /// yesterday would still fire every launch.
     #[test]
     fn auto_distill_skips_within_interval() {
-        let mut meta = AutoDistillMeta::default();
-        meta.last_auto_distill = Some("2026-07-25T00:00:00Z".to_string());
+        let meta = AutoDistillMeta {
+            last_auto_distill: Some("2026-07-25T00:00:00Z".to_string()),
+            ..Default::default()
+        };
         let now = "2026-07-25T12:00:00Z";
         let age = last_auto_distill_age_days(&meta, now);
         assert_eq!(age, Some(0));
@@ -746,9 +748,11 @@ mod tests {
     /// even when the `earliest_session_age` is fresh.
     #[test]
     fn auto_distill_runs_after_interval() {
-        let mut meta = AutoDistillMeta::default();
         // 31 days before "now".
-        meta.last_auto_distill = Some("2026-06-24T12:00:00Z".to_string());
+        let meta = AutoDistillMeta {
+            last_auto_distill: Some("2026-06-24T12:00:00Z".to_string()),
+            ..Default::default()
+        };
         let now = "2026-07-25T12:00:00Z";
         let age = last_auto_distill_age_days(&meta, now);
         // We can't assert exact days because of month-length variance
@@ -859,10 +863,13 @@ mod tests {
     /// trigger path can hit.
     #[test]
     fn age_clamps_and_handles_future_last() {
-        let mut m = AutoDistillMeta::default();
+        let m = AutoDistillMeta::default();
         assert_eq!(last_auto_distill_age_days(&m, "2026-07-25T00:00:00Z"), None);
 
-        m.last_auto_distill = Some("2030-01-01T00:00:00Z".to_string());
+        let m = AutoDistillMeta {
+            last_auto_distill: Some("2030-01-01T00:00:00Z".to_string()),
+            ..Default::default()
+        };
         // Future timestamp — caller wrote a clock-skewed value, treat as
         // "no data" rather than negative days.
         assert_eq!(last_auto_distill_age_days(&m, "2026-07-25T00:00:00Z"), None);

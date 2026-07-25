@@ -2,7 +2,6 @@
 
 use dtcloud_code_core::error::Result as CoreResult;
 use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 /// Builds a fully-configured agent per session_id, replicating the assembly
@@ -110,10 +109,32 @@ pub async fn serve(
     max_steps: Option<u32>,
     yolo: bool,
     auto: bool,
+    allow_public_bind: bool,
 ) -> anyhow::Result<()> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing.
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
+
+    // Parse address AND refuse non-loopback binds without `--allow-public-bind`.
+    // See `webui_cmd::webui` for the same gate; documented at length there.
+    let parsed: std::net::SocketAddr = addr
+        .parse()
+        .map_err(|e| anyhow::anyhow!("invalid address '{addr}': {e}"))?;
+    if !parsed.ip().is_loopback() && !allow_public_bind {
+        return Err(anyhow::anyhow!(
+            "`dtcode serve` 默认仅绑定本地回环 (127.0.0.1)。绑定 {} 会把 \
+             带认证端点的 HTTP 服务暴露到路由可达的所有主机。加 \
+             `--allow-public-bind` 标志确认。",
+            parsed
+        ));
+    }
+    if !parsed.ip().is_loopback() {
+        eprintln!(
+            "\x1b[33m警告: serve 已绑定到 {parsed} —— 公开绑定,所有路由可达的主机都 \
+             可访问。考虑: 启用 TLS / 反向代理 / 防火墙白名单。\x1b[0m"
+        );
+    }
+    let addr = parsed.to_string();
 
     // Shared agent prelude (see `commands::setup_provider_and_registry`).
     let setup = crate::commands::setup_provider_and_registry(
@@ -155,16 +176,14 @@ pub async fn serve(
         config: Arc::new(config),
     };
 
-    // Parse address.
-    let addr: SocketAddr = addr
-        .parse()
-        .map_err(|e| anyhow::anyhow!("invalid address '{addr}': {e}"))?;
-
     // Build the HTTP app.
     let app = build_app(state);
 
     eprintln!("\x1b[1mDTCloud 编程智能体 Serve\x1b[0m — web frontend");
     eprintln!("监听中: http://{addr}");
+    if !parsed.ip().is_loopback() {
+        eprintln!("  \x1b[33m!!! 已公开绑定 — 加防火墙/TLS !!!\x1b[0m");
+    }
     eprintln!("按 Ctrl-C 停止。\n");
 
     // Start the server.
@@ -176,15 +195,24 @@ pub async fn serve(
 
 /// Build the Axum application.
 ///
-/// API routes are registered first (no auth needed). The webui routes (`/` and
-/// catch-all fallback) check the one-time auth token when one has been set
-/// (TUI `/webui` mode). When no token is set (standalone `dtcode serve` mode),
-/// the webui routes serve directly without auth — both paths use the same
-/// `build_app` function.
+/// API routes are mounted under a `require_session` middleware so every
+/// `/api/*` call MUST present a valid `dtcode_webui` session cookie.
+/// Previously these routes were unmounted from auth, which meant an
+/// attacker who could reach the listener could POST `{"mode":"yolo"}`
+/// after the bootstrap exchange and gain full yolo access — that was
+/// the round-16 finding #1.
+///
+/// Asset routes (`/` and the catch-all) accept either a valid session
+/// cookie OR an unconsumed `?token=<bootstrap>` query parameter, so the
+/// very first SPA load still works without a separate login dance.
 pub fn build_app(state: AppState) -> axum::Router {
     use axum::routing::{get, post};
 
-    axum::Router::new()
+    // API router — every route is gated by the session middleware. We
+    // mount the middleware on the router (not on each individual route)
+    // so a future contributor adding a new `/api/...` route cannot
+    // accidentally forget the auth gate.
+    let api = axum::Router::new()
         .route("/api/health", get(health))
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
@@ -194,10 +222,24 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/tools", get(tools_handler))
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
         .route("/api/modes", get(list_modes_handler))
-        // Webui root: token handoff + auth check + serve page
+        .layer(axum::middleware::from_fn(crate::webui::require_session));
+
+    // Asset router — accepts EITHER a valid session cookie OR an
+    // unconsumed `?token=<bootstrap>` query param. The webui_root
+    // handler does its own bootstrap exchange, but assets may also
+    // arrive with `?token=` before any redirect (deep links, page
+    // reloads). The middleware covers that case without forcing every
+    // SPA route through webui_root.
+    let assets = axum::Router::new()
         .route("/", get(crate::webui::webui_root))
-        // Catch-all: auth-gated SPA asset serving
         .fallback(get(crate::webui::webui_assets))
+        .layer(axum::middleware::from_fn(
+            crate::webui::require_session_or_bootstrap,
+        ));
+
+    axum::Router::new()
+        .merge(api)
+        .merge(assets)
         .with_state(state)
 }
 

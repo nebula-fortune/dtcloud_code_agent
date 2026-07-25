@@ -3,6 +3,18 @@
 //! These exercise the public `build_app` + `AppState` surface to verify
 //! route wiring, JSON shapes, and error handling end-to-end. The agent is
 //! constructed with a `MockProvider` so no live API key or network is required.
+//!
+//! ## Round-16 finding #1
+//!
+//! Round 16's most critical fix is that every `/api/*` route now sits
+//! behind a `require_session` middleware. The tests below pin the
+//! new contract:
+//!
+//! - `/api/*` without a session cookie returns 401.
+//! - `/api/*` with a fresh `dtcode_webui` session cookie returns 200.
+//! - The session cookie is checked AFTER route resolution, so a
+//!   contributor adding a new `/api/...` route automatically inherits
+//!   the gate.
 
 #[cfg(test)]
 mod tests {
@@ -14,6 +26,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use dtcloud_code_cli::commands::serve::{build_app, AppState, ServeAgentFactory};
+    use dtcloud_code_cli::webui::mint_session_token;
     use dtcloud_code_core::provider::MockProvider;
     use dtcloud_code_core::quota_log::UsageLog;
     use dtcloud_code_core::session_manager::SessionManager;
@@ -22,6 +35,26 @@ mod tests {
     use http_body_util::BodyExt;
     use std::sync::Arc;
     use tower::ServiceExt;
+
+    /// Mint a fresh session token via the public API and format it as a
+    /// `Cookie: dtcode_webui=...` header value for `Request::builder`.
+    /// Each test that hits `/api/*` uses this; without the cookie the
+    /// new (round-16 fix #1) middleware rejects with 401.
+    fn session_cookie() -> String {
+        format!("dtcode_webui={}", mint_session_token())
+    }
+
+    /// Add a session cookie to a request builder in one shot. The body
+    /// is passed as a `Body` value directly; tests that need to send
+    /// JSON use `Body::from(...)` to construct it.
+    fn authed(method: &str, uri: &str, body: Body) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", session_cookie())
+            .body(body)
+            .unwrap()
+    }
 
     fn make_state() -> AppState {
         let provider = Arc::new(MockProvider::new("mock", "mock-model"));
@@ -67,7 +100,7 @@ mod tests {
     async fn root_returns_index_html() {
         let app = build_app(make_state());
         let resp = app
-            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .oneshot(authed("GET", "/", Body::empty()))
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -89,12 +122,7 @@ mod tests {
     async fn health_returns_ok_with_version() {
         let app = build_app(make_state());
         let resp = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/health")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(authed("GET", "/api/health", Body::empty()))
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -103,16 +131,35 @@ mod tests {
         assert!(json["version"].is_string());
     }
 
+    /// Round-16 fix #1 regression: an unauthenticated GET on `/api/health`
+    /// must be rejected with 401. Previous design returned 200 here,
+    /// meaning once the bootstrap was exchanged an attacker could poll
+    /// `/api/health` to confirm reachability, then `POST /api/mode
+    /// {"mode":"yolo"}` to gain full access.
     #[tokio::test]
-    async fn tools_lists_all_built_in_tools() {
+    async fn api_health_without_cookie_returns_401() {
         let app = build_app(make_state());
         let resp = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/tools")
+                    .uri("/api/health")
                     .body(Body::empty())
                     .unwrap(),
             )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "/api/health with no cookie must be 401 after round-16 fix #1"
+        );
+    }
+
+    #[tokio::test]
+    async fn tools_lists_all_built_in_tools() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot(authed("GET", "/api/tools", Body::empty()))
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -149,15 +196,15 @@ mod tests {
     async fn chat_empty_message_returns_error_json() {
         let app = build_app(make_state());
         let resp = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/chat")
-                    .header("content-type", "application/json")
-                    .header("x-session-id", "test-session")
-                    .body(Body::from(r#"{"message":"   "}"#))
-                    .unwrap(),
-            )
+            .clone()
+            .oneshot({
+                let mut req = authed("POST", "/api/chat", Body::from(r#"{"message":"   "}"#));
+                req.headers_mut()
+                    .insert("content-type", "application/json".parse().unwrap());
+                req.headers_mut()
+                    .insert("x-session-id", "test-session".parse().unwrap());
+                req
+            })
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -170,15 +217,15 @@ mod tests {
     async fn chat_stream_empty_message_returns_sse_error_event() {
         let app = build_app(make_state());
         let resp = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/chat/stream")
-                    .header("content-type", "application/json")
-                    .header("x-session-id", "test-session")
-                    .body(Body::from(r#"{"message":""}"#))
-                    .unwrap(),
-            )
+            .clone()
+            .oneshot({
+                let mut req = authed("POST", "/api/chat/stream", Body::from(r#"{"message":""}"#));
+                req.headers_mut()
+                    .insert("content-type", "application/json".parse().unwrap());
+                req.headers_mut()
+                    .insert("x-session-id", "test-session".parse().unwrap());
+                req
+            })
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -199,12 +246,7 @@ mod tests {
     async fn not_found_returns_404() {
         let app = build_app(make_state());
         let resp = app
-            .oneshot(
-                Request::builder()
-                    .uri("/this/route/does/not/exist")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(authed("GET", "/this/route/does/not/exist", Body::empty()))
             .await
             .unwrap();
         // Unknown non-API routes are now SPA-fallback handled: when the SPA
@@ -234,7 +276,7 @@ mod tests {
         //    `<script>` execution even if a future regression injects one.
         let resp_root = app
             .clone()
-            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .oneshot(authed("GET", "/", Body::empty()))
             .await
             .unwrap();
         let status = resp_root.status();
@@ -276,12 +318,7 @@ mod tests {
         // 2. Same invariants on a non-API, non-root path — either SPA
         //    fallback (200) or 404, both with no `<script>` injection points.
         let resp_random = app
-            .oneshot(
-                Request::builder()
-                    .uri("/no/such/route/here")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(authed("GET", "/no/such/route/here", Body::empty()))
             .await
             .unwrap();
         let status2 = resp_random.status();
@@ -305,13 +342,7 @@ mod tests {
         for _ in 0..16 {
             let app = app.clone();
             handles.push(tokio::spawn(async move {
-                app.oneshot(
-                    Request::builder()
-                        .uri("/api/health")
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
+                app.oneshot(authed("GET", "/api/health", Body::empty())).await
             }));
         }
         for h in handles {

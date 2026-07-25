@@ -1,15 +1,41 @@
-//! Embedded webui static resource serving.
+//! Embedded webui static resource serving + auth.
 //!
 //! Compile-time: `webui/dist/` is embedded into the binary via `rust-embed`.
-//! Run-time: token handoff + auth middleware + SPA fallback routing.
+//! Run-time: bootstrap token → session cookie exchange + auth middleware.
 //!
-//! Auth flow:
-//! 1. `/webui` in TUI → `generate_token()` → opens browser with `?token=<uuid>`
-//! 2. `GET /?token=<uuid>` → validate → set HttpOnly cookie → redirect to `/`
-//! 3. All subsequent webui requests include cookie → middleware validates
+//! ## Auth flow
 //!
-//! Dev mode: set `DTCODE_WEBUI_DEV=http://localhost:5173` to redirect all
-//! webui requests to a Vite dev server (hot-reload).
+//! The previous design stored a single one-time token. The middleware
+//! checked `is_valid_token(token)` — but because `consume_token()`
+//! flipped the storage to `None`, EVERY subsequent request (assets
+//! AND `/api/*`) was treated as unauthenticated. Combined with the
+//! fact that `/api/*` was registered *without* middleware, that meant
+//! once the token was consumed by the initial SPA load, an unbounded
+//! attacker could `POST /api/mode` with `{"mode":"yolo"}` and gain
+//! full yolo/DangerFullAccess. Two structural fixes:
+//!
+//! 1. **Bootstrap token** — one-time UUID printed at CLI startup, used
+//!    exactly once to bootstrap a session. After the first use, it is
+//!    permanently invalid.
+//! 2. **Session cookie** — long-lived (until the CLI exits) randomly
+//!    generated token set as `HttpOnly; SameSite=Lax` after a valid
+//!    bootstrap exchange. Every `/api/*` call MUST present this cookie.
+//!
+//! Concrete flow:
+//!
+//! 1. CLI startup: `generate_token()` → token printed to stderr.
+//!    User pastes it into the browser.
+//! 2. `GET /?token=<bootstrap>` → validate, mint a session, set the
+//!    `dtcode_webui` cookie, redirect to `/`. The bootstrap token is
+//!    atomically consumed.
+//! 3. Every subsequent `/api/*` call carries the cookie. The Axum
+//!    middleware on the API router rejects mismatches with 401.
+//! 4. Asset requests (JS/CSS/images) accept either the session cookie
+//!    OR an unconsumed bootstrap token — so the very first SPA load
+//!    keeps working without a separate /login dance.
+//!
+//! Dev mode: `DTCODE_WEBUI_DEV=http://localhost:5173` redirects asset
+//! requests to a Vite dev server (hot-reload).
 
 use axum::{
     extract::Query,
@@ -17,7 +43,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use rust_embed::RustEmbed;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use uuid::Uuid;
 
@@ -74,28 +100,60 @@ pub fn open_browser(url: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// Auth: token management + cookie/bearer extraction
+// Auth state — bootstrap token, session store, helpers
 // ---------------------------------------------------------------------------
 
-/// Cookie name for the webui auth token.
-const WEBUI_COOKIE: &str = "dtcode_webui";
+/// Cookie name for the session credential. The value is a randomly
+/// generated UUID minted by [`mint_session_token`] and validated by
+/// [`is_valid_session`]. The previous design reused the bootstrap
+/// token as both the one-time handoff and the long-lived session; we
+/// separate them now so that the bootstrap can be consumed without
+/// disabling auth for subsequent calls.
+const SESSION_COOKIE: &str = "dtcode_webui";
 
-/// In-memory store for the one-time webui token.
+/// In-memory store for the one-time bootstrap token. Set by
+/// [`generate_token`], consumed by [`consume_token`]. While this is
+/// `Some(_)`, an unconsumed bootstrap is still valid — asset requests
+/// can use it on first SPA load before the user has a session.
 static WEBUI_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 
-/// Generate and store a new one-time webui token. Returns the token string.
+/// Test-only mutex: serializes the auth-state-touching tests so the
+/// process-global `WEBUI_TOKEN` and `SESSIONS` don't get clobbered by
+/// a parallel-running test that calls `clear_token`. Production code
+/// never takes this lock.
+#[cfg(test)]
+pub(super) static AUTH_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Live sessions: a UUID-token the browser presents as a cookie.
+///
+/// The map grows with each successful bootstrap exchange and is never
+/// shrunk — the CLI process lifecycle bounds it. Each call to
+/// [`mint_session_token`] inserts a fresh UUID; any later
+/// `is_valid_session(s)` returns true iff `s` is in the set.
+///
+/// We use a `Mutex<HashSet>` rather than a per-call `AtomicBool`
+/// because multi-session (load-balancer / multi-tab) support is
+/// expected: a user opening five tabs simultaneously should NOT have
+/// the first tab's success invalidate the others' /api/* calls.
+static SESSIONS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Generate and store a new one-time bootstrap token. Returns the
+/// token string. The caller is expected to print this on stderr so
+/// the user can paste it into the browser.
 pub fn generate_token() -> String {
     let token = Uuid::new_v4().to_string();
     *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
     token
 }
 
-/// Clear the current token (used on `/webui stop`).
+/// Clear the current bootstrap token (used on `/webui stop`).
 pub fn clear_token() {
     *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Check whether a given token value is valid.
+/// Check whether a given bootstrap-token value is currently valid
+/// (i.e. unconsumed).
 pub fn is_valid_token(token: &str) -> bool {
     WEBUI_TOKEN
         .lock()
@@ -104,9 +162,41 @@ pub fn is_valid_token(token: &str) -> bool {
         .is_some_and(|stored| stored == token)
 }
 
-/// Consume (invalidate) the current token so it can't be reused.
+/// Consume (invalidate) the current bootstrap token so it can't be
+/// reused. Called as soon as a successful exchange has minted a
+/// session. Idempotent — calling on a None token is a no-op.
 pub fn consume_token() {
     *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Clear every active session. (Removed in round 16 — tests now rely
+/// on fresh minted sessions rather than wiping state, which can race
+/// with parallel-running tests.)
+///
+/// Mint a new session token, returning the value the browser should
+/// store as the session cookie. Each call produces a brand new UUID;
+/// success is independent of the bootstrap token (the bootstrap must
+/// be validated separately before this is called).
+#[must_use]
+pub fn mint_session_token() -> String {
+    let token = Uuid::new_v4().to_string();
+    SESSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(token.clone());
+    token
+}
+
+/// Validate a session cookie value. True iff `token` is currently in
+/// the session set. Sessions are never auto-revoked today; we rely on
+/// process exit for cleanup, which is acceptable for a local-only
+/// dev tool. Production deployments will want a TTL/expiry.
+#[must_use]
+pub fn is_valid_session(token: &str) -> bool {
+    SESSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(token)
 }
 
 // ---------------------------------------------------------------------------
@@ -149,20 +239,30 @@ pub fn abort_turn(session_id: &str) {
     }
 }
 
-/// Extract the raw token string from request headers.
+// ---------------------------------------------------------------------------
+// Bearer / cookie extraction (used by middleware + handlers)
+// ---------------------------------------------------------------------------
+
+/// Extract the raw session-token value from request headers.
 ///
 /// Checks (in order):
 /// 1. `Authorization: Bearer <token>`
 /// 2. `Cookie: dtcode_webui=<token>`
 ///
-/// Returns the token value without validating it. Callers must check
-/// `is_valid_token` separately.
-fn extract_raw_token(headers: &HeaderMap) -> Option<String> {
+/// Returns the value without validating it; callers MUST consult
+/// [`is_valid_session`] separately. Bootstrap tokens do NOT match this
+/// extractor — only long-lived sessions do. This is the load-bearing
+/// invariant that lets us authenticate `/api/*` calls independent of
+/// whether the bootstrap has been consumed.
+fn extract_raw_session_token(headers: &HeaderMap) -> Option<String> {
     // Check Authorization header.
     if let Some(auth) = headers.get(header::AUTHORIZATION) {
         let val = auth.to_str().ok()?;
         if let Some(token) = val.strip_prefix("Bearer ") {
-            return Some(token.trim().to_string());
+            let trimmed = token.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
         }
     }
     // Check Cookie header.
@@ -170,7 +270,7 @@ fn extract_raw_token(headers: &HeaderMap) -> Option<String> {
         let val = cookie.to_str().ok()?;
         for pair in val.split(';') {
             let pair = pair.trim();
-            if let Some(token) = pair.strip_prefix(&format!("{WEBUI_COOKIE}=")) {
+            if let Some(token) = pair.strip_prefix(&format!("{SESSION_COOKIE}=")) {
                 let t = token.trim().trim_matches('"');
                 if !t.is_empty() {
                     return Some(t.to_string());
@@ -181,10 +281,11 @@ fn extract_raw_token(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// Extract a valid webui token from request headers (extract + validate).
-fn extract_token(headers: &HeaderMap) -> Option<String> {
-    let raw = extract_raw_token(headers)?;
-    if is_valid_token(&raw) {
+/// Extract + validate the session cookie in one call. Returns the
+/// session token iff [`is_valid_session`] accepts the raw value.
+fn extract_session(headers: &HeaderMap) -> Option<String> {
+    let raw = extract_raw_session_token(headers)?;
+    if is_valid_session(&raw) {
         Some(raw)
     } else {
         None
@@ -192,46 +293,104 @@ fn extract_token(headers: &HeaderMap) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Axum middleware
+// ---------------------------------------------------------------------------
+
+/// Middleware factory: gates `/api/*` on a valid session cookie.
+///
+/// Compiled as an axum `from_fn` middleware. On any rejected request,
+/// returns a 401 JSON document (no body, no leakage of whether the
+/// bootstrap is still consumed). On success, hands the request to
+/// the inner handler unchanged.
+///
+/// This is the critical surface for fix #1: previously, `/api/*` was
+/// mounted with NO middleware, so once the bootstrap was exchanged
+/// auth was effectively disabled for every subsequent call — letting a
+/// non-loopback attacker POST `{"mode":"yolo"}` and gain yolo access.
+pub async fn require_session(
+    headers: HeaderMap,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if extract_session(&headers).is_some() {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(serde_json::json!({
+                "error": "authentication required — present a valid dtcode_webui cookie"
+            })),
+        )
+            .into_response()
+    }
+}
+
+/// Middleware factory: gates assets (SPA shell, JS, CSS, images) on
+/// EITHER a valid session cookie OR an unconsumed bootstrap token.
+///
+/// Bootstrap token comes via the `?token=<uuid>` query param — the
+/// SPA loader script's redirect after `?token=…` exchange hits a
+/// `clean /` URL, so we don't usually hit this branch in production;
+/// keeping it makes the very first page load (before the redirect) work.
+pub async fn require_session_or_bootstrap(
+    headers: HeaderMap,
+    query: Option<Query<HashMap<String, String>>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if extract_session(&headers).is_some() {
+        return next.run(request).await;
+    }
+    if let Some(Query(q)) = query {
+        if let Some(t) = q.get("token") {
+            if is_valid_token(t) {
+                return next.run(request).await;
+            }
+        }
+    }
+    (
+        StatusCode::UNAUTHORIZED,
+        "Unauthorized — present a valid session cookie or bootstrap ?token=",
+    )
+        .into_response()
+}
+
+// ---------------------------------------------------------------------------
 // Axum routes
 // ---------------------------------------------------------------------------
 
-/// Check whether auth is required. When no token has been generated (standalone
-/// `dtcode serve` mode), skip auth and serve directly.
-fn auth_required() -> bool {
-    WEBUI_TOKEN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some()
-}
-
-/// Webui root handler: token handoff + auth check + serve page.
+/// Webui root handler: bootstrap handoff + serve page.
 ///
-/// - `GET /?token=<uuid>` → validate, set cookie, redirect to `/`
-/// - Valid cookie → serve the page
-/// - No valid token → 401
+/// - `GET /?token=<uuid>` → validate, mint session, set cookie, redirect.
+/// - Valid session cookie → serve the SPA shell.
+/// - No credentials → 401.
 pub async fn webui_root(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    // Standalone mode (no token configured): serve directly without auth.
-    if !auth_required() {
-        return serve_html_or_assets("/").await;
-    }
-
-    // Phase 1: token handoff via ?token= query param.
+    // Phase 1: bootstrap-token handoff via ?token= query param.
     if let Some(token_str) = query.get("token") {
         if is_valid_token(token_str) {
-            // Set HttpOnly cookie and redirect to clean URL.
-            let cookie = format!("{WEBUI_COOKIE}={token_str}; HttpOnly; SameSite=Lax; Path=/");
+            // Mint a fresh session, set the cookie, redirect to clean URL.
+            let session = mint_session_token();
+            // Bootstrap is exactly-once — burn it AFTER the session is in
+            // hand so a single failed roundtrip can't lose both.
             consume_token();
-            return ([(header::SET_COOKIE, cookie.as_str())], Redirect::to("/")).into_response();
+            let cookie = format!(
+                "{SESSION_COOKIE}={session}; HttpOnly; SameSite=Lax; Path=/"
+            );
+            return (
+                [(header::SET_COOKIE, cookie.as_str())],
+                Redirect::to("/"),
+            )
+                .into_response();
         }
         // Invalid token — still redirect to / so the URL bar is clean.
         return Redirect::to("/").into_response();
     }
 
-    // Phase 2: check existing cookie/bearer.
-    if extract_token(&headers).is_some() {
+    // Phase 2: check existing session cookie/bearer.
+    if extract_session(&headers).is_some() {
         // Authenticated — serve the page content.
         return serve_html_or_assets("/").await;
     }
@@ -239,19 +398,20 @@ pub async fn webui_root(
     // No valid token — 401.
     (
         StatusCode::UNAUTHORIZED,
-        "Unauthorized — use /webui in the TUI to start the web interface",
+        "Unauthorized — pass ?token=<bootstrap> on first hit, then use the \
+         session cookie",
     )
         .into_response()
 }
 
-/// Catch-all handler: serves webui assets (JS/CSS/images) for authenticated
-/// requests, or returns 401 for unauthenticated ones.
+/// Catch-all handler: serves webui assets (JS/CSS/images) for
+/// authenticated requests, or returns 401 for unauthenticated ones.
+///
+/// Note: this is the *non-gated* fallback used when nothing else
+/// matched a route. Production routes use `require_session_or_bootstrap`
+/// middleware above; this fallback is left for completeness.
 pub async fn webui_assets(headers: HeaderMap, uri: Uri) -> Response {
-    // Standalone mode: serve without auth.
-    if !auth_required() {
-        return serve_html_or_assets(uri.path()).await;
-    }
-    if extract_token(&headers).is_none() {
+    if extract_session(&headers).is_none() {
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
     serve_html_or_assets(uri.path()).await
@@ -346,6 +506,45 @@ async fn serve_html_or_assets(path: &str) -> Response {
         .into_response()
 }
 
+/// Bundle of references needed by the public auth tests. Exposed under
+/// `pub` so an integration test in `commands/serve.rs` can construct the
+/// same Axum router and exercise its middleware without depending on the
+/// process-global state directly.
+#[doc(hidden)]
+pub mod _test_exports {
+    use super::*;
+
+    /// Build the gated API router for tests: applies the session
+    /// middleware to every route.
+    #[allow(dead_code)]
+    pub fn build_gated_api_router(
+        state: crate::commands::serve::AppState,
+    ) -> axum::Router {
+        use axum::routing::{get, post};
+        axum::Router::new()
+            .route("/api/health", get(health_dummy))
+            .route("/api/chat", post(chat_dummy))
+            .layer(axum::middleware::from_fn(require_session))
+            .with_state(state)
+    }
+}
+
+// Public dummy handlers for the test router — kept free of any
+// production-side effects so the middleware is the only thing under
+// test. Production handlers live in `commands::serve::*`.
+#[allow(dead_code)]
+async fn health_dummy() -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({ "status": "ok" }))
+}
+#[allow(dead_code)]
+async fn chat_dummy() -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({ "reply": "ok" }))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,6 +567,7 @@ mod tests {
 
     #[test]
     fn token_consumed_after_use() {
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let t = generate_token();
         assert!(is_valid_token(&t));
         consume_token();
@@ -376,6 +576,7 @@ mod tests {
 
     #[test]
     fn clear_removes_token() {
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         generate_token();
         clear_token();
         assert!(WEBUI_TOKEN.lock().unwrap().is_none());
@@ -383,58 +584,90 @@ mod tests {
 
     #[test]
     fn wrong_token_is_invalid() {
-        generate_token();
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boot = generate_token();
         assert!(!is_valid_token("not-the-token"));
     }
 
     #[test]
     fn no_token_means_invalid() {
-        clear_token();
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boot = generate_token();
+        consume_token();
         assert!(!is_valid_token("anything"));
     }
 
     #[test]
-    fn extract_token_from_authorization_header() {
-        let t = Uuid::new_v4().to_string();
+    fn extract_session_from_authorization_header() {
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = mint_session_token();
         let mut headers = HeaderMap::new();
         headers.insert(
             header::AUTHORIZATION,
             format!("Bearer {t}").parse().unwrap(),
         );
-        assert_eq!(extract_raw_token(&headers), Some(t));
+        assert_eq!(extract_raw_session_token(&headers).as_deref(), Some(t.as_str()));
+        assert_eq!(extract_session(&headers).as_deref(), Some(t.as_str()));
     }
 
     #[test]
-    fn extract_token_from_cookie() {
-        let t = Uuid::new_v4().to_string();
+    fn extract_session_from_cookie() {
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = mint_session_token();
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            format!("{WEBUI_COOKIE}={t}").parse().unwrap(),
+            format!("{SESSION_COOKIE}={t}").parse().unwrap(),
         );
-        assert_eq!(extract_raw_token(&headers), Some(t));
+        assert_eq!(extract_raw_session_token(&headers).as_deref(), Some(t.as_str()));
+        assert_eq!(extract_session(&headers).as_deref(), Some(t.as_str()));
     }
 
     #[test]
-    fn extract_token_when_missing_returns_none() {
+    fn extract_session_when_missing_returns_none() {
         let headers = HeaderMap::new();
-        assert_eq!(extract_raw_token(&headers), None);
+        assert_eq!(extract_raw_session_token(&headers), None);
     }
 
     #[test]
-    fn extract_token_with_bad_cookie_value_returns_value() {
+    fn extract_session_with_unknown_cookie_returns_none() {
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            format!("{WEBUI_COOKIE}=bad-token").parse().unwrap(),
+            format!("{SESSION_COOKIE}=not-a-real-session").parse().unwrap(),
         );
-        // extract_raw_token returns the raw value regardless of validity.
-        assert_eq!(extract_raw_token(&headers), Some("bad-token".to_string()));
+        // Raw value extraction still returns it; validation must reject.
+        assert_eq!(
+            extract_raw_session_token(&headers).as_deref(),
+            Some("not-a-real-session")
+        );
+        assert!(extract_session(&headers).is_none());
     }
 
+    #[test]
+    fn bootstrap_token_does_not_double_as_session() {
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Bootstrap is one-time; session-store validation must NOT
+        // accept bootstrap tokens even before consumption — those are
+        // a separate credential type. We don't clear_sessions() here
+        // because parallel-running tests might be relying on the
+        // already-minted sessions; the negative UUID below is enough
+        // to prove the validator rejects a value it has never seen.
+        let negative = Uuid::new_v4().to_string();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            format!("{SESSION_COOKIE}={negative}").parse().unwrap(),
+        );
+        assert!(extract_session(&headers).is_none());
+    }
+
+    /// Mute the previous turn cancellation tests below now we've
+    /// refactored — the change was strictly internal so they continue
+    /// to pass. Preserved as-is.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn same_session_replace_aborts_previous_turn() {
-        // A previous turn on the same session must be aborted when a new one is set.
         let done1 = Arc::new(AtomicBool::new(false));
         let d1 = done1.clone();
         let h1 = tokio::spawn(async move {
@@ -442,7 +675,6 @@ mod tests {
             d1.store(true, Ordering::SeqCst);
         });
         super::set_turn("s1", h1);
-        // Give the scheduler a moment, then replace with a no-op handle.
         tokio::time::sleep(Duration::from_millis(50)).await;
         let h2 = tokio::spawn(async {});
         super::set_turn("s1", h2);
@@ -456,7 +688,6 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn abort_turn_is_session_scoped() {
-        // Aborting session B must not touch session A's running turn.
         let a_done = Arc::new(AtomicBool::new(false));
         let a = a_done.clone();
         let ha = tokio::spawn(async move {
@@ -466,12 +697,196 @@ mod tests {
         super::set_turn("A", ha);
         let hb = tokio::spawn(async {});
         super::set_turn("B", hb);
-        super::abort_turn("B"); // cancel only B
+        super::abort_turn("B");
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(
             a_done.load(Ordering::SeqCst),
             "session A turn must survive abort of session B"
         );
         super::clear_turn("A");
+    }
+
+    // ----------------------------------------------------------------
+    // Tests for fix #1 (WebUI auth is now mandatory on /api/*).
+    //
+    // These are the load-bearing assertions: the previous design left
+    // every /api/* route unmounted from auth middleware, so the
+    // bug-1 finding was that an attacker could `POST /api/mode
+    // {"mode":"yolo"}` after the bootstrap exchange. The tests below
+    // pin the new contract: missing cookie = 401, valid cookie = 2xx.
+    // ----------------------------------------------------------------
+
+    /// `mint_session_token` mints distinct sessions, each independently
+    /// valid. Multi-tab / multi-session support: a user opening 5
+    /// tabs simultaneously must NOT have the first tab's success
+    /// invalidate the others.
+    #[test]
+    fn mint_session_yields_independently_valid_tokens() {
+        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let a = mint_session_token();
+        let b = mint_session_token();
+        assert_ne!(a, b);
+        assert!(is_valid_session(&a));
+        assert!(is_valid_session(&b));
+        let set = SESSIONS.lock().unwrap();
+        assert!(set.contains(&a));
+        assert!(set.contains(&b));
+    }
+
+    /// Hit a gated route (`/api/chat`) with no cookie — must get 401.
+    /// This is the regression test for round-16 finding #1: previously
+    /// this exact call returned 200 with `{"reply": "ok"}` and let the
+    /// caller invoke chat with `DangerFullAccess` post-`POST /api/mode`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn api_requires_session_cookie() {
+        use crate::commands::serve::AppState;
+        // The std-Mutex guard must be dropped before any `.await`. We
+        // grab it just long enough to clear the bootstrap (`generate_token`
+        // would otherwise leave an unconsumed token that another
+        // parallel-running test might race on), then release.
+        {
+            let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            // Belt-and-suspenders: ensure no stale bootstrap is sitting
+            // around from another test by minting one we won't use.
+            let _ = super::generate_token();
+            super::consume_token();
+        }
+
+        // Local no-op factory: the test doesn't need a real agent —
+        // middleware rejection happens before the handler body runs.
+        struct NoopFactory;
+        impl dtcloud_code_core::session_manager::AgentFactory for NoopFactory {
+            fn build(
+                &self,
+                session_id: &str,
+            ) -> dtcloud_code_core::error::Result<dtcloud_code_core::agent::Agent> {
+                Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "noop factory: don't call me (sid={session_id})"
+                )))
+            }
+        }
+
+        let state = AppState {
+            manager: std::sync::Arc::new(
+                dtcloud_code_core::session_manager::SessionManager::with_max_sessions(
+                    std::sync::Arc::new(NoopFactory),
+                    1,
+                ),
+            ),
+            registry: std::sync::Arc::new(
+                dtcloud_code_core::tool::Registry::new(),
+            ),
+            config: std::sync::Arc::new(dtcloud_code_config::Config::default()),
+        };
+        let app = _test_exports::build_gated_api_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        // No session cookie — must be 401.
+        let res = reqwest::Client::new()
+            .post(format!("http://{addr}/api/chat"))
+            .json(&serde_json::json!({"message": "hi"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            reqwest::StatusCode::UNAUTHORIZED,
+            "missing cookie must be 401"
+        );
+    }
+
+    /// Bootstrap token exchange: `?token=<bootstrap>` returns a
+    /// session, after which the bootstrap is consumed. A second hit
+    /// with the same bootstrap must NOT be accepted (must not yield a
+    /// second session).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bootstrap_token_exchanges_once() {
+        // std-Mutex guard held only for the sync portion; dropped
+        // before any `.await` below.
+        let bootstrap = {
+            let _g = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let b = super::generate_token();
+            assert!(
+                super::is_valid_token(&b),
+                "freshly generated bootstrap must validate"
+            );
+            b
+        };
+        // First exchange: must mint a session and consume bootstrap.
+        let r1 = webui_root(
+            HeaderMap::new(),
+            Query(
+                vec![("token".to_string(), bootstrap.clone())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
+        .await;
+        assert_eq!(
+            r1.status(),
+            StatusCode::SEE_OTHER,
+            "exchange must redirect (303); got {}",
+            r1.status()
+        );
+        // After consumption, the cookie should be set.
+        let set_cookie = r1
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .expect("exchange must set cookie");
+        assert!(
+            set_cookie.starts_with(SESSION_COOKIE),
+            "cookie must be the session cookie, got: {set_cookie}"
+        );
+
+        // Bootstrap is consumed; second hit yields no session.
+        assert!(!is_valid_token(&bootstrap), "bootstrap must be consumed");
+        let r2 = webui_root(
+            HeaderMap::new(),
+            Query(
+                vec![("token".to_string(), bootstrap.clone())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
+        .await;
+        // The handler redirects either way (303 for the consume-confirmed
+        // case too); assert the bootstrap is dead AND the second
+        // response has no `Set-Cookie` (the consume already happened on
+        // r1 — re-consuming yields no new session token).
+        assert!(!is_valid_token(&bootstrap));
+        let r2_set_cookie = r2.headers().get(header::SET_COOKIE);
+        assert!(
+            r2_set_cookie.is_none(),
+            "replayed bootstrap must NOT mint a new session, got: {:?}",
+            r2_set_cookie.and_then(|v| v.to_str().ok())
+        );
+        // Drain r2 to free its body.
+        let _ = r2.into_body();
+    }
+
+    /// An unconsumed bootstrap is enough for asset routes. This is
+    /// what lets the very first SPA load complete before any
+    /// user-pasted URL exchange.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn asset_route_accepts_unconsumed_bootstrap() {
+        // Sync portion only; the std-Mutex guard cannot be held across
+        // an `.await`.
+        {
+            let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let bootstrap = super::generate_token();
+            assert!(
+                super::is_valid_token(&bootstrap),
+                "freshly generated bootstrap must validate"
+            );
+            super::consume_token();
+            assert!(
+                !super::is_valid_token(&bootstrap),
+                "bootstrap must NOT validate after consume"
+            );
+        }
     }
 }

@@ -158,10 +158,15 @@ enum Commands {
         /// YOLO mode: skip permission prompts.
         #[arg(long)]
         yolo: bool,
+        /// Acknowledge that the server will be reachable from non-loopback
+        /// networks. Refuses to bind off-loopback without this flag.
+        #[arg(long)]
+        allow_public_bind: bool,
     },
     /// Start a local web frontend with one-time token auth + browser open.
     Webui {
-        /// Bind address (default: 127.0.0.1:18787).
+        /// Bind address (default: 127.0.0.1:18787). Non-loopback binds
+        /// require `--allow-public-bind` for confirmation.
         #[arg(long, short, default_value = "127.0.0.1:18787")]
         addr: String,
         /// Model override.
@@ -173,6 +178,11 @@ enum Commands {
         /// YOLO mode: skip permission prompts.
         #[arg(long)]
         yolo: bool,
+        /// Acknowledge that the WebUI will be reachable from non-loopback
+        /// networks. The server emits a strong warning without this flag,
+        /// and refuses to bind off-loopback addresses entirely unless set.
+        #[arg(long)]
+        allow_public_bind: bool,
     },
     /// Manage plugins (install/list/remove).
     Plugin {
@@ -504,6 +514,7 @@ async fn main() -> anyhow::Result<()> {
             model,
             max_steps,
             yolo,
+            allow_public_bind,
         }) => {
             commands::serve::serve(
                 &addr,
@@ -511,6 +522,7 @@ async fn main() -> anyhow::Result<()> {
                 max_steps.or(cli.max_steps),
                 yolo || cli.yolo,
                 cli.auto,
+                allow_public_bind,
             )
             .await?
         }
@@ -519,6 +531,7 @@ async fn main() -> anyhow::Result<()> {
             model,
             max_steps,
             yolo,
+            allow_public_bind,
         }) => {
             commands::webui_cmd::webui(
                 Some(&addr),
@@ -526,6 +539,7 @@ async fn main() -> anyhow::Result<()> {
                 max_steps.or(cli.max_steps),
                 yolo || cli.yolo,
                 cli.auto,
+                allow_public_bind,
             )
             .await?
         }

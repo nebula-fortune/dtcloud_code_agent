@@ -3,6 +3,16 @@
 //! This is the CLI counterpart of the TUI's `/webui` slash command. It starts
 //! an HTTP server with the embedded SPA (or inline HTML fallback), generates
 //! a one-time auth token, opens the browser, and blocks until Ctrl-C.
+//!
+//! ## Security
+//!
+//! Round-16 finding #1: previously the bootstrap token handoff left
+//! `/api/*` unmounted from the auth middleware, so an attacker who could
+//! reach the listener could `POST /api/mode {"mode":"yolo"}` and gain
+//! `DangerFullAccess`. That is fixed in `commands::serve::build_app` —
+//! every `/api/*` route now sits behind `webui::require_session`. Here we
+//! focus on the **transport-side** hardening: default-bind to
+//! `127.0.0.1`, refuse non-loopback binds without `--allow-public-bind`.
 
 use crate::webui;
 use std::sync::Arc;
@@ -17,6 +27,7 @@ pub async fn webui(
     max_steps: Option<u32>,
     yolo: bool,
     auto: bool,
+    allow_public_bind: bool,
 ) -> anyhow::Result<()> {
     // Load config + shared agent prelude (see `commands::setup_provider_and_registry`).
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
@@ -57,6 +68,26 @@ pub async fn webui(
         .parse()
         .map_err(|e| anyhow::anyhow!("invalid address: {e}"))?;
 
+    // Refuse to bind a non-loopback address unless the operator explicitly
+    // confirms. The session cookie is HttpOnly + SameSite=Lax, which is
+    // reasonable for localhost; binding publicly without an explicit
+    // opt-in would silently expose yolo-capable endpoints to every host
+    // that can route to the machine.
+    let is_loopback = bind_addr.ip().is_loopback();
+    if !is_loopback && !allow_public_bind {
+        return Err(anyhow::anyhow!(
+            "WebUI 默认仅绑定本地回环 (127.0.0.1)。绑定 {bind_addr} 会把带认证端点的 HTTP \
+             服务暴露到 {bind_addr} 路由可达的所有主机,且 session cookie 在公网场景下安全 \
+             性下降。如确实需要公网绑定,加 `--allow-public-bind` 标志确认。",
+        ));
+    }
+    if !is_loopback {
+        eprintln!(
+            "\x1b[33m警告: WebUI 已绑定到 {bind_addr} —— 该地址非 loopback,所有路由可达的主机 \
+             都可访问。考虑: 启用 TLS / 反向代理 / 防火墙白名单。\x1b[0m"
+        );
+    }
+
     let state = crate::commands::serve::AppState {
         manager,
         registry,
@@ -66,16 +97,26 @@ pub async fn webui(
 
     // Bind and start serving.
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
-    let actual_port = listener.local_addr()?.port();
-    let serve_url = format!("http://127.0.0.1:{actual_port}/?token={token}");
+    let serve_url = format!("http://{bind_addr}/?token={token}");
 
     eprintln!("\x1b[1mDTCloud 编程智能体 WebUI\x1b[0m");
-    eprintln!("  监听:   \x1b[33mhttp://127.0.0.1:{actual_port}\x1b[0m");
+    eprintln!("  监听:   \x1b[33mhttp://{bind_addr}\x1b[0m");
     eprintln!("  打开:   \x1b[1;36m{serve_url}\x1b[0m");
+    if !is_loopback {
+        eprintln!("  \x1b[33m!!! 已公开绑定 — 加防火墙/TLS !!!\x1b[0m");
+    }
     eprintln!("  停止:   按 Ctrl-C\n");
 
-    // Open the browser.
-    webui::open_browser(&serve_url);
+    // Open the browser (against the actual bound address; for non-loopback
+    // binds the user is on a remote machine and the open-browser is a
+    // no-op signal at best).
+    if is_loopback {
+        webui::open_browser(&serve_url);
+    } else {
+        eprintln!(
+            "  (跳过自动打开浏览器 — 非 loopback 绑定通常代表远程/容器环境,无法可靠启动浏览器)"
+        );
+    }
 
     // Block until Ctrl-C.
     let cancel = tokio_util::sync::CancellationToken::new();
