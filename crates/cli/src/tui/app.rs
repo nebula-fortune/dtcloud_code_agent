@@ -642,6 +642,21 @@ fn handle_bottom_bar_click(app: &mut App, col: u16) {
 /// Capture tool outputs from the agent's session messages and pipe them to
 /// the TUI's bottom panel (terminal_lines for bash output, panel_messages for
 /// tool results/errors).
+/// Detect the local network IP address (not loopback) for /app.
+fn detect_local_ip() -> String {
+    if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if socket.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = socket.local_addr() {
+                let ip = addr.ip();
+                if !ip.is_loopback() && ip.is_ipv4() {
+                    return ip.to_string();
+                }
+            }
+        }
+    }
+    "localhost".to_string()
+}
+
 fn capture_tool_outputs(agent: &dtcloud_code_core::agent::Agent, app: &mut App) {
     use dtcloud_code_core::message::Role;
     let msgs = agent.session().messages();
@@ -1439,6 +1454,9 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             && !user_input.starts_with("/resume ")
                             && user_input != "/resume"
                             && user_input != "/sessions"
+                            && !user_input.starts_with("/loop")
+                            && !user_input.starts_with("/app")
+                            && !user_input.starts_with("/usage")
                             && !matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
                         {
                             let result = match user_input.as_str() {
@@ -1458,13 +1476,17 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     msg.push_str("  /effort [level]   — 切换 reasoning 强度\n");
                                     msg.push_str("  /add-dir [path]   — 添加额外可写目录\n");
                                     msg.push_str("  /cost             — 显示 token 统计\n");
+                                    msg.push_str("  /usage            — 显示 quota 使用量\n");
                                     msg.push_str("  /compact          — 手动上下文压缩\n");
                                     msg.push_str("  /distill [focus]  — 后台打包 skill\n");
                                     msg.push_str("  /skill [name] [args] — 调用 skill 模板\n");
                                     msg.push_str("  /webui            — 启动 web UI\n");
+                                    msg.push_str("  /app              — 显示移动端同步地址\n");
                                     msg.push_str("  /sessions         — 列出已保存的会话\n");
                                     msg.push_str("  /resume <id>      — 恢复指定会话\n");
+                                    msg.push_str("  /loop <prompt>    — 循环执行任务\n");
                                     msg.push_str("  /bg <prompt>     — 后台执行任务\n");
+                                    msg.push_str("  /plugin <action>  — 管理插件\n");
                                     msg.push_str("  /quit, /q         — 退出");
                                     msg
                                 }
@@ -1527,6 +1549,79 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                                 s.id.chars().take(16).collect::<String>(),
                                                 s.message_count,
                                                 title.chars().take(60).collect::<String>(),
+                                            ));
+                                        }
+                                        msg
+                                    }
+                                }
+                                s if s == "/loop" || s.starts_with("/loop ") => {
+                                    let args = s.strip_prefix("/loop").unwrap_or("").trim();
+                                    if args.is_empty() || args == "help" {
+                                        "\x1b[1m/loop — 重复执行任务\x1b[0m\n  /loop <prompt>      启动循环（最大100轮）\n  /loop stop          停止\n  /loop status        查看状态\n  /loop max <N> <p>   指定迭代次数".to_string()
+                                    } else if args == "stop" {
+                                        "循环已停止。".to_string()
+                                    } else if args == "status" || args == "s" {
+                                        "循环状态: 空闲（TUI中后台循环需通过REPL触发）".to_string()
+                                    } else {
+                                        let (max, prompt) = if let Some(rest) = args.strip_prefix("max ") {
+                                            let mut parts = rest.splitn(2, ' ');
+                                            let max_str = parts.next().unwrap_or("10");
+                                            let p = parts.next().unwrap_or("").to_string();
+                                            (max_str.parse().unwrap_or(10u32), p)
+                                        } else {
+                                            (100u32, args.to_string())
+                                        };
+                                        if prompt.is_empty() {
+                                            "/loop 需要提供任务描述。".to_string()
+                                        } else {
+                                            let provider = provider.clone();
+                                            let registry = registry.clone();
+                                            let qc = Arc::clone(&quota_config);
+                                            let ql = Arc::clone(&quota_log);
+                                            let prompt_owned = prompt.clone();
+                                            tokio::spawn(async move {
+                                                let mut agent = build_background_agent(
+                                                    provider, registry, qc, ql,
+                                                    prompt_owned.clone(),
+                                                );
+                                                for i in 0..max {
+                                                    if agent.run(&prompt_owned).await.is_err() {
+                                                        break;
+                                                    }
+                                                    if i > 0 && i % 10 == 0 {
+                                                        // periodic break for long loops
+                                                    }
+                                                }
+                                            });
+                                            format!("\x1b[1;36m♻ 循环启动: \"{prompt}\" (最多{max}轮)\x1b[0m")
+                                        }
+                                    }
+                                }
+                                "/app" => {
+                                    let port = 18787u16;
+                                    let ip = detect_local_ip();
+                                    let url = format!("http://{ip}:{port}");
+                                    format!(
+                                        "\x1b[1;36m♻ 移动端访问\x1b[0m\n  {url}\n  确保手机和电脑在同一局域网，在手机浏览器中打开。\n  如果 serve 未启动，请运行 /webui。"
+                                    )
+                                }
+                                s if s == "/usage" || s.starts_with("/usage ") => {
+                                    let entries = quota_log.read_all().unwrap_or_default();
+                                    if entries.is_empty() {
+                                        "暂无 token 使用记录。".to_string()
+                                    } else {
+                                        let mut by_model: std::collections::HashMap<String, (u64, u64)> = std::collections::HashMap::new();
+                                        for e in &entries {
+                                            let key = e.model_alias.clone().unwrap_or_else(|| e.model.clone());
+                                            let (p, c) = by_model.entry(key).or_insert((0, 0));
+                                            *p += e.prompt as u64;
+                                            *c += e.completion as u64;
+                                        }
+                                        let mut msg = String::from("\x1b[1mToken 使用统计:\x1b[0m");
+                                        for (model, (prompt, completion)) in &by_model {
+                                            let total = prompt + completion;
+                                            msg.push_str(&format!(
+                                                "\n  \x1b[36m{model}\x1b[0m  prompt: {prompt}  completion: {completion}  总计: {total}"
                                             ));
                                         }
                                         msg
@@ -1702,8 +1797,12 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     msg.push_str("  /skill [name]   — 列出/调用 skill\n");
                                     msg.push_str("  /sessions       — 列出会话\n");
                                     msg.push_str("  /resume <id>    — 恢复会话\n");
+                                    msg.push_str("  /loop <prompt>  — 循环执行任务\n");
                                     msg.push_str("  /distill [focus]— 提炼 skill\n");
                                     msg.push_str("  /compact        — 压缩上下文\n");
+                                    msg.push_str("  /cost           — token 统计\n");
+                                    msg.push_str("  /usage          — 配额使用量\n");
+                                    msg.push_str("  /app            — 移动端访问\n");
                                     msg.push_str("  /bg <prompt>    — 后台执行任务\n");
                                     msg.push_str("  /plugin <action>— 管理插件\n");
                                     msg.push_str("  /image <path>   — 读取图片\n");

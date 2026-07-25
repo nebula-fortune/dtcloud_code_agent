@@ -39,14 +39,17 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
         ("/model [名称]", "切换模型"),
         ("/skill [名称] [参数]", "调用技能 (^K: 选择器)"),
         ("/plan [任务] / exit", "进入/退出规划模式"),
+        ("/loop [任务] max N / stop", "循环执行任务"),
         ("/bg [任务] / list / drop N", "后台会话管理"),
         ("/distill [焦点]", "自动提炼工作流为技能"),
         ("/undo", "Git reset — 回滚上一个工具轮次"),
         ("/discard [路径]", "单文件回滚到 HEAD"),
         ("/diff /changes /log", "Git diff / 变更 / 日志"),
         ("/compact", "手动触发上下文压缩"),
+        ("/cost /usage", "Token 统计 / 配额使用量"),
         ("/image <路径>", "读取图片 (base64 + 元数据)"),
         ("/plugin install|list|remove", "插件管理"),
+        ("/app", "显示移动端同步地址"),
         ("/webui / stop", "启动/停止 Web UI"),
         ("/sessions", "列出所有会话"),
         ("/resume <id>", "恢复之前的会话"),
@@ -56,7 +59,9 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
         ("^K", "打开技能选择器"),
         ("^O", "打开变更面板 (Diff/文件/日志)"),
         ("^C", "中断当前代理执行"),
+        ("^T", "切换暗色/浅色主题"),
         ("↑↓ / PgUp/PgDn", "滚动聊天或导航列表"),
+        ("Enter", "文件树: 展开/收起目录"),
     ];
 
     let scroll = app
