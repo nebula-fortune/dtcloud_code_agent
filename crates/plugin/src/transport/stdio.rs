@@ -13,15 +13,17 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex};
 use tracing;
 
-/// 单次 JSON-RPC 请求的超时时间（秒）。超时后请求失败，避免永久挂起。
-const REQUEST_TIMEOUT_SECS: u64 = 30;
-
 /// Stdio transport configuration.
 #[derive(Debug, Clone)]
 pub struct StdioConfig {
     pub command: String,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
+    /// Per-call timeout. Once exceeded, the in-flight request fails and the
+    /// pending slot is cleared so a late response can't be misrouted to a
+    /// future caller. Plumbed from `McpServerEntry::call_timeout_seconds`
+    /// (or a 30s fallback if the operator didn't configure one).
+    pub call_timeout: Duration,
 }
 
 /// Stdio transport: one JSON message per line over the child's stdin/stdout.
@@ -43,6 +45,10 @@ struct Inner {
     next_id: AtomicU64,
     /// 子进程句柄，保留以便 `close` 时 kill；`kill_on_drop` 作为兜底。
     child: Mutex<Option<Child>>,
+    /// Per-call timeout, sourced from `StdioConfig::call_timeout`. The same
+    /// value is applied to every JSON-RPC `call`; notifications are
+    /// fire-and-forget so they don't need it.
+    call_timeout: Duration,
 }
 
 impl StdioTransport {
@@ -81,6 +87,7 @@ impl StdioTransport {
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             child: Mutex::new(Some(child)),
+            call_timeout: config.call_timeout,
         });
 
         // Spawn reader pump。它持 *Weak*，不构成循环引用泄漏子进程：当所有
@@ -202,8 +209,9 @@ impl Transport for StdioTransport {
         tracing::debug!(method, id, "sent JSON-RPC request");
 
         // 等待 reader 按 id 路由回来的响应，带超时。
+        let timeout = self.inner.call_timeout;
         let response =
-            match tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), rx).await {
+            match tokio::time::timeout(timeout, rx).await {
                 Ok(Ok(value)) => value,
                 Ok(Err(_)) => {
                     // reader 通道关闭（stdout EOF）：清理 slot。
@@ -220,7 +228,8 @@ impl Transport for StdioTransport {
                         pending.remove(&id);
                     }
                     return Err(format!(
-                        "MCP request '{method}' (id={id}) timed out after {REQUEST_TIMEOUT_SECS}s"
+                        "MCP request '{method}' (id={id}) timed out after {}s",
+                        timeout.as_secs()
                     ));
                 }
             };

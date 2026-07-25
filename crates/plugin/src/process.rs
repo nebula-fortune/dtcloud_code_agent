@@ -48,6 +48,7 @@ impl McpProcessManager {
             command: command.to_string(),
             args: args.to_vec(),
             env: env.clone(),
+            call_timeout: std::time::Duration::from_secs(30),
         };
 
         let transport = StdioTransport::launch(&config)

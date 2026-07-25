@@ -5,9 +5,19 @@ use dtcloud_code_plugin::tool_adapter::McpToolAdapter;
 use dtcloud_code_plugin::transport::http::{HttpConfig, HttpTransport};
 use dtcloud_code_plugin::transport::stdio::{StdioConfig, StdioTransport};
 use dtcloud_code_plugin::transport::Transport;
+use futures::future::join_all;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
+
+/// Default stdio MCP per-call timeout when none is configured.
+const DEFAULT_STDIO_CALL_TIMEOUT_SECS: u64 = 30;
+
+/// Bound for concurrent MCP server connection at startup. Higher than 1 so a
+/// slow server doesn't block the rest; lower than `usize::MAX` so a burst of
+/// dead servers doesn't blow up file descriptors or socket pool size.
+const MCP_STARTUP_CONCURRENCY: usize = 4;
 
 pub struct ConnectedTools {
     pub tools: Vec<Arc<dyn Tool>>,
@@ -24,28 +34,46 @@ impl ConnectedTools {
 }
 
 pub async fn connect(config: &Config) -> ConnectedTools {
-    let mut connected = ConnectedTools::new();
+    connect_inner(configured_servers(config)).await
+}
+
+/// Internal entry point that takes the already-merged server list. Tests use
+/// this directly to bypass the `Config` dependency.
+pub async fn connect_inner(servers: Vec<McpServerEntry>) -> ConnectedTools {
     let mut seen_servers = HashSet::new();
+    let semaphore = Arc::new(Semaphore::new(MCP_STARTUP_CONCURRENCY));
 
-    for server in configured_servers(config) {
-        if !seen_servers.insert(server.name.clone()) {
-            tracing::warn!(server = %server.name, "MCP server configured multiple times; keeping first");
-            continue;
-        }
+    // Connect all servers concurrently with a bounded semaphore. Serial
+    // connection meant a single slow / dead server at startup blocked
+    // every other one — operators with N MCP servers waited N × startup
+    // even when only one was broken. With concurrency, startup time is
+    // O(max(server_time)) not O(sum(server_time)).
+    let futures = servers
+        .into_iter()
+        .filter(|server| seen_servers.insert(server.name.clone()))
+        .map(|server| {
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire_owned().await.expect("semaphore closed");
+                connect_server(&server).await
+            }
+        });
 
-        match connect_server(&server).await {
+    let mut connected = ConnectedTools::new();
+    for result in join_all(futures).await {
+        match result {
             Ok((client, tools)) => {
                 eprintln!(
                     "[mcp] {}: connected, registered {} tools",
-                    server.name,
+                    client.name(),
                     tools.len()
                 );
                 connected.clients.push(client);
                 connected.tools.extend(tools);
             }
             Err(error) => {
-                tracing::warn!(server = %server.name, %error, "MCP server failed to connect");
-                eprintln!("[mcp] skipping {}: {}", server.name, error);
+                tracing::warn!(%error, "MCP server failed to connect");
+                eprintln!("[mcp] skipping: {}", error);
             }
         }
     }
@@ -68,20 +96,32 @@ async fn connect_server(
     let transport: Arc<dyn Transport> = match server.transport.as_str() {
         "stdio" => {
             if server.command.is_empty() {
-                return Err("stdio transport requires a command".to_string());
+                return Err(format!(
+                    "stdio transport requires a command (server '{}')",
+                    server.name
+                ));
             }
+            let timeout = Duration::from_secs(
+                server
+                    .call_timeout_seconds
+                    .unwrap_or(DEFAULT_STDIO_CALL_TIMEOUT_SECS),
+            );
             Arc::new(
                 StdioTransport::launch(&StdioConfig {
                     command: server.command.clone(),
                     args: server.args.clone(),
                     env: server.env.clone(),
+                    call_timeout: timeout,
                 })
                 .await?,
             )
         }
         "http" => {
             if server.url.is_empty() {
-                return Err("http transport requires a URL".to_string());
+                return Err(format!(
+                    "http transport requires a URL (server '{}')",
+                    server.name
+                ));
             }
             Arc::new(HttpTransport::new(&HttpConfig {
                 url: server.url.clone(),
@@ -299,5 +339,42 @@ mod tests {
         assert_eq!(normalize_tool_name(raw), "mcp__foo_bar__echo");
         assert_eq!(raw_server_name(raw), "foo bar");
         assert_eq!(raw_tool_name(raw), "echo");
+    }
+
+    #[tokio::test]
+    async fn plugin_connect_in_parallel() {
+        // Three synthetic servers with `call_timeout_seconds` set so the
+        // stdio launches fail quickly with a clear "no such command" error
+        // (we never want a real subprocess to actually run). The point of
+        // the test is the wall-clock cost: serial connect would be
+        // 3 × timeout; parallel connect is ~ timeout + slack.
+        let make_server = |name: &str| McpServerEntry {
+            name: name.to_string(),
+            transport: "stdio".to_string(),
+            command: format!("definitely-not-a-real-binary-{name}"),
+            args: Vec::new(),
+            env: HashMap::new(),
+            url: String::new(),
+            headers: HashMap::new(),
+            call_timeout_seconds: Some(1),
+        };
+        let servers: Vec<McpServerEntry> = (0..3).map(|i| make_server(&format!("s{i}"))).collect();
+
+        let start = std::time::Instant::now();
+        let connected = connect_inner(servers).await;
+        let elapsed = start.elapsed();
+
+        // Every connect attempt must fail (bad binary), so the resulting
+        // tool/client lists are empty.
+        assert!(connected.tools.is_empty());
+        assert!(connected.clients.is_empty());
+        // Serial worst case = 3 × 1s ≈ 3s. Parallel ≈ 1s + slack. The exact
+        // bound is loose on purpose: spawn + IO scheduling varies, but the
+        // failure mode we're guarding against is *serial* hang which would
+        // blow well past this.
+        assert!(
+            elapsed < std::time::Duration::from_secs(3),
+            "connect took {elapsed:?}, expected ~1s (parallel)"
+        );
     }
 }

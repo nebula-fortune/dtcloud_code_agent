@@ -228,6 +228,7 @@ async fn stdio_transport_round_trips_tool_call() {
         env: [("DTCLOUD_MCP_MOCK_SERVER".to_string(), "1".to_string())]
             .into_iter()
             .collect(),
+        call_timeout: std::time::Duration::from_secs(30),
     };
     let transport = dtcloud_code_plugin::transport::stdio::StdioTransport::launch(&config)
         .await
@@ -253,13 +254,24 @@ fn stdio_mock_server() {
 
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
+    // `DTCLOUD_MCP_DELAY_FOREVER=1` makes `tools/call` swallow the request
+    // and never respond — used by `stdio_mcp_respects_call_timeout` to
+    // verify the transport's per-call timeout fires.
+    let hang_on_call = std::env::var_os("DTCLOUD_MCP_DELAY_FOREVER").is_some();
     for line in stdin.lock().lines() {
         let line = line.unwrap();
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         let Some(id) = request.get("id").cloned() else {
             continue;
         };
-        let result = match request["method"].as_str().unwrap() {
+        let method = request["method"].as_str().unwrap();
+        if method == "tools/call" && hang_on_call {
+            // Drop the request on the floor — never reply. The test asserts
+            // that the client's `call_timeout` surfaces an error rather
+            // than hanging the transport forever.
+            continue;
+        }
+        let result = match method {
             "initialize" => json!({
                 "protocolVersion": "2024-11-05",
                 "serverInfo": {"name": "mock", "version": "1"}
@@ -287,4 +299,57 @@ fn stdio_mock_server() {
         writeln!(stdout, "{response}").unwrap();
         stdout.flush().unwrap();
     }
+}
+
+#[tokio::test]
+async fn stdio_mcp_respects_call_timeout() {
+    if std::env::var_os("DTCLOUD_MCP_MOCK_SERVER").is_some() {
+        return;
+    }
+
+    // Regression: `StdioTransport::call` used to hardcode a 30s timeout,
+    // so a misbehaving server (or a network proxy that swallowed requests)
+    // could hang the entire tool runtime for half a minute per call. The
+    // fix plumbs the per-server `call_timeout_seconds` config through
+    // `StdioConfig::call_timeout`. Here we set it to 1s and point at a
+    // mock server that's been told (via env var) to never reply to
+    // `tools/call`. The call must return Err within ~1s + slack, not 30s.
+    let executable = std::env::current_exe().unwrap();
+    let config = dtcloud_code_plugin::transport::stdio::StdioConfig {
+        command: executable.display().to_string(),
+        args: vec![
+            "--exact".to_string(),
+            "stdio_mock_server".to_string(),
+            "--nocapture".to_string(),
+        ],
+        env: [
+            ("DTCLOUD_MCP_MOCK_SERVER".to_string(), "1".to_string()),
+            ("DTCLOUD_MCP_DELAY_FOREVER".to_string(), "1".to_string()),
+        ]
+        .into_iter()
+        .collect(),
+        call_timeout: std::time::Duration::from_secs(1),
+    };
+    let transport = dtcloud_code_plugin::transport::stdio::StdioTransport::launch(&config)
+        .await
+        .unwrap();
+
+    let start = std::time::Instant::now();
+    let result = transport
+        .call("tools/call", json!({"name": "echo", "arguments": {}}))
+        .await;
+    let elapsed = start.elapsed();
+
+    let err = result.expect_err("expected timeout, got success");
+    assert!(
+        err.contains("timed out"),
+        "expected timeout error, got: {err}"
+    );
+    // The previous hardcoded value was 30s; a regression would balloon
+    // this back to ~30s. Anything well under that confirms our 1s was
+    // honored.
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "call took {elapsed:?}, expected ~1s (1s timeout)"
+    );
 }
