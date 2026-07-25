@@ -1,0 +1,66 @@
+#[cfg(unix)]
+#[test]
+fn task_run_subprocess_exits_after_sigint() {
+    use std::fs;
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let home = tempfile::TempDir::new().unwrap();
+    let config_dir = home.path().join(".dtcloud-code");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::write(
+        config_dir.join("config.toml"),
+        r#"default_model = "test"
+
+[[providers]]
+name = "test"
+kind = "openai"
+base_url = "http://127.0.0.1:1"
+model = "test"
+api_key = "test"
+api_key_env = ""
+"#,
+    )
+    .unwrap();
+
+    let task_id = "ctrl-c-regression-test";
+    let tasks_dir = home.path().join(".dtcode-task-queue").join("tasks");
+    fs::create_dir_all(&tasks_dir).unwrap();
+    fs::write(
+        tasks_dir.join(format!("{task_id}.json")),
+        r#"{"payload":{"task":"wait for cancellation"},"parent_id":"root"}"#,
+    )
+    .unwrap();
+
+    let exe = std::env::var("CARGO_BIN_EXE_dtcode").unwrap();
+    let mut child = Command::new(exe)
+        .args(["task-run", "--task-id", task_id])
+        .env("HOME", home.path())
+        .current_dir(home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    thread::sleep(Duration::from_millis(150));
+    let signal = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(signal.success());
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("task-run did not exit after Ctrl-C");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}

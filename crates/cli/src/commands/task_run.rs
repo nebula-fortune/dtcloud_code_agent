@@ -1,4 +1,13 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+async fn wait_for_cancellation(cancelled: Arc<AtomicBool>) {
+    while !cancelled.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
 
 /// Execute a task loaded from the shared task queue directory.
 ///
@@ -8,6 +17,12 @@ use std::path::Path;
 /// 4. Update registry status
 /// 5. Exit
 pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let handler_flag = Arc::clone(&cancelled);
+    ctrlc::set_handler(move || {
+        handler_flag.store(true, Ordering::SeqCst);
+    })?;
+
     let tasks_dir =
         Path::new(&std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME not set"))?[..])
             .join(".dtcode-task-queue")
@@ -88,8 +103,20 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
 
     eprintln!("🚀 Task {task_id} starting (parent: {parent_task_id})");
 
-    // Execute the task
-    let result = agent.run(task_prompt).await;
+    let agent_cancel = agent.cancel_token();
+    let cancelled_for_wait = Arc::clone(&cancelled);
+    let result = tokio::select! {
+        result = agent.run(task_prompt) => result,
+        _ = wait_for_cancellation(cancelled_for_wait) => {
+            agent_cancel.cancel();
+            Err(dtcloud_code_core::error::CoreError::Cancelled)
+        }
+    };
+    let result = if cancelled.load(Ordering::SeqCst) {
+        Err(dtcloud_code_core::error::CoreError::Cancelled)
+    } else {
+        result
+    };
 
     // Write completion/error event based on result
     match result {

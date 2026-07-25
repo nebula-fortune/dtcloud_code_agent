@@ -94,6 +94,31 @@ impl TaskDispatcher {
     }
 }
 
+fn report_spawn_error(task_id: &str, parent_task_id: &str, reason: &str) {
+    let inbox_dir = get_base_dir().join(INBOX_DIR).join(parent_task_id);
+    ensure_dir(&inbox_dir);
+    let event = serde_json::json!({
+        "type": "error",
+        "task_id": task_id,
+        "parent_task_id": parent_task_id,
+        "error": reason,
+    });
+    let event_path = inbox_dir.join(format!("error-{task_id}.json"));
+    if let Err(e) = std::fs::write(&event_path, event.to_string()) {
+        warn!("Failed to write task error event {:?}: {e}", event_path);
+    }
+}
+
+fn handle_spawn_failure(task_id: &str, parent_task_id: &str, reason: String) {
+    error!("Failed to spawn task-runner for {task_id}: {reason}");
+    report_spawn_error(task_id, parent_task_id, &reason);
+    if let Ok(conn) = task_registry::init_registry() {
+        if let Err(e) = task_registry::update_status(&conn, task_id, "error") {
+            warn!("Failed to mark task error: {e}");
+        }
+    }
+}
+
 fn handle_task_file(path: &Path) {
     let filename = match path.file_name().and_then(|s| s.to_str()) {
         Some(s) => s,
@@ -126,6 +151,11 @@ fn handle_task_file(path: &Path) {
     if status != "pending" {
         return;
     }
+    let parent_task_id = task
+        .get("parent_id")
+        .and_then(|value| value.as_str())
+        .unwrap_or("root")
+        .to_string();
 
     // Atomically claim the task: a single `UPDATE ... WHERE status='pending'`
     // guarantees only one worker (across processes / duplicate inotify events)
@@ -155,13 +185,20 @@ fn handle_task_file(path: &Path) {
     info!("Forking task-runner for task {task_id}: {exe} task-run --task-id {task_id}");
     let mut cmd = Command::new(&exe);
     cmd.arg("task-run").arg("--task-id").arg(&task_id);
-    if let Err(e) = cmd.spawn() {
-        error!("Failed to spawn task-runner for {task_id}: {e}");
-        if let Ok(conn) = task_registry::init_registry() {
-            if let Err(e) = task_registry::update_status(&conn, &task_id, "error") {
-                warn!("Failed to mark task error: {e}");
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            match child.try_wait() {
+                Ok(Some(status)) if !status.success() => handle_spawn_failure(
+                    &task_id,
+                    &parent_task_id,
+                    format!("task-runner exited immediately with status {status}"),
+                ),
+                Ok(Some(_)) | Ok(None) => {}
+                Err(e) => handle_spawn_failure(&task_id, &parent_task_id, e.to_string()),
             }
         }
+        Err(e) => handle_spawn_failure(&task_id, &parent_task_id, e.to_string()),
     }
 }
 
