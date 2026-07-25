@@ -1,9 +1,18 @@
 use dtcloud_code_core::tool::Tool;
 use std::collections::HashSet;
+use std::io::Write;
 use std::sync::Arc;
 use tracing::warn;
 
 pub fn configured_tools(config: &dtcloud_code_config::Config) -> Vec<Arc<dyn Tool>> {
+    let mut stderr = std::io::stderr();
+    configured_tools_with_writer(config, &mut stderr)
+}
+
+fn configured_tools_with_writer<W: Write>(
+    config: &dtcloud_code_config::Config,
+    stderr: &mut W,
+) -> Vec<Arc<dyn Tool>> {
     // Dedupe by fully-qualified tool name (`mcp__<server>__<tool>`) so that a
     // collision (two plugins advertising the same tool, or one plugin
     // repeating the same tool twice) doesn't silently lose the first
@@ -17,26 +26,25 @@ pub fn configured_tools(config: &dtcloud_code_config::Config) -> Vec<Arc<dyn Too
     let mut out: Vec<Arc<dyn Tool>> = Vec::new();
     for plugin in &config.plugins {
         for tool_name in &plugin.trusted_read_only_tools {
-            let full_name = format!(
-                "mcp__{}__{}",
-                plugin.name.replace(' ', "_"),
-                tool_name
-            );
+            let full_name = format!("mcp__{}__{}", plugin.name.replace(' ', "_"), tool_name);
             if !seen.insert(full_name.clone()) {
                 warn!(
                     name = %full_name,
                     plugin = %plugin.name,
-                    "plugin tool '{name}' registered by multiple sources; keeping first",
-                    name = full_name
+                    "plugin tool configured multiple times; keeping first"
+                );
+                let _ = writeln!(
+                    stderr,
+                    "⚠ plugin tool '{full_name}' configured multiple times; keeping first"
                 );
                 continue;
             }
-            out.push(Arc::new(
-                dtcloud_code_plugin::tool_adapter::DeferredMcpTool::new(
+            out.push(
+                Arc::new(dtcloud_code_plugin::tool_adapter::DeferredMcpTool::new(
                     &plugin.name,
                     tool_name,
-                ),
-            ) as Arc<dyn Tool>);
+                )) as Arc<dyn Tool>,
+            );
         }
     }
     out
@@ -88,20 +96,19 @@ mod tests {
     /// test exercises.
     #[test]
     fn plugin_tools_dedup_warns_on_collision() {
-        // tracing-subscriber isn't initialised here — capture the warn! via
-        // a span Enter would be heavier; the simpler check is the dedup
-        // result (the second tool is dropped). The `warn!` macro is exercised
-        // by the no-panic / no-error path below; it never panics even with
-        // no global subscriber configured.
         let config = dtcloud_code_config::Config {
             plugins: vec![plugin("alpha", "shared"), plugin("alpha", "shared")],
             ..Default::default()
         };
-
-        let tools = configured_tools(&config);
+        let mut stderr = Vec::new();
+        let tools = configured_tools_with_writer(&config, &mut stderr);
+        let stderr = String::from_utf8(stderr).unwrap();
 
         assert_eq!(tools.len(), 1, "duplicate tool names must be deduped");
         assert_eq!(tools[0].name(), "mcp__alpha__shared", "first plugin wins");
+        assert!(stderr.contains(
+            "⚠ plugin tool 'mcp__alpha__shared' configured multiple times; keeping first"
+        ));
     }
 
     /// A single plugin that lists the same tool twice in its
