@@ -207,12 +207,94 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        // NOTE: unknown routes now return 200 (the webui SPA fallback serves
-        // index.html for client-side routing), not 404. The fallback was added
-        // with the `/webui` feature. If the embedded SPA dist is missing, the
-        // fallback is the inline INDEX_HTML. Either way, a non-API path should
-        // get a web page, not an error.
+        // Unknown non-API routes are now SPA-fallback handled: when the SPA
+        // bundle is embedded (the normal build path), the response is 200
+        // with `index.html` and a CSP header. When the bundle is missing, the
+        // response is 404 with the safe `SPA_MISSING_HTML` (no inline JS).
+        let status = resp.status();
+        assert!(
+            status == StatusCode::OK || status == StatusCode::NOT_FOUND,
+            "expected 200 (SPA fallback) or 404 (no bundle), got {status}"
+        );
+    }
+
+    /// Regression: the previous inline HTML fallback ran streamed model
+    /// output through `innerHTML` (function `parseMd` in the old
+    /// `INDEX_HTML` const). A model could emit `<img onerror=alert(1)>` in a
+    /// fenced code block (which was extracted before sanitization) and have
+    /// it executed in the browser. The new `SPA_MISSING_HTML` fallback must
+    /// contain NO inline scripts and NO legacy markdown parser, and any SPA
+    /// response must carry a Content-Security-Policy header.
+    #[tokio::test]
+    async fn serve_routes_no_fallback() {
+        let app = build_app(make_state());
+
+        // 1. SPA-served responses (root or any non-API path) carry a CSP
+        //    header restricting scripts to 'self'. This blocks inline
+        //    `<script>` execution even if a future regression injects one.
+        let resp_root = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = resp_root.status();
+        let csp = resp_root
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let bytes_root = resp_root.into_body().collect().await.unwrap().to_bytes();
+        let html_root = String::from_utf8_lossy(&bytes_root).to_string();
+
+        if status == StatusCode::OK {
+            // SPA bundle present — must carry CSP and not contain the old
+            // XSS sink function names.
+            assert!(
+                csp.contains("script-src 'self'"),
+                "SPA response must include script-src 'self' CSP, got: {csp}"
+            );
+            assert!(
+                !html_root.contains("function parseMd"),
+                "SPA response must not contain the legacy parseMd XSS sink"
+            );
+        } else {
+            // No SPA bundle — must be 404 with the safe error page. NO
+            // scripts at all (the old INDEX_HTML had inline `<script>` that
+            // was a stored-XSS sink).
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert!(
+                !html_root.contains("<script"),
+                "SPA-missing fallback must not contain any <script> tag (XSS regression)"
+            );
+            assert!(
+                !html_root.contains("function parseMd"),
+                "SPA-missing fallback must not contain legacy parseMd"
+            );
+        }
+
+        // 2. Same invariants on a non-API, non-root path — either SPA
+        //    fallback (200) or 404, both with no `<script>` injection points.
+        let resp_random = app
+            .oneshot(
+                Request::builder()
+                    .uri("/no/such/route/here")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status2 = resp_random.status();
+        let bytes = resp_random.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&bytes).to_string();
+        assert!(
+            status2 == StatusCode::OK || status2 == StatusCode::NOT_FOUND,
+            "expected 200 or 404 for unknown path, got {status2}"
+        );
+        assert!(
+            !body.contains("function parseMd"),
+            "unknown-path response must not contain legacy parseMd XSS sink"
+        );
     }
 
     #[tokio::test]

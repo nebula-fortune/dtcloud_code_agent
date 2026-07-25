@@ -257,7 +257,48 @@ pub async fn webui_assets(headers: HeaderMap, uri: Uri) -> Response {
     serve_html_or_assets(uri.path()).await
 }
 
-/// Serve the SPA or fallback HTML for a given path.
+/// Content-Security-Policy header value for SPA responses.
+///
+/// Defense-in-depth against any future XSS regression in the React app:
+/// scripts/styles/images/connections must all come from the same origin.
+/// The SPA's index.html loads no inline `<script>` tags, so `'self'` for
+/// `script-src` is sufficient. `style-src` allows `'unsafe-inline'` because
+/// many CSS-in-JS libraries (and Tailwind's runtime) inject style attributes.
+const SPA_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'";
+
+/// Static, XSS-safe error HTML returned when the SPA bundle is missing.
+///
+/// Deliberately contains no `<script>` tags, no inline event handlers, and
+/// no unsanitized model output — it's a build-time constant. Replaces the
+/// previous hand-written fallback that ran model streaming output through
+/// `innerHTML`, which was a stored-XSS sink.
+const SPA_MISSING_HTML: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WebUI 未构建</title>
+</head>
+<body>
+<h1>WebUI 未构建</h1>
+<p>WebUI 前端 SPA 未嵌入二进制。请在 <code>webui/</code> 目录运行 <code>npm run build</code> 后重新编译 CLI。</p>
+</body>
+</html>"#;
+
+/// Serve the SPA bundle (or a safe 404 page) for a given path.
+///
+/// Behavior:
+/// 1. Dev mode (`DTCODE_WEBUI_DEV` set) → redirect to Vite dev server.
+/// 2. Path matches an embedded asset → serve it with CSP.
+/// 3. Asset not found but `index.html` exists → SPA fallback for client-side
+///    routing (any non-API path gets the SPA shell).
+/// 4. No SPA at all → return 404 with a static, XSS-safe error page.
+///
+/// Crucially, we NO LONGER serve a handwritten HTML fallback that pipes
+/// model output through `innerHTML`. The old fallback (`INDEX_HTML`) was a
+/// stored-XSS sink: a model could emit `<img onerror=alert(1)>` inside a
+/// fenced code block (which was extracted before sanitization) and have it
+/// executed in the browser context. Removing the fallback eliminates that
+/// entire class of bug.
 async fn serve_html_or_assets(path: &str) -> Response {
     // Dev mode: redirect to Vite dev server.
     if let Ok(dev) = std::env::var("DTCODE_WEBUI_DEV") {
@@ -271,23 +312,38 @@ async fn serve_html_or_assets(path: &str) -> Response {
         path.trim_start_matches('/')
     };
 
-    match WebuiAssets::get(lookup) {
-        Some(content) => {
-            let mime = mime_guess::from_path(lookup).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, mime.as_ref())], content.data).into_response()
-        }
-        None => {
-            // SPA fallback: serve index.html for client-side routing.
-            match WebuiAssets::get("index.html") {
-                Some(index) => ([(header::CONTENT_TYPE, "text/html")], index.data).into_response(),
-                None => {
-                    // No SPA built — fall back to the inline HTML.
-                    let html = crate::commands::serve::INDEX_HTML;
-                    ([(header::CONTENT_TYPE, "text/html")], html).into_response()
-                }
-            }
-        }
+    if let Some(content) = WebuiAssets::get(lookup) {
+        let mime = mime_guess::from_path(lookup).first_or_octet_stream();
+        return (
+            [
+                (header::CONTENT_TYPE, mime.as_ref()),
+                (header::CONTENT_SECURITY_POLICY, SPA_CSP),
+            ],
+            content.data,
+        )
+            .into_response();
     }
+
+    // SPA client-side routing: any unknown path returns the SPA shell.
+    if let Some(index) = WebuiAssets::get("index.html") {
+        return (
+            [
+                (header::CONTENT_TYPE, "text/html"),
+                (header::CONTENT_SECURITY_POLICY, SPA_CSP),
+            ],
+            index.data,
+        )
+            .into_response();
+    }
+
+    // No SPA bundle at all — return a 404 with a static, XSS-safe page.
+    // No inline JS, no event handlers, no model-derived strings.
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "text/html")],
+        SPA_MISSING_HTML,
+    )
+        .into_response()
 }
 
 #[cfg(test)]
