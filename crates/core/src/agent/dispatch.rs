@@ -15,6 +15,7 @@ use crate::agent_utils::{extract_write_paths, format_args_pretty, truncate_resul
 use crate::error::{CoreError, Result};
 use crate::message::Message;
 use crate::provider::Chunk;
+use crate::tool::RegistryVersion;
 
 impl Agent {
     pub(crate) async fn handle_tool_calls(&mut self, tool_calls: &[crate::message::ToolCall]) -> Result<()> {
@@ -155,11 +156,19 @@ impl Agent {
                 } else {
                     content
                 };
+                // Parse tool args for path extraction and output projection.
                 let args_value: serde_json::Value = if tc.arguments.is_empty() {
                     serde_json::Value::Object(serde_json::Map::new())
                 } else {
                     serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
                 };
+                // Apply managed-output storage and to_model_output projection.
+                let model_content = self.apply_output_pipeline(
+                    &tc.name,
+                    &args_value,
+                    &content,
+                    &tc.id,
+                );
                 for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
                     let path = path.to_string_lossy().to_string();
                     if !self.files_edited_this_turn.contains(&path) {
@@ -167,17 +176,17 @@ impl Agent {
                     }
                 }
                 if render {
-                    eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&content, 500));
+                    eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&model_content, 500));
                 }
                 self.emit(StreamEvent::ToolResult {
                     name: tc.name.clone(),
                     id: tc.id.clone(),
-                    result: truncate_result(&content, 2000),
+                    result: truncate_result(&model_content, 2000),
                     success: true,
                 });
                 let msg = Message {
                     role: crate::message::Role::Tool,
-                    content: content.clone(),
+                    content: model_content.clone(),
                     tool_calls: Vec::new(),
                     tool_call_id: Some(tc.id.clone()),
                     is_error: Some(false),
@@ -330,6 +339,19 @@ impl Agent {
             .get(&tc.name)
             .ok_or_else(|| CoreError::ToolNotFound(tc.name.clone()))?;
 
+        // Stale-rejection: if the registry version changed since the model
+        // received its tool schemas, this call targets a tool set that may
+        // no longer be valid (e.g. a tool was registered/removed mid-turn).
+        // Reject it so the model re-reads the updated schemas next round.
+        let captured = RegistryVersion(self.captured_registry_version.load(std::sync::atomic::Ordering::Relaxed));
+        if self.tool_registry.is_stale(captured) {
+            return Err(CoreError::ToolError(format!(
+                "Tool '{}' call rejected: registry was modified since the last LLM request. \
+                 The model should re-read available tools on the next round.",
+                tc.name
+            )));
+        }
+
         let args: serde_json::Value = if tc.arguments.is_empty() {
             serde_json::Value::Object(serde_json::Map::new())
         } else {
@@ -410,4 +432,44 @@ impl Agent {
         result
     }
 
+    /// Apply the output pipeline to a tool result:
+    /// 1. `to_model_output` — project domain output to model-facing content
+    /// 2. Managed storage — if the output exceeds the configured threshold,
+    ///    save it to disk and return a summary (head + stats + path).
+    pub(crate) fn apply_output_pipeline(
+        &self,
+        tool_name: &str,
+        args: &serde_json::Value,
+        raw_output: &str,
+        call_id: &str,
+    ) -> String {
+        // Step 1: tool-specific projection (to_model_output).
+        let projected = self
+            .tool_registry
+            .get(tool_name)
+            .map(|t| t.to_model_output(args, raw_output))
+            .unwrap_or_else(|| raw_output.to_string());
+
+        // Step 2: managed-output threshold check.
+        let threshold = self.output_config.retention_threshold_bytes;
+        if threshold == 0 || projected.len() <= threshold {
+            return projected;
+        }
+
+        // Build managed config from agent state.
+        let output_dir = if self.output_config.output_dir.is_empty() {
+            std::path::PathBuf::from("outputs")
+        } else {
+            std::path::PathBuf::from(&self.output_config.output_dir)
+        };
+        let mc = crate::tool::ManagedOutputConfig {
+            threshold_bytes: threshold,
+            output_dir,
+        };
+
+        match crate::tool::manage_output(&projected, call_id, &self.config.session_id, &mc) {
+            crate::tool::ManagedResult::Inline(s) => s,
+            crate::tool::ManagedResult::Stored { summary, .. } => summary,
+        }
+    }
 }

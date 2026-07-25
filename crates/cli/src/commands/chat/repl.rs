@@ -18,6 +18,7 @@ pub(super) async fn run_repl(
         manager: manager.clone(),
         current_sid: Arc::new(tokio::sync::Mutex::new(initial_sid.clone())),
         config: Arc::clone(&config),
+        loop_state: Arc::new(dtcloud_code_core::loop_mode::LoopHandle::default()),
     });
     // Prime the foreground agent (build + revive history) so the welcome/title
     // path has it ready; errors here are non-fatal.

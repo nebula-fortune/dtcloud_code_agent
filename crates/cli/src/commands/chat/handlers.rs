@@ -22,6 +22,8 @@ enum Slash {
     Compact,
     Sessions,
     Resume(String),
+    Loop(String),
+    App,
     Empty,
     Unknown(String),
 }
@@ -60,6 +62,8 @@ fn parse_slash(input: &str) -> Option<Slash> {
         "/compact" => Slash::Compact,
         "/sessions" => Slash::Sessions,
         s if s.starts_with("/resume ") => Slash::Resume(command_args(s, "/resume")),
+        s if s == "/loop" || s.starts_with("/loop ") => Slash::Loop(command_args(s, "/loop")),
+        "/app" => Slash::App,
         "/" | "" => Slash::Empty,
         s if s.starts_with('/') => Slash::Unknown(s.to_string()),
         _ => return None,
@@ -117,6 +121,14 @@ async fn run_slash(slash: Slash, ctx: &mut SlashCtx<'_>) -> SlashCommandResult {
         Slash::Compact => handle_compact(ctx).await,
         Slash::Sessions => handle_sessions().await,
         Slash::Resume(id) => handle_resume(&id, ctx).await,
+        Slash::Loop(args) => {
+            handle_loop(&args, ctx).await;
+            SlashCommandResult::Continue
+        }
+        Slash::App => {
+            handle_app();
+            SlashCommandResult::Continue
+        }
         Slash::Empty => {
             print_slash_help();
             SlashCommandResult::Continue
@@ -166,6 +178,11 @@ fn handle_help() -> SlashCommandResult {
     eprintln!("  /bg <prompt>                 — 后台执行一个任务");
     eprintln!("  /bg list                     — 列出后台会话");
     eprintln!("  /bg drop <N>                 — 删除后台会话 N");
+    eprintln!("  /loop <prompt>               — 循环执行任务（重复运行直到上限）");
+    eprintln!("  /loop max <N> <prompt>       — 循环执行（指定最大迭代次数）");
+    eprintln!("  /loop stop                   — 停止当前循环任务");
+    eprintln!("  /loop status                 — 查看循环状态");
+    eprintln!("  /app                         — 生成移动端同步 QR 码");
     eprintln!("  /plugin install <git-url>    — 安装插件");
     eprintln!("  /plugin list                 — 列出已安装插件");
     eprintln!("  /plugin remove <名称>        — 移除插件");
@@ -831,6 +848,139 @@ fn print_window(label: &str, used: u64, max: u64) {
         pct = pct,
         warn = warn,
     );
+}
+
+async fn handle_loop(args: &str, ctx: &mut SlashCtx<'_>) {
+    let args = args.trim();
+    if args.is_empty() || args == "help" {
+        eprintln!("\x1b[1m/loop — 重复执行任务\x1b[0m");
+        eprintln!("  /loop <prompt>      启动循环任务（最大 100 轮）");
+        eprintln!("  /loop stop          停止当前循环");
+        eprintln!("  /loop status        查看循环状态");
+        eprintln!("  /loop max <N> <p>   设置最大迭代次数后启动");
+        return;
+    }
+    if args == "stop" {
+        ctx.state.loop_state.request_stop();
+        eprintln!("\x1b[33m循环已停止\x1b[0m");
+        return;
+    }
+    if args == "status" || args == "s" {
+        let status = ctx.state.loop_state.status_line();
+        eprintln!("  {status}");
+        return;
+    }
+
+    // Parse optional max: /loop max 5 do the thing
+    let (max_iterations, prompt) = if let Some(rest) = args.strip_prefix("max ") {
+        let mut parts = rest.splitn(2, ' ');
+        let max_str = parts.next().unwrap_or("0");
+        let prompt = parts.next().unwrap_or("").to_string();
+        let max: u32 = max_str.parse().unwrap_or(10);
+        (max, prompt)
+    } else {
+        (0, args.to_string())
+    };
+
+    if prompt.is_empty() {
+        eprintln!("\x1b[33m/loop 需要提供任务描述\x1b[0m");
+        return;
+    }
+
+    // Create fresh loop state and share it.
+    let loop_state = ctx.state.loop_state.set_active(prompt.clone(), max_iterations);
+
+    // Spawn a background task that runs the agent in a loop.
+    let manager = ctx.state.manager.clone();
+    let prompt_clone = prompt.clone();
+
+    tokio::spawn(async move {
+        let mut iteration = 0u32;
+        eprintln!("\x1b[36m♻ 循环启动: \"{prompt_clone}\" (最多 {max} 轮)\x1b[0m", max = loop_state.max_iterations);
+        while loop_state.should_continue() {
+            iteration = loop_state.next_iteration();
+            eprintln!("\n\x1b[1;36m⟳ 第 {iteration}/{max} 轮\x1b[0m", max = loop_state.max_iterations);
+
+            let agent_arc = match manager.get_or_create("loop_session").await {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("\x1b[31m循环错误: 无法创建 agent — {e}\x1b[0m");
+                    break;
+                }
+            };
+
+            let result = {
+                let mut agent = agent_arc.lock().await;
+                agent.run(&prompt_clone).await
+            };
+
+            match result {
+                Ok(()) => {}
+                Err(e) => {
+                    eprintln!("\x1b[31m第 {iteration} 轮错误: {e}\x1b[0m");
+                }
+            }
+        }
+        eprintln!("\x1b[32m✓ 循环完成: {iteration}/{max} 轮\x1b[0m", max = loop_state.max_iterations);
+    });
+}
+
+fn handle_app() {
+    let local_ip = detect_local_ip();
+    let default_port = 18787u16;
+
+    let url = format!("http://{local_ip}:{default_port}");
+    eprintln!("\x1b[1;36m♻ DTCloud Code Agent 移动端访问\x1b[0m");
+    eprintln!("  \x1b[90m在手机浏览器中打开以下地址，即可实时查看当前 session:\x1b[0m");
+    eprintln!("\n  \x1b[1;32m{url}\x1b[0m\n");
+
+    match render_qr_terminal(&url) {
+        Ok(()) => {}
+        Err(e) => {
+            eprintln!("  \x1b[33mQR 码生成失败: {e}\x1b[0m");
+            eprintln!("  \x1b[90m请手动在手机浏览器中打开上面的地址。\x1b[0m");
+        }
+    }
+
+    eprintln!("\n  \x1b[90m提示: 确保手机和电脑在同一局域网内。\x1b[0m");
+    eprintln!("  \x1b[90m如果 serve 未启动，请先运行: /webui\x1b[0m");
+}
+
+/// Detect the local network IP address (not loopback).
+fn detect_local_ip() -> String {
+    // Try UDP connect to a public address to find our local IP.
+    // We don't actually send data — just resolve the route.
+    if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if socket.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = socket.local_addr() {
+                let ip = addr.ip();
+                if !ip.is_loopback() && ip.is_ipv4() {
+                    return ip.to_string();
+                }
+            }
+        }
+    }
+    "localhost".to_string()
+}
+
+/// Render a QR code in the terminal using Unicode block characters.
+fn render_qr_terminal(data: &str) -> Result<(), String> {
+    use qrcode::QrCode;
+    use qrcode::render::unicode;
+
+    let code = QrCode::new(data).map_err(|e| format!("{e}"))?;
+    let image = code
+        .render::<unicode::Dense1x2>()
+        .dark_color(unicode::Dense1x2::Dark)
+        .light_color(unicode::Dense1x2::Light)
+        .quiet_zone(false)
+        .module_dimensions(1, 1)
+        .build();
+
+    for line in image.lines() {
+        eprintln!("    {line}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

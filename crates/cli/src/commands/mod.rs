@@ -7,6 +7,7 @@ pub mod chat;
 pub mod doctor;
 pub mod editor;
 pub mod feishu;
+pub mod wecom;
 pub mod init;
 pub mod login;
 pub mod plugin;

@@ -7,6 +7,7 @@ pub(crate) use crate::provider::Provider;
 pub(crate) use crate::sandbox::FileSandbox;
 pub(crate) use crate::session::Session;
 use crate::tool::Registry;
+use dtcloud_code_config::OutputConfig;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -237,4 +238,23 @@ pub struct Agent {
     /// default, or anywhere tests choose via `UsageLog::open`.
     pub(crate) quota_log: Option<std::sync::Arc<crate::quota_log::UsageLog>>,
     pub(crate) quota_enforcer: Option<crate::quota_log::QuotaEnforcer>,
+    /// Captured registry version from the last Request build. Set before each
+    /// LLM round so `execute_tool` can detect stale tool calls (a call reaching
+    /// a registry that was modified since the model received its schemas).
+    pub(crate) captured_registry_version: std::sync::atomic::AtomicU64,
+    /// Managed output config (threshold, output directory). When a tool's
+    /// output exceeds `retention_threshold_bytes`, the full content is saved
+    /// to disk and only a summary is sent inline to the LLM.
+    pub(crate) output_config: OutputConfig,
+}
+
+impl Agent {
+    /// Set the managed output configuration. When a tool's output exceeds
+    /// `output.retention_threshold_bytes`, the full content is written to
+    /// `<output_dir>/<session>/<call_id>.txt` and only a summary (head +
+    /// stats + path) is sent to the LLM inline.
+    pub fn with_output_config(mut self, output: OutputConfig) -> Self {
+        self.output_config = output;
+        self
+    }
 }

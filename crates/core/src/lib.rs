@@ -24,6 +24,7 @@ pub mod goal_judge;
 pub mod hook;
 pub mod json_repair;
 pub mod loop_guard;
+pub mod loop_mode;
 
 pub mod message;
 pub mod network;

@@ -76,6 +76,8 @@ pub struct ReplState {
     pub current_sid: Arc<tokio::sync::Mutex<String>>,
     /// Cheap-cloned config; used by `/usage` to read `[quota.*]`.
     pub config: Arc<dtcloud_code_config::Config>,
+    /// Loop state for `/loop` command (repeating task mode).
+    pub loop_state: Arc<dtcloud_code_core::loop_mode::LoopHandle>,
 }
 
 impl ReplState {

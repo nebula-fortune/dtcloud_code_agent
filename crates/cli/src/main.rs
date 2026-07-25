@@ -206,6 +206,23 @@ enum Commands {
         #[arg(long)]
         yolo: bool,
     },
+    /// Start a WeCom (企业微信) webhook server to receive messages from a
+    /// WeCom group bot and relay them through the Agent. Set
+    /// `WECOM_WEBHOOK_URL` env var to the bot's webhook URL.
+    Wecom {
+        /// Bind address (default: 0.0.0.0:9899).
+        #[arg(long, short, default_value = "0.0.0.0:9899")]
+        addr: String,
+        /// WeCom bot webhook URL (or set WECOM_WEBHOOK_URL env var).
+        #[arg(long, short)]
+        webhook_url: Option<String>,
+        /// Model override (provider name or provider/model).
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Max tool-call steps (0 = unlimited).
+        #[arg(long)]
+        max_steps: Option<u32>,
+    },
     /// OAuth login (Authorization Code flow). Currently wires `AtomGit`.
     Login {
         /// OAuth issuer to log in to (atomgit).
@@ -583,6 +600,21 @@ async fn main() -> anyhow::Result<()> {
                 model.as_deref().or(cli.model.as_deref()),
                 max_steps.or(cli.max_steps),
                 yolo || cli.yolo,
+                cli.auto,
+            )
+            .await?
+        }
+        Some(Commands::Wecom {
+            addr,
+            webhook_url,
+            model,
+            max_steps,
+        }) => {
+            commands::wecom::wecom(
+                &addr,
+                webhook_url,
+                model.as_deref().or(cli.model.as_deref()),
+                max_steps.or(cli.max_steps),
                 cli.auto,
             )
             .await?

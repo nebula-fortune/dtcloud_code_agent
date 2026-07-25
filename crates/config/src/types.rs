@@ -92,6 +92,42 @@ pub struct Config {
     /// When empty (default), `/usage` and `check_quota` report "no quota configured".
     #[serde(default)]
     pub quota: crate::quota::QuotaConfig,
+
+    /// Managed output configuration. Controls whether large tool outputs are
+    /// written to disk instead of being sent inline to the LLM.
+    #[serde(default)]
+    pub output: OutputConfig,
+}
+
+/// Managed output configuration — 对标 OpenCode V2 output bounding.
+/// When a tool result exceeds `retention_threshold_bytes`, it is written to
+/// `~/.dtcloud-code/outputs/<session>/<call_id>.txt` and only a summary
+/// (head + stats + file path) is sent to the LLM. The model can then use
+/// `read_file` to retrieve the full output.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutputConfig {
+    /// Threshold in bytes. When a tool's output exceeds this, the full content
+    /// is saved to disk and only a summary is sent inline. 0 = disable (default).
+    #[serde(default)]
+    pub retention_threshold_bytes: usize,
+
+    /// Directory under which managed output files are stored. Relative paths
+    /// are resolved against `~/.dtcloud-code/`. Default = "outputs".
+    #[serde(default = "default_output_dir")]
+    pub output_dir: String,
+}
+
+fn default_output_dir() -> String {
+    "outputs".to_string()
+}
+
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            retention_threshold_bytes: 0,
+            output_dir: default_output_dir(),
+        }
+    }
 }
 
 /// 飞书（Feishu/Lark）Bot 配置。

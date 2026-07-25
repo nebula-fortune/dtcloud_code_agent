@@ -80,6 +80,14 @@ impl Agent {
             }
             step += 1;
 
+            // Capture the current registry version for stale-rejection.
+            // If a tool is registered/unregistered between now and when the
+            // model's tool call arrives, the tool schemas the model saw no
+            // longer match the registry — the call gets rejected as stale.
+            let version = self.tool_registry.version();
+            self.captured_registry_version
+                .store(version.0, std::sync::atomic::Ordering::Relaxed);
+
             let request = Request {
                 messages: self.session.messages_arc(),
                 tools: self.tool_registry.schemas(),
