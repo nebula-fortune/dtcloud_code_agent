@@ -79,6 +79,7 @@ pub async fn code_review(app: AppHandle) -> Result<(), String> {
         api_key: provider_entry.api_key.clone(),
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
+        model_alias: None,
     };
 
     let api_key = if !provider_cfg.api_key.is_empty() {

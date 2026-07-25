@@ -31,6 +31,7 @@ pub async fn code_completion(
         api_key: provider_entry.api_key.clone(),
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
+        model_alias: None,
     };
 
     // 直接用 reqwest 调用 OpenAI 兼容 API（轻量，不走完整 agent）

@@ -81,6 +81,7 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
             max_subagent_depth: 1,
             context_window: 0,
             auto_mode: false,
+        quota: Default::default(),
         };
 
         let (tx, mut rx) =

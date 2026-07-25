@@ -96,6 +96,9 @@ fn needs_rebuild(webui_dir: &Path, dist_index: &Path) -> bool {
     };
 
     // Check key source files. If any is newer than dist, rebuild.
+    // These file paths match the current webui/src/ directory layout.
+    // Adding a new top-level source file? Add it here so the cache
+    // knows to re-trigger `npm run build`.
     let sources = [
         "package.json",
         "vite.config.ts",
@@ -104,12 +107,21 @@ fn needs_rebuild(webui_dir: &Path, dist_index: &Path) -> bool {
         "postcss.config.js",
         "index.html",
         "src/main.tsx",
-        "src/app.tsx",
-        "src/api.ts",
-        "src/index.css",
-        "src/components/Chat.tsx",
-        "src/components/InputArea.tsx",
-        "src/components/Message.tsx",
+        "src/App.tsx",
+        "src/styles.css",
+        "src/lib/api.ts",
+        "src/lib/markdown.ts",
+        "src/hooks/useChat.ts",
+        "src/hooks/useSession.ts",
+        "src/components/chat/ChatPanel.tsx",
+        "src/components/chat/InputArea.tsx",
+        "src/components/chat/MessageBubble.tsx",
+        "src/components/chat/SessionList.tsx",
+        "src/components/common/Icons.tsx",
+        "src/components/layout/TitleBar.tsx",
+        "src/components/layout/ActivityBar.tsx",
+        "src/components/layout/StatusBar.tsx",
+        "src/components/common/ErrorBoundary.tsx",
     ];
 
     for src in &sources {

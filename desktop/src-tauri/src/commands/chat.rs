@@ -256,6 +256,7 @@ pub async fn chat_send(
         max_subagent_depth: 1,
         context_window: 0,
         auto_mode: false,
+        quota: Default::default(),
     };
 
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)

@@ -222,6 +222,7 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
         max_subagent_depth: 0,
         context_window: 0,
         auto_mode: false,
+        quota: Default::default(),
     };
 
     let (tx, mut rx) =
