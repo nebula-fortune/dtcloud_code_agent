@@ -39,8 +39,12 @@ impl RunawayDetector {
 
     /// Feed a delta. Returns `Some(reason)` on the first delta that
     /// pushes the running repeat count over or at the threshold. After
-    /// that the detector keeps state but will only re-fire once the
-    /// repeat character changes and the count climbs again.
+    /// that the detector keeps state and every subsequent feed also
+    /// returns `Some(reason)` while the same character keeps arriving
+    /// — the runaway keeps growing, so the caller keeps getting warned
+    /// rather than silently accumulating. `reset()` is the way to clear
+    /// state between distinct streams (e.g. after a tool-call boundary
+    /// where the visible text channel restarts).
     pub fn feed(&mut self, text: &str) -> Option<String> {
         for c in text.chars() {
             if self.last_char == Some(c) {
@@ -150,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn after_trip_keeps_tracking() {
+    fn after_trip_reraises_on_every_feed() {
         let mut d = RunawayDetector::new(4);
         assert!(d.feed("aaa").is_none());
         // 4th a trips.

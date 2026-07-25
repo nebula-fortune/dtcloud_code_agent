@@ -97,7 +97,6 @@ pub enum ChatEntry {
         cached_pct: u8,
     },
     /// Cross-process task chain event (spawn, done, blocked, error).
-    #[allow(dead_code)] // task-chain TUI WIP
     TaskEvent {
         task_id: String,
         status: TaskStatus,
@@ -105,7 +104,6 @@ pub enum ChatEntry {
         ts: String,
     },
     /// Agent is thinking/processing — shows elapsed time.
-    #[allow(dead_code)] // task-chain TUI WIP
     Thinking {
         start_time: std::time::Instant,
     },
