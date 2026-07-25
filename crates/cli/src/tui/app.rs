@@ -674,6 +674,59 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         mut current_sandbox_mode,
     } = build_tui_config(cfg, shared_terminal);
 
+    // Auto-distill trigger (shared with `chat` REPL — see
+    // `commands::auto_distill::check_and_record_auto_distill`). The TUI
+    // was previously silent here; round-2 carry #7 brought it online so
+    // TUI users get the same periodic workflow packaging as REPL users.
+    // The trigger stamps `distill_meta.json` BEFORE handing the task
+    // off, so a session crash mid-spawn can't double-fire next launch.
+    let now_secs: i64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    match crate::commands::auto_distill::check_and_record_auto_distill(now_secs).await {
+        crate::commands::auto_distill::AutoDistillOutcome::Spawn {
+            interval_days,
+            task,
+            ..
+        } => {
+            // Build a minimal agent for the background distill (same
+            // pattern the `/distill` slash command uses; see
+            // build_background_agent). TUI shares the foreground's
+            // quota log + provider + registry so spawned runs respect
+            // the same gates and quotas.
+            let bg_provider = provider.clone();
+            let bg_registry = registry.clone();
+            let bg_quota_config = Arc::clone(&quota_config);
+            let bg_quota_log = Arc::clone(&quota_log);
+            app.entries.push(ChatEntry::System(format!(
+                "[auto-distill spawned: interval {interval_days}d; 用 /bg list 查进度]"
+            )));
+            tokio::spawn(async move {
+                let mut da = build_background_agent(
+                    bg_provider,
+                    bg_registry,
+                    bg_quota_config,
+                    bg_quota_log,
+                    task,
+                );
+                let _ = da
+                    .run("Auto-distill recent workflows and package high-confidence patterns as skills.")
+                    .await;
+            });
+        }
+        crate::commands::auto_distill::AutoDistillOutcome::Skip(reason) => {
+            // Don't pollute the TUI status line with skip messages when
+            // auto-distill is disabled in config; only surface the
+            // interval-driven skips so users can see why it's silent.
+            if !reason.contains("auto disabled") {
+                app.entries.push(ChatEntry::System(format!(
+                    "[auto-distill skipped: {reason}]"
+                )));
+            }
+        }
+    }
+
     loop {
         app.animation_frame = app.animation_frame.wrapping_add(1);
         shared_terminal

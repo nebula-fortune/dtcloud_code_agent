@@ -265,63 +265,42 @@ async fn run_repl(
     eprintln!("请随时告诉我你的需求，我会全力协助！\x1b[1m有什么我可以帮你开始的吗？\x1b[0m\n");
 
     // Auto-distill trigger (对标 MiMo `auto-dream.ts` `shouldAutoDistill`).
-    // One-shot check at session start: if `[distill].auto` is on AND the last
-    // auto-distill run is older than `interval_days` ago AND the project has
-    // enough history, spawn a background distill task silently. This is NOT a
-    // cron scheduler — MiMo itself notes "no built-in scheduler"; the check
-    // runs once here, never on a timer. Manual `/distill` is unaffected.
-    if config.distill.auto {
-        let now_epoch = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let secs_per_day: i64 = 86400;
-        let last_run_age = tokio::task::spawn_blocking(move || {
-            dtcloud_code_core::session_store::last_session_epoch_for_prefix(
-                dtcloud_code_core::distill::AUTO_DISTILL_ID_PREFIX,
-            )
-        })
-        .await
-        .ok()
-        .flatten()
-        .map(|ep| {
-            let elapsed = now_epoch.saturating_sub(ep).max(0);
-            (elapsed / secs_per_day) as u32
-        });
-        let earliest_age =
-            tokio::task::spawn_blocking(dtcloud_code_core::session_store::earliest_session_epoch)
-                .await
-                .ok()
-                .flatten()
-                .map(|ep| {
-                    let elapsed = now_epoch.saturating_sub(ep).max(0);
-                    (elapsed / secs_per_day) as u32
-                });
-        match dtcloud_code_core::distill::auto_distill_should_run(
-            config.distill.auto,
-            config.distill.interval_days,
-            last_run_age,
-            earliest_age,
-        ) {
-            dtcloud_code_core::distill::AutoDistillDecision::Spawn => {
-                if !bg_manager.is_full() {
-                    let task = dtcloud_code_core::distill::auto_distill_task();
-                    // Fresh session so the background distill runs decoupled
-                    // from the foreground (doesn't block the REPL, doesn't
-                    // pollute the main conversation).
-                    match state.manager.create_new().await {
-                        Ok((_id, bg_agent)) => {
-                            let id = bg_manager.spawn(task, bg_agent, bg_tx.clone());
-                            eprintln!(
-                            "\x1b[1;36m[auto-distill bg #{id} spawned]\x1b[0m \x1b[2m(interval {}d, 后台回顾近期工作流并打包高置信度候选为 skill/command;用 /bg list 查进度,改 [distill].auto=false 可关)\x1b[0m",
-                            config.distill.interval_days
+    // One-shot check at session start: shared between chat REPL and the
+    // TUI via `commands::auto_distill::check_and_record_auto_distill`.
+    // The helper stamps the metadata file BEFORE handing off, so a
+    // session crash mid-spawn can't double-fire next launch.
+    let now_secs: i64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let outcome = crate::commands::auto_distill::check_and_record_auto_distill(now_secs).await;
+    match outcome {
+        crate::commands::auto_distill::AutoDistillOutcome::Spawn {
+            interval_days,
+            task,
+            ..
+        } => {
+            if !bg_manager.is_full() {
+                // Fresh session so the background distill runs decoupled
+                // from the foreground (doesn't block the REPL, doesn't
+                // pollute the main conversation).
+                match state.manager.create_new().await {
+                    Ok((_id, bg_agent)) => {
+                        let id = bg_manager.spawn(task, bg_agent, bg_tx.clone());
+                        eprintln!(
+                            "\x1b[1;36m[auto-distill bg #{id} spawned]\x1b[0m \x1b[2m(interval {interval_days}d, 后台回顾近期工作流并打包高置信度候选为 skill/command;用 /bg list 查进度,改 [distill].auto=false 可关)\x1b[0m"
                         );
-                        }
-                        Err(e) => eprintln!("\x1b[31mauto-distill 创建会话失败: {e}\x1b[0m"),
                     }
+                    Err(e) => eprintln!("\x1b[31mauto-distill 创建会话失败: {e}\x1b[0m"),
                 }
             }
-            dtcloud_code_core::distill::AutoDistillDecision::Skip(reason) => {
+        }
+        crate::commands::auto_distill::AutoDistillOutcome::Skip(reason) => {
+            // Only print skip messages when the user explicitly turned
+            // auto on — silently skipping a "default off" path would
+            // be noise. The `auto disabled` reason here usually means
+            // `config.distill.auto = false`, so we don't print.
+            if !reason.contains("auto disabled") {
                 eprintln!("\x1b[2m[auto-distill skipped: {reason}]\x1b[0m");
             }
         }

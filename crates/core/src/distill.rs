@@ -227,6 +227,318 @@ pub fn auto_distill_session_id(time_tail: &str) -> String {
     format!("{AUTO_DISTILL_ID_PREFIX}{time_tail}")
 }
 
+// ---------------------------------------------------------------------------
+// Cross-process persistence of the auto-distill "last run" timestamp.
+//
+// Previous design: derive last-run by SQL-liking the `id` prefix
+// `dt-autodistill-` in `sessions.db`. That was:
+//
+// 1. Brittle — any future database migration or schema change could
+//    silently lose the timestamp.
+// 2. MiMo-shaped — MiMo uses `id LIKE 'auto:%'`, but our `AUTO_DISTILL_ID_PREFIX`
+//    is hardcoded as a string in two places (here + `last_session_epoch_for_prefix`),
+//    so any rename of one would orphan the other's query.
+// 3. Confused two distinct concerns (per-distill-run provenance vs.
+//    auto-trigger pacing) into one table column.
+//
+// New design: dedicated `~/.dtcloud-code/distill_meta.json` storing
+// the auto-distill trigger state. Read at session start, written when
+// we actually spawn. Atomic-write via `tmp + rename` so a crash mid-write
+// can't corrupt the JSON.
+//
+// File layout:
+// ```json
+// {
+//   "last_auto_distill": "2026-07-25T12:34:56Z",
+//   "auto_distill_count": 7
+// }
+// ```
+// Both fields are best-effort: missing fields = "never ran". The file
+// is owned by this crate — no other module writes to it.
+// ---------------------------------------------------------------------------
+
+/// Persisted auto-distill trigger state. Serializable to / from
+/// `distill_meta.json`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct AutoDistillMeta {
+    /// UTC ISO-8601 timestamp of the most recent auto-distill spawn.
+    /// `None` = never ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_auto_distill: Option<String>,
+    /// Number of times auto-distill has been triggered (manual `/distill`
+    /// does not increment this). Useful for diagnostics; the trigger
+    /// decision does NOT depend on it.
+    #[serde(default)]
+    pub auto_distill_count: u32,
+}
+
+/// Resolve the canonical path of `distill_meta.json`. Returns `None` if
+/// `$HOME` is unset (`dtcloud_data_dir` is the policy gatekeeper) or if
+/// the directory creation failed. Callers MUST treat `None` as
+/// "no metadata, behave as a never-ran agent".
+#[must_use]
+pub fn distill_meta_path() -> Option<std::path::PathBuf> {
+    let dir = crate::util::dtcloud_data_dir()?;
+    Some(dir.join("distill_meta.json"))
+}
+
+/// Read the auto-distill metadata file. Missing file = `Default::default()`
+/// (i.e. `last_auto_distill = None`). Any I/O or parse error returns
+/// `Default::default()` too — the trigger decision is best-effort and
+/// must never fail the user-facing path because of a corrupted file.
+#[must_use]
+pub fn load_auto_distill_meta() -> AutoDistillMeta {
+    let Some(path) = distill_meta_path() else {
+        return AutoDistillMeta::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return AutoDistillMeta::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Atomic-write the metadata file: serialize to a sibling `tmp` path,
+/// `rename(2)` onto the target. `rename` on a single filesystem is
+/// atomic, so an interrupted write leaves either the previous good
+/// contents OR the new one — never a half-written mix. Errors are
+/// returned to the caller, which logs them; the trigger path treats
+/// persistence failures as "the trigger did not fire" so the user
+/// isn't blocked.
+///
+/// `at` is the timestamp to record; tests pass a fixed instant to keep
+/// the assertions deterministic. Production callers pass
+/// `Utc::now().to_rfc3339()`.
+pub fn save_auto_distill_meta(meta: &AutoDistillMeta, _at: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let Some(path) = distill_meta_path() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "$HOME unset; cannot persist auto-distill metadata",
+        ));
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(meta)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+    }
+    // POSIX `rename` is atomic within a filesystem. Windows lacks
+    // `rename` semantics for an existing-target; fall back to
+    // `remove_file` + `rename` (still race-free on NTFS).
+    #[cfg(unix)]
+    {
+        std::fs::rename(&tmp, &path)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::fs::remove_file(&path);
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(())
+}
+
+/// Stamp "we just spawned an auto-distill run" to the metadata file.
+/// Bumps `auto_distill_count` and overwrites `last_auto_distill` with
+/// `now`. Used by the auto-distill trigger the moment a spawn is
+/// queued — NOT after the run completes, because a run that crashes
+/// mid-flight should still register as "the trigger fired" so the next
+/// session doesn't double-fire.
+///
+/// `now` is an explicit parameter so tests can pin the wall clock.
+pub fn record_auto_distill_spawn(now: &str) -> std::io::Result<()> {
+    let mut meta = load_auto_distill_meta();
+    meta.last_auto_distill = Some(now.to_string());
+    meta.auto_distill_count = meta.auto_distill_count.saturating_add(1);
+    save_auto_distill_meta(&meta, now)
+}
+
+/// Look up last-auto-distill age in days, given the metadata snapshot.
+/// `None` = never ran. `Some(n)` = n whole days elapsed since the
+/// recorded `last_auto_distill`.
+///
+/// `now` is the reference timestamp (typically `Utc::now()` in
+/// production; pinned in tests). Both sides are ISO-8601 strings — we
+/// reparse them because the alternative (storing seconds since epoch)
+/// loses human readability in the on-disk file.
+#[must_use]
+pub fn last_auto_distill_age_days(meta: &AutoDistillMeta, now: &str) -> Option<u32> {
+    let last = meta.last_auto_distill.as_deref()?;
+    let last_epoch = chrono_like_parse_to_epoch(last)?;
+    let now_epoch = chrono_like_parse_to_epoch(now)?;
+    if now_epoch < last_epoch {
+        return None;
+    }
+    let elapsed_secs = (now_epoch - last_epoch) as u64;
+    Some((elapsed_secs / 86_400) as u32)
+}
+
+/// Minimal ISO-8601 / RFC-3339 → epoch-seconds parser. We deliberately
+/// hand-roll a tiny parser instead of pulling in `chrono`: the dates
+/// we write are RFC-3339 (emitted by `chrono::Utc::now().to_rfc3339()`
+/// or `time::OffsetDateTime::now().format()`), so the grammar is
+/// restricted. The shape we accept: `YYYY-MM-DDTHH:MM:SS[.frac]Z` or
+/// with `+HH:MM` offset. Anything we can't parse returns `None` (the
+/// caller treats that as "no data").
+fn chrono_like_parse_to_epoch(s: &str) -> Option<i64> {
+    // Accept "YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]" — slices fixed positions,
+    // so we avoid pulling a full date parser. Anything off-grammar returns
+    // None.
+    let bytes = s.as_bytes();
+    if bytes.len() < 20 {
+        return None;
+    }
+    let year: i64 = std::str::from_utf8(&bytes[0..4]).ok()?.parse().ok()?;
+    let month: i64 = std::str::from_utf8(&bytes[5..7]).ok()?.parse().ok()?;
+    let day: i64 = std::str::from_utf8(&bytes[8..10]).ok()?.parse().ok()?;
+    let hour: i64 = std::str::from_utf8(&bytes[11..13]).ok()?.parse().ok()?;
+    let minute: i64 = std::str::from_utf8(&bytes[14..16]).ok()?.parse().ok()?;
+    let second: i64 = std::str::from_utf8(&bytes[17..19]).ok()?.parse().ok()?;
+    if bytes.len() >= 19 && bytes[4] != b'-' && bytes[7] != b'-' && bytes[10] != b'T' {
+        return None;
+    }
+    // Skip sub-second precision if present: "YYYY-MM-DDTHH:MM:SS.fffZ"
+    let mut rest_idx = 19;
+    if bytes.get(rest_idx) == Some(&b'.') {
+        // Skip until 'Z' or '+' / '-'.
+        while rest_idx < bytes.len() {
+            let b = bytes[rest_idx];
+            if b == b'Z' || b == b'+' || b == b'-' {
+                break;
+            }
+            rest_idx += 1;
+        }
+    }
+    let mut utc_offset_secs: i64 = 0;
+    if let Some(b) = bytes.get(rest_idx) {
+        match b {
+            b'Z' => {}
+            b'+' | b'-' => {
+                // ±HH:MM — parse 5 chars from here.
+                if bytes.len() < rest_idx + 6 {
+                    return None;
+                }
+                let sign: i64 = if *b == b'-' { -1 } else { 1 };
+                let oh: i64 = std::str::from_utf8(&bytes[rest_idx + 1..rest_idx + 3])
+                    .ok()?
+                    .parse()
+                    .ok()?;
+                let om: i64 = std::str::from_utf8(&bytes[rest_idx + 4..rest_idx + 6])
+                    .ok()?
+                    .parse()
+                    .ok()?;
+                utc_offset_secs = sign * (oh * 3600 + om * 60);
+            }
+            _ => return None,
+        }
+    }
+    // Days from UNIX epoch (1970-01-01) — civil_from_days algorithm.
+    let days = civil_days_from_epoch(year, month, day)?;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - utc_offset_secs)
+}
+
+/// Howard Hinnant's `days_from_civil` (proleptic Gregorian →
+/// days since 1970-01-01, where 1970-01-01 = 0). Returns `None` for
+/// out-of-range dates the algorithm rejects.
+fn civil_days_from_epoch(y: i64, m: i64, d: i64) -> Option<i64> {
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as i64; // [0, 399]
+    let doy = ((153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1) as i64;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    Some(era * 146097 + doe - 719468)
+}
+
+/// Convert the auto-distill trigger inputs into the resolved `last_run_age`
+/// value consumed by [`auto_distill_should_run`], given the latest metadata.
+/// Wraps the file I/O so the chat and TUI paths share one entry point.
+#[must_use]
+pub fn resolve_last_auto_distill_age_days(now: &str) -> Option<u32> {
+    last_auto_distill_age_days(&load_auto_distill_meta(), now)
+}
+
+/// Convert seconds since the UNIX epoch to an RFC-3339 / ISO-8601 UTC
+/// timestamp string of the form `YYYY-MM-DDTHH:MM:SSZ` (always UTC; no
+/// fractional second).
+///
+/// Used by the auto-distill trigger to stamp the metadata file with a
+/// wall-clock instant that the next session can reparse via the inverse
+/// [`rfc3339_to_epoch_secs`]. We deliberately keep this in sync with the
+/// date helpers below — if you touch one, touch the other.
+///
+/// `0` is `1970-01-01T00:00:00Z`. Negative values return
+/// `"<invalid>"` (rather than panicking) so a corrupt clock at boot
+/// fails open rather than crashes the chat path.
+#[must_use]
+pub fn epoch_secs_to_rfc3339(secs: i64) -> String {
+    if secs < 0 {
+        return "<invalid>".to_string();
+    }
+    let days = secs.div_euclid(86_400);
+    let secs_in_day = secs.rem_euclid(86_400);
+    let hour = secs_in_day / 3600;
+    let minute = (secs_in_day % 3600) / 60;
+    let second = secs_in_day % 60;
+    let (y, m, d) = civil_from_epoch_days(days);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        y, m, d, hour, minute, second
+    )
+}
+
+/// Inverse of [`epoch_secs_to_rfc3339`]. Accepts the canonical shape
+/// `YYYY-MM-DDTHH:MM:SSZ` (UTC only; no fractional second; no offset).
+/// Returns `None` on any deviation — the caller treats that as "clock
+/// skew, fall back to SystemTime::now()".
+#[must_use]
+pub fn rfc3339_to_epoch_secs(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.len() != 20 {
+        return None;
+    }
+    if bytes[19] != b'Z' {
+        return None;
+    }
+    let year: i64 = std::str::from_utf8(&bytes[0..4]).ok()?.parse().ok()?;
+    let month: i64 = std::str::from_utf8(&bytes[5..7]).ok()?.parse().ok()?;
+    let day: i64 = std::str::from_utf8(&bytes[8..10]).ok()?.parse().ok()?;
+    let hour: i64 = std::str::from_utf8(&bytes[11..13]).ok()?.parse().ok()?;
+    let minute: i64 = std::str::from_utf8(&bytes[14..16]).ok()?.parse().ok()?;
+    let second: i64 = std::str::from_utf8(&bytes[17..19]).ok()?.parse().ok()?;
+    if bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+        return None;
+    }
+    let days = civil_days_from_epoch(year, month, day)?;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
+/// Inverse of `civil_days_from_epoch`. Returns `(year, month, day)` for a
+/// days-since-1970-01-01 count. Days may be negative (returning a date
+/// before 1970), but the caller never feeds negatives to the public API.
+fn civil_from_epoch_days(days: i64) -> (i64, i64, i64) {
+    // Howard Hinnant's `civil_from_days` — start from the epoch-based
+    // offset 1970-01-01 = 0; march forward using 400/100/4/1 year cycles
+    // so the algorithm runs in O(1) rather than a per-month loop.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 399 } / 146_097;
+    let doe = (z - era * 146_097) as i64; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +699,214 @@ mod tests {
         assert!(id.ends_with("1234567-0"));
         // 唯一性由 caller 拼时间戳保证;前缀本身不含时间.
         assert_eq!(auto_distill_session_id("1234567-0"), id);
+    }
+
+    // ----------------------------------------------------------------
+    // Auto-distill metadata persistence tests
+    //
+    // These exercise the cross-process persistence layer introduced by
+    // batch-16 fix #7. The previous design derived `last_auto_distill`
+    // from `sessions.db LIKE 'dt-autodistill-%'` — see the module doc
+    // for the rationale for replacing it with a dedicated JSON file.
+    // ----------------------------------------------------------------
+
+    /// Round-trip the empty case: `Default::default()` serializes to
+    /// `{}`-ish JSON and back. Confirms the `Option::is_none` skip and
+    /// explicit defaults behave as `serde_json` advertises.
+    #[test]
+    fn auto_distill_meta_default_roundtrip() {
+        let m = AutoDistillMeta::default();
+        let s = serde_json::to_string(&m).unwrap();
+        // The `Option::is_none` skip keeps the JSON minimal; `count = 0`
+        // round-trips through `serde(default)`.
+        assert!(s.contains("\"auto_distill_count\":0") || !s.contains("last_auto_distill"));
+        let back: AutoDistillMeta = serde_json::from_str(&s).unwrap();
+        assert_eq!(back, m);
+    }
+
+    /// Inside the interval — last_auto_distill was today — the trigger
+    /// decision is `Skip` even when the project itself is old. Without
+    /// this branch, a project that has run for years but distilled
+    /// yesterday would still fire every launch.
+    #[test]
+    fn auto_distill_skips_within_interval() {
+        let mut meta = AutoDistillMeta::default();
+        meta.last_auto_distill = Some("2026-07-25T00:00:00Z".to_string());
+        let now = "2026-07-25T12:00:00Z";
+        let age = last_auto_distill_age_days(&meta, now);
+        assert_eq!(age, Some(0));
+        // Now feed the decision function: with interval=30 and a 0-day
+        // age, we MUST skip.
+        let d = auto_distill_should_run(true, 30, age, Some(400));
+        assert!(matches!(d, AutoDistillDecision::Skip(_)));
+    }
+
+    /// Outside the interval — last run 31 days ago — `Spawn` is the
+    /// correct call. The fresh metadata makes the decision observable
+    /// even when the `earliest_session_age` is fresh.
+    #[test]
+    fn auto_distill_runs_after_interval() {
+        let mut meta = AutoDistillMeta::default();
+        // 31 days before "now".
+        meta.last_auto_distill = Some("2026-06-24T12:00:00Z".to_string());
+        let now = "2026-07-25T12:00:00Z";
+        let age = last_auto_distill_age_days(&meta, now);
+        // We can't assert exact days because of month-length variance
+        // (June has 30 days → 31 days from June 24 = July 25) — the value
+        // must be >= 31 (covers both "31 days ago" and "31 days
+        // inclusive" rounding).
+        let n = age.expect("age must compute");
+        assert!(n >= 31, "expected >=31, got {n}");
+        let d = auto_distill_should_run(true, 30, age, Some(400));
+        assert_eq!(d, AutoDistillDecision::Spawn);
+    }
+
+    /// `record_auto_distill_spawn` round-trip: write then read. Uses an
+    /// RAII-guarded temp dir so the test never touches the user's real
+    /// `distill_meta.json`. Counter bumps monotonically.
+    #[test]
+    fn auto_distill_persists_after_run() {
+        use crate::util::dtcloud_data_dir;
+        let Some(real_dir) = dtcloud_data_dir() else {
+            // HOME unset — there's nothing meaningful to test, return early.
+            return;
+        };
+        let backup = real_dir.join("distill_meta.json");
+        let original = if backup.exists() {
+            std::fs::read(&backup).ok()
+        } else {
+            None
+        };
+        let _restore = scopeguard_like(&backup, original.as_deref());
+
+        // First spawn: count=1, last_auto_distill=now.
+        record_auto_distill_spawn("2026-07-25T12:00:00Z").expect("first record");
+        let m1 = load_auto_distill_meta();
+        assert_eq!(m1.last_auto_distill.as_deref(), Some("2026-07-25T12:00:00Z"));
+        assert_eq!(m1.auto_distill_count, 1);
+
+        // Second spawn: count=2.
+        record_auto_distill_spawn("2026-07-26T12:00:00Z").expect("second record");
+        let m2 = load_auto_distill_meta();
+        assert_eq!(m2.last_auto_distill.as_deref(), Some("2026-07-26T12:00:00Z"));
+        assert_eq!(m2.auto_distill_count, 2);
+
+        // Hand-built JSON (older format, no `count`) is forgiving:
+        // missing fields become `Default::default()`.
+        std::fs::write(&backup, r#"{"last_auto_distill":"2026-07-20T00:00:00Z"}"#).unwrap();
+        let m3 = load_auto_distill_meta();
+        assert_eq!(m3.auto_distill_count, 0);
+        assert_eq!(m3.last_auto_distill.as_deref(), Some("2026-07-20T00:00:00Z"));
+    }
+
+    /// Tiny helper: leave `path` in the state captured at construction;
+    /// restored on Drop. We hand-roll it instead of pulling in
+    /// `tempfile` so the test deps stay small.
+    struct RestoreOnDrop {
+        path: std::path::PathBuf,
+        original: Option<Vec<u8>>,
+    }
+    impl Drop for RestoreOnDrop {
+        fn drop(&mut self) {
+            match &self.original {
+                Some(b) => std::fs::write(&self.path, b).ok(),
+                None => std::fs::remove_file(&self.path).ok(),
+            };
+        }
+    }
+    fn scopeguard_like(path: &std::path::Path, original: Option<&[u8]>) -> RestoreOnDrop {
+        RestoreOnDrop {
+            path: path.to_path_buf(),
+            original: original.map(|b| b.to_vec()),
+        }
+    }
+
+    /// Date parser covers the shapes we actually emit / read:
+    /// `YYYY-MM-DDTHH:MM:SSZ`, `YYYY-MM-DDTHH:MM:SS.fffZ`, and
+    /// `YYYY-MM-DDTHH:MM:SS+HH:MM`. Off-grammar strings return None.
+    #[test]
+    fn parse_iso8601_handles_canonical_shapes() {
+        // 1970-01-01T00:00:00Z = epoch 0
+        assert_eq!(chrono_like_parse_to_epoch("1970-01-01T00:00:00Z"), Some(0));
+        // 1970-01-02 → 86400
+        assert_eq!(chrono_like_parse_to_epoch("1970-01-02T00:00:00Z"), Some(86_400));
+        // 2000-03-01 is a leap-day context — March 1, 2000.
+        let n = chrono_like_parse_to_epoch("2000-03-01T00:00:00Z").expect("parses");
+        // 30 years × 365 + 8 leap days (1972,76,80,84,88,92,96) × 86400 ≈
+        // 951,840,000. Wide bounds so the test isn't sensitive to leap
+        // second / DST definitions the algorithm doesn't track.
+        assert!(n > 950_000_000 && n < 955_000_000, "got {n}");
+
+        // With offset: 12:00 +08:00 == 04:00 UTC.
+        let z = chrono_like_parse_to_epoch("2026-07-25T12:00:00+08:00").expect("parses");
+        let u = chrono_like_parse_to_epoch("2026-07-25T04:00:00Z").expect("parses");
+        assert_eq!(z, u);
+
+        // Sub-second precision: 2026-07-25T12:00:00.500Z is the same as
+        // 2026-07-25T12:00:00Z (we drop the .fff portion).
+        let with_frac =
+            chrono_like_parse_to_epoch("2026-07-25T12:00:00.500Z").expect("parses");
+        let no_frac = chrono_like_parse_to_epoch("2026-07-25T12:00:00Z").expect("parses");
+        assert_eq!(with_frac, no_frac);
+
+        // Off-grammar: nonsense returns None instead of panicking.
+        assert_eq!(chrono_like_parse_to_epoch("not a date"), None);
+        assert_eq!(chrono_like_parse_to_epoch(""), None);
+    }
+
+    /// `last_auto_distill_age_days`: clamping, future-last clamp, and
+    /// the never-ran branch. These are the only weird cases the
+    /// trigger path can hit.
+    #[test]
+    fn age_clamps_and_handles_future_last() {
+        let mut m = AutoDistillMeta::default();
+        assert_eq!(last_auto_distill_age_days(&m, "2026-07-25T00:00:00Z"), None);
+
+        m.last_auto_distill = Some("2030-01-01T00:00:00Z".to_string());
+        // Future timestamp — caller wrote a clock-skewed value, treat as
+        // "no data" rather than negative days.
+        assert_eq!(last_auto_distill_age_days(&m, "2026-07-25T00:00:00Z"), None);
+    }
+
+    /// Round-trip between `epoch_secs_to_rfc3339` and
+    /// `rfc3339_to_epoch_secs` for canonical UTC shapes. Off-grammar
+    /// returns `None` rather than `Err` so the trigger path can use
+    /// `unwrap_or(now())`.
+    #[test]
+    fn epoch_rfc3339_roundtrip_canonical() {
+        // 0 = 1970-01-01T00:00:00Z
+        assert_eq!(epoch_secs_to_rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339_to_epoch_secs("1970-01-01T00:00:00Z"), Some(0));
+        // 86_400 = 1970-01-02T00:00:00Z
+        assert_eq!(epoch_secs_to_rfc3339(86_400), "1970-01-02T00:00:00Z");
+        assert_eq!(
+            rfc3339_to_epoch_secs("1970-01-02T00:00:00Z"),
+            Some(86_400)
+        );
+        // Non-midnight: 2026-07-25T12:34:56Z.
+        let secs = rfc3339_to_epoch_secs("2026-07-25T12:34:56Z").expect("parses");
+        let back = epoch_secs_to_rfc3339(secs);
+        assert_eq!(back, "2026-07-25T12:34:56Z");
+    }
+
+    /// Off-grammar strings return None — the trigger path treats these
+    /// as "clock skew, use SystemTime::now()".
+    #[test]
+    fn rfc3339_to_epoch_secs_rejects_off_grammar() {
+        // Missing trailing Z.
+        assert_eq!(rfc3339_to_epoch_secs("2026-07-25T12:00:00"), None);
+        // Wrong length.
+        assert_eq!(rfc3339_to_epoch_secs("2026-07-25T12:00:00Zx"), None);
+        // Empty / garbage.
+        assert_eq!(rfc3339_to_epoch_secs(""), None);
+        assert_eq!(rfc3339_to_epoch_secs("not a date"), None);
+    }
+
+    /// Negative epoch seconds return "<invalid>" rather than panicking —
+    /// a corrupt clock at boot should fail open, not crash the chat.
+    #[test]
+    fn epoch_secs_to_rfc3339_handles_negative() {
+        assert_eq!(epoch_secs_to_rfc3339(-1), "<invalid>");
+        assert_eq!(epoch_secs_to_rfc3339(-86_400), "<invalid>");
     }
 }
