@@ -295,44 +295,212 @@ fn flatten_symbols(syms: &[dtcloud_code_lsp::DocumentSymbol], depth: usize, out:
     }
 }
 
-/// For `workspaceSymbol` we have no anchor file. Walk the cwd looking for the
-/// first source file whose extension we recognize, and use it to pick a server.
+/// For `workspaceSymbol` we have no anchor file. Walk the cwd looking for
+/// the first source file (or language-specific marker) whose presence proves
+/// the project layout, and use it to pick a server.
+///
 /// Falls back to `"."` (which `start_for_file` will reject with a clear error
-/// listing supported extensions).
+/// listing supported extensions) when no anchor can be located.
 async fn pick_anchor_file_from_cwd() -> String {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    pick_anchor_file_in_dir(&cwd)
+    pick_anchor_file_in_dir(&cwd).unwrap_or_else(|| ".".to_string())
 }
 
-/// Dir-parameterized core of [`pick_anchor_file_from_cwd`], extracted so the
-/// workspace-symbol fallback can be tested without mutating the process-global
-/// cwd (which would race with other parallel tests in the same binary).
-fn pick_anchor_file_in_dir(dir: &std::path::Path) -> String {
-    let extensions = [
-        "rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py", "pyi", "go", "c", "h",
-        "cc", "cpp", "cxx", "hpp", "hxx", "java", "cs", "rb",
-    ];
-    // Synchronous one-level-deep scan; the directory entry iterator is cheap
-    // and avoids holding a tokio task across the call.
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_file() {
-                continue;
-            }
-            if let Some(ext) = std::path::Path::new(&p)
-                .extension()
-                .and_then(|e| e.to_str())
-            {
-                if extensions.contains(&ext) {
-                    if let Some(s) = p.to_str() {
-                        return s.to_string();
+/// Directories we never recurse into when hunting for an anchor file.
+///
+/// Bounding the search with both an exclude-list AND a depth limit is what
+/// keeps `workspaceSymbol` from crawling a `node_modules` or `target/`
+/// directory on a fresh checkout. The list is hand-curated; if you need
+/// another, append rather than modify — removing entries silently changes
+/// the search surface for everyone.
+const ANCHOR_EXCLUDE_DIRS: &[&str] = &[
+    "target", "node_modules", ".git", ".hg", ".svn", "dist", "build", ".next", ".turbo",
+    "__pycache__", ".venv", "venv", ".idea", ".vscode",
+];
+
+/// Bounded recursion depth when hunting for an anchor file. 3 covers
+/// `src/`, `crates/<name>/src/`, and `packages/<name>/src/` styles without
+/// dipping into meaningless nested copies.
+const ANCHOR_MAX_DEPTH: usize = 3;
+
+/// Result of one anchor-file search step: a concrete file path that proves
+/// the project layout.
+#[derive(Debug, PartialEq, Eq)]
+struct AnchorMatch {
+    path: std::path::PathBuf,
+}
+
+/// The seed rules used by [`pick_anchor_file_in_dir`] to decide whether a
+/// given entry is the "first proof" of the project. Each rule is a
+/// (glob-pattern, description) pair; we match them in order — first hit
+/// wins. Keeping this list as plain strings (rather than baking it into
+/// the walker) makes new rules a one-liner.
+const ANCHOR_RULES: &[AnchorRule] = &[
+    // Project manifests come first — they're the cheapest, most
+    // unambiguous proof of project kind.
+    AnchorRule {
+        kind: "rust-manifest",
+        // Cargo.toml / Cargo.lock at the project root.
+        pattern: "Cargo.toml",
+    },
+    AnchorRule {
+        kind: "csharp-manifest",
+        // *.csproj / *.sln (glob match — handled by matcher below).
+        pattern: "*.csproj",
+    },
+    AnchorRule {
+        kind: "csharp-sln",
+        pattern: "*.sln",
+    },
+    AnchorRule {
+        kind: "go-mod",
+        pattern: "go.mod",
+    },
+    AnchorRule {
+        kind: "java-pom",
+        pattern: "pom.xml",
+    },
+    AnchorRule {
+        kind: "java-gradle",
+        pattern: "build.gradle",
+    },
+    AnchorRule {
+        kind: "java-gradle-kts",
+        pattern: "build.gradle.kts",
+    },
+    AnchorRule {
+        kind: "js-pkg",
+        pattern: "package.json",
+    },
+    AnchorRule {
+        kind: "ts-tsconfig",
+        pattern: "tsconfig.json",
+    },
+    // Fall back to ANY source file with a recognized extension last so the
+    // matched-by-extension catch-all covers projects that haven't gotten
+    // their manifest yet.
+    AnchorRule {
+        kind: "source-by-ext",
+        // Special-cased in `pick_anchor_file_in_dir`: when pattern == "*"
+        // we use the extension list below.
+        pattern: "*",
+    },
+];
+
+/// Single anchor-detection rule. `pattern == "*"` means "any file with a
+/// recognized source extension"; other patterns are matched against the
+/// file name with the simple `glob`-style wildcard rules documented in
+/// [`filename_matches`].
+#[derive(Debug, Clone, Copy)]
+struct AnchorRule {
+    #[allow(dead_code)]
+    kind: &'static str,
+    pattern: &'static str,
+}
+
+/// Extensions recognized by the "any source file" fallback rule.
+const SOURCE_EXTENSIONS: &[&str] = &[
+    "rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py", "pyi", "go", "c", "h", "cc",
+    "cpp", "cxx", "hpp", "hxx", "java", "cs", "rb",
+];
+
+/// Lightweight glob matcher: `*` matches any non-empty sequence of `?`/word
+/// characters, `?` matches one character; everything else matches itself.
+///
+/// We don't pull in the `glob` crate for the handful of call-sites here —
+/// the rules list is small and fixed, and a 6-line matcher is easier to
+/// audit than a tree of dep updates. Supports the patterns the anchor
+/// walker needs (`*.csproj`, `*.sln`, `Cargo.toml`).
+fn filename_matches(pattern: &str, name: &str) -> bool {
+    let p = pattern.as_bytes();
+    let n = name.as_bytes();
+    fn helper(p: &[u8], n: &[u8]) -> bool {
+        match (p.first(), n.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) => {
+                // `*` matches any non-empty run including zero characters:
+                // try skipping zero, one, two, ... chars in `n`.
+                for k in 0..=n.len() {
+                    if helper(&p[1..], &n[k..]) {
+                        return true;
                     }
+                }
+                false
+            }
+            (Some(&pp), Some(&nn)) if pp == b'?' || pp == nn => helper(&p[1..], &n[1..]),
+            _ => false,
+        }
+    }
+    helper(p, n)
+}
+
+/// Walk `dir` looking for an anchor file using [`ANCHOR_RULES`]. Recurses
+/// into subdirectories up to [`ANCHOR_MAX_DEPTH`] deep, skipping anything
+/// in [`ANCHOR_EXCLUDE_DIRS`]. Returns the path of the first match, or
+/// `None` if nothing in the bounded tree qualified.
+///
+/// Rule precedence (within each directory, depth-first):
+/// 1. Manifests in `ANCHOR_RULES` listed before `source-by-ext`
+/// 2. Source files recognized by extension (the trailing `*` rule)
+fn pick_anchor_file_in_dir(dir: &std::path::Path) -> Option<String> {
+    let mut found: Option<AnchorMatch> = None;
+    walk_for_anchor(dir, 0, &mut found);
+    found.map(|m| m.path.to_string_lossy().into_owned())
+}
+
+fn walk_for_anchor(dir: &std::path::Path, depth: usize, found: &mut Option<AnchorMatch>) {
+    if found.is_some() || depth > ANCHOR_MAX_DEPTH {
+        return;
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return,
+    };
+    // Manifests first: stage 1.
+    let mut stage1_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut stage1_files: Vec<std::path::PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let name = match entry.file_name().to_str() {
+            Some(s) => s.to_string(),
+            None => continue,
+        };
+        if p.is_dir() {
+            // Skip excluded dirs (depth-first doesn't help if we'd skip).
+            if !ANCHOR_EXCLUDE_DIRS.contains(&name.as_str()) {
+                stage1_dirs.push(p);
+            }
+        } else if p.is_file() {
+            // Check the non-catch-all rules first.
+            for rule in ANCHOR_RULES {
+                if rule.pattern == "*" {
+                    continue;
+                }
+                if filename_matches(rule.pattern, &name) {
+                    *found = Some(AnchorMatch { path: p });
+                    return;
+                }
+            }
+            stage1_files.push(p);
+        }
+    }
+    // Stage 2: any source file (catch-all), but only if no manifest was found.
+    if found.is_none() {
+        for p in &stage1_files {
+            if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                if SOURCE_EXTENSIONS.contains(&ext) {
+                    *found = Some(AnchorMatch { path: p.clone() });
+                    return;
                 }
             }
         }
     }
-    ".".into()
+    // Recurse into subdirectories.
+    if found.is_none() {
+        for d in &stage1_dirs {
+            walk_for_anchor(d, depth + 1, found);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -347,18 +515,99 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let src = tmp.join("anchor.rs");
         std::fs::write(&src, "// anchor").unwrap();
-        let picked = pick_anchor_file_in_dir(&tmp);
+        let picked = pick_anchor_file_in_dir(&tmp).expect("must pick a file");
         assert!(picked.ends_with("anchor.rs"), "got: {picked}");
         std::fs::remove_dir_all(&tmp).ok();
     }
 
     #[test]
-    fn pick_anchor_file_in_empty_dir_falls_back_to_dot() {
+    fn pick_anchor_file_in_empty_dir_returns_none() {
         let tmp = std::env::temp_dir().join(format!("lsp-empty-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
         let picked = pick_anchor_file_in_dir(&tmp);
-        assert_eq!(picked, ".");
+        assert!(picked.is_none());
         std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// Cargo workspace layout: `repo/Cargo.toml` at root, sources under
+    /// `crates/<name>/src/lib.rs`. Without recursing we'd only ever see
+    /// the manifest, but the existing test confirms recursion finds the
+    /// `.rs` in src/. We bound at depth 3 so `target/` deep trees don't
+    /// drown us in matches.
+    #[test]
+    fn pick_anchor_recurses_into_src_for_rust_workspace() {
+        let tmp = std::env::temp_dir().join(format!("lsp-rs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("crates/proj/src")).unwrap();
+        std::fs::write(tmp.join("crates/proj/src/lib.rs"), "// lib").unwrap();
+        // No Cargo.toml — should fall through to the .rs catch-all rule.
+        let picked = pick_anchor_file_in_dir(&tmp).expect("must find anchor");
+        assert!(picked.ends_with("lib.rs"), "got: {picked}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// C# projects use `*.csproj` (e.g. `Foo.csproj`) and `*.sln` files.
+    /// A naive extension scan would miss these — `csproj`/`sln` aren't in
+    /// the source-extension list. The glob matcher should hit them.
+    #[test]
+    fn pick_anchor_matches_glob_for_csharp() {
+        let tmp = std::env::temp_dir().join(format!("lsp-cs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        // Project manifests use a basename like "Project.csproj" — only
+        // the suffix is constant. Glob rule for *.csproj catches it.
+        std::fs::write(tmp.join("MyApp.csproj"), "<Project/>").unwrap();
+        let picked = pick_anchor_file_in_dir(&tmp).expect("must find csproj");
+        assert!(picked.ends_with("MyApp.csproj"), "got: {picked}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// `*.sln` is the second C# matcher in the rule list. Build a
+    /// workspace where the only top-level file is the solution.
+    #[test]
+    fn pick_anchor_matches_glob_for_csharp_sln() {
+        let tmp = std::env::temp_dir().join(format!("lsp-sln-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("MyApp.sln"), "").unwrap();
+        let picked = pick_anchor_file_in_dir(&tmp).expect("must find sln");
+        assert!(picked.ends_with("MyApp.sln"), "got: {picked}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// `target/` and `node_modules/` deep-tree noise should never be
+    /// recursed into. Build an empty root, a `node_modules/foo/index.js`
+    /// at depth 2, and a real anchor at depth 2 in another subdir. The
+    /// anchor must win.
+    #[test]
+    fn pick_anchor_skips_excluded_subdirs() {
+        let tmp = std::env::temp_dir().join(format!("lsp-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let real = tmp.join("src");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("main.rs"), "// main").unwrap();
+        // The decoy shouldn't be picked (excluded dir).
+        std::fs::create_dir_all(tmp.join("node_modules/foo")).unwrap();
+        std::fs::write(tmp.join("node_modules/foo/index.js"), "// decoy").unwrap();
+        let picked = pick_anchor_file_in_dir(&tmp).expect("must find anchor");
+        assert!(picked.ends_with("main.rs"), "got: {picked}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn filename_matches_basic_globs() {
+        // Patterns the anchor rules actually need.
+        assert!(filename_matches("*.csproj", "MyApp.csproj"));
+        assert!(filename_matches("*.sln", "Solution.sln"));
+        assert!(!filename_matches("*.csproj", "MyApp.sln"));
+        assert!(filename_matches("Cargo.toml", "Cargo.toml"));
+        assert!(!filename_matches("Cargo.toml", "Cargo.lock"));
+        // `?` matches one character.
+        assert!(filename_matches("a?c", "abc"));
+        assert!(!filename_matches("a?c", "ac"));
+        // Empty match behaviour.
+        assert!(filename_matches("", ""));
+        assert!(!filename_matches("", "x"));
     }
 
     #[test]
