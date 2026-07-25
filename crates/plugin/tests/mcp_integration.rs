@@ -10,6 +10,7 @@ use dtcloud_code_plugin::client::McpClient;
 use dtcloud_code_plugin::tool_adapter::McpToolAdapter;
 use dtcloud_code_plugin::transport::{mock_transport, MockTransport, Transport};
 use serde_json::json;
+use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 fn build_initialized_client(server_name: &str) -> (McpClient, Arc<MockTransport>) {
@@ -197,9 +198,7 @@ fn tool_adapter_from_server_creates_one_per_tool() {
 
 #[test]
 fn tool_adapter_from_server_propagates_list_error() {
-    // If tools/list fails, from_server must return an error (not panic).
     let (client, _mock) = build_initialized_client("server");
-    // No queued `tools/list` response → transport returns error.
     let client_arc = Arc::new(client);
     let rt = tokio::runtime::Runtime::new().unwrap();
     let err = rt
@@ -210,4 +209,82 @@ fn tool_adapter_from_server_propagates_list_error() {
         err.to_string().contains("MCP list_tools failed"),
         "got: {err}"
     );
+}
+
+#[tokio::test]
+async fn stdio_transport_round_trips_tool_call() {
+    if std::env::var_os("DTCLOUD_MCP_MOCK_SERVER").is_some() {
+        return;
+    }
+
+    let executable = std::env::current_exe().unwrap();
+    let config = dtcloud_code_plugin::transport::stdio::StdioConfig {
+        command: executable.display().to_string(),
+        args: vec![
+            "--exact".to_string(),
+            "stdio_mock_server".to_string(),
+            "--nocapture".to_string(),
+        ],
+        env: [("DTCLOUD_MCP_MOCK_SERVER".to_string(), "1".to_string())]
+            .into_iter()
+            .collect(),
+    };
+    let transport = dtcloud_code_plugin::transport::stdio::StdioTransport::launch(&config)
+        .await
+        .unwrap();
+    let client = Arc::new(McpClient::new("stdio", Arc::new(transport)));
+
+    client.initialize().await.unwrap();
+    let tools = McpToolAdapter::from_server(client.clone()).await.unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name(), "mcp__stdio__echo");
+    assert_eq!(
+        tools[0].execute(json!({"message": "hello"})).await.unwrap(),
+        "hello"
+    );
+    client.close().await.unwrap();
+}
+
+#[test]
+fn stdio_mock_server() {
+    if std::env::var_os("DTCLOUD_MCP_MOCK_SERVER").is_none() {
+        return;
+    }
+
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line.unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let Some(id) = request.get("id").cloned() else {
+            continue;
+        };
+        let result = match request["method"].as_str().unwrap() {
+            "initialize" => json!({
+                "protocolVersion": "2024-11-05",
+                "serverInfo": {"name": "mock", "version": "1"}
+            }),
+            "tools/list" => json!({
+                "tools": [{
+                    "name": "echo",
+                    "description": "Echo a message",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"message": {"type": "string"}},
+                        "required": ["message"]
+                    }
+                }]
+            }),
+            "tools/call" => json!({
+                "content": [{
+                    "type": "text",
+                    "text": request["params"]["arguments"]["message"]
+                }]
+            }),
+            method => panic!("unexpected MCP method: {method}"),
+        };
+        let response = json!({"jsonrpc": "2.0", "id": id, "result": result});
+        writeln!(stdout, "{response}").unwrap();
+        stdout.flush().unwrap();
+    }
 }

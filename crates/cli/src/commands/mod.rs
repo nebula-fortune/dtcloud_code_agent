@@ -104,6 +104,7 @@ pub struct ProviderSetup {
     /// `run`/`serve`/`feishu` previously skipped the attach and silently
     /// dropped quota tracking (Bug C1).
     pub quota_log: std::sync::Arc<dtcloud_code_core::quota_log::UsageLog>,
+    pub _mcp_runtime: plugin_tools::ConnectedTools,
 }
 
 /// Assemble the agent prelude shared by every command:
@@ -125,7 +126,7 @@ pub struct ProviderSetup {
 /// System-prompt assembly is intentionally left to each caller: it varies
 /// (vision notice / DTCloud context / task-runner prompt) and unifying it would
 /// change behaviour, which this refactor forbids.
-pub fn setup_provider_and_registry(
+pub async fn setup_provider_and_registry(
     config: &dtcloud_code_config::Config,
     remote: Option<std::sync::Arc<dtcloud_code_core::remote::RemoteTarget>>,
 ) -> anyhow::Result<ProviderSetup> {
@@ -173,8 +174,9 @@ pub fn setup_provider_and_registry(
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
-    for tool in plugin_tools::configured_tools(config) {
-        registry.register(tool);
+    let mcp_runtime = plugin_tools::connect(config).await;
+    for tool in &mcp_runtime.tools {
+        registry.register(tool.clone());
     }
     // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
     // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
@@ -210,6 +212,7 @@ pub fn setup_provider_and_registry(
         registry,
         provider_entry: provider_entry.clone(),
         quota_log,
+        _mcp_runtime: mcp_runtime,
     })
 }
 
@@ -245,7 +248,8 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
 
     // Shared agent prelude: register providers → resolve provider entry →
     // instantiate provider → build tool registry (built-ins + codegraph).
-    let setup = setup_provider_and_registry(&config, dtcloud_code_core::remote::active_target())?;
+    let setup =
+        setup_provider_and_registry(&config, dtcloud_code_core::remote::active_target()).await?;
     let provider = setup.provider;
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;

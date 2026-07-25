@@ -267,7 +267,7 @@ type    = "stdio"              # or "http" with url = "..."
 trusted_read_only_tools = ["echo", "wordcount"]
 ```
 
-The CLI statically registers names listed in `trusted_read_only_tools` without opening sockets or starting processes. Calls currently return a runtime-not-connected error; MCP connection lifecycle remains available in the desktop runtime. Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` expanded in command/args/env/url/headers.
+The CLI connects configured stdio and streamable-HTTP MCP servers at startup, performs the MCP handshake, discovers tools with `tools/list`, and registers live adapters. Failed servers are skipped with a clear startup warning. Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` are expanded in command/args/env/url/headers.
 
 ## Roadmap
 

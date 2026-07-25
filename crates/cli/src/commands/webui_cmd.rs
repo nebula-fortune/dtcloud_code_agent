@@ -23,7 +23,8 @@ pub async fn webui(
     let setup = crate::commands::setup_provider_and_registry(
         &config,
         dtcloud_code_core::remote::active_target(),
-    )?;
+    )
+    .await?;
     let provider = setup.provider;
     let registry = setup.registry;
     let quota_log = setup.quota_log;

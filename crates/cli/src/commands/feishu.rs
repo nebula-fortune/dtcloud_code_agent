@@ -501,7 +501,8 @@ pub async fn feishu(
 
     // Shared agent prelude (see `commands::setup_provider_and_registry`).
     let setup =
-        super::setup_provider_and_registry(&config, dtcloud_code_core::remote::active_target())?;
+        super::setup_provider_and_registry(&config, dtcloud_code_core::remote::active_target())
+            .await?;
     let provider = setup.provider;
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;

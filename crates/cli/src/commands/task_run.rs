@@ -61,7 +61,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     // prelude (see `commands::setup_provider_and_registry`). Detached task
     // runner: pass `None` for remote — no --remote SSH routing in background.
     let config = crate::commands::ensure_providers_or_guide(None)?;
-    let setup = crate::commands::setup_provider_and_registry(&config, None)?;
+    let setup = crate::commands::setup_provider_and_registry(&config, None).await?;
     let provider = setup.provider;
     let registry = setup.registry;
 

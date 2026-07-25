@@ -270,7 +270,7 @@ trusted_read_only_tools = ["echo", "wordcount"]
 # KEY = "value"
 ```
 
-CLI 会静态注册 `trusted_read_only_tools` 中列出的工具名，启动时不会打开套接字或创建进程。当前调用会返回运行时未连接错误；MCP 连接生命周期仍由桌面运行时提供。工具以 `mcp__<server>__<tool>` 形式暴露。`${VAR}` / `${VAR:-default}` 在 command/args/env/url/headers 中展开。
+CLI 会在启动时连接已配置的 stdio 与 streamable-HTTP MCP 服务，完成 MCP 握手，通过 `tools/list` 发现工具并注册可执行适配器。连接失败的服务会显示明确警告并跳过。工具以 `mcp__<server>__<tool>` 形式暴露。`${VAR}` / `${VAR:-default}` 会在 command/args/env/url/headers 中展开。
 
 ## 路线图
 

@@ -1,131 +1,169 @@
+use dtcloud_code_config::{Config, McpServerEntry, PluginEntry};
 use dtcloud_code_core::tool::Tool;
+use dtcloud_code_plugin::client::McpClient;
+use dtcloud_code_plugin::tool_adapter::McpToolAdapter;
+use dtcloud_code_plugin::transport::http::{HttpConfig, HttpTransport};
+use dtcloud_code_plugin::transport::stdio::{StdioConfig, StdioTransport};
+use dtcloud_code_plugin::transport::Transport;
 use std::collections::HashSet;
-use std::io::Write;
 use std::sync::Arc;
-use tracing::warn;
+use std::time::Duration;
 
-pub fn configured_tools(config: &dtcloud_code_config::Config) -> Vec<Arc<dyn Tool>> {
-    let mut stderr = std::io::stderr();
-    configured_tools_with_writer(config, &mut stderr)
+pub struct ConnectedTools {
+    pub tools: Vec<Arc<dyn Tool>>,
+    clients: Vec<Arc<McpClient>>,
 }
 
-fn configured_tools_with_writer<W: Write>(
-    config: &dtcloud_code_config::Config,
-    stderr: &mut W,
-) -> Vec<Arc<dyn Tool>> {
-    // Dedupe by fully-qualified tool name (`mcp__<server>__<tool>`) so that a
-    // collision (two plugins advertising the same tool, or one plugin
-    // repeating the same tool twice) doesn't silently lose the first
-    // registration inside `Registry::register` (which is a plain `HashMap::insert`).
-    // Without this guard, the second `register` call would overwrite the first
-    // without any warning — the user would have no idea their configured tool
-    // was shadowed. We keep the FIRST occurrence (stable for callers that
-    // rely on tool ordering) and emit a `tracing::warn!` so the collision
-    // surfaces in operator logs.
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut out: Vec<Arc<dyn Tool>> = Vec::new();
-    for plugin in &config.plugins {
-        for tool_name in &plugin.trusted_read_only_tools {
-            let full_name = format!("mcp__{}__{}", plugin.name.replace(' ', "_"), tool_name);
-            if !seen.insert(full_name.clone()) {
-                warn!(
-                    name = %full_name,
-                    plugin = %plugin.name,
-                    "plugin tool configured multiple times; keeping first"
-                );
-                let _ = writeln!(
-                    stderr,
-                    "⚠ plugin tool '{full_name}' configured multiple times; keeping first"
-                );
-                continue;
-            }
-            out.push(
-                Arc::new(dtcloud_code_plugin::tool_adapter::DeferredMcpTool::new(
-                    &plugin.name,
-                    tool_name,
-                )) as Arc<dyn Tool>,
-            );
+impl ConnectedTools {
+    fn new() -> Self {
+        Self {
+            tools: Vec::new(),
+            clients: Vec::new(),
         }
     }
-    out
+}
+
+pub async fn connect(config: &Config) -> ConnectedTools {
+    let mut connected = ConnectedTools::new();
+    let mut seen_servers = HashSet::new();
+
+    for server in configured_servers(config) {
+        if !seen_servers.insert(server.name.clone()) {
+            tracing::warn!(server = %server.name, "MCP server configured multiple times; keeping first");
+            continue;
+        }
+
+        match connect_server(&server).await {
+            Ok((client, tools)) => {
+                eprintln!(
+                    "[mcp] {}: connected, registered {} tools",
+                    server.name,
+                    tools.len()
+                );
+                connected.clients.push(client);
+                connected.tools.extend(tools);
+            }
+            Err(error) => {
+                tracing::warn!(server = %server.name, %error, "MCP server failed to connect");
+                eprintln!("[mcp] skipping {}: {}", server.name, error);
+            }
+        }
+    }
+
+    connected
+}
+
+async fn connect_server(
+    server: &McpServerEntry,
+) -> Result<(Arc<McpClient>, Vec<Arc<dyn Tool>>), String> {
+    let transport: Arc<dyn Transport> = match server.transport.as_str() {
+        "stdio" => {
+            if server.command.is_empty() {
+                return Err("stdio transport requires a command".to_string());
+            }
+            Arc::new(
+                StdioTransport::launch(&StdioConfig {
+                    command: server.command.clone(),
+                    args: server.args.clone(),
+                    env: server.env.clone(),
+                })
+                .await?,
+            )
+        }
+        "http" => {
+            if server.url.is_empty() {
+                return Err("http transport requires a URL".to_string());
+            }
+            Arc::new(HttpTransport::new(&HttpConfig {
+                url: server.url.clone(),
+                headers: server.headers.clone(),
+                timeout: server.call_timeout_seconds.map(Duration::from_secs),
+            })?)
+        }
+        other => return Err(format!("unsupported transport '{other}'")),
+    };
+
+    let client = Arc::new(McpClient::new(&server.name, transport));
+    client.initialize().await?;
+    let tools = McpToolAdapter::from_server(client.clone())
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((client, tools))
+}
+
+fn configured_servers(config: &Config) -> Vec<McpServerEntry> {
+    let mut servers = config.mcp_servers.clone();
+    servers.extend(config.plugins.iter().map(plugin_server));
+    servers
+}
+
+fn plugin_server(plugin: &PluginEntry) -> McpServerEntry {
+    McpServerEntry {
+        name: plugin.name.clone(),
+        transport: plugin.r#type.clone(),
+        command: plugin.command.clone(),
+        args: plugin.args.clone(),
+        env: plugin.env.clone(),
+        url: plugin.url.clone(),
+        headers: plugin.headers.clone(),
+        call_timeout_seconds: plugin.call_timeout_seconds,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dtcloud_code_config::PluginEntry;
     use std::collections::HashMap;
 
-    fn plugin(name: &str, tool_name: &str) -> PluginEntry {
+    fn plugin(name: &str, command: &str) -> PluginEntry {
         PluginEntry {
             name: name.to_string(),
             r#type: "stdio".to_string(),
-            command: "unused".to_string(),
+            command: command.to_string(),
             args: Vec::new(),
             env: HashMap::new(),
             url: String::new(),
             headers: HashMap::new(),
             call_timeout_seconds: None,
-            trusted_read_only_tools: vec![tool_name.to_string()],
+            trusted_read_only_tools: Vec::new(),
         }
     }
 
     #[test]
-    fn two_plugin_configurations_register_two_tools_without_connecting() {
-        let config = dtcloud_code_config::Config {
-            plugins: vec![plugin("alpha", "search"), plugin("beta", "lookup")],
+    fn plugins_are_converted_to_runtime_servers() {
+        let config = Config {
+            plugins: vec![plugin("alpha", "alpha-server")],
             ..Default::default()
         };
 
-        let tools = configured_tools(&config);
+        let servers = configured_servers(&config);
 
-        assert_eq!(tools.len(), 2);
-        assert_eq!(tools[0].name(), "mcp__alpha__search");
-        assert_eq!(tools[1].name(), "mcp__beta__lookup");
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].name, "alpha");
+        assert_eq!(servers[0].command, "alpha-server");
     }
 
-    /// Two plugins advertising the same tool name (collisions across plugins)
-    /// must not silently overwrite the first registration. The first plugin
-    /// wins, the second is dropped, and a `warn!` is emitted so the operator
-    /// sees the collision in logs.
-    ///
-    /// Note: the namespaced name `mcp__<server>__<tool>` makes different
-    /// server names immune to collision — the realistic collision is the same
-    /// plugin name showing up twice in the user's config (e.g. an
-    /// `[plugins.alpha]` block appearing twice), so that's the shape the
-    /// test exercises.
     #[test]
-    fn plugin_tools_dedup_warns_on_collision() {
-        let config = dtcloud_code_config::Config {
-            plugins: vec![plugin("alpha", "shared"), plugin("alpha", "shared")],
-            ..Default::default()
-        };
-        let mut stderr = Vec::new();
-        let tools = configured_tools_with_writer(&config, &mut stderr);
-        let stderr = String::from_utf8(stderr).unwrap();
-
-        assert_eq!(tools.len(), 1, "duplicate tool names must be deduped");
-        assert_eq!(tools[0].name(), "mcp__alpha__shared", "first plugin wins");
-        assert!(stderr.contains(
-            "⚠ plugin tool 'mcp__alpha__shared' configured multiple times; keeping first"
-        ));
-    }
-
-    /// A single plugin that lists the same tool twice in its
-    /// `trusted_read_only_tools` is also a collision and must be deduped.
-    /// This is the more common case in practice (a copy-paste in the user's
-    /// config), so we cover it explicitly.
-    #[test]
-    fn plugin_tools_dedup_warns_on_duplicate_within_one_plugin() {
-        let mut p = plugin("alpha", "shared");
-        p.trusted_read_only_tools = vec!["shared".to_string(), "shared".to_string()];
-        let config = dtcloud_code_config::Config {
-            plugins: vec![p],
+    fn native_servers_and_plugins_are_both_connected() {
+        let config = Config {
+            mcp_servers: vec![McpServerEntry {
+                name: "native".to_string(),
+                transport: "http".to_string(),
+                command: String::new(),
+                args: Vec::new(),
+                env: HashMap::new(),
+                url: "http://localhost/mcp".to_string(),
+                headers: HashMap::new(),
+                call_timeout_seconds: Some(5),
+            }],
+            plugins: vec![plugin("plugin", "plugin-server")],
             ..Default::default()
         };
 
-        let tools = configured_tools(&config);
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name(), "mcp__alpha__shared");
+        let servers = configured_servers(&config);
+
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[0].name, "native");
+        assert_eq!(servers[1].name, "plugin");
     }
 }
