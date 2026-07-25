@@ -20,6 +20,19 @@ const RETRY_BASE_MS: u64 = 500;
 /// 指数退避封顶（毫秒）。
 const RETRY_MAX_MS: u64 = 8_000;
 
+/// Parse the `Retry-After` header into a millisecond delay. Supports the
+/// numeric form (`<seconds>` or `<http-date>` is also valid per RFC 7231
+/// but we only consume the seconds form — http-date is rare in practice
+/// from LLM providers). Returns `None` if the header is absent, malformed,
+/// or would exceed `RETRY_MAX_MS` (so a misbehaving server can't lock us
+/// out for hours).
+fn parse_retry_after_ms(resp: &reqwest::Response) -> Option<u64> {
+    let raw = resp.headers().get("retry-after")?.to_str().ok()?;
+    let seconds: u64 = raw.trim().parse().ok()?;
+    let ms = seconds.saturating_mul(1000).min(RETRY_MAX_MS);
+    Some(ms)
+}
+
 /// Register the "openai" provider factory.
 pub fn register() {
     dtcloud_code_core::provider::register_factory(
@@ -223,8 +236,14 @@ impl Provider for OpenAiProvider {
                         Ok(r) if r.status().is_success() => break r,
                         Ok(r) => {
                             let status = r.status();
-                            // 429（限流）或 5xx（服务端错）才重试；其它 4xx 立即返回。
-                            let retryable = status.as_u16() == 429 || status.is_server_error();
+                            // 429（限流）/408（超时）/5xx（服务端错）才重试；
+                            // 其它 4xx 立即返回。`is_server_error()` covers
+                            // 500/502/503/504; 408 is rare on providers
+                            // but cheap to add.
+                            let code = status.as_u16();
+                            let retryable = code == 429
+                                || code == 408
+                                || status.is_server_error();
                             if !retryable || attempt > MAX_RETRIES {
                                 let text = r.text().await.unwrap_or_default();
                                 // Strip API keys / Bearer tokens from the
@@ -238,7 +257,28 @@ impl Provider for OpenAiProvider {
                                     "API error {status}: {safe}"
                                 )));
                             }
-                            tracing::warn!(%status, attempt, "可重试的 API 错误，指数退避后重试");
+                            // Honor `Retry-After` if the server sent it
+                            // (typically on 429). Format is either
+                            // `<seconds>` or `<http-date>`; we accept the
+                            // numeric form and fall back to exponential
+                            // backoff otherwise. Capped at RETRY_MAX_MS
+                            // so a misbehaving server can't lock us out
+                            // for hours.
+                            let retry_after_ms = parse_retry_after_ms(&r);
+                            tracing::warn!(
+                                %status,
+                                attempt,
+                                retry_after_ms = ?retry_after_ms,
+                                "可重试的 API 错误，指数退避后重试"
+                            );
+                            // Drop the response body so the connection
+                            // can be reused for the next attempt.
+                            drop(r);
+                            let backoff_ms = retry_after_ms.unwrap_or_else(|| {
+                                (RETRY_BASE_MS * 2u64.pow(attempt - 1)).min(RETRY_MAX_MS)
+                            });
+                            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                            continue;
                         }
                         Err(e) => {
                             if attempt > MAX_RETRIES {
@@ -253,10 +293,13 @@ impl Provider for OpenAiProvider {
                                 )));
                             }
                             tracing::warn!(error = %e, attempt, "连接级错误，指数退避后重试");
+                            tokio::time::sleep(Duration::from_millis(
+                                (RETRY_BASE_MS * 2u64.pow(attempt - 1)).min(RETRY_MAX_MS),
+                            ))
+                            .await;
+                            continue;
                         }
                     }
-                    let backoff_ms = (RETRY_BASE_MS * 2u64.pow(attempt - 1)).min(RETRY_MAX_MS);
-                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                 }
             };
 

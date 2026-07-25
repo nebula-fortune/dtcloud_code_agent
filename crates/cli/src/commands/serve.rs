@@ -219,6 +219,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat/cancel", post(cancel_handler))
         .route("/api/session/new", post(new_session_handler))
         .route("/api/chat/history", get(history_handler))
+        .route("/api/sessions", get(list_sessions_handler))
         .route("/api/tools", get(tools_handler))
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
         .route("/api/modes", get(list_modes_handler))
@@ -443,6 +444,23 @@ async fn history_handler(
     Ok(axum::Json(
         serde_json::json!({ "session_id": agent.session_id(), "messages": messages }),
     ))
+}
+
+/// List all sessions the server knows about. Used by the webui sidebar
+/// session picker — the `last_session.json` file the CLI writes on every
+/// turn would only track the most recent per-project, but the live
+/// SessionManager sees every session currently loaded in memory.
+///
+/// On a busy server the list can be long (32 sessions max by default);
+/// the webui just renders the list and lets the user click to switch.
+/// New sessions created via `POST /api/session/new` won't show up here
+/// until the SessionManager has them — that's by design (the manager
+/// is the source of truth for "active" sessions).
+async fn list_sessions_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let ids = state.manager.ids().await;
+    axum::Json(serde_json::json!({ "sessions": ids }))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import type { Message } from "../../types";
 import { renderMarkdown } from "../../lib/markdown";
 
@@ -23,6 +23,55 @@ interface Props {
 function MessageBubbleInner({ message }: Props) {
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
+  // Ref to the markdown container so we can attach a single delegated
+  // click handler that catches `.md-code-copy` clicks on any code block
+  // inside. Event delegation (vs. per-block React handlers) keeps the
+  // re-render cost at one listener per bubble regardless of how many
+  // code blocks it contains.
+  const mdRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = mdRef.current;
+    if (!el) return;
+    const onClick = async (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      const btn = target.closest<HTMLButtonElement>(".md-code-copy");
+      if (!btn) return;
+      const pre = btn.parentElement?.querySelector<HTMLPreElement>("pre[data-code]");
+      if (!pre) return;
+      const text = pre.dataset.code ?? "";
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          // Fallback for non-secure contexts where the Clipboard API
+          // is gated (e.g. plain http). The deprecated `execCommand`
+          // path still works as a last-resort.
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        // Visual ack: swap the label briefly so the user gets feedback.
+        // The `.copied` CSS class also changes the border colour.
+        const original = btn.textContent;
+        btn.textContent = "✓";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = original;
+          btn.classList.remove("copied");
+        }, 1500);
+      } catch (err) {
+        console.error("clipboard write failed:", err);
+      }
+    };
+    el.addEventListener("click", onClick);
+    return () => el.removeEventListener("click", onClick);
+  }, [message.content]); // re-bind on content change (bubble re-mounts naturally)
 
   if (isTool) {
     return (
@@ -53,6 +102,7 @@ function MessageBubbleInner({ message }: Props) {
           <p className="whitespace-pre-wrap">{message.content}</p>
         ) : (
           <div
+            ref={mdRef}
             className="md-content max-w-none"
             dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
           />

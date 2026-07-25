@@ -16,6 +16,7 @@ const PANELS: Array<{ id: SidebarPanel; icon: IconName; label: string }> = [
   { id: "mcp", icon: "mcp", label: "插件" },
   { id: "tools", icon: "tools", label: "工具" },
   { id: "settings", icon: "settings", label: "设置" },
+  { id: "sessions", icon: "chat", label: "会话" },
 ];
 
 export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {

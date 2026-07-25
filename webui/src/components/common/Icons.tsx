@@ -60,7 +60,8 @@ export type IconName =
   | "check"
   | "alert"
   | "error"
-  | "loading";
+  | "loading"
+  | "image";
 
 const icons: Record<IconName, React.ReactNode> = {
   files: (
@@ -286,6 +287,13 @@ const icons: Record<IconName, React.ReactNode> = {
       <line x1="18" y1="12" x2="22" y2="12" />
       <line x1="4.93" y1="19.07" x2="7.76" y2="16.24" />
       <line x1="16.24" y1="7.76" x2="19.07" y2="4.93" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <polyline points="21 15 16 10 5 21" />
     </>
   ),
 };

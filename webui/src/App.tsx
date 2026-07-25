@@ -5,6 +5,7 @@ import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
 import { useTheme } from "./hooks/useTheme";
 import { useSession } from "./hooks/useSession";
+import { SessionList } from "./components/chat/SessionList";
 import type { SidebarPanel, AppMode } from "./types";
 
 // Code splitting: the chat panel is the heaviest module (useChat hook +
@@ -31,11 +32,19 @@ function ChatPanelFallback() {
 export function App() {
   const [mode, setMode] = useState<AppMode>("build");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>("explorer");
+  const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   const { theme, toggleTheme } = useTheme();
-  const { sessionId, startNew } = useSession();
+  const { sessionId, startNew, setSession } = useSession();
 
   const handlePanelClick = (panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
+  };
+
+  const handleNewSession = async () => {
+    await startNew();
+    // Bump the refresh key so the SessionList refetches immediately
+    // instead of waiting for the next 10s poll.
+    setSessionRefreshKey((k) => k + 1);
   };
 
   useEffect(() => {
@@ -66,9 +75,19 @@ export function App() {
           <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
 
           {/* Sidebar */}
-          {activeSidebar && (
+          {activeSidebar === "explorer" && (
             <aside className="w-60 bg-surface border-r border-border shrink-0 overflow-y-auto">
               <SidebarContent panel={activeSidebar} />
+            </aside>
+          )}
+          {activeSidebar === "sessions" && sessionId && (
+            <aside className="w-60 bg-surface border-r border-border shrink-0 flex flex-col">
+              <SessionList
+                currentSessionId={sessionId}
+                onSelect={setSession}
+                onNewSession={handleNewSession}
+                refreshKey={sessionRefreshKey}
+              />
             </aside>
           )}
 

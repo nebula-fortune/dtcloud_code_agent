@@ -117,6 +117,47 @@ body {
   padding: 0;
 }
 
+/*
+ * Code block copy button.
+ *
+ * Each fenced code block is wrapped in `.md-code-wrap` with a "Copy"
+ * button overlaid in the top-right corner. The button is hidden by
+ * default and fades in on hover (or stays visible after a successful
+ * copy for 2s so the user gets feedback). Event handling is delegated
+ * to the chat panel — see MessageBubble.tsx.
+ */
+.md-code-wrap {
+  position: relative;
+}
+.md-code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+  font-family: var(--font-sans);
+}
+.md-code-wrap:hover .md-code-copy,
+.md-code-copy:focus,
+.md-code-copy.copied {
+  opacity: 1;
+}
+.md-code-copy:hover {
+  color: var(--text-primary);
+  background: var(--surface-3);
+}
+.md-code-copy.copied {
+  color: var(--color-success, #28a745);
+  border-color: var(--color-success, #28a745);
+}
+
 .md-content ul,
 .md-content ol {
   margin: 6px 0 8px;

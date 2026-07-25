@@ -15,6 +15,23 @@ export async function newSession(): Promise<string> {
   return data.session_id as string;
 }
 
+/**
+ * Fetch the list of live sessions the server is currently tracking.
+ *
+ * The webui sidebar calls this to populate the "Sessions" picker —
+ * the server returns the in-memory SessionManager's view (not the
+ * persisted history), so newly created sessions appear immediately
+ * and dropped ones disappear after eviction. The list is unsorted
+ * (the server doesn't promise ordering) and may be empty if no
+ * browser tab is currently active.
+ */
+export async function fetchSessions(): Promise<string[]> {
+  const res = await fetch("/api/sessions", { credentials: "include" });
+  if (!res.ok) throw new Error(`sessions: HTTP ${res.status}`);
+  const data = (await res.json()) as { sessions?: string[] };
+  return data.sessions ?? [];
+}
+
 export async function fetchHistory(sessionId: string): Promise<Message[]> {
   try {
     const res = await fetch("/api/chat/history", { headers: { [SESSION_HEADER]: sessionId } });

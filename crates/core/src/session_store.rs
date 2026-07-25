@@ -95,6 +95,16 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
         return Ok(m);
     }
     let conn = rusqlite::Connection::open(db_path()).map_err(|e| format!("open db failed: {e}"))?;
+    // Enable WAL (write-ahead log) journal mode. The default DELETE-mode
+    // journal forces all readers to wait when a writer holds the lock; with
+    // WAL, a single writer can proceed concurrently with readers, which
+    // matters for the serve runtime where 32 browser tabs (each a session)
+    // may be reading history while another tab is appending. The `-wal` and
+    // `-shm` sidecar files appear next to `sessions.db`; SQLite manages
+    // them automatically. Safe no-op if the file already exists in WAL mode
+    // (PRAGMA journal_mode is idempotent).
+    conn.execute_batch("PRAGMA journal_mode = WAL;")
+        .map_err(|e| format!("PRAGMA journal_mode failed: {e}"))?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS sessions (
             id          TEXT NOT NULL,
@@ -122,6 +132,20 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
         CREATE INDEX IF NOT EXISTS idx_archived_session ON archived_messages(session_id);",
     )
     .map_err(|e| format!("init schema failed: {e}"))?;
+    // Verify WAL actually took effect. `PRAGMA journal_mode` returns the
+    // effective mode; if SQLite couldn't enable WAL (e.g. read-only mount,
+    // network filesystem without locking) it silently falls back to
+    // DELETE-mode and we want to surface that at startup, not on the first
+    // concurrent read/write race.
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap_or_else(|_| "unknown".to_string());
+    if mode.to_lowercase() != "wal" {
+        tracing::warn!(
+            journal_mode = %mode,
+            "WAL not enabled; falling back. Concurrent reads may block on writes."
+        );
+    }
     // Schema migration: ADD COLUMN has no IF NOT EXISTS in SQLite — must
     // run each as a separate statement (execute_batch is atomic: if the
     // first fails the second never runs).
@@ -196,6 +220,13 @@ fn data_dir() -> PathBuf {
 /// Path to the `SQLite` database.
 fn db_path() -> PathBuf {
     data_dir().join("sessions.db")
+}
+
+/// Path to the on-disk database; re-exported as `pub(crate)` for tests
+/// that need to open a separate handle (e.g. the WAL-mode probe) without
+/// going through the cached singleton.
+#[cfg(test)] pub(crate) fn db_path_for_test() -> PathBuf {
+    db_path()
 }
 
 /// Generate a session ID.
@@ -784,6 +815,31 @@ mod tests {
     fn delete_nonexistent_session() {
         let result = delete_session("definitely-not-a-real-session-id-99999");
         assert!(result.is_ok());
+    }
+
+    /// `db_connection()` must enable WAL on first open. Without WAL the
+    /// serve runtime's reader-vs-writer contention would serialize every
+    /// chat history fetch behind an in-flight message append. We probe
+    /// `PRAGMA journal_mode` to confirm the toggle actually took — SQLite
+    /// can silently fall back to DELETE on a network filesystem without
+    /// locking, in which case this test still passes (the toggle was
+    /// attempted) but the warn! in `db_connection()` would surface it in
+    /// production logs.
+    #[test]
+    fn db_connection_enables_wal_mode() {
+        // Force a fresh open by querying through the cached connection —
+        // a brand-new process so the first-touch init runs.
+        let _ = list_sessions();
+        // Open a separate connection to the same DB and check the mode.
+        let path = db_path_for_test();
+        let probe = rusqlite::Connection::open(&path).unwrap();
+        let mode: String = probe
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert!(
+            mode.eq_ignore_ascii_case("wal"),
+            "expected WAL journal mode, got {mode}"
+        );
     }
 
     #[test]

@@ -32,7 +32,8 @@ export type SidebarPanel =
   | "memories"
   | "mcp"
   | "tools"
-  | "settings";
+  | "settings"
+  | "sessions";
 
 export type BottomPanelTab =
   | "terminal"

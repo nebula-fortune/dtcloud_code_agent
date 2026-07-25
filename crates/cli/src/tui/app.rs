@@ -489,158 +489,6 @@ struct TuiSetup {
 /// user's `[quota.*]` enforcement applies to background tasks too — pre-C3
 /// this hard-coded `QuotaConfig::default()` and silently bypassed
 /// enforcement for `/bg` and `/distill`.
-fn build_background_agent(
-    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
-    registry: Arc<dtcloud_code_core::tool::Registry>,
-    quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
-    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
-    system_prompt: String,
-) -> dtcloud_code_core::agent::Agent {
-    let cfg = dtcloud_code_core::agent::AgentConfig {
-        max_steps: 10,
-        system_prompt,
-        session_id: String::new(),
-        max_subagent_depth: 1,
-        context_window: 0,
-        auto_mode: false,
-        quota: (*quota_config).clone(),
-    };
-    dtcloud_code_core::agent::Agent::new(provider, registry, cfg)
-        .with_quota_log(quota_log)
-}
-
-fn build_tui_config(
-    cfg: TuiConfig,
-    shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
-) -> TuiSetup {
-    let TuiConfig {
-        provider,
-        registry,
-        agent_config,
-        sandbox,
-        network_sandbox,
-        config,
-        yolo,
-        quota_log,
-    } = cfg;
-
-    let mut app = App::new();
-    app.load_project_files();
-    app.input.clear();
-    app.cursor_pos = 0;
-    app.model_name = provider.model().to_string();
-    app.cwd = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| ".".to_string());
-    app.project_name = std::env::current_dir()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-        .unwrap_or_default();
-    app.session_start = Some(std::time::Instant::now());
-    app.thinking_at = None;
-    app.yolo = yolo;
-    refresh_git_branch(&mut app);
-
-    let (tx, rx) = mpsc::unbounded_channel();
-    let pause = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let _handle = event::spawn_event_loop(tx, pause.clone());
-
-    let base_system_prompt = agent_config.system_prompt.clone();
-    let plan_registry =
-        Arc::new(registry.excluding(&["write_file", "edit_file", "move_file", "bash"]));
-    let webui_max_steps = agent_config.max_steps;
-    let webui_max_subagent_depth = agent_config.max_subagent_depth;
-    let webui_context_window = agent_config.context_window;
-    // Capture the parent's quota so `/bg` and `/distill` can clone it into
-    // their spawned agents (C3 fix). Without this Arc, the spawn sites would
-    // either need to thread the original through 6+ stack frames or fall
-    // back to `QuotaConfig::default()` and silently bypass enforcement.
-    let quota_config = Arc::new(agent_config.quota.clone());
-
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    let initial_preset = if yolo {
-        dtcloud_code_permission::ModePreset::by_name("yolo").expect("yolo preset exists")
-    } else {
-        dtcloud_code_permission::ModePreset::by_name("build").expect("build preset exists")
-    };
-    if let Some(gate) = build_gate(&config, yolo, initial_preset, pause.clone()) {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    agent = agent.with_sandbox(sandbox);
-    agent = agent.with_network_sandbox(network_sandbox);
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    agent = agent.with_quota_log(Arc::clone(&quota_log));
-
-    {
-        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        agent = agent.with_git_workflow(std::sync::Arc::new(
-            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
-        ));
-    }
-
-    let project_key = std::env::current_dir()
-        .ok()
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| ".".to_string());
-    let _ = agent.restore_session();
-    let _ = dtcloud_code_core::session_store::save_last_session(&project_key, agent.session_id());
-    for m in agent.session().messages() {
-        match m.role {
-            dtcloud_code_core::message::Role::User if !m.content.trim().is_empty() => {
-                app.entries.push(ChatEntry::user(m.content.clone()));
-            }
-            dtcloud_code_core::message::Role::Assistant if !m.content.trim().is_empty() => {
-                app.entries.push(ChatEntry::assistant(m.content.clone()));
-            }
-            _ => {}
-        }
-    }
-    if !app.entries.is_empty() {
-        app.entries.push(ChatEntry::System(
-            "已恢复上次对话 (输入 /new 开启新会话)".to_string(),
-        ));
-    }
-
-    TuiSetup {
-        provider,
-        registry,
-        config,
-        yolo,
-        quota_log,
-        quota_config,
-        shared_terminal,
-        app,
-        rx,
-        pause,
-        base_system_prompt,
-        plan_registry,
-        webui_max_steps,
-        webui_max_subagent_depth,
-        webui_context_window,
-        agent,
-        project_key,
-        extra_dirs: Vec::new(),
-        current_sandbox_mode: dtcloud_code_permission::SandboxMode::default(),
-    }
-}
-
-static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
-
-/// RAII 守卫：在 Drop 时恢复终端（关闭 raw mode + 退出备用屏）。
-/// 这样 run_tui 中任一 `?` 提前返回也会还原用户 shell，不会停留在
-/// raw 模式 + 备用屏。注意：release 构建为 panic=abort，Drop 无法兜住
-/// panic，但能覆盖所有 `?` 提前返回路径。
-struct TerminalGuard;
-
-impl Drop for TerminalGuard {
-    fn drop(&mut self) {
-        let _ = disable_raw_mode();
-        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
-    }
-}
-
 pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
@@ -1779,6 +1627,159 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
 
     // 终端还原由 _guard 的 Drop 保证。
     Ok(())
+}
+
+
+fn build_background_agent(
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    registry: Arc<dtcloud_code_core::tool::Registry>,
+    quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
+    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    system_prompt: String,
+) -> dtcloud_code_core::agent::Agent {
+    let cfg = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 10,
+        system_prompt,
+        session_id: String::new(),
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+        quota: (*quota_config).clone(),
+    };
+    dtcloud_code_core::agent::Agent::new(provider, registry, cfg)
+        .with_quota_log(quota_log)
+}
+
+fn build_tui_config(
+    cfg: TuiConfig,
+    shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
+) -> TuiSetup {
+    let TuiConfig {
+        provider,
+        registry,
+        agent_config,
+        sandbox,
+        network_sandbox,
+        config,
+        yolo,
+        quota_log,
+    } = cfg;
+
+    let mut app = App::new();
+    app.load_project_files();
+    app.input.clear();
+    app.cursor_pos = 0;
+    app.model_name = provider.model().to_string();
+    app.cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".to_string());
+    app.project_name = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    app.session_start = Some(std::time::Instant::now());
+    app.thinking_at = None;
+    app.yolo = yolo;
+    refresh_git_branch(&mut app);
+
+    let (tx, rx) = mpsc::unbounded_channel();
+    let pause = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _handle = event::spawn_event_loop(tx, pause.clone());
+
+    let base_system_prompt = agent_config.system_prompt.clone();
+    let plan_registry =
+        Arc::new(registry.excluding(&["write_file", "edit_file", "move_file", "bash"]));
+    let webui_max_steps = agent_config.max_steps;
+    let webui_max_subagent_depth = agent_config.max_subagent_depth;
+    let webui_context_window = agent_config.context_window;
+    // Capture the parent's quota so `/bg` and `/distill` can clone it into
+    // their spawned agents (C3 fix). Without this Arc, the spawn sites would
+    // either need to thread the original through 6+ stack frames or fall
+    // back to `QuotaConfig::default()` and silently bypass enforcement.
+    let quota_config = Arc::new(agent_config.quota.clone());
+
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let initial_preset = if yolo {
+        dtcloud_code_permission::ModePreset::by_name("yolo").expect("yolo preset exists")
+    } else {
+        dtcloud_code_permission::ModePreset::by_name("build").expect("build preset exists")
+    };
+    if let Some(gate) = build_gate(&config, yolo, initial_preset, pause.clone()) {
+        agent = agent.with_permission_gate_arc(Some(gate));
+    }
+    agent = agent.with_sandbox(sandbox);
+    agent = agent.with_network_sandbox(network_sandbox);
+    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
+    agent = agent.with_quota_log(Arc::clone(&quota_log));
+
+    {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        agent = agent.with_git_workflow(std::sync::Arc::new(
+            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
+        ));
+    }
+
+    let project_key = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    let _ = agent.restore_session();
+    let _ = dtcloud_code_core::session_store::save_last_session(&project_key, agent.session_id());
+    for m in agent.session().messages() {
+        match m.role {
+            dtcloud_code_core::message::Role::User if !m.content.trim().is_empty() => {
+                app.entries.push(ChatEntry::user(m.content.clone()));
+            }
+            dtcloud_code_core::message::Role::Assistant if !m.content.trim().is_empty() => {
+                app.entries.push(ChatEntry::assistant(m.content.clone()));
+            }
+            _ => {}
+        }
+    }
+    if !app.entries.is_empty() {
+        app.entries.push(ChatEntry::System(
+            "已恢复上次对话 (输入 /new 开启新会话)".to_string(),
+        ));
+    }
+
+    TuiSetup {
+        provider,
+        registry,
+        config,
+        yolo,
+        quota_log,
+        quota_config,
+        shared_terminal,
+        app,
+        rx,
+        pause,
+        base_system_prompt,
+        plan_registry,
+        webui_max_steps,
+        webui_max_subagent_depth,
+        webui_context_window,
+        agent,
+        project_key,
+        extra_dirs: Vec::new(),
+        current_sandbox_mode: dtcloud_code_permission::SandboxMode::default(),
+    }
+}
+
+static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+/// RAII 守卫：在 Drop 时恢复终端（关闭 raw mode + 退出备用屏）。
+/// 这样 run_tui 中任一 `?` 提前返回也会还原用户 shell，不会停留在
+/// raw 模式 + 备用屏。注意：release 构建为 panic=abort，Drop 无法兜住
+/// panic，但能覆盖所有 `?` 提前返回路径。
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
+    }
 }
 
 /// Run a single agent turn and capture transcript entries.

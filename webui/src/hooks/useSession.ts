@@ -46,5 +46,15 @@ export function useSession() {
     }
   }, []);
 
-  return { sessionId, startNew };
+  /// Switch to a specific existing session id (selected from the sidebar
+  /// session picker). The server already has it in its SessionManager
+  /// pool — we just persist the new id locally and re-key the ChatPanel
+  /// (via App.tsx's `key={sessionId}`) so its in-memory state resets to
+  /// the picked session's history.
+  const setSession = useCallback((id: string) => {
+    localStorage.setItem(STORAGE_KEY, id);
+    setSessionId(id);
+  }, []);
+
+  return { sessionId, startNew, setSession };
 }

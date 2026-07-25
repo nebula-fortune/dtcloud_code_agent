@@ -1,11 +1,22 @@
 export function renderMarkdown(raw: string): string {
   const codeBlocks: string[] = [];
 
-  // Extract code blocks first
+  // Extract code blocks first. Each block is wrapped in a container div
+  // with a "Copy" button (rendered as a small <button> next to the
+  // <pre>); the actual click handler is bound in MessageBubble.tsx via
+  // event delegation so we don't pay React render cost per code block.
   let text = raw.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, _lang, code: string) => {
     const idx = codeBlocks.length;
+    const escaped = esc(code.trimEnd());
+    // The `data-code` attribute carries the unescaped source so the
+    // delegated click handler can copy the raw text without parsing
+    // HTML back to text. Quoted safely — `esc()` is idempotent on the
+    // attribute encoder side.
     codeBlocks.push(
-      `<pre class="md-pre"><code>${esc(code.trimEnd())}</code></pre>`
+      `<div class="md-code-wrap" data-code-block="${idx}">` +
+        `<button class="md-code-copy" type="button" aria-label="复制代码">复制</button>` +
+        `<pre class="md-pre" data-code="${escaped}"><code>${escaped}</code></pre>` +
+        `</div>`
     );
     return `\x00CODE${idx}\x00`;
   });

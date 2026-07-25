@@ -1,0 +1,91 @@
+import { useState, useEffect, useCallback } from "react";
+import { fetchSessions } from "../../lib/api";
+
+interface Props {
+  currentSessionId: string;
+  onSelect: (sessionId: string) => void;
+  onNewSession: () => void;
+  /** Caller pushes a counter when a new session is created so the list
+   *  refetches without us wiring events into the parent. */
+  refreshKey?: number;
+}
+
+/**
+ * Live session list for the webui sidebar.
+ *
+ * Polls `GET /api/sessions` every 10s and re-fetches immediately when
+ * the `refreshKey` prop changes (parent bumps it after a `new_session`
+ * call). The polling interval is coarse because the sidebar is
+ * informational — a stale-by-10-seconds list is fine, and we don't
+ * want to hammer the server every time a chat bubble renders.
+ *
+ * Click a row to switch the active session; the parent re-mounts
+ * `ChatPanel` (via the `key={sessionId}` in `App.tsx`) so the in-memory
+ * useChat state resets cleanly to the new session's history.
+ */
+export function SessionList({ currentSessionId, onSelect, onNewSession, refreshKey = 0 }: Props) {
+  const [sessions, setSessions] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const reload = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const list = await fetchSessions();
+      setSessions(list);
+    } catch (e) {
+      // Soft-fail: the list just stays empty; the user can still
+      // interact with the current session. Don't spam the console.
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const t = setInterval(reload, 10_000);
+    return () => clearInterval(t);
+  }, [reload, refreshKey]);
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted flex-1">
+          会话 ({sessions.length})
+        </span>
+        <button
+          onClick={onNewSession}
+          className="text-xs px-2 py-0.5 rounded border border-border text-muted hover:text-content hover:border-primary transition-colors"
+          title="新建会话"
+        >
+          + 新建
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        {isLoading && sessions.length === 0 && (
+          <div className="px-3 py-2 text-xs text-muted">加载中…</div>
+        )}
+        {!isLoading && sessions.length === 0 && (
+          <div className="px-3 py-2 text-xs text-muted">暂无活跃会话</div>
+        )}
+        {sessions.map((sid) => {
+          const isActive = sid === currentSessionId;
+          return (
+            <button
+              key={sid}
+              onClick={() => onSelect(sid)}
+              className={`w-full text-left px-3 py-1.5 text-xs font-mono truncate transition-colors ${
+                isActive
+                  ? "bg-primary/20 text-content"
+                  : "text-muted hover:bg-surface-2 hover:text-content"
+              }`}
+              title={sid}
+            >
+              {isActive ? "▸ " : "  "}
+              {sid}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
