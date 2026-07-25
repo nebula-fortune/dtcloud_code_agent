@@ -9,7 +9,7 @@
 //! so the dispatch site stays uniform.
 
 use crate::tui::state::App;
-use crate::tui::theme::{BRAND, DIM, ERR_FG, ROLE_ASSISTANT};
+use crate::tui::theme;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
@@ -70,7 +70,7 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
         .take(popup_h as usize - 3)
         .map(|(cmd, desc)| {
             ListItem::new(Line::from(vec![
-                Span::styled(format!(" {:<26}", cmd), Style::default().fg(ROLE_ASSISTANT)),
+                Span::styled(format!(" {:<26}", cmd), Style::default().fg(theme::role_assistant())),
                 Span::styled(*desc, Style::default().fg(Color::White)),
             ]))
         })
@@ -81,10 +81,10 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
             .borders(Borders::ALL)
             .title(Span::styled(
                 " 帮助 (^H) — ↑↓ 滚动 · Esc/q 关闭 ",
-                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+                Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
             ))
             .title_alignment(ratatui::layout::Alignment::Center)
-            .border_style(Style::default().fg(BRAND)),
+            .border_style(Style::default().fg(theme::brand())),
     );
 
     f.render_widget(list, popup);
@@ -113,7 +113,7 @@ pub fn render_skill_picker(f: &mut Frame, app: &App) {
     let items: Vec<ListItem> = if skills.is_empty() {
         vec![ListItem::new(Line::from(Span::styled(
             "  (未加载可调用技能)",
-            Style::default().fg(DIM),
+            Style::default().fg(theme::dim()),
         )))]
     } else {
         skills
@@ -129,14 +129,14 @@ pub fn render_skill_picker(f: &mut Frame, app: &App) {
                 };
                 let hint = skill.argument_hint.as_deref().unwrap_or("");
                 let style = if i == selected {
-                    Style::default().fg(Color::Black).bg(ROLE_ASSISTANT)
+                    Style::default().fg(Color::Black).bg(theme::role_assistant())
                 } else {
                     Style::default().fg(Color::White)
                 };
                 let name_style = if i == selected {
                     style
                 } else {
-                    Style::default().fg(ROLE_ASSISTANT)
+                    Style::default().fg(theme::role_assistant())
                 };
                 let hint_part = if hint.is_empty() {
                     String::new()
@@ -151,8 +151,8 @@ pub fn render_skill_picker(f: &mut Frame, app: &App) {
                 ListItem::new(Line::from(vec![
                     Span::styled(prefix, style),
                     Span::styled(name.to_string(), name_style),
-                    Span::styled(hint_part, Style::default().fg(crate::tui::theme::ACCENT)),
-                    Span::styled(desc_part, Style::default().fg(DIM)),
+                    Span::styled(hint_part, Style::default().fg(crate::tui::theme::accent())),
+                    Span::styled(desc_part, Style::default().fg(theme::dim())),
                 ]))
             })
             .collect()
@@ -164,14 +164,14 @@ pub fn render_skill_picker(f: &mut Frame, app: &App) {
                 .borders(Borders::ALL)
                 .title(Span::styled(
                     " 技能选择 (↑↓ 选择 · Enter 调用 · Esc/q 关闭) ",
-                    Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
                 ))
                 .title_alignment(ratatui::layout::Alignment::Center)
-                .border_style(Style::default().fg(BRAND)),
+                .border_style(Style::default().fg(theme::brand())),
         )
         .highlight_style(
             Style::default()
-                .bg(ROLE_ASSISTANT)
+                .bg(theme::role_assistant())
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -197,12 +197,12 @@ pub fn render_file_picker(f: &mut Frame, app: &App) {
         if app.file_picker.query.is_empty() {
             vec![ListItem::new(Line::from(Span::styled(
                 " 输入搜索文件… (Esc 取消)",
-                Style::default().fg(DIM),
+                Style::default().fg(theme::dim()),
             )))]
         } else {
             vec![ListItem::new(Line::from(Span::styled(
                 " 无匹配文件",
-                Style::default().fg(ERR_FG),
+                Style::default().fg(theme::err_fg()),
             )))]
         }
     } else {
@@ -214,7 +214,7 @@ pub fn render_file_picker(f: &mut Frame, app: &App) {
                 let style = if i == app.file_picker.selected {
                     Style::default()
                         .fg(Color::Black)
-                        .bg(ROLE_ASSISTANT)
+                        .bg(theme::role_assistant())
                         .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(Color::White)
@@ -227,10 +227,10 @@ pub fn render_file_picker(f: &mut Frame, app: &App) {
     let list = List::new(items).block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(BRAND))
+            .border_style(Style::default().fg(theme::brand()))
             .title(Span::styled(
                 format!(" @ 文件查找 · {} ", app.file_picker.query),
-                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+                Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
             )),
     );
 

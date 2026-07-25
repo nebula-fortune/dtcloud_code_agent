@@ -5,7 +5,7 @@ use crate::tui::state::{App, BottomPanelTab, ChangesView, ChatEntry, Mode};
 use crate::tui::ui;
 use crate::webui;
 use crossterm::{
-    event::{KeyCode, KeyEvent, KeyModifiers},
+    event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::backend::CrosstermBackend;
@@ -28,6 +28,59 @@ impl App {
         // Help panel takes priority when active.
         if self.help_panel.active {
             return self.handle_help_panel_key(key);
+        }
+
+        // File explorer navigation (when sidebar is focused).
+        if self.file_explorer_focused && self.sidebar_visible && !self.all_files.is_empty() {
+            match key.code {
+                KeyCode::Up => {
+                    self.file_explorer_selected =
+                        self.file_explorer_selected.saturating_sub(1);
+                    return None;
+                }
+                KeyCode::Down => {
+                    let tree = crate::tui::state::flatten_dir_tree(
+                        &self.all_files,
+                        &self.expanded_dirs,
+                    );
+                    if self.file_explorer_selected + 1 < tree.len() {
+                        self.file_explorer_selected += 1;
+                    }
+                    return None;
+                }
+                KeyCode::Enter => {
+                    let tree = crate::tui::state::flatten_dir_tree(
+                        &self.all_files,
+                        &self.expanded_dirs,
+                    );
+                    if let Some((_, _, path, is_dir, is_expanded)) = tree.get(self.file_explorer_selected) {
+                        if *is_dir {
+                            if *is_expanded {
+                                self.expanded_dirs.remove(path);
+                            } else {
+                                self.expanded_dirs.insert(path.clone());
+                            }
+                        }
+                    }
+                    return None;
+                }
+                KeyCode::Esc => {
+                    self.file_explorer_focused = false;
+                    self.file_search_query.clear();
+                    return None;
+                }
+                KeyCode::Char(c) => {
+                    self.file_search_query.push(c);
+                    self.file_explorer_selected = 0;
+                    return None;
+                }
+                KeyCode::Backspace => {
+                    self.file_search_query.pop();
+                    self.file_explorer_selected = 0;
+                    return None;
+                }
+                _ => {}
+            }
         }
 
         // Ctrl+K — open the skill picker overlay.
@@ -484,8 +537,162 @@ struct TuiSetup {
     current_sandbox_mode: dtcloud_code_permission::SandboxMode,
 }
 
-/// Build a minimal `Agent` for a `/bg` or `/distill` background task. C3
-/// fix: the spawned agent must inherit the parent's `QuotaConfig` so the
+/// Handle mouse clicks in the TUI. Maps click coordinates to actionable
+/// UI elements: bottom panel tabs, close buttons, sidebar items, mode toggle.
+fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
+
+    let MouseEvent {
+        kind,
+        column,
+        row,
+        ..
+    } = mouse;
+
+    // Only handle left-click press events.
+    if !matches!(kind, MouseEventKind::Down(MouseButton::Left)) {
+        return;
+    }
+    let col = column as u16;
+    let row = row as u16;
+
+    // ── Bottom panel tab bar (row = terminal_height - 1) ──
+    // Click on a tab name to switch tabs; click on "✕" to close panel.
+    if app.bottom_panel_visible && row == app_bottom_bar_row(app) {
+        handle_bottom_bar_click(app, col);
+        return;
+    }
+
+    // ── Bottom panel close button (top row of bottom panel) ──
+    if app.bottom_panel_visible && row == app_bottom_panel_tab_row(app) {
+        // Tab bar is at the top of the bottom panel area
+        let tabs = [(">_\x20终端", "Terminal"), ("✕\x20问题", "Problems"), ("≡\x20输出", "Output"), ("◆\x20调试", "Debug")];
+        let mut offset = 2u16;
+        for &(label, id) in &tabs {
+            let label_width = unicode_width::UnicodeWidthStr::width(label) as u16;
+            if col >= offset && col < offset + label_width + 2 {
+                app.bottom_panel_tab = match id {
+                    "Terminal" => BottomPanelTab::Terminal,
+                    "Problems" => BottomPanelTab::Problems,
+                    "Output" => BottomPanelTab::Output,
+                    "Debug" => BottomPanelTab::Debug,
+                    _ => return,
+                };
+                return;
+            }
+            offset += label_width + 3;
+        }
+        // The "✕" close button is far right
+        if col > 20 {
+            app.bottom_panel_visible = false;
+        }
+        return;
+    }
+
+    // ── Title bar mode toggle (row 0) ──
+    // Click on "BUILD" or "PLAN" badge to toggle
+    if row == 0 && col > 20 && col < 50 {
+        // Simple heuristic: the mode badge is around col 25-45
+        let mode_col = app.project_name.len() as u16 + 32; // approximate
+        if col >= mode_col && col <= mode_col + 12 {
+            app.mode = match app.mode {
+                Mode::Plan => Mode::Build,
+                Mode::Build => Mode::Plan,
+            };
+            return;
+        }
+    }
+}
+
+/// Calculate which row the bottom bar is on.
+fn app_bottom_bar_row(_app: &App) -> u16 {
+    // Terminal height minus bottom bar (1 row)
+    // This gets the actual terminal size at render time.
+    // For mouse handling we approximate from state.
+    if let Ok((_, rows)) = crossterm::terminal::size() {
+        rows.saturating_sub(1)
+    } else {
+        24 // fallback
+    }
+}
+
+/// Calculate which row the bottom panel tab bar is on.
+fn app_bottom_panel_tab_row(_app: &App) -> u16 {
+    if let Ok((_, rows)) = crossterm::terminal::size() {
+        if _app.bottom_panel_visible {
+            rows.saturating_sub(10) // panel is 8 rows tall + 1 bottom bar + 1 input area
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+/// Handle click on bottom bar status items.
+fn handle_bottom_bar_click(app: &mut App, col: u16) {
+    // Mode toggle: click within first 12 characters
+    if col <= 12 {
+        app.mode = match app.mode {
+            Mode::Plan => Mode::Build,
+            Mode::Build => Mode::Plan,
+        };
+    }
+}
+
+/// Capture tool outputs from the agent's session messages and pipe them to
+/// the TUI's bottom panel (terminal_lines for bash output, panel_messages for
+/// tool results/errors).
+fn capture_tool_outputs(agent: &dtcloud_code_core::agent::Agent, app: &mut App) {
+    use dtcloud_code_core::message::Role;
+    let msgs = agent.session().messages();
+    let tool_msgs: Vec<_> = msgs.iter()
+        .filter(|m| m.role == Role::Tool)
+        .collect();
+    // Capture at most the last 20 tool messages
+    for msg in tool_msgs.iter().rev().take(20).rev() {
+        let out = if msg.content.len() > 500 {
+            format!("{}...", &msg.content[..500])
+        } else {
+            msg.content.clone()
+        };
+        let call_id = msg.tool_call_id.as_deref().unwrap_or("?");
+        // Pipe to terminal: show bash outputs
+        let tool_name = find_tool_name(msgs, call_id);
+        if tool_name == "Bash" {
+            let mut new_lines: Vec<String> = app.terminal_lines.clone();
+            for line in out.lines().take(20) {
+                new_lines.push(format!("$ {}", line));
+            }
+            // Keep last 500 lines max
+            if new_lines.len() > 500 {
+                new_lines = new_lines[new_lines.len() - 500..].to_vec();
+            }
+            app.terminal_lines = new_lines;
+        }
+        // Show all tool results in output panel
+        let mut msgs = app.panel_messages.clone();
+        let status = if msg.is_error.unwrap_or(false) {
+            crate::tui::state::StatusState::Error
+        } else {
+            crate::tui::state::StatusState::Ready
+        };
+        msgs.push((format!("[{tool_name}] {out}"), status));
+        if msgs.len() > 200 { msgs = msgs[msgs.len() - 200..].to_vec(); }
+        app.panel_messages = msgs;
+    }
+}
+
+/// Find the tool name for a given call_id from messages.
+fn find_tool_name(msgs: &[dtcloud_code_core::message::Message], call_id: &str) -> String {
+    for msg in msgs {
+        for tc in &msg.tool_calls {
+            if tc.id == call_id {
+                return tc.name.clone();
+            }
+        }
+    }
+    "?".to_string()
+}
 /// user's `[quota.*]` enforcement applies to background tasks too — pre-C3
 /// this hard-coded `QuotaConfig::default()` and silently bypassed
 /// enforcement for `/bg` and `/distill`.
@@ -493,6 +700,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     crossterm::execute!(stdout, EnterAlternateScreen)?;
+    crossterm::execute!(stdout, crossterm::event::EnableMouseCapture)?;
     let _guard = TerminalGuard; // 守卫在作用域结束（含 ? 提前返回）时还原终端
     let backend = CrosstermBackend::new(stdout);
     let terminal = Terminal::new(backend)?;
@@ -1563,6 +1771,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 for entry in turn_result {
                                     app.entries.push(entry);
                                 }
+                                // Pipe tool outputs to bottom panel
+                                capture_tool_outputs(&agent, &mut app);
                             }
                             Err(e) => {
                                 app.entries.push(ChatEntry::System(format!("Error: {e}")));
@@ -1616,6 +1826,9 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         // Refresh task chain tree from registry after each turn.
                         app.refresh_task_tree();
                     }
+                } // end Event::Key
+                Event::Mouse(mouse) => {
+                    handle_mouse_event(&mut app, mouse);
                 }
             }
         }

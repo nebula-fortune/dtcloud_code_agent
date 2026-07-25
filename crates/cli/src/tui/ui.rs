@@ -5,11 +5,9 @@ use crate::tui::format::{
     wrap_simple,
 };
 use crate::tui::state::{
-    file_icon, App, BottomPanelTab, ChangesView, ChatEntry, TaskNode, TaskStatus, Theme,
+    file_icon, file_name, flatten_dir_tree, App, BottomPanelTab, ChangesView, ChatEntry, Mode, TaskNode, TaskStatus, Theme,
 };
-use crate::tui::theme::{
-    ACCENT, BRAND, DIM, ERR_FG, ROLE_ASSISTANT, ROLE_USER, SIDEBAR_FG, SYS_ACCENT, WARN_FG,
-};
+use crate::tui::theme;
 use crate::tui::widgets;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -124,18 +122,18 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     for entry in &app.entries {
         match entry {
             ChatEntry::User { content, ts } => {
-                lines.push(message_header("你", ts, ROLE_USER, inner_width));
+                lines.push(message_header("你", ts, theme::role_user(), inner_width));
                 for l in content.lines() {
                     let raw = Line::from(Span::styled(
                         format!("  {l}"),
-                        Style::default().fg(ROLE_USER),
+                        Style::default().fg(theme::role_user()),
                     ));
                     lines.extend(wrap_line(&raw, inner_width));
                 }
                 lines.push(Line::from(""));
             }
             ChatEntry::Assistant { content, ts } => {
-                lines.push(message_header("助手", ts, ROLE_ASSISTANT, inner_width));
+                lines.push(message_header("助手", ts, theme::role_assistant(), inner_width));
                 // Markdown rendering produces logical lines; wrap each to width.
                 for l in crate::tui::markdown::render(content) {
                     lines.extend(wrap_line(&l, inner_width));
@@ -144,7 +142,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
             }
             ChatEntry::System(msg) => {
                 let raw = Line::from(vec![
-                    Span::styled("▌ ", Style::default().fg(SYS_ACCENT)),
+                    Span::styled("▌ ", Style::default().fg(theme::sys_accent())),
                     Span::styled(msg, Style::default().fg(Color::DarkGray)),
                 ]);
                 lines.extend(wrap_line(&raw, inner_width));
@@ -362,8 +360,8 @@ fn render_input(f: &mut Frame, app: &App, area: Rect) {
 
     // 模式决定边框色 + 标签。标题只保留模式名，快捷键提示移到底部状态条。
     let (mode_tag, border_color) = match app.mode {
-        crate::tui::state::Mode::Plan => (" 规划模式 ", WARN_FG),
-        crate::tui::state::Mode::Build => (" 执行模式 ", ROLE_USER),
+        crate::tui::state::Mode::Plan => (" 规划模式 ", theme::warn_fg()),
+        crate::tui::state::Mode::Build => (" 执行模式 ", theme::role_user()),
     };
     let input = Paragraph::new(app.input.as_str())
         .style(text_style)
@@ -456,21 +454,21 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     // 品牌
     spans.push(Span::styled(
         brand,
-        Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+        Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
     ));
 
     // 项目名
     if !project_display.is_empty() {
         spans.push(Span::styled(
             &project_display,
-            Style::default().fg(SYS_ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::sys_accent()).add_modifier(Modifier::BOLD),
         ));
     }
 
     // 主题图标 (可点击切换)
     spans.push(Span::styled(
         format!(" {} ", theme_icon),
-        Style::default().fg(ACCENT),
+        Style::default().fg(theme::accent()),
     ));
 
     // 模式徽章
@@ -488,7 +486,7 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
             yolo_text,
             Style::default()
                 .fg(Color::Black)
-                .bg(ERR_FG)
+                .bg(theme::err_fg())
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -496,7 +494,7 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     // 右侧填充 + 模型名
     let fill = (area.width as usize).saturating_sub(left_used + model_w + 1);
     spans.push(Span::styled(" ".repeat(fill), Style::default()));
-    spans.push(Span::styled(model, Style::default().fg(ROLE_ASSISTANT)));
+    spans.push(Span::styled(model, Style::default().fg(theme::role_assistant())));
     spans.push(Span::raw(" "));
 
     let bg = if app.theme == Theme::Light {
@@ -511,14 +509,14 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
 /// 左侧边栏 (24列): 文件浏览器 + 状态卡片 + 任务链 + 快捷键。
 /// 宽屏(≥100列)且sidebar_visible时显示，否则自动隐藏。
 fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
-    let label_style = Style::default().fg(DIM);
-    let value_style = Style::default().fg(SIDEBAR_FG);
+    let label_style = Style::default().fg(theme::dim());
+    let value_style = Style::default().fg(theme::sidebar_fg());
     let mut lines: Vec<Line> = Vec::new();
 
     // ── 文件浏览器 ──
     lines.push(Line::from(Span::styled(
         " 文件浏览器 ",
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        Style::default().fg(theme::accent()).add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(""));
 
@@ -532,7 +530,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     let search_style = if app.file_explorer_focused {
         Style::default().fg(Color::White).bg(Color::DarkGray)
     } else {
-        Style::default().fg(DIM)
+        Style::default().fg(theme::dim())
     };
     lines.push(Line::from(Span::styled(
         truncate_suffix(&search_display, area.width as usize - 2),
@@ -540,88 +538,88 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     )));
     lines.push(Line::from(""));
 
-    // 加载状态
-    if app.file_explorer_loading {
-        let dots = ".".repeat((app.animation_frame as usize % 4) + 1);
-        lines.push(Line::from(Span::styled(
-            format!(" 加载中{} ", dots),
-            Style::default().fg(ACCENT),
-        )));
-        lines.push(Line::from(""));
-    } else if app.all_files.is_empty() {
-        // 空状态引导
-        lines.push(Line::from(Span::styled(
-            " 📂 项目目录为空",
-            Style::default().fg(DIM),
-        )));
-        lines.push(Line::from(Span::styled(
-            " 打开项目以查看文件",
-            Style::default().fg(DIM),
-        )));
-        lines.push(Line::from(""));
-        // "打开项目" 按钮样式
-        lines.push(Line::from(Span::styled(
-            " [ 打开项目 ]  ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Green)
-                .add_modifier(Modifier::BOLD),
-        )));
-        lines.push(Line::from(""));
-    } else {
-        // 过滤后的文件列表
-        let filtered: Vec<&String> = if search_query.is_empty() {
-            app.all_files.iter().collect()
-        } else {
-            let q = search_query.to_lowercase();
-            app.all_files
-                .iter()
-                .filter(|f| f.to_lowercase().contains(&q))
-                .collect()
-        };
-
-        let max_files = (area.height as usize).saturating_sub(12).min(20);
-        let show_files = filtered.len().min(max_files);
-
-        if filtered.is_empty() {
+        // ── 目录树 ──
+        if app.file_explorer_loading {
+            let dots = ".".repeat((app.animation_frame as usize % 4) + 1);
             lines.push(Line::from(Span::styled(
-                " 无匹配文件",
-                Style::default().fg(DIM),
+                format!(" 加载中{} ", dots),
+                Style::default().fg(theme::accent()),
             )));
+            lines.push(Line::from(""));
+        } else if app.all_files.is_empty() {
+            lines.push(Line::from(Span::styled(" 📂 项目目录为空", Style::default().fg(theme::dim()))));
+            lines.push(Line::from(""));
         } else {
-            // 显示目录树结构
-            for (i, path) in filtered.iter().enumerate().take(show_files) {
-                let icon = file_icon(path);
-                let is_selected = i == app.file_explorer_selected && app.file_explorer_focused;
-                let file_style = if is_selected {
-                    Style::default().fg(Color::White).bg(Color::DarkGray)
-                } else {
-                    Style::default().fg(SIDEBAR_FG)
-                };
-                let fname = std::path::Path::new(path)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string();
-                lines.push(Line::from(vec![
-                    Span::styled(icon.to_string(), Style::default()),
-                    Span::styled(format!(" {}", fname), file_style),
-                ]));
+            let tree_entries = crate::tui::state::flatten_dir_tree(
+                &app.all_files,
+                &app.expanded_dirs,
+            );
+
+            let filtered: Vec<(usize, String, String, bool, bool)> = if search_query.is_empty() {
+                tree_entries
+            } else {
+                let q = search_query.to_lowercase();
+                tree_entries.into_iter()
+                    .filter(|(_, name, _, _, _)| name.to_lowercase().contains(&q))
+                    .collect()
+            };
+
+            let max_items = (area.height as usize).saturating_sub(12).min(30);
+            let show = filtered.len().min(max_items);
+
+            if filtered.is_empty() {
+                lines.push(Line::from(Span::styled(" 无匹配", Style::default().fg(theme::dim()))));
+            } else {
+                for (i, (depth, name, path, is_dir, is_expanded)) in
+                    filtered.iter().enumerate().take(show)
+                {
+                    let is_selected = i == app.file_explorer_selected && app.file_explorer_focused;
+                    let indent = "  ".repeat(*depth);
+                    let arrow = if *is_dir {
+                        if *is_expanded { "▾ " } else { "▸ " }
+                    } else {
+                        "  "
+                    };
+                    let icon = if *is_dir {
+                        if *is_expanded { "📂" } else { "📁" }
+                    } else {
+                        file_icon(path)
+                    };
+                    let display = file_name(path);
+                    let file_style = if is_selected {
+                        Style::default().fg(Color::White).bg(Color::DarkGray)
+                    } else if *is_dir {
+                        Style::default().fg(theme::accent())
+                    } else {
+                        Style::default().fg(theme::sidebar_fg())
+                    };
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("{indent}{arrow}{icon} {display}"), file_style),
+                    ]));
+                }
+                if filtered.len() > max_items {
+                    lines.push(Line::from(Span::styled(
+                        format!(" ... 还有 {} 项", filtered.len() - max_items),
+                        Style::default().fg(theme::dim()),
+                    )));
+                }
             }
-            if filtered.len() > max_files {
-                lines.push(Line::from(Span::styled(
-                    format!(" ... 还有 {} 个文件", filtered.len() - max_files),
-                    Style::default().fg(DIM),
-                )));
-            }
+            lines.push(Line::from(""));
         }
-        lines.push(Line::from(""));
-    }
+
+        // 文件树快捷键提示
+        if app.file_explorer_focused && !app.all_files.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  ↑↓ 导航  Enter 展开/收起  @ 搜索",
+                Style::default().fg(theme::dim()),
+            )));
+            lines.push(Line::from(""));
+        }
 
     // ── 会话状态 ──
     lines.push(Line::from(Span::styled(
         " 会话状态 ",
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        Style::default().fg(theme::accent()).add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(""));
 
@@ -631,8 +629,8 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
         crate::tui::state::Mode::Build => "执行 (读写)",
     };
     let mode_color = match app.mode {
-        crate::tui::state::Mode::Plan => WARN_FG,
-        crate::tui::state::Mode::Build => ROLE_USER,
+        crate::tui::state::Mode::Plan => theme::warn_fg(),
+        crate::tui::state::Mode::Build => theme::role_user(),
     };
     lines.push(Line::from(vec![
         Span::styled(" 模式   ", label_style),
@@ -649,7 +647,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     for ml in wrap_simple(model_display, (area.width as usize).saturating_sub(2)) {
         lines.push(Line::from(Span::styled(
             format!("   {ml}"),
-            Style::default().fg(ROLE_ASSISTANT),
+            Style::default().fg(theme::role_assistant()),
         )));
     }
 
@@ -683,7 +681,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     // ── 工作目录 ──
     lines.push(Line::from(Span::styled(
         " 工作目录 ",
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        Style::default().fg(theme::accent()).add_modifier(Modifier::BOLD),
     )));
     let cwd_disp = if app.cwd.is_empty() {
         "(未知)".to_string()
@@ -693,7 +691,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     for cl in wrap_simple(&cwd_disp, (area.width as usize).saturating_sub(2)) {
         lines.push(Line::from(Span::styled(
             format!(" {cl}"),
-            Style::default().fg(DIM),
+            Style::default().fg(theme::dim()),
         )));
     }
 
@@ -703,7 +701,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     if !app.task_tree.is_empty() {
         lines.push(Line::from(Span::styled(
             " 任务链 ",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::accent()).add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(""));
 
@@ -744,7 +742,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     // ── 快捷键速查 ──
     lines.push(Line::from(Span::styled(
         " 快捷键 ",
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        Style::default().fg(theme::accent()).add_modifier(Modifier::BOLD),
     )));
     let hints = [
         ("Tab", "切换模式"),
@@ -759,15 +757,15 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     ];
     for (key, desc) in hints {
         lines.push(Line::from(vec![
-            Span::styled(format!(" {:<4} ", key), Style::default().fg(WARN_FG)),
-            Span::styled(desc, Style::default().fg(DIM)),
+            Span::styled(format!(" {:<4} ", key), Style::default().fg(theme::warn_fg())),
+            Span::styled(desc, Style::default().fg(theme::dim())),
         ]));
     }
 
     let sidebar = Paragraph::new(lines).block(
         Block::default()
             .borders(Borders::RIGHT)
-            .border_style(Style::default().fg(DIM)),
+            .border_style(Style::default().fg(theme::dim())),
     );
     f.render_widget(sidebar, area);
 }
@@ -778,82 +776,75 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
 fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, area);
 
-    let sep = Style::default().fg(DIM);
+    let sep = Style::default().fg(theme::dim());
     let pipe = Span::styled(" │ ", sep);
 
     let mut left: Vec<Span> = Vec::new();
     left.push(Span::raw(" "));
 
-    // 状态指示器 (彩色圆点)
+    // 状态指示器
     let (status_color, status_dot) = app.status_state.color();
     left.push(Span::styled(
         format!(" {} ", status_dot),
-        Style::default()
-            .fg(status_color)
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(status_color).add_modifier(Modifier::BOLD),
     ));
 
-    // 模式 (点击可切换)
-    let mode_label = match app.mode {
-        crate::tui::state::Mode::Plan => "PLAN",
-        crate::tui::state::Mode::Build => "BUILD",
-    };
-    let mode_color = match app.mode {
-        crate::tui::state::Mode::Plan => WARN_FG,
-        crate::tui::state::Mode::Build => ROLE_USER,
+    // 模式
+    let (mode_label, mode_color) = match app.mode {
+        Mode::Plan => ("PLAN", theme::warn_fg()),
+        Mode::Build => ("BUILD", theme::role_user()),
     };
     left.push(Span::styled(
         mode_label,
         Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
     ));
 
-    // Git 分支 (点击可打开 Git 面板)
+    // Git 分支
     if !app.git_branch.is_empty() {
         left.push(pipe.clone());
         left.push(Span::styled(
             format!("⎇ {}", app.git_branch),
-            Style::default().fg(SYS_ACCENT),
+            Style::default().fg(theme::sys_accent()),
         ));
     }
 
-    // tokens
+    // ── 快捷键栏 (VS Code 风格) ──
+    let shortcuts = [
+        ("Tab", "Mode"),
+        ("^B", "Explorer"),
+        ("^J", "Panel"),
+        ("^O", "Changes"),
+        ("^H", "Help"),
+        ("^T", "Theme"),
+        ("^V", "Paste"),
+    ];
+    let dim_hint = Style::default().fg(theme::dim());
+    let key_style = Style::default().fg(theme::dim()).add_modifier(Modifier::BOLD);
+
     left.push(pipe.clone());
-    left.push(Span::styled(
-        format!("tokens {}", fmt_tokens(app.tokens_used)),
-        Style::default().fg(DIM),
-    ));
-
-    // 耗时
-    if let Some(start) = app.session_start {
-        left.push(pipe.clone());
-        left.push(Span::styled(
-            fmt_duration(start.elapsed()),
-            Style::default().fg(DIM),
-        ));
+    for (i, (key, label)) in shortcuts.iter().enumerate() {
+        if i > 0 {
+            left.push(Span::styled(" ", dim_hint));
+        }
+        left.push(Span::styled(*key, key_style));
+        left.push(Span::styled(format!(" {label}"), dim_hint));
     }
 
-    // 右侧: 模型名 + 快捷键提示
-    let model_text = if app.model_name.is_empty() {
-        ""
-    } else {
-        &app.model_name
-    };
-    let right_text = format!(" {}  ·  Tab 模式  ^B 侧栏  ^J 面板  ^H 帮助", model_text);
-    let right_w = UnicodeWidthStr::width(right_text.as_str());
-    let left_w: usize = left
-        .iter()
-        .map(|s| UnicodeWidthStr::width(&*s.content))
-        .sum();
-    let fill = (area.width as usize).saturating_sub(left_w + right_w + 1);
+    // 右侧: tokens + 耗时
+    let mut right_parts: Vec<String> = Vec::new();
+    right_parts.push(format!("tokens {}", fmt_tokens(app.tokens_used)));
+    if let Some(start) = app.session_start {
+        right_parts.push(fmt_duration(start.elapsed()));
+    }
+    let right_text = right_parts.join(" · ");
+    let right_w = UnicodeWidthStr::width(right_text.as_str()) + 2;
+    let left_w: usize = left.iter().map(|s| UnicodeWidthStr::width(&*s.content)).sum();
+    let fill = (area.width as usize).saturating_sub(left_w + right_w);
 
-    left.push(Span::styled(" ".repeat(fill), Style::default().fg(DIM)));
-    left.push(Span::styled(right_text, Style::default().fg(DIM)));
+    left.push(Span::styled(" ".repeat(fill), dim_hint));
+    left.push(Span::styled(format!(" {right_text} "), dim_hint));
 
-    let bg = if app.theme == Theme::Light {
-        Color::White
-    } else {
-        Color::Black
-    };
+    let bg = if app.theme == Theme::Light { Color::White } else { Color::Black };
     let bar = Paragraph::new(Line::from(left)).style(Style::default().bg(bg));
     f.render_widget(bar, area);
 }
@@ -878,10 +869,10 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
             let style = if is_active {
                 Style::default()
                     .fg(Color::Black)
-                    .bg(ROLE_ASSISTANT)
+                    .bg(theme::role_assistant())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(DIM)
+                Style::default().fg(theme::dim())
             };
             spans.push(Span::styled(tab_text, style));
             spans.push(Span::raw(" "));
@@ -893,7 +884,7 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
     let mut title_spans = tab_spans;
     title_spans.push(Span::styled(
         " ✕ ",
-        Style::default().fg(ERR_FG).add_modifier(Modifier::BOLD),
+        Style::default().fg(theme::err_fg()).add_modifier(Modifier::BOLD),
     ));
 
     // ── 面板内容 ──
@@ -912,7 +903,7 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
             if app.terminal_lines.is_empty() {
                 vec![Line::from(Span::styled(
                     " 终端已就绪。输入命令或等待代理执行...",
-                    Style::default().fg(DIM),
+                    Style::default().fg(theme::dim()),
                 ))]
             } else {
                 app.terminal_lines
@@ -930,7 +921,7 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
             if app.panel_messages.is_empty() {
                 vec![Line::from(Span::styled(
                     " 没有问题。",
-                    Style::default().fg(DIM),
+                    Style::default().fg(theme::dim()),
                 ))]
             } else {
                 app.panel_messages
@@ -949,7 +940,7 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
             if app.panel_messages.is_empty() {
                 vec![Line::from(Span::styled(
                     " 输出面板为空。",
-                    Style::default().fg(DIM),
+                    Style::default().fg(theme::dim()),
                 ))]
             } else {
                 app.panel_messages
@@ -967,27 +958,27 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
             vec![
                 Line::from(Span::styled(
                     format!(" 模式: {}", app.mode),
-                    Style::default().fg(SIDEBAR_FG),
+                    Style::default().fg(theme::sidebar_fg()),
                 )),
                 Line::from(Span::styled(
                     format!(" 模型: {}", app.model_name),
-                    Style::default().fg(SIDEBAR_FG),
+                    Style::default().fg(theme::sidebar_fg()),
                 )),
                 Line::from(Span::styled(
                     format!(" Tokens: {}", app.tokens_used),
-                    Style::default().fg(SIDEBAR_FG),
+                    Style::default().fg(theme::sidebar_fg()),
                 )),
                 Line::from(Span::styled(
                     format!(" 分支: {}", app.git_branch),
-                    Style::default().fg(SIDEBAR_FG),
+                    Style::default().fg(theme::sidebar_fg()),
                 )),
                 Line::from(Span::styled(
                     format!(" 主题: {:?}", app.theme),
-                    Style::default().fg(SIDEBAR_FG),
+                    Style::default().fg(theme::sidebar_fg()),
                 )),
                 Line::from(Span::styled(
                     format!(" 文件数: {}", app.all_files.len()),
-                    Style::default().fg(SIDEBAR_FG),
+                    Style::default().fg(theme::sidebar_fg()),
                 )),
             ]
         }
@@ -1002,7 +993,7 @@ fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
 ///   ❯ 你  22:39 ───────────────────────────────────────────
 /// The glyph color tracks the role (green=user, cyan=assistant).
 fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'static> {
-    let glyph = if color == ROLE_USER { "▸" } else { "◆" };
+    let glyph = if color == theme::role_user() { "▸" } else { "◆" };
     let label = format!(" {glyph} {name} ");
     let label_w = UnicodeWidthStr::width(label.as_str());
     let ts_w = UnicodeWidthStr::width(ts);
@@ -1013,8 +1004,8 @@ fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'sta
             label,
             Style::default().fg(color).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("─".repeat(fill), Style::default().fg(DIM)),
-        Span::styled(format!(" {ts} "), Style::default().fg(DIM)),
+        Span::styled("─".repeat(fill), Style::default().fg(theme::dim())),
+        Span::styled(format!(" {ts} "), Style::default().fg(theme::dim())),
     ])
 }
 
@@ -1099,9 +1090,9 @@ fn render_task_node(
 
     // Render this node
     lines.push(Line::from(vec![
-        Span::styled(format!("{}{}", prefix, connector), Style::default().fg(DIM)),
+        Span::styled(format!("{}{}", prefix, connector), Style::default().fg(theme::dim())),
         Span::styled(task_id[..8].to_string(), Style::default().fg(Color::Gray)),
-        Span::styled(format!(" {}", elapsed), Style::default().fg(DIM)),
+        Span::styled(format!(" {}", elapsed), Style::default().fg(theme::dim())),
     ]));
     lines.push(Line::from(Span::styled(
         format!("{}  {}", prefix, node.description),
@@ -1152,10 +1143,10 @@ fn render_summary_line(
     let avail = width.saturating_sub(body_w);
     let left = avail / 2;
     let right = avail.saturating_sub(left);
-    let rule_style = Style::default().fg(DIM);
+    let rule_style = Style::default().fg(theme::dim());
     Line::from(vec![
         Span::styled("─".repeat(left), rule_style),
-        Span::styled(body, Style::default().fg(ROLE_USER)),
+        Span::styled(body, Style::default().fg(theme::role_user())),
         Span::styled("─".repeat(right), rule_style),
     ])
 }
@@ -1198,10 +1189,10 @@ fn render_changes_panel(f: &mut Frame, app: &App) {
     let para = Paragraph::new(lines).scroll((0, scroll)).block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(BRAND))
+            .border_style(Style::default().fg(theme::brand()))
             .title(Span::styled(
                 title,
-                Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+                Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
             )),
     );
     f.render_widget(para, panel);
@@ -1212,7 +1203,7 @@ fn render_diff_lines(diff: &str) -> Vec<Line<'static>> {
     if diff.trim().is_empty() {
         return vec![Line::from(Span::styled(
             " 工作区干净 — 无与 HEAD 的差异",
-            Style::default().fg(DIM),
+            Style::default().fg(theme::dim()),
         ))];
     }
     diff.lines().map(colorize_diff_line).collect()
@@ -1228,7 +1219,7 @@ fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
     if files.is_empty() {
         return vec![Line::from(Span::styled(
             " 工作区干净 — 无与 HEAD 的差异（Tab 查看 Diff）",
-            Style::default().fg(DIM),
+            Style::default().fg(theme::dim()),
         ))];
     }
     let sel = selected.min(files.len().saturating_sub(1));
@@ -1242,9 +1233,9 @@ fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
                     .fg(Color::White)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(SIDEBAR_FG)
+                Style::default().fg(theme::sidebar_fg())
             };
-            let marker_style = Style::default().fg(ROLE_ASSISTANT);
+            let marker_style = Style::default().fg(theme::role_assistant());
             Line::from(vec![
                 Span::styled(format!("{marker} "), marker_style),
                 Span::styled(path.to_string(), base),
@@ -1263,19 +1254,19 @@ fn render_files_lines(files: &[String], selected: usize) -> Vec<Line<'static>> {
 ///   else                     → gray         (context / meta)
 fn colorize_diff_line(line: &str) -> Line<'static> {
     let style = if line.starts_with("diff --git") || line.starts_with("index ") {
-        Style::default().fg(BRAND).add_modifier(Modifier::BOLD)
+        Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD)
     } else if line.starts_with("+++") || line.starts_with("---") {
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        Style::default().fg(theme::accent()).add_modifier(Modifier::BOLD)
     } else if line.starts_with("@@") {
-        Style::default().fg(ROLE_ASSISTANT)
+        Style::default().fg(theme::role_assistant())
     } else if line.starts_with('+') {
-        Style::default().fg(ROLE_USER)
+        Style::default().fg(theme::role_user())
     } else if line.starts_with('-') {
-        Style::default().fg(ERR_FG)
+        Style::default().fg(theme::err_fg())
     } else if line.starts_with("Only in ") || line.starts_with("Binary files") {
-        Style::default().fg(DIM)
+        Style::default().fg(theme::dim())
     } else {
-        Style::default().fg(SIDEBAR_FG)
+        Style::default().fg(theme::sidebar_fg())
     };
     Line::from(Span::styled(line.to_string(), style))
 }
@@ -1285,7 +1276,7 @@ fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
     if recent.is_empty() {
         return vec![Line::from(Span::styled(
             " 暂无文件变更 — 编辑文件后在此查看",
-            Style::default().fg(DIM),
+            Style::default().fg(theme::dim()),
         ))];
     }
     recent
@@ -1293,7 +1284,7 @@ fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
         .enumerate()
         .map(|(i, change)| {
             let color = if i % 2 == 0 {
-                ROLE_ASSISTANT
+                theme::role_assistant()
             } else {
                 Color::White
             };

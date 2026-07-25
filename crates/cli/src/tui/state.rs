@@ -260,6 +260,102 @@ pub fn file_icon(path: &str) -> &'static str {
     }
 }
 
+/// Extract a human-readable file name from a path.
+pub fn file_name(path: &str) -> String {
+    if path.ends_with('/') {
+        path.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
+            .to_string()
+    } else {
+        std::path::Path::new(path)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string()
+    }
+}
+
+/// Flatten a file tree into an ordered list of visible entries for rendering.
+/// Each entry contains: indentation level, display name, full path, is_dir, is_expanded.
+pub fn flatten_dir_tree(
+    paths: &[String],
+    expanded: &HashSet<String>,
+) -> Vec<(usize, String, String, bool, bool)> {
+    use std::collections::BTreeMap;
+    // Build a trie: for each path, split into components
+    let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut dirs: HashSet<String> = HashSet::new();
+    for p in paths {
+        let comps: Vec<&str> = p.split('/').collect();
+        let mut current = String::new();
+        for (i, c) in comps.iter().enumerate() {
+            if i > 0 { current.push('/'); }
+            current.push_str(c);
+            if i < comps.len() - 1 {
+                dirs.insert(current.clone());
+                children.entry(current.clone()).or_default();
+            }
+        }
+        if comps.len() > 1 {
+            let parent = comps[..comps.len() - 1].join("/");
+            children.entry(parent).or_default().push(p.clone());
+        } else {
+            children.entry(String::new()).or_default().push(p.clone());
+        }
+    }
+    // Populate direct children for dirs too
+    for d in &dirs {
+        children.entry(String::new()).or_default().push(d.clone());
+        // Link to parent dir
+        if let Some(pos) = d.rfind('/') {
+            let parent = &d[..pos];
+            children.entry(parent.to_string()).or_default().push(d.clone());
+        }
+    }
+
+    // Walk the tree in-order
+    let mut result: Vec<(usize, String, String, bool, bool)> = Vec::new();
+    fn walk(
+        dir: &str,
+        depth: usize,
+        children: &BTreeMap<String, Vec<String>>,
+        dirs: &HashSet<String>,
+        expanded: &HashSet<String>,
+        result: &mut Vec<(usize, String, String, bool, bool)>,
+    ) {
+        if let Some(entries) = children.get(dir) {
+            // Sort: dirs first, then files
+            let mut sorted: Vec<&String> = entries.iter().collect();
+            sorted.sort_by(|a, b| {
+                let a_dir = dirs.contains(a.as_str());
+                let b_dir = dirs.contains(b.as_str());
+                b_dir.cmp(&a_dir).then_with(|| a.cmp(b))
+            });
+            // Deduplicate
+            let mut seen: HashSet<&str> = HashSet::new();
+            for entry in sorted {
+                if !seen.insert(entry.as_str()) { continue; }
+                let name = entry.rsplit('/').next().unwrap_or(entry);
+                let is_dir = dirs.contains(entry.as_str());
+                let is_expanded = expanded.contains(entry.as_str());
+                result.push((depth, name.to_string(), entry.to_string(), is_dir, is_expanded));
+                if is_dir && is_expanded {
+                    walk(entry, depth + 1, children, dirs, expanded, result);
+                }
+            }
+        }
+    }
+    // If no paths, skip
+    if paths.is_empty() {
+        return result;
+    }
+    // Start from root
+    walk("", 0, &children, &dirs, expanded, &mut result);
+    result
+}
+
 impl Mode {
     pub fn label(&self) -> &'static str {
         match self {
@@ -525,7 +621,6 @@ pub struct App {
     /// Selected file index in the file explorer.
     pub file_explorer_selected: usize,
     /// Expanded directories in the file explorer.
-    #[allow(dead_code)]
     pub expanded_dirs: HashSet<String>,
 }
 

@@ -4,343 +4,101 @@
 @tailwind components;
 @tailwind utilities;
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-html,
-body,
-#app {
-  height: 100%;
-}
-
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #app { height: 100%; }
 body {
   font-family: var(--font-sans);
   background: var(--bg-base);
-  color: var(--text-primary);
+  color: var(--content-1);
 }
 
-/* Markdown content styles */
-.md-content {
-  line-height: 1.7;
-  font-size: 14px;
-}
+/* ── Markdown ── */
+.md-content { line-height: 1.7; font-size: 14px; }
+.md-content h1 { font-size: 18px; font-weight: 700; margin: 14px 0 8px; color: var(--content-1); }
+.md-content h2 { font-size: 16px; font-weight: 700; margin: 12px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border-1); color: var(--content-1); }
+.md-content h3 { font-size: 14px; font-weight: 600; margin: 10px 0 4px; color: var(--content-2); }
+.md-content p { margin: 0 0 8px; }
+.md-content p:last-child { margin-bottom: 0; }
+.md-content strong { color: var(--content-1); font-weight: 600; }
+.md-content em { color: var(--content-2); font-style: italic; }
+.md-content code { background: var(--bg-surface-3); padding: 2px 6px; border-radius: 4px; font-size: 13px; font-family: var(--font-mono); }
+.md-content pre { background: var(--bg-base); padding: 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0; border: 1px solid var(--border-1); }
+.md-content pre code { background: none; padding: 0; }
+.md-content ul, .md-content ol { margin: 6px 0 8px; padding-left: 24px; }
+.md-content li { margin: 3px 0; }
+.md-content ul li { list-style: disc; }
+.md-content ol li { list-style: decimal; }
+.md-content a { color: var(--color-brand); text-decoration: none; }
+.md-content a:hover { text-decoration: underline; }
+.md-content blockquote { border-left: 3px solid var(--color-brand); padding: 6px 14px; margin: 8px 0; color: var(--content-2); background: var(--color-brand-subtle); border-radius: 0 4px 4px 0; }
+.md-content hr { border: none; border-top: 1px solid var(--border-1); margin: 14px 0; }
+.md-content table { border-collapse: collapse; margin: 8px 0; width: 100%; font-size: 13px; }
+.md-content th { background: var(--bg-surface-3); padding: 6px 12px; text-align: left; font-weight: 600; color: var(--content-1); }
+.md-content td { padding: 6px 12px; border: 1px solid var(--border-1); }
+.md-content tbody tr:nth-child(even) { background: var(--bg-surface-2); }
 
-/*
- * Long-session virtualization (browser-native).
- *
- * Each chat message bubble carries `content-visibility: auto`, which lets
- * the browser skip layout/paint for bubbles currently outside the scroll
- * viewport. With `contain-intrinsic-size` set to the bubble's typical
- * height, the scrollbar still reports an accurate total height so the
- * user can scroll freely — the browser only skips the expensive work
- * (HTML parse, layout, paint) until a bubble actually scrolls near.
- *
- * For a session with 500+ messages this collapses paint cost from O(N) to
- * O(1) per scroll position. Without this, scrolling through a long history
- * pegs the main thread and stutters the rest of the UI.
- *
- * Browser support: Chromium 85+, Edge 85+, Safari 18+, Firefox 125+
- * (Firefox supports the property but not `contain-intrinsic-size` —
- * falls back to 0-px estimated height, which is fine for our purposes).
- */
-.msg-bubble {
-  content-visibility: auto;
-  /* ~ typical bubble height incl. padding + 12px gap from parent;
-     bumps the scrollbar's estimate up from 0 so the user can scroll
-     freely without the bar suddenly jumping as content gets laid out. */
-  contain-intrinsic-size: auto 120px;
-}
-
-.md-content h1 {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin: 14px 0 8px;
-}
-
-.md-content h2 {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin: 12px 0 6px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border);
-}
-
-.md-content h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 10px 0 4px;
-}
-
-.md-content p {
-  margin: 0 0 8px;
-}
-
-.md-content p:last-child {
-  margin-bottom: 0;
-}
-
-.md-content strong {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.md-content em {
-  color: var(--text-secondary);
-  font-style: italic;
-}
-
-.md-content code {
-  background: var(--bg-tertiary);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 13px;
-  font-family: var(--font-mono);
-}
-
-.md-content pre {
-  background: var(--bg-base);
-  padding: 12px;
-  border-radius: 8px;
-  overflow-x: auto;
-  margin: 8px 0;
-  border: 1px solid var(--border);
-}
-
-.md-content pre code {
-  background: none;
-  padding: 0;
-}
-
-/*
- * Code block copy button.
- *
- * Each fenced code block is wrapped in `.md-code-wrap` with a "Copy"
- * button overlaid in the top-right corner. The button is hidden by
- * default and fades in on hover (or stays visible after a successful
- * copy for 2s so the user gets feedback). Event handling is delegated
- * to the chat panel — see MessageBubble.tsx.
- */
-.md-code-wrap {
-  position: relative;
-}
+/* ── Code copy button ── */
+.md-code-wrap { position: relative; }
 .md-code-copy {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s, background 0.15s;
+  position: absolute; top: 6px; right: 6px;
+  font-size: 11px; padding: 2px 8px; border-radius: 4px;
+  background: var(--bg-surface-2); color: var(--content-4);
+  border: 1px solid var(--border-1); cursor: pointer;
+  opacity: 0; transition: opacity var(--duration-fast) var(--ease-default);
   font-family: var(--font-sans);
 }
 .md-code-wrap:hover .md-code-copy,
-.md-code-copy:focus,
-.md-code-copy.copied {
-  opacity: 1;
-}
-.md-code-copy:hover {
-  color: var(--text-primary);
-  background: var(--surface-3);
-}
-.md-code-copy.copied {
-  color: var(--color-success, #28a745);
-  border-color: var(--color-success, #28a745);
+.md-code-copy:focus, .md-code-copy.copied { opacity: 1; }
+.md-code-copy:hover { color: var(--content-1); background: var(--bg-surface-3); }
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--bg-base); }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-bg); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }
+
+/* ── Message bubble virtualization ── */
+.msg-bubble { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+
+/* ── Animations ── */
+@keyframes slideInRight { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+@keyframes slideInLeft  { from { transform: translateX(-100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+@keyframes slideUp      { from { transform: translateY(8px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes fadeIn       { from { opacity: 0; } to { opacity: 1; } }
+@keyframes scaleIn      { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+.panel-enter   { animation: slideInLeft var(--duration-fast) var(--ease-enter); }
+.overlay-enter { animation: fadeIn var(--duration-fast) var(--ease-default); }
+
+/* ── Transitions ── */
+button {
+  transition: background-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default),
+              border-color var(--duration-fast) var(--ease-default),
+              opacity var(--duration-fast) var(--ease-default);
 }
 
-.md-content ul,
-.md-content ol {
-  margin: 6px 0 8px;
-  padding-left: 24px;
-}
+/* ── Focus ring ── */
+*:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }
 
-.md-content li {
-  margin: 3px 0;
-}
-
-.md-content ul li {
-  list-style: disc;
-}
-
-.md-content ol li {
-  list-style: decimal;
-}
-
-.md-content a {
-  color: var(--color-primary);
-  text-decoration: none;
-}
-
-.md-content a:hover {
-  text-decoration: underline;
-}
-
-.md-content blockquote {
-  border-left: 3px solid var(--color-primary);
-  padding: 6px 14px;
-  margin: 8px 0;
-  color: var(--text-secondary);
-  background: var(--color-primary-light);
-  border-radius: 0 4px 4px 0;
-}
-
-.md-content hr {
-  border: none;
-  border-top: 1px solid var(--border);
-  margin: 14px 0;
-}
-
-.md-content table {
-  border-collapse: collapse;
-  margin: 8px 0;
-  width: 100%;
-  font-size: 13px;
-}
-
-.md-content th {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  padding: 6px 12px;
-  text-align: left;
-  font-weight: 600;
-}
-
-.md-content td {
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-}
-
-.md-content tbody tr:nth-child(even) {
-  background: var(--bg-secondary);
-}
-
-/* Scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--bg-base);
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--bg-tertiary);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
-}
-
-/* Light theme markdown adjustments */
-[data-theme="light"] .md-content code {
-  background: var(--bg-tertiary);
-}
-
-[data-theme="light"] .md-content pre {
-  background: var(--bg-secondary);
-  border-color: var(--border);
-}
-
-[data-theme="light"] .md-content th {
-  background: var(--bg-tertiary);
-}
-
-[data-theme="light"] .md-content blockquote {
-  background: rgba(113, 99, 158, 0.06);
-}
-
-/* === Animations === */
-
-/* Panel slide transitions */
-@keyframes slideInRight {
-  from { transform: translateX(100%); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
-}
-
-@keyframes slideInLeft {
-  from { transform: translateX(-100%); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
-}
-
-@keyframes slideUp {
-  from { transform: translateY(8px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from { transform: scale(0.96); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
-}
-
-/* Message bubble entrance */
-.chat-message-enter {
-  animation: slideUp 0.2s ease-out;
-}
-
-/* Panel entrance */
-.panel-enter {
-  animation: fadeIn 0.15s ease-out;
-}
-
-/* Floating overlays */
-.overlay-enter {
-  animation: scaleIn 0.15s ease-out;
-}
-
-/* Shimmer loading */
-@keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
-}
-
+/* ── Shimmer ── */
+@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
 .shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--bg-secondary) 25%,
-    var(--bg-tertiary) 50%,
-    var(--bg-secondary) 75%
-  );
+  background: linear-gradient(90deg, var(--bg-surface-2) 25%, var(--bg-surface-3) 50%, var(--bg-surface-2) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
 }
 
-/* Drag handle hover effect */
-.resize-handle {
-  transition: background 0.15s ease;
-}
-.resize-handle:hover {
-  background: var(--color-primary) !important;
-}
+/* ── Status bar mode dot glow ── */
+.status-dot { transition: box-shadow var(--duration-fast) var(--ease-default); }
 
-/* Button transitions */
-button {
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
+/* ── Light theme overrides ── */
+[data-theme="light"] .md-content code { background: var(--bg-surface-3); }
+[data-theme="light"] .md-content pre { background: var(--bg-surface-2); border-color: var(--border-1); }
+[data-theme="light"] .md-content blockquote { background: rgba(113, 99, 224, 0.06); }
 
-/* Scrollbar appearance transition */
-::-webkit-scrollbar-thumb {
-  transition: background 0.15s ease;
-}
-
-/* Focus ring */
-*:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
+/* ── Responsive ── */
+@media (max-width: 768px) {
+  .md-content { font-size: 13px; }
+  .md-content pre { padding: 8px; }
 }

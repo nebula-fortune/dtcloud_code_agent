@@ -1,49 +1,120 @@
-:root {
-  /* Brand colors */
-  --color-primary: #71639e;
-  --color-primary-hover: #5e5288;
-  --color-primary-light: rgba(113, 99, 158, 0.12);
-  --color-success: #28a745;
-  --color-warning: #ffac00;
-  --color-danger: #dc3545;
-  --color-info: #17a2b8;
+/* ── DTCloud Design Tokens — CSS Custom Properties ── */
 
-  /* Spacing */
+:root {
+  /* Brand */
+  --color-brand: #7163e0;
+  --color-brand-hover: #5e4fd4;
+  --color-brand-light: rgba(113, 99, 224, 0.12);
+  --color-brand-subtle: rgba(113, 99, 224, 0.06);
+
+  /* Semantic */
+  --color-success: #10b981;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+  --color-info: #3b82f6;
+
+  /* Typography */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", "Courier New", monospace;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+  --font-normal: 400;
+  --font-medium: 500;
+  --font-semibold: 600;
+  --font-bold: 700;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.75;
+
+  /* Radius */
+  --radius-none: 0;
+  --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
-  --spacing-unit: 4px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
+
+  /* Spacing */
+  --space-unit: 4px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
 
   /* Shadows */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-none: none;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-xl: 0 12px 36px rgba(0, 0, 0, 0.6);
 
-  /* Fonts */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "Fira Code", "Courier New", monospace;
+  /* Motion */
+  --duration-instant: 80ms;
+  --duration-fast: 150ms;
+  --duration-normal: 200ms;
+  --duration-slow: 300ms;
+  --duration-lazy: 500ms;
+  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-enter: cubic-bezier(0, 0, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Z-Index */
+  --z-base: 0;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-overlay: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
 }
 
-/* Dark theme (default) */
+/* ── Dark Theme (default) ── */
 :root,
 [data-theme="dark"] {
-  --bg-base: #0f0f1a;
-  --bg-primary: #1a1a2e;
-  --bg-secondary: #1e1e36;
-  --bg-tertiary: #262644;
-  --border: #2a2a50;
-  --text-primary: #e8e6f0;
-  --text-secondary: #9d98b8;
-  --text-muted: #6b6788;
+  --bg-base: #0c0c17;
+  --bg-surface: #13132b;
+  --bg-surface-2: #1a1a3e;
+  --bg-surface-3: #24245a;
+  --bg-surface-4: #2e2e70;
+  --border-1: #2a2a55;
+  --border-2: #3a3a6a;
+  --border-3: #4a4a80;
+  --content-1: #e4e2f4;
+  --content-2: #a09cc8;
+  --content-3: #7068a0;
+  --content-4: #48427a;
+  --scrollbar-bg: #2a2a55;
+  --scrollbar-hover: #3a3a6a;
 }
 
-/* Light theme */
+/* ── Light Theme ── */
 [data-theme="light"] {
-  --bg-base: #f0eef6;
-  --bg-primary: #ffffff;
-  --bg-secondary: #f5f3fa;
-  --bg-tertiary: #ebe7f5;
-  --border: #d4cfe8;
-  --text-primary: #2a2342;
-  --text-secondary: #5a5278;
-  --text-muted: #8a82a8;
+  --bg-base: #f8f7fc;
+  --bg-surface: #ffffff;
+  --bg-surface-2: #f0eef8;
+  --bg-surface-3: #e4e0f2;
+  --bg-surface-4: #d6d0ec;
+  --border-1: #d8d2ea;
+  --border-2: #c4bde0;
+  --border-3: #b0a8d6;
+  --content-1: #1a1638;
+  --content-2: #4a4480;
+  --content-3: #7068a0;
+  --content-4: #a09cc8;
+  --scrollbar-bg: #d8d2ea;
+  --scrollbar-hover: #c4bde0;
 }
