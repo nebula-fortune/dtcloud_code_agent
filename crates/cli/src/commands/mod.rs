@@ -226,7 +226,68 @@ pub struct RunConfig<'a> {
     pub use_planner: bool,
     pub sandbox_mode: dtcloud_code_permission::SandboxMode,
     pub approval_policy: dtcloud_code_permission::ApprovalPolicy,
-    pub goal_id: Option<String>,
+    /// Goal Mode selection. See [`GoalSelection`] for the create-vs-resume
+    /// contract — replaces the old `Option<String>` sentinel where the
+    /// literal `"new"` was overloaded to mean "create".
+    pub goal: Option<GoalSelection>,
+}
+
+/// Goal Mode selection. Replaces the `Option<String>` shape where
+/// `--goal "new"` was overloaded to mean "create" and every other string
+/// was treated as a resume id (silently failing for anything that didn't
+/// match an existing goal). The CLI surface is:
+///   `--goal <description>`        → `Create { description }`
+///   `--resume <id>` / `--goal-mode <id>` → `Resume { id }`
+/// Combinations of `--goal` + `--resume` at the same level are rejected
+/// at resolution time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoalSelection {
+    /// Create a new goal with this description.
+    Create { description: String },
+    /// Resume an existing goal by id.
+    Resume { id: String },
+}
+
+impl GoalSelection {
+    /// Resolve the subcommand's `--resume` / `--goal-mode` overrides on top
+    /// of the global flags. Returns:
+    ///   - `Ok(None)` if no goal flag was set anywhere (no-op for run loop)
+    ///   - `Ok(Some(GoalSelection::Create | Resume))` for the resolved case
+    ///   - `Err` for invalid combinations
+    pub fn resolve(
+        global_goal: Option<&str>,
+        global_resume: Option<&str>,
+        sub_resume: Option<&str>,
+        sub_goal_mode: Option<&str>,
+    ) -> anyhow::Result<Option<Self>> {
+        // Subcommand-level resume / goal-mode override the global --goal.
+        // This matches the old "first set wins" priority and keeps
+        // backwards-compatible behavior for `run --resume X` when the user
+        // also passed a global `--goal` by mistake (the subcommand value
+        // wins; we don't error, since the use case is "I changed my mind").
+        let sub = sub_resume.or(sub_goal_mode);
+        if let Some(id) = sub {
+            return Ok(Some(Self::Resume { id: id.to_string() }));
+        }
+
+        match (global_goal, global_resume) {
+            (None, None) => Ok(None),
+            (Some(_), Some(_)) => Err(anyhow::anyhow!(
+                "--goal and --resume cannot be combined; pick one"
+            )),
+            (None, Some(id)) => Ok(Some(Self::Resume { id: id.to_string() })),
+            (Some("list"), _) => Err(anyhow::anyhow!(
+                "--goal list must be passed on its own (no other flags); \
+                 it lists goals and exits"
+            )),
+            (Some(""), None) => Err(anyhow::anyhow!(
+                "--goal requires a non-empty description"
+            )),
+            (Some(desc), None) => Ok(Some(Self::Create {
+                description: desc.to_string(),
+            })),
+        }
+    }
 }
 
 pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
@@ -239,7 +300,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         use_planner,
         sandbox_mode,
         approval_policy,
-        goal_id,
+        goal,
     } = cfg;
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
@@ -328,7 +389,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
 
     // Run via coordinator if --planner is set OR a goal is active
     // (Goal Mode requires the planner→executor split to persist checkpoints).
-    if use_planner || goal_id.is_some() {
+    if use_planner || goal.is_some() {
         let planner_session = dtcloud_code_core::session_store::new_session_id();
         let planner_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: config.agent.planner_max_steps,
@@ -387,18 +448,19 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         if let Some(judge) = judge_provider {
             coord = coord.with_judge(judge);
         }
-        // Goal Mode: if a goal id was provided, run a goal turn instead of
-        // a plain plan→exec. The prompt text is used as the goal
-        // description when creating a NEW goal (goal_id == "new"), or
-        // ignored when resuming an existing goal (goal_id is a real id).
-        if let Some(gid) = goal_id {
-            let real_id = if gid == "new" {
-                let id = dtcloud_code_core::goal::create_goal(prompt)
-                    .map_err(|e| anyhow::anyhow!("failed to create goal: {e}"))?;
-                eprintln!("🎯 created goal {id}");
-                id
-            } else {
-                gid
+        // Goal Mode: if a goal selection was provided, run a goal turn instead of
+        // a plain plan→exec. The typed `GoalSelection` enum distinguishes
+        // "create a new goal" from "resume an existing goal id" — there is
+        // no more `"new"` sentinel overloading a string field.
+        if let Some(selection) = goal {
+            let real_id = match selection {
+                GoalSelection::Create { description } => {
+                    let id = dtcloud_code_core::goal::create_goal(&description)
+                        .map_err(|e| anyhow::anyhow!("failed to create goal: {e}"))?;
+                    eprintln!("🎯 created goal {id}");
+                    id
+                }
+                GoalSelection::Resume { id } => id,
             };
             return match coord.run_goal(&real_id).await {
                 Ok(()) => Ok(()),

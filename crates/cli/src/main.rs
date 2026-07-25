@@ -49,15 +49,17 @@ struct Cli {
     #[arg(long, global = true)]
     planner: bool,
 
-    /// Start a resumable Goal Mode task. Use `--goal "objective"` to create a
-    /// new goal from the prompt, or `--resume <goal-id>` to continue an existing
-    /// one. Goals persist across turns/restarts in ~/.dtcloud-code/goals.db.
+    /// Start a resumable Goal Mode task. `--goal "objective"` creates a new
+    /// goal with that description; pass `--resume <goal-id>` to continue an
+    /// existing one. Special value `list` prints known goals and exits.
+    /// Goals persist across turns/restarts in ~/.dtcloud-code/goals.db.
     #[arg(long, global = true)]
     goal: Option<String>,
 
-    /// Resume an existing goal by id (alias for `--goal <id>` with an existing
-    /// goal id; the prompt is ignored). List goal ids with `--goal list` or see
-    /// the goals created by prior `--goal` runs.
+    /// Resume an existing goal by id (the prompt is used as the next turn
+    /// rather than as a new goal description). Alias for the subcommand
+    /// `--goal-mode` flag on `dtcode run`. Cannot be combined with
+    /// `--goal` (use one or the other).
     #[arg(long, global = true)]
     resume: Option<String>,
 
@@ -345,40 +347,37 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
-    // Resolve Goal Mode: --resume <id> takes priority; otherwise --goal may be
-    // "list" (print goals and exit) or "new"/<truthy> (start/resume a goal).
-    let goal_id: Option<String> = {
-        if let Some(id) = &cli.resume {
-            Some(id.clone())
-        } else if let Some(g) = &cli.goal {
-            match g.as_str() {
-                "list" => {
-                    let goals = dtcloud_code_core::goal::list_goals(None);
-                    if goals.is_empty() {
-                        eprintln!("No goals yet. Start one with: dtcode --goal \"<objective>\" \"<first prompt>\"");
-                    } else {
-                        eprintln!("Goals (newest activity first):");
-                        for gi in &goals {
-                            eprintln!(
-                                "  {}  [{}]  ckpt={}  {:<60}",
-                                gi.id,
-                                gi.status.as_str(),
-                                gi.checkpoint_count,
-                                gi.description.chars().take(60).collect::<String>()
-                            );
-                        }
-                    }
-                    return Ok(());
-                }
-                // "new" or any other truthy string: treat as "create a goal from the prompt".
-                // We pass the literal string through; commands::run maps "new" → create_goal,
-                // and any other non-empty string is treated as an existing goal id to resume.
-                other => Some(other.to_string()),
-            }
+    // Resolve Goal Mode. `--goal list` is a special "print goals and exit"
+    // case that stays as a top-level escape hatch (typed enum doesn't
+    // model "list"). Everything else goes through `GoalSelection::resolve`
+    // so the create-vs-resume decision is explicit and combinations of
+    // `--goal` + `--resume` are rejected at parse time.
+    if matches!(cli.goal.as_deref(), Some("list")) {
+        let goals = dtcloud_code_core::goal::list_goals(None);
+        if goals.is_empty() {
+            eprintln!(
+                "No goals yet. Start one with: dtcode --goal \"<objective>\" \"<first prompt>\""
+            );
         } else {
-            None
+            eprintln!("Goals (newest activity first):");
+            for gi in &goals {
+                eprintln!(
+                    "  {}  [{}]  ckpt={}  {:<60}",
+                    gi.id,
+                    gi.status.as_str(),
+                    gi.checkpoint_count,
+                    gi.description.chars().take(60).collect::<String>()
+                );
+            }
         }
-    };
+        return Ok(());
+    }
+
+    // Global-flag resolution (used when no subcommand was given / for the
+    // positional-prompt path). The subcommand-level --resume / --goal-mode
+    // override this when present.
+    let goal_from_global =
+        commands::GoalSelection::resolve(cli.goal.as_deref(), cli.resume.as_deref(), None, None)?;
 
     // If a positional prompt is given without a subcommand, treat as run.
     // This enables the AtomCode-like `dtcode "explain this"` workflow.
@@ -394,7 +393,7 @@ async fn main() -> anyhow::Result<()> {
                     use_planner: cli.planner,
                     sandbox_mode,
                     approval_policy,
-                    goal_id: goal_id.clone(),
+                    goal: goal_from_global.clone(),
                 })
                 .await?;
             } else {
@@ -431,8 +430,16 @@ async fn main() -> anyhow::Result<()> {
             goal_mode,
             resume,
         }) => {
-            // Subcommand-level --goal-mode/--resume override the global flags.
-            let sub_goal_id = resume.clone().or(goal_mode).or_else(|| goal_id.clone());
+            // Subcommand-level --goal-mode/--resume override the global flags via
+            // `GoalSelection::resolve` (which itself enforces the
+            // create+resume rejection). The global value is used as a
+            // fallback only when no subcommand-level flag was set.
+            let sub_goal = commands::GoalSelection::resolve(
+                cli.goal.as_deref(),
+                cli.resume.as_deref(),
+                resume.as_deref(),
+                goal_mode.as_deref(),
+            )?;
             let prompt = prompt.or_else(|| {
                 // If Run subcommand has no prompt, use the top-level positional.
                 if !cli.prompt.as_deref().unwrap_or("").is_empty() {
@@ -452,7 +459,7 @@ async fn main() -> anyhow::Result<()> {
                         use_planner: planner || cli.planner,
                         sandbox_mode,
                         approval_policy,
-                        goal_id: sub_goal_id.clone(),
+                        goal: sub_goal,
                     })
                     .await?
                 }
@@ -606,5 +613,111 @@ mod tests {
             }
             _ => panic!("expected run command"),
         }
+    }
+
+    /// `--goal <anything>` (the previous "new" sentinel is gone) maps to
+    /// `Create { description }`. Anything non-empty is treated as the
+    /// objective for a brand-new goal — there is no longer a special "new"
+    /// magic value that did create and a magic-less string that fell
+    /// through to "resume by this id".
+    #[test]
+    fn goal_string_creates_with_description() {
+        let sel = commands::GoalSelection::resolve(Some("fix the bug"), None, None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sel,
+            commands::GoalSelection::Create {
+                description: "fix the bug".to_string()
+            }
+        );
+    }
+
+    /// The old sentinel `"new"` is no longer a magic value — it now means
+    /// "create a goal whose description is literally the four characters
+    /// `new`". Previously it was the ONLY string that created a goal.
+    #[test]
+    fn goal_string_new_no_longer_a_sentinel() {
+        let sel = commands::GoalSelection::resolve(Some("new"), None, None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sel,
+            commands::GoalSelection::Create {
+                description: "new".to_string()
+            },
+            "`new` is now a literal description, not a magic value"
+        );
+    }
+
+    #[test]
+    fn resume_and_goal_mode_both_resume() {
+        let from_resume = commands::GoalSelection::resolve(None, Some("g-1"), None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            from_resume,
+            commands::GoalSelection::Resume { id: "g-1".to_string() }
+        );
+
+        let from_goal_mode = commands::GoalSelection::resolve(None, None, None, Some("g-2"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            from_goal_mode,
+            commands::GoalSelection::Resume { id: "g-2".to_string() }
+        );
+    }
+
+    #[test]
+    fn goal_and_resume_combined_is_rejected() {
+        // Regression: previously the CLI silently resolved to whatever the
+        // last-set field was, which could resume when the user meant create
+        // (or vice versa). Now it's a hard error with a clear message.
+        let err = commands::GoalSelection::resolve(Some("create me"), Some("g-1"), None, None)
+            .expect_err("--goal + --resume must error");
+        assert!(
+            err.to_string().contains("cannot be combined"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn subcommand_resume_overrides_global_goal() {
+        // The subcommand is the more specific scope, so a `--resume` on
+        // `dtcode run --resume X` overrides a global `--goal "..."`. We
+        // don't error here — the user typically meant the subcommand value
+        // and left the global flag on by mistake.
+        let sel =
+            commands::GoalSelection::resolve(Some("ignored"), None, Some("winner"), None)
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            sel,
+            commands::GoalSelection::Resume {
+                id: "winner".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn goal_list_is_rejected_outside_top_level_shortcut() {
+        // `--goal list` is handled at the very top of `main` before the
+        // typed resolver runs; if it ever leaks through (e.g. someone
+        // bypasses the shortcut), the resolver must reject it rather than
+        // try to create a goal whose description is "list".
+        let err = commands::GoalSelection::resolve(Some("list"), None, None, None)
+            .expect_err("--goal list must be rejected here");
+        assert!(err.to_string().contains("list"), "got: {err}");
+    }
+
+    #[test]
+    fn empty_goal_string_is_rejected() {
+        // `--goal ""` (clap accepts this if the user passes an explicit
+        // empty value) would silently create a goal with no description;
+        // fail loudly instead.
+        let err = commands::GoalSelection::resolve(Some(""), None, None, None)
+            .expect_err("empty --goal must error");
+        assert!(err.to_string().contains("non-empty"), "got: {err}");
     }
 }
