@@ -36,7 +36,8 @@ impl AgentFactory for WecomAgentFactory {
             Arc::clone(&self.registry),
             agent_config,
         )
-        .with_quota_log(Arc::clone(&self.quota_log));
+        .with_quota_log(Arc::clone(&self.quota_log))
+        .with_routing(self.config.routing.clone());
         Ok(agent)
     }
 }

@@ -6,19 +6,18 @@ use crate::tui::app_config::{
     refresh_git_branch, run_agent_turn, try_paste_clipboard_image, TerminalGuard,
     WEBUI_HANDLE,
 };
-use crate::tui::event::{self, Event};
+use crate::tui::event::Event;
 use crate::tui::state::{App, BottomPanelTab, ChangesView, ChatEntry, Mode};
 use crate::tui::ui;
 use crate::webui;
 use crossterm::{
     event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{enable_raw_mode, EnterAlternateScreen},
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::prelude::*;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 
 impl App {
     /// Handle a key event. Returns `Some(input)` when the user submits a message.
@@ -499,7 +498,7 @@ impl App {
 }
 
 /// Configuration for the TUI chat loop.
-pub(crate) struct TuiConfig {
+pub struct TuiConfig {
     pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
     pub agent_config: dtcloud_code_core::agent::AgentConfig,

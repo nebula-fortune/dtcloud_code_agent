@@ -83,6 +83,7 @@ impl AgentFactory for FeishuAgentFactory {
         // reached `~/.dtcloud-code/usage.jsonl` and `check_quota` returned
         // zero entries.
         agent = agent.with_quota_log(Arc::clone(&self.quota_log));
+        agent = agent.with_routing(self.config.routing.clone());
         Ok(agent)
     }
 }

@@ -1,7 +1,6 @@
 //! AGENTS.md generation for DTCloud projects.
 
 use super::{company_ai_rules_path, dtcloud_base_path};
-use std::path::Path;
 use std::path::PathBuf;
 pub fn generate_dtcloud_agents_md() -> String {
     let ai_rules_path = company_ai_rules_path();

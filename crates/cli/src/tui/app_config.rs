@@ -3,14 +3,9 @@
 //! Extracted from `app.rs` to keep the event loop file manageable.
 
 use crate::tui::app::{TuiConfig, TuiSetup};
-use crate::tui::event::{self, Event};
-use crate::tui::state::{App, ChangesView, ChatEntry, Mode};
-use crate::tui::ui;
-use crate::webui;
-use crossterm::{
-    event::{KeyCode, KeyModifiers},
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
-};
+use crate::tui::event::{self};
+use crate::tui::state::{App, ChangesView, ChatEntry};
+use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
 use ratatui::backend::CrosstermBackend;
 use ratatui::prelude::*;
 use std::sync::{Arc, Mutex};
