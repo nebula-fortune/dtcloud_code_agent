@@ -11,16 +11,10 @@ pub struct AutoFix;
 struct Args {
     #[serde(default = "default_check_command")]
     check_command: String,
-    #[serde(default = "default_max_iterations")]
-    #[allow(dead_code)] // 保留供 schema/未来迭代修复；当前仅单次诊断
-    max_iterations: u32,
 }
 
 fn default_check_command() -> String {
     "cargo check 2>&1".to_string()
-}
-fn default_max_iterations() -> u32 {
-    5
 }
 
 #[async_trait]
@@ -29,7 +23,7 @@ impl Tool for AutoFix {
         "auto_fix"
     }
     fn description(&self) -> &'static str {
-        "Run a linter/typechecker, parse errors, and iteratively fix them. Default: cargo check. Stops when clean or max iterations reached."
+        "Run a linter/typechecker and return diagnostics. Does NOT apply fixes; the model should use edit_file/write_file to fix reported issues. Default: cargo check. Use repeatedly after edits to verify correctness."
     }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
@@ -77,10 +71,7 @@ impl Tool for AutoFix {
             for err in &errors {
                 log.push(format!("  {err}"));
             }
-            log.push(
-                "auto-fix not yet implemented; reported errors without re-running check."
-                    .to_string(),
-            );
+            log.push("Review the errors above and use edit_file or write_file to fix each one, then run auto_fix again to verify.".to_string());
         }
 
         Ok(log.join("\n"))
@@ -223,17 +214,8 @@ mod tests {
             .await
             .unwrap();
         assert!(out.contains("keep failing"), "got: {out}");
-        assert!(out.contains("auto-fix not yet implemented"), "got: {out}");
+        assert!(out.contains("Review the errors"), "got: {out}");
         // 只运行一次（不应出现多次 "Running:"）。
         assert_eq!(out.lines().filter(|l| l.contains("Running:")).count(), 1);
-    }
-
-    #[tokio::test]
-    async fn auto_fix_invalid_args_errors() {
-        let err = AutoFix
-            .execute(serde_json::json!({ "max_iterations": "not-a-number" }))
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("invalid args"));
     }
 }

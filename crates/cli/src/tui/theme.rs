@@ -8,6 +8,7 @@ use ratatui::style::Color;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// A complete color palette for a single theme mode.
+#[allow(dead_code)]
 pub struct Palette {
     pub bg: Color,
     pub surface: Color,
@@ -73,22 +74,27 @@ pub fn active() -> &'static Palette {
 }
 
 /// Switch to the given theme.
+#[allow(dead_code)]
 pub fn set_theme(dark: bool) {
     ACTIVE_PALETTE.store(if dark { 0 } else { 1 }, Ordering::Relaxed);
 }
 
 /// Whether dark theme is currently active.
+#[allow(dead_code)]
 pub fn is_dark() -> bool {
     ACTIVE_PALETTE.load(Ordering::Relaxed) == 0
 }
 
 // ── Semantic accessors ──
+// Backward-compatible aliases (used by the current render path)
+#[allow(dead_code)]
 pub fn bg() -> Color           { active().bg }
+#[allow(dead_code)]
 pub fn surface() -> Color      { active().surface }
+#[allow(dead_code)]
 pub fn surface2() -> Color     { active().surface2 }
+#[allow(dead_code)]
 pub fn border() -> Color       { active().border }
-
-// Backward-compatible aliases for existing UI code
 pub fn brand() -> Color        { active().brand }
 pub fn role_user() -> Color    { active().green }
 pub fn role_assistant() -> Color    { active().cyan }
@@ -98,5 +104,7 @@ pub fn dim() -> Color          { active().text_dim }
 pub fn accent() -> Color       { active().yellow }
 pub fn sidebar_fg() -> Color   { active().text_dim }
 pub fn sys_accent() -> Color   { active().blue }
+#[allow(dead_code)]
 pub fn text() -> Color         { active().text }
+#[allow(dead_code)]
 pub fn text_muted() -> Color   { active().text_muted }

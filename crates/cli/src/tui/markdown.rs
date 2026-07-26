@@ -70,7 +70,8 @@ fn flush_code_block(out: &mut Vec<Line<'static>>, lang: &str, code: &str) {
     out.push(Line::from(Span::styled("╰─", bar)));
 }
 
-/// Inline style state.
+/// Inline style state. Reserved for future inline formatting.
+#[allow(dead_code)]
 #[derive(Clone, Default)]
 struct InlineStyle { bold: bool, italic: bool, strike: bool }
 

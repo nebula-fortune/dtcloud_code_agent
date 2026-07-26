@@ -5,7 +5,7 @@ use crate::tui::format::{
     wrap_simple,
 };
 use crate::tui::state::{
-    file_icon, file_name, flatten_dir_tree, App, BottomPanelTab, ChangesView, ChatEntry, Mode, TaskNode, TaskStatus, Theme,
+    file_icon, file_name, App, BottomPanelTab, ChangesView, ChatEntry, Mode, TaskNode, TaskStatus, Theme,
 };
 use crate::tui::theme;
 use crate::tui::widgets;
@@ -570,7 +570,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
             if filtered.is_empty() {
                 lines.push(Line::from(Span::styled(" 无匹配", Style::default().fg(theme::dim()))));
             } else {
-                for (i, (depth, name, path, is_dir, is_expanded)) in
+                for (i, (depth, _name, path, is_dir, is_expanded)) in
                     filtered.iter().enumerate().take(show)
                 {
                     let is_selected = i == app.file_explorer_selected && app.file_explorer_focused;

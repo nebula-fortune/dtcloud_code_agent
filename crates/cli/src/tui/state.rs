@@ -56,7 +56,7 @@ impl TaskNode {
     }
 
     /// Format elapsed time since start, or "?" if not started.
-    #[allow(dead_code)] // task-chain TUI WIP
+    #[allow(dead_code)]
     pub fn elapsed_str(&self) -> String {
         if let Some(start) = self.start_time {
             let elapsed = start.elapsed();
@@ -589,7 +589,7 @@ pub struct App {
     /// child tasks to their parent. Rendered in the sidebar when non-empty.
     pub task_tree: HashMap<String, TaskNode>,
     /// Whether the task tree sidebar section is collapsed.
-    #[allow(dead_code)] // task-chain TUI WIP
+    #[allow(dead_code)]
     pub task_tree_collapsed: bool,
     /// Whether the sidebar is visible.
     pub sidebar_visible: bool,
@@ -682,7 +682,7 @@ impl App {
 
     /// Add or update a task in the task chain tree.
     /// Returns the ChatEntry to append if this is a new task.
-    #[allow(dead_code)] // task-chain TUI WIP
+    #[allow(dead_code)]
     pub fn upsert_task(&mut self, task_id: &str, description: &str) -> Option<ChatEntry> {
         let is_new = !self.task_tree.contains_key(task_id);
         let node = self
@@ -706,7 +706,7 @@ impl App {
     }
 
     /// Update a task's status. Returns ChatEntry to append.
-    #[allow(dead_code)] // task-chain TUI WIP
+    #[allow(dead_code)]
     pub fn update_task_status(
         &mut self,
         task_id: &str,
@@ -744,7 +744,7 @@ impl App {
     }
 
     /// Set parent-child relationship for a task.
-    #[allow(dead_code)] // task-chain TUI WIP
+    #[allow(dead_code)]
     pub fn set_task_parent(&mut self, task_id: &str, parent_id: &str) {
         if let Some(node) = self.task_tree.get_mut(task_id) {
             node.parent_id = Some(parent_id.to_string());

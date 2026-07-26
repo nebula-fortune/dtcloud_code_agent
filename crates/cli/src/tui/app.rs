@@ -552,8 +552,8 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
     if !matches!(kind, MouseEventKind::Down(MouseButton::Left)) {
         return;
     }
-    let col = column as u16;
-    let row = row as u16;
+    let col = column;
+    // row is already u16 from destructuring
 
     // ── Bottom panel tab bar (row = terminal_height - 1) ──
     // Click on a tab name to switch tabs; click on "✕" to close panel.
@@ -598,7 +598,6 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
                 Mode::Plan => Mode::Build,
                 Mode::Build => Mode::Plan,
             };
-            return;
         }
     }
 }
