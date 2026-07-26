@@ -180,20 +180,39 @@ function HelpPanel({ label, text, children }: { label: string; text: string; chi
 }
 
 function SearchPanel() {
+  const [query, setQuery] = useState("");
   return (
     <div className="p-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Search</h3>
       <input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
         placeholder="Search files…"
         className="w-full px-3 py-1.5 bg-base border border-border-1 rounded text-sm text-content outline-none focus:border-brand transition-colors"
       />
-      <p className="text-xs text-content-4 mt-3">Full-text search across the project.</p>
+      {query && (
+        <div className="mt-3 text-xs text-content-4">
+          Type <code className="bg-surface-2 px-1 rounded">/grep {query}</code> in chat.
+        </div>
+      )}
     </div>
   );
 }
 
 function GitPanel() {
-  return <HelpPanel label="Git Changes" text="Git status loads when connected to a project session." />;
+  return (
+    <div className="p-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Git</h3>
+      <div className="space-y-2 text-sm">
+        <div className="flex flex-col gap-1 pl-1">
+          <span className="text-xs text-content-3">/diff — working tree vs HEAD</span>
+          <span className="text-xs text-content-3">/changes — recent commits</span>
+          <span className="text-xs text-content-3">/undo — revert last auto-commit</span>
+          <span className="text-xs text-content-3">/discard &lt;file&gt; — revert single file</span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function RulesPanel() {
@@ -222,5 +241,16 @@ function ToolsPanel() {
 }
 
 function SettingsPanel() {
-  return <HelpPanel label="Settings" text="Configuration from ~/.dtcloud-code/config.toml." />;
+  return (
+    <div className="p-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Settings</h3>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-sm text-content-2">Model Auto-Routing</span>
+          <span className="text-xs text-content-4">Use /route auto in chat</span>
+        </div>
+        <p className="text-xs text-content-4">Configure in config.toml [routing]. Auto-selects best model by task type.</p>
+      </div>
+    </div>
+  );
 }
