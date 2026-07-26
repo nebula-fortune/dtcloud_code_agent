@@ -1,0 +1,558 @@
+//! TUI helper functions: agent building, config setup, git/diff helpers.
+//!
+//! Extracted from `app.rs` to keep the event loop file manageable.
+
+use crate::tui::app::{TuiConfig, TuiSetup};
+use crate::tui::event::{self, Event};
+use crate::tui::state::{App, ChangesView, ChatEntry, Mode};
+use crate::tui::ui;
+use crate::webui;
+use crossterm::{
+    event::{KeyCode, KeyModifiers},
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::backend::CrosstermBackend;
+use ratatui::prelude::*;
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+pub(crate) fn build_background_agent(
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    registry: Arc<dtcloud_code_core::tool::Registry>,
+    quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
+    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    system_prompt: String,
+) -> dtcloud_code_core::agent::Agent {
+    let cfg = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 10,
+        system_prompt,
+        session_id: String::new(),
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+        quota: (*quota_config).clone(),
+    };
+    dtcloud_code_core::agent::Agent::new(provider, registry, cfg)
+        .with_quota_log(quota_log)
+}
+
+pub(crate) fn build_tui_config(
+    cfg: TuiConfig,
+    shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
+) -> TuiSetup {
+    let TuiConfig {
+        provider,
+        registry,
+        agent_config,
+        sandbox,
+        network_sandbox,
+        config,
+        yolo,
+        quota_log,
+    } = cfg;
+
+    let mut app = App::new();
+    app.load_project_files();
+    app.input.clear();
+    app.cursor_pos = 0;
+    app.model_name = provider.model().to_string();
+    app.cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| ".".to_string());
+    app.project_name = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    app.session_start = Some(std::time::Instant::now());
+    app.thinking_at = None;
+    app.yolo = yolo;
+    refresh_git_branch(&mut app);
+
+    let (tx, rx) = mpsc::unbounded_channel();
+    let pause = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _handle = event::spawn_event_loop(tx, pause.clone());
+
+    let base_system_prompt = agent_config.system_prompt.clone();
+    let plan_registry =
+        Arc::new(registry.excluding(&["write_file", "edit_file", "move_file", "bash"]));
+    let webui_max_steps = agent_config.max_steps;
+    let webui_max_subagent_depth = agent_config.max_subagent_depth;
+    let webui_context_window = agent_config.context_window;
+    // Capture the parent's quota so `/bg` and `/distill` can clone it into
+    // their spawned agents (C3 fix). Without this Arc, the spawn sites would
+    // either need to thread the original through 6+ stack frames or fall
+    // back to `QuotaConfig::default()` and silently bypass enforcement.
+    let quota_config = Arc::new(agent_config.quota.clone());
+
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let initial_preset = if yolo {
+        dtcloud_code_permission::ModePreset::by_name("yolo").expect("yolo preset exists")
+    } else {
+        dtcloud_code_permission::ModePreset::by_name("build").expect("build preset exists")
+    };
+    if let Some(gate) = build_gate(&config, yolo, initial_preset, pause.clone()) {
+        agent = agent.with_permission_gate_arc(Some(gate));
+    }
+    agent = agent.with_sandbox(sandbox);
+    agent = agent.with_network_sandbox(network_sandbox);
+    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
+    agent = agent.with_quota_log(Arc::clone(&quota_log));
+
+    {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        agent = agent.with_git_workflow(std::sync::Arc::new(
+            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
+        ));
+    }
+
+    let project_key = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    let _ = agent.restore_session();
+    let _ = dtcloud_code_core::session_store::save_last_session(&project_key, agent.session_id());
+    for m in agent.session().messages() {
+        match m.role {
+            dtcloud_code_core::message::Role::User if !m.content.trim().is_empty() => {
+                app.entries.push(ChatEntry::user(m.content.clone()));
+            }
+            dtcloud_code_core::message::Role::Assistant if !m.content.trim().is_empty() => {
+                app.entries.push(ChatEntry::assistant(m.content.clone()));
+            }
+            _ => {}
+        }
+    }
+    if !app.entries.is_empty() {
+        app.entries.push(ChatEntry::System(
+            "已恢复上次对话 (输入 /new 开启新会话)".to_string(),
+        ));
+    }
+
+    TuiSetup {
+        provider,
+        registry,
+        config,
+        yolo,
+        quota_log,
+        quota_config,
+        shared_terminal,
+        app,
+        rx,
+        pause,
+        base_system_prompt,
+        plan_registry,
+        webui_max_steps,
+        webui_max_subagent_depth,
+        webui_context_window,
+        agent,
+        project_key,
+        extra_dirs: Vec::new(),
+        current_sandbox_mode: dtcloud_code_permission::SandboxMode::default(),
+    }
+}
+
+pub(crate) static WEBUI_HANDLE: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+/// RAII 守卫：在 Drop 时恢复终端（关闭 raw mode + 退出备用屏）。
+/// 这样 run_tui 中任一 `?` 提前返回也会还原用户 shell，不会停留在
+/// raw 模式 + 备用屏。注意：release 构建为 panic=abort，Drop 无法兜住
+/// panic，但能覆盖所有 `?` 提前返回路径。
+pub(crate) struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
+    }
+}
+
+/// Run a single agent turn and capture transcript entries.
+pub(crate) async fn run_agent_turn(
+    agent: &mut dtcloud_code_core::agent::Agent,
+    input: &str,
+) -> anyhow::Result<Vec<ChatEntry>> {
+    // Mode-specific tool-registry and system-prompt are applied by the caller
+    // before invoking this function; here we just drive one agent turn.
+    //
+    // Attach a SINK chunk sender so the agent treats this as a streaming
+    // context (serve/TUI): without one, the agent streams the model's text
+    // deltas via `eprint!` straight to stderr. Inside the alternate-screen
+    // TUI, stderr writes land on the same terminal surface and overwrite the
+    // rendered frame — the AI text then bleeds across both the chat area and
+    // the input box. We drain the events here (the TUI renders only the final
+    // assistant message after the turn, fetched from the session below);
+    // their sole purpose is to suppress the stderr path. Restore the previous
+    // sender afterward so we don't disturb any caller-managed state.
+    let (sink_tx, mut sink_rx) =
+        tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    let prev_sender = agent.swap_chunk_sender(Some(sink_tx));
+    let result = agent.run(input).await;
+    // Drain any queued events so the channel drops cleanly, then restore.
+    while sink_rx.try_recv().is_ok() {}
+    agent.swap_chunk_sender(prev_sender);
+    let mut entries = Vec::new();
+
+    match result {
+        Ok(()) => {
+            if let Some(msg) = agent
+                .session()
+                .messages()
+                .iter()
+                .rev()
+                .find(|m| m.role == dtcloud_code_core::message::Role::Assistant)
+            {
+                entries.push(ChatEntry::assistant(msg.content.clone()));
+            }
+        }
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+            entries.push(ChatEntry::System("Cancelled.".to_string()));
+        }
+        Err(e) => {
+            entries.push(ChatEntry::System(format!("Error: {e}")));
+        }
+    }
+
+    Ok(entries)
+}
+
+/// Try to read an image from the system clipboard and save it.
+pub(crate) fn try_paste_clipboard_image() -> Option<String> {
+    let commands: &[(&str, &[&str])] = &[
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-o"],
+        ),
+        ("wl-paste", &["-t", "image/png"]),
+        ("pbpaste", &[]),
+    ];
+
+    for (cmd, args) in commands {
+        let output = std::process::Command::new(cmd).args(*args).output();
+        if let Ok(output) = output {
+            if output.status.success() && !output.stdout.is_empty() {
+                let data = &output.stdout;
+                if data.starts_with(b"\x89PNG")
+                    || data.starts_with(b"\xff\xd8")
+                    || data.starts_with(b"GIF8")
+                {
+                    if let Ok(path) =
+                        dtcloud_code_tool_builtin::read_image::save_clipboard_image(data)
+                    {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Refresh the data backing whichever `ChangesView` is active. Called on
+/// Ctrl+O open and on every Tab switch so the panel never shows a stale
+/// snapshot. Diff view re-fetches `git diff`; Files view re-fetches the
+/// changed-file list; Log view needs no refresh (recent_changes is updated
+/// after each agent turn already).
+pub(crate) fn refresh_changes_view(app: &mut App, agent: &dtcloud_code_core::agent::Agent) {
+    match app.changes_view {
+        ChangesView::Diff => {
+            app.diff_text = agent
+                .git_workflow
+                .as_ref()
+                .map(|wf| wf.diff())
+                .unwrap_or_default();
+        }
+        ChangesView::Files => {
+            app.files_list = agent
+                .git_workflow
+                .as_ref()
+                .map(|wf| wf.changed_files())
+                .unwrap_or_default();
+            // Clamp the selection to the new list so ↑↓ never overflows.
+            let max = app.files_list.len().saturating_sub(1);
+            if app.files_selected > max {
+                app.files_selected = max;
+            }
+        }
+        ChangesView::Log => {
+            // recent_changes is refreshed after each agent turn (see run_tui);
+            // no per-open fetch needed.
+        }
+    }
+}
+
+/// Discard the file highlighted in the Files view (`d` key). Calls
+/// `GitWorkflow::discard_file` for the selected path and surfaces the result
+/// to the chat transcript via `files_pending_msg` (so the user sees what
+/// happened even though the panel stays open). After discard, refreshes the
+/// file list and clamps the selection so the next ↑↓ is sane.
+pub(crate) fn discard_selected_file(app: &mut App, agent: &dtcloud_code_core::agent::Agent) {
+    if app.files_list.is_empty() {
+        return;
+    }
+    let sel = app
+        .files_selected
+        .min(app.files_list.len().saturating_sub(1));
+    let rel = app.files_list[sel].clone();
+    // Build an absolute path so `discard_file`'s external-path guard works
+    // (relative paths are kept as-is, which is fine inside the repo, but
+    // absolute is unambiguous).
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let abs = std::path::PathBuf::from(&rel);
+    let abs = if abs.is_absolute() {
+        abs
+    } else {
+        cwd.join(&rel)
+    };
+    let result = match agent.git_workflow.as_ref() {
+        Some(wf) => wf.discard_file(&abs),
+        None => Err("git workflow not configured".into()),
+    };
+    app.files_pending_msg = match result {
+        Ok(msg) => format!("[discard] {msg}"),
+        Err(e) => format!("[discard failed: {e}]"),
+    };
+    // Surface in the chat transcript so the user has a record after Esc.
+    app.entries
+        .push(ChatEntry::System(app.files_pending_msg.clone()));
+    app.files_pending_msg.clear();
+    // Refresh the file list (the discarded file should be gone) and clamp.
+    app.files_list = agent
+        .git_workflow
+        .as_ref()
+        .map(|wf| wf.changed_files())
+        .unwrap_or_default();
+    let max = app.files_list.len().saturating_sub(1);
+    if app.files_selected > max {
+        app.files_selected = max;
+    }
+}
+
+/// Refresh `app.git_branch` via `git rev-parse --abbrev-ref HEAD`.
+/// Cached shell-out (cheap; called at startup + after each turn). Empty when
+/// not in a git repo — mirrors Hermes' "workspace context" status field.
+pub(crate) fn refresh_git_branch(app: &mut App) {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output();
+    if let Ok(out) = out {
+        if out.status.success() {
+            app.git_branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return;
+        }
+    }
+    app.git_branch.clear();
+}
+
+/// Build a permission gate for the given preset (TUI /mode hot-switch).
+/// Mirrors `commands::build_permission_gate` but inline (that fn is private to
+/// the commands module). `--yolo` / yolo preset short-circuit to None (no gate).
+///
+/// Unlike the chat/serve/run paths, the TUI injects a `TuiApprover` — the
+/// modal-based approver that coordinates with the event loop via `pause`.
+/// Without this, an `Ask` decision would call the legacy blocking
+/// `prompt_approval` and deadlock against ratatui's raw mode (the original
+/// bug: build mode's bash approval never appeared).
+pub(crate) fn build_gate(
+    config: &dtcloud_code_config::Config,
+    yolo: bool,
+    preset: dtcloud_code_permission::ModePreset,
+    pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>> {
+    if yolo
+        || (preset.sandbox == dtcloud_code_permission::SandboxMode::DangerFullAccess
+            && preset.approval == dtcloud_code_permission::ApprovalPolicy::Never)
+    {
+        return None;
+    }
+    // Dual-axis breakdown (Tier 5A): edit auto + command ask for OnRequest.
+    let (mode, edit_mode, bash_mode) = dtcloud_code_permission::resolve_dual_modes(
+        preset.approval,
+        &config.permissions.edit_mode,
+        &config.permissions.command_mode,
+    );
+    let policy = dtcloud_code_permission::policy_from_config_dual(
+        mode,
+        edit_mode,
+        bash_mode,
+        &config.permissions.deny,
+        &config.permissions.allow,
+        &config.permissions.ask,
+    );
+    Some(std::sync::Arc::new(
+        dtcloud_code_permission::Gate::with_approver(
+            policy,
+            Some(std::sync::Arc::new(crate::tui::approver::TuiApprover::new(
+                pause,
+            ))),
+        ),
+    ))
+}
+
+/// Build a network egress sandbox for the given preset (TUI /mode hot-switch).
+pub(crate) fn build_network_sandbox(
+    config: &dtcloud_code_config::Config,
+    sandbox_mode: dtcloud_code_permission::SandboxMode,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>> {
+    let nc = &config.network;
+    let default_mode = dtcloud_code_permission::NetworkMode::for_sandbox_mode(sandbox_mode);
+    let policy = dtcloud_code_permission::NetworkPolicy::from_config(
+        &nc.mode,
+        default_mode,
+        &nc.allowed_schemes,
+        &nc.allowed_hosts,
+        &nc.denied_hosts,
+    );
+    Some(std::sync::Arc::new(policy))
+}
+
+/// Try to paste text from the system clipboard.
+///
+/// Uses `xclip` (X11), `wl-paste` (Wayland), or `powershell` (Windows) via
+/// `sh -c`. Returns `None` when no clipboard tool is available or the clipboard
+/// is empty. Preserves all whitespace including spaces, tabs and newlines.
+pub(crate) fn paste_text_from_clipboard() -> Option<String> {
+    let cmds = [
+        "xclip -selection clipboard -o 2>/dev/null",
+        "wl-paste 2>/dev/null",
+        "powershell.exe -NoProfile -Command Get-Clipboard 2>/dev/null",
+    ];
+    for cmd in &cmds {
+        if let Ok(out) = std::process::Command::new("sh").arg("-c").arg(cmd).output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout).to_string();
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+    use dtcloud_code_core::provider::{Chunk, Provider, Request};
+    use dtcloud_code_core::quota_log::UsageLog;
+    use dtcloud_code_core::tool::Registry;
+    use std::collections::HashMap;
+
+    /// C3 regression: the agent built for `/bg` and `/distill` background
+    /// tasks must inherit the parent's `QuotaConfig`. Pre-C3 it was hard-coded
+    /// to `QuotaConfig::default()` and silently bypassed the user's
+    /// `[quota.*]` enforcement gate. This test asserts the propagated config
+    /// survives end-to-end into the spawned Agent's `AgentConfig.quota`.
+    #[tokio::test]
+    async fn background_agent_inherits_parent_quota_config() {
+        struct NoopProvider;
+        #[async_trait]
+        impl Provider for NoopProvider {
+            fn name(&self) -> &str { "noop" }
+            fn model(&self) -> &str { "noop-model" }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
+            ) -> dtcloud_code_core::error::Result<tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>>
+            {
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        // Build a parent quota with enforcement ON and a known model cap.
+        let mut models = HashMap::new();
+        models.insert(
+            "noop-model".to_string(),
+            ModelQuota {
+                window: WindowType::Rolling,
+                window_hours: 1,
+                tokens_per_window: 9_999,
+                weekly_tokens: Some(99_999),
+            },
+        );
+        let parent_quota = QuotaConfig {
+            quota_enforcement: true,
+            models,
+        };
+        let quota_config = Arc::new(parent_quota.clone());
+        let dir = tempfile::TempDir::new().unwrap();
+        let quota_log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+
+        let provider: Arc<dyn Provider> = Arc::new(NoopProvider);
+        let registry = Arc::new(Registry::new());
+
+        // The exact helper the `/bg` and `/distill` spawn sites use.
+        let bg = build_background_agent(
+            Arc::clone(&provider),
+            Arc::clone(&registry),
+            Arc::clone(&quota_config),
+            Arc::clone(&quota_log),
+            "system prompt for bg".to_string(),
+        );
+
+        // Inherited enforcement flag and per-model cap must match the parent
+        // exactly. Use the public `quota_config()` accessor (C3) so the
+        // assertion works without reaching into private fields.
+        let roundtrip = bg.quota_config();
+        assert!(roundtrip.quota_enforcement, "enforcement must propagate");
+        assert_eq!(
+            roundtrip.models.get("noop-model").map(|m| m.tokens_per_window),
+            Some(9_999),
+            "tokens_per_window must propagate"
+        );
+        assert_eq!(
+            roundtrip.models.get("noop-model").and_then(|m| m.weekly_tokens),
+            Some(99_999),
+            "weekly_tokens must propagate"
+        );
+        // And the log must be attached (Round-2 fix is preserved alongside
+        // the new C3 propagation).
+        assert!(bg.quota_log().is_some(), "quota_log must remain attached");
+    }
+
+    /// C3 regression: when the parent's quota has `quota_enforcement = false`
+    /// (the default), the spawned background agent's config must match —
+    /// i.e. the helper faithfully forwards whatever it gets. This guards
+    /// against a "fix" that hard-coded enforcement=true in the helper.
+    #[test]
+    fn background_agent_forwards_default_quota_unchanged() {
+        let quota_config = Arc::new(QuotaConfig::default());
+        let dir = tempfile::TempDir::new().unwrap();
+        let quota_log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+
+        struct NoopProvider;
+        #[async_trait]
+        impl Provider for NoopProvider {
+            fn name(&self) -> &str { "noop" }
+            fn model(&self) -> &str { "noop-model" }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: tokio_util::sync::CancellationToken,
+            ) -> dtcloud_code_core::error::Result<tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>>
+            {
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                drop(tx);
+                Ok(rx)
+            }
+        }
+
+        let provider: Arc<dyn Provider> = Arc::new(NoopProvider);
+        let registry = Arc::new(Registry::new());
+        let bg = build_background_agent(
+            Arc::clone(&provider),
+            Arc::clone(&registry),
+            Arc::clone(&quota_config),
+            Arc::clone(&quota_log),
+            String::new(),
+        );
+        assert!(!bg.quota_config().quota_enforcement);
+        assert!(bg.quota_config().models.is_empty());
+    }
+}
