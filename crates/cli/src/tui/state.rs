@@ -622,6 +622,8 @@ pub struct App {
     pub file_explorer_selected: usize,
     /// Expanded directories in the file explorer.
     pub expanded_dirs: HashSet<String>,
+    /// Whether model auto-routing is enabled (/route or /model auto).
+    pub routing_enabled: bool,
 }
 
 impl Default for App {
@@ -677,6 +679,7 @@ impl App {
             file_explorer_focused: false,
             file_explorer_selected: 0,
             expanded_dirs: HashSet::new(),
+            routing_enabled: false,
         }
     }
 

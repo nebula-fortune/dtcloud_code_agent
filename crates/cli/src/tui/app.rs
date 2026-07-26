@@ -1455,6 +1455,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             && !user_input.starts_with("/loop")
                             && !user_input.starts_with("/app")
                             && !user_input.starts_with("/usage")
+                            && !user_input.starts_with("/route")
+                            && !user_input.starts_with("/model")
                             && !matches!(user_input.as_str(), "/undo" | "/diff" | "/changes")
                         {
                             let result = match user_input.as_str() {
@@ -1470,7 +1472,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     msg.push_str("  /mode [name]      — 切换执行模式 (plan/build/auto/yolo)\n");
                                     msg.push_str("  /agent [name]     — 切换 agent identity\n");
                                     msg.push_str("  /plan [task]      — Plan/Build 双主代理\n");
-                                    msg.push_str("  /model [name]     — 切换模型\n");
+                                    msg.push_str("  /model [name|auto] — 切换模型 (/model auto 自动路由)\n");
+                                    msg.push_str("  /route [auto|off]   — 模型自动路由开关\n");
                                     msg.push_str("  /effort [level]   — 切换 reasoning 强度\n");
                                     msg.push_str("  /add-dir [path]   — 添加额外可写目录\n");
                                     msg.push_str("  /cost             — 显示 token 统计\n");
@@ -1593,6 +1596,34 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                             });
                                             format!("\x1b[1;36m♻ 循环启动: \"{prompt}\" (最多{max}轮)\x1b[0m")
                                         }
+                                    }
+                                }
+                                s if s == "/route" || s.starts_with("/route ") => {
+                                    let args = s.strip_prefix("/route").unwrap_or("").trim();
+                                    match args {
+                                        "" | "help" => "\x1b[1m/route — 模型自动路由\x1b[0m\n  /route auto    启用\n  /route off     禁用\n  /route status  状态".to_string(),
+                                        "auto" | "on" => {
+                                            app.routing_enabled = true;
+                                            "\x1b[1;36m模型路由已启用\x1b[0m — 任务类型自动选择模型 (配置: config.toml [routing])".to_string()
+                                        }
+                                        "off" => { app.routing_enabled = false; "\x1b[33m模型路由已禁用\x1b[0m".to_string() }
+                                        "status" => {
+                                            if app.routing_enabled { "\x1b[1;36m路由: 启用\x1b[0m".to_string() }
+                                            else { "\x1b[33m路由: 禁用\x1b[0m".to_string() }
+                                        }
+                                        _ => "\x1b[33m用法: /route auto|off|status\x1b[0m".to_string(),
+                                    }
+                                }
+                                s if s == "/model" || s.starts_with("/model ") => {
+                                    let args = s.strip_prefix("/model").unwrap_or("").trim();
+                                    if args == "auto" {
+                                        app.routing_enabled = true;
+                                        "\x1b[1;36m/model auto — 已启用自动路由\x1b[0m".to_string()
+                                    } else if args.is_empty() {
+                                        let current = agent.model_override().unwrap_or("(default)");
+                                        format!("当前模型: \x1b[36m{current}\x1b[0m")
+                                    } else {
+                                        "\x1b[33m模型切换请在 config.toml [providers] 段配置后使用 /model auto\x1b[0m".to_string()
                                     }
                                 }
                                 "/app" => {
