@@ -80,6 +80,21 @@ impl Agent {
             }
             step += 1;
 
+            // ── Model routing ──
+            // On the first LLM round of each turn, auto-select the best model
+            // based on task type detection from the original user input.
+            // Subsequent rounds (tool call follow-ups) reuse the routed model.
+            if step == 0
+                && self.routing_config.enabled
+                && self.model_override.is_none()
+            {
+                if let Some(routed_model) =
+                    crate::model_routing::route_model(&self.routing_config, input)
+                {
+                    self.model_override = Some(routed_model);
+                }
+            }
+
             // Capture the current registry version for stale-rejection.
             // If a tool is registered/unregistered between now and when the
             // model's tool call arrives, the tool schemas the model saw no

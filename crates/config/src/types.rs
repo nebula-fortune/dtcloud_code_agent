@@ -97,6 +97,12 @@ pub struct Config {
     /// written to disk instead of being sent inline to the LLM.
     #[serde(default)]
     pub output: OutputConfig,
+
+    /// Model routing configuration. When enabled, different task types
+    /// (plan/code/review/explain) are automatically routed to different
+    /// models. Eliminates manual /model switching. 对标 oh-my-openagent.
+    #[serde(default)]
+    pub routing: RoutingConfig,
 }
 
 /// Managed output configuration — 对标 OpenCode V2 output bounding.
@@ -126,6 +132,48 @@ impl Default for OutputConfig {
         Self {
             retention_threshold_bytes: 0,
             output_dir: default_output_dir(),
+        }
+    }
+}
+
+/// Model routing configuration. When enabled, automatically selects the
+/// appropriate model based on task type detection from the user's prompt.
+/// 对标 oh-my-openagent model routing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoutingConfig {
+    /// Whether automatic model routing is enabled.
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Per-task-type routing rules.
+    #[serde(default)]
+    pub rules: RoutingRules,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RoutingRules {
+    /// Model for planning/architecture tasks (设计、架构、规划).
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// Model for coding tasks (编写、修改、重构代码).
+    #[serde(default)]
+    pub code: Option<String>,
+    /// Model for review/audit tasks (审查、检查、安全审计).
+    #[serde(default)]
+    pub review: Option<String>,
+    /// Model for explanation/analysis tasks (解释、分析、问答).
+    #[serde(default)]
+    pub explain: Option<String>,
+    /// Default model when no rule matches.
+    #[serde(default)]
+    pub default: Option<String>,
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            rules: RoutingRules::default(),
         }
     }
 }

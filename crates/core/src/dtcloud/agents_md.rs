@@ -510,7 +510,7 @@ from . import controllers
 }
 
 /// 截取内容到第一个二级标题之前（用于摘要）。
-fn trim_to_first_section(content: &str) -> String {
+pub(super) fn trim_to_first_section(content: &str) -> String {
     let mut lines = content.lines();
     let mut result = Vec::new();
     for line in &mut lines {

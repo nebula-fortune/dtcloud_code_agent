@@ -1685,6 +1685,7 @@ pub enum UpdateStatus {
 
 #[cfg(test)]
 mod tests {
+    use super::agents_md::trim_to_first_section;
     use super::*;
     use tempfile::TempDir;
 

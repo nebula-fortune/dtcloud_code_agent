@@ -8,6 +8,7 @@ pub(crate) use crate::sandbox::FileSandbox;
 pub(crate) use crate::session::Session;
 use crate::tool::Registry;
 use dtcloud_code_config::OutputConfig;
+use dtcloud_code_config::RoutingConfig;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -246,6 +247,9 @@ pub struct Agent {
     /// output exceeds `retention_threshold_bytes`, the full content is saved
     /// to disk and only a summary is sent inline to the LLM.
     pub(crate) output_config: OutputConfig,
+    /// Model routing config. When enabled, automatically selects the model
+    /// based on task type detection from the user's prompt before each turn.
+    pub(crate) routing_config: RoutingConfig,
 }
 
 impl Agent {
@@ -255,6 +259,14 @@ impl Agent {
     /// stats + path) is sent to the LLM inline.
     pub fn with_output_config(mut self, output: OutputConfig) -> Self {
         self.output_config = output;
+        self
+    }
+
+    /// Enable model routing with the given config. When enabled, the agent
+    /// automatically selects the appropriate model based on task type detected
+    /// from the user's prompt before each turn.
+    pub fn with_routing(mut self, routing: RoutingConfig) -> Self {
+        self.routing_config = routing;
         self
     }
 }

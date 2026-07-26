@@ -27,6 +27,7 @@ pub mod loop_guard;
 pub mod loop_mode;
 
 pub mod message;
+pub mod model_routing;
 pub mod network;
 pub mod plan;
 pub mod plugin_install;

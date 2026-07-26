@@ -74,5 +74,7 @@ pub(crate) fn empty_state(
         captured_registry_version: std::sync::atomic::AtomicU64::new(0),
         // managed output: save large tool results to disk
         output_config: dtcloud_code_config::OutputConfig::default(),
+        // model routing: auto-select model by task type
+        routing_config: dtcloud_code_config::RoutingConfig::default(),
     }
 }
