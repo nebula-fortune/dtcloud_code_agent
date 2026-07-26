@@ -13,6 +13,7 @@
 //! - explain: 解释、分析、是什么、为什么、如何
 
 use dtcloud_code_config::RoutingConfig;
+#[cfg(test)]
 use dtcloud_code_config::RoutingRules;
 
 /// Detected task category from a user prompt.

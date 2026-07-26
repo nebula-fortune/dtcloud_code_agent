@@ -140,6 +140,7 @@ impl Default for OutputConfig {
 /// appropriate model based on task type detection from the user's prompt.
 /// 对标 oh-my-openagent model routing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
 pub struct RoutingConfig {
     /// Whether automatic model routing is enabled.
     #[serde(default)]
@@ -169,14 +170,6 @@ pub struct RoutingRules {
     pub default: Option<String>,
 }
 
-impl Default for RoutingConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            rules: RoutingRules::default(),
-        }
-    }
-}
 
 /// 飞书（Feishu/Lark）Bot 配置。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
