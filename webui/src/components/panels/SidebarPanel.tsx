@@ -1,3 +1,4 @@
+import { useState, useEffect } from "react";
 import { Icon } from "../common/Icons";
 import type { SidebarPanel as SP } from "../../types";
 
@@ -27,48 +28,153 @@ export function SidebarPanel({ panel }: Props) {
     case "settings":
       return <SettingsPanel />;
     default:
-      return <PlannedPanel label={panel} />;
+      return <div className="p-3 text-xs text-content-4">Panel: {panel}</div>;
   }
 }
 
+// ── File Explorer (fetches from /api/files) ──
+
+interface FileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+}
+
 function FileExplorer() {
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    fetch("/api/files", { credentials: "include" })
+      .then((r) => r.json())
+      .then((data) => {
+        setFiles(data.files ?? []);
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
+  }, []);
+
+  const toggleDir = (path: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
   return (
     <div className="p-3">
       <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">
         <Icon name="files" size={14} />
-        <span>Project Files</span>
+        <span>Files</span>
+        {loading && <span className="ml-auto text-content-4 animate-pulse">...</span>}
       </div>
-      <div className="space-y-1">
-        <FolderItem name="addons" open />
-        <FolderItem name="addons_ai" />
-        <FolderItem name="webui" />
-        <FolderItem name="crates" />
-        <FileItem name="AGENTS.md" />
-        <FileItem name="ROADMAP.md" />
-        <FileItem name="Cargo.toml" />
-      </div>
-      <p className="text-xs text-content-4 mt-4 border-t border-border-1 pt-3">
-        File tree loads from the server when connected.
-      </p>
+      {loading ? (
+        <div className="space-y-1">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="h-4 shimmer rounded" />
+          ))}
+        </div>
+      ) : files.length === 0 ? (
+        <p className="text-xs text-content-4">No files found.</p>
+      ) : (
+        <div className="space-y-0.5">
+          {files.map((f) => (
+            <div
+              key={f.path}
+              className={`text-sm cursor-pointer hover:text-content transition-colors flex items-center gap-1 ${
+                f.is_dir ? "text-content-2" : "text-content-3"
+              }`}
+              onClick={() => f.is_dir && toggleDir(f.path)}
+            >
+              <Icon
+                name={f.is_dir ? (expanded.has(f.path) ? "folder" : "folder") : "file"}
+                size={14}
+                className={f.is_dir ? "text-warning" : "text-content-4"}
+              />
+              <span>{f.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function FolderItem({ name, open }: { name: string; open?: boolean }) {
+// ── Skills Panel (fetches from /api/skills) ──
+
+interface SkillEntry {
+  name: string;
+}
+
+function SkillsPanel() {
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
+
+  useEffect(() => {
+    fetch("/api/skills", { credentials: "include" })
+      .then((r) => r.json())
+      .then((data) => setSkills(data.skills ?? []))
+      .catch(() => {});
+  }, []);
+
   return (
-    <div className="text-sm text-content-2 hover:text-content cursor-pointer">
-      <span className="mr-1 text-content-4">{open ? "▾" : "▸"}</span>
-      <Icon name="folder" size={14} className="inline mr-1 text-warning" />
-      {name}
+    <div className="p-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Skills</h3>
+      {skills.length === 0 ? (
+        <p className="text-xs text-content-4">No skills loaded. Add SKILL.md files to .dtcloud-code/skills/.</p>
+      ) : (
+        skills.map((s) => (
+          <div key={s.name} className="mb-1 p-2 rounded bg-surface-2 hover:bg-surface-3 cursor-pointer transition-colors">
+            <div className="text-sm text-content font-mono">{s.name}</div>
+          </div>
+        ))
+      )}
     </div>
   );
 }
 
-function FileItem({ name }: { name: string }) {
+// ── MCP Plugins (fetches from /api/plugins) ──
+
+interface PluginEntry {
+  name: string;
+  command: string;
+}
+
+function McpPanel() {
+  const [plugins, setPlugins] = useState<PluginEntry[]>([]);
+
+  useEffect(() => {
+    fetch("/api/plugins", { credentials: "include" })
+      .then((r) => r.json())
+      .then((data) => setPlugins(data.plugins ?? []))
+      .catch(() => {});
+  }, []);
+
   return (
-    <div className="text-sm text-content-2 hover:text-content cursor-pointer pl-5">
-      <Icon name="file" size={14} className="inline mr-1 text-content-4" />
-      {name}
+    <HelpPanel label="MCP Plugins" text="Configure in ~/.dtcloud-code/config.toml [plugins] section.">
+      {plugins.length > 0 && (
+        <div className="mt-2 space-y-1">
+          {plugins.map((p) => (
+            <div key={p.name} className="text-xs text-content-3 font-mono">
+              {p.name}
+            </div>
+          ))}
+        </div>
+      )}
+    </HelpPanel>
+  );
+}
+
+// ── Static placeholder panels ──
+
+function HelpPanel({ label, text, children }: { label: string; text: string; children?: React.ReactNode }) {
+  return (
+    <div className="p-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">{label}</h3>
+      <p className="text-xs text-content-4">{text}</p>
+      {children}
     </div>
   );
 }
@@ -87,88 +193,34 @@ function SearchPanel() {
 }
 
 function GitPanel() {
-  return (
-    <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Git Changes</h3>
-      <p className="text-xs text-content-4">Git status loads when connected to a project session.</p>
-    </div>
-  );
-}
-
-function SkillsPanel() {
-  return (
-    <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Skills</h3>
-      {[
-        { name: "code-review", desc: "Code review checklist" },
-        { name: "security-reviewer", desc: "Security audit" },
-        { name: "dtcloud-module-dev", desc: "DTCloud module scaffolding" },
-        { name: "odoo-best-practices", desc: "Odoo/DTCloud best practices" },
-      ].map((s) => (
-        <div key={s.name} className="mb-2 p-2 rounded bg-surface-2 hover:bg-surface-3 cursor-pointer transition-colors">
-          <div className="text-sm text-content">{s.name}</div>
-          <div className="text-xs text-content-4">{s.desc}</div>
-        </div>
-      ))}
-    </div>
-  );
+  return <HelpPanel label="Git Changes" text="Git status loads when connected to a project session." />;
 }
 
 function RulesPanel() {
-  return (
-    <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Project Rules</h3>
-      <p className="text-xs text-content-4">Coding conventions from AGENTS.md and .dtcloud-code.md are active.</p>
-    </div>
-  );
+  return <HelpPanel label="Project Rules" text="Coding conventions from AGENTS.md and .dtcloud-code.md are active." />;
 }
 
 function MemoriesPanel() {
-  return (
-    <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Memories</h3>
-      <p className="text-xs text-content-4">Cross-session memory persists important context. Use /remember in chat.</p>
-    </div>
-  );
-}
-
-function McpPanel() {
-  return (
-    <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">MCP Plugins</h3>
-      <p className="text-xs text-content-4">Plugin list loads from ~/.dtcloud-code/config.toml.</p>
-    </div>
-  );
+  return <HelpPanel label="Memories" text="Cross-session memory persists important context. Use /remember in chat." />;
 }
 
 function ToolsPanel() {
+  const tools = [
+    "read_file", "write_file", "edit_file", "Bash", "grep", "glob",
+    "list_symbols", "web_search", "lsp_query", "subagent", "repo_map",
+  ];
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Built-in Tools</h3>
-      {[
-        "read_file", "write_file", "edit_file", "Bash", "grep", "glob",
-        "list_symbols", "web_search", "lsp_query", "subagent",
-      ].map((t) => (
-        <div key={t} className="text-xs font-mono text-content-3 py-0.5">{t}</div>
-      ))}
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Tools ({tools.length})</h3>
+      <div className="space-y-0.5">
+        {tools.map((t) => (
+          <div key={t} className="text-xs font-mono text-content-3 py-0.5">{t}</div>
+        ))}
+      </div>
     </div>
   );
 }
 
 function SettingsPanel() {
-  return (
-    <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Settings</h3>
-      <p className="text-xs text-content-4">Configuration from ~/.dtcloud-code/config.toml.</p>
-    </div>
-  );
-}
-
-function PlannedPanel({ label }: { label: string }) {
-  return (
-    <div className="p-3">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-content-4 mb-3">{label}</h2>
-      <p className="text-xs text-content-4">This panel is available via the TUI or desktop app.</p>
-    </div>
-  );
+  return <HelpPanel label="Settings" text="Configuration from ~/.dtcloud-code/config.toml." />;
 }
