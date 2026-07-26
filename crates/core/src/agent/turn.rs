@@ -80,17 +80,32 @@ impl Agent {
             }
             step += 1;
 
-            // ── Model routing ──
+            // ── Quota-aware model routing ──
             // On the first LLM round of each turn, auto-select the best model
-            // based on task type detection from the original user input.
-            // Subsequent rounds (tool call follow-ups) reuse the routed model.
+            // based on task type + remaining token quota. Models over quota
+            // are automatically skipped; falls back to default → provider default.
             if step == 0
                 && self.routing_config.enabled
                 && self.model_override.is_none()
             {
-                if let Some(routed_model) =
-                    crate::model_routing::route_model(&self.routing_config, input)
-                {
+                let quota_check = |model: &str| -> bool {
+                    if let Some(ref enforcer) = self.quota_enforcer {
+                        // Create a temporary enforcer for the candidate model
+                        let candidate_enforcer = crate::quota_log::QuotaEnforcer::new(
+                            enforcer.config().clone(),
+                            enforcer.log().clone(),
+                            model,
+                        );
+                        candidate_enforcer.is_over_quota()
+                    } else {
+                        false // no quota config → no limit
+                    }
+                };
+                if let Some(routed_model) = crate::model_routing::route_model_quota_aware(
+                    &self.routing_config,
+                    input,
+                    quota_check,
+                ) {
                     self.model_override = Some(routed_model);
                 }
             }

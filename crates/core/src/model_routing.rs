@@ -4,6 +4,8 @@
 //! (plan/code/review/explain)，按 `[routing]` 配置段选择合适的模型，免去手动
 //! `/model` 切换。
 //!
+//! 额度感知: 当选定的模型超过 token 配额时，自动降级到 fallback 模型。
+//!
 //! 检测逻辑基于关键词匹配（轻量级，无需额外 LLM 调用）：
 //! - plan:   设计、架构、规划、方案、重构方案
 //! - code:   编写、修改、实现、修复、添加、创建
@@ -88,13 +90,63 @@ pub fn route_model(config: &RoutingConfig, prompt: &str) -> Option<String> {
         return None;
     }
     let category = classify_task(prompt);
-    match category {
+    let preferred = match category {
         TaskCategory::Plan => config.rules.plan.clone(),
         TaskCategory::Code => config.rules.code.clone(),
         TaskCategory::Review => config.rules.review.clone(),
         TaskCategory::Explain => config.rules.explain.clone(),
+    };
+    preferred.or_else(|| config.rules.default.clone())
+}
+
+/// Quota-aware model routing. Checks whether the preferred model has
+/// remaining token quota. If over quota, falls back to the default model.
+/// If default is also exhausted, returns `None` (use whatever model the
+/// agent already has — avoids routing into a dead-end).
+///
+/// `is_model_over_quota(model_name: &str) -> bool` should return true
+/// when the given model has exceeded its configured quota.
+pub fn route_model_quota_aware(
+    config: &RoutingConfig,
+    prompt: &str,
+    is_model_over_quota: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if !config.enabled {
+        return None;
     }
-    .or_else(|| config.rules.default.clone())
+    let category = classify_task(prompt);
+    let preferred = match category {
+        TaskCategory::Plan => config.rules.plan.clone(),
+        TaskCategory::Code => config.rules.code.clone(),
+        TaskCategory::Review => config.rules.review.clone(),
+        TaskCategory::Explain => config.rules.explain.clone(),
+    };
+    let default = config.rules.default.clone();
+
+    // Try preferred model first
+    if let Some(ref model) = preferred {
+        if !is_model_over_quota(model) {
+            return preferred;
+        }
+        tracing::info!(
+            category = category.as_str(),
+            preferred = %model,
+            "routing: preferred model over quota, falling back",
+        );
+    }
+    // Try default model
+    if let Some(ref model) = default {
+        if !is_model_over_quota(model) {
+            return default;
+        }
+        tracing::info!(
+            category = category.as_str(),
+            default = %model,
+            "routing: default model also over quota, using provider default",
+        );
+    }
+    // Both exhausted — let the agent use whatever model it has
+    None
 }
 
 #[cfg(test)]
@@ -143,6 +195,22 @@ mod tests {
     }
 
     #[test]
+    fn route_quota_aware_uses_preferred_when_available() {
+        let config = RoutingConfig {
+            enabled: true,
+            rules: RoutingRules {
+                plan: Some("claude-sonnet".into()),
+                code: None,
+                review: None,
+                explain: None,
+                default: None,
+            },
+        };
+        let result = route_model_quota_aware(&config, "设计架构", |_model| false);
+        assert_eq!(result, Some("claude-sonnet".into()));
+    }
+
+    #[test]
     fn route_returns_matching_model() {
         let config = RoutingConfig {
             enabled: true,
@@ -156,6 +224,40 @@ mod tests {
         };
         assert_eq!(route_model(&config, "设计数据库"), Some("claude-sonnet".into()));
         assert_eq!(route_model(&config, "fix the bug"), Some("deepseek-chat".into()));
-        assert_eq!(route_model(&config, "解释一段代码的作用"), Some("deepseek-chat".into())); // explain→None→default
+        assert_eq!(route_model(&config, "解释一段代码的作用"), Some("deepseek-chat".into()));
+    }
+
+    #[test]
+    fn route_quota_aware_falls_back_when_preferred_over_quota() {
+        let config = RoutingConfig {
+            enabled: true,
+            rules: RoutingRules {
+                code: Some("deepseek-chat".into()),
+                plan: Some("claude-sonnet".into()),
+                review: None,
+                explain: None,
+                default: Some("deepseek-chat".into()),
+            },
+        };
+        let result = route_model_quota_aware(&config, "设计数据库", |model| {
+            model == "claude-sonnet"
+        });
+        assert_eq!(result, Some("deepseek-chat".into()));
+    }
+
+    #[test]
+    fn route_quota_aware_returns_none_when_all_exhausted() {
+        let config = RoutingConfig {
+            enabled: true,
+            rules: RoutingRules {
+                code: Some("deepseek-chat".into()),
+                plan: None,
+                review: None,
+                explain: None,
+                default: Some("deepseek-chat".into()),
+            },
+        };
+        let result = route_model_quota_aware(&config, "fix bug", |_model| true);
+        assert_eq!(result, None);
     }
 }

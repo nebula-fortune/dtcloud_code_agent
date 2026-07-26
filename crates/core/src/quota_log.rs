@@ -72,6 +72,16 @@ impl QuotaEnforcer {
         }
     }
 
+    /// The quota configuration this enforcer was built from.
+    pub fn config(&self) -> &QuotaConfig {
+        &self.config
+    }
+
+    /// The usage log this enforcer reads from.
+    pub fn log(&self) -> &UsageLog {
+        &self.log
+    }
+
     /// Returns true when the rolling-window usage from the log already exceeds
     /// `quota.tokens_per_window` for this model. The log is the SINGLE source
     /// of truth — every `Chunk::Usage` is appended as one `UsageEntry`
