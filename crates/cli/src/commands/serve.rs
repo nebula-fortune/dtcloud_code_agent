@@ -224,6 +224,10 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
         .route("/api/modes", get(list_modes_handler))
         .route("/api/admin/stats", get(admin_stats_handler))
+        // WebUI sidebar panel endpoints
+        .route("/api/files", get(files_handler))
+        .route("/api/skills", get(skills_handler))
+        .route("/api/plugins", get(plugins_handler))
         .layer(axum::middleware::from_fn(crate::webui::require_session));
 
     // Asset router — accepts EITHER a valid session cookie OR an
@@ -303,6 +307,91 @@ async fn list_modes_handler() -> axum::Json<serde_json::Value> {
         })
         .collect();
     axum::Json(serde_json::json!({ "modes": modes }))
+}
+
+/// List project files for the WebUI file explorer sidebar panel.
+async fn files_handler(
+    _state: axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut files = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&cwd) {
+        // Only surface the top-level entries; deep tree via recursive listing
+        // would be too expensive for an HTTP endpoint.
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                // Skip hidden files/dirs and common build artifacts
+                if name.starts_with('.') || name == "target" || name == "node_modules" {
+                    continue;
+                }
+                let rel = path.strip_prefix(&cwd).unwrap_or(&path);
+                files.push(serde_json::json!({
+                    "name": name,
+                    "path": rel.display().to_string(),
+                    "is_dir": path.is_dir(),
+                }));
+            }
+        }
+    }
+    files.sort_by(|a, b| {
+        let a_dir = a["is_dir"].as_bool().unwrap_or(false);
+        let b_dir = b["is_dir"].as_bool().unwrap_or(false);
+        b_dir.cmp(&a_dir).then_with(|| {
+            a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or(""))
+        })
+    });
+    axum::Json(serde_json::json!({ "files": files }))
+}
+
+/// List loaded skills for the WebUI skills sidebar panel.
+async fn skills_handler(
+    _state: axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let mut skills = Vec::new();
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    // Standard skill directories
+    let dirs = vec![
+        format!("{home}/.dtcloud-code/skills"),
+        format!(".dtcloud-code/skills"),
+    ];
+    for dir in dirs {
+        let p = std::path::Path::new(&dir);
+        if let Ok(entries) = std::fs::read_dir(p) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let skill_md = path.join("SKILL.md");
+                    if skill_md.exists() {
+                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                            skills.push(serde_json::json!({
+                                "name": name,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    axum::Json(serde_json::json!({ "skills": skills }))
+}
+
+/// List configured MCP plugins.
+async fn plugins_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let plugins: Vec<serde_json::Value> = state
+        .config
+        .plugins
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "name": p.name,
+                "command": p.command,
+            })
+        })
+        .collect();
+    axum::Json(serde_json::json!({ "plugins": plugins }))
 }
 
 /// Switch mode.

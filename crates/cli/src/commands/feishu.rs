@@ -23,7 +23,7 @@ use std::sync::Arc;
 // ── Shared state for the Feishu webhook server ───────────────────────────────
 
 /// Feishu app credentials.
-#[allow(dead_code)] 回复路径（WIP，当前仅用 response_url）
+#[allow(dead_code)] // 回复路径（WIP，当前仅用 response_url）
 #[derive(Debug, Clone)]
 pub struct FeishuCreds {
     pub app_id: String,
@@ -91,19 +91,19 @@ impl AgentFactory for FeishuAgentFactory {
 #[derive(Clone)]
 pub struct FeishuAppState {
     pub manager: Arc<SessionManager>,
-    #[allow(dead_code)] 回复路径（WIP）
+    #[allow(dead_code)] // 回复路径（WIP）
     pub creds: FeishuCreds,
     pub client: reqwest::Client,
 }
 
 // ── Feishu API helpers ────────────────────────────────────────────────────────
 
-#[allow(dead_code)] 回复路径（WIP）
+#[allow(dead_code)] // 回复路径（WIP）
 const FEISHU_BASE_URL: &str = "https://open.feishu.cn/open-apis";
 
 /// Fetch a tenant_access_token using app_id + app_secret.
 /// Returns the token string on success.
-#[allow(dead_code)] 回复路径（WIP，当前仅用 response_url）
+#[allow(dead_code)] // 回复路径（WIP，当前仅用 response_url）
 pub async fn fetch_tenant_token(
     client: &reqwest::Client,
     creds: &FeishuCreds,
@@ -174,7 +174,7 @@ struct FeishuEvent {
     /// The message type (e.g. "text", "image", "file", "post").
     pub msg_type: String,
     /// The message_id (for reply via messages API if response_url unavailable).
-    #[allow(dead_code)] 回复路径（WIP）
+    #[allow(dead_code)] // 回复路径（WIP）
     pub message_id: Option<String>,
     /// The chat_id — used as the session key (one agent per Feishu chat/DM).
     pub chat_id: String,
