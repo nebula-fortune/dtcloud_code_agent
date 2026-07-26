@@ -72,7 +72,7 @@ regex = "1"
 tokio-stream = "0.1"
 tokio-util = "0.7"
 ratatui = "0.29"
-crossterm = "0.28"
+crossterm = "0.29"
 pulldown-cmark = { version = "0.12", default-features = false }
 unicode-width = "0.2"
 memchr = "2"
