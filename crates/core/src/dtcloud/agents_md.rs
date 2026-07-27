@@ -531,6 +531,29 @@ pub(super) fn trim_to_first_section(content: &str) -> String {
 /// 启动时通过 `--addons-path=addons,addons_ai` 同时加载两者。
 /// 目录不存在时自动创建（首次访问时），避免 agent ls 报错。
 pub fn dtcloud_addons_ai_dir() -> PathBuf {
+    // Prefer project-local addons_ai/ from the ORIGINAL working directory
+    // (before the agent may have changed dirs during execution).
+    // The agent session captures the project root at startup.
+    if let Ok(project_root) = std::env::var("DTCLOUD_CODE_PROJECT_ROOT") {
+        let local = PathBuf::from(&project_root).join("addons_ai");
+        if !local.exists() {
+            std::fs::create_dir_all(&local).ok();
+        }
+        return local;
+    }
+    // Fallback: check current dir and parent for project markers
+    if let Ok(cwd) = std::env::current_dir() {
+        for dir in [cwd.clone(), cwd.join("..")].iter() {
+            let local = dir.join("addons_ai");
+            if local.exists() || dir.join("dtcloud-code.toml").exists() || dir.join("AGENTS.md").exists() {
+                if !local.exists() {
+                    std::fs::create_dir_all(&local).ok();
+                }
+                return local;
+            }
+        }
+    }
+    // Final fallback: framework directory
     let dir = dtcloud_base_path().join("addons_ai");
     if !dir.exists() {
         std::fs::create_dir_all(&dir).ok();

@@ -27,6 +27,11 @@ pub(crate) fn empty_state(
     if !config.session_id.is_empty() {
         std::env::set_var("DTCLOUD_CODE_SESSION_ID", &config.session_id);
     }
+    // Capture the original project root so dtcloud_addons_ai_dir() can
+    // find the user's addons_ai/ even after the agent changes cwd.
+    if let Ok(cwd) = std::env::current_dir() {
+        std::env::set_var("DTCLOUD_CODE_PROJECT_ROOT", cwd);
+    }
     // Initialise the global message batcher on first agent construction.
     // Idempotent — repeated calls across many agents in serve/feishu/chat
     // are no-ops. Spawns one background task per process, lifetime tied
