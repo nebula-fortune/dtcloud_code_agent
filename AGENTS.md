@@ -480,7 +480,7 @@ record.write({
 | 类型 | 用途 | arch 根标签 |
 |------|------|------------|
 | `form` | 表单视图 | `<form>` |
-| `tree` | 列表视图 | `<tree>` / `<list>` |
+| `tree` / `list` | 列表视图 | `<list>` |
 | `kanban` | 看板视图 | `<kanban>` |
 | `calendar` | 日历视图 | `<calendar>` |
 | `pivot` | 数据透视表 | `<pivot>` |
@@ -524,9 +524,9 @@ record.write({
                     <notebook>
                         <page string="明细" name="lines">
                             <field name="line_ids">
-                                <tree editable="bottom">
+                                <list editable="bottom">
                                     <field name="name"/>
-                                </tree>
+                                </list>
                             </field>
                         </page>
                     </notebook>
@@ -671,7 +671,7 @@ def _onchange_author_id(self):
 <record id="action_library_book" model="ir.actions.act_window">
     <field name="name">图书</field>
     <field name="res_model">library.book</field>
-    <field name="view_mode">tree,form,kanban</field>
+    <field name="view_mode">list,form,kanban</field>
     <field name="domain">[('state', '=', 'published')]</field>
     <field name="context">{'default_state': 'draft'}</field>
     <field name="search_view_id" ref="view_library_book_search"/>

@@ -245,12 +245,16 @@ class {ClassName}(models.Model):
     // views/menu.xml
     let menu_xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<odoo>
+<dtcloud>
     <menuitem id="menu_{mod}_root" name="{mod}" sequence="10"/>
     <menuitem id="menu_{mod}_base" name="{mod}" parent="menu_{mod}_root" sequence="10"/>
-    <action id="action_{mod}_list" name="{mod}" model="{dot}" res_model="{dot}" view_mode="tree,form"/>
+    <record id="action_{mod}_list" model="ir.actions.act_window">
+        <field name="name">{mod}</field>
+        <field name="res_model">{dot}</field>
+        <field name="view_mode">list,form</field>
+    </record>
     <menuitem id="menu_{mod}_action" name="{mod}" parent="menu_{mod}_base" action="action_{mod}_list" sequence="10"/>
-</odoo>
+</dtcloud>
 "#,
         mod = module_name,
         dot = dot_name,
@@ -261,11 +265,11 @@ class {ClassName}(models.Model):
     // views/{module_name}_view.xml
     let view_xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<odoo>
-    <record id="view_{mod}_tree" model="ir.ui.view">
-        <field name="name">{mod}.tree</field>
+<dtcloud>
+    <record id="view_{mod}_list" model="ir.ui.view">
+        <field name="name">{mod}.list</field>
         <field name="model">{dot}</field>
-        <field name="arch" type="xml"><tree><field name="name"/></tree></field>
+        <field name="arch" type="xml"><list><field name="name"/></list></field>
     </record>
     <record id="view_{mod}_form" model="ir.ui.view">
         <field name="name">{mod}.form</field>
@@ -277,7 +281,7 @@ class {ClassName}(models.Model):
         <field name="model">{dot}</field>
         <field name="arch" type="xml"><search><field name="name"/></search></field>
     </record>
-</odoo>
+</dtcloud>
 "#,
         mod = module_name,
         dot = dot_name,
