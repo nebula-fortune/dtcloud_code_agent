@@ -153,6 +153,95 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             }
         }
 
+        // ── v18 静态预检：在昂贵的 odoo-bin 之前快速捕获常见错误 ──
+        let mut warnings = Vec::new();
+        let mut errors = Vec::new();
+
+        // 扫描所有 .py 文件：检查 from odoo import
+        let mut py_walker = tokio::fs::read_dir(&module_path).await;
+        if let Ok(mut entries) = py_walker {
+            // 递归收集 .py 文件（只扫一层子目录）
+            let mut py_files = Vec::new();
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let path = entry.path();
+                if path.extension().map_or(false, |e| e == "py") {
+                    py_files.push(path);
+                } else if path.is_dir() {
+                    if let Ok(mut sub) = tokio::fs::read_dir(&path).await {
+                        while let Ok(Some(sub_entry)) = sub.next_entry().await {
+                            let sp = sub_entry.path();
+                            if sp.extension().map_or(false, |e| e == "py") {
+                                py_files.push(sp);
+                            }
+                        }
+                    }
+                }
+            }
+            for pf in &py_files {
+                if let Ok(content) = tokio::fs::read_to_string(pf).await {
+                    if content.contains("from odoo import") || content.contains("import odoo") {
+                        let fname = pf.file_name().map_or("?".to_string(), |n| n.to_string_lossy().into_owned());
+                        errors.push(format!(
+                            "❌ {fname}: 使用了 `from odoo import` — DTCloud 必须用 `from dtcloud import`"
+                        ));
+                    }
+                }
+            }
+        }
+
+        // 扫描所有 .xml 文件：检查 <odoo>/<openerp> 根标签、<tree> 视图
+        let xml_dirs = ["views", "data", "security", "wizard", "report"];
+        for xml_dir in &xml_dirs {
+            let xml_path = module_path.join(xml_dir);
+            if let Ok(mut entries) = tokio::fs::read_dir(&xml_path).await {
+                while let Ok(Some(entry)) = entries.next_entry().await {
+                    let path = entry.path();
+                    if path.extension().map_or(false, |e| e == "xml") {
+                        if let Ok(content) = tokio::fs::read_to_string(&path).await {
+                            let fname = path
+                                .file_name()
+                                .map_or("?".to_string(), |n| n.to_string_lossy().into_owned());
+                            // 检查 <odoo> 或 <openerp> 根标签
+                            if content.contains("<odoo>") || content.contains("<openerp") {
+                                errors.push(format!(
+                                    "❌ {xml_dir}/{fname}: XML 根标签必须用 <dtcloud>（不能用 <odoo> 或 <openerp>）"
+                                ));
+                            }
+                            // 检查 <tree> 视图标签（v17+ 已重命名为 <list>）
+                            if content.contains("<tree>") || content.contains("<tree ") {
+                                warnings.push(format!(
+                                    "⚠️  {xml_dir}/{fname}: <tree> 在 DTCloud v18 中已重命名为 <list>"
+                                ));
+                            }
+                            // 检查 view_mode 中的 tree
+                            if content.contains("tree,form") || content.contains("tree,") {
+                                warnings.push(format!(
+                                    "⚠️  {xml_dir}/{fname}: view_mode 中的 'tree' 应改为 'list'"
+                                ));
+                            }
+                            // 检查 states= 属性（v17+ 已废弃）
+                            if content.contains("states=\"") {
+                                warnings.push(format!(
+                                    "⚠️  {xml_dir}/{fname}: states= 属性在 v17+ 已废弃，请用 invisible/readonly 替代"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 如果有硬错误，直接返回（不跑 odoo-bin）
+        if !errors.is_empty() {
+            let mut msg = String::from("静态预检失败，请修复以下问题：\n\n");
+            msg.push_str(&errors.join("\n"));
+            if !warnings.is_empty() {
+                msg.push_str("\n\n⚠️ 警告：\n");
+                msg.push_str(&warnings.join("\n"));
+            }
+            return Err(CoreError::ToolError(msg));
+        }
+
         // 检测 dev server 是否在运行（--dev=reload 模式的热重载不能替代 -u）
         // 说明：--dev=reload 只重载 Python 模块代码，不修改数据库表结构。
         // 当模型字段变更、depends 变更、新增模块时，必须用 -u（update）或 -i（install）

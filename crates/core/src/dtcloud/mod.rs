@@ -586,7 +586,6 @@ fn find_requirements(dtcloud_path: &Path) -> Option<PathBuf> {
         "requirements.txt",
         "requirements",
         "doc/requirements.txt",
-        "requirements.txt",
     ];
     for name in &candidates {
         let p = dtcloud_path.join(name);

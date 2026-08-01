@@ -852,7 +852,7 @@ fn generate_views_xml(model: &ModelDef) -> String {
         r#"<?xml version="1.0" encoding="utf-8"?>
 <dtcloud>
     <!-- 列表视图 -->
-    <record id="view_{mod}_tree" model="ir.ui.view">
+    <record id="view_{mod}_list" model="ir.ui.view">
         <field name="name">{mod}.list</field>
         <field name="model">{model}</field>
         <field name="arch" type="xml">
@@ -884,7 +884,7 @@ fn generate_views_xml(model: &ModelDef) -> String {
         <field name="model">{model}</field>
         <field name="arch" type="xml">
             <search>
-                <field name="name"/>
+                <field name="{search_field}"/>
             </search>
         </field>
     </record>
@@ -895,6 +895,7 @@ fn generate_views_xml(model: &ModelDef) -> String {
         tree_fields = tree_fields,
         form_fields = form_fields,
         o2m_fields = if o2m_fields.is_empty() { String::new() } else { format!("\n{o2m_fields}\n") },
+        search_field = simple_fields.first().map_or("id", |f| f.name.as_str()),
     )
 }
 
@@ -1705,7 +1706,7 @@ mod tests {
             "视图应包含 author_id 字段:\n{xml}"
         );
         // 必须声明三个标准视图（tree / form / search）
-        assert!(xml.contains("view_book_tree"), "缺少 tree 视图:\n{xml}");
+        assert!(xml.contains("view_book_list"), "缺少 list 视图:\n{xml}");
         assert!(xml.contains("view_book_form"), "缺少 form 视图:\n{xml}");
         assert!(
             xml.contains("view_book_search"),

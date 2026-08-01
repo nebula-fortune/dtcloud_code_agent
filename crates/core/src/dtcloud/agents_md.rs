@@ -97,15 +97,18 @@ from dtcloud import models, fields, api, _
 from odoo import models, fields, api, _
 ```
 
-### 2. XML 根标签（必须用 `<odoo>`，不能用 `<openerp>`）
+### 2. XML 根标签（必须用 `<dtcloud>`）
 
 ```xml
-<!-- ✅ 正确（DTCloud） -->
-<odoo>
+<!-- ✅ 正确（DTCloud 5.x） -->
+<dtcloud>
     <record id="view_model_form" model="ir.ui.view">...</record>
-</odoo>
+</dtcloud>
 
-<!-- ❌ 错误（旧版 Odoo 写法） -->
+<!-- ❌ 错误（Odoo 写法，RelaxNG 验证会失败） -->
+<odoo>...</odoo>
+
+<!-- ❌ 错误（旧版写法） -->
 <openerp><data>...</data></openerp>
 ```
 
@@ -260,12 +263,12 @@ records = self.search_fetch(domain, ['name', 'state'])
 
 ### 视图类型
 
-form / tree(列表) / kanban / calendar / pivot / graph / search / qweb
+form / list(列表) / kanban / calendar / pivot / graph / search / qweb
 
 ### 视图定义
 
 ```xml
-<odoo>
+<dtcloud>
     <record id="view_library_book_form" model="ir.ui.view">
         <field name="name">library.book.form</field>
         <field name="model">library.book</field>
@@ -287,12 +290,12 @@ form / tree(列表) / kanban / calendar / pivot / graph / search / qweb
     <record id="action_library_book" model="ir.actions.act_window">
         <field name="name">图书</field>
         <field name="res_model">library.book</field>
-        <field name="view_mode">tree,form</field>
+        <field name="view_mode">list,form</field>
     </record>
 
     <menuitem id="menu_library_root" name="图书管理" sequence="10"/>
     <menuitem id="menu_library_book" name="图书" parent="menu_library_root" action="action_library_book" sequence="10"/>
-</odoo>
+</dtcloud>
 ```
 
 ### xpath position 取值
