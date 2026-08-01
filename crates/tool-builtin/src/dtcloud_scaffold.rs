@@ -850,15 +850,15 @@ fn generate_views_xml(model: &ModelDef) -> String {
 
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<odoo>
+<dtcloud>
     <!-- 列表视图 -->
     <record id="view_{mod}_tree" model="ir.ui.view">
-        <field name="name">{mod}.tree</field>
+        <field name="name">{mod}.list</field>
         <field name="model">{model}</field>
         <field name="arch" type="xml">
-            <tree>
+            <list>
 {tree_fields}
-            </tree>
+            </list>
         </field>
     </record>
 
@@ -888,7 +888,7 @@ fn generate_views_xml(model: &ModelDef) -> String {
             </search>
         </field>
     </record>
-</odoo>
+</dtcloud>
 "#,
         mod = xml_escape(file_name),
         model = xml_escape(model_name),
@@ -916,7 +916,7 @@ fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> Stri
             r#"    <record id="{action_id}" model="ir.actions.act_window">
         <field name="name">{label}</field>
         <field name="res_model">{model_name}</field>
-        <field name="view_mode">tree,form</field>
+        <field name="view_mode">list,form</field>
     </record>
     <menuitem id="{menu_id}" name="{label}" parent="{root_id}" action="{action_id}" sequence="10"/>
 
@@ -936,10 +936,10 @@ fn generate_menus_xml(module: &str, _summary: &str, models: &[ModelDef]) -> Stri
     };
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<odoo>
+<dtcloud>
     <menuitem id="{root_id}" name="{root_label}" sequence="10"/>
 
-{menu_items}</odoo>
+{menu_items}</dtcloud>
 "#,
         root_id = xml_escape(&root_id),
         root_label = xml_escape(&root_label_raw),
@@ -1676,15 +1676,15 @@ mod tests {
     }
 
     #[test]
-    fn generates_view_xml_with_odoo_root() {
-        // 生成模型视图 XML → 必须用 <odoo> 根标签（不是 <openerp>）并包含字段。
+    fn generates_view_xml_with_dtcloud_root() {
+        // 生成模型视图 XML → 必须用 <dtcloud> 根标签（DTCloud 5.x）
         let model = make_book_model();
         let xml = generate_views_xml(&model);
 
-        // DTCloud 合规：根标签必须是 <odoo>
+        // DTCloud 合规：根标签必须是 <dtcloud>
         assert!(
-            xml.contains("<odoo>"),
-            "视图根标签必须是 <odoo>:\n{xml}"
+            xml.contains("<dtcloud>"),
+            "视图根标签必须是 <dtcloud>:\n{xml}"
         );
         assert!(
             !xml.contains("<openerp"),

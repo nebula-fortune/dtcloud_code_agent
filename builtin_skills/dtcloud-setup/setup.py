@@ -167,6 +167,14 @@ def main():
         req.write_text(content)
     subprocess.run(venv_python('-m', 'pip', 'install', '-q', '-r', str(req)), check=True)
 
+    # 补充 requirements.txt 可能遗漏的依赖
+    extra_deps = ['pyOpenSSL', 'redis', 'greenlet', 'gevent', 'python-stdnum', 'num2words']
+    for dep in extra_deps:
+        r = subprocess.run(venv_python('-c', f'import {dep.lower().replace("-","_")}'), capture_output=True)
+        if r.returncode != 0:
+            print(f'  📦 补充安装 {dep}...')
+            subprocess.run(venv_python('-m', 'pip', 'install', '-q', dep), check=False)
+
     # 5. 数据库
     print(f'🗄 创建数据库 {DB_NAME}...')
     os.environ['PGPASSWORD'] = DB_PASS
@@ -178,11 +186,21 @@ def main():
     subprocess.run(venv_python('-c',
         'import sys; sys.path.insert(0,"."); import dtcloud; print("✅ import OK")'), check=True)
 
-    # 7. 初始化 base
+    # 7. 初始化 base（带重试 — 首次安装偶发连接池超时）
     print('🏗 init base...')
-    subprocess.run(venv_python('dtcloud.py', '-d', DB_NAME,
+    init_cmd = venv_python('dtcloud.py', '-d', DB_NAME,
         '--db_host=localhost', f'--db_user={DB_USER}', f'--db_password={DB_PASS}',
-        '--init=base', '--stop-after-init'), check=True)
+        '--init=base', '--stop-after-init')
+    for attempt in range(3):
+        r = subprocess.run(init_cmd, capture_output=True, text=True)
+        if r.returncode == 0:
+            break
+        if attempt < 2:
+            print(f'  ⚠️ init 失败 (尝试 {attempt+1}/3)，等待 2 秒后重试...')
+            import time; time.sleep(2)
+        else:
+            print(r.stderr[-500:] if r.stderr else '未知错误')
+            raise RuntimeError('init base 失败')
 
     print('\033[1;32m✅ DTCloud 环境搭建完成\033[0m')
 

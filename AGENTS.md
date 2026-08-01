@@ -127,17 +127,22 @@ from dtcloud import models, fields, api, _
 from odoo import models, fields, api, _
 ```
 
-### 2. XML 根标签（必须用 `<odoo>`，不能用 `<openerp>`）
+### 2. XML 根标签（必须用 `<dtcloud>`）
 
 ```xml
-<!-- ✅ 正确（DTCloud） -->
-<odoo>
+<!-- ✅ 正确（DTCloud 5.x） -->
+<dtcloud>
     <record id="view_model_form" model="ir.ui.view">
         ...
     </record>
+</dtcloud>
+
+<!-- ❌ 错误（Odoo 写法，RelaxNG 验证会失败） -->
+<odoo>
+    ...
 </odoo>
 
-<!-- ❌ 错误（旧版 Odoo 写法） -->
+<!-- ❌ 错误（旧版写法） -->
 <openerp>
     <data>...</data>
 </openerp>
@@ -486,18 +491,18 @@ record.write({
 ### 视图定义
 
 ```xml
-<odoo>
+<dtcloud>
     <!-- 列表视图 -->
     <record id="view_library_book_tree" model="ir.ui.view">
         <field name="name">library.book.tree</field>
         <field name="model">library.book</field>
         <field name="arch" type="xml">
-            <tree>
+            <list>
                 <field name="name"/>
                 <field name="author_id"/>
                 <field name="date_published"/>
                 <field name="state" widget="badge"/>
-            </tree>
+            </list>
         </field>
     </record>
 
@@ -547,13 +552,13 @@ record.write({
     <record id="action_library_book" model="ir.actions.act_window">
         <field name="name">图书</field>
         <field name="res_model">library.book</field>
-        <field name="view_mode">tree,form</field>
+        <field name="view_mode">list,form</field>
     </record>
 
     <!-- 菜单 -->
     <menuitem id="menu_library_root" name="图书管理" sequence="10"/>
     <menuitem id="menu_library_book" name="图书" parent="menu_library_root" action="action_library_book" sequence="10"/>
-</odoo>
+</dtcloud>
 ```
 
 ### 视图继承（扩展已有视图）
