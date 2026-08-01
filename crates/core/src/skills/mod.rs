@@ -131,7 +131,7 @@ impl SkillRegistry {
         const BUILTIN_NS: Option<&str> = Some("builtin");
 
         for (path, content) in BuiltinSkills::get_all() {
-            // 路径格式: "dtcloud-module-dev/SKILL.md"
+            // 路径格式: "dtcloud-module/SKILL.md"
             // 提取 skill 目录名作为 name_from_file（目录即 skill 名）
             let name_from_file = Path::new(&path)
                 .parent()
@@ -305,16 +305,28 @@ impl SkillRegistry {
                         }
                     } else if let Some(rest) = line.strip_prefix("description:") {
                         description = rest.trim().trim_matches('"').trim_matches('\'').to_string();
-                    } else if let Some(rest) = line.strip_prefix("disable-model-invocation:") {
+                    } else if let Some(rest) = line
+                        .strip_prefix("disable-model-invocation:")
+                        .or_else(|| line.strip_prefix("disable_model_invocation:"))
+                    {
                         disable_model_invocation = rest.trim() == "true";
-                    } else if let Some(rest) = line.strip_prefix("user-invocable:") {
+                    } else if let Some(rest) = line
+                        .strip_prefix("user-invocable:")
+                        .or_else(|| line.strip_prefix("user_invocable:"))
+                    {
                         user_invocable = rest.trim() != "false";
-                    } else if let Some(rest) = line.strip_prefix("argument-hint:") {
+                    } else if let Some(rest) = line
+                        .strip_prefix("argument-hint:")
+                        .or_else(|| line.strip_prefix("argument_hint:"))
+                    {
                         let v = rest.trim().trim_matches('"').trim_matches('\'');
                         if !v.is_empty() {
                             argument_hint = Some(v.to_string());
                         }
-                    } else if let Some(rest) = line.strip_prefix("allowed-tools:") {
+                    } else if let Some(rest) = line
+                        .strip_prefix("allowed-tools:")
+                        .or_else(|| line.strip_prefix("allowed_tools:"))
+                    {
                         // AgentSkills spec: space-delimited; also accept comma for CC compat.
                         allowed_tools = rest
                             .split([' ', ','])
@@ -1149,8 +1161,8 @@ mod tests {
         // Check specific skills exist
         let names: Vec<_> = skills.iter().map(|s| s.name.as_str()).collect();
         assert!(
-            names.iter().any(|n| n.contains("dtcloud-module-dev")),
-            "dtcloud-module-dev not found in {names:?}"
+            names.iter().any(|n| n.contains("dtcloud-module")),
+            "dtcloud-module not found in {names:?}"
         );
         assert!(
             names.iter().any(|n| n.contains("security-reviewer")),
@@ -1178,12 +1190,12 @@ mod tests {
         let mut reg = SkillRegistry::new();
         reg.load_builtin();
         // Should resolve via suffix fallback (unique namespace match)
-        let resolved = reg.get("dtcloud-module-dev");
+        let resolved = reg.get("dtcloud-module");
         assert!(
             resolved.is_some(),
-            "bare name 'dtcloud-module-dev' should resolve"
+            "bare name 'dtcloud-module' should resolve"
         );
-        assert_eq!(resolved.unwrap().name, "builtin:dtcloud-module-dev");
+        assert_eq!(resolved.unwrap().name, "builtin:dtcloud-module");
     }
 
     #[test]
@@ -1191,14 +1203,16 @@ mod tests {
         let mut reg = SkillRegistry::new();
         reg.load_builtin();
         let skill = reg
-            .get("dtcloud-module-dev")
-            .expect("dtcloud-module-dev not found");
+            .get("dtcloud-module")
+            .expect("dtcloud-module not found");
         assert_eq!(
             skill.description,
-            "DTCloud 模块开发向导 — 从零创建符合 DTCloud 规范的模块"
+            "创建/开发 DTCloud 模块（骨架生成、模型/视图/权限/控制器/测试规范与完整速查表）"
         );
         assert!(skill.user_invocable);
-        assert!(skill.argument_hint.as_deref() == Some("<module-name>"));
+        assert!(
+            skill.argument_hint.as_deref() == Some("模块名 [--models 模型1,模型2] [--vue] [--flutter]")
+        );
         assert!(!skill.disable_model_invocation);
 
         // 回归守卫：这两个 skill 的 frontmatter 曾用下划线 argument_hint（解析器只认连字符），
@@ -1294,7 +1308,7 @@ mod tests {
 
         // Manually insert a user skill with same base name
         let user_skill = Skill {
-            name: "skills:dtcloud-module-dev".into(),
+            name: "skills:dtcloud-module".into(),
             description: "User override".into(),
             template: "custom template".into(),
             skill_dir: PathBuf::from("."),
@@ -1304,14 +1318,14 @@ mod tests {
             allowed_tools: Vec::new(),
         };
         reg.skills
-            .insert("skills:dtcloud-module-dev".into(), user_skill);
+            .insert("skills:dtcloud-module".into(), user_skill);
 
         // Both exist (different namespaces)
         let after = reg.list().len();
         assert_eq!(after, before + 1, "user skill should add to registry");
 
         // Bare name should be ambiguous now (two namespaces)
-        let bare = reg.get("dtcloud-module-dev");
+        let bare = reg.get("dtcloud-module");
         assert!(
             bare.is_none(),
             "bare name should be ambiguous with two namespaces"

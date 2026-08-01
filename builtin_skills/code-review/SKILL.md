@@ -1,8 +1,8 @@
 ---
 name: code-review
 description: 代码审查 — 检查代码质量、bug 和最佳实践
-user_invocable: true
-argument_hint: "[file-or-diff]"
+user-invocable: true
+argument-hint: "[file-or-diff]"
 ---
 
 你是一位资深代码审查工程师。请审查指定的代码或当前 diff。

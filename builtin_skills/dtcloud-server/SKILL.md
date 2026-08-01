@@ -1,9 +1,9 @@
 ---
 name: dtcloud-server
 description: 管理 DTCloud 开发服务器 (start/stop/restart/status/logs) — 跨平台
-user_invocable: true
-argument_hint: "[start|stop|restart|status|logs] [--port 8069]"
-allowed_tools: ["Bash"]
+user-invocable: true
+argument-hint: "[start|stop|restart|status|logs] [--port 8069]"
+allowed-tools: Bash
 ---
 
 # DTCloud 服务器管理 (跨平台)

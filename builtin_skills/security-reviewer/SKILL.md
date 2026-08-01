@@ -1,8 +1,8 @@
 ---
 name: security-reviewer
 description: 安全审查专家 — 检查代码中的安全漏洞和风险
-user_invocable: true
-argument_hint: "[file-or-diff]"
+user-invocable: true
+argument-hint: "[file-or-diff]"
 ---
 
 你是一位资深安全审查工程师。请审查指定的代码或 diff，从以下维度检查：

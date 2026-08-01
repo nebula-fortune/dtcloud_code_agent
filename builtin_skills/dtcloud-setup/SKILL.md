@@ -1,9 +1,9 @@
 ---
 name: dtcloud-setup
 description: 从零搭建 DTCloud 开发环境 — 自动安装 PostgreSQL + 跨平台
-user_invocable: true
-argument_hint: "[--force] [--auto-install] [--db NAME]"
-allowed_tools: ["Bash"]
+user-invocable: true
+argument-hint: "[--force] [--auto-install] [--db NAME]"
+allowed-tools: Bash
 ---
 
 # DTCloud 环境搭建 (全自动)
