@@ -321,6 +321,10 @@ impl Generator for DirsGenerator {
                 .await
                 .map_err(|e| CoreError::ToolError(format!("创建目录失败: {e}")))?;
         }
+        // 在 static/description/ 放置 .gitkeep 占位（DTCloud 模块图标目录）
+        tokio::fs::write(ctx.out_dir.join("static/description/.gitkeep"), "")
+            .await
+            .map_err(|e| CoreError::ToolError(format!("写入 .gitkeep 失败: {e}")))?;
         Ok(())
     }
 }
