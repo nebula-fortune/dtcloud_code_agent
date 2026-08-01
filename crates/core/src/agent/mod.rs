@@ -712,12 +712,9 @@ impl Agent {
     }
 
     /// Set the session ID (used by `/new` to start a fresh persisted
-    /// conversation). Also re-exports the env var so tools that read
-    /// `DTCLOUD_CODE_SESSION_ID` (e.g. todowrite) pick up the new id.
+    /// conversation). Tools read it via the `SESSION_ID` task_local that
+    /// `run()` installs around every turn — no process-global env var.
     pub fn set_session_id(&mut self, id: String) {
-        if !id.is_empty() {
-            std::env::set_var("DTCLOUD_CODE_SESSION_ID", &id);
-        }
         self.config.session_id = id;
     }
 

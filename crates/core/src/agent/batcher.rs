@@ -170,15 +170,25 @@ mod tests {
                 },
             );
         }
-        // Force a flush by waiting > BATCH_INTERVAL_MS.
-        tokio::time::sleep(Duration::from_millis(BATCH_INTERVAL_MS * 4)).await;
-        // The messages should be in SQLite by now (timer fired).
-        let all = session_store::load_session(&sid).unwrap();
-        assert_eq!(
-            all.len(),
-            5,
-            "5 sent messages must all be persisted within the tick window"
-        );
+        // Force a flush by waiting for the tick. The batcher is
+        // process-global and shared with every other test in this binary;
+        // under parallel load the `biased` select can starve ticks behind
+        // a steady recv stream, so a fixed sleep is not enough. Poll with
+        // a generous deadline instead of asserting after one sleep.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let persisted = loop {
+            let all = session_store::load_session(&sid).unwrap();
+            if all.len() >= 5 {
+                break all;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "5 sent messages must all be persisted within 10s (got {})",
+                all.len()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(persisted.len(), 5);
         // Cleanup so the test DB doesn't accumulate rows.
         let _ = session_store::delete_session(&sid);
     }

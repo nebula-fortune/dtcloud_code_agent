@@ -453,8 +453,21 @@ fn build_permission_gate(
         dtcloud_code_permission::Gate::with_approver(
             policy,
             Some(std::sync::Arc::new(dtcloud_code_permission::StdinApprover)),
-        ),
+        )
+        .with_persist_hook(persist_amendment_hook()),
     ))
+}
+
+/// `AllowAlways` 持久化 hook：把批准的前缀规则写入用户配置
+/// `[permissions].allow`。失败仅告警（会话内授权不受影响）。
+fn persist_amendment_hook() -> std::sync::Arc<dyn Fn(&str) + Send + Sync> {
+    std::sync::Arc::new(|rule: &str| {
+        if let Err(e) = dtcloud_code_config::append_permission_allow_rule(rule) {
+            tracing::warn!(rule, error = %e, "persist AllowAlways rule failed");
+        } else {
+            eprintln!("\x1b[90m  已持久化规则到用户配置: {rule}\x1b[0m");
+        }
+    })
 }
 
 /// Drain an `mpsc::Receiver<String>` for accumulated text with a hard deadline.

@@ -20,13 +20,9 @@ pub(crate) fn empty_state(
     config: super::types::AgentConfig,
     session: Session,
 ) -> Agent {
-    // Export session ID for tools (e.g. todowrite) that need it via env var.
-    // The Agent runs inside the `SESSION_ID` task_local scope, but the env
-    // var is the legacy path that /skill and other non-run callers read;
-    // kept in sync so both paths agree.
-    if !config.session_id.is_empty() {
-        std::env::set_var("DTCLOUD_CODE_SESSION_ID", &config.session_id);
-    }
+    // session_id 不再导出到进程级 env var（并发 agent 会互相覆盖）；
+    // 所有读取方（todowrite / skills resolve）都走 `SESSION_ID`
+    // task_local（`Agent::run` 及 3 处 /skill handler 均已纳入作用域）。
     // Capture the original project root so dtcloud_addons_ai_dir() can
     // find the user's addons_ai/ even after the agent changes cwd.
     if let Ok(cwd) = std::env::current_dir() {
@@ -67,7 +63,7 @@ pub(crate) fn empty_state(
         active_skill_acl: None,
         files_edited_this_turn: Vec::new(),
         verify_injected: false,
-        hook_executor: None,
+        hook_executor: crate::hook::load_default_executor(),
         runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),
         webhooks: Vec::new(),
         webhook_client: once_cell::sync::OnceCell::new(),

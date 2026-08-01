@@ -94,6 +94,9 @@ pub fn extract_subject(tool_name: &str, args: &serde_json::Value) -> String {
     String::new()
 }
 
+/// `AllowAlways` 持久化 hook 的共享类型（避免 clippy::type_complexity）。
+pub type PersistHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// The permission gate: decides whether a tool call is allowed.
 ///
 /// `approver` controls how `Decision::Ask` is resolved:
@@ -107,6 +110,11 @@ pub struct Gate {
     policy: Policy,
     approver: Option<Arc<dyn Approver>>,
     grants: Arc<Mutex<SessionGrants>>,
+    /// Called when the user picks "始终允许" (`Approval::AllowAlways`) with the
+    /// rule string to persist (e.g. `Bash(npm test:*)`). Wired by the CLI to
+    /// append the rule to `[permissions].allow` in the user config file;
+    /// `None` (tests, non-interactive hosts) = session-only grant.
+    persist_hook: Option<PersistHook>,
 }
 
 impl Gate {
@@ -126,7 +134,16 @@ impl Gate {
             policy,
             approver,
             grants: Arc::new(Mutex::new(SessionGrants::new())),
+            persist_hook: None,
         }
+    }
+
+    /// Attach a hook invoked with the rule string when the user chooses
+    /// `AllowAlways` (对标 Codex `ExecPolicyAmendment` 的持久化语义).
+    #[must_use]
+    pub fn with_persist_hook(mut self, hook: PersistHook) -> Self {
+        self.persist_hook = Some(hook);
+        self
     }
 
     /// Back-compat constructor preserving the old `(policy, interactive)`
@@ -213,16 +230,18 @@ impl Gate {
                     match approval {
                         Approval::AllowOnce => Ok(()),
                         Approval::AllowSession => {
-                            if let Ok(mut g) = self.grants.lock() {
-                                g.grant_tool(&family);
-                            }
+                            // 会话级 amendment：有具体 subject 时只授权该前缀
+                            // （如 `npm test` → `npm test --watch` 也放行），
+                            // 而不是放开整个 tool family（Codex prefix_rule 语义）。
+                            self.grant_for(&family, &subject);
                             Ok(())
                         }
                         Approval::AllowAlways => {
-                            // Persist intent is honored as a session grant;
-                            // full config persistence is left to a future change.
-                            if let Ok(mut g) = self.grants.lock() {
-                                g.grant_tool(&family);
+                            self.grant_for(&family, &subject);
+                            // 持久化 amendment：交给 CLI 注入的 hook 写入
+                            // `[permissions].allow`；未接 hook 时退化为会话授权。
+                            if let Some(hook) = &self.persist_hook {
+                                hook(&amendment_rule(&family, &subject));
                             }
                             Ok(())
                         }
@@ -234,6 +253,41 @@ impl Gate {
                 )),
             },
         }
+    }
+    /// Record a session grant for an approved call. With a concrete subject
+    /// (bash command / file path) we grant only that prefix; without one we
+    /// fall back to a whole-family grant.
+    fn grant_for(&self, family: &str, subject: &str) {
+        if let Ok(mut g) = self.grants.lock() {
+            if subject.is_empty() {
+                g.grant_tool(family);
+            } else {
+                g.grant_subject(subject);
+            }
+        }
+    }
+}
+
+/// Build the persistable rule string for an `AllowAlways` amendment.
+///
+/// bash subjects are already arity-normalized (`npm run dev`), so a prefix
+/// rule `Bash(npm run dev:*)` reproduces the session semantics in config.
+/// Everything else is an exact specifier against its canonical family.
+#[must_use]
+pub fn amendment_rule(family: &str, subject: &str) -> String {
+    if subject.is_empty() {
+        return family.to_string();
+    }
+    let tool = match family {
+        "bash" => "Bash",
+        "edit" => "Edit",
+        "read" => "Read",
+        other => other,
+    };
+    if family == "bash" {
+        format!("{tool}({subject}:*)")
+    } else {
+        format!("{tool}({subject})")
     }
 }
 
@@ -345,5 +399,82 @@ mod tests {
             )
             .await;
         assert!(res.is_ok(), "Edit rule should match edit_file: {res:?}");
+    }
+
+    /// Stub approver that always returns a fixed approval.
+    struct FixedApprover(Approval);
+
+    #[async_trait]
+    impl Approver for FixedApprover {
+        async fn prompt(&self, _tool: &str, _subject: &str, _ro: bool) -> Approval {
+            self.0.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn allow_session_grants_command_prefix_not_whole_family() {
+        // ExecPolicyAmendment 语义：批准 `npm test`（会话级）后，
+        // `npm test --watch` 放行，但 `rm -rf` 仍须重新询问（ask 失败关闭）。
+        let gate = Gate::with_approver(
+            policy("ask"),
+            Some(Arc::new(FixedApprover(Approval::AllowSession))),
+        );
+        gate.check("bash", false, &serde_json::json!({ "command": "npm test" }))
+            .await
+            .expect("first call approved");
+        // 同前缀（含 flag 变体）→ 会话授权命中，不再询问。
+        // 注意：grant 检查在 approver 之前，换成 Deny approver 无法验证；
+        // 直接用非交互 gate 语义：换一批无 approver 的检查走 grant 短路。
+        gate.check(
+            "bash",
+            false,
+            &serde_json::json!({ "command": "npm test -- --watch" }),
+        )
+        .await
+        .expect("prefix variant must be session-granted");
+        // 不同命令 → 仍会走到 approver（FixedApprover 仍回 AllowSession，
+        // 所以这里验证的是 grant 未误命中：换成 Deny approver 的 gate 不行，
+        // 改验证 grants 内容）。
+        let grants = gate.grants.lock().unwrap();
+        assert!(grants.is_granted("bash", "npm test -- --watch"));
+        assert!(!grants.is_granted("bash", "rm -rf /tmp/x"));
+        assert!(!grants.is_granted("bash", "cargo build"));
+    }
+
+    #[tokio::test]
+    async fn allow_always_invokes_persist_hook_with_prefix_rule() {
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let c2 = captured.clone();
+        let gate = Gate::with_approver(
+            policy("ask"),
+            Some(Arc::new(FixedApprover(Approval::AllowAlways))),
+        )
+        .with_persist_hook(Arc::new(move |rule: &str| {
+            c2.lock().unwrap().push(rule.to_string());
+        }));
+        gate.check(
+            "bash",
+            false,
+            &serde_json::json!({ "command": "cargo build --release" }),
+        )
+        .await
+        .expect("approved");
+        let rules = captured.lock().unwrap();
+        assert_eq!(rules.len(), 1);
+        // arity 归一化后 `cargo build --release` → `cargo build`，
+        // 持久化规则必须是前缀形式。
+        assert_eq!(rules[0], "Bash(cargo build:*)");
+    }
+
+    #[test]
+    fn amendment_rule_shapes() {
+        assert_eq!(amendment_rule("bash", "npm test"), "Bash(npm test:*)");
+        assert_eq!(amendment_rule("edit", "src/main.rs"), "Edit(src/main.rs)");
+        assert_eq!(amendment_rule("read", "docs/a.md"), "Read(docs/a.md)");
+        assert_eq!(amendment_rule("bash", ""), "bash");
+        // 持久化的 bash 规则必须能被 Rule 解析且命中后续带 flag 的命令。
+        let r: crate::policy::Rule = amendment_rule("bash", "npm test").parse().unwrap();
+        assert!(r.matches("bash", "npm test -- --watch"));
+        assert!(!r.matches("bash", "rm"));
     }
 }

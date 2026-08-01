@@ -34,6 +34,12 @@ impl HookExecutor {
         !self.hooks.is_empty()
     }
 
+    /// The configured hooks (read-only; used by the config-loader tests).
+    #[must_use]
+    pub fn hooks(&self) -> &[HookConfig] {
+        &self.hooks
+    }
+
     /// Run all matching `PreToolUse` hooks and return the aggregate result.
     ///
     /// If any hook returns `Block`, the overall result is `Block` (first wins).

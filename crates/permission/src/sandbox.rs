@@ -28,6 +28,62 @@ const PROTECTED_BASENAMES: &[&str] = &[
     ".dtcloud-code", // our own config dir
 ];
 
+/// Per-path access mode (Codex `FileSystemAccessMode`).
+///
+/// Returned by [`WritableRoot::access_for`]; the sandbox maps it to a
+/// write decision. `Deny` is also used by the sandbox-level `deny_paths`
+/// ACL, which blocks reads as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileSystemAccessMode {
+    /// Read-only: writes rejected.
+    Read,
+    /// Read + write allowed.
+    Write,
+    /// No access at all: reads AND writes rejected.
+    Deny,
+}
+
+/// A writable root carrying its own read-only subpaths ACL
+/// (Codex `WritableRoot` + `default_read_only_subpaths_for_writable_root`).
+///
+/// Unlike the sandbox-wide `read_only_paths` (which applies to every
+/// writable area), the subpaths here only take effect inside `root`.
+#[derive(Debug, Clone)]
+pub struct WritableRoot {
+    /// The writable directory root (normalized at construction).
+    pub root: PathBuf,
+    /// Subpaths inside `root` that stay read-only.
+    pub read_only_subpaths: Vec<PathBuf>,
+}
+
+impl WritableRoot {
+    /// Build a root, normalizing every path (canonicalize-or-lexical).
+    #[must_use]
+    pub fn new(root: PathBuf, read_only_subpaths: Vec<PathBuf>) -> Self {
+        Self {
+            root: normalize_config_path(&root),
+            read_only_subpaths: read_only_subpaths.iter().map(|p| normalize_config_path(p)).collect(),
+        }
+    }
+
+    /// The access mode this root grants for an already-resolved path, or
+    /// `None` when the path lies outside `root`.
+    #[must_use]
+    pub fn access_for(&self, resolved: &Path) -> Option<FileSystemAccessMode> {
+        let root = self.root.canonicalize().unwrap_or_else(|_| self.root.clone());
+        if !resolved.starts_with(&root) {
+            return None;
+        }
+        for ro in &self.read_only_subpaths {
+            let ro = ro.canonicalize().unwrap_or_else(|_| ro.clone());
+            if resolved.starts_with(&ro) {
+                return Some(FileSystemAccessMode::Read);
+            }
+        }
+        Some(FileSystemAccessMode::Write)
+    }
+}
+
 /// Sandbox configuration.
 #[derive(Debug, Clone)]
 pub struct Sandbox {
@@ -41,6 +97,15 @@ pub struct Sandbox {
     /// `allow_write` dirs (Codex `default_read_only_subpaths_for_writable_root`).
     /// A write is rejected if the resolved path `starts_with` any entry here.
     pub read_only_paths: Vec<PathBuf>,
+    /// Additional writable roots with per-root read-only ACLs
+    /// (Codex `WritableRoot`). Checked after `workspace_root` and
+    /// `allow_write`; a matching root's `Read` verdict rejects the write.
+    pub writable_roots: Vec<WritableRoot>,
+    /// Explicit **deny** ACL (`FileSystemAccessMode::Deny`): no read AND no
+    /// write, enforced in every mode including `DangerFullAccess` — an
+    /// explicit user denial always beats a coarse preset. Use for paths that
+    /// must never be touched (`~/.ssh`, key stores, production configs).
+    pub deny_paths: Vec<PathBuf>,
     /// Coarse access preset. Defaults to `WorkspaceWrite`.
     pub mode: SandboxMode,
 }
@@ -60,10 +125,7 @@ impl Sandbox {
             PathBuf::from(workspace_root)
         };
 
-        let normalize = |s: &String| -> PathBuf {
-            let p = PathBuf::from(s);
-            p.canonicalize().unwrap_or_else(|_| normalize_lexical(&p))
-        };
+        let normalize = |s: &String| -> PathBuf { normalize_config_path(Path::new(s)) };
 
         Self {
             workspace_root: workspace_root.canonicalize().unwrap_or(workspace_root),
@@ -72,6 +134,8 @@ impl Sandbox {
             allow_write: allow_write.iter().map(normalize).collect(),
             forbid_read: forbid_read.iter().map(normalize).collect(),
             read_only_paths: read_only_paths.iter().map(normalize).collect(),
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::default(),
         }
     }
@@ -83,15 +147,51 @@ impl Sandbox {
         self
     }
 
+    /// Builder: attach per-root writable ACLs (Codex `WritableRoot`).
+    #[must_use]
+    pub fn with_writable_roots(mut self, roots: Vec<WritableRoot>) -> Self {
+        self.writable_roots = roots;
+        self
+    }
+
+    /// Builder: set the explicit deny ACL (`FileSystemAccessMode::Deny`).
+    /// Entries are normalized the same way as `allow_write`.
+    #[must_use]
+    pub fn with_deny_paths(mut self, paths: Vec<PathBuf>) -> Self {
+        self.deny_paths = paths.iter().map(|p| normalize_config_path(p)).collect();
+        self
+    }
+
+    /// Whether `resolved` falls under the explicit deny ACL.
+    fn match_deny(&self, resolved: &Path) -> Option<PathBuf> {
+        for d in &self.deny_paths {
+            let d_resolved = d.canonicalize().unwrap_or_else(|_| d.clone());
+            if resolved.starts_with(&d_resolved) {
+                return Some(d.clone());
+            }
+        }
+        None
+    }
+
     /// Check if a path is allowed for writing.
     /// Resolves symlinks and `..` to prevent escape.
     pub fn check_write(&self, path: &Path) -> Result<(), String> {
+        let resolved = self.resolve_path(path);
+
+        // Explicit deny ACL wins over EVERY mode (incl. DangerFullAccess):
+        // the user named this path as untouchable.
+        if let Some(blocked) = self.match_deny(&resolved) {
+            return Err(format!(
+                "write to '{}' blocked: path is denied via sandbox deny_paths ('{}')",
+                path.display(),
+                blocked.display()
+            ));
+        }
+
         // DangerFullAccess: skip confinement entirely (OS is the only limit).
         if matches!(self.mode, SandboxMode::DangerFullAccess) {
             return Ok(());
         }
-
-        let resolved = self.resolve_path(path);
 
         // ReadOnly: reject every write before path checks. The error mentions
         // the preset so the model can surface a useful hint to the user.
@@ -154,6 +254,32 @@ impl Sandbox {
             }
         }
 
+        // Check per-root writable ACLs (Codex WritableRoot). A root that
+        // grants Read rejects the write; Write also honours the sandbox-wide
+        // read_only_paths for consistency with workspace/allow_write.
+        for root in &self.writable_roots {
+            match root.access_for(&resolved) {
+                Some(FileSystemAccessMode::Write) => {
+                    if let Some(blocked) = self.match_read_only(&resolved) {
+                        return Err(format!(
+                            "write to '{}' blocked: path is marked read-only via sandbox config ('{}')",
+                            path.display(),
+                            blocked.display()
+                        ));
+                    }
+                    return Ok(());
+                }
+                Some(FileSystemAccessMode::Read) => {
+                    return Err(format!(
+                        "write to '{}' blocked: path is read-only under writable root '{}'",
+                        path.display(),
+                        root.root.display()
+                    ));
+                }
+                Some(FileSystemAccessMode::Deny) | None => {}
+            }
+        }
+
         Err(format!(
             "path '{}' is outside sandbox workspace '{}'",
             path.display(),
@@ -179,6 +305,15 @@ impl Sandbox {
     /// Check if a path is allowed for reading.
     pub fn check_read(&self, path: &Path) -> Result<(), String> {
         let resolved = self.resolve_path(path);
+
+        // Explicit deny ACL blocks reads too (FileSystemAccessMode::Deny).
+        if let Some(blocked) = self.match_deny(&resolved) {
+            return Err(format!(
+                "read of '{}' blocked: path is denied via sandbox deny_paths ('{}')",
+                path.display(),
+                blocked.display()
+            ));
+        }
 
         for forbidden in &self.forbid_read {
             let forbidden_resolved = forbidden
@@ -240,6 +375,13 @@ fn path_component_protected(path: &Path) -> bool {
     false
 }
 
+/// Normalize a config-supplied path: canonicalize when it exists on disk,
+/// otherwise collapse `..` lexically so a relative escape can't defeat
+/// `starts_with` checks.
+fn normalize_config_path(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| normalize_lexical(p))
+}
+
 /// Lexically normalize a path: resolve `.` and `..` segments without touching
 /// the filesystem. Used when a path does not exist yet (canonicalize fails) so
 /// that `..` cannot escape the sandbox on write/create operations.
@@ -282,6 +424,8 @@ impl Default for Sandbox {
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
             read_only_paths: Vec::new(),
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::default(),
         }
     }
@@ -328,6 +472,8 @@ mod tests {
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
             read_only_paths: Vec::new(),
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         }
     }
@@ -381,6 +527,8 @@ mod tests {
             allow_write: vec![extra.canonicalize().unwrap()],
             forbid_read: Vec::new(),
             read_only_paths: Vec::new(),
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         };
         // Inside the extra dir → allowed.
@@ -407,6 +555,8 @@ mod tests {
             allow_write: Vec::new(),
             forbid_read: vec![secret.canonicalize().unwrap()],
             read_only_paths: Vec::new(),
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         };
         let res = sb.check_read(&secret.join("id_rsa"));
@@ -635,6 +785,8 @@ mod tests {
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
             read_only_paths: vec![lockfile.canonicalize().unwrap()],
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         };
         let res = sb.check_write(&lockfile);
@@ -655,6 +807,8 @@ mod tests {
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
             read_only_paths: vec![target.canonicalize().unwrap()],
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         };
         // A nested file under target/ must be blocked.
@@ -702,10 +856,94 @@ mod tests {
             allow_write: vec![tmp.canonicalize().unwrap()],
             forbid_read: Vec::new(),
             read_only_paths: vec![protected.canonicalize().unwrap()],
+            writable_roots: Vec::new(),
+            deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
         };
         assert!(sb.check_write(&tmp.join("ok.txt")).is_ok());
         assert!(sb.check_write(&protected.join("x")).is_err());
         std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    // --- FileSystemAccessMode::Deny + WritableRoot per-root ACL ---
+
+    #[test]
+    fn deny_paths_block_write_and_read_in_workspace_mode() {
+        let tmp = std::env::temp_dir().join("dtcloud_sb_deny");
+        let ssh = tmp.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let sb = sandbox_in(&tmp).with_deny_paths(vec![ssh.clone()]);
+        // WorkspaceWrite 下：deny 路径写被拒（即使在工作区内）。
+        let res = sb.check_write(&ssh.join("id_rsa"));
+        assert!(res.is_err(), "deny_paths must block writes: {res:?}");
+        assert!(res.unwrap_err().contains("deny_paths"));
+        // 读也被拒（FileSystemAccessMode::Deny 语义）。
+        assert!(sb.check_read(&ssh.join("id_rsa")).is_err());
+        // 邻近路径不受影响。
+        assert!(sb.check_write(&tmp.join("src/main.rs")).is_ok());
+        assert!(sb.check_read(&tmp.join("src/main.rs")).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn deny_paths_win_even_under_danger_full_access() {
+        // 显式 deny 优先于粗粒度 preset：DangerFullAccess 也不放行。
+        let tmp = std::env::temp_dir().join("dtcloud_sb_deny_danger");
+        let keys = tmp.join("keys");
+        std::fs::create_dir_all(&keys).unwrap();
+        let sb = sandbox_in(&tmp)
+            .with_mode(SandboxMode::DangerFullAccess)
+            .with_deny_paths(vec![keys.clone()]);
+        assert!(sb.check_write(&keys.join("prod.pem")).is_err());
+        assert!(sb.check_read(&keys.join("prod.pem")).is_err());
+        // DangerFullAccess 下其它路径仍全放行。
+        assert!(sb.check_write(&tmp.join("anything")).is_ok());
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn writable_root_grants_write_inside_root_only() {
+        let ws = std::env::temp_dir().join("dtcloud_sb_wr_ws");
+        let extra = std::env::temp_dir().join("dtcloud_sb_wr_extra");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        let sb = sandbox_in(&ws).with_writable_roots(vec![WritableRoot::new(extra.clone(), vec![])]);
+        // root 内可写。
+        assert!(sb.check_write(&extra.join("out.txt")).is_ok());
+        // root 外（且不在 workspace）仍拒。
+        assert!(sb.check_write(Path::new("/etc/passwd")).is_err());
+        std::fs::remove_dir_all(&ws).ok();
+        std::fs::remove_dir_all(&extra).ok();
+    }
+
+    #[test]
+    fn writable_root_read_only_subpath_blocks_write() {
+        // Per-root ACL：root 内可写，但其 read_only_subpaths 不可写。
+        let ws = std::env::temp_dir().join("dtcloud_sb_wr_acl_ws");
+        let extra = std::env::temp_dir().join("dtcloud_sb_wr_acl_extra");
+        let pinned = extra.join("vendor");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&pinned).unwrap();
+        let sb = sandbox_in(&ws)
+            .with_writable_roots(vec![WritableRoot::new(extra.clone(), vec![pinned.clone()])]);
+        assert!(sb.check_write(&extra.join("src/lib.rs")).is_ok());
+        let res = sb.check_write(&pinned.join("dep.rs"));
+        assert!(res.is_err(), "per-root read-only subpath must block: {res:?}");
+        assert!(res.unwrap_err().contains("read-only"));
+        // 同一 subpath 若位于另一个 root 之外则不受此 ACL 约束（ACL 是 per-root 的）。
+        assert!(sb.check_write(&ws.join("vendor/dep.rs")).is_ok());
+        std::fs::remove_dir_all(&ws).ok();
+        std::fs::remove_dir_all(&extra).ok();
+    }
+
+    #[test]
+    fn writable_root_normalizes_dotdot_escape() {
+        let ws = std::env::temp_dir().join("dtcloud_sb_wr_norm");
+        std::fs::create_dir_all(&ws).unwrap();
+        // root 路径含 `..`：必须在构造时被归一化，不能逃逸。
+        let tricky = ws.join("a").join("..");
+        let root = WritableRoot::new(tricky, vec![]);
+        assert_eq!(root.root, ws.canonicalize().unwrap());
+        std::fs::remove_dir_all(&ws).ok();
     }
 }

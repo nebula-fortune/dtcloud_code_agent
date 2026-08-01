@@ -1,7 +1,7 @@
 # 技术债：剩余架构性改进
 
 > 本文件记录经多轮深度代码审查后的架构性改进。**三大架构项（§1 Mutex 解耦、
-> §2 session_id 竞态、§3 同步阻塞 sweep）已全部完成**（2026-07-17）。
+> §2 session_id 竞态、§3 同步阻塞 sweep）已全部完成**（§1/§3：2026-07-17；§2 残留于 2026-08-01 彻底清零）。
 > 下面保留各项的完成记录 + 仍待处理的低优先级后续（多为人工验证项或需外部联调的增强）。
 > 详见各节内的 ✅ 标记与「残留/后续」说明。
 
@@ -72,19 +72,27 @@ Ctrl-C 跨切换为人工验证项。
 
 **§1-b 全部完成**：P1（core 池）+ P2（serve）+ P3（feishu）+ P4（chat REPL）四个运行时均已从
 全局 `Arc<Mutex<Agent>>` 切到 `SessionManager`（每 session 一把锁），`run(&mut self)` 全程未改。
-原 §1-b 项（`tokio::Mutex<Agent>` 跨整轮持锁）在所有持锁点已解决。**唯一残留**：feishu webhook
-内联超时/重试（需 tenant_token + messages API + 真实飞书应用联调，**已搁置**）；其余低优后续
-（useSession 启动重试、`new_session_handler` 状态码、REPL `/clear` 保留设置、pool 上限）均已处理。
+原 §1-b 项（`tokio::Mutex<Agent>` 跨整轮持锁）在所有持锁点已解决。
 
-## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已修复
+**低优先后续也已清零（2026-08-01 核实）**：
+- ✅ `new_session_handler` 建会话失败返回 500（`serve.rs::new_session_handler`）
+- ✅ `useSession` 启动失败 3s 自动重试（`webui/src/hooks/useSession.ts`）
+- ✅ REPL `/clear` 保留设置、pool 上限均已处理
+
+**唯一残留**：feishu webhook 内联超时/重试（需 tenant_token + messages API + 真实飞书应用联调，**已搁置**）。
+
+## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已彻底移除
 
 **已修复**（commit `9e879e0`）：新增 `core::SESSION_ID` task_local，`Agent::run`
 在作用域内执行；`todowrite` 与 `skills.resolve` 优先读 task_local、回退 env。
 `resolve_async` 在离开作用域前捕获 task_local 再传 `spawn_blocking`（后者不继承）。
 
-**残留**：`Agent::new/with_session/set_session_id` 仍保留 `set_var` 作为
-`/skill` 等非 run 路径的回退（彻底移除需把 3 处 `/skill` handler 也纳入
-task_local 作用域，留后续）。并发 `run()` 的串台已消除。
+**残留已清零（2026-08-01）**：3 处 `/skill` handler（chat REPL / chat handlers / TUI app）
+已全部纳入 `SESSION_ID.scope(...)`，`AgentFactory::build_agent` 与
+`Agent::set_session_id` 中的 `set_var("DTCLOUD_CODE_SESSION_ID")` 已删除。
+进程内不再有任何 session_id 的 env 写入点；`current_session_id()` 的 env 回退
+仅作防御保留（无写入者，实际永远落空）。`DTCLOUD_CODE_PROJECT_ROOT` 的
+`set_var` 保留（启动时写一次，无并发写者）。
 
 ## 3. `std::fs` / 同步阻塞 sweep（大 / 机械）— ✅ 已完成
 
@@ -125,7 +133,10 @@ tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write
 - `cargo check --workspace --all-targets` + 受影响 crate 的 `cargo test`
 - desktop 后端：`cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets`
   （需系统库 `libsoup-3.0-dev` + `libwebkit2gtk-4.1-dev`）
-- 注意：`session_store` 与 `code_review` 的测试存在并发争抢同一 SQLite / git
-  临时态的 flakiness（隔离单跑即过，非真实失败）
+- 测试 flakiness 修复记录（2026-08-01）：`agent::batcher` 的
+  `batcher_buffers_until_threshold_or_tick` 原先用固定 200ms sleep 等全局 batcher
+  落盘，并行负载下 `biased` select 会让 tick 饥饿导致偶发失败——已改为
+  10s Deadline 轮询。修复后全 workspace 6 连跑零失败。
+  `$HOME` 读写类测试（`util::dtcloud_data_dir_*`）已用 `#[serial_test::serial]` 隔离。
 - 交叉编译验证：`RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-pc-windows-gnu -p dtcloud-code-cli`
   （产物 `target/x86_64-pc-windows-gnu/release/dtcode.exe`，仅依赖 Windows 系统 DLL）

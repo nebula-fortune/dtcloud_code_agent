@@ -743,6 +743,14 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
         mut current_sandbox_mode,
     } = build_tui_config(cfg, shared_terminal);
 
+    // Shift+Tab 权限 preset 循环（plan → build → auto → yolo）的当前下标。
+    // 从初始 sandbox mode 推导；/mode 与 Shift+Tab 都会同步更新它。
+    let mut current_preset_idx: usize = match current_sandbox_mode {
+        dtcloud_code_permission::SandboxMode::ReadOnly => 0,
+        dtcloud_code_permission::SandboxMode::WorkspaceWrite => 1,
+        dtcloud_code_permission::SandboxMode::DangerFullAccess => 3,
+    };
+
     // Auto-distill trigger (shared with `chat` REPL — see
     // `commands::auto_distill::check_and_record_auto_distill`). The TUI
     // was previously silent here; round-2 carry #7 brought it online so
@@ -967,6 +975,32 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         }
                     }
 
+                    // Shift+Tab — 循环权限 preset（plan → build → auto → yolo），
+                    // 与 `/mode <name>` 走同一条 Gate+Sandbox+Network 重建路径
+                    // （对标 Codex `EscalationPermissions` 的运行时升级/降级；
+                    // crossterm 把 Shift+Tab 报为 BackTab）。
+                    if key.code == KeyCode::BackTab {
+                        let presets = dtcloud_code_permission::ModePreset::all();
+                        current_preset_idx = (current_preset_idx + 1) % presets.len();
+                        let preset = presets[current_preset_idx];
+                        current_sandbox_mode = preset.sandbox;
+                        let gate = build_gate(&config, yolo, preset, pause.clone());
+                        let sb = crate::commands::build_sandbox_with_extras(
+                            &config,
+                            preset.sandbox,
+                            &extra_dirs,
+                        );
+                        let net = build_network_sandbox(&config, preset.sandbox);
+                        agent.set_permission_gate(gate);
+                        agent.set_sandbox(sb);
+                        agent.set_network_sandbox(net);
+                        app.entries.push(ChatEntry::System(format!(
+                            "模式已切换 → {} (Shift+Tab 循环)",
+                            preset.label()
+                        )));
+                        continue;
+                    }
+
                     if let Some(user_input) = app.handle_key(key) {
                         // New turn: snap the transcript back to the tail so
                         // fresh output is visible rather than staying parked
@@ -1048,6 +1082,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                             match dtcloud_code_permission::parse_mode_command(args) {
                                 Ok(Some(preset)) => {
                                     current_sandbox_mode = preset.sandbox;
+                                    current_preset_idx = dtcloud_code_permission::ModePreset::all()
+                                        .iter()
+                                        .position(|p| p.name == preset.name)
+                                        .unwrap_or(current_preset_idx);
                                     let gate = build_gate(&config, yolo, preset, pause.clone());
                                     let sb = crate::commands::build_sandbox_with_extras(
                                         &config,
@@ -1171,7 +1209,13 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 Some(pos) => (&args[..pos], args[pos + 1..].trim()),
                                 None => (args, ""),
                             };
-                            match registry.resolve_async(name, skill_args).await {
+                            // /skill 在 run() 之外执行，需手动纳入 SESSION_ID
+                            // task_local 作用域，使 `${CLAUDE_SESSION_ID}` 读到当前会话。
+                            let skill_sid = agent.session_id().to_string();
+                            match dtcloud_code_core::SESSION_ID
+                                .scope(skill_sid, registry.resolve_async(name, skill_args))
+                                .await
+                            {
                                 Some(resolved) => {
                                     let desc = registry
                                         .get(name)
@@ -1469,7 +1513,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     msg.push_str("  /diff             — 查看工作区差异\n");
                                     msg.push_str("  /changes          — 查看自动提交历史\n");
                                     msg.push_str("  /discard [path]   — 逐文件回滚\n");
-                                    msg.push_str("  /mode [name]      — 切换执行模式 (plan/build/auto/yolo)\n");
+                                    msg.push_str("  /mode [name]      — 切换执行模式 (plan/build/auto/yolo，Shift+Tab 循环)\n");
                                     msg.push_str("  /agent [name]     — 切换 agent identity\n");
                                     msg.push_str("  /plan [task]      — Plan/Build 双主代理\n");
                                     msg.push_str("  /model [name|auto] — 切换模型 (/model auto 自动路由)\n");

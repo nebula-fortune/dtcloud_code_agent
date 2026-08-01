@@ -381,7 +381,14 @@ pub(crate) fn build_gate(
             Some(std::sync::Arc::new(crate::tui::approver::TuiApprover::new(
                 pause,
             ))),
-        ),
+        )
+        .with_persist_hook(std::sync::Arc::new(|rule: &str| {
+            // AllowAlways 持久化：写入用户配置 [permissions].allow；
+            // 失败仅告警（会话内授权不受影响）。
+            if let Err(e) = dtcloud_code_config::append_permission_allow_rule(rule) {
+                tracing::warn!(rule, error = %e, "persist AllowAlways rule failed");
+            }
+        })),
     ))
 }
 

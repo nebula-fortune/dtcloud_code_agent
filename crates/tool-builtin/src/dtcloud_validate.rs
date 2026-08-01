@@ -164,13 +164,13 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             let mut py_files = Vec::new();
             while let Ok(Some(entry)) = entries.next_entry().await {
                 let path = entry.path();
-                if path.extension().map_or(false, |e| e == "py") {
+                if path.extension().is_some_and(|e| e == "py") {
                     py_files.push(path);
                 } else if path.is_dir() {
                     if let Ok(mut sub) = tokio::fs::read_dir(&path).await {
                         while let Ok(Some(sub_entry)) = sub.next_entry().await {
                             let sp = sub_entry.path();
-                            if sp.extension().map_or(false, |e| e == "py") {
+                            if sp.extension().is_some_and(|e| e == "py") {
                                 py_files.push(sp);
                             }
                         }
@@ -192,7 +192,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             if let Ok(mut entries) = tokio::fs::read_dir(&xml_path).await {
                 while let Ok(Some(entry)) = entries.next_entry().await {
                     let path = entry.path();
-                    if path.extension().map_or(false, |e| e == "xml") {
+                    if path.extension().is_some_and(|e| e == "xml") {
                         if let Ok(content) = tokio::fs::read_to_string(&path).await {
                             let fname = path
                                 .file_name()

@@ -146,6 +146,48 @@ fn user_config_path() -> Option<std::path::PathBuf> {
     Some(Path::new(&home).join(".dtcloud-code").join("config.toml"))
 }
 
+/// Append a rule to `[permissions].allow` in the user config file
+/// (`~/.dtcloud-code/config.toml`), creating the file/section if missing
+/// and de-duplicating existing entries.
+///
+/// Backs the permission gate's `AllowAlways` amendment (对标 Codex
+/// `ExecPolicyAmendment` 持久化)：用户批准"始终允许"时把规则（如
+/// `Bash(npm test:*)`）写入用户级配置，下次启动即生效。
+/// Best-effort：调用方应把 Err 降级为 warn（会话内授权仍然生效）。
+pub fn append_permission_allow_rule(rule: &str) -> std::result::Result<(), String> {
+    let path = user_config_path().ok_or_else(|| "HOME unset; cannot resolve user config path".to_string())?;
+    let mut value: toml::Value = if path.exists() {
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        toml::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?
+    } else {
+        toml::Value::Table(toml::map::Map::new())
+    };
+    let root = value
+        .as_table_mut()
+        .ok_or_else(|| "config root is not a TOML table".to_string())?;
+    let perms = root
+        .entry("permissions")
+        .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+    let perms = perms
+        .as_table_mut()
+        .ok_or_else(|| "[permissions] is not a TOML table".to_string())?;
+    let allow = perms
+        .entry("allow")
+        .or_insert_with(|| toml::Value::Array(Vec::new()));
+    let allow = allow
+        .as_array_mut()
+        .ok_or_else(|| "permissions.allow is not a TOML array".to_string())?;
+    let rule_val = toml::Value::String(rule.to_string());
+    if !allow.contains(&rule_val) {
+        allow.push(rule_val);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let out = toml::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    std::fs::write(&path, out).map_err(|e| e.to_string())
+}
+
 /// Merge `overlay` into `base` (overlay wins for non-empty fields).
 fn merge_into(base: &mut Config, overlay: Config) {
     if !overlay.default_model.is_empty() {
@@ -572,6 +614,39 @@ model = "m1"
             }
             let _ = std::fs::remove_dir_all(&self._tmp);
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn append_permission_allow_rule_creates_and_dedups() {
+        let tmp = unique_tmp_dir("amend-rule");
+        let prev_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &tmp);
+        let restore = |prev: Option<String>| match prev {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        };
+
+        // 1. 配置文件不存在时自动创建（含 [permissions].allow）。
+        super::append_permission_allow_rule("Bash(npm test:*)").expect("first append");
+        let path = tmp.join(".dtcloud-code").join("config.toml");
+        let text = std::fs::read_to_string(&path).expect("config file created");
+        assert!(text.contains("[permissions]"), "got: {text}");
+        assert!(text.contains("Bash(npm test:*)"), "got: {text}");
+
+        // 2. 追加第二条 + 重复第一条（应去重）。
+        super::append_permission_allow_rule("Edit(src/main.rs)").expect("second append");
+        super::append_permission_allow_rule("Bash(npm test:*)").expect("dup append");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("Bash(npm test:*)").count(), 1, "dup rule must be de-duplicated: {text}");
+        assert!(text.contains("Edit(src/main.rs)"), "got: {text}");
+
+        // 3. 写出的文件必须能被解析回 Config（不破坏现有结构）。
+        let cfg: crate::types::Config = toml::from_str(&text).expect("still valid Config TOML");
+        assert_eq!(cfg.permissions.allow.len(), 2);
+
+        restore(prev_home);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

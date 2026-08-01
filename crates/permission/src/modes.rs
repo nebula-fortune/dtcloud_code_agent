@@ -245,7 +245,7 @@ impl ModePreset {
             s.push_str(p.desc);
             s.push('\n');
         }
-        s.push_str("\n切换方式: /mode <名称>   (例如: /mode plan)");
+        s.push_str("\n切换方式: /mode <名称> 或 Shift+Tab 循环   (例如: /mode plan)");
         s
     }
 

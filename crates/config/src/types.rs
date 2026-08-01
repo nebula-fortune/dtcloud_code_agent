@@ -357,6 +357,30 @@ pub struct SandboxConfig {
     /// for writing if it `starts_with` any entry here.
     #[serde(default)]
     pub read_only_paths: Vec<String>,
+    /// Explicit deny ACL (Codex `FileSystemAccessMode::Deny`): no read AND no
+    /// write, enforced in every sandbox mode including `danger-full-access`.
+    /// Use for paths the agent must never touch (`~/.ssh`, key stores).
+    #[serde(default)]
+    pub deny_paths: Vec<String>,
+    /// Extra writable roots with per-root read-only ACLs (Codex `WritableRoot`).
+    /// TOML form:
+    /// ```toml
+    /// [[sandbox.writable_roots]]
+    /// root = "/data/shared"
+    /// read_only_subpaths = ["/data/shared/vendor"]
+    /// ```
+    #[serde(default)]
+    pub writable_roots: Vec<WritableRootConfig>,
+}
+
+/// A writable root entry in `[sandbox]` config (see `SandboxConfig::writable_roots`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WritableRootConfig {
+    /// Writable directory root.
+    pub root: String,
+    /// Subpaths inside `root` that stay read-only.
+    #[serde(default)]
+    pub read_only_subpaths: Vec<String>,
 }
 
 /// Network egress configuration (Codex `NetworkSandboxPolicy`). Mirrors the

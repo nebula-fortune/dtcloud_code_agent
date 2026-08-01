@@ -122,6 +122,13 @@ impl SessionGrants {
     }
 
     /// Check if a tool+subject is session-granted.
+    ///
+    /// Subject grants use **command-boundary prefix matching** (Codex
+    /// `prefix_rule` semantics): a grant for `npm test` also covers
+    /// `npm test -- --watch`, but NOT `npm testify` (the character after the
+    /// granted prefix must be whitespace or end-of-string). This lets an
+    /// "allow this command" approval generalise over flags without opening
+    /// the door to unrelated commands.
     #[must_use]
     pub fn is_granted(&self, tool_name: &str, subject: &str) -> bool {
         // Tool-level grant covers all subjects.
@@ -132,11 +139,16 @@ impl SessionGrants {
         {
             return true;
         }
-        // Subject-level grant.
-        if !subject.is_empty() && self.allowed_subjects.contains(&subject.to_string()) {
-            return true;
+        // Subject-level grant: exact or boundary prefix.
+        if subject.is_empty() {
+            return false;
         }
-        false
+        self.allowed_subjects.iter().any(|g| {
+            subject == g
+                || (subject.len() > g.len()
+                    && subject.starts_with(g.as_str())
+                    && subject[g.len()..].starts_with(char::is_whitespace))
+        })
     }
 }
 
@@ -173,6 +185,28 @@ mod tests {
         g.grant_tool("bash"); // duplicate
                               // is_granted should still work — we just check there's no double-count bug
         assert!(g.is_granted("bash", ""));
+    }
+
+    #[test]
+    fn test_session_grants_subject_prefix_with_boundary() {
+        // Codex prefix_rule 语义：授权 `npm test` 应覆盖 `npm test --watch`，
+        // 但不能覆盖 `npm testify`（前缀后必须是空白边界）。
+        let mut g = SessionGrants::new();
+        g.grant_subject("npm test");
+        assert!(g.is_granted("bash", "npm test"));
+        assert!(g.is_granted("bash", "npm test -- --watch"));
+        assert!(!g.is_granted("bash", "npm testify"));
+        assert!(!g.is_granted("bash", "npm"));
+        assert!(!g.is_granted("bash", "npm run"));
+    }
+
+    #[test]
+    fn test_session_grants_path_prefix_boundary() {
+        // 文件路径授权同样走边界规则：`src/main.rs` 不覆盖 `src/main.rs.bak`。
+        let mut g = SessionGrants::new();
+        g.grant_subject("src/main.rs");
+        assert!(g.is_granted("edit", "src/main.rs"));
+        assert!(!g.is_granted("edit", "src/main.rs.bak"));
     }
 
     #[test]

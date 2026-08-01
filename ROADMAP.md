@@ -252,7 +252,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | # | 项 | 工作量 | 简述 |
 |---|---|---|---|
 | 🔵 6 | Remote Workspace 档C | ~40-60h | 对标 Codex exec-server Noise+WebSocket+pty 全套。档A+B SSH proxy 已覆盖终端 REPL 核心需求，真差异是公网中继多 environment 注册（Codex 云服务需求，非本仓终端 REPL 需求） |
-| 🟡 8 | 档B 重型后续三选一 | 各 ~6-32h | ① 真双 agent 实例并存可热切换 ② Hook 引擎完整执行器（script_runner/webhook/executor） ③ `/skill` 菜单 UI 的 TUI 面板（Ctrl+K 弹出选择列表+Enter 调用） |
+| 🟡 8 | 档B 重型后续三选一 | 各 ~6-32h | ① 真双 agent 实例并存可热切换 ② ~~Hook 引擎完整执行器~~ **轻量已接线（2026-08-01）**：executor 早已完整（pre/post tool + user-prompt，script 经 tokio::process 执行），本轮补上 `hooks.json` 加载（`~/.dtcloud-code/hooks.json` + 项目 `.dtcloud-code/hooks.json`）+ `AgentFactory` 统一注入；重型 webhook 路由/async_batcher 仍留档B ③ `/skill` 菜单 UI 的 TUI 面板（Ctrl+K 弹出选择列表+Enter 调用） |
 
 ---
 
@@ -300,10 +300,10 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | Codex 能力 | 源码 | 我们现状 | 优先级 |
 |-----------|------|---------|--------|
 | ✅ **`NetworkSandboxPolicy`（Restricted/Enabled）** — 独立的网络轴，按 host+协议拦截出站流量 | `permissions.rs` + `NetworkApprovalContext{host,protocol}` | **已完成 `ea62280`（2026-07-04）**。`permission/src/network.rs`：`NetworkSandbox` trait（core）+ `NetworkPolicy`（permission）双方法 `check_url`/`check_command`；`NetworkMode::{Enabled,Restricted,Disabled}`，Restricted 按 scheme allow-list + host glob allow/deny；bash 嗅探 curl/wget/ssh/scp/git clone/pip/npm/cargo 等；4 处接线 + `[network]` config；30 个 unit test | ✅ P1 |
-| ✅ **`FileSystemSandboxPolicy`（per-path ACL）** — `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` + `default_read_only_subpaths_for_writable_root`，工作区内可设子路径只读 | `permissions.rs` | **部分对齐**：`Sandbox.read_only_paths`（Codex `default_read_only_subpaths_for_writable_root`）已实现；**Codex 元数据保护已对齐**（`PROTECTED_BASENAMES` 含 `.git`/`.hg`/`.svn`/`.agents`/`.codex`/`.dtcloud-code`，与 Codex `PROTECTED_METADATA_PATH_NAMES` 完全一致 + 扩展）；缺 Codex `FileSystemAccessMode::Deny` 显式拒绝态 + `WritableRoot` per-root ACL | 🟡 P2 |
+| ✅ **`FileSystemSandboxPolicy`（per-path ACL）** — `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` + `default_read_only_subpaths_for_writable_root`，工作区内可设子路径只读 | `permissions.rs` | **已完成（2026-08-01）**：`Sandbox.read_only_paths` + 元数据保护之外，补齐 `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` per-root ACL（`sandbox.rs`：`deny_paths` 全模式（含 DangerFullAccess）读写双拒、`writable_roots` per-root 只读子路径 ACL；config `[sandbox].deny_paths` / `[[sandbox.writable_roots]]` 已接线） | ✅ P2 |
 | **`GuardianAssessment`（LLM 审查器）** — 执行前由模型对命令评 `RiskLevel{Low,Medium,High,Critical}`，再决定 allow/deny | `approvals.rs` `GuardianAssessmentOutcome` | **完全无**。`bash_safety` 是 regex 黑名单 | 🔵 P3（需第二模型调用，成本高）|
-| **`ExecPolicyAmendment`（命令前缀策略引擎）** — `prefix_rule(..., decision="allow")` 真正的命令策略，独立于文件沙箱 | `approvals.rs` | `bash_safety` 仅正则黑名单 | 🟡 P2 |
-| **`PermissionProfile` + `EscalationPermissions`** — profile 可在 turn 中途**升级/替换** | `approvals.rs` `EscalationPermissions` | 模式启动时固定，无运行时升级 | 🔴 P0（与 ZCode 热切换同向）|
+| ✅ **`ExecPolicyAmendment`（命令前缀策略引擎）** — `prefix_rule(..., decision="allow")` 真正的命令策略，独立于文件沙箱 | `approvals.rs` | **已完成（2026-08-01）**：静态 `Bash(prefix:*)` 规则引擎早已在 `policy.rs`；本轮补齐运行时 amendment——批准"会话允许/始终允许"按**命令前缀**授权（边界匹配 `npm test` → `npm test --watch` 放行、`npm testify` 拒），不再放开整个 family；`AllowAlways` 经 `Gate::with_persist_hook` 持久化到用户配置 `[permissions].allow`（`config::append_permission_allow_rule`），chat REPL + TUI 已接线 | ✅ P2 |
+| ✅ **`PermissionProfile` + `EscalationPermissions`** — profile 可在 turn 中途**升级/替换** | `approvals.rs` `EscalationPermissions` | **已完成（2026-08-01）**：`/mode <preset>` 运行时重建 Gate+Sandbox+Network 早已在；本轮补齐 **Shift+Tab 循环**（plan→build→auto→yolo，crossterm BackTab），与 `/mode` 共用同一重建路径（`tui/app.rs`）| ✅ P0 |
 | **`CollaborationMode` / `MultiAgentMode`** — 多代理协作原语 | `protocol/src/protocol.rs` imports | 无（我以为只在 ZCode，Codex v3 也有）| 🔵 P3 |
 | ✅ **`Untrusted` 命名对齐** — Codex 叫 `UnlessTrusted`（语义更准：受信集内才免问） | `approval_mode_cli_arg.rs` | 我们叫 `Untrusted`（variant 名保留，未盲改：实现无受信集概念，纯改名会引入语义债）。已加 doc 对照说明（`modes.rs` Untrusted variant）：当 trusted-set / `ExecPolicyAmendment` 引擎落地后再重命名 `UnlessTrusted` | ✅ 易修（doc 已加，改名延后到 trusted-set 落地）|
 
@@ -312,7 +312,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | 项 | 说明 | 优先级 |
 |----|------|--------|
 | ✅ 编辑/命令双轴审批（Auto Edit = 编辑自动+命令仍问） | 已完成 2026-07-03（第7档，见下排期） | 🔴 P0 |
-| 运行时 Shift+Tab 热切换 | 模式启动时固定 | 🔴 P0（与 Codex `EscalationPermissions` 同向）|
+| ✅ 运行时 Shift+Tab 热切换（2026-08-01：plan→build→auto→yolo 循环，与 /mode 同路径） | ~~模式启动时固定~~ | ✅ P0 |
 | ✅ 双层 `AGENTS.md`（全局+工作区） | 已完成 2026-07-03（第6档，见下排期） | 🟡 P1 |
 | ✅ Goal Mode（长任务 resume） | 已完成 `a0b497e`（2026-07-03）：goal+checkpoint 持久化，跨多轮 resume（**缺 Goal/Stop judge 模型验证，见下一档**） | ✅ P1 |
 
@@ -412,7 +412,7 @@ OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑
 | 机制 | 证据（文件名） | 我们现状 | 优先级 |
 |------|--------------|---------|--------|
 | **ACP（Agent Client Protocol）桥** — 标准化协议让 agent 可作为服务被外部消费，含 `permissionMediator` 权限中介 | `packages/acp-bridge/src/{permission,permissionMediator,compactionEngine}.ts` | 无，agent 是进程内调用 | 🔵 P3 |
-| **Git worktree 隔离** — 每个 agent 任务用独立 worktree，改动**物理隔离**（失败可整体丢弃，不污染主分支） | `acpAgent.worktree.test.ts` | 无，改动直接落工作目录 | 🟡 **P1 高安全 ROI**：git 原生零依赖 |
+| ✅ **Git worktree 隔离** — 会话级独立 worktree，改动**物理隔离** | `acpAgent.worktree.test.ts` | **已完成**：`core/src/worktree.rs`（Worktree::create/discard_on_drop/kept_notice，7 测试）+ CLI `--worktree` / `--worktree-discard` 旗标（启动建 worktree+chdir，退出保留并提示 merge/discard 或自动清除）。注：per-task（/bg）隔离受限于工具走进程全局 cwd，需 per-agent 工作目录线程化，暂以会话级落地 | ✅ P1 |
 | **Channels（多 IM 渠道 + 会话路由）** — `GroupGate`/`SenderGate`/`SessionRouter` | `packages/channels/base/src/` | 无 | 🔵 P3 ≈ ZCode Bot Channel |
 | **subagents 扩展** | `subagents.test.ts` | `coordinator.rs` 单次 | 🟡 P1（同前述）|
 

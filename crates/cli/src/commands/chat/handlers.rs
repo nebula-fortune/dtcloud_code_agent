@@ -103,7 +103,8 @@ async fn run_slash(slash: Slash, ctx: &mut SlashCtx<'_>) -> SlashCommandResult {
             SlashCommandResult::Continue
         }
         Slash::Skill(args) => {
-            handle_skill_args(&args).await;
+            let sid = ctx.state.current_sid.lock().await.clone();
+            handle_skill_args(&args, sid).await;
             SlashCommandResult::Continue
         }
         Slash::Bg(args) => {
@@ -747,7 +748,7 @@ fn handle_plugin_remove(name: &str) {
     }
 }
 
-async fn handle_skill_args(rest: &str) {
+async fn handle_skill_args(rest: &str, session_id: String) {
     if rest.is_empty() {
         let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
         registry.load_all();
@@ -778,7 +779,11 @@ async fn handle_skill_args(rest: &str) {
     let args = parts.next().unwrap_or("");
     let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
     registry.load_all();
-    match registry.resolve_async(name, args).await {
+    // /skill 在 run() 之外执行，需手动纳入 SESSION_ID task_local 作用域。
+    match dtcloud_code_core::SESSION_ID
+        .scope(session_id, registry.resolve_async(name, args))
+        .await
+    {
         Some(expanded) => {
             eprintln!("\x1b[90m--- 技能 {name} 展开 ---\x1b[0m");
             eprintln!("{expanded}");

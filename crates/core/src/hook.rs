@@ -353,6 +353,65 @@ mod tests {
         let parsed: HooksConfig = serde_json::from_str(json).unwrap();
         assert!(parsed.hooks[0].matcher.is_none());
     }
+
+    // ── load_executor_from（hooks.json 磁盘加载）─────────────────
+
+    #[test]
+    fn load_executor_from_merges_files_and_skips_missing_and_invalid() {
+        let dir = std::env::temp_dir().join(format!(
+            "dtcloud-hooks-load-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let global = dir.join("global.json");
+        let project = dir.join("project.json");
+        let invalid = dir.join("invalid.json");
+        let missing = dir.join("missing.json");
+
+        std::fs::write(
+            &global,
+            r#"{"hooks":[{"event":"pre_tool_use","matcher":"bash","command":"echo pre"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &project,
+            r#"{"hooks":[{"event":"user_prompt_submit","command":"echo ctx"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(&invalid, "{not json").unwrap();
+
+        let exe = load_executor_from(&[missing, invalid, global, project])
+            .expect("two valid hooks should build an executor");
+        assert!(exe.has_hooks());
+        // 全局 1 条 + 项目 1 条；invalid 被 warn 跳过。
+        let pre = exe
+            .hooks()
+            .iter()
+            .filter(|h| h.event == HookEvent::PreToolUse)
+            .count();
+        let prompt = exe
+            .hooks()
+            .iter()
+            .filter(|h| h.event == HookEvent::UserPromptSubmit)
+            .count();
+        assert_eq!(pre, 1);
+        assert_eq!(prompt, 1);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_executor_from_returns_none_when_no_hooks() {
+        let missing = std::env::temp_dir().join("dtcloud-hooks-none-x.json");
+        assert!(load_executor_from(std::slice::from_ref(&missing)).is_none());
+        // 空 hooks 列表同样返回 None（调用方零开销）。
+        let dir = std::env::temp_dir().join(format!("dtcloud-hooks-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("hooks.json");
+        std::fs::write(&f, r#"{"hooks":[]}"#).unwrap();
+        assert!(load_executor_from(&[f]).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// Hooks 配置段(对标参仓 `config_loader::HooksConfig` 軚量子集).
@@ -365,6 +424,52 @@ pub struct HooksConfig {
     /// 启用的钩子列表(对标参仓 `HooksConfig.hooks`).
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
+}
+
+/// 从两个约定位置加载 hooks 并构建执行器（CC 兼容的 `hooks.json` 格式）：
+///
+/// 1. `~/.dtcloud-code/hooks.json`（用户全局）
+/// 2. `<cwd>/.dtcloud-code/hooks.json`（项目级，追加在全局之后）
+///
+/// 文件缺失静默跳过；JSON 非法仅 `tracing::warn!`（不让坏配置崩掉 agent
+/// 启动）。没有任何 hook 时返回 `None`，调用方零开销。
+///
+/// 由 `AgentFactory::build_agent` 统一调用——chat / serve / feishu / TUI
+/// 所有运行时经 SessionManager 建 agent 时自动获得 hooks，无需逐点接线。
+#[must_use]
+pub fn load_default_executor() -> Option<std::sync::Arc<HookExecutor>> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(data_dir) = crate::util::dtcloud_data_dir() {
+        candidates.push(data_dir.join("hooks.json"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join(".dtcloud-code").join("hooks.json"));
+    }
+    load_executor_from(&candidates)
+}
+
+/// 从给定候选文件列表加载 hooks（`load_default_executor` 的可测试内核）。
+fn load_executor_from(
+    candidates: &[std::path::PathBuf],
+) -> Option<std::sync::Arc<HookExecutor>> {
+    let mut hooks: Vec<HookConfig> = Vec::new();
+    for path in candidates {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue; // 缺失 = 无 hooks，正常路径
+        };
+        match serde_json::from_str::<HooksConfig>(&text) {
+            Ok(cfg) => hooks.extend(cfg.hooks),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "invalid hooks.json skipped");
+            }
+        }
+    }
+
+    if hooks.is_empty() {
+        None
+    } else {
+        Some(std::sync::Arc::new(HookExecutor::new(hooks)))
+    }
 }
 
 // ============================================================================

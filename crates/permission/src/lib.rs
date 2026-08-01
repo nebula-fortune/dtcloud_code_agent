@@ -12,7 +12,7 @@ mod policy;
 pub mod sandbox;
 
 pub use approver::{Approval, Approver, StdinApprover};
-pub use gate::{gate_arc, Gate};
+pub use gate::{amendment_rule, gate_arc, Gate};
 pub use identity::{parse_agent_command, AgentIdentity, AgentMode};
 pub use identity_file::{
     find_owned, load_agents_from_dir, parse_identity_file, visible_owned, IdentityFileError,
@@ -21,7 +21,7 @@ pub use identity_file::{
 pub use modes::{parse_mode_command, resolve_dual_modes, ApprovalPolicy, ModePreset, SandboxMode};
 pub use network::{NetworkMode, NetworkPolicy};
 pub use policy::{policy_from_config, policy_from_config_dual, Decision, Policy, Rule};
-pub use sandbox::Sandbox;
+pub use sandbox::{FileSystemAccessMode, Sandbox, WritableRoot};
 
 /// Static system prompt for the plan agent. 对标 OpenCode `session/prompt/plan-mode.txt`.
 ///

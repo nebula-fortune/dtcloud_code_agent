@@ -672,7 +672,13 @@ pub(super) async fn run_repl(
                 Some(pos) => (&args[..pos], args[pos + 1..].trim()),
                 None => (args, ""),
             };
-            match registry.resolve_async(name, skill_args).await {
+            // /skill 在 run() 之外执行，需手动纳入 SESSION_ID task_local
+            // 作用域，使 `${CLAUDE_SESSION_ID}` 替换读到当前前台会话。
+            let sid = state.current_sid.lock().await.clone();
+            match dtcloud_code_core::SESSION_ID
+                .scope(sid, registry.resolve_async(name, skill_args))
+                .await
+            {
                 Some(resolved) => {
                     let desc = registry
                         .get(name)
