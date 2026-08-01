@@ -353,7 +353,7 @@ def _onchange_author_id(self):
 | `index` | None | 索引（True / 'btree' / 'trigram'） |
 | `default` | None | 默认值 |
 | `translate` | False | 可翻译 |
-| `tracking` | False | 变更追踪 |
+| `tracking` | False | 变更追踪（DTCloud 18 仅 mail.thread mixin 生效） |
 | `copy` | True | 复制时是否复制 |
 | `groups` | None | 可见组 |
 | `domain` | | 关联过滤域 |

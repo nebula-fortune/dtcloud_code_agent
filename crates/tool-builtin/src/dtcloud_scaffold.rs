@@ -1801,4 +1801,88 @@ mod tests {
             "model xml_id 必须用下划线替换点:\n{csv}"
         );
     }
+
+    #[test]
+    fn generates_model_py_with_correct_imports_and_class() {
+        // 生成的模型 Python 代码必须用 from dtcloud import（不是 from odoo import）
+        let model = make_book_model();
+        let py = generate_model_py(&model, "LibraryBook", false);
+        assert!(
+            py.contains("from dtcloud import"),
+            "模型代码必须用 from dtcloud import:\n{py}"
+        );
+        assert!(
+            !py.contains("from odoo import"),
+            "模型代码不能使用 from odoo import:\n{py}"
+        );
+        assert!(
+            py.contains("class LibraryBook"),
+            "模型代码必须包含正确的类名:\n{py}"
+        );
+        assert!(
+            py.contains("_name = "),
+            "模型代码必须包含 _name:\n{py}"
+        );
+        assert!(
+            py.contains("fields.Char"),
+            "模型代码必须包含字段定义:\n{py}"
+        );
+    }
+
+    #[test]
+    fn generates_model_py_with_mail_thread() {
+        // mail_thread=True 时应包含 _inherit = ['mail.thread']
+        let model = make_book_model();
+        let py = generate_model_py(&model, "LibraryBook", true);
+        assert!(
+            py.contains("mail.thread"),
+            "mail_thread=True 时应包含 mail.thread mixin:\n{py}"
+        );
+    }
+
+    #[test]
+    fn generates_controller_py_with_json_rpc_endpoints() {
+        // 控制器必须生成 JSON-RPC 端点 (type='json', auth='user')
+        let models = vec![make_book_model()];
+        let py = generate_controller_py("library_book", &models);
+        assert!(
+            py.contains("type='json'"),
+            "控制器必须用 type='json':\n{py}"
+        );
+        assert!(
+            py.contains("auth='user'"),
+            "控制器必须用 auth='user':\n{py}"
+        );
+        assert!(
+            py.contains("/api/"),
+            "控制器必须生成 /api/ 端点:\n{py}"
+        );
+        assert!(
+            py.contains("http.Controller"),
+            "控制器必须继承 http.Controller:\n{py}"
+        );
+    }
+
+    #[test]
+    fn generates_menus_xml_with_dtcloud_root_and_actions() {
+        // 菜单 XML 必须用 <dtcloud> 根标签 + ir.actions.act_window
+        let models = vec![make_book_model()];
+        let xml = generate_menus_xml("library_book", "图书管理", &models);
+        assert!(
+            xml.contains("<dtcloud>"),
+            "菜单 XML 必须用 <dtcloud> 根标签:\n{xml}"
+        );
+        assert!(
+            xml.contains("ir.actions.act_window"),
+            "菜单 XML 必须包含 act_window 动作:\n{xml}"
+        );
+        assert!(
+            xml.contains("list,form"),
+            "菜单 XML view_mode 必须用 list,form:\n{xml}"
+        );
+        assert!(
+            !xml.contains("tree,form"),
+            "菜单 XML 不能用 tree,form:\n{xml}"
+        );
+    }
 }

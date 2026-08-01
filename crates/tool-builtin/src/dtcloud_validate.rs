@@ -158,7 +158,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
         let mut errors = Vec::new();
 
         // 扫描所有 .py 文件：检查 from odoo import
-        let mut py_walker = tokio::fs::read_dir(&module_path).await;
+        let py_walker = tokio::fs::read_dir(&module_path).await;
         if let Ok(mut entries) = py_walker {
             // 递归收集 .py 文件（只扫一层子目录）
             let mut py_files = Vec::new();

@@ -302,7 +302,7 @@ class LibraryBook(models.Model):
         ('draft', '草稿'),
         ('published', '已出版'),
         ('archived', '已归档'),
-    ], string='状态', default='draft', tracking=True)
+    ], string='状态', default='draft')  # 注意: tracking=True 在 DTCloud 18 仅在 mail.thread mixin 上生效
 
     # === 计算字段 ===
     line_count = fields.Integer(string='明细数', compute='_compute_line_count', store=True)
@@ -366,7 +366,7 @@ class LibraryBook(models.Model):
 | `default` | 默认值 | `default=lambda self: fields.Date.today()` |
 | `index` | 索引 | `index=True` |
 | `translate` | 可翻译 | `translate=True` |
-| `tracking` | 变更追踪 | `tracking=True` |
+| `tracking` | 变更追踪 | `tracking=True`（**DTCloud 18 仅在 mail.thread mixin 上生效**） |
 | `help` | 提示文本 | `help='ISBN 编号'` |
 | `compute` | 计算字段 | `compute='_compute_total'` |
 | `inverse` | 可写计算字段 | `inverse='_inverse_total'` |
