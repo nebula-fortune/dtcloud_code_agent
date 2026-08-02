@@ -217,6 +217,27 @@ pub(super) async fn run_repl(
             input.to_string()
         };
 
+        // Handle `/new` — 切换到一个全新的前台会话 ID（创建空会话，不像
+        // `/resume` 是载入历史）。`/clear` 只清消息不改 SID，所以用户在不
+        // 退出程序的情况下没法换 SID——`/new` 补这个 UX 缺口。
+        if input == "/new" || input.starts_with("/new ") {
+            // 先记下旧 SID（被覆盖前），方便提示用户用 /resume 恢复。
+            let prev_sid = state.current_sid.lock().await.clone();
+            let new_sid = dtcloud_code_core::session_store::new_session_id();
+            *state.current_sid.lock().await = new_sid.clone();
+            // 预热空 Agent，让下一条消息直接拿到（与启动时的 prime 行为一致）。
+            if let Err(e) = state.fg_agent().await {
+                eprintln!("\x1b[31m{e}\x1b[0m");
+                continue;
+            }
+            eprintln!(
+                "\x1b[36m已切换到新会话 {}\x1b[0m（之前的会话用 /resume {} 恢复）",
+                new_sid.chars().take(16).collect::<String>(),
+                prev_sid.chars().take(16).collect::<String>()
+            );
+            continue;
+        }
+
         // Handle `/mode` — runtime hot-switch of sandbox+approval (no restart).
         // Intercepted before the generic slash dispatcher because it needs the
         // `config` + `build_*` helpers that live in this module.

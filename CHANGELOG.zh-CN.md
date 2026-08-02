@@ -15,6 +15,10 @@
 - **DTCloud 工具测试补齐**：`dtcloud_modules` (343行/0测试) + `dtcloud_server` (365行/0测试) 各补 5 个纯函数 + schema 校验测试；workspace 1831 测试全过
 - **`/loop` 孤儿循环修复**：`LoopHandle::set_active` 替换前先停旧 LoopState——之前连续发两次 `/loop` 时旧 bg task 与新循环争同一 session。+1 测试
 - **Bash 工具凭据隔离**（关键安全层）：`Bash` 新增 `safe_env: bool`（默认 true），3 处 `Command::new()` 入口（ssh / 本地前台 / 本地后台）统一 `env_clear()` + `core::util::safe_env_subset()` 白名单。**防 agent 跑 `Bash: env` / `echo $KEY` 直接泄父进程 API key**。`[permissions].bash_safe_env` 配置（默认 true），与 MCP 子进程共享同一白名单源头（plugin 重构调用 core，零重复）。+2 端到端测试
+- **Slash 命令完整性审计 + `/new` REPL 接入 + help 文本文实化**：slash 命令散落在三处（`handlers.rs::Slash` / `repl.rs` 内联 / `tui/app.rs` 内联），覆盖不一致导致 help 文本文实不符：
+  - REPL 缺 `/webui`（TUI 才有）→ `/app` 提示改为 `dtcode webui` 命令兜底
+  - TUI 缺 `/agent /plan /effort`（REPL 才有）→ help 标注「REPL 专用」
+  - REPL 缺 `/new`（开新 SID）→ 新加 `/new`，提示旧 SID 用 `/resume` 恢复
 - **Webhook 来源校验**：飞书校验 Verification Token（不匹配 401，`[feishu].verification_token` / `FEISHU_VERIFICATION_TOKEN`）；企微支持 `WECOM_CALLBACK_TOKEN` 共享 token（`?token=`）。未配置时启动警告（fail-open）
 - **企微 webhook ack-first**：立即 200，agent 执行 + 回复移后台（对齐 feishu 修复，杜绝超时重推导致重复执行）
 - **SSE 流 idle 超时**：默认 120s chunk 间静默超时，修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`

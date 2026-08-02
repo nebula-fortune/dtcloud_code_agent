@@ -153,18 +153,21 @@ fn handle_help() -> SlashCommandResult {
     eprintln!("\x1b[1m斜杠命令:\x1b[0m");
     eprintln!("  /help, /h                    — 显示帮助");
     eprintln!("  /quit, /q                    — 退出");
-    eprintln!("  /clear                       — 清空对话历史");
+    eprintln!("  /clear                       — 清空对话历史（保留当前会话 ID）");
+    eprintln!(
+        "  /new                         — 开启新会话（生成新 SID，之前会话用 /resume <id> 恢复）"
+    );
     eprintln!("  /undo                        — 撤销上一次自动提交 (git reset)");
     eprintln!("  /diff                        — 查看当前工作区与 HEAD 的差异 (git diff)");
     eprintln!("  /changes                     — 查看最近的自动提交历史 (git log)");
     eprintln!("  /discard [path]              — 逐文件裁决 (Edit History):无参列出与 HEAD 有差异的文件; /discard <path> 回滚单文件到 HEAD (git checkout)");
-    eprintln!(
-        "  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启"
-    );
-    eprintln!("  /agent [name]                — 查看/切换 agent identity (对标 OpenCode per-agent Ruleset:build 全权限 / plan 只读+落盘,热切换切整套 ruleset+prompt+model)");
-    eprintln!("  /plan [task]                — Plan/Build 双主代理 (对标 OpenCode)：/plan <task> 落盘 plan；/plan exit 切 build 执行");
-    eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启)");
-    eprintln!("  /effort [level]              — 查看/切换 reasoning 强度 (low/medium/high，DeepSeek-R1/o-series/GLM/Anthropic 热生效)");
+    eprintln!("  /mode [name]                 — 查看/切换执行模式 (plan/build/auto/yolo)，热切换无需重启 (REPL 专用，TUI 中由 Shift+Tab 切换)");
+    eprintln!("  /agent [name]                — 查看/切换 agent identity (对标 OpenCode per-agent Ruleset:build 全权限 / plan 只读+落盘,热切换切整套 ruleset+prompt+model) (REPL 专用)");
+    eprintln!("  /plan [task]                — Plan/Build 双主代理 (对标 OpenCode)：/plan <task> 落盘 plan；/plan exit 切 build 执行 (REPL 专用)");
+    eprintln!("  /model [name]                — 查看/切换模型 (同 provider 端点的 sibling 模型，热切换无需重启) (REPL 专用)");
+    eprintln!("  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效) (REPL 专用)");
+    eprintln!("  /effort [level]              — 查看/切换 reasoning 强度 (low/medium/high，DeepSeek-R1/o-series/GLM/Anthropic 热生效) (REPL 专用)");
+    eprintln!("  /webui                        — 启动进程内 webui 本地服务器（浏览器打开嵌入 SPA，对标参仓 AtomCode /webui）(TUI 专用，命令行请直接跑 dtcode webui)");
     eprintln!(
         "  /add-dir [path]              — 查看/添加额外可写目录到沙箱 (多 root 工作流，热生效)"
     );
@@ -176,8 +179,6 @@ fn handle_help() -> SlashCommandResult {
     eprintln!("  /compact                     — 手动触发上下文压缩");
     eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
     eprintln!("  /skill [name] [args]         — 列出/调用 skill 模板（从 ~/.dtcloud-code/skills/ 和 ./.dtcloud-code/skills/ 加载，对标参仓 skill 菜单 UI）");
-    eprintln!("  /webui                        — 启动进程内 webui 本地服务器（浏览器打开嵌入 SPA，对标参仓 AtomCode /webui）");
-    eprintln!("  /webui stop                   — 停止 webui 服务器");
     eprintln!("  /context                     — 显示当前上下文占用");
     eprintln!("  /image <路径>                — 读取图片文件（base64 + 元数据）");
     eprintln!("  /sessions                    — 列出已保存的会话（含 AI 标题）");
@@ -674,7 +675,6 @@ fn print_slash_help() {
     eprintln!("  \x1b[1m/bg\x1b[0m <prompt>     — 后台执行任务");
     eprintln!("  \x1b[1m/plugin\x1b[0m <action> — 管理插件");
     eprintln!("  \x1b[1m/image\x1b[0m <path>    — 读取图片");
-    eprintln!("  \x1b[1m/webui\x1b[0m            — 在浏览器中打开 DTCloud 编程智能体");
     eprintln!();
     eprintln!("  输入 \x1b[1m!<cmd>\x1b[0m 直接执行 shell 命令");
     eprintln!("  输入 \x1b[1m/help\x1b[0m 查看完整帮助");
@@ -1038,7 +1038,7 @@ fn handle_app() {
     }
 
     eprintln!("\n  \x1b[90m提示: 确保手机和电脑在同一局域网内。\x1b[0m");
-    eprintln!("  \x1b[90m如果 serve 未启动，请先运行: /webui\x1b[0m");
+    eprintln!("  \x1b[90m如果 serve 未启动，请先运行 dtcode webui 启动本地 webui。\x1b[0m");
 }
 
 /// Detect the local network IP address (not loopback).

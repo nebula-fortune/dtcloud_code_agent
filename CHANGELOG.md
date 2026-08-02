@@ -15,6 +15,11 @@ All notable changes to this project will be documented in this file.
 - **DTCloud 工具测试补齐**：`dtcloud_modules` (343 行/0 测试) 和 `dtcloud_server` (365 行/0 测试) 两个零测试文件各补 5 个纯函数 + schema 校验测试；工作区现共 1831 测试全过
 - **`/loop` 孤儿循环修复**：`LoopHandle::set_active` 在替换前先 `request_stop` 旧 `LoopState`——之前用户连续发 `/loop foo` 然后 `/loop bar` 时，第一次的 bg task 仍持有旧 Arc，与第二个循环争同一 session（`get_or_create("loop_session")` 返回同一个 agent），两轮交错跑出混乱输出。+1 测试覆盖「set_active 后旧 Arc stop_requested=true」
 - **Bash 工具凭据隔离**（关键安全层）：`Bash` 新增 `safe_env: bool` 字段（默认 true），3 处 `Command::new()` 入口（ssh 远端 / 本地前台 / 本地后台）统一应用 `env_clear()` + `core::util::safe_env_subset()`（PATH/HOME/LANG/LC_*/TMPDIR/USER/SHELL/TERM/TZ）。**防 agent 跑 `Bash: env > /tmp/leak` / `Bash: echo $API_KEY` 时直接泄父进程敏感凭据**。新增 `[permissions].bash_safe_env` 配置（默认 true），与 MCP 子进程共享同一白名单源头（plugin 重构为调用 core 的 safe_env_subset，零重复）。+2 端到端测试覆盖：safe_env=true 看不到 / safe_env=false 逃生门可用
+- **Slash 命令完整性审计 + `/new` REPL 接入 + help 文本文实化**：slash 命令散落在三个地方（`handlers.rs::Slash` / `repl.rs` 内联 / `tui/app.rs` 内联），覆盖不一致导致 help 文本与现实脱节：
+  - REPL 缺 `/webui`（TUI 才有）→ 帮用户运行 `dtcode webui` 命令兜底
+  - TUI 缺 `/agent /plan /effort`（REPL 才有）→ help 标注「REPL 专用」避免误导
+  - REPL 缺 `/new`（开新 SID）→ 用户原本只有 `/clear` 清消息、SID 不变；新加 `/new` 提示旧 SID 可用 `/resume` 恢复
+  - `/app` 的提示从「`/webui`」改为「`dtcode webui`」（REPL 里跑不通 /webui）
 - **Webhook 来源校验**：飞书 webhook 校验 Verification Token（v2 `header.token` / 旧版顶层 `token`，不匹配 401，`[feishu].verification_token` 或 `FEISHU_VERIFICATION_TOKEN`）；企微 webhook 支持 `WECOM_CALLBACK_TOKEN` 共享 token 校验（`?token=` query）。两者未配置时启动打印警告（fail-open 不破坏现有部署）
 - **企微 webhook ack-first**：立即 200 ack，agent 执行 + webhook 回复移入后台任务（对齐 feishu 修复，杜绝中转方/企微超时重推导致同一消息被重复执行；同会话串行由 SessionManager 锁保证）
 - **SSE 流 idle 超时**：`sse_line_stream_with_idle_timeout()`（默认 120s chunk 间静默超时），修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`，两个 provider 均接入
