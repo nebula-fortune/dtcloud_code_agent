@@ -416,6 +416,11 @@ impl Agent {
         let session_id = self.config.session_id.clone();
         // 捕获 turn 开始时的 round 计数，结束后算增量（阶段 15 能力数据采集）。
         let rounds_before = self.total_rounds;
+        // 阶段 28：捕获 turn 开始时的降级计数快照，结束后读差值判断本 turn 是否降级。
+        let failed_over_before = self.failed_over_snapshot();
+        // 阶段 29：turn 边界清零 user_overrode_model 标志——本 turn 内若用户
+        // 执行了 /model 切换，set_model_override 会置位；采集层读它填 sample。
+        self.user_overrode_model = false;
         let model_used = self
             .model_override
             .clone()
@@ -459,18 +464,32 @@ impl Agent {
             // 粗估本次 turn 消耗的 token（用计数器增量近似）。
             let total_tokens = self.total_prompt_tokens + self.total_completion_tokens;
 
+            // ── 阶段 27：从 turn 内真实 input 推断 requirements ──
+            // 此前全填默认值，校准不准（难度/能力要求全是 Standard/false）。
+            // 现在用 infer_requirements(input, attachments, session_tokens) 真实推断，
+            // 让校准能基于真实的难度分布 + 能力要求统计。
+            let session_messages = self.session.messages_arc();
+            let attachments: Vec<crate::message::Attachment> = session_messages
+                .iter()
+                .rev()
+                .find(|m| m.role == crate::message::Role::User)
+                .map(|m| m.attachments.clone())
+                .unwrap_or_default();
+            let session_tokens = crate::provider_fallback::FallbackProvider::estimate_session_tokens(&session_messages);
+            let req = crate::capability_router::infer_requirements(input, &attachments, session_tokens);
+
             let sample = crate::capability_log::CapabilitySample {
                 ts: chrono::Utc::now(),
                 model: model_used,
                 requirements: crate::capability_log::TaskRequirementsSnapshot {
-                    vision_required: false, // turn 级别无法精确回推，留给后续优化
-                    tool_use_required: true,
-                    reasoning_required: false,
-                    audio_required: false,
-                    long_context_required: false,
-                    difficulty: crate::capabilities::DifficultyTier::Standard,
-                    min_context: 0,
-                    desired_strengths: vec![],
+                    vision_required: req.hard.vision,
+                    tool_use_required: req.hard.tool_use,
+                    reasoning_required: req.hard.reasoning,
+                    audio_required: req.hard.audio,
+                    long_context_required: req.hard.long_context,
+                    difficulty: req.difficulty,
+                    min_context: req.min_context,
+                    desired_strengths: req.desired_strengths,
                 },
                 outcome: crate::capability_log::CapabilityOutcome {
                     success,
@@ -478,8 +497,8 @@ impl Agent {
                     transient_error: transient_err,
                     rounds: rounds_this_turn,
                     total_tokens,
-                    user_overrode_model: false, // 由 /model handler 置位（阶段后续）
-                    failed_over: false,         // 由 FallbackProvider 回填（阶段后续）
+                    user_overrode_model: self.user_overrode_model, // 阶段29：/model 置位
+                    failed_over: self.failed_over_snapshot() > failed_over_before, // 阶段28：降级计数差值
                 },
             };
             log.append_quiet(&sample);
@@ -616,6 +635,9 @@ impl Agent {
     /// api key). Pass `None` to revert to the provider default.
     pub fn set_model_override(&mut self, model: Option<String>) {
         self.model_override = model.filter(|m| !m.is_empty());
+        // 阶段 29：标记本 turn 用户手动切换了模型（校准信号）。
+        // Agent::run 开头清零，采集层读取此标志填入 sample.user_overrode_model。
+        self.user_overrode_model = true;
     }
 
     /// Swap the active provider at runtime. Used by the `/agent` slash

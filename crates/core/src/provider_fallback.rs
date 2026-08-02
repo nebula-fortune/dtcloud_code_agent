@@ -102,6 +102,9 @@ pub struct FallbackProvider {
     health: Mutex<HashMap<String, ProviderHealth>>,
     /// 降级配置。
     config: FallbackConfig,
+    /// 阶段 28：降级发生次数计数器。每次 stream_with_fallback 切换到非首选
+    /// provider 时 +1。Agent 采集层在 turn 前后读差值，判断本 turn 是否降级。
+    failed_over_count: std::sync::atomic::AtomicU64,
 }
 
 impl FallbackProvider {
@@ -138,7 +141,14 @@ impl FallbackProvider {
             chain: entries,
             health: Mutex::new(health),
             config,
+            failed_over_count: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    /// 阶段 28：读取累计降级次数（Agent 采集层在 turn 前后读差值判断本 turn 是否降级）。
+    #[must_use]
+    pub fn failed_over_count(&self) -> u64 {
+        self.failed_over_count.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 该 provider 当前是否被熔断（Open 态，冷却中）。
@@ -278,6 +288,12 @@ impl FallbackProvider {
                     // 流建立成功——直接透传。空流/断流检测由 agent loop
                     // turn 结束后统计产出处理（与 provider 内层重试范围一致）。
                     self.record_success(name);
+                    // 阶段 28：切换到非首选 provider（i>0）→ 计为降级发生。
+                    // Agent 采集层在 turn 前后读 failed_over_count 差值，填入 sample。
+                    if i > 0 {
+                        self.failed_over_count
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     return Ok(rx);
                 }
                 Err(err) => {
@@ -377,6 +393,11 @@ impl Provider for FallbackProvider {
         cancel: CancellationToken,
     ) -> crate::error::Result<mpsc::Receiver<crate::error::Result<Chunk>>> {
         self.stream_ref(request, cancel).await
+    }
+
+    /// 阶段 28：覆盖默认实现，暴露降级计数给 Agent 采集层。
+    fn failed_over_count(&self) -> u64 {
+        self.failed_over_count.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 

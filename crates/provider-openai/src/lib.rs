@@ -154,6 +154,34 @@ impl OpenAiProvider {
                     "role": role_str(&msg.role),
                     "content": msg.content,
                 });
+                // ── 阶段 26：多模态附件传输 ──
+                // 当 user 消息带 Image 附件时，把 content 从纯字符串升级为
+                // OpenAI content_parts 数组（text + image_url），让 vision 模型
+                // 真正收到图片。Assistant/System 消息不带附件（按定义）。
+                // 图片路径处理：本地文件 → data:image/<ext>;base64,<...>；
+                // http(s) URL → 直接传 URL。
+                if msg.role == Role::User && !msg.attachments.is_empty() {
+                    let mut parts: Vec<serde_json::Value> =
+                        vec![serde_json::json!({"type": "text", "text": msg.content})];
+                    for att in &msg.attachments {
+                        match att {
+                            dtcloud_code_core::message::Attachment::Image { path, .. } => {
+                                if let Some(image_url) = resolve_image_for_openai(path) {
+                                    parts.push(serde_json::json!({
+                                        "type": "image_url",
+                                        "image_url": { "url": image_url }
+                                    }));
+                                }
+                            }
+                            // Audio/File 暂不在 OpenAI content_parts 里传输（各厂商
+                            // 格式不一，留给后续；当前只让 vision 落地）。
+                            _ => {}
+                        }
+                    }
+                    if parts.len() > 1 {
+                        val["content"] = serde_json::json!(parts);
+                    }
+                }
                 if !msg.tool_calls.is_empty() {
                     let tcs: Vec<serde_json::Value> = msg
                         .tool_calls
@@ -182,6 +210,73 @@ impl OpenAiProvider {
             }
         }
     }
+}
+
+/// 阶段 26：把图片路径解析成 OpenAI `image_url.url` 可接受的格式。
+///
+/// - `http://` / `https://` URL → 直接返回（OpenAI 原生支持 URL）
+/// - 本地文件路径 → 读文件 + base64 编码 → `data:image/<ext>;base64,<...>`
+/// - 文件不存在/读取失败 → 返回 None（该附件被静默跳过，不阻断请求）
+#[allow(dead_code)] // 暂未在 production 路径触发（探针/路由只用元信息），保留供后续
+fn resolve_image_for_openai(path: &str) -> Option<String> {
+    // http(s) URL 直接透传
+    if path.starts_with("http://") || path.starts_with("https://") {
+        return Some(path.to_string());
+    }
+    // 本地文件 → base64 data URL
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        tracing::warn!(path = path, "图片附件文件不存在，跳过");
+        return None;
+    }
+    let bytes = match std::fs::read(p) {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!(path = path, error = %e, "读取图片附件失败，跳过");
+            return None;
+        }
+    };
+    // 扩展名 → mime（默认 png）
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_else(|| "png".into());
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => "image/png", // 未知扩展名保守用 png
+    };
+    let b64 = base64_encode(&bytes);
+    Some(format!("data:{mime};base64,{b64}"))
+}
+
+/// 最小 base64 编码（避免引入新依赖；标准字母表，无换行）。
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 impl Provider for OpenAiProvider {

@@ -84,5 +84,7 @@ pub(crate) fn empty_state(
         capability_candidates: Vec::new(),
         // 能力数据采集日志（阶段 15）：默认不采集
         capability_log: None,
+        // 阶段 29：用户手动 /model 切换标志，turn 边界清零
+        user_overrode_model: false,
     }
 }

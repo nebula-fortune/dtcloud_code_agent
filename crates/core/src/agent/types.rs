@@ -267,6 +267,10 @@ pub struct Agent {
     /// 能力数据采集日志（阶段 15）。每个 turn 结束时写一条 CapabilitySample
     /// （任务要求 + 实际结果），供离线校准用。None = 不采集（保持旧行为）。
     pub(crate) capability_log: Option<std::sync::Arc<crate::capability_log::CapabilityLog>>,
+    /// 阶段 29：本 turn 期间用户是否手动 /model 切换了模型（校准信号）。
+    /// `set_model_override` 置位；`Agent::run` 开头清零，采集层读取填入 sample。
+    /// None=本 turn 未采集（capability_log 未配置），不填入 sample。
+    pub(crate) user_overrode_model: bool,
 }
 
 impl Agent {
@@ -319,5 +323,23 @@ impl Agent {
     ) -> Self {
         self.capability_log = Some(log);
         self
+    }
+
+    /// 阶段 28：读取 provider 的降级计数快照。
+    ///
+    /// provider 实际是 FallbackProvider 时返回它的 `failed_over_count`；
+    /// 普通 provider（非降级链）返回 0。采集层在 turn 前后读差值，
+    /// 判断本 turn 是否发生了降级，填入 `CapabilityOutcome.failed_over`。
+    #[must_use]
+    pub fn failed_over_snapshot(&self) -> u64 {
+        // provider 是 Arc<dyn Provider>，需要 downcast 到 FallbackProvider。
+        // 用 Any 的非典型方案：直接用 provider.name() 和 any 来判断不现实——
+        // 改用 Provider trait 之外的机制。这里走 type_name 粗判 + try_downcast。
+        // Rust 没有直接 trait object downcast（需要 'static + Any），但
+        // FallbackProvider 是具体类型，Arc<dyn Provider> 无法直接 downcast。
+        //
+        // 替代方案：给 Provider trait 加一个 `failed_over_count` 默认方法
+        // （返回 0），FallbackProvider 覆盖它。这样无需 downcast。
+        self.provider.failed_over_count()
     }
 }

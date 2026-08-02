@@ -46,6 +46,9 @@ pub fn run() -> anyhow::Result<()> {
         failed += check_credentials(home);
         failed += check_sessions_db(home);
         failed += check_usage_log_dir(home);
+        // 阶段 30：能力体系体检（开关/候选/preset_overrides/log 一致性）。
+        // advisory 性质——失败只警告，不计入 hard failure（能力体系是可选增强）。
+        check_capability_system(home);
     }
 
     failed += check_network_egress();
@@ -204,4 +207,119 @@ fn tcp_connect(host: &str, port: u16, timeout: Duration) -> std::io::Result<()> 
     })?;
     std::net::TcpStream::connect_timeout(&addr, timeout)?;
     Ok(())
+}
+
+/// 阶段 30：能力体系体检（advisory，不计入 hard failure）。
+///
+/// 检查项：
+/// 1. 能力体系开关状态（router/fallback/calibration 是否启用）
+/// 2. 候选能力卡覆盖（已配置 provider 是否都有 preset 能力卡）
+/// 3. preset_overrides.json 完整性（存在/可解析/版本号）
+/// 4. capability_log.jsonl 可读性（存在/可解析/条目数）
+/// 5. 一致性（开关开但无候选/无 log 等矛盾）
+fn check_capability_system(home: &std::path::Path) {
+    println!("\n\x1b[1m── 能力体系体检 ──\x1b[0m");
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+
+    // 1. 开关状态
+    let router_on = config.capabilities.router_enabled;
+    let fallback_on = config.fallback.enabled;
+    let calibration_on = config.capabilities.calibration_enabled;
+    let n_models = config.providers.len();
+    println!(
+        "  路由={} 降级链={} 校准={}  模型数={}",
+        if router_on { "✅开" } else { "❌关" },
+        if fallback_on { "✅开" } else { "❌关" },
+        if calibration_on { "✅开" } else { "❌关" },
+        n_models,
+    );
+
+    // 2. 候选能力卡覆盖
+    let with_caps = config
+        .providers
+        .iter()
+        .filter(|p| dtcloud_code_core::capabilities::preset_capabilities(&p.model).is_some())
+        .count();
+    let without_caps: Vec<&str> = config
+        .providers
+        .iter()
+        .filter(|p| dtcloud_code_core::capabilities::preset_capabilities(&p.model).is_none())
+        .map(|p| p.name.as_str())
+        .collect();
+    if without_caps.is_empty() {
+        println!("  候选能力卡: ✅ 全部 {} 个模型有 preset 能力卡", with_caps);
+    } else {
+        println!(
+            "  候选能力卡: ⚠ {}/{} 有能力卡，缺: {}（能力漏斗对它们退化为默认）",
+            with_caps,
+            n_models,
+            without_caps.join(", ")
+        );
+    }
+
+    // 3. preset_overrides.json 完整性
+    let overrides_path = home.join(".dtcloud-code").join("preset_overrides.json");
+    if overrides_path.exists() {
+        match std::fs::read_to_string(&overrides_path).and_then(|s| {
+            serde_json::from_str::<dtcloud_code_core::capabilities::PresetOverrides>(&s)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        }) {
+            Ok(o) => {
+                println!(
+                    "  preset_overrides: ✅ {} 个覆盖（来源: {}，版本 {}）",
+                    o.overrides.len(),
+                    if o.source.is_empty() { "未知" } else { &o.source },
+                    o.version,
+                );
+            }
+            Err(e) => {
+                println!("  preset_overrides: ⚠ 文件损坏无法解析: {e}");
+            }
+        }
+    } else {
+        println!("  preset_overrides: （无，全部用代码内置 preset）");
+    }
+
+    // 4. capability_log.jsonl 可读性
+    let log_path = home.join(".dtcloud-code").join("capability_log.jsonl");
+    if log_path.exists() {
+        match std::fs::read_to_string(&log_path) {
+            Ok(content) => {
+                let lines: usize = content.lines().filter(|l| !l.trim().is_empty()).count();
+                println!("  capability_log: ✅ {} 条样本", lines);
+                // 样本不足时提示（冷启动保护阈值）
+                if calibration_on && lines < config.capabilities.calibration_min_samples {
+                    println!(
+                        "    ⚠ 样本数 < calibration_min_samples({})，校准暂不触发",
+                        config.capabilities.calibration_min_samples
+                    );
+                }
+            }
+            Err(e) => {
+                println!("  capability_log: ⚠ 读取失败: {e}");
+            }
+        }
+    } else {
+        println!("  capability_log: （无，未采集过样本）");
+    }
+
+    // 5. 一致性矛盾检查
+    let mut warnings: Vec<&str> = Vec::new();
+    if router_on && n_models < 2 {
+        warnings.push("路由已开但只有 1 个 provider，能力漏斗无法真正选模型");
+    }
+    if fallback_on && n_models < 2 {
+        warnings.push("降级链已开但只有 1 个 provider，无法降级");
+    }
+    if calibration_on && !router_on {
+        warnings.push("校准已开但路由未开——采集的 requirements 仍用推断值（可接受但建议同时开路由）");
+    }
+    if calibration_on && !log_path.exists() {
+        warnings.push("校准已开但 capability_log 不存在——首次使用会自动创建（正常）");
+    }
+    if warnings.is_empty() {
+        println!("  一致性: ✅ 无矛盾");
+    } else {
+        println!("  一致性: ⚠ {}", warnings.join("；"));
+    }
 }

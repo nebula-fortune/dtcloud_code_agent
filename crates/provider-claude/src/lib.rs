@@ -179,7 +179,12 @@ impl ClaudeProvider {
 
 /// A single Anthropic message turn.
 enum Turn {
-    User(String),
+    /// 阶段 26：User 消息携带 attachments，让 vision 图片能传输成
+    /// Anthropic image content block。无附件时 attachments 为空。
+    User {
+        text: String,
+        attachments: Vec<dtcloud_code_core::message::Attachment>,
+    },
     Assistant {
         text: String,
         tool_uses: Vec<ToolUse>,
@@ -201,7 +206,10 @@ struct ToolResultBlock {
 
 fn push_turn(turns: &mut Vec<Turn>, msg: &Message) {
     match msg.role {
-        Role::User => turns.push(Turn::User(msg.content.clone())),
+        Role::User => turns.push(Turn::User {
+            text: msg.content.clone(),
+            attachments: msg.attachments.clone(),
+        }),
         Role::Assistant => {
             let tool_uses: Vec<ToolUse> = msg
                 .tool_calls
@@ -235,7 +243,31 @@ fn push_turn(turns: &mut Vec<Turn>, msg: &Message) {
 impl Turn {
     fn to_json(&self) -> serde_json::Value {
         match self {
-            Turn::User(text) => serde_json::json!({"role": "user", "content": text}),
+            Turn::User { text, attachments } => {
+                // 阶段 26：无附件 → 纯文本（保持旧行为）；有图片附件 →
+                // content_parts 数组（text + image），让 vision 模型收到图片。
+                if attachments.is_empty() {
+                    serde_json::json!({"role": "user", "content": text})
+                } else {
+                    let mut parts: Vec<serde_json::Value> =
+                        vec![serde_json::json!({"type": "text", "text": text})];
+                    for att in attachments {
+                        if let dtcloud_code_core::message::Attachment::Image { path, .. } = att {
+                            if let Some((media_type, data)) = resolve_image_for_claude(path) {
+                                parts.push(serde_json::json!({
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": media_type,
+                                        "data": data,
+                                    }
+                                }));
+                            }
+                        }
+                    }
+                    serde_json::json!({"role": "user", "content": parts})
+                }
+            }
             Turn::Assistant { text, tool_uses } => {
                 let mut content: Vec<serde_json::Value> = Vec::new();
                 if !text.is_empty() {
@@ -270,6 +302,74 @@ impl Turn {
             }
         }
     }
+}
+
+/// 阶段 26：把图片路径解析成 Anthropic image block 需要的 (media_type, base64_data)。
+///
+/// Anthropic 不接受图片 URL（只接受 base64 source），所以 http URL 也需要
+/// 先下载再编码。文件不存在/读取失败/下载失败 → 返回 None（静默跳过）。
+fn resolve_image_for_claude(path: &str) -> Option<(String, String)> {
+    let p = std::path::Path::new(path);
+    // 扩展名 → media_type（默认 image/png）
+    let media_type = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| match s.to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            _ => "image/png",
+        })
+        .unwrap_or("image/png")
+        .to_string();
+
+    let bytes = if path.starts_with("http://") || path.starts_with("https://") {
+        // Anthropic 不支持 URL——必须下载转 base64。但本 crate 的 reqwest
+        // 没开 blocking feature，异步下载又需要 runtime 句柄（build_body 是
+        // 同步函数）。权衡：URL 图片场景罕见（Claude 附件几乎都是本地路径），
+        // 这里跳过 URL，只支持本地文件。需要 URL 下载的用户可先下载到本地。
+        tracing::warn!(
+            url = path,
+            "Claude provider 暂不支持 URL 图片（需先下载到本地）；已跳过"
+        );
+        return None;
+    } else {
+        match std::fs::read(p) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!(path = path, error = %e, "读取图片附件失败，跳过");
+                return None;
+            }
+        }
+    };
+    Some((media_type, base64_encode(&bytes)))
+}
+
+/// 最小 base64 编码（与 provider-openai 共享逻辑；Claude crate 独立一份避免跨 crate 依赖）。
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 impl Provider for ClaudeProvider {

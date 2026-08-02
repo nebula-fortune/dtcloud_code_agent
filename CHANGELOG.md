@@ -56,6 +56,14 @@ All notable changes to this project will be documented in this file.
 - **阶段 23 quota_log 与 capability_log 联动**：`Agent::run` 采集层识别 `QuotaExceeded`（quota_log 检测到超配额，含 429 窗口耗尽如商汤 1500 次/5h），映射为 `RateLimited` 记入 `transient_error`（此前 `provider_kind()` 返回 None 会漏记）。
 - **阶段 24 dtcode config 一键开关**：主菜单加"一键开关：能力路由 + 降级链 + 校准"；`toggle_feature_switches` 支持单独切换路由/降级/校准 + 一键全开/全关；`update_config_toggles` 原子写回 config.toml 的 [capabilities]/[fallback] 段。
 
+**第四轮（阶段 26-30）**——多模态落地 + 采集信号补全 + 体检：
+
+- **阶段 26 Message.attachments 真正传输**：provider-openai build_body 当 user 消息带 Image 附件时，把 content 从纯字符串升级为 OpenAI content_parts 数组（text + image_url），`resolve_image_for_openai` 支持本地文件→base64 data URL + http(s) URL 透传；provider-claude 把 `Turn::User(String)` 扩展为携带 attachments 的结构体变体，`to_json` 输出 Anthropic image content block（base64 source，URL 场景因 blocking feature 未开暂跳过）。两个 provider 各自独立 `base64_encode`（无新依赖）。让 vision 探针/多模态路由真正能发图。
+- **阶段 27 requirements 真实回填**：`Agent::run` 采集层此前 requirements 全填默认值（Standard/false），校准不准；现在用 `infer_requirements(input, attachments, session_tokens)` 从 turn 内真实输入推断难度/能力要求/擅长，让校准基于真实分布。
+- **阶段 28 failed_over 回填**：FallbackProvider 加 `failed_over_count` 原子计数器，切换到非首选 provider 时 +1；Provider trait 加 `failed_over_count` 默认方法（普通 provider 返回 0，FallbackProvider 覆盖）；Agent turn 前后读差值，填入 `CapabilityOutcome.failed_over`（此前永远 false）。
+- **阶段 29 user_overrode_model 回填**：Agent 加 `user_overrode_model` 标志；`set_model_override` 置位；`Agent::run` turn 边界清零；采集层读它填 sample（`/model` 手动切换是分类器判错的强校准信号）。
+- **阶段 30 dtcode doctor 能力体系体检**：`check_capability_system` 检查 5 项——开关状态（路由/降级/校准）、候选能力卡覆盖（哪些 provider 缺 preset）、preset_overrides.json 完整性（可解析/版本/来源）、capability_log 可读性（条目数/冷启动阈值提示）、一致性矛盾（路由开但 <2 provider 等）。advisory 性质不计入 hard failure。
+
 ### Guardian + feishu 回复可靠性 + bash workdir（本轮）
 
 - **GuardianAssessment**: bash 执行前由 LLM 评估命令风险（low/medium/high/critical），`[guardian] enabled + block_at` 控制，评估失败 fail-open

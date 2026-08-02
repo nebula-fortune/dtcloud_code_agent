@@ -202,6 +202,14 @@ pub trait Provider: Send + Sync {
         }
     }
 
+    /// 阶段 28：累计降级发生次数（仅 `FallbackProvider` 有意义，普通 provider 返回 0）。
+    /// Agent 采集层在 turn 前后读差值，判断本 turn 是否降级，填入 `failed_over`。
+    /// 默认返回 0（普通单 provider 无降级概念），FallbackProvider 覆盖。
+    #[must_use]
+    fn failed_over_count(&self) -> u64 {
+        0
+    }
+
     /// Stream a chat completion request.
     ///
     /// `cancel` is plumbed through from the agent loop (`Agent::cancel`).
