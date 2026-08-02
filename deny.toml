@@ -1,8 +1,8 @@
 [licenses]
-# Allow the same set our MIT codebase + LGPL-3 DTCloud dependency
-# requires. LGPL-3 is for the optional `dtcloud` integration; we
-# acknowledge it in the README so the project as a whole ships under
-# a non-conflicting license envelope.
+# Allow MIT/Apache/BSD 等宽松协议。历史曾保留 LGPL-3 与 Unicode-DFS-2016
+# 给可选的 DTCloud 集成与 Unicode 数据；当前默认 features 不启用这两个，
+# cargo-deny 报 "unmatched license allowance"（即 allow 中配了但没遇到），
+# 留在这里会触发 lint 噪声，移除。
 allow = [
     "MIT",
     "Apache-2.0",
@@ -11,9 +11,11 @@ allow = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
-    "Unicode-DFS-2016",
     "CDLA-Permissive-2.0",
-    "LGPL-3.0",
+    # notify 6.x 的 license（CC0 = 公有领域赠予，无约束）
+    "CC0-1.0",
+    # option-ext（MPL-2.0，弱传染——只对修改后的源码本身，不影响使用方）
+    "MPL-2.0",
 ]
 confidence-threshold = 0.8
 
@@ -25,7 +27,13 @@ registries = []
 db-path = "$CARGO_HOME/advisory-dbs"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 ignore = [
+    # ratatui 0.29 依赖的 paste 旧版 RUSTSEC，无 safe upgrade，等上游修
     { id = "RUSTSEC-2024-0436", reason = "no safe upgrade available; ratatui upstream; tracked in /docs/REMAINING_TECH_DEBT.md" },
+    # syntect（语法高亮）拖入的 bincode 1.3.3 已停止维护，但 syntect 无替代
+    # 依赖 bincode；我们只在 TUI 静态渲染 HTML/代码块时使用，攻击面局限
+    { id = "RUSTSEC-2025-0141", reason = "transitive via syntect (syntax highlight); no safe upgrade; 攻击面局限在本地 TUI 渲染" },
+    # syntect 拖入的 yaml-rust 旧版同样无维护 fork，等 syntect 切到 yaml-rust2
+    { id = "RUSTSEC-2024-0320", reason = "transitive via syntect; 等待 syntect 切到 yaml-rust2 替代" },
 ]
 
 [bans]
@@ -40,14 +48,14 @@ highlight = "all"
 workspace-default-features = "allow"
 external-default-features = "allow"
 allow-workspace = false
-skip = []
-skip-tree = []
 
-# Suppress known-safe duplicate versions. `time` is pulled in by both
-# `chrono` and `tokio`; both are intentional and the duplicate is a
-# Cargo unification quirk, not a real conflict.
-[[bans.skip]]
-name = "time"
+# Suppress known-safe duplicate versions. 之前为 `time`（chrono + tokio
+# 各拉一份）配了 skip——但 cargo 已 unify 树上为单版本，skip 触发
+# "unnecessary skip configuration" 警告。删除即可（无 active skip）。
+#
+# 真出现多版本冲突时按需加：
+#   [[bans.skip]]
+#   name = "<crate>"
 
 [sources]
 unknown-registry = "warn"
