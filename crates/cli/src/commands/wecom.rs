@@ -192,35 +192,38 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
             return (StatusCode::OK, Json(serde_json::json!({"errcode": 0})));
         }
 
-        let agent_arc = match state.manager.get_or_create(&chat_id).await {
-            Ok(a) => a,
-            Err(e) => {
-                tracing::error!("wecom agent create failed: {e}");
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({"errcode": -1})),
-                );
-            }
-        };
+        // Ack-first（对齐 feishu.rs 的修复）：立即 200，agent 执行 + 回复放
+        // 后台任务。此前 handler 内联 await agent.run——一次 turn 可达数十秒，
+        // 中转方/企微超时重推会导致同一消息被重复执行。session 级串行由
+        // SessionManager 的同会话锁保证，重推消息只会排队而非并发跑两遍。
+        tokio::spawn(async move {
+            let agent_arc = match state.manager.get_or_create(&chat_id).await {
+                Ok(a) => a,
+                Err(e) => {
+                    tracing::error!("wecom agent create failed: {e}");
+                    return;
+                }
+            };
 
-        let reply = {
-            let mut agent = agent_arc.lock().await;
-            match agent.run(&text).await {
-                Ok(()) => agent
-                    .session()
-                    .messages()
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == dtcloud_code_core::message::Role::Assistant)
-                    .map(|m| m.content.clone())
-                    .unwrap_or_default(),
-                Err(e) => format!("处理失败: {e}"),
-            }
-        };
+            let reply = {
+                let mut agent = agent_arc.lock().await;
+                match agent.run(&text).await {
+                    Ok(()) => agent
+                        .session()
+                        .messages()
+                        .iter()
+                        .rev()
+                        .find(|m| m.role == dtcloud_code_core::message::Role::Assistant)
+                        .map(|m| m.content.clone())
+                        .unwrap_or_default(),
+                    Err(e) => format!("处理失败: {e}"),
+                }
+            };
 
-        if let Err(e) = reply_via_wecom(&state.webhook_url, &reply).await {
-            tracing::warn!("wecom reply failed: {e}");
-        }
+            if let Err(e) = reply_via_wecom(&state.webhook_url, &reply).await {
+                tracing::warn!("wecom reply failed: {e}");
+            }
+        });
         (StatusCode::OK, Json(serde_json::json!({"errcode": 0})))
     };
 

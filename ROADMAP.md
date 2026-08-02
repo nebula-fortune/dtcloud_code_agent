@@ -323,7 +323,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 | 项 | 说明 |
 |----|------|
-| ✅ `/model` | **已完成（2026-07-04）**：`provider-openai::build_body` 尊重 `Request.model` override；`Agent::model_override` + `set_model_override` + agent 循环传递；chat REPL `/model [name]` slash 列 `provider_entry.models` 菜单 / `/model default` 恢复。无需重建 provider，热切换保留 session。2 个 provider-openai 测试。TUI 接线待补（已有 `/mode` 模式可参照） |
+| ✅ `/model` | **已完成（2026-07-04）**：`provider-openai::build_body` 尊重 `Request.model` override；`Agent::model_override` + `set_model_override` + agent 循环传递；chat REPL `/model [name]` slash 列 `provider_entry.models` 菜单 / `/model default` 恢复。无需重建 provider，热切换保留 session。2 个 provider-openai 测试。~~TUI 接线待补~~ **TUI 已接线**（`tui/app.rs` `/model` slash + 菜单 + `/model auto` 自动路由，含 2026-08-02 核实） |
 | ✅ `/add-dir` | **已完成**：chat REPL `commands/chat/mod.rs` + TUI `tui/app.rs` + helper `commands/mod.rs::build_sandbox_with_extras` 三处，canonicalise + dedupe + rebuild sandbox；`sandbox.rs::write_in_extra_allow_write_dir_allowed` 回归测试 |
 | ✅ `/diff` | **已完成**：git-centric 工作流落地后 `/diff`=`git diff --cached HEAD` + `/changes`=`git log` + `/undo`=`git reset`（见 Phase 6a 第 2 档 commit `xxx`）|
 

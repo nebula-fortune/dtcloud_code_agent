@@ -183,7 +183,7 @@ webui/                      # React + Vite Web 前端
 
 ### 内置工具
 
-跨两个 crate 共 39 个内置工具（`tool-builtin` 27 + `tool-codegraph` 12）：
+跨两个 crate 共 39 个内置工具（`tool-builtin` 27 + `tool-codegraph` 12），另有 `check_quota` 在 provider 装配时按配额配置注册（运行时合计 40 个）：
 
 **核心文件/Shell 工具**（`tool-builtin`）：
 
@@ -210,6 +210,7 @@ webui/                      # React + Vite Web 前端
 | `subagent` | 派生子代理执行子任务（共享 sandbox/权限） | ❌ |
 | `ask_user` | agent 主动向用户提问 | ✅ |
 | `plan_exit` | Plan 模式退出信号（提交计划待批准） | ✅ |
+| `check_quota` | 会话中查询剩余 token 配额（装配时按需注册） | ✅ |
 
 **代码图谱 + Web 工具**（`tool-codegraph`）：
 

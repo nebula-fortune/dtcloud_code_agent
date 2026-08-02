@@ -4,6 +4,35 @@
 
 ## [未发布]
 
+### 工程质量与安全修复（2026-08-02）
+
+- **CI 修复**：`cargo fmt` 全量格式化（master 既有 620 处漂移）+ clippy 清零（与 CI `-D warnings` 门禁一致），删除死代码 `run_inner`
+- **Webhook 来源校验**：飞书校验 Verification Token（不匹配 401，`[feishu].verification_token` / `FEISHU_VERIFICATION_TOKEN`）；企微支持 `WECOM_CALLBACK_TOKEN` 共享 token（`?token=`）。未配置时启动警告（fail-open）
+- **企微 webhook ack-first**：立即 200，agent 执行 + 回复移后台（对齐 feishu 修复，杜绝超时重推导致重复执行）
+- **SSE 流 idle 超时**：默认 120s chunk 间静默超时，修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`
+- **`max_steps` 防御性默认 200**：原 0=不限（防 `auto_mode` 失控无限烧 token），显式 0 仍可不限
+- **desktop 后端修复**：`mod agent` 改名残留、`AgentConfig` 缺 `guardian`、`StreamEvent::Failover/Routed` 未接、3 个前端在调但未注册的 Tauri 命令；CI 新增 desktop src-tauri `cargo check` job
+- **文档**：README 中英文工具数更正为 39（+运行时注册的 `check_quota` 共 40）；`dtcloud-code.example.toml` 补 `[agent]`/`[network]`/`[goal]`/`[distill]`/`[routing]`/`[output]`/`[quota]`/`[webhooks]`/`[feishu]` 段
+
+### 智能模型选择：能力漏斗路由 + 失败降级链 + 防误杀三层（2026-08-02）
+
+系统按任务难度 + 模型擅长 + 硬性能力（vision/tool_use 等）自动选择性价比最高的模型，调用失败自动降级，三层防误杀确保额度/网络问题不误判为能力缺陷。
+
+- **结构化错误分类**：`ProviderErrorTyped` + 16 种 `ProviderErrorKind`（瞬态/能力/配置三分类）
+- **能力卡**：`ModelCapabilities`（vision/tool_use/reasoning/long_context + strengths + tier + cost）+ Evidence 阈值翻转/成功回滚
+- **三步漏斗路由**：①能力过滤 ②擅长打分 ③难度匹配；接入 `Agent::run` turn
+- **降级链**：`FallbackProvider`（熔断器读 `Retry-After` 动态冷却 + 上下文兼容校验 + 三层防误杀）
+- **运行时采集 + 离线校准**：`capability_log.jsonl` + `recalibrate`；preset 能力卡版本化（`preset_overrides.json` 远程热更新）；周期探测能力升级
+- **交互可见性（阶段 45-48）**：降级/路由实时提示（`StreamEvent::Failover/Routed`）+ `/status` 运行时面板 + 启动横幅
+- **入口**：`dtcode config` 交互式配置（路由预览/校准报告/交互式添加模型：填→查→测→预览→保存）
+
+### Guardian + feishu 回复可靠性 + bash workdir
+
+- **GuardianAssessment**：bash 执行前 LLM 评估命令风险（四档），`[guardian]` 配置，评估失败 fail-open
+- **feishu webhook**：ack-first（立即 200，杜绝超时重推重复执行）；回复统一超时+重试；无 response_url 回退 messages API
+- **bash workdir 参数**：命令在指定目录执行，不改进程全局 cwd
+- **工程**：版本 bump 0.4.0；example.toml 同步 deny_paths/writable_roots/guardian/hooks
+
 ### 安全模型对齐 Codex（0db30876）
 
 - **ExecPolicyAmendment 命令前缀授权**: 批准"会话允许/始终允许"按命令前缀授权（边界匹配），不再放开整个 bash family

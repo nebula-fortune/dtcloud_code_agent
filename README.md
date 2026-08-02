@@ -175,8 +175,8 @@ crates/
 ├── config/                 # TOML loading & resolution
 ├── provider-openai/        # OpenAI-compatible streaming impl (SSE)
 ├── provider-claude/        # Anthropic Messages API native impl (SSE)
-├── tool-builtin/           # 23 built-in tools (read/write/edit/shell + ask_user/plan_exit/use_skill/todowrite/code_review/memory/...)
-├── tool-codegraph/         # 11 code-intelligence tools (list_symbols/read_symbol/find_references/trace_*/file_deps/blast_radius/web_*/repo_map/lsp_query)
+├── tool-builtin/           # 27 built-in tools (read/write/edit/shell + ask_user/plan_exit/use_skill/todowrite/code_review/memory/...)
+├── tool-codegraph/         # 12 code-intelligence tools (list_symbols/read_symbol/find_references/trace_*/file_deps/blast_radius/web_*/repo_map/lsp_query)
 ├── permission/             # Policy, Gate, Sandbox, Approver, BashSafety, modes (4 presets), identity (5 native agents), identity_file (custom agents)
 ├── plugin/                 # MCP client (stdio + streamable-http), ToolAdapter
 └── cli/                    # main.rs, subcommands: setup/run/chat/serve/webui/plugin/login/logout/init + tui + webui
@@ -186,7 +186,7 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 
 ### Built-in Tools
 
-28 built-in tools across two crates:
+39 built-in tools across two crates (27 in `tool-builtin` + 12 in `tool-codegraph`), plus `check_quota` registered at provider setup when quota is configured (40 at runtime):
 
 **Core file/shell tools** (`tool-builtin`):
 
@@ -233,6 +233,8 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 | `blast_radius` | Change impact analysis (transitive closure) | ✅ |
 | `web_search` | Web search | ✅ |
 | `web_fetch` | Fetch URL → Markdown | ✅ |
+| `lsp_query` | LSP queries (definition/hover/references/call_hierarchy/diagnostic) | ✅ |
+| `repo_map` | Repo structure map (tree-sitter AST + PageRank + token budget) | ✅ |
 | `repo_map` | Repo outline via tree-sitter + PageRank (token-budgeted) | ✅ |
 | `lsp_query` | LSP stdio client: definition/hover/references/call_hierarchy/diagnostic | ✅ |
 
