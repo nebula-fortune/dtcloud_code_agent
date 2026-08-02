@@ -49,6 +49,8 @@ impl McpProcessManager {
             args: args.to_vec(),
             env: env.clone(),
             call_timeout: std::time::Duration::from_secs(30),
+            // 安全默认：不继承父进程完整环境，详见 StdioConfig 字段文档。
+            inherit_parent_env: false,
         };
 
         let transport = StdioTransport::launch(&config)

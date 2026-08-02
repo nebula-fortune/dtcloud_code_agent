@@ -112,6 +112,7 @@ async fn connect_server(
                     args: server.args.clone(),
                     env: server.env.clone(),
                     call_timeout: timeout,
+                    inherit_parent_env: server.inherit_parent_env,
                 })
                 .await?,
             )
@@ -211,6 +212,7 @@ fn plugin_server(plugin: &PluginEntry) -> McpServerEntry {
         url: plugin.url.clone(),
         headers: plugin.headers.clone(),
         call_timeout_seconds: plugin.call_timeout_seconds,
+        inherit_parent_env: plugin.inherit_parent_env,
     }
 }
 
@@ -229,6 +231,7 @@ mod tests {
             url: String::new(),
             headers: HashMap::new(),
             call_timeout_seconds: None,
+            inherit_parent_env: false,
             trusted_read_only_tools: Vec::new(),
         }
     }
@@ -259,6 +262,7 @@ mod tests {
                 url: "http://localhost/mcp".to_string(),
                 headers: HashMap::new(),
                 call_timeout_seconds: Some(5),
+                inherit_parent_env: false,
             }],
             plugins: vec![plugin("plugin", "plugin-server")],
             ..Default::default()
@@ -357,6 +361,7 @@ mod tests {
             url: String::new(),
             headers: HashMap::new(),
             call_timeout_seconds: Some(1),
+            inherit_parent_env: false,
         };
         let servers: Vec<McpServerEntry> = (0..3).map(|i| make_server(&format!("s{i}"))).collect();
 

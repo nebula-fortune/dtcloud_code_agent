@@ -651,6 +651,12 @@ pub struct McpServerEntry {
     /// Per-server MCP call timeout.
     #[serde(default)]
     pub call_timeout_seconds: Option<u64>,
+    /// 是否继承整个父进程环境变量到 MCP 子进程。默认 `false`：
+    /// 子进程拿不到父进程的 `*_API_KEY` / OAuth token 等敏感凭据，
+    /// 仅透传 PATH / HOME / LANG 等安全子集 + 此处 `env` 字段显式声明的变量。
+    /// 极少数插件依赖大量父环境时显式置 true 作为逃生门。
+    #[serde(default)]
+    pub inherit_parent_env: bool,
 }
 
 fn default_mcp_transport() -> String {
@@ -682,6 +688,12 @@ pub struct PluginEntry {
     /// Per-server MCP call timeout.
     #[serde(default)]
     pub call_timeout_seconds: Option<u64>,
+    /// 是否继承整个父进程环境变量到插件子进程。默认 `false`：子进程
+    /// 拿不到父进程的 `*_API_KEY` / OAuth token 等敏感凭据，仅透传安全
+    /// 子集 + 此处 `env` 字段显式声明的变量。极少数插件依赖大量父环境
+    /// 时显式置 true 作为逃生门。
+    #[serde(default)]
+    pub inherit_parent_env: bool,
     /// Pre-trusted read-only tool names.
     #[serde(default)]
     pub trusted_read_only_tools: Vec<String>,

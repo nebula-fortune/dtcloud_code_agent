@@ -240,6 +240,10 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
 }
 
 async fn reply_via_wecom(webhook_url: &str, content: &str) -> anyhow::Result<()> {
+    // 关键安全校验：webhook URL 由用户配置或环境变量提供，需防意外指向
+    // `file://`/`javascript:` 等危险 scheme。reqwest 默认拒 file:// 但
+    // 我们自己留一道显式校验，错误消息更可诊断。
+    check_reply_url_scheme(webhook_url)?;
     let truncated = if content.len() > 2000 {
         format!("{}…\n\n[消息过长已截断]", &content[..2000])
     } else {
@@ -257,6 +261,18 @@ async fn reply_via_wecom(webhook_url: &str, content: &str) -> anyhow::Result<()>
     Ok(())
 }
 
+/// 同 feishu.rs 的 `check_reply_url_scheme`：拒绝非 http/https scheme。
+fn check_reply_url_scheme(url: &str) -> anyhow::Result<()> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|e| anyhow::anyhow!("webhook URL 解析失败: {e}（url={url}）"))?;
+    match parsed.scheme() {
+        "http" | "https" => Ok(()),
+        other => Err(anyhow::anyhow!(
+            "webhook URL scheme 拒绝：{other}（仅允许 http/https，url={url}）"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::callback_token_matches;
@@ -270,5 +286,39 @@ mod tests {
         assert!(callback_token_matches(Some("tok"), Some("tok")));
         assert!(!callback_token_matches(Some("tok"), Some("other")));
         assert!(!callback_token_matches(Some("tok"), None));
+    }
+}
+
+#[cfg(test)]
+mod reply_url_scheme_tests {
+    use super::check_reply_url_scheme;
+
+    #[test]
+    fn allows_http_and_https() {
+        assert!(check_reply_url_scheme("https://example.com/webhook").is_ok());
+        assert!(check_reply_url_scheme("http://127.0.0.1:9899/hook").is_ok());
+    }
+
+    #[test]
+    fn rejects_dangerous_schemes() {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/plain,hi",
+            "ftp://internal/x",
+            "gopher://x/x",
+        ] {
+            let err = check_reply_url_scheme(bad).unwrap_err().to_string();
+            assert!(
+                err.contains("scheme 拒绝") || err.contains("URL 解析失败"),
+                "expected scheme rejection for {bad}, got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unparseable_url() {
+        let err = check_reply_url_scheme("not a url").unwrap_err().to_string();
+        assert!(err.contains("URL 解析失败"), "got: {err}");
     }
 }

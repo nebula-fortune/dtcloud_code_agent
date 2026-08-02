@@ -118,6 +118,21 @@ const REPLY_ATTEMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// 回复路径的最大尝试次数（1 次首发 + 2 次重试）。
 const REPLY_MAX_ATTEMPTS: u32 = 3;
 
+/// 校验回复目标 URL 的 scheme：`response_url` 来自飞书事件头（理论上可信）
+/// 但仍可能因中间人/配置错误指向 `file://` / `javascript:` 等危险 scheme，
+/// 直接 `client.post` 会被 reqwest 默认拒绝或触发未定义行为。显式校验把
+/// 决策留在我们的代码里，给出可诊断的错误。
+fn check_reply_url_scheme(url: &str) -> anyhow::Result<()> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|e| anyhow::anyhow!("reply URL 解析失败: {e}（url={url}）"))?;
+    match parsed.scheme() {
+        "http" | "https" => Ok(()),
+        other => Err(anyhow::anyhow!(
+            "reply URL scheme 拒绝：{other}（仅允许 http/https，url={url}）"
+        )),
+    }
+}
+
 /// POST JSON with per-attempt timeout + bounded retries (feishu reply path).
 ///
 /// 每次尝试独立计时；传输错误/非 2xx/超时都计入重试，退避 300ms×attempt。
@@ -130,6 +145,7 @@ async fn post_json_with_retry(
     attempts: u32,
     attempt_timeout: std::time::Duration,
 ) -> anyhow::Result<()> {
+    check_reply_url_scheme(url)?;
     let mut last_err = String::new();
     for attempt in 1..=attempts.max(1) {
         let mut req = client.post(url).json(body);
@@ -930,5 +946,27 @@ mod tests {
             Arc::ptr_eq(attached, &quota_log),
             "factory must share the same Arc<UsageLog> handle"
         );
+    }
+
+    #[test]
+    fn reply_url_scheme_allows_http_and_https() {
+        assert!(super::check_reply_url_scheme("https://open.feishu.cn/im/v1/messages").is_ok());
+        assert!(super::check_reply_url_scheme("http://127.0.0.1:8080/hook").is_ok());
+    }
+
+    #[test]
+    fn reply_url_scheme_rejects_dangerous() {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/plain,hi",
+            "ftp://internal/x",
+        ] {
+            let err = super::check_reply_url_scheme(bad).unwrap_err().to_string();
+            assert!(
+                err.contains("scheme 拒绝") || err.contains("URL 解析失败"),
+                "expected scheme rejection for {bad}, got: {err}"
+            );
+        }
     }
 }

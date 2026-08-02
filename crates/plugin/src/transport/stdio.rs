@@ -24,6 +24,45 @@ pub struct StdioConfig {
     /// future caller. Plumbed from `McpServerEntry::call_timeout_seconds`
     /// (or a 30s fallback if the operator didn't configure one).
     pub call_timeout: Duration,
+    /// 是否继承整个父进程环境变量。
+    ///
+    /// **默认 `false`**：默认 `env_clear()` + 仅透传安全子集（PATH / HOME /
+    /// LANG / LC_* / TMPDIR / USER / SHELL / TERM）+ `config.env` 显式声明的
+    /// 变量。**关键安全收益**：MCP/插件子进程拿不到父进程的 `DEEPSEEK_API_KEY`
+    /// / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / OAuth token 等敏感凭据。
+    /// 极少数插件依赖大量父环境变量时可显式置 true 作为逃生门。
+    pub inherit_parent_env: bool,
+}
+
+/// Collect a minimal safe allow-list from the current process environment.
+/// Used as the default env passed to plugin/LSP child processes (unless
+/// `inherit_parent_env: true`) — prevents leakage of API keys / OAuth tokens /
+/// anything else in the parent env while keeping what most subprocesses need.
+fn safe_env_subset() -> Vec<(String, String)> {
+    let mut out = Vec::with_capacity(16);
+    let keep = [
+        "PATH",
+        "HOME",
+        "USER",
+        "SHELL",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+        "LC_NUMERIC",
+        "LC_TIME",
+        "TMPDIR",
+        "TERM",
+        "TZ",
+    ];
+    for key in keep {
+        if let Ok(v) = std::env::var(key) {
+            if !v.is_empty() {
+                out.push((key.to_string(), v));
+            }
+        }
+    }
+    out
 }
 
 /// Stdio transport: one JSON message per line over the child's stdin/stdout.
@@ -63,6 +102,15 @@ impl StdioTransport {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+
+        // 凭据隔离（关键安全修复）：默认不继承父进程完整环境，仅透传安全子集 +
+        // config.env 显式声明的变量。详见 `inherit_parent_env` 字段文档。
+        if !config.inherit_parent_env {
+            cmd.env_clear();
+            for (k, v) in safe_env_subset() {
+                cmd.env(k, v);
+            }
+        }
 
         // Set environment variables (expanded).
         for (k, v) in &config.env {
@@ -279,5 +327,29 @@ impl Transport for StdioTransport {
             let _ = child.kill().await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_env_subset_contains_no_sensitive_keys() {
+        // safe_env_subset 是凭据隔离的核心——只透传白名单内的环境变量。
+        // 该测试验证：(1) 返回的每条都是白名单内的键；(2) 永不含敏感前缀。
+        // 不依赖父进程是否设了相应变量（白名单内的键若有则透传，若无则不出现在结果里）。
+        let subset = safe_env_subset();
+        for (k, v) in &subset {
+            assert!(!v.is_empty(), "{k} 值不应为空");
+            let upper = k.to_uppercase();
+            assert!(
+                !upper.contains("KEY")
+                    && !upper.contains("TOKEN")
+                    && !upper.contains("SECRET")
+                    && !upper.contains("PASSWORD"),
+                "白名单不应包含敏感键: {k}"
+            );
+        }
     }
 }

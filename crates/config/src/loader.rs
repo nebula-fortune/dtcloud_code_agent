@@ -356,6 +356,10 @@ fn load_mcp_servers_from_json(project_dir: &std::path::Path) -> Vec<crate::types
                             url,
                             headers,
                             call_timeout_seconds,
+                            // opencode/mcp.json 兼容性默认：mcp.json 多为社区
+                            // 插件，保守不继承父环境；用户可在 `~/.dtcloud-code/config.toml`
+                            // 的 [plugins.*]/[mcp_servers.*] 段显式 `inherit_parent_env = true`。
+                            inherit_parent_env: false,
                         });
                     }
                     return entries;

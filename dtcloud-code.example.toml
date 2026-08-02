@@ -150,3 +150,17 @@ deny_paths       = []           # explicit deny: no read AND no write in EVERY m
 # url = "https://hooks.slack.com/services/xxx"
 # on = "post_tool_use"          # 可选: post_tool_use|session_start|session_end
 # matcher = "bash"              # 可选: 按工具名过滤
+
+# MCP 服务器（opencode/mcp.json 兼容），std 插件子进程默认 env_clear()
+# 仅透传安全子集（PATH/HOME/LANG/LC_*/TMPDIR/USER/SHELL/TERM/TZ）+ 此处
+# env 字段显式声明的变量——防止子进程拿到父进程 *_API_KEY / OAuth token。
+# [[mcp_servers]]
+# name = "filesystem"
+# transport = "stdio"
+# command = "mcp-server-filesystem"
+# args = ["/data"]
+# env = { CUSTOM_VAR = "x" }
+# inherit_parent_env = false    # 默认 false；仅极少数依赖大量父环境的插件置 true
+#
+# [[plugins]]
+# 同上（兼容 opencode 风格 plugin 段），同样默认 inherit_parent_env = false
