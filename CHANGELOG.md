@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file.
   - REPL 缺 `/new`（开新 SID）→ 用户原本只有 `/clear` 清消息、SID 不变；新加 `/new` 提示旧 SID 可用 `/resume` 恢复
   - `/app` 的提示从「`/webui`」改为「`dtcode webui`」（REPL 里跑不通 /webui）
 - **依赖更新 + udeps 再扫**：`cargo update` 升级 ~40 个依赖到最新补丁/小版本（hyper 1.11、tokio 1.53、serde 1.0.229、uuid 1.24、thiserror 2.0.19、regex 1.13.1 等）；新增 syn 3.0.3 与既有 syn 2.0.119 并存（cargo 自动处理）；`cargo +nightly udeps --workspace --all-targets` 再扫无新未用依赖。验证 workspace 1835 测试全过、clippy `-D warnings` 零警告
+- **`/distill` 空 session 守卫**：审计 `distill.rs` (927行/23测试) + auto_distill.rs 接线，发现手动 `/distill` 在 sessions.db 为空时仍 spawn bg task——bg agent 跑到 prompt 阶段 0 自己会停，但那之前已烧一次 LLM 往返 + 占一个 bg 槽。修复：spawn 前先 `list_sessions()`，空就拒绝并提示用户。审计还确认：`record_auto_distill_spawn` stamp-before-handoff 正确防 double-fire；sqlite datetime UTC 串一致；`epoch_secs_to_rfc3339` 负值守卫"`<invalid>`"经 `chrono_like_parse_to_epoch` 返回 None 自动回退 first-time 决策
 - **Webhook 来源校验**：飞书 webhook 校验 Verification Token（v2 `header.token` / 旧版顶层 `token`，不匹配 401，`[feishu].verification_token` 或 `FEISHU_VERIFICATION_TOKEN`）；企微 webhook 支持 `WECOM_CALLBACK_TOKEN` 共享 token 校验（`?token=` query）。两者未配置时启动打印警告（fail-open 不破坏现有部署）
 - **企微 webhook ack-first**：立即 200 ack，agent 执行 + webhook 回复移入后台任务（对齐 feishu 修复，杜绝中转方/企微超时重推导致同一消息被重复执行；同会话串行由 SessionManager 锁保证）
 - **SSE 流 idle 超时**：`sse_line_stream_with_idle_timeout()`（默认 120s chunk 间静默超时），修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`，两个 provider 均接入

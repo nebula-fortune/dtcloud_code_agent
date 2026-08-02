@@ -542,6 +542,21 @@ async fn handle_distill(focus: &str, ctx: &mut SlashCtx<'_>) -> SlashCommandResu
         eprintln!("\x1b[31m后台会话已满（最多16个）。请先删除一个。\x1b[0m");
         return SlashCommandResult::Continue;
     }
+    // 空 session 守卫：sessions.db 没有任何会话就 spawn 是浪费 LLM 调
+    // 用——bg agent 跑到 prompt 阶段 0 自己也会停，但那时已烧一次
+    // 模型往返 + 占一个 bg 槽。先查并直接拒绝。
+    let has_sessions = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
+        .await
+        .ok()
+        .map(|v| !v.is_empty())
+        .unwrap_or(true);
+    if !has_sessions {
+        eprintln!(
+            "\x1b[33m没有可回顾的会话（sessions.db 为空）。\n\
+             先跑几次正常对话再用 /distill，或显式给一个聚焦：/distill <scope>\x1b[0m"
+        );
+        return SlashCommandResult::Continue;
+    }
     let task = format!(
         "{}\n\n---\n\n{}",
         dtcloud_code_core::distill::distill_prompt(),
