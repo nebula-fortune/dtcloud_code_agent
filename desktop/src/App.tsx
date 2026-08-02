@@ -30,7 +30,7 @@ const AgentPanel = lazy(() => import("./components/panels/AgentPanel").then(m =>
 const BrowserPanel = lazy(() => import("./components/panels/BrowserPanel").then(m => ({ default: m.BrowserPanel })));
 const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m => ({ default: m.FigmaPanel })));
 
-import { tauriReadFile } from "./lib/tauri";
+import { tauriReadFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
 import { getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
 
@@ -87,6 +87,15 @@ export function App() {
   const [bottomPanelHeight, setBottomPanelHeight] = useState(288);
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
   const chatSendRef = useRef<((msg: string) => void) | null>(null);
+
+  // ── 自更新状态 ──
+  // updateInfo: 后台自动检查的发现结果；null=未检查/不支持平台，{available:false}=已是最新
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  // downloadProgress: 用户点击"立即更新"后显示的下载进度
+  const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  // 检查时间窗：从上次检查到现在不到 6 小时就不再自动检查（避免每次启动都请求服务端）
+  const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
   const handlePanelClick = (panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
@@ -165,6 +174,45 @@ export function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  // 启动后延迟自动检查更新（避免阻塞首屏渲染；受 6 小时节流保护）
+  useEffect(() => {
+    const STORAGE_KEY = "dtcloud-last-update-check";
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const last = Number(localStorage.getItem(STORAGE_KEY) ?? 0);
+        if (last && Date.now() - last < UPDATE_CHECK_INTERVAL_MS) return;
+        localStorage.setItem(STORAGE_KEY, String(Date.now()));
+      } catch {
+        // localStorage 不可用（隐私模式）— 仍然检查，但不写入
+      }
+      const info = await checkForUpdate();
+      if (!cancelled && info && info.available) {
+        setUpdateInfo(info);
+      }
+    };
+    // 给主界面 3 秒启动窗口，再触发网络请求
+    const t = window.setTimeout(tick, 3000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, []);
+
+  // 用户点击"立即更新"
+  const handleApplyUpdate = useCallback(async () => {
+    setDownloadProgress({ downloaded: 0, contentLength: 0, ratio: 0 });
+    const newVersion = await downloadAndInstallUpdate((p) => {
+      setDownloadProgress(p);
+    });
+    // downloadAndInstallUpdate 成功时会自动 relaunch；下面这行仅在异常分支执行
+    setDownloadProgress(null);
+    if (newVersion) {
+      setUpdateInfo(null);
+      setUpdateDismissed(true);
+    }
   }, []);
 
   const sidebarContent = () => {
@@ -315,6 +363,49 @@ export function App() {
         </div>
 
         <StatusBar mode={mode} />
+
+        {/* 自更新提示横幅：发现新版本时显示在底部状态栏上方 */}
+        {updateInfo?.available && !updateDismissed && (
+          <div
+            className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2 rounded-lg shadow-lg border"
+            style={{
+              background: "var(--color-surface-2)",
+              borderColor: "var(--color-primary)",
+              minWidth: 360,
+            }}
+          >
+            <span className="text-sm">
+              🎉 发现新版本 <strong>{updateInfo.version}</strong>
+            </span>
+            {downloadProgress ? (
+              <div className="flex items-center gap-2 min-w-[140px]">
+                <div className="flex-1 h-1.5 bg-surface-3 rounded overflow-hidden">
+                  <div
+                    className="h-full bg-primary transition-all"
+                    style={{ width: `${Math.round(downloadProgress.ratio * 100)}%` }}
+                  />
+                </div>
+                <span className="text-xs text-muted">
+                  {Math.round(downloadProgress.ratio * 100)}%
+                </span>
+              </div>
+            ) : (
+              <button
+                onClick={handleApplyUpdate}
+                className="px-3 py-1 text-xs rounded bg-primary text-white hover:opacity-90"
+              >
+                立即更新
+              </button>
+            )}
+            <button
+              onClick={() => setUpdateDismissed(true)}
+              className="text-muted hover:text-content text-xs"
+              title="稍后提醒"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         <CommandPalette
           open={paletteOpen}
