@@ -6,7 +6,8 @@
 
 ### 工程质量与安全修复（2026-08-02）
 
-- **CI 修复**：`cargo fmt` 全量格式化（master 既有 620 处漂移）+ clippy 清零（与 CI `-D warnings` 门禁一致），删除死代码 `run_inner`
+- **CI 修复**：`cargo fmt` 全量格式化（master 既有 620 处漂移）+ clippy 清零（与 CI `-D warnings` 门禁一致），删除死代码 `run_inner`；udeps 步骤修 nightly 工具链（原 stable 必挂）并改 `--all-targets`；移除 cargo-semver-checks 步骤（crate 未发布无基线，flag 已失效）；codespell 补 `package-lock.json` 跳过与白名单，修 2 处真实拼写
+- **依赖瘦身**：移除 5 个未使用依赖（`async-stream`/`tracing`/`thiserror`/`serde`/`tokio`），udeps 全绿
 - **Webhook 来源校验**：飞书校验 Verification Token（不匹配 401，`[feishu].verification_token` / `FEISHU_VERIFICATION_TOKEN`）；企微支持 `WECOM_CALLBACK_TOKEN` 共享 token（`?token=`）。未配置时启动警告（fail-open）
 - **企微 webhook ack-first**：立即 200，agent 执行 + 回复移后台（对齐 feishu 修复，杜绝超时重推导致重复执行）
 - **SSE 流 idle 超时**：默认 120s chunk 间静默超时，修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`

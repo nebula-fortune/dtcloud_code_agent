@@ -9,6 +9,4 @@ name = "plugin-example"
 path = "src/main.rs"
 
 [dependencies]
-serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }

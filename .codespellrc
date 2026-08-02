@@ -1,2 +1,3 @@
 [codespell]
-ignore-words-list = "ratatui,serde"
+ignore-words-list = "ratatui,serde,protable,statics,worl,uptodate,alow,implementors,unparseable"
+skip = "*.lock,package-lock.json,./target,./node_modules,./.git"

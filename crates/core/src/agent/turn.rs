@@ -321,9 +321,9 @@ impl Agent {
                         self.auto_eval_injected = false;
                         // Push the assistant's YES/NO answer to history so the
                         // next round sees the self-assessment in context.
-                        let ans = Message::assistant(&text);
-                        self.persist_message(&ans);
-                        self.session.push(ans);
+                        let answer_msg = Message::assistant(&text);
+                        self.persist_message(&answer_msg);
+                        self.session.push(answer_msg);
                         continue;
                     }
                     // First empty round this turn: ask the model to self-evaluate.

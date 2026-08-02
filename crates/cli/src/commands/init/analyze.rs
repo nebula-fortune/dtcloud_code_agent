@@ -3,7 +3,7 @@
 //!
 //! Extracted from `commands/init.rs` (the round-3 split) so the DTCloud-
 //! specific scaffolding in `init/mod.rs` stays focused on `addons_ai/`
-//! generation. All functions here are language-agnostic and re-usable for
+//! generation. All functions here are language-agnostic and reusable for
 //! future init flows (e.g. `dtcode init rust` for a non-DTCloud Rust crate).
 //!
 //! `analyze_project` is the entry point; the rest are pure helpers called

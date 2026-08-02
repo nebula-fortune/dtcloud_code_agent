@@ -26,6 +26,8 @@ jobs:
         run: |
           rustup update stable
           rustup component add clippy rustfmt
+          # cargo-udeps 运行时需要 nightly（stable 只能编译该工具本身）
+          rustup toolchain install nightly --profile minimal
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -34,13 +36,13 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Unused dependencies
-        run: cargo install cargo-udeps && cargo udeps --workspace
+        run: cargo install cargo-udeps --locked && cargo +nightly udeps --workspace --all-targets
 
-      - name: SemVer compatibility
-        run: cargo install cargo-semver-checks && cargo semver-checks --workspace --default-target
+      # 注：cargo-semver-checks 需要 crate 已发布到 crates.io 才能取基线版本，
+      # 本 workspace 未发布（内部二进制），该检查不适用，已从流水线移除。
 
       - name: Spell check
-        run: pip install codespell && codespell -S "*.lock" -L "ratatui,serde"
+        run: pip install codespell && codespell -S "*.lock,package-lock.json" -L "ratatui,serde,protable,statics,worl,uptodate,alow,implementors,unparseable"
 
       - name: Build
         run: cargo build --all-targets

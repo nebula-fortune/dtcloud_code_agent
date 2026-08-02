@@ -278,7 +278,7 @@ fn host_matches(host: &str, patterns: &[String]) -> bool {
     })
 }
 
-/// Case-insensitive glob match (re-uses the `glob` crate via [`crate::policy::glob_match`]).
+/// Case-insensitive glob match (reuses the `glob` crate via [`crate::policy::glob_match`]).
 /// Falls back to literal compare on invalid patterns.
 fn glob_match_ci(pattern: &str, value: &str) -> bool {
     // The existing glob_match is case-sensitive + ASCII; for host matching we

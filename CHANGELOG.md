@@ -6,7 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### 工程质量与安全修复（2026-08-02）
 
-- **CI 修复**：`cargo fmt` 全量格式化（master 既有 620 处漂移）+ clippy 清零（`--all-targets --all-features -D warnings` 与 CI 门禁一致），删除死代码 `run_inner`
+- **CI 修复**：`cargo fmt` 全量格式化（master 既有 620 处漂移）+ clippy 清零（`--all-targets --all-features -D warnings` 与 CI 门禁一致），删除死代码 `run_inner`；udeps 步骤修 nightly 工具链（`cargo +nightly udeps`，原来在 stable 上必挂）并改 `--all-targets` 避免 test-only 误报；移除 cargo-semver-checks 步骤（crate 未发布 crates.io 无基线可查，且 `--default-target` flag 已不存在）；codespell 补 `package-lock.json` 跳过与 9 个白名单词（ProTable/UpToDate/statics 等），修 2 处真实拼写
+- **依赖瘦身**：移除 5 个未使用依赖（cli 的 `async-stream`、config 的 `tracing`、secrets 的 `thiserror`、plugin-example 的 `serde`/`tokio`），`cargo +nightly udeps --workspace --all-targets` 全绿
 - **Webhook 来源校验**：飞书 webhook 校验 Verification Token（v2 `header.token` / 旧版顶层 `token`，不匹配 401，`[feishu].verification_token` 或 `FEISHU_VERIFICATION_TOKEN`）；企微 webhook 支持 `WECOM_CALLBACK_TOKEN` 共享 token 校验（`?token=` query）。两者未配置时启动打印警告（fail-open 不破坏现有部署）
 - **企微 webhook ack-first**：立即 200 ack，agent 执行 + webhook 回复移入后台任务（对齐 feishu 修复，杜绝中转方/企微超时重推导致同一消息被重复执行；同会话串行由 SessionManager 锁保证）
 - **SSE 流 idle 超时**：`sse_line_stream_with_idle_timeout()`（默认 120s chunk 间静默超时），修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`，两个 provider 均接入
