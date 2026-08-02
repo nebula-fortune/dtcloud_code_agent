@@ -19,6 +19,7 @@
   - REPL 缺 `/webui`（TUI 才有）→ `/app` 提示改为 `dtcode webui` 命令兜底
   - TUI 缺 `/agent /plan /effort`（REPL 才有）→ help 标注「REPL 专用」
   - REPL 缺 `/new`（开新 SID）→ 新加 `/new`，提示旧 SID 用 `/resume` 恢复
+- **依赖更新 + udeps 再扫**：`cargo update` 升级 ~40 个依赖到最新补丁/小版本（hyper 1.11、tokio 1.53、serde 1.0.229、uuid 1.24、thiserror 2.0.19 等）；`cargo +nightly udeps --workspace --all-targets` 再扫无新未用依赖。验证 workspace 1835 测试全过
 - **Webhook 来源校验**：飞书校验 Verification Token（不匹配 401，`[feishu].verification_token` / `FEISHU_VERIFICATION_TOKEN`）；企微支持 `WECOM_CALLBACK_TOKEN` 共享 token（`?token=`）。未配置时启动警告（fail-open）
 - **企微 webhook ack-first**：立即 200，agent 执行 + 回复移后台（对齐 feishu 修复，杜绝超时重推导致重复执行）
 - **SSE 流 idle 超时**：默认 120s chunk 间静默超时，修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`
