@@ -3,7 +3,7 @@
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::message::ToolCall;
 use dtcloud_code_core::provider::Chunk;
-use dtcloud_code_core::sse::sse_line_stream;
+use dtcloud_code_core::sse::{sse_line_stream_with_idle_timeout, DEFAULT_SSE_IDLE_TIMEOUT};
 use reqwest::Response;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -22,11 +22,12 @@ use tokio_util::sync::CancellationToken;
 pub fn stream_sse(
     resp: Response,
     cancel: CancellationToken,
+    provider_name: String,
 ) -> Result<mpsc::Receiver<Result<Chunk>>> {
     let (tx, rx) = mpsc::channel(64);
 
     tokio::spawn(async move {
-        if let Err(e) = process_sse_stream(resp, &tx, cancel).await {
+        if let Err(e) = process_sse_stream(resp, &tx, cancel, &provider_name).await {
             let _ = tx.send(Err(e)).await;
         }
     });
@@ -38,12 +39,17 @@ async fn process_sse_stream(
     resp: Response,
     tx: &mpsc::Sender<Result<Chunk>>,
     cancel: CancellationToken,
+    provider_name: &str,
 ) -> Result<()> {
     use futures::StreamExt;
 
     // Byte buffering + `\n` splitting + UTF-8 fallback live in core's
     // `sse_line_stream`; this loop only does OpenAI-specific `data:` parsing.
-    let mut lines = sse_line_stream(resp.bytes_stream());
+    let mut lines = sse_line_stream_with_idle_timeout(
+        resp.bytes_stream(),
+        DEFAULT_SSE_IDLE_TIMEOUT,
+        provider_name,
+    );
 
     // Accumulate partial tool calls by index.
     let mut tool_call_accum: HashMap<u32, PartialToolCall> = HashMap::new();

@@ -15,7 +15,7 @@
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::message::ToolCall;
 use dtcloud_code_core::provider::Chunk;
-use dtcloud_code_core::sse::sse_line_stream;
+use dtcloud_code_core::sse::{sse_line_stream_with_idle_timeout, DEFAULT_SSE_IDLE_TIMEOUT};
 // redact_secrets 已下沉到 provider_error_classify::classify_stream_error，
 // 本文件不再直接调用。
 use reqwest::Response;
@@ -57,7 +57,11 @@ async fn process_sse_stream(
 
     // Byte buffering + `\n` splitting + UTF-8 fallback live in core's
     // `sse_line_stream`; this loop only does Anthropic-specific event parsing.
-    let mut lines = sse_line_stream(resp.bytes_stream());
+    let mut lines = sse_line_stream_with_idle_timeout(
+        resp.bytes_stream(),
+        DEFAULT_SSE_IDLE_TIMEOUT,
+        provider_name,
+    );
 
     let mut blocks: HashMap<u32, BlockAccum> = HashMap::new();
     let mut input_tokens: u32 = 0;

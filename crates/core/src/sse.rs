@@ -12,6 +12,14 @@ use crate::error::{CoreError, Result};
 use futures::stream::{self, Stream, StreamExt};
 use std::pin::Pin;
 
+/// 默认 SSE idle 超时：相邻两个网络 chunk 之间允许的最长静默时间。
+///
+/// 半开连接（运营商断流不 RST、provider 挂起不写数据）不会触发任何
+/// 网络层错误，read loop 会无限卡住——连接级 `connect_timeout` 救不了
+/// 已建立的流。超时后产出 `ProviderErrorTyped { kind: Timeout }`，
+/// 让熔断器/降级链/用户能感知并接管，而不是等到 Ctrl-C。
+pub const DEFAULT_SSE_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Reassemble a raw HTTP byte stream into complete SSE text lines.
 ///
 /// Reads chunks from `body`, accumulates them in a buffer, and emits one
@@ -44,6 +52,35 @@ where
     B: AsRef<[u8]> + Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
+    sse_line_stream_inner(body, None, "")
+}
+
+/// [`sse_line_stream`] 的 idle 超时变体：对每次网络拉取包一层
+/// `tokio::time::timeout(idle, ...)`——`idle` 时间内没有任何新字节到达
+/// 即产出一次 `ProviderErrorTyped { kind: Timeout }` 并结束流。
+/// 语义是"chunk 间静默超时"，不是整体时长上限：流持续有数据就不限时。
+pub fn sse_line_stream_with_idle_timeout<S, B, E>(
+    body: S,
+    idle: std::time::Duration,
+    provider: &str,
+) -> Pin<Box<dyn Stream<Item = Result<String>> + Send>>
+where
+    S: Stream<Item = std::result::Result<B, E>> + Send + Unpin + 'static,
+    B: AsRef<[u8]> + Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    sse_line_stream_inner(body, Some(idle), provider)
+}
+fn sse_line_stream_inner<S, B, E>(
+    body: S,
+    idle: Option<std::time::Duration>,
+    provider: &str,
+) -> Pin<Box<dyn Stream<Item = Result<String>> + Send>>
+where
+    S: Stream<Item = std::result::Result<B, E>> + Send + Unpin + 'static,
+    B: AsRef<[u8]> + Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
     /// Unfold state: either still pulling/decoding, or finished after an error.
     ///
     /// `Done` exists so a yielded stream error terminates the stream on the
@@ -54,55 +91,85 @@ where
         Done,
     }
 
+    let provider = provider.to_string();
     Box::pin(stream::unfold(
         State::Live(body, Vec::with_capacity(4096)),
-        |state| async move {
-            let (mut inner, mut buf) = match state {
-                State::Live(inner, buf) => (inner, buf),
-                State::Done => return None,
-            };
-            loop {
-                // Emit every complete line currently buffered.
-                if let Some(nl) = buf.iter().position(|&b| b == b'\n') {
-                    // The line is bytes [0..nl]; strip a trailing CR if present.
-                    let line_end = if nl > 0 && buf[nl - 1] == b'\r' {
-                        nl - 1
-                    } else {
-                        nl
-                    };
-                    // Drain the line (including the `\n`) into an owned Vec,
-                    // then directly turn it into a `String` (consumes the Vec,
-                    // no copy) and trim. This is **one** allocation per line
-                    // instead of the previous two (`Vec<u8>` + trimmed
-                    // `String::from(&str)`). For a 10 K-token LLM response
-                    // that's ~50 lines × ~200 bytes — a measurable saving on
-                    // the streaming hot path.
-                    let mut line_bytes: Vec<u8> = buf.drain(..=nl).collect();
-                    // Truncate the trailing CR we already detected so the
-                    // emitted line doesn't include it.
-                    line_bytes.truncate(line_end);
-                    let line = match String::from_utf8(line_bytes) {
-                        Ok(s) => s.trim().to_string(),
-                        Err(e) => {
-                            // A line that isn't valid UTF-8 shouldn't happen for
-                            // SSE; skip it rather than aborting the whole stream.
-                            tracing::warn!(len = e.as_bytes().len(), "skipping non-utf8 SSE line");
-                            continue;
-                        }
-                    };
-                    return Some((Ok(line), State::Live(inner, buf)));
-                }
-
-                // No complete line buffered — pull the next network chunk.
-                match inner.next().await {
-                    Some(Ok(bytes)) => buf.extend_from_slice(bytes.as_ref()),
-                    Some(Err(e)) => {
-                        return Some((
-                            Err(CoreError::ProviderError(format!("stream error: {e}"))),
-                            State::Done,
-                        ));
+        move |state| {
+            let provider = provider.clone();
+            async move {
+                let (mut inner, mut buf) = match state {
+                    State::Live(inner, buf) => (inner, buf),
+                    State::Done => return None,
+                };
+                loop {
+                    // Emit every complete line currently buffered.
+                    if let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+                        // The line is bytes [0..nl]; strip a trailing CR if present.
+                        let line_end = if nl > 0 && buf[nl - 1] == b'\r' {
+                            nl - 1
+                        } else {
+                            nl
+                        };
+                        // Drain the line (including the `\n`) into an owned Vec,
+                        // then directly turn it into a `String` (consumes the Vec,
+                        // no copy) and trim. This is **one** allocation per line
+                        // instead of the previous two (`Vec<u8>` + trimmed
+                        // `String::from(&str)`). For a 10 K-token LLM response
+                        // that's ~50 lines × ~200 bytes — a measurable saving on
+                        // the streaming hot path.
+                        let mut line_bytes: Vec<u8> = buf.drain(..=nl).collect();
+                        // Truncate the trailing CR we already detected so the
+                        // emitted line doesn't include it.
+                        line_bytes.truncate(line_end);
+                        let line = match String::from_utf8(line_bytes) {
+                            Ok(s) => s.trim().to_string(),
+                            Err(e) => {
+                                // A line that isn't valid UTF-8 shouldn't happen for
+                                // SSE; skip it rather than aborting the whole stream.
+                                tracing::warn!(
+                                    len = e.as_bytes().len(),
+                                    "skipping non-utf8 SSE line"
+                                );
+                                continue;
+                            }
+                        };
+                        return Some((Ok(line), State::Live(inner, buf)));
                     }
-                    None => return None,
+
+                    // No complete line buffered — pull the next network chunk.
+                    // idle 超时只包这一次拉取（chunk 间静默超时，不是整体时长
+                    // 上限）：缓冲行排放是即时操作，不需要超时保护。
+                    let pulled = match idle {
+                        Some(d) => match tokio::time::timeout(d, inner.next()).await {
+                            Ok(item) => item,
+                            Err(_) => {
+                                return Some((
+                                    Err(CoreError::ProviderErrorTyped {
+                                        kind: crate::error::ProviderErrorKind::Timeout,
+                                        status: None,
+                                        message: format!(
+                                            "SSE stream idle for {d:?}: no data from server \
+                                         (half-open connection or stalled provider)"
+                                        ),
+                                        provider: provider.clone(),
+                                        retry_after_secs: None,
+                                    }),
+                                    State::Done,
+                                ));
+                            }
+                        },
+                        None => inner.next().await,
+                    };
+                    match pulled {
+                        Some(Ok(bytes)) => buf.extend_from_slice(bytes.as_ref()),
+                        Some(Err(e)) => {
+                            return Some((
+                                Err(CoreError::ProviderError(format!("stream error: {e}"))),
+                                State::Done,
+                            ));
+                        }
+                        None => return None,
+                    }
                 }
             }
         },
@@ -192,5 +259,57 @@ mod tests {
     async fn empty_stream_yields_nothing() {
         let out = run(vec![]).await;
         assert!(out.is_empty());
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_fires_on_stalled_stream() {
+        use crate::error::ProviderErrorKind;
+        // 先给一行完整数据，随后流永久静默（模拟半开连接）。
+        let src = stream::iter(vec![Ok::<_, io::Error>(b"a\n".as_ref())]).chain(stream::pending());
+        let out: Vec<_> = sse_line_stream_with_idle_timeout(
+            src,
+            std::time::Duration::from_millis(50),
+            "test-provider",
+        )
+        .collect()
+        .await;
+        // 已缓冲的行先正常产出，随后一次 Timeout typed error，流结束。
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].as_ref().unwrap(), "a");
+        match &out[1] {
+            Err(CoreError::ProviderErrorTyped {
+                kind,
+                status,
+                provider,
+                ..
+            }) => {
+                assert_eq!(*kind, ProviderErrorKind::Timeout);
+                assert_eq!(*status, None);
+                assert_eq!(provider, "test-provider");
+            }
+            other => panic!("expected typed Timeout error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_does_not_fire_when_chunks_keep_coming() {
+        // 每个 chunk 间隔 30ms < 100ms idle 超时 → 全程不触发。
+        let delays = Box::pin(
+            stream::iter(vec![b"x\n".as_ref(), b"y\n".as_ref(), b"z\n".as_ref()]).then(
+                |chunk| async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                    Ok::<_, io::Error>(chunk)
+                },
+            ),
+        );
+        let out: Vec<_> = sse_line_stream_with_idle_timeout(
+            delays,
+            std::time::Duration::from_millis(100),
+            "test-provider",
+        )
+        .collect()
+        .await;
+        let lines: Vec<_> = out.into_iter().map(|r| r.unwrap()).collect();
+        assert_eq!(lines, vec!["x", "y", "z"]);
     }
 }

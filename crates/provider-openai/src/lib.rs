@@ -394,7 +394,7 @@ impl Provider for OpenAiProvider {
                 }
             };
 
-            streaming::stream_sse(resp, cancel)
+            streaming::stream_sse(resp, cancel, self.name.clone())
         })
     }
 }
