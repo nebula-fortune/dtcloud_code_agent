@@ -59,9 +59,7 @@ pub fn classify_http_error(
     // 只有 RateLimited / InsufficientBalance 才尊重 Retry-After——其它错误
     // 即使服务器附带该头，也用配置默认冷却（避免语义混淆）。
     let effective_retry_after = match kind {
-        ProviderErrorKind::RateLimited | ProviderErrorKind::InsufficientBalance => {
-            retry_after_secs
-        }
+        ProviderErrorKind::RateLimited | ProviderErrorKind::InsufficientBalance => retry_after_secs,
         _ => None,
     };
     CoreError::ProviderErrorTyped {
@@ -162,7 +160,8 @@ fn classify_400_body(body: &str) -> ProviderErrorKind {
         || b.contains("maximum context")
         || b.contains("token limit")
         || b.contains("context_too_long") // Anthropic
-        || b.contains("maximum_tokens") // 部分厂商
+        || b.contains("maximum_tokens")
+    // 部分厂商
     {
         return ProviderErrorKind::ContextTooLong;
     }
@@ -177,9 +176,7 @@ fn classify_400_body(body: &str) -> ProviderErrorKind {
     }
     // 不支持工具调用
     if b.contains("tool")
-        && (b.contains("not support")
-            || b.contains("unsupported")
-            || b.contains("tools are not"))
+        && (b.contains("not support") || b.contains("unsupported") || b.contains("tools are not"))
     {
         return ProviderErrorKind::ToolUseNotSupported;
     }
@@ -187,7 +184,8 @@ fn classify_400_body(body: &str) -> ProviderErrorKind {
     if b.contains("content filter")
         || b.contains("safety")
         || b.contains("policy")
-        || b.contains("content_policy") // Anthropic
+        || b.contains("content_policy")
+    // Anthropic
     {
         return ProviderErrorKind::ContentFiltered;
     }
@@ -247,7 +245,10 @@ mod tests {
     #[test]
     fn http_402_is_insufficient_balance() {
         let e = classify_http_error(402, "payment required", PROV, None);
-        assert_eq!(e.provider_kind(), Some(ProviderErrorKind::InsufficientBalance));
+        assert_eq!(
+            e.provider_kind(),
+            Some(ProviderErrorKind::InsufficientBalance)
+        );
         assert!(!e.is_capability_issue()); // 防误杀
     }
 
@@ -294,7 +295,12 @@ mod tests {
 
     #[test]
     fn http_400_image_unsupported_is_modality_not_supported() {
-        let e = classify_http_error(400, "image input is not supported by this model", PROV, None);
+        let e = classify_http_error(
+            400,
+            "image input is not supported by this model",
+            PROV,
+            None,
+        );
         assert_eq!(
             e.provider_kind(),
             Some(ProviderErrorKind::ModalityNotSupported)
@@ -305,7 +311,12 @@ mod tests {
     #[test]
     fn http_400_anthropic_context_error_is_context_too_long() {
         // Anthropic 用 context_too_long 这个 type
-        let e = classify_http_error(400, r#"{"type":"error","error":{"type":"context_too_long"}}"#, PROV, None);
+        let e = classify_http_error(
+            400,
+            r#"{"type":"error","error":{"type":"context_too_long"}}"#,
+            PROV,
+            None,
+        );
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ContextTooLong));
     }
 
@@ -388,7 +399,11 @@ mod tests {
         let long_body = "x".repeat(10_000);
         let e = classify_http_error(400, &long_body, PROV, None);
         let msg = e.provider_message().unwrap();
-        assert!(msg.chars().count() <= 500, "body not truncated: {} chars", msg.chars().count());
+        assert!(
+            msg.chars().count() <= 500,
+            "body not truncated: {} chars",
+            msg.chars().count()
+        );
     }
 
     #[test]
@@ -431,7 +446,10 @@ mod tests {
     #[test]
     fn stream_generic_is_stream_interrupted() {
         let e = classify_stream_error("unknown", "something went wrong", PROV);
-        assert_eq!(e.provider_kind(), Some(ProviderErrorKind::StreamInterrupted));
+        assert_eq!(
+            e.provider_kind(),
+            Some(ProviderErrorKind::StreamInterrupted)
+        );
     }
 
     // ── classify_stream_disconnect ──
@@ -439,7 +457,10 @@ mod tests {
     #[test]
     fn disconnect_with_output_is_stream_interrupted() {
         let e = classify_stream_disconnect(true, PROV);
-        assert_eq!(e.provider_kind(), Some(ProviderErrorKind::StreamInterrupted));
+        assert_eq!(
+            e.provider_kind(),
+            Some(ProviderErrorKind::StreamInterrupted)
+        );
     }
 
     #[test]

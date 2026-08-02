@@ -582,11 +582,7 @@ pub fn database_info() -> Option<String> {
 
 /// 检测 DTCloud 项目的 Python 依赖文件（requirements.txt 或类似）。
 fn find_requirements(dtcloud_path: &Path) -> Option<PathBuf> {
-    let candidates = [
-        "requirements.txt",
-        "requirements",
-        "doc/requirements.txt",
-    ];
+    let candidates = ["requirements.txt", "requirements", "doc/requirements.txt"];
     for name in &candidates {
         let p = dtcloud_path.join(name);
         if p.exists() {

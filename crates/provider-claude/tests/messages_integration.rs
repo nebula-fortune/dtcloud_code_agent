@@ -70,12 +70,15 @@ async fn stream_text_deltas_are_emitted() {
 
     let provider = test_provider(server.uri());
     let rx = provider
-        .stream(Request {
-            messages: Arc::new(vec![Message::user("hi")]),
-            tools: Arc::new(vec![]),
-            model: None,
-            reasoning_effort: None,
-        }, CancellationToken::default())
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("hi")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+            },
+            CancellationToken::default(),
+        )
         .await
         .unwrap();
 
@@ -135,16 +138,19 @@ async fn stream_accumulates_tool_use_across_json_deltas() {
 
     let provider = test_provider(server.uri());
     let rx = provider
-        .stream(Request {
-            messages: Arc::new(vec![Message::user("read x")]),
-            tools: Arc::new(vec![ToolSchema {
-                name: "read_file".into(),
-                description: String::new(),
-                parameters: serde_json::json!({}),
-            }]),
-            model: None,
-            reasoning_effort: None,
-        }, CancellationToken::default())
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("read x")]),
+                tools: Arc::new(vec![ToolSchema {
+                    name: "read_file".into(),
+                    description: String::new(),
+                    parameters: serde_json::json!({}),
+                }]),
+                model: None,
+                reasoning_effort: None,
+            },
+            CancellationToken::default(),
+        )
         .await
         .unwrap();
 
@@ -180,12 +186,15 @@ async fn stream_401_returns_provider_error() {
 
     let provider = test_provider(server.uri());
     let result = provider
-        .stream(Request {
-            messages: Arc::new(vec![Message::user("x")]),
-            tools: Arc::new(vec![]),
-            model: None,
-            reasoning_effort: None,
-        }, CancellationToken::default())
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("x")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+            },
+            CancellationToken::default(),
+        )
         .await;
     let err = result.expect_err("expected error for 401");
     let msg = err.to_string();
@@ -208,12 +217,15 @@ async fn stream_500_returns_provider_error() {
 
     let provider = test_provider(server.uri());
     let result = provider
-        .stream(Request {
-            messages: Arc::new(vec![Message::user("x")]),
-            tools: Arc::new(vec![]),
-            model: None,
-            reasoning_effort: None,
-        }, CancellationToken::default())
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("x")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+            },
+            CancellationToken::default(),
+        )
         .await;
     let err = result.expect_err("expected error for 500");
     assert!(err.to_string().contains("500"), "got: {err}");
@@ -245,12 +257,15 @@ async fn stream_reports_cache_read_tokens_when_present() {
 
     let provider = test_provider(server.uri());
     let rx = provider
-        .stream(Request {
-            messages: Arc::new(vec![Message::user("x")]),
-            tools: Arc::new(vec![]),
-            model: None,
-            reasoning_effort: None,
-        }, CancellationToken::default())
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("x")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+            },
+            CancellationToken::default(),
+        )
         .await
         .unwrap();
 
@@ -303,12 +318,15 @@ async fn stream_aborts_when_cancel_token_fires() {
     let provider = test_provider(server.uri());
     let cancel = CancellationToken::new();
     let rx = provider
-        .stream(Request {
-            messages: Arc::new(vec![Message::user("x")]),
-            tools: Arc::new(vec![]),
-            model: None,
-            reasoning_effort: None,
-        }, cancel.clone())
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("x")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+            },
+            cancel.clone(),
+        )
         .await
         .unwrap();
 

@@ -7,7 +7,9 @@
 //! lives here. Both files belong to the same `hook` module tree, so
 //! `pub(crate)` items cross over freely without visibility tweaks.
 
-use super::{HookConfig, HookContext, HookEvent, PreHookResult, UserPromptHookResult, matching_hooks};
+use super::{
+    matching_hooks, HookConfig, HookContext, HookEvent, PreHookResult, UserPromptHookResult,
+};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -243,4 +245,3 @@ pub struct UserPromptHookSpecific {
     #[serde(rename = "additionalContext")]
     additional_context: Option<String>,
 }
-

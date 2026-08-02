@@ -39,7 +39,11 @@ impl LoopState {
         Self {
             active: AtomicBool::new(true),
             iterations: AtomicU32::new(0),
-            max_iterations: if max_iterations == 0 { 100 } else { max_iterations.min(100) },
+            max_iterations: if max_iterations == 0 {
+                100
+            } else {
+                max_iterations.min(100)
+            },
             prompt,
             stop_requested: AtomicBool::new(false),
         }
@@ -70,11 +74,22 @@ impl LoopState {
         let active = self.active.load(Ordering::Relaxed);
         let stopped = self.stop_requested.load(Ordering::Relaxed);
         if stopped {
-            format!("Loop stopped at iteration {iter}/{max}", max = self.max_iterations)
+            format!(
+                "Loop stopped at iteration {iter}/{max}",
+                max = self.max_iterations
+            )
         } else if active {
-            format!("Loop running: iteration {iter}/{max} — \"{prompt}\"", prompt = self.prompt, max = self.max_iterations)
+            format!(
+                "Loop running: iteration {iter}/{max} — \"{prompt}\"",
+                prompt = self.prompt,
+                max = self.max_iterations
+            )
         } else {
-            format!("Loop completed: {iter}/{max} iterations for \"{prompt}\"", prompt = self.prompt, max = self.max_iterations)
+            format!(
+                "Loop completed: {iter}/{max} iterations for \"{prompt}\"",
+                prompt = self.prompt,
+                max = self.max_iterations
+            )
         }
     }
 }

@@ -175,7 +175,11 @@ impl CapabilityLog {
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
         let home = std::env::var_os("HOME")?;
-        Some(PathBuf::from(home).join(".dtcloud-code").join("capability_log.jsonl"))
+        Some(
+            PathBuf::from(home)
+                .join(".dtcloud-code")
+                .join("capability_log.jsonl"),
+        )
     }
 
     /// 打开指定路径（不要求文件已存在，首次 append 时创建）。
@@ -210,7 +214,10 @@ impl CapabilityLog {
             opts.open(&self.path)?
         };
         #[cfg(not(unix))]
-        let mut w = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        let mut w = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
         writeln!(w, "{line}")?;
         w.flush()?;
         self.invalidate_cache();
@@ -269,11 +276,18 @@ impl CapabilityLog {
             #[cfg(unix)]
             let mut w = {
                 let mut opts = OpenOptions::new();
-                opts.create(true).write(true).truncate(true).mode(CAP_LOG_MODE);
+                opts.create(true)
+                    .write(true)
+                    .truncate(true)
+                    .mode(CAP_LOG_MODE);
                 opts.open(&tmp)?
             };
             #[cfg(not(unix))]
-            let mut w = OpenOptions::new().create(true).write(true).truncate(true).open(&tmp)?;
+            let mut w = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&tmp)?;
             for e in kept {
                 let line = serde_json::to_string(e)
                     .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -316,7 +330,10 @@ pub fn recalibrate(
         let total = samples.len();
         let successes = samples.iter().filter(|s| s.outcome.success).count();
         let failures = total - successes;
-        let overrides = samples.iter().filter(|s| s.outcome.user_overrode_model).count();
+        let overrides = samples
+            .iter()
+            .filter(|s| s.outcome.user_overrode_model)
+            .count();
         let failovers = samples.iter().filter(|s| s.outcome.failed_over).count();
 
         let mut rounds: Vec<u32> = samples.iter().map(|s| s.outcome.rounds).collect();
@@ -400,10 +417,7 @@ pub fn recalibrate(
 
 /// 把校准补丁应用到一批能力卡。
 /// 只应用 reliability / context_window / 能力位翻转；MaxTier 需人工确认。
-pub fn apply_patches(
-    caps: &mut HashMap<String, ModelCapabilities>,
-    patches: &[CapabilityPatch],
-) {
+pub fn apply_patches(caps: &mut HashMap<String, ModelCapabilities>, patches: &[CapabilityPatch]) {
     for p in patches {
         match p {
             CapabilityPatch::Reliability { model, value } => {
@@ -572,10 +586,7 @@ mod tests {
         }
     }
 
-    fn make_cap_fail_sample(
-        model: &str,
-        kind: ProviderErrorKind,
-    ) -> CapabilitySample {
+    fn make_cap_fail_sample(model: &str, kind: ProviderErrorKind) -> CapabilitySample {
         CapabilitySample {
             ts: Utc::now(),
             model: model.into(),
@@ -632,7 +643,8 @@ mod tests {
         let log = CapabilityLog::open(&path);
         // 写 MAX + 100 条
         for i in 0..(MAX_LOG_ENTRIES + 100) {
-            log.append_strict(&make_sample(&format!("m{i}"), true, 1)).unwrap();
+            log.append_strict(&make_sample(&format!("m{i}"), true, 1))
+                .unwrap();
         }
         let entries = log.read_all().unwrap();
         assert!(
@@ -699,17 +711,22 @@ mod tests {
         let (_, patches) = recalibrate(&log, 10);
         assert!(patches.iter().any(|p| matches!(
             p,
-            CapabilityPatch::DisableCapability { key: CapabilityKey::Vision, .. }
+            CapabilityPatch::DisableCapability {
+                key: CapabilityKey::Vision,
+                ..
+            }
         )));
     }
 
     #[test]
     fn recalibrate_flags_high_failover_rate() {
-        let mut log: Vec<_> = (0..7).map(|_| {
-            let mut s = make_sample("m1", false, 3);
-            s.outcome.failed_over = true;
-            s
-        }).collect();
+        let mut log: Vec<_> = (0..7)
+            .map(|_| {
+                let mut s = make_sample("m1", false, 3);
+                s.outcome.failed_over = true;
+                s
+            })
+            .collect();
         log.extend((0..3).map(|_| make_sample("m1", true, 3)));
         let (report, _) = recalibrate(&log, 10);
         assert!(report.suggestions.iter().any(|s| s.contains("触发降级")));
@@ -746,7 +763,10 @@ mod tests {
     #[test]
     fn apply_patches_context_window_updates_long_context() {
         let mut caps = HashMap::new();
-        let mut c = ModelCapabilities { context_window: 128_000, ..Default::default() };
+        let mut c = ModelCapabilities {
+            context_window: 128_000,
+            ..Default::default()
+        };
         c.hard.long_context = true;
         caps.insert("m1".into(), c);
         let patches = vec![CapabilityPatch::ContextWindow {

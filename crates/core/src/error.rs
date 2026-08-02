@@ -138,7 +138,6 @@ impl CoreError {
 #[serde(rename_all = "snake_case")]
 pub enum ProviderErrorKind {
     // ── 瞬态错误：可重试，不该降级（重试耗尽前）、不该影响能力卡 ──
-
     /// 429 限流 / 配额耗尽（窗口内）。重试或等窗口刷新即可恢复。
     ///
     /// 防误杀：绝不写能力卡。模型本身没问题，只是当前窗口请求太密。
@@ -171,7 +170,6 @@ pub enum ProviderErrorKind {
     Overloaded,
 
     // ── 永久错误：重试无意义，但也不一定是模型能力问题 ──
-
     /// 401 未授权 / 403 禁止（key 错、权限不足）。配置问题，非能力问题。
     ///
     /// 防误杀：绝不写能力卡。这是用户的配置错误，不是模型的错。
@@ -191,7 +189,6 @@ pub enum ProviderErrorKind {
     ModelNotFound,
 
     // ── 能力错误：这才是该反馈到能力卡的 ──
-
     /// 内容超过模型上下文窗口。
     ///
     /// 写能力卡：把 `context_window` 调小到实际触发的值。
@@ -214,7 +211,6 @@ pub enum ProviderErrorKind {
     ContentFiltered,
 
     // ── 流式错误：拿到响应头后流中断 ──
-
     /// 流中途断开（服务器关闭连接、网络抖动）。
     ///
     /// 防误杀：通常瞬态，重试 1-2 次同模型；多次才考虑降级。不写能力卡。
@@ -226,7 +222,6 @@ pub enum ProviderErrorKind {
     EmptyStream,
 
     // ── 兜底 ──
-
     /// 无法分类的错误。降级链对这类错误采用保守策略：降级但不写能力卡。
     #[default]
     Unknown,

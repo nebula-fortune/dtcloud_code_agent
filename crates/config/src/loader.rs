@@ -155,7 +155,8 @@ fn user_config_path() -> Option<std::path::PathBuf> {
 /// `Bash(npm test:*)`）写入用户级配置，下次启动即生效。
 /// Best-effort：调用方应把 Err 降级为 warn（会话内授权仍然生效）。
 pub fn append_permission_allow_rule(rule: &str) -> std::result::Result<(), String> {
-    let path = user_config_path().ok_or_else(|| "HOME unset; cannot resolve user config path".to_string())?;
+    let path = user_config_path()
+        .ok_or_else(|| "HOME unset; cannot resolve user config path".to_string())?;
     let mut value: toml::Value = if path.exists() {
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         toml::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?
@@ -638,7 +639,11 @@ model = "m1"
         super::append_permission_allow_rule("Edit(src/main.rs)").expect("second append");
         super::append_permission_allow_rule("Bash(npm test:*)").expect("dup append");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.matches("Bash(npm test:*)").count(), 1, "dup rule must be de-duplicated: {text}");
+        assert_eq!(
+            text.matches("Bash(npm test:*)").count(),
+            1,
+            "dup rule must be de-duplicated: {text}"
+        );
         assert!(text.contains("Edit(src/main.rs)"), "got: {text}");
 
         // 3. 写出的文件必须能被解析回 Config（不破坏现有结构）。

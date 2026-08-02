@@ -207,11 +207,13 @@ async fn process_sse_stream(
                     None => "unknown error".to_string(),
                 };
                 let _ = tx
-                    .send(Err(dtcloud_code_core::provider_error_classify::classify_stream_error(
-                        ev.error.as_ref().map(|e| e.type_.as_str()).unwrap_or(""),
-                        &msg,
-                        provider_name,
-                    )))
+                    .send(Err(
+                        dtcloud_code_core::provider_error_classify::classify_stream_error(
+                            ev.error.as_ref().map(|e| e.type_.as_str()).unwrap_or(""),
+                            &msg,
+                            provider_name,
+                        ),
+                    ))
                     .await;
                 return Ok(());
             }

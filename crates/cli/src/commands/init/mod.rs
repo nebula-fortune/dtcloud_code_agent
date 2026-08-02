@@ -340,4 +340,3 @@ class {ClassName}(models.Model):
     eprintln!("      - tests/");
     Ok(())
 }
-

@@ -325,10 +325,7 @@ impl Agent {
     /// agent turn 开头走 `capability_router`（vision/tool_use/long_context 硬门控
     /// + 擅长打分 + 难度匹配），替代旧的 `model_routing`。
     /// 需配合 `with_capability_candidates` 提供候选模型能力卡。
-    pub fn with_capabilities(
-        mut self,
-        caps: dtcloud_code_config::CapabilitiesConfig,
-    ) -> Self {
+    pub fn with_capabilities(mut self, caps: dtcloud_code_config::CapabilitiesConfig) -> Self {
         self.capabilities_config = caps;
         self
     }

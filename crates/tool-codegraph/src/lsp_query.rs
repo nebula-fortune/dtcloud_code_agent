@@ -159,15 +159,17 @@ impl Tool for LspQuery {
         // tool invocation. On error after a query, we invalidate the entry
         // so the next call respawns instead of handing out a broken client.
         let (client, query_server, query_anchor) = if needs_file {
-            let server = dtcloud_code_lsp::detect::server_for_file(&file_path)
-                .ok_or_else(|| {
+            let server =
+                dtcloud_code_lsp::detect::server_for_file(&file_path).ok_or_else(|| {
                     CoreError::ToolError(format!(
                         "no LSP server registered for '{file_path}'. Supported extensions: \
                          .rs, .ts/.tsx/.mts/.cts, .js/.jsx/.mjs/.cjs, .py/.pyi, .go, \
                          .c/.h/.cc/.cpp/.cxx/.hpp/.hxx, .java, .cs, .rb"
                     ))
                 })?;
-            let key = POOL.key_for(&server, std::path::Path::new(&file_path)).await;
+            let key = POOL
+                .key_for(&server, std::path::Path::new(&file_path))
+                .await;
             let client = match POOL
                 .get_or_start(&server, std::path::Path::new(&file_path))
                 .await
@@ -183,14 +185,13 @@ impl Tool for LspQuery {
             // workspaceSymbol: we still need a server, but we have no file to
             // pick one from. Try to detect from the cwd if it's a known project.
             let anchor = pick_anchor_file_from_cwd().await;
-            let server =
-                dtcloud_code_lsp::detect::server_for_file(&anchor).ok_or_else(|| {
-                    CoreError::ToolError(format!(
-                        "no LSP server could be detected from anchor '{anchor}'. \
+            let server = dtcloud_code_lsp::detect::server_for_file(&anchor).ok_or_else(|| {
+                CoreError::ToolError(format!(
+                    "no LSP server could be detected from anchor '{anchor}'. \
                          Supported extensions: .rs, .ts/.tsx/.mts/.cts, .js/.jsx/.mjs/.cjs, \
                          .py/.pyi, .go, .c/.h/.cc/.cpp/.cxx/.hpp/.hxx, .java, .cs, .rb"
-                    ))
-                })?;
+                ))
+            })?;
             let key = POOL.key_for(&server, std::path::Path::new(&anchor)).await;
             let client = match POOL
                 .get_or_start(&server, std::path::Path::new(&anchor))
@@ -209,119 +210,124 @@ impl Tool for LspQuery {
         // entry doesn't get handed to the next call.
         let query_result: Result<String> = (async {
             match args.query.as_str() {
-            "definition" => {
-                let locs = client.definition(&file_path, line, column).await?;
-                if locs.is_empty() {
-                    Ok("No definition found.".to_string())
-                } else {
-                    Ok(locs.iter()
-                        .map(|l| l.display())
-                        .collect::<Vec<_>>()
-                        .join("\n"))
+                "definition" => {
+                    let locs = client.definition(&file_path, line, column).await?;
+                    if locs.is_empty() {
+                        Ok("No definition found.".to_string())
+                    } else {
+                        Ok(locs
+                            .iter()
+                            .map(|l| l.display())
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
                 }
-            }
-            "typeDefinition" => {
-                let locs = client.type_definition(&file_path, line, column).await?;
-                if locs.is_empty() {
-                    Ok("No type definition found.".to_string())
-                } else {
-                    Ok(locs.iter()
-                        .map(|l| l.display())
-                        .collect::<Vec<_>>()
-                        .join("\n"))
+                "typeDefinition" => {
+                    let locs = client.type_definition(&file_path, line, column).await?;
+                    if locs.is_empty() {
+                        Ok("No type definition found.".to_string())
+                    } else {
+                        Ok(locs
+                            .iter()
+                            .map(|l| l.display())
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
                 }
-            }
-            "implementation" => {
-                let locs = client.implementation(&file_path, line, column).await?;
-                if locs.is_empty() {
-                    Ok("No implementations found.".to_string())
-                } else {
-                    Ok(locs.iter()
-                        .map(|l| l.display())
-                        .collect::<Vec<_>>()
-                        .join("\n"))
+                "implementation" => {
+                    let locs = client.implementation(&file_path, line, column).await?;
+                    if locs.is_empty() {
+                        Ok("No implementations found.".to_string())
+                    } else {
+                        Ok(locs
+                            .iter()
+                            .map(|l| l.display())
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
                 }
-            }
-            "references" => {
-                let locs = client.references(&file_path, line, column).await?;
-                if locs.is_empty() {
-                    Ok("No references found.".to_string())
-                } else {
-                    Ok(locs.iter()
-                        .map(|l| l.display())
-                        .collect::<Vec<_>>()
-                        .join("\n"))
+                "references" => {
+                    let locs = client.references(&file_path, line, column).await?;
+                    if locs.is_empty() {
+                        Ok("No references found.".to_string())
+                    } else {
+                        Ok(locs
+                            .iter()
+                            .map(|l| l.display())
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
                 }
-            }
-            "hover" => match client.hover(&file_path, line, column).await? {
-                Some(text) => Ok(text),
-                None => Ok("No hover information.".to_string()),
-            },
-            "documentSymbol" => {
-                let syms = client.document_symbols(&file_path).await?;
-                if syms.is_empty() {
-                    Ok("No symbols in document.".to_string())
-                } else {
-                    let mut out = Vec::new();
-                    flatten_symbols(&syms, 0, &mut out);
-                    Ok(out.join("\n"))
+                "hover" => match client.hover(&file_path, line, column).await? {
+                    Some(text) => Ok(text),
+                    None => Ok("No hover information.".to_string()),
+                },
+                "documentSymbol" => {
+                    let syms = client.document_symbols(&file_path).await?;
+                    if syms.is_empty() {
+                        Ok("No symbols in document.".to_string())
+                    } else {
+                        let mut out = Vec::new();
+                        flatten_symbols(&syms, 0, &mut out);
+                        Ok(out.join("\n"))
+                    }
                 }
-            }
-            "workspaceSymbol" => {
-                let q = args.symbol_query.as_deref().unwrap_or("");
-                let syms = client.workspace_symbols(q).await?;
-                if syms.is_empty() {
-                    Ok("No symbols matched.".to_string())
-                } else {
-                    Ok(syms.iter()
-                        .map(|s| {
-                            let kind = symbol_kind_name(s.kind);
-                            let loc = s
-                                .location
-                                .as_ref()
-                                .map(|l| format!("  {}", l.display()))
-                                .unwrap_or_default();
-                            let container = s
-                                .container_name
-                                .as_deref()
-                                .map(|c| format!("  in {c}"))
-                                .unwrap_or_default();
-                            format!("{kind:<10} {}{container}{loc}", s.name)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"))
+                "workspaceSymbol" => {
+                    let q = args.symbol_query.as_deref().unwrap_or("");
+                    let syms = client.workspace_symbols(q).await?;
+                    if syms.is_empty() {
+                        Ok("No symbols matched.".to_string())
+                    } else {
+                        Ok(syms
+                            .iter()
+                            .map(|s| {
+                                let kind = symbol_kind_name(s.kind);
+                                let loc = s
+                                    .location
+                                    .as_ref()
+                                    .map(|l| format!("  {}", l.display()))
+                                    .unwrap_or_default();
+                                let container = s
+                                    .container_name
+                                    .as_deref()
+                                    .map(|c| format!("  in {c}"))
+                                    .unwrap_or_default();
+                                format!("{kind:<10} {}{container}{loc}", s.name)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
                 }
-            }
-            "incomingCalls" => {
-                let items = client.incoming_calls(&file_path, line, column).await?;
-                if items.is_empty() {
-                    Ok("No incoming calls.".to_string())
-                } else {
-                    Ok(items
-                        .iter()
-                        .map(|i| format!("call from  {}", i.display()))
-                        .collect::<Vec<_>>()
-                        .join("\n"))
+                "incomingCalls" => {
+                    let items = client.incoming_calls(&file_path, line, column).await?;
+                    if items.is_empty() {
+                        Ok("No incoming calls.".to_string())
+                    } else {
+                        Ok(items
+                            .iter()
+                            .map(|i| format!("call from  {}", i.display()))
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
                 }
-            }
-            "outgoingCalls" => {
-                let items = client.outgoing_calls(&file_path, line, column).await?;
-                if items.is_empty() {
-                    Ok("No outgoing calls.".to_string())
-                } else {
-                    Ok(items
-                        .iter()
-                        .map(|i| format!("calls      {}", i.display()))
-                        .collect::<Vec<_>>()
-                        .join("\n"))
+                "outgoingCalls" => {
+                    let items = client.outgoing_calls(&file_path, line, column).await?;
+                    if items.is_empty() {
+                        Ok("No outgoing calls.".to_string())
+                    } else {
+                        Ok(items
+                            .iter()
+                            .map(|i| format!("calls      {}", i.display()))
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
                 }
-            }
-            other => Err(CoreError::ToolError(format!(
-                "unknown query type '{other}'. Supported: definition, typeDefinition, \
+                other => Err(CoreError::ToolError(format!(
+                    "unknown query type '{other}'. Supported: definition, typeDefinition, \
                  implementation, references, hover, documentSymbol, workspaceSymbol, \
                  incomingCalls, outgoingCalls"
-            ))),
-        }
+                ))),
+            }
         })
         .await;
 
@@ -377,8 +383,20 @@ async fn pick_anchor_file_from_cwd() -> String {
 /// another, append rather than modify — removing entries silently changes
 /// the search surface for everyone.
 const ANCHOR_EXCLUDE_DIRS: &[&str] = &[
-    "target", "node_modules", ".git", ".hg", ".svn", "dist", "build", ".next", ".turbo",
-    "__pycache__", ".venv", "venv", ".idea", ".vscode",
+    "target",
+    "node_modules",
+    ".git",
+    ".hg",
+    ".svn",
+    "dist",
+    "build",
+    ".next",
+    ".turbo",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".idea",
+    ".vscode",
 ];
 
 /// Bounded recursion depth when hunting for an anchor file. 3 covers

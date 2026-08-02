@@ -133,7 +133,11 @@ mod tests {
         assert_eq!(clean, "body\n");
         assert_eq!(
             acl,
-            Some(vec!["read".to_string(), "edit".to_string(), "bash".to_string()])
+            Some(vec![
+                "read".to_string(),
+                "edit".to_string(),
+                "bash".to_string()
+            ])
         );
     }
 

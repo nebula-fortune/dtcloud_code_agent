@@ -66,8 +66,9 @@ impl Tool for CheckQuota {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: CheckQuotaArgs = serde_json::from_value(args)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}")))?;
+        let args: CheckQuotaArgs = serde_json::from_value(args).map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
+        })?;
         let model = args.model.ok_or_else(|| {
             dtcloud_code_core::error::CoreError::ToolError(
                 "missing required arg: model (call with {\"model\": \"<your-model-name>\"})".into(),
@@ -101,10 +102,16 @@ impl Tool for CheckQuota {
             }
         };
         let now = Utc::now();
-        let (used_w, used_week, max_w, max_week) = self.log.aggregate(&model, quota, now)
-            .map_err(|e| dtcloud_code_core::error::CoreError::ToolError(format!("usage log error: {e}")))?;
+        let (used_w, used_week, max_w, max_week) =
+            self.log.aggregate(&model, quota, now).map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!("usage log error: {e}"))
+            })?;
         let rem_w = max_w.saturating_sub(used_w);
-        let pct_w = if max_w > 0 { 100.0 * (rem_w as f64) / (max_w as f64) } else { 100.0 };
+        let pct_w = if max_w > 0 {
+            100.0 * (rem_w as f64) / (max_w as f64)
+        } else {
+            100.0
+        };
         let window_line = format!(
             "  window:    used {used_w_fmt} / {max_w_fmt} tokens ({rem_w_fmt} remaining, {pct_w:.1}% left)",
             used_w_fmt = fmt_thousands(used_w),
@@ -126,9 +133,7 @@ impl Tool for CheckQuota {
         } else {
             "  weekly:    not configured".to_string()
         };
-        Ok(format!(
-            "{model} quota:\n{window_line}\n{weekly_line}",
-        ))
+        Ok(format!("{model} quota:\n{window_line}\n{weekly_line}",))
     }
 }
 
@@ -174,7 +179,10 @@ mod tests {
                 weekly_tokens: Some(week_total),
             },
         );
-        QuotaConfig { models, ..Default::default() }
+        QuotaConfig {
+            models,
+            ..Default::default()
+        }
     }
 
     fn add_entry(log: &UsageLog, model: &str, mins_ago: i64, prompt: u32, completion: u32) {
@@ -201,7 +209,10 @@ mod tests {
         add_entry(&log, "claude-3-5-sonnet", 30, 100_000, 20_000);
 
         let tool = build_check_quota(quota_with(750_000), &log);
-        let out = tool.execute(serde_json::json!({"model": "claude-3-5-sonnet"})).await.unwrap();
+        let out = tool
+            .execute(serde_json::json!({"model": "claude-3-5-sonnet"}))
+            .await
+            .unwrap();
         assert!(out.contains("claude-3-5-sonnet"), "{out}");
         assert!(out.contains("120,000"), "used 120k should appear: {out}");
         assert!(out.contains("200,000"), "max 200k should appear: {out}");
@@ -215,7 +226,10 @@ mod tests {
         let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
         let tool = build_check_quota(QuotaConfig::default(), &log);
         let err = tool.execute(serde_json::json!({})).await.unwrap_err();
-        assert!(err.to_string().contains("missing required arg"), "got: {err}");
+        assert!(
+            err.to_string().contains("missing required arg"),
+            "got: {err}"
+        );
     }
 
     #[tokio::test]
@@ -269,7 +283,13 @@ mod tests {
                 weekly_tokens: Some(750_000),
             },
         );
-        let tool = build_check_quota(QuotaConfig { models, ..Default::default() }, &log2);
+        let tool = build_check_quota(
+            QuotaConfig {
+                models,
+                ..Default::default()
+            },
+            &log2,
+        );
         let out = tool
             .execute(serde_json::json!({"model": "claude-3-5-sonnet"}))
             .await
@@ -301,7 +321,10 @@ mod tests {
             .execute(serde_json::json!({"model": "gpt-4o"}))
             .await
             .unwrap();
-        assert!(out.contains("no quota configured for model 'gpt-4o'"), "{out}");
+        assert!(
+            out.contains("no quota configured for model 'gpt-4o'"),
+            "{out}"
+        );
     }
 
     #[tokio::test]
@@ -322,7 +345,10 @@ mod tests {
                 weekly_tokens: None,
             },
         );
-        let cfg = QuotaConfig { models, ..Default::default() };
+        let cfg = QuotaConfig {
+            models,
+            ..Default::default()
+        };
 
         let tool = build_check_quota(cfg, &log);
         let out = tool
@@ -335,7 +361,8 @@ mod tests {
         );
         // The misleading "used 0 / 0 tokens" weekly line must be gone.
         assert!(
-            !out.lines().any(|l| l.trim_start().starts_with("weekly:") && l.contains("0 / 0")),
+            !out.lines()
+                .any(|l| l.trim_start().starts_with("weekly:") && l.contains("0 / 0")),
             "must not render 'used 0 / 0 tokens' weekly line, got: {out}"
         );
         assert!(

@@ -786,13 +786,19 @@ mod tests {
         // First spawn: count=1, last_auto_distill=now.
         record_auto_distill_spawn("2026-07-25T12:00:00Z").expect("first record");
         let m1 = load_auto_distill_meta();
-        assert_eq!(m1.last_auto_distill.as_deref(), Some("2026-07-25T12:00:00Z"));
+        assert_eq!(
+            m1.last_auto_distill.as_deref(),
+            Some("2026-07-25T12:00:00Z")
+        );
         assert_eq!(m1.auto_distill_count, 1);
 
         // Second spawn: count=2.
         record_auto_distill_spawn("2026-07-26T12:00:00Z").expect("second record");
         let m2 = load_auto_distill_meta();
-        assert_eq!(m2.last_auto_distill.as_deref(), Some("2026-07-26T12:00:00Z"));
+        assert_eq!(
+            m2.last_auto_distill.as_deref(),
+            Some("2026-07-26T12:00:00Z")
+        );
         assert_eq!(m2.auto_distill_count, 2);
 
         // Hand-built JSON (older format, no `count`) is forgiving:
@@ -800,7 +806,10 @@ mod tests {
         std::fs::write(&backup, r#"{"last_auto_distill":"2026-07-20T00:00:00Z"}"#).unwrap();
         let m3 = load_auto_distill_meta();
         assert_eq!(m3.auto_distill_count, 0);
-        assert_eq!(m3.last_auto_distill.as_deref(), Some("2026-07-20T00:00:00Z"));
+        assert_eq!(
+            m3.last_auto_distill.as_deref(),
+            Some("2026-07-20T00:00:00Z")
+        );
     }
 
     /// Tiny helper: leave `path` in the state captured at construction;
@@ -833,7 +842,10 @@ mod tests {
         // 1970-01-01T00:00:00Z = epoch 0
         assert_eq!(chrono_like_parse_to_epoch("1970-01-01T00:00:00Z"), Some(0));
         // 1970-01-02 → 86400
-        assert_eq!(chrono_like_parse_to_epoch("1970-01-02T00:00:00Z"), Some(86_400));
+        assert_eq!(
+            chrono_like_parse_to_epoch("1970-01-02T00:00:00Z"),
+            Some(86_400)
+        );
         // 2000-03-01 is a leap-day context — March 1, 2000.
         let n = chrono_like_parse_to_epoch("2000-03-01T00:00:00Z").expect("parses");
         // 30 years × 365 + 8 leap days (1972,76,80,84,88,92,96) × 86400 ≈
@@ -848,8 +860,7 @@ mod tests {
 
         // Sub-second precision: 2026-07-25T12:00:00.500Z is the same as
         // 2026-07-25T12:00:00Z (we drop the .fff portion).
-        let with_frac =
-            chrono_like_parse_to_epoch("2026-07-25T12:00:00.500Z").expect("parses");
+        let with_frac = chrono_like_parse_to_epoch("2026-07-25T12:00:00.500Z").expect("parses");
         let no_frac = chrono_like_parse_to_epoch("2026-07-25T12:00:00Z").expect("parses");
         assert_eq!(with_frac, no_frac);
 
@@ -886,10 +897,7 @@ mod tests {
         assert_eq!(rfc3339_to_epoch_secs("1970-01-01T00:00:00Z"), Some(0));
         // 86_400 = 1970-01-02T00:00:00Z
         assert_eq!(epoch_secs_to_rfc3339(86_400), "1970-01-02T00:00:00Z");
-        assert_eq!(
-            rfc3339_to_epoch_secs("1970-01-02T00:00:00Z"),
-            Some(86_400)
-        );
+        assert_eq!(rfc3339_to_epoch_secs("1970-01-02T00:00:00Z"), Some(86_400));
         // Non-midnight: 2026-07-25T12:34:56Z.
         let secs = rfc3339_to_epoch_secs("2026-07-25T12:34:56Z").expect("parses");
         let back = epoch_secs_to_rfc3339(secs);

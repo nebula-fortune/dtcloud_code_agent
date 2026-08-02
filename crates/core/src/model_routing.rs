@@ -42,27 +42,76 @@ pub fn classify_task(prompt: &str) -> TaskCategory {
 
     // Plan keywords — 设计、架构、规划
     let plan_kw = [
-        "设计", "架构", "规划", "方案", "重构方案", "技术选型",
-        "architecture", "design", "plan", "blueprint", "refactor plan",
-        "系统设计", "模块设计", "接口设计",
+        "设计",
+        "架构",
+        "规划",
+        "方案",
+        "重构方案",
+        "技术选型",
+        "architecture",
+        "design",
+        "plan",
+        "blueprint",
+        "refactor plan",
+        "系统设计",
+        "模块设计",
+        "接口设计",
     ];
     // Code keywords — 编写、修改、修复
     let code_kw = [
-        "编写", "修改", "实现", "修复", "添加", "创建", "写一个",
-        "implement", "fix", "add", "create", "build", "code",
-        "重构", "优化", "改", "bug", "错误", "报错",
-        "feature", "功能", "开发",
+        "编写",
+        "修改",
+        "实现",
+        "修复",
+        "添加",
+        "创建",
+        "写一个",
+        "implement",
+        "fix",
+        "add",
+        "create",
+        "build",
+        "code",
+        "重构",
+        "优化",
+        "改",
+        "bug",
+        "错误",
+        "报错",
+        "feature",
+        "功能",
+        "开发",
     ];
     // Review keywords — 审查、检查
     let review_kw = [
-        "审查", "检查", "审计", "review", "audit", "security",
-        "安全漏洞", "代码质量", "lint", "漏洞", "合规",
+        "审查",
+        "检查",
+        "审计",
+        "review",
+        "audit",
+        "security",
+        "安全漏洞",
+        "代码质量",
+        "lint",
+        "漏洞",
+        "合规",
     ];
     // Explain keywords — 解释、分析
     let explain_kw = [
-        "解释", "分析", "为什么", "如何", "是什么", "怎么回事",
-        "explain", "why", "how", "what is", "describe",
-        "总结", "概括", "介绍一下",
+        "解释",
+        "分析",
+        "为什么",
+        "如何",
+        "是什么",
+        "怎么回事",
+        "explain",
+        "why",
+        "how",
+        "what is",
+        "describe",
+        "总结",
+        "概括",
+        "介绍一下",
     ];
 
     // Check in priority order: plan → review → code → explain
@@ -157,7 +206,10 @@ mod tests {
     #[test]
     fn classify_plan_by_architecture() {
         assert_eq!(classify_task("设计一个用户认证系统"), TaskCategory::Plan);
-        assert_eq!(classify_task("plan the database schema"), TaskCategory::Plan);
+        assert_eq!(
+            classify_task("plan the database schema"),
+            TaskCategory::Plan
+        );
     }
 
     #[test]
@@ -169,13 +221,22 @@ mod tests {
     #[test]
     fn classify_review_by_audit() {
         assert_eq!(classify_task("审查这段代码的安全性"), TaskCategory::Review);
-        assert_eq!(classify_task("review the pull request"), TaskCategory::Review);
+        assert_eq!(
+            classify_task("review the pull request"),
+            TaskCategory::Review
+        );
     }
 
     #[test]
     fn classify_explain_by_why() {
-        assert_eq!(classify_task("解释一下这个函数的作用"), TaskCategory::Explain);
-        assert_eq!(classify_task("how does the auth flow work"), TaskCategory::Explain);
+        assert_eq!(
+            classify_task("解释一下这个函数的作用"),
+            TaskCategory::Explain
+        );
+        assert_eq!(
+            classify_task("how does the auth flow work"),
+            TaskCategory::Explain
+        );
     }
 
     #[test]
@@ -223,9 +284,18 @@ mod tests {
                 default: Some("deepseek-chat".into()),
             },
         };
-        assert_eq!(route_model(&config, "设计数据库"), Some("claude-sonnet".into()));
-        assert_eq!(route_model(&config, "fix the bug"), Some("deepseek-chat".into()));
-        assert_eq!(route_model(&config, "解释一段代码的作用"), Some("deepseek-chat".into()));
+        assert_eq!(
+            route_model(&config, "设计数据库"),
+            Some("claude-sonnet".into())
+        );
+        assert_eq!(
+            route_model(&config, "fix the bug"),
+            Some("deepseek-chat".into())
+        );
+        assert_eq!(
+            route_model(&config, "解释一段代码的作用"),
+            Some("deepseek-chat".into())
+        );
     }
 
     #[test]
@@ -240,9 +310,8 @@ mod tests {
                 default: Some("deepseek-chat".into()),
             },
         };
-        let result = route_model_quota_aware(&config, "设计数据库", |model| {
-            model == "claude-sonnet"
-        });
+        let result =
+            route_model_quota_aware(&config, "设计数据库", |model| model == "claude-sonnet");
         assert_eq!(result, Some("deepseek-chat".into()));
     }
 

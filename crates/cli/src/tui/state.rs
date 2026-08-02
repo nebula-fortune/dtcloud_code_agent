@@ -291,7 +291,9 @@ pub fn flatten_dir_tree(
         let comps: Vec<&str> = p.split('/').collect();
         let mut current = String::new();
         for (i, c) in comps.iter().enumerate() {
-            if i > 0 { current.push('/'); }
+            if i > 0 {
+                current.push('/');
+            }
             current.push_str(c);
             if i < comps.len() - 1 {
                 dirs.insert(current.clone());
@@ -311,7 +313,10 @@ pub fn flatten_dir_tree(
         // Link to parent dir
         if let Some(pos) = d.rfind('/') {
             let parent = &d[..pos];
-            children.entry(parent.to_string()).or_default().push(d.clone());
+            children
+                .entry(parent.to_string())
+                .or_default()
+                .push(d.clone());
         }
     }
 
@@ -336,11 +341,19 @@ pub fn flatten_dir_tree(
             // Deduplicate
             let mut seen: HashSet<&str> = HashSet::new();
             for entry in sorted {
-                if !seen.insert(entry.as_str()) { continue; }
+                if !seen.insert(entry.as_str()) {
+                    continue;
+                }
                 let name = entry.rsplit('/').next().unwrap_or(entry);
                 let is_dir = dirs.contains(entry.as_str());
                 let is_expanded = expanded.contains(entry.as_str());
-                result.push((depth, name.to_string(), entry.to_string(), is_dir, is_expanded));
+                result.push((
+                    depth,
+                    name.to_string(),
+                    entry.to_string(),
+                    is_dir,
+                    is_expanded,
+                ));
                 if is_dir && is_expanded {
                     walk(entry, depth + 1, children, dirs, expanded, result);
                 }

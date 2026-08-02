@@ -2,7 +2,6 @@
 
 use super::plugin_tools;
 
-
 /// Load config; if no API key is configured, interactively guide the user
 /// through entering one when stdin is a TTY. Non-interactive contexts (piped
 /// stdin, scripts, CI) keep the original hard error so they fail loudly
@@ -164,11 +163,12 @@ pub async fn setup_provider_and_registry(
         if config.providers.len() > 1 {
             // 构造降级链：首选（已实例化）+ 其余备选（按配置顺序实例化）
             let mut chain = vec![std::sync::Arc::clone(&primary)];
-            let mut ctx_windows = vec![
-                dtcloud_code_core::capabilities::preset_capabilities(&provider_entry.model)
-                    .map(|c| c.context_window)
-                    .unwrap_or(0),
-            ];
+            let mut ctx_windows =
+                vec![
+                    dtcloud_code_core::capabilities::preset_capabilities(&provider_entry.model)
+                        .map(|c| c.context_window)
+                        .unwrap_or(0),
+                ];
             for entry in &config.providers {
                 // 跳过首选（已加入）
                 if entry.name == provider_entry.name {
@@ -186,9 +186,10 @@ pub async fn setup_provider_and_registry(
                 };
                 match dtcloud_code_core::provider::new_provider(cfg) {
                     Ok(p) => {
-                        let ctx = dtcloud_code_core::capabilities::preset_capabilities(&entry.model)
-                            .map(|c| c.context_window)
-                            .unwrap_or(0);
+                        let ctx =
+                            dtcloud_code_core::capabilities::preset_capabilities(&entry.model)
+                                .map(|c| c.context_window)
+                                .unwrap_or(0);
                         chain.push(std::sync::Arc::from(p));
                         ctx_windows.push(ctx);
                     }
@@ -256,16 +257,14 @@ pub async fn setup_provider_and_registry(
     // `tracing` before bailing). M6 reconciliation: both call sites emit the
     // same `tracing::warn!` line, then diverge on action (`/usage` skips,
     // `setup_provider_and_registry` falls back to `/dev/null`).
-    let quota_log_path =
-        dtcloud_code_core::util::dtcloud_data_dir()
-            .map(|dir| dir.join("usage.jsonl"))
-            .unwrap_or_else(|| {
-                tracing::warn!("$HOME unset; quota tracking disabled (writing to /dev/null)");
-                std::path::PathBuf::from("/dev/null")
-            });
-    let quota_log = std::sync::Arc::new(
-        dtcloud_code_core::quota_log::UsageLog::open(quota_log_path),
-    );
+    let quota_log_path = dtcloud_code_core::util::dtcloud_data_dir()
+        .map(|dir| dir.join("usage.jsonl"))
+        .unwrap_or_else(|| {
+            tracing::warn!("$HOME unset; quota tracking disabled (writing to /dev/null)");
+            std::path::PathBuf::from("/dev/null")
+        });
+    let quota_log =
+        std::sync::Arc::new(dtcloud_code_core::quota_log::UsageLog::open(quota_log_path));
     registry.register(std::sync::Arc::new(
         dtcloud_code_tool_builtin::CheckQuota::new(
             std::sync::Arc::new(config.quota.clone()),
@@ -277,14 +276,15 @@ pub async fn setup_provider_and_registry(
     // ── 构造能力漏斗候选能力卡（阶段 20）──
     // 从已配置 provider 映射到 preset_capabilities，让阶段 14 的 turn 级
     // 能力漏斗路由真正生效（无候选时漏斗退化为用默认 provider）。
-    let capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)> = config
-        .providers
-        .iter()
-        .filter_map(|p| {
-            dtcloud_code_core::capabilities::preset_capabilities(&p.model)
-                .map(|c| (p.name.clone(), c))
-        })
-        .collect();
+    let capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)> =
+        config
+            .providers
+            .iter()
+            .filter_map(|p| {
+                dtcloud_code_core::capabilities::preset_capabilities(&p.model)
+                    .map(|c| (p.name.clone(), c))
+            })
+            .collect();
 
     // ── 阶段 41：候选能力卡日志摘要（启动时可见候选模型 + 能力概览）──
     // 让用户在启动时就知道能力漏斗的候选池：哪些模型有能力卡、各自的
@@ -297,9 +297,7 @@ pub async fn setup_provider_and_registry(
         let without_caps: Vec<&str> = config
             .providers
             .iter()
-            .filter(|p| {
-                dtcloud_code_core::capabilities::preset_capabilities(&p.model).is_none()
-            })
+            .filter(|p| dtcloud_code_core::capabilities::preset_capabilities(&p.model).is_none())
             .map(|p| p.name.as_str())
             .collect();
         tracing::info!(
@@ -362,4 +360,3 @@ pub async fn setup_provider_and_registry(
         _mcp_runtime: mcp_runtime,
     })
 }
-

@@ -77,7 +77,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         context_window: config.agent.context_window,
         auto_mode: false,
         quota: config.quota.clone(),
-            guardian: config.guardian.clone(),
+        guardian: config.guardian.clone(),
     };
 
     let mut agent =

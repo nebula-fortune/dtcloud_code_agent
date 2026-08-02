@@ -643,7 +643,11 @@ mod tests {
     /// `fail_first_n`：前 N 个请求返回 500，其后返回 200。
     async fn spawn_mock_reply_server(
         fail_first_n: u32,
-    ) -> (String, Arc<std::sync::atomic::AtomicU32>, tokio::task::JoinHandle<()>) {
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicU32>,
+        tokio::task::JoinHandle<()>,
+    ) {
         let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let c2 = counter.clone();
         let app = axum::Router::new().route(

@@ -225,7 +225,8 @@ fn db_path() -> PathBuf {
 /// Path to the on-disk database; re-exported as `pub(crate)` for tests
 /// that need to open a separate handle (e.g. the WAL-mode probe) without
 /// going through the cached singleton.
-#[cfg(test)] pub(crate) fn db_path_for_test() -> PathBuf {
+#[cfg(test)]
+pub(crate) fn db_path_for_test() -> PathBuf {
     db_path()
 }
 
@@ -988,8 +989,14 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(old_arch, 0, "archived rows for purged session must be removed");
-        assert_eq!(recent_arch, 1, "archived rows for live session must survive");
+        assert_eq!(
+            old_arch, 0,
+            "archived rows for purged session must be removed"
+        );
+        assert_eq!(
+            recent_arch, 1,
+            "archived rows for live session must survive"
+        );
         assert_eq!(
             orphan_arch, 0,
             "archived rows whose parent session was already deleted must also be removed"
@@ -1106,7 +1113,9 @@ mod tests {
         )
         .expect("insert with new column");
         let title: String = conn
-            .query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| r.get(0))
+            .query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| {
+                r.get(0)
+            })
             .expect("read back title");
         assert_eq!(title, "test-title");
     }

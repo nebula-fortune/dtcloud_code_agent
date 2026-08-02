@@ -223,7 +223,10 @@ mod tests {
         // an absent entry — covers the "the pool ends up empty" invariant.
         pool.invalidate(&key).await.unwrap();
         let guard = pool.inner.lock().await;
-        assert!(guard.is_empty(), "pool must be empty after invalidate of missing key");
+        assert!(
+            guard.is_empty(),
+            "pool must be empty after invalidate of missing key"
+        );
     }
 
     /// `get_or_start_for_file` returns the canonical "no LSP server"

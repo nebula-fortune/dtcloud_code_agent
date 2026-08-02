@@ -41,7 +41,8 @@ impl Agent {
                 let cwd = std::env::current_dir()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
-                let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
+                let ctx =
+                    crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
                 match exe.run_user_prompt_submit(&ctx).await {
                     crate::hook::UserPromptHookResult::Block(reason) => {
                         return Err(CoreError::ToolError(format!(
@@ -76,7 +77,8 @@ impl Agent {
                 let cwd = std::env::current_dir()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
-                let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
+                let ctx =
+                    crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
                 match exe.run_user_prompt_submit(&ctx).await {
                     crate::hook::UserPromptHookResult::Inject(extra) => {
                         if !extra.is_empty() {
@@ -155,8 +157,12 @@ impl Agent {
                         .iter()
                         .map(|(n, c)| (n.as_str(), c))
                         .collect();
-                    match crate::capability_router::route(&refs, input, &attachments, session_tokens)
-                    {
+                    match crate::capability_router::route(
+                        &refs,
+                        input,
+                        &attachments,
+                        session_tokens,
+                    ) {
                         Some((model_name, caps)) => {
                             tracing::info!(
                                 routed_to = %model_name,
@@ -169,9 +175,7 @@ impl Agent {
                             // 只在路由选中且 router_enabled 时显示（默认 provider 不刷屏）。
                             let tier = caps.max_tier.to_string();
                             // 附件/上下文门控命中判断（vision/audio/long_context 任一要求）
-                            let gate = attachments
-                                .iter()
-                                .any(|a| a.is_image() || a.is_audio())
+                            let gate = attachments.iter().any(|a| a.is_image() || a.is_audio())
                                 || session_tokens > 100_000;
                             self.emit(StreamEvent::Routed {
                                 to: model_name.to_string(),
@@ -237,10 +241,7 @@ impl Agent {
                 reasoning_effort: self.reasoning_effort,
             };
 
-            let mut rx = self
-                .provider
-                .stream(request, self.cancel.clone())
-                .await?;
+            let mut rx = self.provider.stream(request, self.cancel.clone()).await?;
             self.total_rounds = self.total_rounds.saturating_add(1);
 
             // ── 阶段 45：降级实时提示 ──

@@ -3,27 +3,27 @@
 use std::path::Path;
 
 pub mod auto_distill;
+mod builders;
 pub mod chat;
 pub mod config_cmd;
 pub mod doctor;
 pub mod editor;
 pub mod feishu;
-pub mod wecom;
 pub mod init;
 pub mod login;
 pub mod models_cmd;
 pub mod plugin;
 pub mod plugin_tools;
+mod prompts;
+mod provider_setup;
 pub mod run;
 pub mod serve;
 pub mod setup;
 pub mod task_run;
 pub mod update;
 pub mod webui_cmd;
+pub mod wecom;
 pub mod wizard;
-mod builders;
-mod prompts;
-mod provider_setup;
 
 // 拆出模块的条目按原路径 re-export，调用方无需改动。
 pub use builders::*;
@@ -101,9 +101,7 @@ impl GoalSelection {
                 "--goal list must be passed on its own (no other flags); \
                  it lists goals and exits"
             )),
-            (Some(""), None) => Err(anyhow::anyhow!(
-                "--goal requires a non-empty description"
-            )),
+            (Some(""), None) => Err(anyhow::anyhow!("--goal requires a non-empty description")),
             (Some(desc), None) => Ok(Some(Self::Create {
                 description: desc.to_string(),
             })),
@@ -175,7 +173,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota: config.quota.clone(),
-            guardian: config.guardian.clone(),
+        guardian: config.guardian.clone(),
     };
 
     // Create agent.
@@ -697,4 +695,3 @@ access_{mod}_manager,{mod}.manager,model_{dot},base.group_system,1,1,1,1
 
     Ok(())
 }
-

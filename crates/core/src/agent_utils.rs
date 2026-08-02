@@ -246,18 +246,20 @@ mod tests {
         // `b/` is the convention prefix, and the leading `/` survives as
         // the absolute path. Surface it here so the policy gate in
         // `apply_patch::check_patch_body_paths` can refuse it.
-        let patch =
-            "--- a/src/foo.rs\n+++ b//etc/passwd\n@@ -1 +1 @@\n-old\n+new\n";
+        let patch = "--- a/src/foo.rs\n+++ b//etc/passwd\n@@ -1 +1 @@\n-old\n+new\n";
         let paths = extract_apply_patch_body_paths(patch);
         assert!(
-            paths.iter().any(|p| p == std::path::Path::new("/etc/passwd")),
+            paths
+                .iter()
+                .any(|p| p == std::path::Path::new("/etc/passwd")),
             "got: {paths:?}",
         );
     }
 
     #[test]
     fn test_extract_apply_patch_body_paths_multiple_hunks() {
-        let patch = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n";
+        let patch =
+            "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n";
         let paths = extract_apply_patch_body_paths(patch);
         assert_eq!(paths.len(), 2);
     }
@@ -277,8 +279,7 @@ mod tests {
         // A line inside a hunk that starts with `+` (e.g. `+evil(+path)`)
         // must NOT be misread as a `+++ b/...` header. The `+++ ` (3 pluses
         // + space) gate keeps us safe.
-        let patch =
-            "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+++ b/etc/passwd\n+evil\n";
+        let patch = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+++ b/etc/passwd\n+evil\n";
         let paths = extract_apply_patch_body_paths(patch);
         assert_eq!(paths.len(), 1, "got: {paths:?}");
         assert_eq!(paths[0].to_str().unwrap(), "x");

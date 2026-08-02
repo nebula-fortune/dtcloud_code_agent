@@ -219,17 +219,14 @@ impl Tool for Bash {
             return self.spawn_background(&args.command, workdir).await;
         }
 
-        let output = tokio::time::timeout(
-            std::time::Duration::from_secs(args.timeout_seconds),
-            {
-                let mut cmd = tokio::process::Command::new("bash");
-                cmd.kill_on_drop(true).arg("-c").arg(&args.command);
-                if let Some(wd) = &workdir {
-                    cmd.current_dir(wd);
-                }
-                cmd.output()
-            },
-        )
+        let output = tokio::time::timeout(std::time::Duration::from_secs(args.timeout_seconds), {
+            let mut cmd = tokio::process::Command::new("bash");
+            cmd.kill_on_drop(true).arg("-c").arg(&args.command);
+            if let Some(wd) = &workdir {
+                cmd.current_dir(wd);
+            }
+            cmd.output()
+        })
         .await
         .map_err(|_| {
             dtcloud_code_core::error::CoreError::ToolError("command timed out".to_string())
@@ -499,7 +496,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         // Real ssh is required; skip otherwise.
-        if std::process::Command::new("ssh").arg("-V").output().is_err() {
+        if std::process::Command::new("ssh")
+            .arg("-V")
+            .output()
+            .is_err()
+        {
             eprintln!("ssh not installed; skipping remote wire-format test");
             return;
         }
@@ -507,8 +508,7 @@ mod tests {
         // Make a remote target without pinging — `Remote::without_ping` skips
         // the connectivity probe so the test is hermetic. The host is bogus
         // on purpose: we only care about the argv shape, never the result.
-        let Ok(remote) =
-            dtcloud_code_core::remote::Remote::without_ping("ssh://test-host-alias")
+        let Ok(remote) = dtcloud_code_core::remote::Remote::without_ping("ssh://test-host-alias")
         else {
             eprintln!("Remote::without_ping failed unexpectedly");
             return;
@@ -530,7 +530,8 @@ mod tests {
                 .open(&script)
                 .unwrap();
             #[cfg(unix)]
-            f.set_permissions(std::fs::Permissions::from_mode(0o755)).unwrap();
+            f.set_permissions(std::fs::Permissions::from_mode(0o755))
+                .unwrap();
             writeln!(
                 f,
                 "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> {}\ndone\nexit 0\n",
@@ -565,8 +566,7 @@ mod tests {
         }
 
         // Read what the fake ssh actually saw.
-        let argv_dump = std::fs::read_to_string(&dump_path)
-            .expect("fake ssh must write argv");
+        let argv_dump = std::fs::read_to_string(&dump_path).expect("fake ssh must write argv");
         let lines: Vec<&str> = argv_dump.lines().collect();
         // The wrapping contract is: command wrapped in `'...'` with `'` escaped
         // to `'\''`. So for `echo a | grep b ; echo done` the last line must

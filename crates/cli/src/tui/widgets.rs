@@ -33,11 +33,17 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
     f.render_widget(Clear, popup);
 
     let help_lines = vec![
-        ("/mode [build|plan|auto|yolo]", "切换沙箱/审批模式 (Shift+Tab 循环)"),
+        (
+            "/mode [build|plan|auto|yolo]",
+            "切换沙箱/审批模式 (Shift+Tab 循环)",
+        ),
         ("/agent [名称]", "切换内置代理身份"),
         ("/effort [low|med|high]", "设置推理强度"),
         ("/model [名称|auto]", "切换模型 (/model auto 启用自动路由)"),
-        ("/route [auto|off|status]", "模型自动路由 (按任务类型选模型)"),
+        (
+            "/route [auto|off|status]",
+            "模型自动路由 (按任务类型选模型)",
+        ),
         ("/skill [名称] [参数]", "调用技能 (^K: 选择器)"),
         ("/plan [任务] / exit", "进入/退出规划模式"),
         ("/loop [任务] max N / stop", "循环执行任务 (最多100轮)"),
@@ -77,7 +83,10 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
         .take(popup_h as usize - 3)
         .map(|(cmd, desc)| {
             ListItem::new(Line::from(vec![
-                Span::styled(format!(" {:<26}", cmd), Style::default().fg(theme::role_assistant())),
+                Span::styled(
+                    format!(" {:<26}", cmd),
+                    Style::default().fg(theme::role_assistant()),
+                ),
                 Span::styled(*desc, Style::default().fg(Color::White)),
             ]))
         })
@@ -88,7 +97,9 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
             .borders(Borders::ALL)
             .title(Span::styled(
                 " 帮助 (^H) — ↑↓ 滚动 · Esc/q 关闭 ",
-                Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme::brand())
+                    .add_modifier(Modifier::BOLD),
             ))
             .title_alignment(ratatui::layout::Alignment::Center)
             .border_style(Style::default().fg(theme::brand())),
@@ -136,7 +147,9 @@ pub fn render_skill_picker(f: &mut Frame, app: &App) {
                 };
                 let hint = skill.argument_hint.as_deref().unwrap_or("");
                 let style = if i == selected {
-                    Style::default().fg(Color::Black).bg(theme::role_assistant())
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(theme::role_assistant())
                 } else {
                     Style::default().fg(Color::White)
                 };
@@ -171,7 +184,9 @@ pub fn render_skill_picker(f: &mut Frame, app: &App) {
                 .borders(Borders::ALL)
                 .title(Span::styled(
                     " 技能选择 (↑↓ 选择 · Enter 调用 · Esc/q 关闭) ",
-                    Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme::brand())
+                        .add_modifier(Modifier::BOLD),
                 ))
                 .title_alignment(ratatui::layout::Alignment::Center)
                 .border_style(Style::default().fg(theme::brand())),
@@ -237,7 +252,9 @@ pub fn render_file_picker(f: &mut Frame, app: &App) {
             .border_style(Style::default().fg(theme::brand()))
             .title(Span::styled(
                 format!(" @ 文件查找 · {} ", app.file_picker.query),
-                Style::default().fg(theme::brand()).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme::brand())
+                    .add_modifier(Modifier::BOLD),
             )),
     );
 

@@ -2,9 +2,8 @@
 
 use crate::tui::app_config::{
     build_background_agent, build_gate, build_network_sandbox, build_tui_config,
-    discard_selected_file, paste_text_from_clipboard, refresh_changes_view,
-    refresh_git_branch, run_agent_turn, try_paste_clipboard_image, TerminalGuard,
-    WEBUI_HANDLE,
+    discard_selected_file, paste_text_from_clipboard, refresh_changes_view, refresh_git_branch,
+    run_agent_turn, try_paste_clipboard_image, TerminalGuard, WEBUI_HANDLE,
 };
 use crate::tui::event::Event;
 use crate::tui::state::{App, BottomPanelTab, ChangesView, ChatEntry, Mode};
@@ -39,26 +38,23 @@ impl App {
         if self.file_explorer_focused && self.sidebar_visible && !self.all_files.is_empty() {
             match key.code {
                 KeyCode::Up => {
-                    self.file_explorer_selected =
-                        self.file_explorer_selected.saturating_sub(1);
+                    self.file_explorer_selected = self.file_explorer_selected.saturating_sub(1);
                     return None;
                 }
                 KeyCode::Down => {
-                    let tree = crate::tui::state::flatten_dir_tree(
-                        &self.all_files,
-                        &self.expanded_dirs,
-                    );
+                    let tree =
+                        crate::tui::state::flatten_dir_tree(&self.all_files, &self.expanded_dirs);
                     if self.file_explorer_selected + 1 < tree.len() {
                         self.file_explorer_selected += 1;
                     }
                     return None;
                 }
                 KeyCode::Enter => {
-                    let tree = crate::tui::state::flatten_dir_tree(
-                        &self.all_files,
-                        &self.expanded_dirs,
-                    );
-                    if let Some((_, _, path, is_dir, is_expanded)) = tree.get(self.file_explorer_selected) {
+                    let tree =
+                        crate::tui::state::flatten_dir_tree(&self.all_files, &self.expanded_dirs);
+                    if let Some((_, _, path, is_dir, is_expanded)) =
+                        tree.get(self.file_explorer_selected)
+                    {
                         if *is_dir {
                             if *is_expanded {
                                 self.expanded_dirs.remove(path);
@@ -539,12 +535,8 @@ pub(crate) struct TuiSetup {
 /// Handle mouse clicks in the TUI. Maps click coordinates to actionable
 /// UI elements: bottom panel tabs, close buttons, sidebar items, mode toggle.
 fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
-
     let MouseEvent {
-        kind,
-        column,
-        row,
-        ..
+        kind, column, row, ..
     } = mouse;
 
     // Only handle left-click press events.
@@ -564,7 +556,12 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
     // ── Bottom panel close button (top row of bottom panel) ──
     if app.bottom_panel_visible && row == app_bottom_panel_tab_row(app) {
         // Tab bar is at the top of the bottom panel area
-        let tabs = [(">_\x20终端", "Terminal"), ("✕\x20问题", "Problems"), ("≡\x20输出", "Output"), ("◆\x20调试", "Debug")];
+        let tabs = [
+            (">_\x20终端", "Terminal"),
+            ("✕\x20问题", "Problems"),
+            ("≡\x20输出", "Output"),
+            ("◆\x20调试", "Debug"),
+        ];
         let mut offset = 2u16;
         for &(label, id) in &tabs {
             let label_width = unicode_width::UnicodeWidthStr::width(label) as u16;
@@ -658,9 +655,7 @@ fn detect_local_ip() -> String {
 fn capture_tool_outputs(agent: &dtcloud_code_core::agent::Agent, app: &mut App) {
     use dtcloud_code_core::message::Role;
     let msgs = agent.session().messages();
-    let tool_msgs: Vec<_> = msgs.iter()
-        .filter(|m| m.role == Role::Tool)
-        .collect();
+    let tool_msgs: Vec<_> = msgs.iter().filter(|m| m.role == Role::Tool).collect();
     // Capture at most the last 20 tool messages
     for msg in tool_msgs.iter().rev().take(20).rev() {
         let out = if msg.content.len() > 500 {
@@ -690,7 +685,9 @@ fn capture_tool_outputs(agent: &dtcloud_code_core::agent::Agent, app: &mut App) 
             crate::tui::state::StatusState::Ready
         };
         msgs.push((format!("[{tool_name}] {out}"), status));
-        if msgs.len() > 200 { msgs = msgs[msgs.len() - 200..].to_vec(); }
+        if msgs.len() > 200 {
+            msgs = msgs[msgs.len() - 200..].to_vec();
+        }
         app.panel_messages = msgs;
     }
 }
@@ -1518,7 +1515,9 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     msg.push_str("  /mode [name]      — 切换执行模式 (plan/build/auto/yolo，Shift+Tab 循环)\n");
                                     msg.push_str("  /agent [name]     — 切换 agent identity\n");
                                     msg.push_str("  /plan [task]      — Plan/Build 双主代理\n");
-                                    msg.push_str("  /model [name|auto] — 切换模型 (/model auto 自动路由)\n");
+                                    msg.push_str(
+                                        "  /model [name|auto] — 切换模型 (/model auto 自动路由)\n",
+                                    );
                                     msg.push_str("  /route [auto|off]   — 模型自动路由开关\n");
                                     msg.push_str("  /effort [level]   — 切换 reasoning 强度\n");
                                     msg.push_str("  /add-dir [path]   — 添加额外可写目录\n");
@@ -1610,14 +1609,15 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     } else if args == "status" || args == "s" {
                                         "循环状态: 空闲（TUI中后台循环需通过REPL触发）".to_string()
                                     } else {
-                                        let (max, prompt) = if let Some(rest) = args.strip_prefix("max ") {
-                                            let mut parts = rest.splitn(2, ' ');
-                                            let max_str = parts.next().unwrap_or("10");
-                                            let p = parts.next().unwrap_or("").to_string();
-                                            (max_str.parse().unwrap_or(10u32), p)
-                                        } else {
-                                            (100u32, args.to_string())
-                                        };
+                                        let (max, prompt) =
+                                            if let Some(rest) = args.strip_prefix("max ") {
+                                                let mut parts = rest.splitn(2, ' ');
+                                                let max_str = parts.next().unwrap_or("10");
+                                                let p = parts.next().unwrap_or("").to_string();
+                                                (max_str.parse().unwrap_or(10u32), p)
+                                            } else {
+                                                (100u32, args.to_string())
+                                            };
                                         if prompt.is_empty() {
                                             "/loop 需要提供任务描述。".to_string()
                                         } else {
@@ -1628,7 +1628,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                             let prompt_owned = prompt.clone();
                                             tokio::spawn(async move {
                                                 let mut agent = build_background_agent(
-                                                    provider, registry, qc, ql,
+                                                    provider,
+                                                    registry,
+                                                    qc,
+                                                    ql,
                                                     prompt_owned.clone(),
                                                 );
                                                 for i in 0..max {
@@ -1685,9 +1688,15 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     if entries.is_empty() {
                                         "暂无 token 使用记录。".to_string()
                                     } else {
-                                        let mut by_model: std::collections::HashMap<String, (u64, u64)> = std::collections::HashMap::new();
+                                        let mut by_model: std::collections::HashMap<
+                                            String,
+                                            (u64, u64),
+                                        > = std::collections::HashMap::new();
                                         for e in &entries {
-                                            let key = e.model_alias.clone().unwrap_or_else(|| e.model.clone());
+                                            let key = e
+                                                .model_alias
+                                                .clone()
+                                                .unwrap_or_else(|| e.model.clone());
                                             let (p, c) = by_model.entry(key).or_insert((0, 0));
                                             *p += e.prompt as u64;
                                             *c += e.completion as u64;
@@ -1755,11 +1764,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     let ql = Arc::clone(&quota_log);
                                     tokio::spawn(async move {
                                         let mut da = build_background_agent(
-                                            provider,
-                                            registry,
-                                            qc,
-                                            ql,
-                                            task,
+                                            provider, registry, qc, ql, task,
                                         );
                                         let _ = da.run("Distill recent workflows and package high-confidence patterns as skills.").await;
                                     });
@@ -2015,5 +2020,3 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     // 终端还原由 _guard 的 Drop 保证。
     Ok(())
 }
-
-

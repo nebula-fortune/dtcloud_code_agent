@@ -179,7 +179,9 @@ impl dtcloud_code_core::tool::Tool for DtcloudValidate {
             }
             for pf in &py_files {
                 if let Ok(content) = tokio::fs::read_to_string(pf).await {
-                    let fname = pf.file_name().map_or("?".to_string(), |n| n.to_string_lossy().into_owned());
+                    let fname = pf
+                        .file_name()
+                        .map_or("?".to_string(), |n| n.to_string_lossy().into_owned());
                     errors.extend(scan_python_content(&content, &fname));
                 }
             }
@@ -427,7 +429,11 @@ mod tests {
         let py = "from odoo import models, fields, api";
         let errors = scan_python_content(py, "model.py");
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].contains("from dtcloud import"), "错误消息应提示正确用法: {}", errors[0]);
+        assert!(
+            errors[0].contains("from dtcloud import"),
+            "错误消息应提示正确用法: {}",
+            errors[0]
+        );
     }
 
     #[test]
@@ -462,8 +468,14 @@ mod tests {
     </record>
 </dtcloud>"#;
         let (errors, warnings) = scan_xml_content(xml, "views", "model_views.xml");
-        assert!(errors.is_empty(), "正确的 dtcloud XML 不应有错误: {errors:?}");
-        assert!(warnings.is_empty(), "正确的 dtcloud XML 不应有警告: {warnings:?}");
+        assert!(
+            errors.is_empty(),
+            "正确的 dtcloud XML 不应有错误: {errors:?}"
+        );
+        assert!(
+            warnings.is_empty(),
+            "正确的 dtcloud XML 不应有警告: {warnings:?}"
+        );
     }
 
     #[test]
@@ -484,30 +496,43 @@ mod tests {
 
     #[test]
     fn scan_xml_tree_tag_is_warning() {
-        let xml = "<dtcloud><list><field name=\"x\"/></list><tree><field name=\"y\"/></tree></dtcloud>";
+        let xml =
+            "<dtcloud><list><field name=\"x\"/></list><tree><field name=\"y\"/></tree></dtcloud>";
         let (_, warnings) = scan_xml_content(xml, "views", "mixed.xml");
-        assert!(warnings.iter().any(|w| w.contains("<tree>")), "应警告 <tree> 标签");
+        assert!(
+            warnings.iter().any(|w| w.contains("<tree>")),
+            "应警告 <tree> 标签"
+        );
     }
 
     #[test]
     fn scan_xml_tree_with_attributes_is_warning() {
         let xml = "<dtcloud><tree editable=\"bottom\"><field name=\"x\"/></tree></dtcloud>";
         let (_, warnings) = scan_xml_content(xml, "views", "editable.xml");
-        assert!(warnings.iter().any(|w| w.contains("<tree>")), "应警告 <tree > 带属性的标签");
+        assert!(
+            warnings.iter().any(|w| w.contains("<tree>")),
+            "应警告 <tree > 带属性的标签"
+        );
     }
 
     #[test]
     fn scan_xml_view_mode_tree_is_warning() {
         let xml = "<dtcloud><record id=\"act\" model=\"ir.actions.act_window\"><field name=\"view_mode\">tree,form</field></record></dtcloud>";
         let (_, warnings) = scan_xml_content(xml, "views", "action.xml");
-        assert!(warnings.iter().any(|w| w.contains("view_mode")), "应警告 view_mode 中的 tree");
+        assert!(
+            warnings.iter().any(|w| w.contains("view_mode")),
+            "应警告 view_mode 中的 tree"
+        );
     }
 
     #[test]
     fn scan_xml_states_attribute_is_warning() {
         let xml = "<dtcloud><form><button name=\"action\" states=\"draft\"/></form></dtcloud>";
         let (_, warnings) = scan_xml_content(xml, "views", "form.xml");
-        assert!(warnings.iter().any(|w| w.contains("states=")), "应警告 states= 属性");
+        assert!(
+            warnings.iter().any(|w| w.contains("states=")),
+            "应警告 states= 属性"
+        );
     }
 
     #[test]
@@ -524,6 +549,10 @@ mod tests {
         // <odoo> → 1 error
         assert_eq!(errors.len(), 1);
         // tree,form + <tree> → 2 warnings
-        assert_eq!(warnings.len(), 2, "应同时报告 view_mode 和 <tree> 两个警告: {warnings:?}");
+        assert_eq!(
+            warnings.len(),
+            2,
+            "应同时报告 view_mode 和 <tree> 两个警告: {warnings:?}"
+        );
     }
 }

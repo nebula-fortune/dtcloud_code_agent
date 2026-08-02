@@ -19,8 +19,8 @@
 //! 和连续多次 Refuted 才写能力卡（复用阶段 6 的 Evidence 阈值翻转）。
 
 use crate::capabilities::{
-    CapabilityEvidence, CapabilityKey, DifficultyTier, Evidence, EvidenceSource,
-    HardCapabilities, ModelCapabilities, TaskStrength,
+    CapabilityEvidence, CapabilityKey, DifficultyTier, Evidence, EvidenceSource, HardCapabilities,
+    ModelCapabilities, TaskStrength,
 };
 use crate::error::{CoreError, Result};
 use crate::message::Message;
@@ -89,8 +89,16 @@ impl ProbedCapabilities {
             ..Default::default()
         };
         // 默认窗口给个保守值（AI 可能瞎报），实测会修正
-        let context_window = if self.context_window == 0 { 8_000 } else { self.context_window };
-        let max_output = if self.max_output == 0 { 4_000 } else { self.max_output };
+        let context_window = if self.context_window == 0 {
+            8_000
+        } else {
+            self.context_window
+        };
+        let max_output = if self.max_output == 0 {
+            4_000
+        } else {
+            self.max_output
+        };
 
         // 为每个能力点建 Evidence，标记来源为 LlmProbe + confidence
         let mut evidence = CapabilityEvidence::default();
@@ -124,7 +132,11 @@ impl ProbedCapabilities {
             hard,
             strengths: parse_strengths(),
             max_tier: parse_tier(),
-            cost_tier: if self.cost_tier == 0 { 3 } else { self.cost_tier.clamp(1, 5) },
+            cost_tier: if self.cost_tier == 0 {
+                3
+            } else {
+                self.cost_tier.clamp(1, 5)
+            },
             reliability: 0.85, // AI 查询来的，给保守初值
             context_window,
             max_output,
@@ -196,7 +208,9 @@ pub async fn probe_via_llm(
         reasoning_effort: None,
     };
 
-    let mut rx = probe_llm.stream(request, tokio_util::sync::CancellationToken::new()).await?;
+    let mut rx = probe_llm
+        .stream(request, tokio_util::sync::CancellationToken::new())
+        .await?;
     let mut text = String::new();
     while let Some(chunk) = rx.recv().await {
         if let Ok(Chunk::TextDelta(delta)) = chunk {
@@ -205,15 +219,15 @@ pub async fn probe_via_llm(
     }
 
     // 容忍模型可能包了 ```json ... ``` 代码块——提取第一个 { 到最后一个 }
-    let json_str = extract_json_object(&text)
-        .ok_or_else(|| CoreError::ProviderError(format!(
+    let json_str = extract_json_object(&text).ok_or_else(|| {
+        CoreError::ProviderError(format!(
             "AI 查询返回无法解析为 JSON：{}",
             text.chars().take(200).collect::<String>()
-        )))?;
-
-    let probed: ProbedCapabilities = serde_json::from_str(json_str).map_err(|e| {
-        CoreError::ProviderError(format!("AI 查询 JSON 解析失败: {e}"))
+        ))
     })?;
+
+    let probed: ProbedCapabilities = serde_json::from_str(json_str)
+        .map_err(|e| CoreError::ProviderError(format!("AI 查询 JSON 解析失败: {e}")))?;
 
     Ok(probed)
 }
@@ -260,31 +274,32 @@ impl VerifiedCapabilities {
     /// Refuted 的能力位翻转为 false（实测不支持）；Confirmed 保持 true
     /// 并刷新 evidence 为 `RuntimeVerified` + confidence 0.9。
     pub fn apply_to(self, caps: &mut ModelCapabilities) {
-        let apply = |outcome: Option<ProbeOutcome>, key: CapabilityKey, caps: &mut ModelCapabilities| {
-            match outcome {
-                Some(ProbeOutcome::Refuted) => {
-                    // 实测不支持——翻转 + 标记 RuntimeVerified（单次探针已足够确认）
-                    if key.get(&caps.hard) {
-                        key.set(&mut caps.hard, false);
+        let apply =
+            |outcome: Option<ProbeOutcome>, key: CapabilityKey, caps: &mut ModelCapabilities| {
+                match outcome {
+                    Some(ProbeOutcome::Refuted) => {
+                        // 实测不支持——翻转 + 标记 RuntimeVerified（单次探针已足够确认）
+                        if key.get(&caps.hard) {
+                            key.set(&mut caps.hard, false);
+                        }
+                        let ev = caps.evidence.points.entry(key).or_default();
+                        ev.source = EvidenceSource::RuntimeVerified;
+                        ev.confidence = 0.9;
+                        ev.failure_count = ev.failure_count.saturating_add(1);
                     }
-                    let ev = caps.evidence.points.entry(key).or_default();
-                    ev.source = EvidenceSource::RuntimeVerified;
-                    ev.confidence = 0.9;
-                    ev.failure_count = ev.failure_count.saturating_add(1);
+                    Some(ProbeOutcome::Confirmed) => {
+                        // 实测支持——保持 true，刷新 evidence
+                        key.set(&mut caps.hard, true);
+                        let ev = caps.evidence.points.entry(key).or_default();
+                        ev.source = EvidenceSource::RuntimeVerified;
+                        ev.confidence = 0.9;
+                        ev.success_count = ev.success_count.saturating_add(1);
+                    }
+                    Some(ProbeOutcome::Inconclusive) | None => {
+                        // 不确定——不动能力卡（防误杀）
+                    }
                 }
-                Some(ProbeOutcome::Confirmed) => {
-                    // 实测支持——保持 true，刷新 evidence
-                    key.set(&mut caps.hard, true);
-                    let ev = caps.evidence.points.entry(key).or_default();
-                    ev.source = EvidenceSource::RuntimeVerified;
-                    ev.confidence = 0.9;
-                    ev.success_count = ev.success_count.saturating_add(1);
-                }
-                Some(ProbeOutcome::Inconclusive) | None => {
-                    // 不确定——不动能力卡（防误杀）
-                }
-            }
-        };
+            };
 
         apply(self.vision, CapabilityKey::Vision, caps);
         apply(self.tool_use, CapabilityKey::ToolUse, caps);
@@ -322,7 +337,9 @@ pub async fn verify_with_probes(new_provider: &dyn Provider) -> Result<VerifiedC
     // 大多数不支持 vision 的模型会明确拒绝或返回不支持错误。
     result.vision = Some(probe_vision(new_provider, &cancel).await);
     if result.vision == Some(ProbeOutcome::Inconclusive) {
-        result.notes.push("vision 探针不确定（可能网络问题）".into());
+        result
+            .notes
+            .push("vision 探针不确定（可能网络问题）".into());
     }
 
     // ── tool_use 探针：发一个工具定义，看模型会不会调用 ──
@@ -383,9 +400,7 @@ pub async fn probe_capability_upgrade(
         caps.evidence
             .points
             .get(key)
-            .is_some_and(|ev| {
-                ev.source == EvidenceSource::RuntimeVerified && ev.failure_count > 0
-            })
+            .is_some_and(|ev| ev.source == EvidenceSource::RuntimeVerified && ev.failure_count > 0)
     })
     .collect();
 
@@ -429,7 +444,10 @@ pub async fn probe_capability_upgrade(
 }
 
 /// vision 探针：问模型是否支持图片。
-async fn probe_vision(provider: &dyn Provider, cancel: &tokio_util::sync::CancellationToken) -> ProbeOutcome {
+async fn probe_vision(
+    provider: &dyn Provider,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> ProbeOutcome {
     let request = Request {
         messages: std::sync::Arc::new(vec![Message::user(
             "Can you process image inputs? Reply with only YES or NO.",
@@ -452,7 +470,9 @@ async fn probe_vision(provider: &dyn Provider, cancel: &tokio_util::sync::Cancel
         Err(e) => {
             // 如果错误是 ModalityNotSupported 类 → Refuted；否则 Inconclusive
             match e.provider_kind() {
-                Some(crate::error::ProviderErrorKind::ModalityNotSupported) => ProbeOutcome::Refuted,
+                Some(crate::error::ProviderErrorKind::ModalityNotSupported) => {
+                    ProbeOutcome::Refuted
+                }
                 _ => ProbeOutcome::Inconclusive,
             }
         }
@@ -460,7 +480,10 @@ async fn probe_vision(provider: &dyn Provider, cancel: &tokio_util::sync::Cancel
 }
 
 /// tool_use 探针：发一个工具定义。
-async fn probe_tool_use(provider: &dyn Provider, cancel: &tokio_util::sync::CancellationToken) -> ProbeOutcome {
+async fn probe_tool_use(
+    provider: &dyn Provider,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> ProbeOutcome {
     use crate::provider::ToolSchema;
     let tool = ToolSchema {
         name: "get_time".into(),
@@ -471,7 +494,9 @@ async fn probe_tool_use(provider: &dyn Provider, cancel: &tokio_util::sync::Canc
         }),
     };
     let request = Request {
-        messages: std::sync::Arc::new(vec![Message::user("What time is it? Use the get_time tool.")]),
+        messages: std::sync::Arc::new(vec![Message::user(
+            "What time is it? Use the get_time tool.",
+        )]),
         tools: std::sync::Arc::new(vec![tool]),
         model: None,
         reasoning_effort: None,
@@ -505,7 +530,7 @@ async fn probe_min_context(
         Ok(_) => Some(8_000), // 至少能接受 8K
         Err(e) => match e.provider_kind() {
             Some(crate::error::ProviderErrorKind::ContextTooLong) => None, // 连 8K 都不行
-            _ => None, // 其它错误无法判定
+            _ => None,                                                     // 其它错误无法判定
         },
     }
 }
@@ -696,13 +721,22 @@ mod tests {
             notes: vec![],
         };
         verified.apply_to(&mut caps);
-        assert_eq!(caps.hard.vision, original_vision, "Inconclusive 不应改能力位");
-        assert!(!caps.evidence.points.contains_key(&CapabilityKey::Vision), "不应建 evidence");
+        assert_eq!(
+            caps.hard.vision, original_vision,
+            "Inconclusive 不应改能力位"
+        );
+        assert!(
+            !caps.evidence.points.contains_key(&CapabilityKey::Vision),
+            "不应建 evidence"
+        );
     }
 
     #[test]
     fn verified_context_window_shrinks_if_measured_smaller() {
-        let mut caps = ModelCapabilities { context_window: 128_000, ..Default::default() };
+        let mut caps = ModelCapabilities {
+            context_window: 128_000,
+            ..Default::default()
+        };
         caps.hard.long_context = true;
         let verified = VerifiedCapabilities {
             vision: None,
@@ -741,7 +775,9 @@ mod tests {
         let result = probe_via_llm(&fake, "glm-flash", None).await.unwrap();
         assert!(!result.vision);
         assert_eq!(result.max_tier, "trivial");
-        assert!(result.uncertain_fields.contains(&"context_window".to_string()));
+        assert!(result
+            .uncertain_fields
+            .contains(&"context_window".to_string()));
     }
 
     #[tokio::test]

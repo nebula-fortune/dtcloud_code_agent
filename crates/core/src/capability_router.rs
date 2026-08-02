@@ -108,11 +108,27 @@ pub fn infer_requirements(
         strengths.push(TaskStrength::Review);
     }
     // 调试 → Debug
-    if has(&["bug", "报错", "debug", "定位", "异常", "stack trace", "panic"]) {
+    if has(&[
+        "bug",
+        "报错",
+        "debug",
+        "定位",
+        "异常",
+        "stack trace",
+        "panic",
+    ]) {
         strengths.push(TaskStrength::Debug);
     }
     // 解释/问答 → Explain（短 prompt 降为 trivial）
-    if has(&["解释", "为什么", "explain", "总结", "概括", "介绍一下", "是什么"]) {
+    if has(&[
+        "解释",
+        "为什么",
+        "explain",
+        "总结",
+        "概括",
+        "介绍一下",
+        "是什么",
+    ]) {
         strengths.push(TaskStrength::Explain);
         if prompt.len() < 200 {
             difficulty = DifficultyTier::Trivial;
@@ -262,10 +278,7 @@ pub fn route_with_requirements<'a>(
             let score = score_candidate(caps, req);
             (score.total, name, caps)
         })
-        .max_by(|a, b| {
-            a.0.partial_cmp(&b.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     best.map(|(_, name, caps)| (name, caps))
 }
 
@@ -294,7 +307,9 @@ pub fn route_diagnostic<'a>(
         .collect();
     // 按总分降序
     scored.sort_by(|a, b| {
-        b.2.total.partial_cmp(&a.2.total).unwrap_or(std::cmp::Ordering::Equal)
+        b.2.total
+            .partial_cmp(&a.2.total)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     let best = scored.first().map(|(n, c, _)| (*n, *c));
@@ -356,10 +371,54 @@ mod tests {
 
     fn candidates() -> Vec<(&'static str, ModelCapabilities)> {
         vec![
-            ("flash", caps(false, true, false, &[TaskStrength::Code], DifficultyTier::Trivial, 1, 128_000)),
-            ("chat", caps(false, true, false, &[TaskStrength::Code, TaskStrength::Debug], DifficultyTier::Standard, 2, 64_000)),
-            ("reasoner", caps(false, true, true, &[TaskStrength::Plan, TaskStrength::Refactor], DifficultyTier::Hard, 3, 64_000)),
-            ("vision-model", caps(true, true, false, &[TaskStrength::Code, TaskStrength::Explain], DifficultyTier::Standard, 2, 128_000)),
+            (
+                "flash",
+                caps(
+                    false,
+                    true,
+                    false,
+                    &[TaskStrength::Code],
+                    DifficultyTier::Trivial,
+                    1,
+                    128_000,
+                ),
+            ),
+            (
+                "chat",
+                caps(
+                    false,
+                    true,
+                    false,
+                    &[TaskStrength::Code, TaskStrength::Debug],
+                    DifficultyTier::Standard,
+                    2,
+                    64_000,
+                ),
+            ),
+            (
+                "reasoner",
+                caps(
+                    false,
+                    true,
+                    true,
+                    &[TaskStrength::Plan, TaskStrength::Refactor],
+                    DifficultyTier::Hard,
+                    3,
+                    64_000,
+                ),
+            ),
+            (
+                "vision-model",
+                caps(
+                    true,
+                    true,
+                    false,
+                    &[TaskStrength::Code, TaskStrength::Explain],
+                    DifficultyTier::Standard,
+                    2,
+                    128_000,
+                ),
+            ),
         ]
     }
 
@@ -369,8 +428,7 @@ mod tests {
     fn git_commit_picks_flash_trivial() {
         // "git commit" → trivial，应选最便宜的 flash
         let cands = candidates();
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
         let (name, _) = route(&refs, "git commit 并 push", &[], 0).unwrap();
         assert_eq!(name, "flash");
     }
@@ -380,8 +438,7 @@ mod tests {
         // 会话 150K > 最大候选窗口 128K → 硬过滤无候选 → None（调用方应提示
         // 用户压缩会话或换长上下文模型，而不是静默选个放不下的）。
         let cands = candidates();
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
         assert!(route(&refs, "继续工作", &[], 150_000).is_none());
     }
 
@@ -389,9 +446,11 @@ mod tests {
     fn image_input_requires_vision_model() {
         // 发图片 → 必须 vision 模型，flash/chat/reasoner 被排除
         let cands = candidates();
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
-        let img = vec![Attachment::Image { path: "/tmp/x.png".into(), mime: None }];
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
+        let img = vec![Attachment::Image {
+            path: "/tmp/x.png".into(),
+            mime: None,
+        }];
         let (name, caps) = route(&refs, "描述这张图", &img, 0).unwrap();
         assert_eq!(name, "vision-model");
         assert!(caps.hard.vision);
@@ -400,10 +459,23 @@ mod tests {
     #[test]
     fn image_with_no_vision_model_returns_none() {
         // 没配置任何 vision 模型 + 发图片 → None（调用方提示用户）
-        let cands = [("flash", caps(false, true, false, &[TaskStrength::Code], DifficultyTier::Trivial, 1, 128_000))];
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
-        let img = vec![Attachment::Image { path: "/tmp/x.png".into(), mime: None }];
+        let cands = [(
+            "flash",
+            caps(
+                false,
+                true,
+                false,
+                &[TaskStrength::Code],
+                DifficultyTier::Trivial,
+                1,
+                128_000,
+            ),
+        )];
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
+        let img = vec![Attachment::Image {
+            path: "/tmp/x.png".into(),
+            mime: None,
+        }];
         assert!(route(&refs, "看图", &img, 0).is_none());
     }
 
@@ -413,12 +485,14 @@ mod tests {
         // 用 100K 而非 150K：测试 fixture 最大窗口是 128K，150K 会把 128K 模型也排除
         // （min_context 检查），导致无候选。100K 刚好让 128K 的 flash/vision-model 通过。
         let cands = candidates();
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
         let (_name, caps) = route(&refs, "继续工作", &[], 100_000).unwrap();
         assert!(caps.context_window >= 100_000);
         // chat/reasoner（64K, 非 long_context）应被排除，选中的窗口 ≥128K
-        assert!(caps.hard.long_context, "long_session 必须选中 long_context 模型");
+        assert!(
+            caps.hard.long_context,
+            "long_session 必须选中 long_context 模型"
+        );
     }
 
     // ── 能力过滤单测 ──
@@ -426,8 +500,7 @@ mod tests {
     #[test]
     fn filter_excludes_non_vision_when_required() {
         let cands = candidates();
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
         let req = HardRequirements {
             vision: true,
             tool_use: true,
@@ -441,8 +514,7 @@ mod tests {
     #[test]
     fn filter_passes_all_when_no_requirements() {
         let cands = candidates();
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
         let req = HardRequirements::default();
         let filtered = filter_by_capability(&refs, &req, 0);
         assert_eq!(filtered.len(), 4); // 全部通过
@@ -452,9 +524,20 @@ mod tests {
 
     #[test]
     fn trivial_model_penalized_for_hard_task() {
-        let flash = caps(false, true, false, &[TaskStrength::Code], DifficultyTier::Trivial, 1, 128_000);
+        let flash = caps(
+            false,
+            true,
+            false,
+            &[TaskStrength::Code],
+            DifficultyTier::Trivial,
+            1,
+            128_000,
+        );
         let req = TaskRequirements {
-            hard: HardRequirements { tool_use: true, ..Default::default() },
+            hard: HardRequirements {
+                tool_use: true,
+                ..Default::default()
+            },
             desired_strengths: vec![TaskStrength::Refactor],
             difficulty: DifficultyTier::Hard,
             min_context: 0,
@@ -466,17 +549,39 @@ mod tests {
 
     #[test]
     fn cheaper_model_gets_cost_bonus() {
-        let flash = caps(false, true, false, &[TaskStrength::Code], DifficultyTier::Trivial, 1, 128_000);
-        let expensive = caps(false, true, false, &[TaskStrength::Code], DifficultyTier::Trivial, 5, 128_000);
+        let flash = caps(
+            false,
+            true,
+            false,
+            &[TaskStrength::Code],
+            DifficultyTier::Trivial,
+            1,
+            128_000,
+        );
+        let expensive = caps(
+            false,
+            true,
+            false,
+            &[TaskStrength::Code],
+            DifficultyTier::Trivial,
+            5,
+            128_000,
+        );
         let req = TaskRequirements {
-            hard: HardRequirements { tool_use: true, ..Default::default() },
+            hard: HardRequirements {
+                tool_use: true,
+                ..Default::default()
+            },
             desired_strengths: vec![TaskStrength::Code],
             difficulty: DifficultyTier::Trivial,
             min_context: 0,
         };
         let s1 = score_candidate(&flash, &req);
         let s2 = score_candidate(&expensive, &req);
-        assert!(s1.cost_bonus > s2.cost_bonus, "flash should get more cost bonus");
+        assert!(
+            s1.cost_bonus > s2.cost_bonus,
+            "flash should get more cost bonus"
+        );
         assert!(s1.total > s2.total, "flash should score higher overall");
     }
 
@@ -497,7 +602,10 @@ mod tests {
 
     #[test]
     fn infer_image_attachment_sets_vision() {
-        let img = vec![Attachment::Image { path: "/tmp/x.png".into(), mime: None }];
+        let img = vec![Attachment::Image {
+            path: "/tmp/x.png".into(),
+            mime: None,
+        }];
         let req = infer_requirements("看图", &img, 0);
         assert!(req.hard.vision);
     }
@@ -513,9 +621,11 @@ mod tests {
     #[test]
     fn diagnostic_shows_rejected_candidates() {
         let cands = candidates();
-        let refs: Vec<(&str, &ModelCapabilities)> =
-            cands.iter().map(|(n, c)| (*n, c)).collect();
-        let img = vec![Attachment::Image { path: "/tmp/x.png".into(), mime: None }];
+        let refs: Vec<(&str, &ModelCapabilities)> = cands.iter().map(|(n, c)| (*n, c)).collect();
+        let img = vec![Attachment::Image {
+            path: "/tmp/x.png".into(),
+            mime: None,
+        }];
         let req = infer_requirements("看图", &img, 0);
         let diag = route_diagnostic(&refs, &req);
         // 3 个被排除（flash/chat/reasoner 不支持 vision），1 个通过

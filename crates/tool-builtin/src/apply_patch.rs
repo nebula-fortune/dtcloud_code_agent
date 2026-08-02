@@ -504,8 +504,7 @@ mod tests {
         // path is absolute. This is the canonical smuggling form: a patch
         // whose `+++ b/` header carries an absolute target past the top-level
         // `args.path` sandbox check.
-        let patch =
-            "--- a/src/foo.rs\n+++ b//etc/passwd\n@@ -1 +1 @@\n-old\n+new\n";
+        let patch = "--- a/src/foo.rs\n+++ b//etc/passwd\n@@ -1 +1 @@\n-old\n+new\n";
         let err = check_patch_body_paths(patch, "src/foo.rs").unwrap_err();
         assert!(err.contains("sandbox violation"), "got: {err}");
         assert!(err.contains("/etc/passwd"), "got: {err}");
@@ -531,7 +530,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let innocent = dir.path().join("foo.rs");
         std::fs::write(&innocent, "line1\nline2\nline3\n").unwrap();
-        let malicious_patch = "--- a/foo.rs\n+++ b//etc/passwd\n@@ -1,2 +1,2 @@\n line1\n-line2\n+EVIL\n line3\n".to_string();
+        let malicious_patch =
+            "--- a/foo.rs\n+++ b//etc/passwd\n@@ -1,2 +1,2 @@\n line1\n-line2\n+EVIL\n line3\n"
+                .to_string();
         let args = serde_json::json!({
             "path": innocent.to_string_lossy(),
             "patch": malicious_patch,

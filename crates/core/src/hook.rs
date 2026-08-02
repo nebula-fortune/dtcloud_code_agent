@@ -358,10 +358,7 @@ mod tests {
 
     #[test]
     fn load_executor_from_merges_files_and_skips_missing_and_invalid() {
-        let dir = std::env::temp_dir().join(format!(
-            "dtcloud-hooks-load-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("dtcloud-hooks-load-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let global = dir.join("global.json");
         let project = dir.join("project.json");
@@ -449,9 +446,7 @@ pub fn load_default_executor() -> Option<std::sync::Arc<HookExecutor>> {
 }
 
 /// 从给定候选文件列表加载 hooks（`load_default_executor` 的可测试内核）。
-fn load_executor_from(
-    candidates: &[std::path::PathBuf],
-) -> Option<std::sync::Arc<HookExecutor>> {
+fn load_executor_from(candidates: &[std::path::PathBuf]) -> Option<std::sync::Arc<HookExecutor>> {
     let mut hooks: Vec<HookConfig> = Vec::new();
     for path in candidates {
         let Ok(text) = std::fs::read_to_string(path) else {
@@ -475,7 +470,6 @@ fn load_executor_from(
 // ============================================================================
 // 档B 軚量后续:Hook 执行器(对标参仓 `hook/executor.rs` 軚量子集)
 // ============================================================================
-
 
 /// Result returned by a `PreToolUse` hook to control tool execution.
 /// Mirrors参仓 `PreHookResult` —— Block 立停返合成 ToolResult, Modify 替

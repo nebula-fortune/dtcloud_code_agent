@@ -75,7 +75,11 @@ fn print_single_model(name: &str) {
             println!("    context_window:  {} tokens", caps.context_window);
             println!("    max_output:      {} tokens", caps.max_output);
             println!("    max_tier:        {}", caps.max_tier);
-            println!("    cost_tier:       {} ({})", caps.cost_tier, cost_label(caps.cost_tier));
+            println!(
+                "    cost_tier:       {} ({})",
+                caps.cost_tier,
+                cost_label(caps.cost_tier)
+            );
             println!("    reliability:     {:.2}", caps.reliability);
             if !caps.strengths.is_empty() {
                 let s: Vec<String> = caps.strengths.iter().map(|s| s.to_string()).collect();
@@ -87,7 +91,11 @@ fn print_single_model(name: &str) {
                 for (key, ev) in &caps.evidence.points {
                     println!(
                         "    {key}: success={} failure={} conf={:.2} source={} flip_at={}",
-                        ev.success_count, ev.failure_count, ev.confidence, ev.source, ev.flip_threshold
+                        ev.success_count,
+                        ev.failure_count,
+                        ev.confidence,
+                        ev.source,
+                        ev.flip_threshold
                     );
                 }
             }
@@ -110,7 +118,10 @@ fn print_single_model(name: &str) {
 fn print_all_presets() {
     use dtcloud_code_core::provider_presets::list_presets;
     let presets = list_presets();
-    println!("\n\x1b[1m── Preset 能力卡（{} 个）──\x1b[0m\n", presets.len());
+    println!(
+        "\n\x1b[1m── Preset 能力卡（{} 个）──\x1b[0m\n",
+        presets.len()
+    );
     // 表头
     println!(
         "  {:<20} {:<8} {:<6} {:<6} {:<6} {:<8} {:<8} {:<4} {}",
@@ -119,8 +130,7 @@ fn print_all_presets() {
     println!("  {}", "─".repeat(90));
     for (name, _desc) in &presets {
         if let Some(caps) = capabilities::preset_capabilities(name) {
-            let strengths: Vec<String> =
-                caps.strengths.iter().map(|s| s.to_string()).collect();
+            let strengths: Vec<String> = caps.strengths.iter().map(|s| s.to_string()).collect();
             println!(
                 "  {:<20} {:<8} {:<6} {:<6} {:<6} {:<8} {:<8} {:<4.2} {}",
                 name,

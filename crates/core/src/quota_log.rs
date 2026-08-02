@@ -932,8 +932,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         // Querying for an unrelated alias must return 0.
-        let (uw, _, _, _) =
-            UsageLog::aggregate_from(&entries, "claude-3-5-sonnet-2", &q, now);
+        let (uw, _, _, _) = UsageLog::aggregate_from(&entries, "claude-3-5-sonnet-2", &q, now);
         assert_eq!(uw, 0, "distinct alias must not match");
     }
 
@@ -945,13 +944,7 @@ mod tests {
     fn aggregate_from_does_not_mix_model_and_alias() {
         let entries = vec![
             // `model=m1`, `model_alias=alias1` — should match "m1" or "alias1"
-            entry_with_alias(
-                "2026-07-23T10:00:00Z",
-                "m1",
-                Some("alias1"),
-                100,
-                0,
-            ),
+            entry_with_alias("2026-07-23T10:00:00Z", "m1", Some("alias1"), 100, 0),
             // `model=m2`, `model_alias=alias2` — should match "m2" or "alias2"
             entry_with_alias("2026-07-23T10:01:00Z", "m2", Some("alias2"), 200, 0),
         ];
@@ -1088,13 +1081,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
         for i in 0..20 {
-            log.append_strict(&entry(
-                &format!("2026-07-23T10:{:02}:00Z", i),
-                "m",
-                1,
-                0,
-            ))
-            .unwrap();
+            log.append_strict(&entry(&format!("2026-07-23T10:{:02}:00Z", i), "m", 1, 0))
+                .unwrap();
         }
         // Production read_all uses MAX_LOG_ENTRIES (10_000) — 20 fits, no-op.
         assert_eq!(log.read_all().unwrap().len(), 20);
@@ -1116,13 +1104,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
         for i in 0..5 {
-            log.append_strict(&entry(
-                &format!("2026-07-23T10:0{}:00Z", i),
-                "m",
-                1,
-                0,
-            ))
-            .unwrap();
+            log.append_strict(&entry(&format!("2026-07-23T10:0{}:00Z", i), "m", 1, 0))
+                .unwrap();
         }
         let first = log.read_all().unwrap();
         let second = log.read_all().unwrap();
@@ -1167,13 +1150,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let log = UsageLog::open(dir.path().join("u.jsonl"));
         for i in 0..10 {
-            log.append_strict(&entry(
-                &format!("2026-07-23T10:{:02}:00Z", i),
-                "m",
-                1,
-                0,
-            ))
-            .unwrap();
+            log.append_strict(&entry(&format!("2026-07-23T10:{:02}:00Z", i), "m", 1, 0))
+                .unwrap();
         }
         // Populate cache with all 10.
         assert_eq!(log.read_all().unwrap().len(), 10);

@@ -70,7 +70,11 @@ static ACTIVE_PALETTE: AtomicU8 = AtomicU8::new(0); // 0=dark, 1=light
 
 /// Get the currently active palette.
 pub fn active() -> &'static Palette {
-    if ACTIVE_PALETTE.load(Ordering::Relaxed) == 0 { &DARK } else { &LIGHT }
+    if ACTIVE_PALETTE.load(Ordering::Relaxed) == 0 {
+        &DARK
+    } else {
+        &LIGHT
+    }
 }
 
 /// Switch to the given theme.
@@ -88,23 +92,53 @@ pub fn is_dark() -> bool {
 // ── Semantic accessors ──
 // Backward-compatible aliases (used by the current render path)
 #[allow(dead_code)]
-pub fn bg() -> Color           { active().bg }
+pub fn bg() -> Color {
+    active().bg
+}
 #[allow(dead_code)]
-pub fn surface() -> Color      { active().surface }
+pub fn surface() -> Color {
+    active().surface
+}
 #[allow(dead_code)]
-pub fn surface2() -> Color     { active().surface2 }
+pub fn surface2() -> Color {
+    active().surface2
+}
 #[allow(dead_code)]
-pub fn border() -> Color       { active().border }
-pub fn brand() -> Color        { active().brand }
-pub fn role_user() -> Color    { active().green }
-pub fn role_assistant() -> Color    { active().cyan }
-pub fn warn_fg() -> Color      { active().yellow }
-pub fn err_fg() -> Color       { active().red }
-pub fn dim() -> Color          { active().text_dim }
-pub fn accent() -> Color       { active().yellow }
-pub fn sidebar_fg() -> Color   { active().text_dim }
-pub fn sys_accent() -> Color   { active().blue }
+pub fn border() -> Color {
+    active().border
+}
+pub fn brand() -> Color {
+    active().brand
+}
+pub fn role_user() -> Color {
+    active().green
+}
+pub fn role_assistant() -> Color {
+    active().cyan
+}
+pub fn warn_fg() -> Color {
+    active().yellow
+}
+pub fn err_fg() -> Color {
+    active().red
+}
+pub fn dim() -> Color {
+    active().text_dim
+}
+pub fn accent() -> Color {
+    active().yellow
+}
+pub fn sidebar_fg() -> Color {
+    active().text_dim
+}
+pub fn sys_accent() -> Color {
+    active().blue
+}
 #[allow(dead_code)]
-pub fn text() -> Color         { active().text }
+pub fn text() -> Color {
+    active().text
+}
 #[allow(dead_code)]
-pub fn text_muted() -> Color   { active().text_muted }
+pub fn text_muted() -> Color {
+    active().text_muted
+}

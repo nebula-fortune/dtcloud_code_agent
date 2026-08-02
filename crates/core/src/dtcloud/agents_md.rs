@@ -255,7 +255,10 @@ pub fn dtcloud_addons_ai_dir() -> PathBuf {
     if let Ok(cwd) = std::env::current_dir() {
         for dir in [cwd.clone(), cwd.join("..")].iter() {
             let local = dir.join("addons_ai");
-            if local.exists() || dir.join("dtcloud-code.toml").exists() || dir.join("AGENTS.md").exists() {
+            if local.exists()
+                || dir.join("dtcloud-code.toml").exists()
+                || dir.join("AGENTS.md").exists()
+            {
                 if !local.exists() {
                     std::fs::create_dir_all(&local).ok();
                 }

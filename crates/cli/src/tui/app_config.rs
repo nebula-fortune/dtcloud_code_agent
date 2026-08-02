@@ -29,8 +29,7 @@ pub(crate) fn build_background_agent(
         // 后台 distill agent 无 config 在作用域；guardian 默认关闭（非交互场景）。
         guardian: Default::default(),
     };
-    dtcloud_code_core::agent::Agent::new(provider, registry, cfg)
-        .with_quota_log(quota_log)
+    dtcloud_code_core::agent::Agent::new(provider, registry, cfg).with_quota_log(quota_log)
 }
 
 pub(crate) fn build_tui_config(
@@ -455,14 +454,19 @@ mod tests {
         struct NoopProvider;
         #[async_trait]
         impl Provider for NoopProvider {
-            fn name(&self) -> &str { "noop" }
-            fn model(&self) -> &str { "noop-model" }
+            fn name(&self) -> &str {
+                "noop"
+            }
+            fn model(&self) -> &str {
+                "noop-model"
+            }
             async fn stream(
                 &self,
                 _request: Request,
                 _cancel: tokio_util::sync::CancellationToken,
-            ) -> dtcloud_code_core::error::Result<tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>>
-            {
+            ) -> dtcloud_code_core::error::Result<
+                tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>,
+            > {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
                 drop(tx);
                 Ok(rx)
@@ -506,12 +510,18 @@ mod tests {
         let roundtrip = bg.quota_config();
         assert!(roundtrip.quota_enforcement, "enforcement must propagate");
         assert_eq!(
-            roundtrip.models.get("noop-model").map(|m| m.tokens_per_window),
+            roundtrip
+                .models
+                .get("noop-model")
+                .map(|m| m.tokens_per_window),
             Some(9_999),
             "tokens_per_window must propagate"
         );
         assert_eq!(
-            roundtrip.models.get("noop-model").and_then(|m| m.weekly_tokens),
+            roundtrip
+                .models
+                .get("noop-model")
+                .and_then(|m| m.weekly_tokens),
             Some(99_999),
             "weekly_tokens must propagate"
         );
@@ -533,14 +543,19 @@ mod tests {
         struct NoopProvider;
         #[async_trait]
         impl Provider for NoopProvider {
-            fn name(&self) -> &str { "noop" }
-            fn model(&self) -> &str { "noop-model" }
+            fn name(&self) -> &str {
+                "noop"
+            }
+            fn model(&self) -> &str {
+                "noop-model"
+            }
             async fn stream(
                 &self,
                 _request: Request,
                 _cancel: tokio_util::sync::CancellationToken,
-            ) -> dtcloud_code_core::error::Result<tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>>
-            {
+            ) -> dtcloud_code_core::error::Result<
+                tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>,
+            > {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
                 drop(tx);
                 Ok(rx)

@@ -153,8 +153,7 @@ impl Default for OutputConfig {
 /// Model routing configuration. When enabled, automatically selects the
 /// appropriate model based on task type detection from the user's prompt.
 /// 对标 oh-my-openagent model routing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[derive(Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RoutingConfig {
     /// Whether automatic model routing is enabled.
     #[serde(default)]
@@ -183,7 +182,6 @@ pub struct RoutingRules {
     #[serde(default)]
     pub default: Option<String>,
 }
-
 
 /// 模型能力卡配置段 `[capabilities]`——控制能力漏斗路由的开关 + 运行时校准。
 ///
@@ -216,7 +214,7 @@ pub struct CapabilitiesConfig {
 impl Default for CapabilitiesConfig {
     fn default() -> Self {
         Self {
-            router_enabled: false,        // 默认关闭，保持旧行为
+            router_enabled: false, // 默认关闭，保持旧行为
             calibration_enabled: false,
             calibration_min_samples: 20,
         }
@@ -271,7 +269,6 @@ fn default_circuit_threshold() -> u32 {
 fn default_circuit_cooldown_secs() -> u64 {
     60
 }
-
 
 /// 飞书（Feishu/Lark）Bot 配置。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -991,9 +988,7 @@ tokens_per_window = 200_000
 "#;
         let c: Config = toml::from_str(toml).expect("parse config with quota");
         assert!(
-            c.quota
-                .models
-                .contains_key("claude-3-5-sonnet"),
+            c.quota.models.contains_key("claude-3-5-sonnet"),
             "expected quota model key parsed under Config.quota"
         );
     }

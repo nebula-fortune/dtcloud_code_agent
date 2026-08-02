@@ -324,9 +324,7 @@ async fn list_modes_handler() -> axum::Json<serde_json::Value> {
 }
 
 /// List project files for the WebUI file explorer sidebar panel.
-async fn files_handler(
-    _state: axum::extract::State<AppState>,
-) -> axum::Json<serde_json::Value> {
+async fn files_handler(_state: axum::extract::State<AppState>) -> axum::Json<serde_json::Value> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&cwd) {
@@ -352,16 +350,17 @@ async fn files_handler(
         let a_dir = a["is_dir"].as_bool().unwrap_or(false);
         let b_dir = b["is_dir"].as_bool().unwrap_or(false);
         b_dir.cmp(&a_dir).then_with(|| {
-            a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or(""))
+            a["name"]
+                .as_str()
+                .unwrap_or("")
+                .cmp(b["name"].as_str().unwrap_or(""))
         })
     });
     axum::Json(serde_json::json!({ "files": files }))
 }
 
 /// List loaded skills for the WebUI skills sidebar panel.
-async fn skills_handler(
-    _state: axum::extract::State<AppState>,
-) -> axum::Json<serde_json::Value> {
+async fn skills_handler(_state: axum::extract::State<AppState>) -> axum::Json<serde_json::Value> {
     let mut skills = Vec::new();
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     // Standard skill directories
@@ -637,7 +636,8 @@ async fn chat_stream_handler(
         let result = if image_paths.is_empty() {
             agent.run(&message).await
         } else {
-            let msg = dtcloud_code_core::message::Message::user_with_images(&clean_input, image_paths);
+            let msg =
+                dtcloud_code_core::message::Message::user_with_images(&clean_input, image_paths);
             agent.push_user_message(msg);
             agent.run_with_attachments(&clean_input).await
         };

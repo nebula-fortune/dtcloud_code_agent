@@ -73,7 +73,8 @@ pub(super) async fn run_repl(
     let n_models = config.providers.len();
     let any_feature = router_on || fallback_on || calibration_on;
     if any_feature && n_models > 0 {
-        eprintln!("\x1b[2m🧠 能力体系: 路由={} 降级={} 校准={}  候选 {n_models} 个模型\x1b[0m", 
+        eprintln!(
+            "\x1b[2m🧠 能力体系: 路由={} 降级={} 校准={}  候选 {n_models} 个模型\x1b[0m",
             if router_on { "✅" } else { "❌" },
             if fallback_on { "✅" } else { "❌" },
             if calibration_on { "✅" } else { "❌" },
@@ -226,7 +227,11 @@ pub(super) async fn run_repl(
                     current_sandbox_mode = preset.sandbox;
                     let gate =
                         build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
-                    let sb = super::super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
+                    let sb = super::super::build_sandbox_with_extras(
+                        &config,
+                        preset.sandbox,
+                        &extra_dirs,
+                    );
                     let net = super::super::build_network_sandbox(&config, preset.sandbox);
                     {
                         let fg = match state.fg_agent().await {
@@ -432,7 +437,8 @@ pub(super) async fn run_repl(
                     .expect("build preset always exists");
                 current_sandbox_mode = preset.sandbox;
                 let gate = build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
-                let sb = super::super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
+                let sb =
+                    super::super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
                 let net = super::super::build_network_sandbox(&config, preset.sandbox);
                 let fg = match state.fg_agent().await {
                     Ok(a) => a,

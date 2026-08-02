@@ -83,7 +83,10 @@ fn check_home() -> anyhow::Result<PathBuf> {
 fn check_config(home: &std::path::Path) -> u32 {
     let path = home.join(".dtcloud-code").join("config.toml");
     if !path.exists() {
-        println!("\x1b[33m⚠\x1b[0m Config: {} not found (run \x1b[36mdtcode setup\x1b[0m)", path.display());
+        println!(
+            "\x1b[33m⚠\x1b[0m Config: {} not found (run \x1b[36mdtcode setup\x1b[0m)",
+            path.display()
+        );
         return 0; // advisory, not a hard failure
     }
     let c = dtcloud_code_config::loader::load_or_auto(None);
@@ -94,7 +97,10 @@ fn check_config(home: &std::path::Path) -> u32 {
             c.providers.len()
         );
     } else {
-        println!("\x1b[33m⚠\x1b[0m Config: {} has no providers", path.display());
+        println!(
+            "\x1b[33m⚠\x1b[0m Config: {} has no providers",
+            path.display()
+        );
     }
     0
 }
@@ -124,7 +130,10 @@ fn check_credentials(home: &std::path::Path) -> u32 {
             }
         }
     }
-    println!("\x1b[32m✔\x1b[0m Credentials: {} (mode 0o600)", path.display());
+    println!(
+        "\x1b[32m✔\x1b[0m Credentials: {} (mode 0o600)",
+        path.display()
+    );
     0
 }
 
@@ -142,7 +151,10 @@ fn check_sessions_db(home: &std::path::Path) -> u32 {
     // table is missing, the underlying `with_db` call will fail.
     match dtcloud_code_core::session_store::load_session("__doctor_sentinel__") {
         Ok(_) => {
-            println!("\x1b[32m✔\x1b[0m Sessions DB: {} (open + query OK)", path.display());
+            println!(
+                "\x1b[32m✔\x1b[0m Sessions DB: {} (open + query OK)",
+                path.display()
+            );
             0
         }
         Err(e) => {
@@ -151,7 +163,10 @@ fn check_sessions_db(home: &std::path::Path) -> u32 {
             // and "not found" as success.
             let msg = e.to_string();
             if msg.to_lowercase().contains("no such") || msg.contains("not found") {
-                println!("\x1b[32m✔\x1b[0m Sessions DB: {} (open + query OK)", path.display());
+                println!(
+                    "\x1b[32m✔\x1b[0m Sessions DB: {} (open + query OK)",
+                    path.display()
+                );
                 0
             } else {
                 println!("\x1b[31m✖\x1b[0m Sessions DB: open/query failed: {e}");
@@ -167,7 +182,10 @@ fn check_usage_log_dir(home: &std::path::Path) -> u32 {
     match std::fs::write(&probe, b"") {
         Ok(_) => {
             let _ = std::fs::remove_file(&probe);
-            println!("\x1b[32m✔\x1b[0m Usage log dir: {} (writable)", dir.display());
+            println!(
+                "\x1b[32m✔\x1b[0m Usage log dir: {} (writable)",
+                dir.display()
+            );
             0
         }
         Err(e) => {
@@ -268,7 +286,11 @@ fn check_capability_system(home: &std::path::Path) {
                 println!(
                     "  preset_overrides: ✅ {} 个覆盖（来源: {}，版本 {}）",
                     o.overrides.len(),
-                    if o.source.is_empty() { "未知" } else { &o.source },
+                    if o.source.is_empty() {
+                        "未知"
+                    } else {
+                        &o.source
+                    },
                     o.version,
                 );
             }
@@ -312,7 +334,8 @@ fn check_capability_system(home: &std::path::Path) {
         warnings.push("降级链已开但只有 1 个 provider，无法降级");
     }
     if calibration_on && !router_on {
-        warnings.push("校准已开但路由未开——采集的 requirements 仍用推断值（可接受但建议同时开路由）");
+        warnings
+            .push("校准已开但路由未开——采集的 requirements 仍用推断值（可接受但建议同时开路由）");
     }
     if calibration_on && !log_path.exists() {
         warnings.push("校准已开但 capability_log 不存在——首次使用会自动创建（正常）");

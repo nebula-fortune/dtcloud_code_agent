@@ -62,7 +62,10 @@ impl WritableRoot {
     pub fn new(root: PathBuf, read_only_subpaths: Vec<PathBuf>) -> Self {
         Self {
             root: normalize_config_path(&root),
-            read_only_subpaths: read_only_subpaths.iter().map(|p| normalize_config_path(p)).collect(),
+            read_only_subpaths: read_only_subpaths
+                .iter()
+                .map(|p| normalize_config_path(p))
+                .collect(),
         }
     }
 
@@ -70,7 +73,10 @@ impl WritableRoot {
     /// `None` when the path lies outside `root`.
     #[must_use]
     pub fn access_for(&self, resolved: &Path) -> Option<FileSystemAccessMode> {
-        let root = self.root.canonicalize().unwrap_or_else(|_| self.root.clone());
+        let root = self
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.root.clone());
         if !resolved.starts_with(&root) {
             return None;
         }
@@ -907,7 +913,8 @@ mod tests {
         let extra = std::env::temp_dir().join("dtcloud_sb_wr_extra");
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::create_dir_all(&extra).unwrap();
-        let sb = sandbox_in(&ws).with_writable_roots(vec![WritableRoot::new(extra.clone(), vec![])]);
+        let sb =
+            sandbox_in(&ws).with_writable_roots(vec![WritableRoot::new(extra.clone(), vec![])]);
         // root 内可写。
         assert!(sb.check_write(&extra.join("out.txt")).is_ok());
         // root 外（且不在 workspace）仍拒。
@@ -928,7 +935,10 @@ mod tests {
             .with_writable_roots(vec![WritableRoot::new(extra.clone(), vec![pinned.clone()])]);
         assert!(sb.check_write(&extra.join("src/lib.rs")).is_ok());
         let res = sb.check_write(&pinned.join("dep.rs"));
-        assert!(res.is_err(), "per-root read-only subpath must block: {res:?}");
+        assert!(
+            res.is_err(),
+            "per-root read-only subpath must block: {res:?}"
+        );
         assert!(res.unwrap_err().contains("read-only"));
         // 同一 subpath 若位于另一个 root 之外则不受此 ACL 约束（ACL 是 per-root 的）。
         assert!(sb.check_write(&ws.join("vendor/dep.rs")).is_ok());

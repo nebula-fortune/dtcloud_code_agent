@@ -259,10 +259,7 @@ pub enum ManagedResult {
     Inline(String),
     /// Output exceeded threshold — saved to file. `summary` is what the LLM
     /// should see; `file_path` is the absolute path for `read_file`.
-    Stored {
-        summary: String,
-        file_path: String,
-    },
+    Stored { summary: String, file_path: String },
 }
 
 /// Configuration for managed output (passed from config to agent).
@@ -303,7 +300,9 @@ pub fn manage_output(
     let file_path = dir.join(format!("{safe_id}.txt"));
 
     if let Err(e) = std::fs::write(&file_path, output) {
-        tracing::warn!("managed_output: failed to write {file_path:?}: {e}; falling back to inline");
+        tracing::warn!(
+            "managed_output: failed to write {file_path:?}: {e}; falling back to inline"
+        );
         return ManagedResult::Inline(format!(
             "[Managed output storage unavailable — full output follows]\n\n{output}"
         ));
@@ -333,7 +332,9 @@ fn resolve_managed_output_base(relative: &std::path::Path) -> std::path::PathBuf
         return relative.to_path_buf();
     }
     if let Ok(home) = std::env::var("HOME") {
-        std::path::PathBuf::from(home).join(".dtcloud-code").join(relative)
+        std::path::PathBuf::from(home)
+            .join(".dtcloud-code")
+            .join(relative)
     } else {
         std::path::PathBuf::from("/tmp/dtcloud-code").join(relative)
     }
@@ -529,10 +530,18 @@ mod tests {
             struct InnerTool;
             #[async_trait]
             impl Tool for InnerTool {
-                fn name(&self) -> &str { "inner_tool" }
-                fn description(&self) -> &str { "inner" }
-                fn schema(&self) -> serde_json::Value { serde_json::json!({}) }
-                async fn execute(&self, _: serde_json::Value) -> Result<String> { Ok("ok".into()) }
+                fn name(&self) -> &str {
+                    "inner_tool"
+                }
+                fn description(&self) -> &str {
+                    "inner"
+                }
+                fn schema(&self) -> serde_json::Value {
+                    serde_json::json!({})
+                }
+                async fn execute(&self, _: serde_json::Value) -> Result<String> {
+                    Ok("ok".into())
+                }
             }
             InnerTool
         });
@@ -541,7 +550,10 @@ mod tests {
         // Pop inner first → only inner_tool removed
         assert!(r.pop_scope(inner));
         assert_eq!(r.len(), 2);
-        assert!(r.get("read_tool").is_some(), "outer-scoped tool survives inner pop");
+        assert!(
+            r.get("read_tool").is_some(),
+            "outer-scoped tool survives inner pop"
+        );
         assert!(r.get("inner_tool").is_none());
         // Pop outer → read_tool removed
         assert!(r.pop_scope(outer));

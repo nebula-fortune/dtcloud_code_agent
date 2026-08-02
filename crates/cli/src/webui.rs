@@ -135,8 +135,7 @@ pub(super) static AUTH_TEST_LOCK: Mutex<()> = Mutex::new(());
 /// because multi-session (load-balancer / multi-tab) support is
 /// expected: a user opening five tabs simultaneously should NOT have
 /// the first tab's success invalidate the others' /api/* calls.
-static SESSIONS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+static SESSIONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Generate and store a new one-time bootstrap token. Returns the
 /// token string. The caller is expected to print this on stderr so
@@ -376,14 +375,8 @@ pub async fn webui_root(
             // Bootstrap is exactly-once — burn it AFTER the session is in
             // hand so a single failed roundtrip can't lose both.
             consume_token();
-            let cookie = format!(
-                "{SESSION_COOKIE}={session}; HttpOnly; SameSite=Lax; Path=/"
-            );
-            return (
-                [(header::SET_COOKIE, cookie.as_str())],
-                Redirect::to("/"),
-            )
-                .into_response();
+            let cookie = format!("{SESSION_COOKIE}={session}; HttpOnly; SameSite=Lax; Path=/");
+            return ([(header::SET_COOKIE, cookie.as_str())], Redirect::to("/")).into_response();
         }
         // Invalid token — still redirect to / so the URL bar is clean.
         return Redirect::to("/").into_response();
@@ -517,9 +510,7 @@ pub mod _test_exports {
     /// Build the gated API router for tests: applies the session
     /// middleware to every route.
     #[allow(dead_code)]
-    pub fn build_gated_api_router(
-        state: crate::commands::serve::AppState,
-    ) -> axum::Router {
+    pub fn build_gated_api_router(state: crate::commands::serve::AppState) -> axum::Router {
         use axum::routing::{get, post};
         axum::Router::new()
             .route("/api/health", get(health_dummy))
@@ -567,7 +558,9 @@ mod tests {
 
     #[test]
     fn token_consumed_after_use() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let t = generate_token();
         assert!(is_valid_token(&t));
         consume_token();
@@ -576,7 +569,9 @@ mod tests {
 
     #[test]
     fn clear_removes_token() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         generate_token();
         clear_token();
         assert!(WEBUI_TOKEN.lock().unwrap().is_none());
@@ -584,14 +579,18 @@ mod tests {
 
     #[test]
     fn wrong_token_is_invalid() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _boot = generate_token();
         assert!(!is_valid_token("not-the-token"));
     }
 
     #[test]
     fn no_token_means_invalid() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _boot = generate_token();
         consume_token();
         assert!(!is_valid_token("anything"));
@@ -599,27 +598,37 @@ mod tests {
 
     #[test]
     fn extract_session_from_authorization_header() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let t = mint_session_token();
         let mut headers = HeaderMap::new();
         headers.insert(
             header::AUTHORIZATION,
             format!("Bearer {t}").parse().unwrap(),
         );
-        assert_eq!(extract_raw_session_token(&headers).as_deref(), Some(t.as_str()));
+        assert_eq!(
+            extract_raw_session_token(&headers).as_deref(),
+            Some(t.as_str())
+        );
         assert_eq!(extract_session(&headers).as_deref(), Some(t.as_str()));
     }
 
     #[test]
     fn extract_session_from_cookie() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let t = mint_session_token();
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
             format!("{SESSION_COOKIE}={t}").parse().unwrap(),
         );
-        assert_eq!(extract_raw_session_token(&headers).as_deref(), Some(t.as_str()));
+        assert_eq!(
+            extract_raw_session_token(&headers).as_deref(),
+            Some(t.as_str())
+        );
         assert_eq!(extract_session(&headers).as_deref(), Some(t.as_str()));
     }
 
@@ -631,11 +640,15 @@ mod tests {
 
     #[test]
     fn extract_session_with_unknown_cookie_returns_none() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            format!("{SESSION_COOKIE}=not-a-real-session").parse().unwrap(),
+            format!("{SESSION_COOKIE}=not-a-real-session")
+                .parse()
+                .unwrap(),
         );
         // Raw value extraction still returns it; validation must reject.
         assert_eq!(
@@ -647,7 +660,9 @@ mod tests {
 
     #[test]
     fn bootstrap_token_does_not_double_as_session() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // Bootstrap is one-time; session-store validation must NOT
         // accept bootstrap tokens even before consumption — those are
         // a separate credential type. We don't clear_sessions() here
@@ -722,7 +737,9 @@ mod tests {
     /// invalidate the others.
     #[test]
     fn mint_session_yields_independently_valid_tokens() {
-        let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let a = mint_session_token();
         let b = mint_session_token();
         assert_ne!(a, b);
@@ -745,7 +762,9 @@ mod tests {
         // would otherwise leave an unconsumed token that another
         // parallel-running test might race on), then release.
         {
-            let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let _guard = super::AUTH_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             // Belt-and-suspenders: ensure no stale bootstrap is sitting
             // around from another test by minting one we won't use.
             let _ = super::generate_token();
@@ -773,9 +792,7 @@ mod tests {
                     1,
                 ),
             ),
-            registry: std::sync::Arc::new(
-                dtcloud_code_core::tool::Registry::new(),
-            ),
+            registry: std::sync::Arc::new(dtcloud_code_core::tool::Registry::new()),
             config: std::sync::Arc::new(dtcloud_code_config::Config::default()),
         };
         let app = _test_exports::build_gated_api_router(state);
@@ -807,7 +824,9 @@ mod tests {
         // std-Mutex guard held only for the sync portion; dropped
         // before any `.await` below.
         let bootstrap = {
-            let _g = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let _g = super::AUTH_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let b = super::generate_token();
             assert!(
                 super::is_valid_token(&b),
@@ -876,7 +895,9 @@ mod tests {
         // Sync portion only; the std-Mutex guard cannot be held across
         // an `.await`.
         {
-            let _guard = super::AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let _guard = super::AUTH_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let bootstrap = super::generate_token();
             assert!(
                 super::is_valid_token(&bootstrap),

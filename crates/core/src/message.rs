@@ -86,9 +86,7 @@ impl Attachment {
     #[must_use]
     pub fn path(&self) -> &str {
         match self {
-            Self::Image { path, .. }
-            | Self::Audio { path, .. }
-            | Self::File { path, .. } => path,
+            Self::Image { path, .. } | Self::Audio { path, .. } | Self::File { path, .. } => path,
         }
     }
 }
@@ -138,10 +136,7 @@ impl Message {
     }
 
     /// 带附件的用户消息。能力漏斗据此推断"用户发了图片→必须 vision 模型"。
-    pub fn user_with_attachments(
-        content: impl Into<String>,
-        attachments: Vec<Attachment>,
-    ) -> Self {
+    pub fn user_with_attachments(content: impl Into<String>, attachments: Vec<Attachment>) -> Self {
         Self {
             role: Role::User,
             content: content.into(),
@@ -173,10 +168,7 @@ impl Message {
     /// 阶段 32：带多张图片的用户消息便捷构造器。
     /// `paths` 是图片路径列表（本地文件或 URL）。
     #[must_use]
-    pub fn user_with_images(
-        content: impl Into<String>,
-        paths: Vec<String>,
-    ) -> Self {
+    pub fn user_with_images(content: impl Into<String>, paths: Vec<String>) -> Self {
         let attachments: Vec<Attachment> = paths
             .into_iter()
             .map(|p| Attachment::Image {
@@ -360,7 +352,8 @@ mod tests {
     #[test]
     fn old_session_without_attachments_deserializes_to_empty() {
         // 向前兼容：旧 session JSON 没有 attachments 字段，反序列化得空 Vec。
-        let old_json = r#"{"role":"user","content":"hi","tool_calls":[],"tool_call_id":null,"is_error":null}"#;
+        let old_json =
+            r#"{"role":"user","content":"hi","tool_calls":[],"tool_call_id":null,"is_error":null}"#;
         let msg: Message = serde_json::from_str(old_json).expect("old session deserializes");
         assert_eq!(msg.content, "hi");
         assert!(msg.attachments.is_empty());

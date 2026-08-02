@@ -27,8 +27,7 @@ impl AgentFactory for WecomAgentFactory {
     fn build(&self, session_id: &str) -> CoreResult<dtcloud_code_core::agent::Agent> {
         let agent_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: self.max_steps,
-            system_prompt:
-                "你是一个企业微信助手。用中文简洁回复用户的问题。".to_string(),
+            system_prompt: "你是一个企业微信助手。用中文简洁回复用户的问题。".to_string(),
             session_id: session_id.to_string(),
             max_subagent_depth: self.max_subagent_depth,
             context_window: self.context_window,
@@ -78,8 +77,7 @@ pub async fn wecom(
 
     let addr: SocketAddr = addr_str.parse()?;
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
-    let setup =
-        crate::commands::setup_provider_and_registry(&config, None).await?;
+    let setup = crate::commands::setup_provider_and_registry(&config, None).await?;
     let config = Arc::new(config);
 
     let factory = WecomAgentFactory {
@@ -97,7 +95,10 @@ pub async fn wecom(
 
     let factory = Arc::new(factory);
     let manager = Arc::new(SessionManager::with_max_sessions(factory, 64));
-    let state = Arc::new(WecomAppState { manager, webhook_url });
+    let state = Arc::new(WecomAppState {
+        manager,
+        webhook_url,
+    });
 
     run_server(addr, state).await
 }
@@ -187,10 +188,9 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
         (StatusCode::OK, Json(serde_json::json!({"errcode": 0})))
     };
 
-    let app = Router::new().route(
-        "/api/wecom/webhook",
-        get(verify).post(handler),
-    ).with_state(state);
+    let app = Router::new()
+        .route("/api/wecom/webhook", get(verify).post(handler))
+        .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     eprintln!("\x1b[1;36m企业微信 Bot 已启动\x1b[0m");

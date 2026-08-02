@@ -605,9 +605,6 @@ pub(crate) fn expand_template(
     result
 }
 
-
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1202,16 +1199,15 @@ mod tests {
     fn test_builtin_skill_has_correct_metadata() {
         let mut reg = SkillRegistry::new();
         reg.load_builtin();
-        let skill = reg
-            .get("dtcloud-module")
-            .expect("dtcloud-module not found");
+        let skill = reg.get("dtcloud-module").expect("dtcloud-module not found");
         assert_eq!(
             skill.description,
             "创建/开发 DTCloud 模块（骨架生成、模型/视图/权限/控制器/测试规范与完整速查表）"
         );
         assert!(skill.user_invocable);
         assert!(
-            skill.argument_hint.as_deref() == Some("模块名 [--models 模型1,模型2] [--vue] [--flutter]")
+            skill.argument_hint.as_deref()
+                == Some("模块名 [--models 模型1,模型2] [--vue] [--flutter]")
         );
         assert!(!skill.disable_model_invocation);
 

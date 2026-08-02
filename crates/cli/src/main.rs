@@ -321,7 +321,10 @@ enum Commands {
 async fn main() -> anyhow::Result<()> {
     // Handle the `completions` + `doctor` subcommands before tracing init
     // — the script is just a stdout write, doctor is read-only diagnostics.
-    if let Some(args) = Cli::command().get_matches().subcommand_matches("completions") {
+    if let Some(args) = Cli::command()
+        .get_matches()
+        .subcommand_matches("completions")
+    {
         if let Some(shell) = args.get_one::<clap_complete::Shell>("shell").copied() {
             let mut cmd = Cli::command();
             let bin_name = cmd.get_name().to_string();
@@ -329,7 +332,11 @@ async fn main() -> anyhow::Result<()> {
             return Ok(());
         }
     }
-    if Cli::command().get_matches().subcommand_matches("doctor").is_some() {
+    if Cli::command()
+        .get_matches()
+        .subcommand_matches("doctor")
+        .is_some()
+    {
         return commands::doctor::run();
     }
 
@@ -671,7 +678,9 @@ async fn main() -> anyhow::Result<()> {
             unreachable!("doctor subcommand is handled before main()")
         }
         Some(Commands::Config) => commands::config_cmd::run().await?,
-        Some(Commands::Models { model, json }) => commands::models_cmd::run(model.as_deref(), json)?,
+        Some(Commands::Models { model, json }) => {
+            commands::models_cmd::run(model.as_deref(), json)?
+        }
         Some(Commands::Setup) => commands::setup().await?,
     }
 
@@ -756,7 +765,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             from_resume,
-            commands::GoalSelection::Resume { id: "g-1".to_string() }
+            commands::GoalSelection::Resume {
+                id: "g-1".to_string()
+            }
         );
 
         let from_goal_mode = commands::GoalSelection::resolve(None, None, None, Some("g-2"))
@@ -764,7 +775,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             from_goal_mode,
-            commands::GoalSelection::Resume { id: "g-2".to_string() }
+            commands::GoalSelection::Resume {
+                id: "g-2".to_string()
+            }
         );
     }
 
@@ -775,10 +788,7 @@ mod tests {
         // (or vice versa). Now it's a hard error with a clear message.
         let err = commands::GoalSelection::resolve(Some("create me"), Some("g-1"), None, None)
             .expect_err("--goal + --resume must error");
-        assert!(
-            err.to_string().contains("cannot be combined"),
-            "got: {err}"
-        );
+        assert!(err.to_string().contains("cannot be combined"), "got: {err}");
     }
 
     #[test]
@@ -787,10 +797,9 @@ mod tests {
         // `dtcode run --resume X` overrides a global `--goal "..."`. We
         // don't error here — the user typically meant the subcommand value
         // and left the global flag on by mistake.
-        let sel =
-            commands::GoalSelection::resolve(Some("ignored"), None, Some("winner"), None)
-                .unwrap()
-                .unwrap();
+        let sel = commands::GoalSelection::resolve(Some("ignored"), None, Some("winner"), None)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             sel,
             commands::GoalSelection::Resume {

@@ -48,10 +48,7 @@ impl Agent {
     /// `append_quiet` path internally — quota logging never blocks an LLM call
     /// even when the log write fails (it just emits a `warn!`). Chainable.
     #[must_use]
-    pub fn with_quota_log(
-        mut self,
-        log: std::sync::Arc<crate::quota_log::UsageLog>,
-    ) -> Self {
+    pub fn with_quota_log(mut self, log: std::sync::Arc<crate::quota_log::UsageLog>) -> Self {
         self.quota_enforcer = Some(crate::quota_log::QuotaEnforcer::new(
             self.config.quota.clone(),
             (*log).clone(),
@@ -473,7 +470,8 @@ impl Agent {
                     if matches!(e, crate::error::CoreError::QuotaExceeded) {
                         (None, Some(crate::error::ProviderErrorKind::RateLimited))
                     } else {
-                        let kind = e.provider_kind()
+                        let kind = e
+                            .provider_kind()
                             .unwrap_or(crate::error::ProviderErrorKind::Unknown);
                         if kind.is_capability_issue() {
                             (Some(kind), None)
@@ -499,8 +497,12 @@ impl Agent {
                 .find(|m| m.role == crate::message::Role::User)
                 .map(|m| m.attachments.clone())
                 .unwrap_or_default();
-            let session_tokens = crate::provider_fallback::FallbackProvider::estimate_session_tokens(&session_messages);
-            let req = crate::capability_router::infer_requirements(input, &attachments, session_tokens);
+            let session_tokens =
+                crate::provider_fallback::FallbackProvider::estimate_session_tokens(
+                    &session_messages,
+                );
+            let req =
+                crate::capability_router::infer_requirements(input, &attachments, session_tokens);
 
             let sample = crate::capability_log::CapabilitySample {
                 ts: chrono::Utc::now(),
@@ -542,12 +544,8 @@ impl Agent {
             // 有 I/O 开销）。每 20 个 turn 触发一次，幂等（基于全量样本重算）。
             // 校准失败只 warn，绝不阻断主流程。
             self.total_turns = self.total_turns.saturating_add(1);
-            if self.capabilities_config.calibration_enabled
-                && self.total_turns % 20 == 0
-            {
-                if let Some(log_path) =
-                    crate::capability_log::CapabilityLog::default_path()
-                {
+            if self.capabilities_config.calibration_enabled && self.total_turns % 20 == 0 {
+                if let Some(log_path) = crate::capability_log::CapabilityLog::default_path() {
                     let min_samples = self.capabilities_config.calibration_min_samples;
                     // 异步跑校准——不阻塞当前 turn 返回。用 tokio::spawn
                     // fire-and-forget，校准本身的错误只 log。
@@ -588,7 +586,9 @@ impl Agent {
                         match crate::capability_probe::probe_capability_upgrade(
                             provider.as_ref(),
                             caps,
-                        ).await {
+                        )
+                        .await
+                        {
                             Ok(n) => total_upgraded += n,
                             Err(e) => {
                                 tracing::warn!(
@@ -607,8 +607,10 @@ impl Agent {
                         // 把探测后的能力卡写回 preset_overrides，让恢复生效
                         let mut overrides = match crate::capabilities::preset_overrides_path()
                             .and_then(|p| std::fs::read_to_string(&p).ok())
-                            .and_then(|s| serde_json::from_str::<crate::capabilities::PresetOverrides>(&s).ok())
-                        {
+                            .and_then(|s| {
+                                serde_json::from_str::<crate::capabilities::PresetOverrides>(&s)
+                                    .ok()
+                            }) {
                             Some(o) => o,
                             None => crate::capabilities::PresetOverrides::default(),
                         };
@@ -627,7 +629,6 @@ impl Agent {
 
         result
     }
-
 
     /// Get the current permission gate (if any), for temporary save/restore.
     #[must_use]
@@ -1562,9 +1563,7 @@ mod tests {
             ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
             {
                 let (tx, rx) = tokio::sync::mpsc::channel(4);
-                let _ = tx
-                    .send(Ok(Chunk::TextDelta("hi".into())))
-                    .await;
+                let _ = tx.send(Ok(Chunk::TextDelta("hi".into()))).await;
                 let _ = tx
                     .send(Ok(Chunk::Usage {
                         prompt_tokens: 100,
@@ -1580,11 +1579,10 @@ mod tests {
 
         let dir = tempfile::TempDir::new().unwrap();
         let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
-        let provider: Arc<dyn Provider> =
-            Arc::new(ChainedProvider {
-                name: "test-prov",
-                model: "test-model",
-            });
+        let provider: Arc<dyn Provider> = Arc::new(ChainedProvider {
+            name: "test-prov",
+            model: "test-model",
+        });
         let registry = Arc::new(Registry::new());
         let mut agent = Agent::new(
             provider,
@@ -1628,13 +1626,18 @@ mod tests {
         struct QuotaProvider;
         #[async_trait]
         impl Provider for QuotaProvider {
-            fn name(&self) -> &str { "test" }
-            fn model(&self) -> &str { "quota-model" }
+            fn name(&self) -> &str {
+                "test"
+            }
+            fn model(&self) -> &str {
+                "quota-model"
+            }
             async fn stream(
                 &self,
                 _request: Request,
                 _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+            {
                 let (tx, rx) = tokio::sync::mpsc::channel(2);
                 // C2 regression: realistic values — prompt=50 + completion=200 = 250
                 // used tokens after this round. Pre-fix the enforcer would also
@@ -1648,27 +1651,39 @@ mod tests {
                     prompt_tokens: 50,
                     completion_tokens: 200,
                     cached_tokens: 0,
-                })).await.unwrap();
+                }))
+                .await
+                .unwrap();
                 drop(tx);
                 Ok(rx)
             }
         }
 
         let mut models = HashMap::new();
-        models.insert("quota-model".to_string(), ModelQuota {
-            window: WindowType::Rolling,
-            window_hours: 1,
-            tokens_per_window: 300,
-            weekly_tokens: None,
-        });
-        let quota = QuotaConfig { quota_enforcement: true, models };
+        models.insert(
+            "quota-model".to_string(),
+            ModelQuota {
+                window: WindowType::Rolling,
+                window_hours: 1,
+                tokens_per_window: 300,
+                weekly_tokens: None,
+            },
+        );
+        let quota = QuotaConfig {
+            quota_enforcement: true,
+            models,
+        };
         let dir = tempfile::TempDir::new().unwrap();
         let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
         let mut agent = Agent::new(
             Arc::new(QuotaProvider),
             Arc::new(Registry::new()),
-            AgentConfig { quota, ..Default::default() },
-        ).with_quota_log(log);
+            AgentConfig {
+                quota,
+                ..Default::default()
+            },
+        )
+        .with_quota_log(log);
 
         // After drain_stream, the log has 250 used. 250 ≤ 300 → NOT over
         // → agent returns Ok. Pre-fix this wrongly returned QuotaExceeded
@@ -1697,13 +1712,18 @@ mod tests {
         struct OneShotProvider;
         #[async_trait]
         impl Provider for OneShotProvider {
-            fn name(&self) -> &str { "test" }
-            fn model(&self) -> &str { "quota-model" }
+            fn name(&self) -> &str {
+                "test"
+            }
+            fn model(&self) -> &str {
+                "quota-model"
+            }
             async fn stream(
                 &self,
                 _request: Request,
                 _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+            {
                 let (tx, rx) = tokio::sync::mpsc::channel(2);
                 // 400 tokens logged → 400 > 300 limit → enforcer fires AFTER
                 // drain_stream returns (the log append happens inside the
@@ -1712,33 +1732,47 @@ mod tests {
                     prompt_tokens: 100,
                     completion_tokens: 300,
                     cached_tokens: 0,
-                })).await.unwrap();
+                }))
+                .await
+                .unwrap();
                 drop(tx);
                 Ok(rx)
             }
         }
 
         let mut models = HashMap::new();
-        models.insert("quota-model".to_string(), ModelQuota {
-            window: WindowType::Rolling,
-            window_hours: 1,
-            tokens_per_window: 300,
-            weekly_tokens: None,
-        });
-        let quota = QuotaConfig { quota_enforcement: true, models };
+        models.insert(
+            "quota-model".to_string(),
+            ModelQuota {
+                window: WindowType::Rolling,
+                window_hours: 1,
+                tokens_per_window: 300,
+                weekly_tokens: None,
+            },
+        );
+        let quota = QuotaConfig {
+            quota_enforcement: true,
+            models,
+        };
         let dir = tempfile::TempDir::new().unwrap();
         let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
         let mut agent = Agent::new(
             Arc::new(OneShotProvider),
             Arc::new(Registry::new()),
-            AgentConfig { quota, ..Default::default() },
-        ).with_quota_log(Arc::clone(&log));
+            AgentConfig {
+                quota,
+                ..Default::default()
+            },
+        )
+        .with_quota_log(Arc::clone(&log));
 
         let error = agent.run("hello").await.unwrap_err();
         assert!(matches!(error, CoreError::QuotaExceeded));
-        assert!(agent.session.messages().iter().any(|message| {
-            message.content.contains("quota exceeded for this window")
-        }));
+        assert!(agent
+            .session
+            .messages()
+            .iter()
+            .any(|message| { message.content.contains("quota exceeded for this window") }));
         // The log must hold exactly one entry — the one we just appended.
         let entries = log.read_all().unwrap();
         assert_eq!(entries.len(), 1, "must count each round exactly once");
@@ -1769,13 +1803,18 @@ mod tests {
         }
         #[async_trait]
         impl Provider for TurnProvider {
-            fn name(&self) -> &str { "test" }
-            fn model(&self) -> &str { "quota-model" }
+            fn name(&self) -> &str {
+                "test"
+            }
+            fn model(&self) -> &str {
+                "quota-model"
+            }
             async fn stream(
                 &self,
                 _request: Request,
                 _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
+            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+            {
                 let (tx, rx) = tokio::sync::mpsc::channel(2);
                 let i = self.idx.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let (p, c) = self.rounds.get(i).copied().unwrap_or((0, 0));
@@ -1784,7 +1823,9 @@ mod tests {
                     prompt_tokens: p,
                     completion_tokens: c,
                     cached_tokens: 0,
-                })).await.unwrap();
+                }))
+                .await
+                .unwrap();
                 drop(tx);
                 Ok(rx)
             }
@@ -1795,13 +1836,19 @@ mod tests {
         // Turn 3: 100+200=300 → log=600, 600>500 (block)
         let rounds = vec![(30u32, 70u32), (80, 120), (100, 200)];
         let mut models = HashMap::new();
-        models.insert("quota-model".to_string(), ModelQuota {
-            window: WindowType::Rolling,
-            window_hours: 1,
-            tokens_per_window: 500,
-            weekly_tokens: None,
-        });
-        let quota = QuotaConfig { quota_enforcement: true, models };
+        models.insert(
+            "quota-model".to_string(),
+            ModelQuota {
+                window: WindowType::Rolling,
+                window_hours: 1,
+                tokens_per_window: 500,
+                weekly_tokens: None,
+            },
+        );
+        let quota = QuotaConfig {
+            quota_enforcement: true,
+            models,
+        };
         let dir = tempfile::TempDir::new().unwrap();
         let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
         let provider = Arc::new(TurnProvider {
@@ -1811,8 +1858,13 @@ mod tests {
         let mut agent = Agent::new(
             provider,
             Arc::new(Registry::new()),
-            AgentConfig { max_steps: 5, quota, ..Default::default() },
-        ).with_quota_log(Arc::clone(&log));
+            AgentConfig {
+                max_steps: 5,
+                quota,
+                ..Default::default()
+            },
+        )
+        .with_quota_log(Arc::clone(&log));
 
         // Turns 1 + 2 return Ok; turn 3 must trip QuotaExceeded.
         let r1 = agent.run("hello 1").await;
@@ -1832,10 +1884,7 @@ mod tests {
             "log must hold exactly one entry per turn, got {} entries",
             entries.len()
         );
-        let totals: Vec<u32> = entries
-            .iter()
-            .map(|e| e.prompt + e.completion)
-            .collect();
+        let totals: Vec<u32> = entries.iter().map(|e| e.prompt + e.completion).collect();
         assert_eq!(totals, vec![100, 200, 300]);
         // Cumulative log total = 600; limit = 500 → fired.
         let sum: u64 = totals.iter().map(|&x| u64::from(x)).sum();
@@ -1868,9 +1917,7 @@ mod tests {
             ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
             {
                 let (tx, rx) = tokio::sync::mpsc::channel(4);
-                let _ = tx
-                    .send(Ok(Chunk::TextDelta("ok".into())))
-                    .await;
+                let _ = tx.send(Ok(Chunk::TextDelta("ok".into()))).await;
                 let _ = tx
                     .send(Ok(Chunk::Usage {
                         prompt_tokens: 7,
@@ -1907,12 +1954,7 @@ mod tests {
         let leaked: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(|r| r.ok())
-            .filter(|e| {
-                e.path()
-                    .extension()
-                    .map(|x| x == "jsonl")
-                    .unwrap_or(false)
-            })
+            .filter(|e| e.path().extension().map(|x| x == "jsonl").unwrap_or(false))
             .collect();
         std::env::set_current_dir(&prev_cwd).unwrap();
         assert!(

@@ -102,12 +102,7 @@ pub fn build_sandbox_with_extras(
         &sb.read_only_paths,
     )
     .with_mode(mode)
-    .with_deny_paths(
-        sb.deny_paths
-            .iter()
-            .map(std::path::PathBuf::from)
-            .collect(),
-    )
+    .with_deny_paths(sb.deny_paths.iter().map(std::path::PathBuf::from).collect())
     .with_writable_roots(
         sb.writable_roots
             .iter()

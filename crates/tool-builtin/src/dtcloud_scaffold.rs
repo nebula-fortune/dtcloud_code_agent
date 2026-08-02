@@ -6,9 +6,9 @@
 
 use dtcloud_code_core::dtcloud;
 use dtcloud_code_core::error::{CoreError, Result};
-use std::result::Result as StdResult;
 use serde::Deserialize;
 use std::path::PathBuf;
+use std::result::Result as StdResult;
 
 /// DTCloud 模块骨架生成工具。
 pub struct DtcloudScaffold;
@@ -219,10 +219,7 @@ impl dtcloud_code_core::tool::Tool for DtcloudScaffold {
         // 每个 generator 独立运行；第一个错误立即返回（保留原 fail-fast 语义）。
         for gen in generators() {
             if let Err(e) = gen.run(&mut ctx).await {
-                return Err(CoreError::ToolError(format!(
-                    "[{}] {e}",
-                    gen.name()
-                )));
+                return Err(CoreError::ToolError(format!("[{}] {e}", gen.name())));
             }
         }
 
@@ -338,7 +335,13 @@ impl Generator for ManifestGenerator {
     }
     async fn run(&self, ctx: &mut ModuleGenCtx) -> StdResult<(), CoreError> {
         let manifest = generate_manifest(&ctx.module, &ctx.summary, &ctx.depends, &ctx.models);
-        write_file(&ctx.out_dir, "__manifest__.py", &manifest, &mut ctx.created_files).await
+        write_file(
+            &ctx.out_dir,
+            "__manifest__.py",
+            &manifest,
+            &mut ctx.created_files,
+        )
+        .await
     }
 }
 
@@ -475,7 +478,13 @@ impl Generator for MenusGenerator {
             return Ok(());
         }
         let menus = generate_menus_xml(&ctx.module, &ctx.summary, &ctx.models);
-        write_file(&ctx.out_dir.join("views"), "menus.xml", &menus, &mut ctx.created_files).await
+        write_file(
+            &ctx.out_dir.join("views"),
+            "menus.xml",
+            &menus,
+            &mut ctx.created_files,
+        )
+        .await
     }
 }
 
@@ -566,9 +575,7 @@ impl Generator for DartMobileGenerator {
         if !ctx.generate_mobile_api {
             return Ok(());
         }
-        if let Some(dart_files) =
-            generate_dart_api_files(&ctx.module, &ctx.summary, &ctx.models)
-        {
+        if let Some(dart_files) = generate_dart_api_files(&ctx.module, &ctx.summary, &ctx.models) {
             // `$HOME` unset: skip the optional mobile-API dart emit
             // instead of silently writing into cwd (round-2 regression).
             let Some(code_dir) = dtcloud::dtcloud_code_dir() else {
@@ -1712,10 +1719,7 @@ mod tests {
         // 必须声明三个标准视图（tree / form / search）
         assert!(xml.contains("view_book_list"), "缺少 list 视图:\n{xml}");
         assert!(xml.contains("view_book_form"), "缺少 form 视图:\n{xml}");
-        assert!(
-            xml.contains("view_book_search"),
-            "缺少 search 视图:\n{xml}"
-        );
+        assert!(xml.contains("view_book_search"), "缺少 search 视图:\n{xml}");
     }
 
     #[test]
@@ -1823,10 +1827,7 @@ mod tests {
             py.contains("class LibraryBook"),
             "模型代码必须包含正确的类名:\n{py}"
         );
-        assert!(
-            py.contains("_name = "),
-            "模型代码必须包含 _name:\n{py}"
-        );
+        assert!(py.contains("_name = "), "模型代码必须包含 _name:\n{py}");
         assert!(
             py.contains("fields.Char"),
             "模型代码必须包含字段定义:\n{py}"
@@ -1857,10 +1858,7 @@ mod tests {
             py.contains("auth='user'"),
             "控制器必须用 auth='user':\n{py}"
         );
-        assert!(
-            py.contains("/api/"),
-            "控制器必须生成 /api/ 端点:\n{py}"
-        );
+        assert!(py.contains("/api/"), "控制器必须生成 /api/ 端点:\n{py}");
         assert!(
             py.contains("http.Controller"),
             "控制器必须继承 http.Controller:\n{py}"

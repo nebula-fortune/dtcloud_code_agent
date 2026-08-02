@@ -273,7 +273,10 @@ impl FallbackProvider {
             }
         }
         tracing::debug!(
-            restored = guard.values().filter(|h| h.circuit_open_until.is_some()).count(),
+            restored = guard
+                .values()
+                .filter(|h| h.circuit_open_until.is_some())
+                .count(),
             "已从持久化文件恢复熔断状态"
         );
     }
@@ -324,7 +327,8 @@ impl FallbackProvider {
     /// 阶段 28：读取累计降级次数（Agent 采集层在 turn 前后读差值判断本 turn 是否降级）。
     #[must_use]
     pub fn failed_over_count(&self) -> u64 {
-        self.failed_over_count.load(std::sync::atomic::Ordering::Relaxed)
+        self.failed_over_count
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 阶段 45：取出最近一次降级信息（take——消费后为 None，避免重复 emit）。
@@ -390,7 +394,11 @@ impl FallbackProvider {
             let used = retry_after_secs
                 .map(|s| s.min(21_600))
                 .unwrap_or(self.config.circuit_cooldown_secs);
-            let source = if retry_after_secs.is_some() { "Retry-After" } else { "config default" };
+            let source = if retry_after_secs.is_some() {
+                "Retry-After"
+            } else {
+                "config default"
+            };
             warn!(
                 provider = name,
                 threshold = self.config.circuit_threshold,
@@ -470,7 +478,8 @@ impl FallbackProvider {
             // 上下文兼容校验：窗口不够则跳过（避免切过去立刻 ContextTooLong）
             if !Self::context_compatible(entry, session_tokens) {
                 info!(
-                    provider = name, session_tokens,
+                    provider = name,
+                    session_tokens,
                     model_window = entry.context_window,
                     "降级链：窗口不足以装下当前会话，跳过"
                 );
@@ -501,7 +510,9 @@ impl FallbackProvider {
                     // 从结构化错误里提取 Retry-After（商汤 5h 窗口场景），
                     // 传给 record_failure 让熔断器动态冷却。
                     let retry_after = match &err {
-                        CoreError::ProviderErrorTyped { retry_after_secs, .. } => *retry_after_secs,
+                        CoreError::ProviderErrorTyped {
+                            retry_after_secs, ..
+                        } => *retry_after_secs,
                         _ => None,
                     };
                     self.record_failure(name, retry_after);
@@ -568,9 +579,9 @@ impl FallbackProvider {
             }
         }
 
-        Err(CoreError::ProviderError(last_err_msg.unwrap_or_else(|| {
-            "降级链：所有 provider 均失败或被熔断".to_string()
-        })))
+        Err(CoreError::ProviderError(last_err_msg.unwrap_or_else(
+            || "降级链：所有 provider 均失败或被熔断".to_string(),
+        )))
     }
 }
 
@@ -601,7 +612,8 @@ impl Provider for FallbackProvider {
 
     /// 阶段 28：覆盖默认实现，暴露降级计数给 Agent 采集层。
     fn failed_over_count(&self) -> u64 {
-        self.failed_over_count.load(std::sync::atomic::Ordering::Relaxed)
+        self.failed_over_count
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 阶段 45：覆盖默认实现，暴露最近一次降级信息给 Agent（take 语义）。
@@ -734,7 +746,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        let mut rx = fp.stream_ref(simple_request(), CancellationToken::new()).await.unwrap();
+        let mut rx = fp
+            .stream_ref(simple_request(), CancellationToken::new())
+            .await
+            .unwrap();
         let mut got = String::new();
         while let Some(Ok(chunk)) = rx.recv().await {
             if let Chunk::TextDelta(t) = chunk {
@@ -742,13 +757,20 @@ mod tests {
             }
         }
         assert_eq!(got, "hello");
-        assert_eq!(primary_calls.call_count.load(Ordering::SeqCst), 1, "首选应被调用 1 次");
+        assert_eq!(
+            primary_calls.call_count.load(Ordering::SeqCst),
+            1,
+            "首选应被调用 1 次"
+        );
     }
 
     #[tokio::test]
     async fn capability_error_triggers_failover() {
         // 首选报 ModalityNotSupported（能力问题）→ 降级到备选
-        let primary = Arc::new(MockProvider::new_fail("primary", ProviderErrorKind::ModalityNotSupported));
+        let primary = Arc::new(MockProvider::new_fail(
+            "primary",
+            ProviderErrorKind::ModalityNotSupported,
+        ));
         let backup = Arc::new(MockProvider::new_ok("backup"));
         let fp = make_chain_with_handles(
             vec![primary, backup],
@@ -758,7 +780,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        let mut rx = fp.stream_ref(simple_request(), CancellationToken::new()).await.unwrap();
+        let mut rx = fp
+            .stream_ref(simple_request(), CancellationToken::new())
+            .await
+            .unwrap();
         assert!(rx.recv().await.is_some(), "应从 backup 拿到成功流");
     }
 
@@ -766,7 +791,10 @@ mod tests {
     async fn transient_error_failovers_after_provider_retry_exhausted() {
         // RateLimited 是瞬态——provider 内层重试已耗尽后到达降级链，
         // 降级链不重复重试，直接换下一个（防双重重试）。
-        let primary = Arc::new(MockProvider::new_fail("primary", ProviderErrorKind::RateLimited));
+        let primary = Arc::new(MockProvider::new_fail(
+            "primary",
+            ProviderErrorKind::RateLimited,
+        ));
         let backup = Arc::new(MockProvider::new_ok("backup"));
         let fp = make_chain_with_handles(
             vec![primary, backup],
@@ -776,7 +804,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        let mut rx = fp.stream_ref(simple_request(), CancellationToken::new()).await.unwrap();
+        let mut rx = fp
+            .stream_ref(simple_request(), CancellationToken::new())
+            .await
+            .unwrap();
         assert!(rx.recv().await.is_some(), "RateLimited 后应降级到 backup");
     }
 
@@ -803,13 +834,20 @@ mod tests {
         );
         let mut rx = fp.stream_ref(req, CancellationToken::new()).await.unwrap();
         assert!(rx.recv().await.is_some(), "应跳过小窗口选大窗口");
-        assert_eq!(big_calls.call_count.load(Ordering::SeqCst), 1, "大窗口应被调用");
+        assert_eq!(
+            big_calls.call_count.load(Ordering::SeqCst),
+            1,
+            "大窗口应被调用"
+        );
     }
 
     #[tokio::test]
     async fn disabled_fallback_uses_primary_directly() {
         // enabled=false → 直接走首选，即使它会失败
-        let primary = Arc::new(MockProvider::new_fail("primary", ProviderErrorKind::ServerError));
+        let primary = Arc::new(MockProvider::new_fail(
+            "primary",
+            ProviderErrorKind::ServerError,
+        ));
         let backup = Arc::new(MockProvider::new_ok("backup"));
         let fp = make_chain_with_handles(
             vec![primary, backup],
@@ -819,7 +857,9 @@ mod tests {
                 ..Default::default()
             },
         );
-        let result = fp.stream_ref(simple_request(), CancellationToken::new()).await;
+        let result = fp
+            .stream_ref(simple_request(), CancellationToken::new())
+            .await;
         assert!(result.is_err(), "禁用时直接返回首选的错误");
     }
 
@@ -835,14 +875,19 @@ mod tests {
                 ..Default::default()
             },
         );
-        let result = fp.stream_ref(simple_request(), CancellationToken::new()).await;
+        let result = fp
+            .stream_ref(simple_request(), CancellationToken::new())
+            .await;
         assert!(result.is_err(), "全部失败应返回错误");
     }
 
     #[tokio::test]
     async fn circuit_breaker_opens_after_threshold() {
         // 连续失败达阈值 → 熔断，后续跳过
-        let primary = Arc::new(MockProvider::new_fail("primary", ProviderErrorKind::ServerError));
+        let primary = Arc::new(MockProvider::new_fail(
+            "primary",
+            ProviderErrorKind::ServerError,
+        ));
         let backup = Arc::new(MockProvider::new_ok("backup"));
         let fp = make_chain_with_handles(
             vec![primary, backup],
@@ -855,7 +900,9 @@ mod tests {
         );
         // 触发两次失败（primary 每次都失败，降级到 backup 成功）
         for _ in 0..2 {
-            let _ = fp.stream_ref(simple_request(), CancellationToken::new()).await;
+            let _ = fp
+                .stream_ref(simple_request(), CancellationToken::new())
+                .await;
         }
         assert!(fp.is_circuit_open("primary"), "primary 应被熔断");
         assert!(!fp.is_circuit_open("backup"), "backup 成功过，不应熔断");
@@ -864,7 +911,10 @@ mod tests {
     #[tokio::test]
     async fn circuit_opened_provider_skipped_on_next_call() {
         // 熔断后下次调用直接跳过该 provider
-        let primary = Arc::new(MockProvider::new_fail("primary", ProviderErrorKind::ServerError));
+        let primary = Arc::new(MockProvider::new_fail(
+            "primary",
+            ProviderErrorKind::ServerError,
+        ));
         let primary_calls = Arc::clone(&primary);
         let backup = Arc::new(MockProvider::new_ok("backup"));
         let fp = make_chain_with_handles(
@@ -878,16 +928,17 @@ mod tests {
         );
         // 两次失败触发熔断
         for _ in 0..2 {
-            let _ = fp.stream_ref(simple_request(), CancellationToken::new()).await;
+            let _ = fp
+                .stream_ref(simple_request(), CancellationToken::new())
+                .await;
         }
         let calls_before = primary_calls.call_count.load(Ordering::SeqCst);
         // 第三次调用：primary 应被跳过（熔断中）
-        let _ = fp.stream_ref(simple_request(), CancellationToken::new()).await;
+        let _ = fp
+            .stream_ref(simple_request(), CancellationToken::new())
+            .await;
         let calls_after = primary_calls.call_count.load(Ordering::SeqCst);
-        assert_eq!(
-            calls_before, calls_after,
-            "熔断的 provider 不应被调用"
-        );
+        assert_eq!(calls_before, calls_after, "熔断的 provider 不应被调用");
     }
 
     // ── 防误杀单测（验证错误分类边界）──

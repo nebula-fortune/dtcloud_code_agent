@@ -344,7 +344,8 @@ mod tests {
         for _ in 0..16 {
             let app = app.clone();
             handles.push(tokio::spawn(async move {
-                app.oneshot(authed("GET", "/api/health", Body::empty())).await
+                app.oneshot(authed("GET", "/api/health", Body::empty()))
+                    .await
             }));
         }
         for h in handles {

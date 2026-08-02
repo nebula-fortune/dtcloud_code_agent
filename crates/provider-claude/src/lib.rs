@@ -348,8 +348,7 @@ fn resolve_image_for_claude(path: &str) -> Option<(String, String)> {
 
 /// 最小 base64 编码（与 provider-openai 共享逻辑；Claude crate 独立一份避免跨 crate 依赖）。
 fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as u32;
@@ -429,23 +428,25 @@ impl Provider for ClaudeProvider {
                             // 其它 4xx 立即返回。Anthropic doesn't usually
                             // emit 408 but the additional case is cheap.
                             let code = status.as_u16();
-                            let retryable = code == 429
-                                || code == 408
-                                || status.is_server_error();
+                            let retryable = code == 429 || code == 408 || status.is_server_error();
                             if !retryable || attempt > MAX_RETRIES {
                                 // 重试耗尽——在 drop 响应前先解析 Retry-After，
                                 // 让熔断器能动态冷却（限流窗口场景）。
-                                let retry_after_secs = parse_retry_after_ms(&r)
-                                    .map(|ms| ms / 1000);
+                                let retry_after_secs = parse_retry_after_ms(&r).map(|ms| ms / 1000);
                                 let text = r.text().await.unwrap_or_default();
                                 // 结构化错误：把状态码 + body + Retry-After 交给
                                 // 共享分类函数，产出带 ProviderErrorKind 的 typed error，
                                 // 供降级链/能力卡校准做"该重试/该降级/该记能力卡"的决策。
                                 // 脱敏 + 截断在 classify_http_error 内部完成。
                                 let code = status.as_u16();
-                                return Err(dtcloud_code_core::provider_error_classify::classify_http_error(
-                                    code, &text, &self.name, retry_after_secs,
-                                ));
+                                return Err(
+                                    dtcloud_code_core::provider_error_classify::classify_http_error(
+                                        code,
+                                        &text,
+                                        &self.name,
+                                        retry_after_secs,
+                                    ),
+                                );
                             }
                             // Honor `Retry-After` (numeric form) so a
                             // 429 with a server-specified wait isn't

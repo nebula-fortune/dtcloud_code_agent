@@ -170,7 +170,9 @@ fn handle_help() -> SlashCommandResult {
     );
     eprintln!("  /cost                        — 显示累计 token 使用统计");
     eprintln!("  /usage                       — 显示当前 + 所有已配置模型的剩余 token 额度（小时窗口 + 周窗口）");
-    eprintln!("  /status                      — 能力体系运行时面板（开关/候选池/会话统计/降级计数）");
+    eprintln!(
+        "  /status                      — 能力体系运行时面板（开关/候选池/会话统计/降级计数）"
+    );
     eprintln!("  /compact                     — 手动触发上下文压缩");
     eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
     eprintln!("  /skill [name] [args]         — 列出/调用 skill 模板（从 ~/.dtcloud-code/skills/ 和 ./.dtcloud-code/skills/ 加载，对标参仓 skill 菜单 UI）");
@@ -368,9 +370,7 @@ async fn handle_usage(ctx: &SlashCtx<'_>) -> SlashCommandResult {
     let data_dir = match dtcloud_code_core::util::dtcloud_data_dir() {
         Some(dir) => dir,
         None => {
-            eprintln!(
-                "\x1b[33m$HOME 未设置或为空，无法定位 usage.jsonl。\x1b[0m"
-            );
+            eprintln!("\x1b[33m$HOME 未设置或为空，无法定位 usage.jsonl。\x1b[0m");
             return SlashCommandResult::Continue;
         }
     };
@@ -434,8 +434,7 @@ async fn handle_status(ctx: &SlashCtx<'_>) -> SlashCommandResult {
     for p in &config.providers {
         match dtcloud_code_core::capabilities::preset_capabilities(&p.model) {
             Some(c) => {
-                let strengths: Vec<String> =
-                    c.strengths.iter().map(|s| s.to_string()).collect();
+                let strengths: Vec<String> = c.strengths.iter().map(|s| s.to_string()).collect();
                 eprintln!(
                     "  {:<18} {:<6} vision={} tool={} ctx={}K  cost={}  [{}]",
                     p.name,
@@ -448,7 +447,10 @@ async fn handle_status(ctx: &SlashCtx<'_>) -> SlashCommandResult {
                 );
             }
             None => {
-                eprintln!("  {:<18} \x1b[33m（无 preset 能力卡，漏斗退化默认）\x1b[0m", p.name);
+                eprintln!(
+                    "  {:<18} \x1b[33m（无 preset 能力卡，漏斗退化默认）\x1b[0m",
+                    p.name
+                );
             }
         }
     }
@@ -969,7 +971,10 @@ async fn handle_loop(args: &str, ctx: &mut SlashCtx<'_>) {
     }
 
     // Create fresh loop state and share it.
-    let loop_state = ctx.state.loop_state.set_active(prompt.clone(), max_iterations);
+    let loop_state = ctx
+        .state
+        .loop_state
+        .set_active(prompt.clone(), max_iterations);
 
     // Spawn a background task that runs the agent in a loop.
     let manager = ctx.state.manager.clone();
@@ -977,10 +982,16 @@ async fn handle_loop(args: &str, ctx: &mut SlashCtx<'_>) {
 
     tokio::spawn(async move {
         let mut iteration = 0u32;
-        eprintln!("\x1b[36m♻ 循环启动: \"{prompt_clone}\" (最多 {max} 轮)\x1b[0m", max = loop_state.max_iterations);
+        eprintln!(
+            "\x1b[36m♻ 循环启动: \"{prompt_clone}\" (最多 {max} 轮)\x1b[0m",
+            max = loop_state.max_iterations
+        );
         while loop_state.should_continue() {
             iteration = loop_state.next_iteration();
-            eprintln!("\n\x1b[1;36m⟳ 第 {iteration}/{max} 轮\x1b[0m", max = loop_state.max_iterations);
+            eprintln!(
+                "\n\x1b[1;36m⟳ 第 {iteration}/{max} 轮\x1b[0m",
+                max = loop_state.max_iterations
+            );
 
             let agent_arc = match manager.get_or_create("loop_session").await {
                 Ok(a) => a,
@@ -1002,7 +1013,10 @@ async fn handle_loop(args: &str, ctx: &mut SlashCtx<'_>) {
                 }
             }
         }
-        eprintln!("\x1b[32m✓ 循环完成: {iteration}/{max} 轮\x1b[0m", max = loop_state.max_iterations);
+        eprintln!(
+            "\x1b[32m✓ 循环完成: {iteration}/{max} 轮\x1b[0m",
+            max = loop_state.max_iterations
+        );
     });
 }
 
@@ -1046,8 +1060,8 @@ fn detect_local_ip() -> String {
 
 /// Render a QR code in the terminal using Unicode block characters.
 fn render_qr_terminal(data: &str) -> Result<(), String> {
-    use qrcode::QrCode;
     use qrcode::render::unicode;
+    use qrcode::QrCode;
 
     let code = QrCode::new(data).map_err(|e| format!("{e}"))?;
     let image = code

@@ -210,29 +210,28 @@ impl Transport for StdioTransport {
 
         // 等待 reader 按 id 路由回来的响应，带超时。
         let timeout = self.inner.call_timeout;
-        let response =
-            match tokio::time::timeout(timeout, rx).await {
-                Ok(Ok(value)) => value,
-                Ok(Err(_)) => {
-                    // reader 通道关闭（stdout EOF）：清理 slot。
-                    if let Ok(mut pending) = self.inner.pending.try_lock() {
-                        pending.remove(&id);
-                    }
-                    return Err(format!(
-                        "MCP connection closed before response for '{method}' (id={id})"
-                    ));
+        let response = match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(value)) => value,
+            Ok(Err(_)) => {
+                // reader 通道关闭（stdout EOF）：清理 slot。
+                if let Ok(mut pending) = self.inner.pending.try_lock() {
+                    pending.remove(&id);
                 }
-                Err(_) => {
-                    // 超时：移除 pending slot，避免 reader 派发到已失效的等待者。
-                    if let Ok(mut pending) = self.inner.pending.try_lock() {
-                        pending.remove(&id);
-                    }
-                    return Err(format!(
-                        "MCP request '{method}' (id={id}) timed out after {}s",
-                        timeout.as_secs()
-                    ));
+                return Err(format!(
+                    "MCP connection closed before response for '{method}' (id={id})"
+                ));
+            }
+            Err(_) => {
+                // 超时：移除 pending slot，避免 reader 派发到已失效的等待者。
+                if let Ok(mut pending) = self.inner.pending.try_lock() {
+                    pending.remove(&id);
                 }
-            };
+                return Err(format!(
+                    "MCP request '{method}' (id={id}) timed out after {}s",
+                    timeout.as_secs()
+                ));
+            }
+        };
 
         // Check for JSON-RPC error.
         if let Some(error) = response.get("error") {

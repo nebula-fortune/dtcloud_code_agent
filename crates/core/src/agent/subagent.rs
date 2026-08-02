@@ -313,5 +313,4 @@ impl Agent {
             format!("Recent conversation context:\n{}", recent.join("\n"))
         }
     }
-
 }

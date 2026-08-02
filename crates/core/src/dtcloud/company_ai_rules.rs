@@ -1,7 +1,5 @@
 use super::git;
-use super::{
-    company_ai_rules_path, dtcloud_code_dir_required, COMPANY_AI_RULES_REPO,
-};
+use super::{company_ai_rules_path, dtcloud_code_dir_required, COMPANY_AI_RULES_REPO};
 
 /// 克隆企业级 AI 规范仓库到 `~/.dtcloud-code/company-ai-rules/`。
 pub fn clone_company_ai_rules() -> Result<(), String> {

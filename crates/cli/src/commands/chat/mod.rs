@@ -229,7 +229,6 @@ pub async fn chat(
     repl::run_repl(manager, initial_sid, config, provider, provider_entry, yolo).await
 }
 
-
 pub mod repl;
 
 pub async fn chat_tui(
@@ -297,7 +296,7 @@ pub async fn chat_tui(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota: config.quota.clone(),
-            guardian: config.guardian.clone(),
+        guardian: config.guardian.clone(),
     };
 
     crate::tui::app::run_tui(crate::tui::app::TuiConfig {
@@ -592,8 +591,7 @@ mod tests {
         drop(tx);
 
         let started = std::time::Instant::now();
-        let text =
-            drain_title_with_timeout(rx, std::time::Duration::from_secs(15), "test").await;
+        let text = drain_title_with_timeout(rx, std::time::Duration::from_secs(15), "test").await;
         let elapsed = started.elapsed();
 
         assert_eq!(text, "hello world");
@@ -616,8 +614,7 @@ mod tests {
         // without timeout wrapping.
 
         let started = std::time::Instant::now();
-        let text =
-            drain_title_with_timeout(rx, std::time::Duration::from_secs(1), "hung").await;
+        let text = drain_title_with_timeout(rx, std::time::Duration::from_secs(1), "hung").await;
         let elapsed = started.elapsed();
 
         // Partial prefix preserved.

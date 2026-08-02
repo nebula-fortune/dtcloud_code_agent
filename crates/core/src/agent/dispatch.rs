@@ -18,7 +18,10 @@ use crate::provider::Chunk;
 use crate::tool::RegistryVersion;
 
 impl Agent {
-    pub(crate) async fn handle_tool_calls(&mut self, tool_calls: &[crate::message::ToolCall]) -> Result<()> {
+    pub(crate) async fn handle_tool_calls(
+        &mut self,
+        tool_calls: &[crate::message::ToolCall],
+    ) -> Result<()> {
         let render = self.chunk_tx.is_none();
         for tc in tool_calls {
             if self.cancel.is_cancelled() {
@@ -36,7 +39,10 @@ impl Agent {
         Ok(())
     }
 
-    pub(crate) async fn dispatch_tool_call(&mut self, tc: &crate::message::ToolCall) -> Result<String> {
+    pub(crate) async fn dispatch_tool_call(
+        &mut self,
+        tc: &crate::message::ToolCall,
+    ) -> Result<String> {
         let render = self.chunk_tx.is_none();
         let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
             crate::loop_guard::LoopGuardDecision::Block(reason) => {
@@ -163,12 +169,8 @@ impl Agent {
                     serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
                 };
                 // Apply managed-output storage and to_model_output projection.
-                let model_content = self.apply_output_pipeline(
-                    &tc.name,
-                    &args_value,
-                    &content,
-                    &tc.id,
-                );
+                let model_content =
+                    self.apply_output_pipeline(&tc.name, &args_value, &content, &tc.id);
                 for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
                     let path = path.to_string_lossy().to_string();
                     if !self.files_edited_this_turn.contains(&path) {
@@ -176,7 +178,10 @@ impl Agent {
                     }
                 }
                 if render {
-                    eprintln!("  \x1b[32m✓\x1b[0m {}", truncate_result(&model_content, 500));
+                    eprintln!(
+                        "  \x1b[32m✓\x1b[0m {}",
+                        truncate_result(&model_content, 500)
+                    );
                 }
                 self.emit(StreamEvent::ToolResult {
                     name: tc.name.clone(),
@@ -345,7 +350,10 @@ impl Agent {
         // received its tool schemas, this call targets a tool set that may
         // no longer be valid (e.g. a tool was registered/removed mid-turn).
         // Reject it so the model re-reads the updated schemas next round.
-        let captured = RegistryVersion(self.captured_registry_version.load(std::sync::atomic::Ordering::Relaxed));
+        let captured = RegistryVersion(
+            self.captured_registry_version
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
         if self.tool_registry.is_stale(captured) {
             return Err(CoreError::ToolError(format!(
                 "Tool '{}' call rejected: registry was modified since the last LLM request. \
@@ -405,7 +413,11 @@ impl Agent {
                                 threshold.as_str()
                             )));
                         }
-                        tracing::info!(risk = level.as_str(), command = cmd, "guardian assessment passed");
+                        tracing::info!(
+                            risk = level.as_str(),
+                            command = cmd,
+                            "guardian assessment passed"
+                        );
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, command = cmd, "guardian assessment failed (fail-open)");

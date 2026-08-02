@@ -92,7 +92,6 @@ impl std::fmt::Display for EvidenceSource {
     }
 }
 
-
 /// 单个能力点的证据：来源 + 置信度 + 成功/失败计数。
 ///
 /// 阈值翻转 + 成功回滚的状态都靠这里的计数器驱动。
@@ -197,11 +196,7 @@ impl ModelCapabilities {
     /// 连续失败 ≥ `flip_threshold` 且当前能力位为 true 时，翻转为 false
     /// （降置信度到 0.6，标记 `RuntimeVerified`）。返回 `true` 表示发生了翻转。
     pub fn record_capability_failure(&mut self, key: CapabilityKey) -> bool {
-        let ev = self
-            .evidence
-            .points
-            .entry(key)
-            .or_default();
+        let ev = self.evidence.points.entry(key).or_default();
         ev.failure_count += 1;
         ev.success_count = 0; // 连续失败计数（成功会清零）
         let flipped = ev.failure_count >= ev.flip_threshold && key.get(&self.hard);
@@ -219,14 +214,10 @@ impl ModelCapabilities {
     /// 接口临时抽风连续失败 3 次），只要后续图片任务在别的模型上成功、用户
     /// 手动切回来试也成功了，连续成功 3 次就会自动恢复 vision=true。
     pub fn record_capability_success(&mut self, key: CapabilityKey) {
-        let ev = self
-            .evidence
-            .points
-            .entry(key)
-            .or_default();
+        let ev = self.evidence.points.entry(key).or_default();
         ev.success_count += 1;
         ev.failure_count = 0; // 成功清零失败计数
-        // 之前被翻转为 false，连续成功 ≥3 次 → 恢复
+                              // 之前被翻转为 false，连续成功 ≥3 次 → 恢复
         if ev.success_count >= 3 && !key.get(&self.hard) {
             key.set(&mut self.hard, true);
             ev.confidence = 0.7;
@@ -424,16 +415,13 @@ fn load_preset_overrides() -> &'static PresetOverrides {
 
 /// 写入覆盖文件（原子写：先写 tmp 再 rename，避免半截写损坏）。
 /// `source` 标记覆盖来源（runtime_calibration / remote_update / user_manual）。
-pub fn save_preset_overrides(
-    overrides: &PresetOverrides,
-) -> std::result::Result<(), String> {
+pub fn save_preset_overrides(overrides: &PresetOverrides) -> std::result::Result<(), String> {
     let path = preset_overrides_path()
         .ok_or_else(|| "$HOME 未设置，无法定位 preset_overrides.json".to_string())?;
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let json = serde_json::to_string_pretty(overrides)
-        .map_err(|e| format!("序列化失败: {e}"))?;
+    let json = serde_json::to_string_pretty(overrides).map_err(|e| format!("序列化失败: {e}"))?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| format!("写入 tmp 失败: {e}"))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("rename 失败: {e}"))?;
@@ -469,13 +457,23 @@ pub fn preset_capabilities(name: &str) -> Option<ModelCapabilities> {
 fn builtin_preset_capabilities(name: &str) -> Option<ModelCapabilities> {
     // 局部构造辅助，减少重复样板。
     // 字段顺序：hard, strengths, max_tier, cost_tier, reliability, ctx, max_out
-    let caps = |vision: bool, tool: bool, reasoning: bool, long_ctx: bool,
-                strengths: &[TaskStrength], tier: DifficultyTier,
-                cost: u8, rel: f32, ctx: u32, out: u32|
-     ModelCapabilities {
+    let caps = |vision: bool,
+                tool: bool,
+                reasoning: bool,
+                long_ctx: bool,
+                strengths: &[TaskStrength],
+                tier: DifficultyTier,
+                cost: u8,
+                rel: f32,
+                ctx: u32,
+                out: u32| ModelCapabilities {
         hard: HardCapabilities {
-            vision, tool_use: tool, reasoning, long_context: long_ctx,
-            code_interpreter: false, audio: false,
+            vision,
+            tool_use: tool,
+            reasoning,
+            long_context: long_ctx,
+            code_interpreter: false,
+            audio: false,
         },
         strengths: strengths.to_vec(),
         max_tier: tier,
@@ -489,50 +487,158 @@ fn builtin_preset_capabilities(name: &str) -> Option<ModelCapabilities> {
     use TaskStrength::*;
     Some(match name {
         // ── DeepSeek ──
-        "deepseek-chat" => caps(false, true, false, false,
-            &[Code, Debug, DtCloud], DifficultyTier::Standard,
-            2, 0.95, 64_000, 8_000),
-        "deepseek-reasoner" => caps(false, true, true, false,
-            &[Plan, Refactor, Debug], DifficultyTier::Hard,
-            3, 0.90, 64_000, 8_000),
-        "deepseek-vl2" => caps(true, true, false, false,
-            &[Code, Debug], DifficultyTier::Standard,
-            2, 0.93, 64_000, 8_000),
+        "deepseek-chat" => caps(
+            false,
+            true,
+            false,
+            false,
+            &[Code, Debug, DtCloud],
+            DifficultyTier::Standard,
+            2,
+            0.95,
+            64_000,
+            8_000,
+        ),
+        "deepseek-reasoner" => caps(
+            false,
+            true,
+            true,
+            false,
+            &[Plan, Refactor, Debug],
+            DifficultyTier::Hard,
+            3,
+            0.90,
+            64_000,
+            8_000,
+        ),
+        "deepseek-vl2" => caps(
+            true,
+            true,
+            false,
+            false,
+            &[Code, Debug],
+            DifficultyTier::Standard,
+            2,
+            0.93,
+            64_000,
+            8_000,
+        ),
 
         // ── 智谱 GLM ──
-        "glm-4" => caps(false, true, false, true,
-            &[Code, Explain, DtCloud], DifficultyTier::Standard,
-            2, 0.93, 128_000, 4_000),
-        "glm-4-flash" => caps(false, true, false, true,
-            &[Code, Explain], DifficultyTier::Trivial,
-            1, 0.97, 128_000, 4_000),  // flash 反而更稳（不思考）
-        "glm-4v" => caps(true, true, false, true,
-            &[Code, Explain, DtCloud], DifficultyTier::Standard,
-            2, 0.92, 128_000, 4_000),
+        "glm-4" => caps(
+            false,
+            true,
+            false,
+            true,
+            &[Code, Explain, DtCloud],
+            DifficultyTier::Standard,
+            2,
+            0.93,
+            128_000,
+            4_000,
+        ),
+        "glm-4-flash" => caps(
+            false,
+            true,
+            false,
+            true,
+            &[Code, Explain],
+            DifficultyTier::Trivial,
+            1,
+            0.97,
+            128_000,
+            4_000,
+        ), // flash 反而更稳（不思考）
+        "glm-4v" => caps(
+            true,
+            true,
+            false,
+            true,
+            &[Code, Explain, DtCloud],
+            DifficultyTier::Standard,
+            2,
+            0.92,
+            128_000,
+            4_000,
+        ),
 
         // ── 通义千问 ──
-        "qwen-turbo" => caps(false, true, false, false,
-            &[Code, Explain], DifficultyTier::Trivial,
-            1, 0.95, 8_000, 2_000),
-        "qwen-plus" => caps(false, true, false, true,
-            &[Code, DtCloud, Debug], DifficultyTier::Standard,
-            2, 0.94, 128_000, 8_000),
-        "qwen-vl-plus" => caps(true, true, false, true,
-            &[Code, Explain], DifficultyTier::Standard,
-            2, 0.92, 128_000, 8_000),
+        "qwen-turbo" => caps(
+            false,
+            true,
+            false,
+            false,
+            &[Code, Explain],
+            DifficultyTier::Trivial,
+            1,
+            0.95,
+            8_000,
+            2_000,
+        ),
+        "qwen-plus" => caps(
+            false,
+            true,
+            false,
+            true,
+            &[Code, DtCloud, Debug],
+            DifficultyTier::Standard,
+            2,
+            0.94,
+            128_000,
+            8_000,
+        ),
+        "qwen-vl-plus" => caps(
+            true,
+            true,
+            false,
+            true,
+            &[Code, Explain],
+            DifficultyTier::Standard,
+            2,
+            0.92,
+            128_000,
+            8_000,
+        ),
 
         // ── Claude（原生多模态）──
-        "claude" => caps(true, true, true, true,
-            &[Plan, Code, Review, Refactor, Security], DifficultyTier::Hard,
-            5, 0.93, 200_000, 8_000),
+        "claude" => caps(
+            true,
+            true,
+            true,
+            true,
+            &[Plan, Code, Review, Refactor, Security],
+            DifficultyTier::Hard,
+            5,
+            0.93,
+            200_000,
+            8_000,
+        ),
 
         // ── 本地 ──
-        "ollama" => caps(false, true, false, false,
-            &[Code], DifficultyTier::Standard,
-            1, 0.85, 8_000, 4_000),  // 本地稳定性看硬件，给保守值
-        "siliconflow" => caps(false, true, false, false,
-            &[Code, Explain], DifficultyTier::Standard,
-            1, 0.90, 32_000, 4_000),
+        "ollama" => caps(
+            false,
+            true,
+            false,
+            false,
+            &[Code],
+            DifficultyTier::Standard,
+            1,
+            0.85,
+            8_000,
+            4_000,
+        ), // 本地稳定性看硬件，给保守值
+        "siliconflow" => caps(
+            false,
+            true,
+            false,
+            false,
+            &[Code, Explain],
+            DifficultyTier::Standard,
+            1,
+            0.90,
+            32_000,
+            4_000,
+        ),
 
         _ => return None,
     })
@@ -558,8 +664,8 @@ mod tests {
         // 你举的"git commit 用 flash"场景对应的能力卡
         let c = preset_capabilities("glm-4-flash").unwrap();
         assert_eq!(c.max_tier, DifficultyTier::Trivial);
-        assert_eq!(c.cost_tier, 1);  // 最便宜
-        assert!(c.reliability > 0.95);  // flash 反而更稳
+        assert_eq!(c.cost_tier, 1); // 最便宜
+        assert!(c.reliability > 0.95); // flash 反而更稳
         assert!(c.hard.tool_use);
         assert!(!c.hard.vision);
     }
@@ -569,7 +675,7 @@ mod tests {
         // 你举的"大型重构用强模型"场景对应的能力卡
         let c = preset_capabilities("claude").unwrap();
         assert_eq!(c.max_tier, DifficultyTier::Hard);
-        assert_eq!(c.cost_tier, 5);  // 最贵
+        assert_eq!(c.cost_tier, 5); // 最贵
         assert!(c.hard.vision);
         assert!(c.hard.reasoning);
         assert!(c.hard.long_context);
@@ -584,8 +690,16 @@ mod tests {
             let c = preset_capabilities(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(c.hard.vision, "{name} should be vision-capable");
         }
-        for name in &["deepseek-chat", "deepseek-reasoner", "glm-4", "glm-4-flash",
-                       "qwen-turbo", "qwen-plus", "ollama", "siliconflow"] {
+        for name in &[
+            "deepseek-chat",
+            "deepseek-reasoner",
+            "glm-4",
+            "glm-4-flash",
+            "qwen-turbo",
+            "qwen-plus",
+            "ollama",
+            "siliconflow",
+        ] {
             let c = preset_capabilities(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(!c.hard.vision, "{name} should NOT be vision-capable");
         }
@@ -599,7 +713,7 @@ mod tests {
     #[test]
     fn default_caps_are_conservative() {
         let d = ModelCapabilities::default();
-        assert!(!d.hard.vision);  // 默认不假设任何能力
+        assert!(!d.hard.vision); // 默认不假设任何能力
         assert!(!d.hard.tool_use);
         assert_eq!(d.max_tier, DifficultyTier::Standard);
     }
@@ -636,7 +750,11 @@ mod tests {
 
     #[test]
     fn difficulty_serde_roundtrip() {
-        for tier in [DifficultyTier::Trivial, DifficultyTier::Standard, DifficultyTier::Hard] {
+        for tier in [
+            DifficultyTier::Trivial,
+            DifficultyTier::Standard,
+            DifficultyTier::Hard,
+        ] {
             let json = serde_json::to_string(&tier).unwrap();
             let back: DifficultyTier = serde_json::from_str(&json).unwrap();
             assert_eq!(back, tier);
@@ -665,7 +783,10 @@ mod tests {
         let mut c = caps_with_vision();
         assert!(!c.record_capability_failure(CapabilityKey::Vision)); // 1
         assert!(!c.record_capability_failure(CapabilityKey::Vision)); // 2
-        assert!(c.record_capability_failure(CapabilityKey::Vision), "第 3 次应翻转");
+        assert!(
+            c.record_capability_failure(CapabilityKey::Vision),
+            "第 3 次应翻转"
+        );
         assert!(!c.hard.vision, "翻转后 vision=false");
         // 翻转后置信度降级
         let ev = c.evidence.points.get(&CapabilityKey::Vision).unwrap();
@@ -680,9 +801,12 @@ mod tests {
         c.record_capability_failure(CapabilityKey::Vision); // 1
         c.record_capability_failure(CapabilityKey::Vision); // 2
         c.record_capability_success(CapabilityKey::Vision); // 清零
-        // 现在再失败 2 次不应翻转（计数从 0 重新开始）
+                                                            // 现在再失败 2 次不应翻转（计数从 0 重新开始）
         assert!(!c.record_capability_failure(CapabilityKey::Vision)); // 1
-        assert!(!c.record_capability_failure(CapabilityKey::Vision), "成功清零后需重新累计 3 次");
+        assert!(
+            !c.record_capability_failure(CapabilityKey::Vision),
+            "成功清零后需重新累计 3 次"
+        );
         assert!(c.hard.vision);
     }
 
@@ -706,20 +830,35 @@ mod tests {
 
     #[test]
     fn reliability_updates_on_success_and_failure() {
-        let mut c = ModelCapabilities { reliability: 0.5, ..Default::default() };
+        let mut c = ModelCapabilities {
+            reliability: 0.5,
+            ..Default::default()
+        };
         c.record_reliability_success();
         // EMA: 0.5*0.9 + 1.0*0.1 = 0.55
-        assert!((c.reliability - 0.55).abs() < 0.01, "成功后 reliability 应升");
+        assert!(
+            (c.reliability - 0.55).abs() < 0.01,
+            "成功后 reliability 应升"
+        );
         c.record_reliability_failure();
         // EMA: 0.55*0.9 = 0.495
-        assert!((c.reliability - 0.495).abs() < 0.01, "失败后 reliability 应降");
+        assert!(
+            (c.reliability - 0.495).abs() < 0.01,
+            "失败后 reliability 应降"
+        );
     }
 
     #[test]
     fn capability_key_get_set_roundtrip() {
         let mut hc = HardCapabilities::default();
-        for key in [CapabilityKey::Vision, CapabilityKey::ToolUse, CapabilityKey::Reasoning,
-                    CapabilityKey::Audio, CapabilityKey::LongContext, CapabilityKey::CodeInterpreter] {
+        for key in [
+            CapabilityKey::Vision,
+            CapabilityKey::ToolUse,
+            CapabilityKey::Reasoning,
+            CapabilityKey::Audio,
+            CapabilityKey::LongContext,
+            CapabilityKey::CodeInterpreter,
+        ] {
             assert!(!key.get(&hc), "默认全 false");
             key.set(&mut hc, true);
             assert!(key.get(&hc), "set true 后 get 应为 true");

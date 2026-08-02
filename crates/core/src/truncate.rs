@@ -384,8 +384,14 @@ mod tests {
         let out = truncate_output(&s, "bash", 128_000);
         // Head: lines 1..=50. Tail: lines n-49..=n (50 lines).
         assert!(out.starts_with("L0001\n"), "head line 1 should survive");
-        assert!(out.starts_with("L0001\nL0002\n"), "head 50 lines should survive");
-        assert!(out.contains(&format!("L{n:04}")), "tail line {n} should survive");
+        assert!(
+            out.starts_with("L0001\nL0002\n"),
+            "head 50 lines should survive"
+        );
+        assert!(
+            out.contains(&format!("L{n:04}")),
+            "tail line {n} should survive"
+        );
         assert!(out.contains("lines omitted (universal 300-line cap)"));
         // 1200 - 50 - 50 = 1100 omitted
         assert!(out.contains("1100 lines omitted"));
