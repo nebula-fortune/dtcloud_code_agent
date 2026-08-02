@@ -411,6 +411,30 @@ impl Agent {
 
     /// Run the agent loop with a user prompt.
     pub async fn run(&mut self, input: &str) -> Result<()> {
+        self.run_turn_core(input, false).await
+    }
+
+    /// 阶段 32：带附件的 run 入口（不改现有 `run` 签名）。
+    ///
+    /// 调用方（REPL/serve）先构造带 Attachment 的 user 消息 push 进 session，
+    /// 再调本方法。内部用 `run_inner_opt(input, true)` 跳过重复 push，但完整
+    /// 复用采集/触发逻辑（与 `run` 行为一致）。
+    ///
+    /// 典型用法（REPL 识别用户粘贴的图片路径）：
+    /// ```ignore
+    /// let msg = Message::user_with_image("描述这张图", "/tmp/x.png", None);
+    /// agent.session_push(msg);
+    /// agent.run_with_attachments("描述这张图").await?;
+    /// ```
+    pub async fn run_with_attachments(&mut self, input: &str) -> Result<()> {
+        self.run_turn_core(input, true).await
+    }
+
+    /// `run` / `run_with_attachments` 的共享核心。
+    ///
+    /// `pre_pushed=true` 时表示带附件的 user 消息已由调用方 push 进 session
+    /// （`run_inner_opt` 跳过重复 push）。采集/触发逻辑两者完全一致。
+    async fn run_turn_core(&mut self, input: &str, pre_pushed: bool) -> Result<()> {
         // 在 task_local 作用域内执行本轮对话，使 todowrite / skills 等能读到
         // 当前 agent 的 session_id（替代进程级 env var，消除并发竞态）。
         let session_id = self.config.session_id.clone();
@@ -427,7 +451,7 @@ impl Agent {
             .unwrap_or_else(|| self.provider.name().to_string());
 
         let result = crate::SESSION_ID
-            .scope(session_id, self.run_inner(input))
+            .scope(session_id, self.run_inner_opt(input, pre_pushed))
             .await;
 
         // ── 能力数据采集（阶段 15）──
@@ -499,9 +523,19 @@ impl Agent {
                     total_tokens,
                     user_overrode_model: self.user_overrode_model, // 阶段29：/model 置位
                     failed_over: self.failed_over_snapshot() > failed_over_before, // 阶段28：降级计数差值
+                    // 阶段 34：用户后续动作——对比 last_prompt 判断 Retry
+                    user_followup: match self.last_prompt.as_deref() {
+                        Some(prev) if prompts_similar(prev, input) => {
+                            Some(crate::capability_log::UserFollowup::Retry)
+                        }
+                        _ => None, // 首次 turn 或正常继续——None（无法判断 Abandoned）
+                    },
                 },
             };
             log.append_quiet(&sample);
+
+            // 阶段 34：更新 last_prompt 供下一 turn 判断 Retry
+            self.last_prompt = Some(input.to_string());
 
             // ── 阶段 21：按 N 次 turn 触发一次自动校准 ──
             // 避免每个 turn 都跑 recalibrate（读全量 log + 写 preset_overrides
@@ -1956,4 +1990,27 @@ mod tests {
              (sub_agent's Arc is a clone of the parent's, not a fresh one)"
         );
     }
+}
+
+/// 阶段 34：判断两个 prompt 是否"高度相似"（用户重试同一任务）。
+///
+/// 启发式：归一化（小写 + 去 whitespace + 去标点）后，若完全相同或一方是另一方
+/// 的前缀（用户微调重试），判为相似。用于 `user_followup = Retry` 检测。
+fn prompts_similar(a: &str, b: &str) -> bool {
+    fn normalize(s: &str) -> String {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    let na = normalize(a);
+    let nb = normalize(b);
+    if na == nb {
+        return true;
+    }
+    // 一方是另一方前缀（用户微调重试，如加了"再试一次"）
+    na.starts_with(&nb) || nb.starts_with(&na)
 }

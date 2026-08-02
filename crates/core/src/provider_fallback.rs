@@ -35,6 +35,7 @@
 
 use crate::error::{CoreError, ProviderErrorKind};
 use crate::provider::{Chunk, Provider, Request};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -77,6 +78,33 @@ struct ProviderHealth {
     success_count: u64,
     /// 累计失败调用次数。
     failure_count: u64,
+}
+
+/// 阶段 33：ProviderHealth 的可序列化快照（Instant 不可序列化，用 epoch 秒替代）。
+/// 持久化到 `~/.dtcloud-code/provider_health.json`，跨进程保留熔断状态。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProviderHealthSnapshot {
+    consecutive_failures: u32,
+    /// 熔断到期时间（Unix epoch 秒）。None = Closed 态。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    circuit_open_until_epoch: Option<i64>,
+    last_cooldown_secs: u64,
+    success_count: u64,
+    failure_count: u64,
+}
+
+/// 阶段 33：持久化的健康状态文件结构。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct PersistedHealth {
+    /// 文件格式版本（向后兼容）。
+    #[serde(default)]
+    version: u32,
+    /// 写入时间（Unix epoch 秒）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_at_epoch: Option<i64>,
+    /// provider name → 健康快照。
+    #[serde(default)]
+    providers: HashMap<String, ProviderHealthSnapshot>,
 }
 
 /// 降级链的一项：provider + 它的能力卡上下文窗口（用于兼容校验）。
@@ -137,11 +165,142 @@ impl FallbackProvider {
         for e in &entries {
             health.insert(e.provider.name().to_string(), ProviderHealth::default());
         }
-        Self {
+        let mut fp = Self {
             chain: entries,
             health: Mutex::new(health),
             config,
             failed_over_count: std::sync::atomic::AtomicU64::new(0),
+        };
+        // 阶段 33：构造时从持久化文件恢复熔断状态。
+        // 商汤 5h 窗口场景：重启后不恢复的话会反复试已熔断的 provider。
+        fp.load_persisted_health();
+        fp
+    }
+
+    /// 阶段 37：测试专用构造——跳过持久化加载（避免测试环境读到真实
+    /// `$HOME` 的 provider_health.json 把 provider 标记成熔断）。
+    #[cfg(test)]
+    pub fn new_no_persist(
+        chain: Vec<std::sync::Arc<dyn Provider>>,
+        context_windows: Vec<u32>,
+        config: FallbackConfig,
+    ) -> Self {
+        debug_assert_eq!(
+            chain.len(),
+            context_windows.len(),
+            "chain 和 context_windows 长度必须一致"
+        );
+        let entries: Vec<ProviderEntry> = chain
+            .into_iter()
+            .zip(context_windows)
+            .map(|(p, ctx)| ProviderEntry {
+                provider: p,
+                context_window: ctx,
+            })
+            .collect();
+        let mut health_map = HashMap::new();
+        for e in &entries {
+            health_map.insert(e.provider.name().to_string(), ProviderHealth::default());
+        }
+        Self {
+            chain: entries,
+            health: Mutex::new(health_map),
+            config,
+            failed_over_count: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// 阶段 33：持久化文件路径 `~/.dtcloud-code/provider_health.json`。
+    fn persisted_path() -> Option<std::path::PathBuf> {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            std::path::PathBuf::from(home)
+                .join(".dtcloud-code")
+                .join("provider_health.json"),
+        )
+    }
+
+    /// 阶段 33：从持久化文件加载熔断状态（best-effort，文件不存在/损坏则跳过）。
+    /// 只恢复"仍在冷却期内"的熔断——已过期的熔断不恢复（自然 Closed）。
+    fn load_persisted_health(&self) {
+        let Some(path) = Self::persisted_path() else {
+            return;
+        };
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            return; // 文件不存在 = 正常（首次运行）
+        };
+        let Ok(persisted) = serde_json::from_str::<PersistedHealth>(&content) else {
+            tracing::warn!("provider_health.json 解析失败，忽略持久化熔断状态");
+            return;
+        };
+        let now_epoch = chrono::Utc::now().timestamp();
+        let mut guard = self.health.lock().unwrap();
+        for (name, snap) in &persisted.providers {
+            if let Some(h) = guard.get_mut(name) {
+                h.consecutive_failures = snap.consecutive_failures;
+                h.success_count = snap.success_count;
+                h.failure_count = snap.failure_count;
+                h.last_cooldown_secs = snap.last_cooldown_secs;
+                // 只恢复"仍在冷却期内"的熔断；已过期的丢弃（Instant 重建）
+                h.circuit_open_until = snap
+                    .circuit_open_until_epoch
+                    .filter(|&epoch| epoch > now_epoch)
+                    .map(|epoch| {
+                        let target = chrono::DateTime::from_timestamp(epoch, 0)
+                            .unwrap_or_else(chrono::Utc::now);
+                        let duration = (target - chrono::Utc::now())
+                            .to_std()
+                            .unwrap_or(Duration::from_secs(0));
+                        Instant::now() + duration
+                    });
+            }
+        }
+        tracing::debug!(
+            restored = guard.values().filter(|h| h.circuit_open_until.is_some()).count(),
+            "已从持久化文件恢复熔断状态"
+        );
+    }
+
+    /// 阶段 33：把当前健康状态持久化到文件（best-effort，失败只 warn）。
+    /// 在 record_failure 触发熔断 / record_success 关闭熔断时异步调用。
+    fn save_persisted_health(&self) {
+        let Some(path) = Self::persisted_path() else {
+            return;
+        };
+        let guard = self.health.lock().unwrap();
+        let now_epoch = chrono::Utc::now().timestamp();
+        let mut providers = HashMap::new();
+        for (name, h) in guard.iter() {
+            providers.insert(
+                name.clone(),
+                ProviderHealthSnapshot {
+                    consecutive_failures: h.consecutive_failures,
+                    circuit_open_until_epoch: h.circuit_open_until.map(|instant| {
+                        // Instant → epoch：用 now + duration 计算
+                        let remaining = instant.saturating_duration_since(Instant::now());
+                        now_epoch + remaining.as_secs() as i64
+                    }),
+                    last_cooldown_secs: h.last_cooldown_secs,
+                    success_count: h.success_count,
+                    failure_count: h.failure_count,
+                },
+            );
+        }
+        drop(guard);
+        let persisted = PersistedHealth {
+            version: 1,
+            saved_at_epoch: Some(now_epoch),
+            providers,
+        };
+        let Ok(json) = serde_json::to_string_pretty(&persisted) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_err() {
+            return;
+        }
+        if let Err(e) = std::fs::rename(&tmp, &path) {
+            tracing::warn!(error = %e, "provider_health.json 写入失败（不影响运行时）");
         }
     }
 
@@ -168,6 +327,9 @@ impl FallbackProvider {
             h.circuit_open_until = None;
             h.success_count += 1;
         }
+        drop(guard);
+        // 阶段 33：熔断关闭后持久化，让其它进程知道已恢复
+        self.save_persisted_health();
     }
 
     /// 记录一次失败：增加连续失败计数，达阈值则熔断。
@@ -198,6 +360,7 @@ impl FallbackProvider {
         } else {
             false
         };
+        drop(guard);
         if tripped {
             let used = retry_after_secs
                 .map(|s| s.min(21_600))
@@ -210,6 +373,8 @@ impl FallbackProvider {
                 cooldown_source = source,
                 "降级链：provider 连续失败达阈值，熔断中"
             );
+            // 阶段 33：熔断触发后持久化，让重启/其它进程知道该 provider 在冷却
+            self.save_persisted_health();
         }
     }
 
@@ -495,7 +660,8 @@ mod tests {
     ) -> FallbackProvider {
         let providers: Vec<Arc<dyn Provider>> =
             mocks.into_iter().map(|p| p as Arc<dyn Provider>).collect();
-        FallbackProvider::new(providers, ctx_windows, config)
+        // 阶段 37：测试用 new_no_persist，避免读到真实 $HOME 的 provider_health.json
+        FallbackProvider::new_no_persist(providers, ctx_windows, config)
     }
 
     fn simple_request() -> Request {

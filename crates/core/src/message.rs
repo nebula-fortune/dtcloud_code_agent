@@ -152,6 +152,41 @@ impl Message {
         }
     }
 
+    /// 阶段 32：带单张图片的用户消息便捷构造器（包装 user_with_attachments）。
+    /// `path` 是本地文件路径或 URL；`mime` 可选（None 时由 provider 按扩展名推断）。
+    /// 供 REPL/serve 等上层命令在用户粘贴图片路径时构造带 vision 附件的消息。
+    #[must_use]
+    pub fn user_with_image(
+        content: impl Into<String>,
+        path: impl Into<String>,
+        mime: Option<String>,
+    ) -> Self {
+        Self::user_with_attachments(
+            content,
+            vec![Attachment::Image {
+                path: path.into(),
+                mime,
+            }],
+        )
+    }
+
+    /// 阶段 32：带多张图片的用户消息便捷构造器。
+    /// `paths` 是图片路径列表（本地文件或 URL）。
+    #[must_use]
+    pub fn user_with_images(
+        content: impl Into<String>,
+        paths: Vec<String>,
+    ) -> Self {
+        let attachments: Vec<Attachment> = paths
+            .into_iter()
+            .map(|p| Attachment::Image {
+                path: p,
+                mime: None,
+            })
+            .collect();
+        Self::user_with_attachments(content, attachments)
+    }
+
     pub fn assistant(content: impl Into<String>) -> Self {
         Self {
             role: Role::Assistant,

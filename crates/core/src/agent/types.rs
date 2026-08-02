@@ -271,6 +271,9 @@ pub struct Agent {
     /// `set_model_override` 置位；`Agent::run` 开头清零，采集层读取填入 sample。
     /// None=本 turn 未采集（capability_log 未配置），不填入 sample。
     pub(crate) user_overrode_model: bool,
+    /// 阶段 34：上一 turn 的 prompt（用于判断本 turn 是否 Retry——prompt 高度相似）。
+    /// `Agent::run_turn_core` 开头对比 last_prompt 判断 user_followup，结束后更新。
+    pub(crate) last_prompt: Option<String>,
 }
 
 impl Agent {

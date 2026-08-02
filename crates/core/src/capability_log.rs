@@ -92,6 +92,25 @@ pub struct CapabilityOutcome {
     /// 是否触发了降级（换到备选模型才成功）。
     #[serde(default)]
     pub failed_over: bool,
+    /// 阶段 34：用户后续动作（重试/放弃/继续）——校准信号补全。
+    /// `None` = turn 正常结束，用户无特殊后续（默认）。
+    /// `Retry` = 用户立即重试了相同任务（可能模型选错了）。
+    /// `Abandoned` = 用户放弃此任务（可能太难/模型不行）。
+    /// `Continued` = 用户继续了不同任务（正常流程）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_followup: Option<UserFollowup>,
+}
+
+/// 阶段 34：用户在某个 turn 后的后续动作（校准信号）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserFollowup {
+    /// 用户立即重试了相同任务（prompt 高度相似）——可能模型选错或结果不满意。
+    Retry,
+    /// 用户放弃此任务，无后续输入或切换无关话题——可能太难/模型不行。
+    Abandoned,
+    /// 用户继续了不同任务——正常流程，无校准信号。
+    Continued,
 }
 
 /// 校准报告——离线统计 `capability_log.jsonl` 产出。
@@ -548,6 +567,7 @@ mod tests {
                 total_tokens: rounds * 1000,
                 user_overrode_model: false,
                 failed_over: false,
+                user_followup: None,
             },
         }
     }
@@ -577,6 +597,7 @@ mod tests {
                 total_tokens: 100,
                 user_overrode_model: false,
                 failed_over: true,
+                user_followup: None,
             },
         }
     }

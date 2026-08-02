@@ -64,6 +64,14 @@ All notable changes to this project will be documented in this file.
 - **阶段 29 user_overrode_model 回填**：Agent 加 `user_overrode_model` 标志；`set_model_override` 置位；`Agent::run` turn 边界清零；采集层读它填 sample（`/model` 手动切换是分类器判错的强校准信号）。
 - **阶段 30 dtcode doctor 能力体系体检**：`check_capability_system` 检查 5 项——开关状态（路由/降级/校准）、候选能力卡覆盖（哪些 provider 缺 preset）、preset_overrides.json 完整性（可解析/版本/来源）、capability_log 可读性（条目数/冷启动阈值提示）、一致性矛盾（路由开但 <2 provider 等）。advisory 性质不计入 hard failure。
 
+**第五轮（阶段 32-36）**——多模态入口 + 持久化 + 采集补全 + 查询：
+
+- **阶段 32 Message 附件 helper + run_with_attachments**：`Message::user_with_image`/`user_with_images` 便捷构造器（包装 user_with_attachments）；`Agent::run_inner_opt(pre_pushed)` 支持跳过重复 push；`Agent::run_with_attachments` 公开入口（不改现有 `run` 签名）——为 REPL/serve 识别用户粘贴图片路径后构造带 vision 附件的消息铺路；`run_turn_core` 抽象让 run 和 run_with_attachments 共享采集/触发逻辑。
+- **阶段 33 FallbackProvider 健康状态持久化**：`ProviderHealthSnapshot`（epoch 秒替代 Instant）+ `PersistedHealth` 可序列化结构；`load_persisted_health`（构造时恢复，只恢复仍在冷却期内的熔断）+ `save_persisted_health`（原子写 tmp+rename）；record_failure/success 后触发保存；文件 `~/.dtcloud-code/provider_health.json`。解决商汤 5h 窗口场景重启后反复试已熔断 provider 的问题。新增 `new_no_persist` 测试构造方法（避免测试读真实 $HOME 干扰）。
+- **阶段 34 user_followup 采集**：`UserFollowup` 枚举（Retry/Abandoned/Continued）+ `CapabilityOutcome.user_followup` 字段；Agent 加 `last_prompt` 字段；采集层用 `prompts_similar`（归一化后比对）判断 Retry；结束后更新 last_prompt。补全校准信号——重试是"模型选错了"的强信号。
+- **阶段 35 多附件场景模拟**：`route_preview` 把单图片模拟升级为 5 种场景（单图/多图/图片+音频/长会话+图片/纯长会话），展示各场景下能力漏斗的推断要求 + 选中模型 + 拒绝原因。
+- **阶段 36 dtcode models 子命令**：`models_cmd::run`——无参数列出全部 preset 能力卡表格（tier/vision/tool/reason/ctx/cost/rel/擅长），带参数查询单模型完整能力卡（含 Evidence 运行时观察 + 覆盖文件来源提示）；`EvidenceSource` 加 Display impl。
+
 ### Guardian + feishu 回复可靠性 + bash workdir（本轮）
 
 - **GuardianAssessment**: bash 执行前由 LLM 评估命令风险（low/medium/high/critical），`[guardian] enabled + block_at` 控制，评估失败 fail-open

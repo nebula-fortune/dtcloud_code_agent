@@ -86,5 +86,7 @@ pub(crate) fn empty_state(
         capability_log: None,
         // 阶段 29：用户手动 /model 切换标志，turn 边界清零
         user_overrode_model: false,
+        // 阶段 34：上一 turn 的 prompt，用于判断 Retry
+        last_prompt: None,
     }
 }

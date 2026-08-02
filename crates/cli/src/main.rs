@@ -305,6 +305,12 @@ enum Commands {
     /// 交互式配置：管理模型、查看路由预览、跑能力校准报告。
     /// 对应阶段 11 的 `dtcode config` 子命令。
     Config,
+    /// 列出所有 preset 能力卡，或查询指定模型的能力。
+    /// 对应阶段 36 的 `dtcode models [model_name]` 子命令。
+    Models {
+        /// 可选模型名（如 "glm-4"）。省略则列出全部 preset。
+        model: Option<String>,
+    },
 }
 
 #[tokio::main]
@@ -661,6 +667,7 @@ async fn main() -> anyhow::Result<()> {
             unreachable!("doctor subcommand is handled before main()")
         }
         Some(Commands::Config) => commands::config_cmd::run().await?,
+        Some(Commands::Models { model }) => commands::models_cmd::run(model.as_deref())?,
         Some(Commands::Setup) => commands::setup().await?,
     }
 

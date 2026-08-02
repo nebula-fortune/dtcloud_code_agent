@@ -80,6 +80,18 @@ pub enum EvidenceSource {
     RuntimeVerified,
 }
 
+impl std::fmt::Display for EvidenceSource {
+    /// 蛇形名（与 serde rename_all 一致），供 models_cmd 等格式化输出。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Preset => f.write_str("preset"),
+            Self::LlmProbe => f.write_str("llm_probe"),
+            Self::UserManual => f.write_str("user_manual"),
+            Self::RuntimeVerified => f.write_str("runtime_verified"),
+        }
+    }
+}
+
 
 /// 单个能力点的证据：来源 + 置信度 + 成功/失败计数。
 ///

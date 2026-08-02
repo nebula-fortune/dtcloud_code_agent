@@ -532,17 +532,50 @@ fn route_preview(config: &dtcloud_code_config::Config) {
         None => eprintln!("   ⚠️ 无模型满足能力要求（需要配置支持该能力的模型）"),
     }
 
-    // 附件模拟
-    eprint!("\n  模拟带图片附件吗？[y/N]: ");
-    if confirm("", false) {
-        let img = vec![Attachment::Image { path: "/tmp/demo.png".into(), mime: None }];
-        let req2 = capability_router::infer_requirements(&prompt, &img, 0);
-        eprintln!("\n\x1b[36m带图片附件后：\x1b[0m vision_required = {}", req2.hard.vision);
-        match capability_router::route(&candidates, &prompt, &img, 0) {
+    // 多附件场景模拟（阶段 35）
+    eprintln!("\n\x1b[1m  附件场景模拟：\x1b[0m");
+    let scenarios = &[
+        ("单张图片", vec![Attachment::Image { path: "/tmp/demo.png".into(), mime: None }], 0u32),
+        ("多张图片（3 张）", vec![
+            Attachment::Image { path: "/tmp/a.png".into(), mime: None },
+            Attachment::Image { path: "/tmp/b.jpg".into(), mime: None },
+            Attachment::Image { path: "/tmp/c.webp".into(), mime: None },
+        ], 0),
+        ("图片 + 音频", vec![
+            Attachment::Image { path: "/tmp/x.png".into(), mime: None },
+            Attachment::Audio { path: "/tmp/voice.mp3".into(), mime: None },
+        ], 0),
+        ("长会话（150K token）+ 图片", vec![
+            Attachment::Image { path: "/tmp/proof.png".into(), mime: None },
+        ], 150_000),
+        ("长会话（200K token，无附件）", vec![], 200_000),
+    ];
+    let choice = select("选择场景", &[
+        "单张图片", "多张图片（3 张）", "图片 + 音频",
+        "长会话（150K token）+ 图片", "长会话（200K token，无附件）",
+        "返回（不模拟）",
+    ], 5);
+
+    if choice < scenarios.len() {
+        let (label, attachments, ctx_tokens) = &scenarios[choice];
+        let req2 = capability_router::infer_requirements(&prompt, attachments, *ctx_tokens);
+        eprintln!("\n\x1b[36m场景「{label}」：\x1b[0m");
+        eprintln!("   难度={}  vision_req={}  audio_req={}  long_context_req={}  min_ctx={}",
+            req2.difficulty, req2.hard.vision, req2.hard.audio, req2.hard.long_context, req2.min_context);
+        match capability_router::route(&candidates, &prompt, attachments, *ctx_tokens) {
             Some((name, caps)) => {
-                eprintln!("   → \x1b[1m{name}\x1b[0m（vision={}）", caps.hard.vision);
+                eprintln!(
+                    "   → \x1b[1m{name}\x1b[0m（vision={} tool_use={} long_context={} ctx_window={}）",
+                    caps.hard.vision, caps.hard.tool_use, caps.hard.long_context, caps.context_window
+                );
             }
-            None => eprintln!("   → ⚠️ 没有配置 vision 模型，无法处理图片任务"),
+            None => {
+                let reason = if req2.hard.vision { "无 vision 模型" }
+                    else if req2.hard.long_context { "无 long_context 模型（窗口不够）" }
+                    else if req2.hard.audio { "无 audio 模型" }
+                    else { "能力不足" };
+                eprintln!("   → ⚠️ 无模型满足要求（{reason}）");
+            }
         }
     }
 

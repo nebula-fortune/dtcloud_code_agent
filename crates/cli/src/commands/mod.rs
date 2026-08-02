@@ -11,6 +11,7 @@ pub mod feishu;
 pub mod wecom;
 pub mod init;
 pub mod login;
+pub mod models_cmd;
 pub mod plugin;
 pub mod plugin_tools;
 pub mod run;

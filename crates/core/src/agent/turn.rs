@@ -22,53 +22,99 @@ use crate::provider::Request;
 
 impl Agent {
     /// The per-turn agent loop. See module docs for the full protocol.
+    ///
+    /// `input` 是本轮用户输入文本。`pre_pushed` 为 true 时表示调用方已把
+    /// 带附件的 user 消息 push 进 session（阶段 32 的 `run_with_attachments`
+    /// 路径），本函数跳过重复 push + hook gate（附件消息已构造完成）。
     pub(crate) async fn run_inner(&mut self, input: &str) -> Result<()> {
-        let mut user_msg = Message::user(input);
-        // ── UserPromptSubmit hook gate ──
-        // Allows hooks bound to `user_prompt_submit` to inject context, block
-        // the prompt, or warn before the message reaches the LLM.
-        if let Some(exe) = &self.hook_executor {
-            let cwd = std::env::current_dir()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
-            match exe.run_user_prompt_submit(&ctx).await {
-                crate::hook::UserPromptHookResult::Inject(extra) => {
-                    if !extra.is_empty() {
-                        user_msg.content.push_str("\n\n---\n\n");
-                        user_msg.content.push_str(&extra);
+        self.run_inner_opt(input, false).await
+    }
+
+    /// `run_inner` 的可配置版本：`pre_pushed=true` 时跳过 user 消息构造+push
+    /// （调用方已 push 了带附件的消息）。
+    pub(crate) async fn run_inner_opt(&mut self, input: &str, pre_pushed: bool) -> Result<()> {
+        if pre_pushed {
+            // 调用方（run_with_attachments）已 push 了带附件的 user 消息——
+            // 跳过构造+hook gate+push，直接进入 agent loop。
+            // 但仍需处理 hook 的注入/拦截（附件场景也该尊重 hook）。
+            if let Some(exe) = &self.hook_executor {
+                let cwd = std::env::current_dir()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
+                match exe.run_user_prompt_submit(&ctx).await {
+                    crate::hook::UserPromptHookResult::Block(reason) => {
+                        return Err(CoreError::ToolError(format!(
+                            "User prompt blocked by hook: {reason}"
+                        )));
                     }
+                    crate::hook::UserPromptHookResult::Inject(extra) if !extra.is_empty() => {
+                        // 注入内容追加到最后一条 user 消息（已 push 的带附件消息）
+                        if let Some(last) = self.session.messages_mut().last_mut() {
+                            if last.role == crate::message::Role::User {
+                                last.content.push_str("\n\n---\n\n");
+                                last.content.push_str(&extra);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                crate::hook::UserPromptHookResult::Block(reason) => {
-                    return Err(CoreError::ToolError(format!(
-                        "User prompt blocked by hook: {reason}"
-                    )));
-                }
-                crate::hook::UserPromptHookResult::Warning(msg) => {
-                    eprintln!("⚠ hook warning: {msg}");
-                }
-                crate::hook::UserPromptHookResult::Continue => {}
             }
+            // Per-user-message boundary: clear loop guard（与正常路径一致）
+            self.loop_guard.clear();
+            self.active_skill_acl = None;
+            self.files_edited_this_turn.clear();
+            self.verify_injected = false;
+            self.auto_eval_injected = false;
+            self.runaway_detector.reset();
+        } else {
+            let mut user_msg = Message::user(input);
+            // ── UserPromptSubmit hook gate ──
+            // Allows hooks bound to `user_prompt_submit` to inject context, block
+            // the prompt, or warn before the message reaches the LLM.
+            if let Some(exe) = &self.hook_executor {
+                let cwd = std::env::current_dir()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let ctx = crate::hook::HookContext::for_prompt(input, &self.config.session_id, &cwd);
+                match exe.run_user_prompt_submit(&ctx).await {
+                    crate::hook::UserPromptHookResult::Inject(extra) => {
+                        if !extra.is_empty() {
+                            user_msg.content.push_str("\n\n---\n\n");
+                            user_msg.content.push_str(&extra);
+                        }
+                    }
+                    crate::hook::UserPromptHookResult::Block(reason) => {
+                        return Err(CoreError::ToolError(format!(
+                            "User prompt blocked by hook: {reason}"
+                        )));
+                    }
+                    crate::hook::UserPromptHookResult::Warning(msg) => {
+                        eprintln!("⚠ hook warning: {msg}");
+                    }
+                    crate::hook::UserPromptHookResult::Continue => {}
+                }
+            }
+            self.persist_message(&user_msg);
+            self.session.push(user_msg);
+            // Per-user-message boundary: clear the cross-batch loop guard window
+            // so repeats from the prior turn don't bleed into this one.
+            self.loop_guard.clear();
+            // Per-skill tool ACL is also per-turn: clear so the prior turn's
+            // active skill whitelist doesn't bleed into this one (对标参仓 turn
+            // runner `allowed_tools` being per-turn, not session-global).
+            self.active_skill_acl = None;
+            // Per-turn edited-files tracker and verify-injected flag: clear so
+            // edits / verify nudges from the prior turn don't bleed into this one
+            // (对标参仓 `files_edited_this_turn` / `verify_injected` clear at
+            // turn boundary).
+            self.files_edited_this_turn.clear();
+            self.verify_injected = false;
+            self.auto_eval_injected = false;
+            // Per-turn boundary: reset the runaway detector so
+            // autoregressive-repeats from the prior turn don't bleed in.
+            self.runaway_detector.reset();
         }
-        self.persist_message(&user_msg);
-        self.session.push(user_msg);
-        // Per-user-message boundary: clear the cross-batch loop guard window
-        // so repeats from the prior turn don't bleed into this one.
-        self.loop_guard.clear();
-        // Per-skill tool ACL is also per-turn: clear so the prior turn's
-        // active skill whitelist doesn't bleed into this one (对标参仓 turn
-        // runner `allowed_tools` being per-turn, not session-global).
-        self.active_skill_acl = None;
-        // Per-turn edited-files tracker and verify-injected flag: clear so
-        // edits / verify nudges from the prior turn don't bleed into this one
-        // (对标参仓 `files_edited_this_turn` / `verify_injected` clear at
-        // turn boundary).
-        self.files_edited_this_turn.clear();
-        self.verify_injected = false;
-        self.auto_eval_injected = false;
-        // Per-turn boundary: reset the runaway detector so
-        // autoregressive-repeats from the prior turn don't bleed in.
-        self.runaway_detector.reset();
         let mut step = 0u32;
 
         loop {
