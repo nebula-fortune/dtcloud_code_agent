@@ -104,6 +104,13 @@ pub struct LoopHandle {
 
 impl LoopHandle {
     pub fn set_active(&self, prompt: String, max_iterations: u32) -> Arc<LoopState> {
+        // 防 prompt-injection 风格的「在循环未结束时反复发 /loop 新 prompt」
+        // 导致的孤儿循环：先 request_stop 旧的（即便 /loop stop 没被显式调过，
+        // 也要让旧 Arc 的 should_continue() 返回 false，bg task 自然退出），
+        // 再换上新的。
+        if let Some(prev) = self.get() {
+            prev.request_stop();
+        }
         let ls = Arc::new(LoopState::new(prompt, max_iterations));
         *self.state.write().unwrap() = Some(Arc::clone(&ls));
         ls
@@ -187,5 +194,26 @@ mod tests {
         assert_eq!(ls.max_iterations, 3);
         assert!(lh.get().is_some());
         assert!(lh.status_line().contains("fix bugs"));
+    }
+
+    /// 防孤儿循环：用户连续发两次 `/loop`（不同 prompt），第一次的 bg task
+    /// 必须能收到停机信号——否则它会继续跑、并和第二个循环争同一 session。
+    #[test]
+    fn loop_handle_set_active_stops_previous_loop() {
+        let lh = LoopHandle::default();
+        let ls1 = lh.set_active("first".into(), 10);
+        assert!(ls1.should_continue(), "first loop 启动后应继续");
+
+        // 第二次 /loop：handle 应该让 ls1 停下来（孤儿保护）
+        let ls2 = lh.set_active("second".into(), 5);
+        assert!(
+            !ls1.should_continue(),
+            "set_active(2nd) 应让旧 Arc stop_requested=true"
+        );
+        assert!(ls2.should_continue(), "新 loop 应继续");
+        // handle 当前状态是新 loop
+        assert_eq!(lh.get().unwrap().prompt, "second");
+        // 但 ls1（被旧 bg task 持有的 Arc）已 stop
+        assert!(ls1.stop_requested.load(Ordering::Relaxed));
     }
 }

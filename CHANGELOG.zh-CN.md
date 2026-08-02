@@ -13,6 +13,7 @@
 - **deny.toml 修复**：CI `cargo deny check` 之前挂在配置错误（`[bans]` 重复 `skip` 键 + allow 列表有过期条目）；清理后 advisories/licenses/bans/sources 全 ok
 - **危险命令黑名单**（关键安全层）：新 `permission::dangerous_commands` 模块 + 15 类预编译 regex（rm -rf ~/root、fork bomb、cat ~/.ssh/id_*、cat ~/.aws/credentials、curl/wget | sh、git push -force、mkfs/dd、reboot、chmod 777、env > 等）。在 `Gate::check` 中**接在 policy.decide 之后**：即使用户配 `Bash(rm:*)` allow，单条命令本身命中危险模式也会被降级为 Ask，每次要用户显式批准——防 prompt-injection 一次提权永久生效。不可通过 config 关掉
 - **DTCloud 工具测试补齐**：`dtcloud_modules` (343行/0测试) + `dtcloud_server` (365行/0测试) 各补 5 个纯函数 + schema 校验测试；workspace 1831 测试全过
+- **`/loop` 孤儿循环修复**：`LoopHandle::set_active` 替换前先停旧 LoopState——之前连续发两次 `/loop` 时旧 bg task 与新循环争同一 session。+1 测试
 - **Webhook 来源校验**：飞书校验 Verification Token（不匹配 401，`[feishu].verification_token` / `FEISHU_VERIFICATION_TOKEN`）；企微支持 `WECOM_CALLBACK_TOKEN` 共享 token（`?token=`）。未配置时启动警告（fail-open）
 - **企微 webhook ack-first**：立即 200，agent 执行 + 回复移后台（对齐 feishu 修复，杜绝超时重推导致重复执行）
 - **SSE 流 idle 超时**：默认 120s chunk 间静默超时，修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`
