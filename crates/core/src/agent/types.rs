@@ -49,6 +49,33 @@ pub enum StreamEvent {
     /// An error occurred.
     #[serde(rename = "error")]
     Error(String),
+    /// 阶段 45：降级链切换了模型（首选失败 → 备选接管）。
+    /// 由 Agent 在 `provider.stream` 建立后、读取降级信息时 emit。
+    /// UIs（REPL/serve/TUI）监听此事件并展示黄色提示，让用户知道
+    /// "换了模型 + 为什么换"，消除"静默降级"的困惑。
+    #[serde(rename = "failover")]
+    Failover {
+        /// 失败的首选 provider 名。
+        from: String,
+        /// 接管的备选 provider 名。
+        to: String,
+        /// 降级原因（ProviderErrorKind 的 snake_case 名，如 "rate_limited"）。
+        reason: String,
+    },
+    /// 阶段 46：能力漏斗路由选中了模型（turn 开始时）。
+    /// 由 Agent 在 step==0 路由命中、且 `router_enabled=true` 时 emit。
+    /// UIs 可展示灰色/灰色提示"这个任务被路由到了哪个模型"，
+    /// 让"自动选模型"这件事可感知。
+    #[serde(rename = "routed")]
+    Routed {
+        /// 路由选中的 provider/model 名。
+        to: String,
+        /// 任务难度档（trivial/standard/hard，供展示）。
+        tier: String,
+        /// 是否因附件/上下文门控（如 vision 图片）命中。false = 仅难度/擅长。
+        #[serde(default)]
+        gate: bool,
+    },
 }
 
 /// Async permission gate: invoked before every tool call. Returns `Ok(())`

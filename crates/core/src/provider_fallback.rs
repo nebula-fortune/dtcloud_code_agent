@@ -133,6 +133,21 @@ pub struct FallbackProvider {
     /// 阶段 28：降级发生次数计数器。每次 stream_with_fallback 切换到非首选
     /// provider 时 +1。Agent 采集层在 turn 前后读差值，判断本 turn 是否降级。
     failed_over_count: std::sync::atomic::AtomicU64,
+    /// 阶段 45：最近一次降级信息（from → to + 原因）。Agent 在 stream 建立后
+    /// 读取并 emit `StreamEvent::Failover`，让 UI 展示"换了模型 + 为什么换"。
+    /// 用 Mutex<Option> 而非原子——信息是复合结构，且只在流建立边界读一次。
+    last_failover: Mutex<Option<FailoverInfo>>,
+}
+
+/// 阶段 45：一次降级的信息（供 UI 展示）。
+#[derive(Debug, Clone)]
+pub struct FailoverInfo {
+    /// 失败的首选 provider 名。
+    pub from: String,
+    /// 接管的备选 provider 名。
+    pub to: String,
+    /// 降级原因（ProviderErrorKind，用于展示）。
+    pub reason: crate::error::ProviderErrorKind,
 }
 
 impl FallbackProvider {
@@ -170,6 +185,7 @@ impl FallbackProvider {
             health: Mutex::new(health),
             config,
             failed_over_count: std::sync::atomic::AtomicU64::new(0),
+            last_failover: Mutex::new(None),
         };
         // 阶段 33：构造时从持久化文件恢复熔断状态。
         // 商汤 5h 窗口场景：重启后不恢复的话会反复试已熔断的 provider。
@@ -207,6 +223,7 @@ impl FallbackProvider {
             health: Mutex::new(health_map),
             config,
             failed_over_count: std::sync::atomic::AtomicU64::new(0),
+            last_failover: Mutex::new(None),
         }
     }
 
@@ -308,6 +325,14 @@ impl FallbackProvider {
     #[must_use]
     pub fn failed_over_count(&self) -> u64 {
         self.failed_over_count.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 阶段 45：取出最近一次降级信息（take——消费后为 None，避免重复 emit）。
+    /// Agent 在 `provider.stream` 建立成功后调用，若返回 Some 则 emit
+    /// `StreamEvent::Failover` 供 UI 展示。
+    #[must_use]
+    pub fn take_last_failover(&self) -> Option<FailoverInfo> {
+        self.last_failover.lock().unwrap().take()
     }
 
     /// 该 provider 当前是否被熔断（Open 态，冷却中）。
@@ -428,6 +453,10 @@ impl FallbackProvider {
         // 存上一个失败的错误消息（CoreError 不 Clone，含 serde_json::Error），
         // 用 String 保留可读信息，最终兜底时重建为 ProviderError。
         let mut last_err_msg: Option<String> = None;
+        // 阶段 45：记录"最后一次失败"的 provider 名 + 错误 kind，
+        // 供成功分支（i>0）组装 FailoverInfo（from=失败的，to=接管的，reason=原因）。
+        let mut last_failed_name: Option<String> = None;
+        let mut last_fail_kind: Option<ProviderErrorKind> = None;
 
         for (i, entry) in self.chain.iter().enumerate() {
             let name = entry.provider.name();
@@ -458,6 +487,13 @@ impl FallbackProvider {
                     if i > 0 {
                         self.failed_over_count
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        // 阶段 45：记录降级信息（from=最后失败的 provider，to=接管的，reason=失败原因）
+                        let info = FailoverInfo {
+                            from: last_failed_name.clone().unwrap_or_else(|| "primary".into()),
+                            to: name.to_string(),
+                            reason: last_fail_kind.unwrap_or(ProviderErrorKind::Unknown),
+                        };
+                        *self.last_failover.lock().unwrap() = Some(info);
                     }
                     return Ok(rx);
                 }
@@ -472,6 +508,9 @@ impl FallbackProvider {
                     // CoreError 不 Clone（含 serde_json::Error），存可读消息用于兜底。
                     last_err_msg = Some(err.to_string());
                     let kind = err.provider_kind().unwrap_or(ProviderErrorKind::Unknown);
+                    // 阶段 45：记录失败信息供成功分支组装 FailoverInfo
+                    last_failed_name = Some(name.to_string());
+                    last_fail_kind = Some(kind);
 
                     // ── 防误杀核心分支 ──
                     //
@@ -563,6 +602,11 @@ impl Provider for FallbackProvider {
     /// 阶段 28：覆盖默认实现，暴露降级计数给 Agent 采集层。
     fn failed_over_count(&self) -> u64 {
         self.failed_over_count.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 阶段 45：覆盖默认实现，暴露最近一次降级信息给 Agent（take 语义）。
+    fn take_last_failover(&self) -> Option<FailoverInfo> {
+        self.last_failover.lock().unwrap().take()
     }
 }
 

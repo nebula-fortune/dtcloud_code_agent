@@ -80,6 +80,13 @@ All notable changes to this project will be documented in this file.
 - **阶段 41 provider_setup 启动日志摘要**：构造候选能力卡后输出 `tracing::info!` 摘要——候选数/总 provider 数/路由+降级开关状态 + 每个候选的 tier/vision/tool/cost/reliability + 缺 preset 的 provider 警告。仅在 router_enabled 或多 provider 时输出（避免单 provider 刷屏）。
 - **阶段 42 README 用户指南**：README.md（英文）+ README.zh-CN.md（中文）各加"Smart Model Selection / 智能模型选择"章节——一键启用、工作原理（三步漏斗 + 降级链 + 防误杀）、命令一览表、场景示例表、REPL 粘贴图片、自我进化能力卡（校准/探测/远程覆盖/持久化熔断）。
 
+**第七轮（阶段 45-48）**——交互可见性：让能力体系从黑盒变玻璃盒：
+
+- **阶段 45 降级实时提示**：`StreamEvent::Failover { from, to, reason }` 新事件变体；FallbackProvider 记录最近一次降级信息（`FailoverInfo` + `take_last_failover`，Provider trait 默认 None + FallbackProvider 覆盖）；Agent 在 stream 建立后 emit 事件，非流式宿主（REPL/--simple）直接打印黄色提示"⚠️ {from} 失败（{中文原因}），已切换到 {to}"；serve SSE 透传 `failover` 事件给 WebUI；`failover_reason_cn` 把错误 kind 映射成中文原因（限流/余额不足/上下文超长等 15 种）。消除"静默降级"的用户困惑。
+- **阶段 46 能力漏斗路由结果提示**：`StreamEvent::Routed { to, tier, gate }` 新事件变体；Agent 在 step==0 能力漏斗命中时 emit（gate 标记是否因附件/上下文门控命中），REPL 打印灰色提示"🎯 路由: trivial → glm-4-flash"；serve SSE 透传 `routed` 事件。让"自动选模型"这件事可感知。
+- **阶段 47 `/status` 斜杠命令**：运行时能力体系面板——开关状态（路由/降级/校准）、当前模型、候选池（每个模型的能力卡摘要：tier/vision/tool/ctx/cost/擅长）、本会话统计（rounds/工具调用/token/降级计数）。让用户随时查看运行时状态，不用退出 REPL 跑 `dtcode doctor`。
+- **阶段 48 启动横幅能力体系状态**：REPL 欢迎横幅后加一行灰色摘要——"🧠 能力体系: 路由=✅ 降级=✅ 校准=✅ 候选 N 个模型" + 候选池列表（router_enabled 时）。全部关闭或单 provider 时不显示（不刷屏）。
+
 ### Guardian + feishu 回复可靠性 + bash workdir（本轮）
 
 - **GuardianAssessment**: bash 执行前由 LLM 评估命令风险（low/medium/high/critical），`[guardian] enabled + block_at` 控制，评估失败 fail-open

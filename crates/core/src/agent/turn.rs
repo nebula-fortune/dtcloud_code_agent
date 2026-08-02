@@ -157,12 +157,34 @@ impl Agent {
                         .collect();
                     match crate::capability_router::route(&refs, input, &attachments, session_tokens)
                     {
-                        Some((model_name, _caps)) => {
+                        Some((model_name, caps)) => {
                             tracing::info!(
                                 routed_to = %model_name,
                                 "能力漏斗路由选中模型"
                             );
                             self.model_override = Some(model_name.to_string());
+                            // ── 阶段 46：路由结果提示 ──
+                            // 让"自动选模型"这件事可感知：流式宿主走 StreamEvent::Routed，
+                            // 非流式（REPL/--simple）直接打印灰色提示。
+                            // 只在路由选中且 router_enabled 时显示（默认 provider 不刷屏）。
+                            let tier = caps.max_tier.to_string();
+                            // 附件/上下文门控命中判断（vision/audio/long_context 任一要求）
+                            let gate = attachments
+                                .iter()
+                                .any(|a| a.is_image() || a.is_audio())
+                                || session_tokens > 100_000;
+                            self.emit(StreamEvent::Routed {
+                                to: model_name.to_string(),
+                                tier: tier.clone(),
+                                gate,
+                            });
+                            if self.chunk_tx.is_none() {
+                                let gate_tag = if gate { "（门控）" } else { "" };
+                                eprintln!(
+                                    "\x1b[2m🎯 路由: {} → {}{}\x1b[0m",
+                                    tier, model_name, gate_tag
+                                );
+                            }
                             true
                         }
                         None => {
@@ -220,6 +242,33 @@ impl Agent {
                 .stream(request, self.cancel.clone())
                 .await?;
             self.total_rounds = self.total_rounds.saturating_add(1);
+
+            // ── 阶段 45：降级实时提示 ──
+            // 流建立成功后，读取 FallbackProvider 记录的最近一次降级信息
+            // （take 语义），有则 emit StreamEvent::Failover 供 REPL/serve/TUI
+            // 展示"换了模型 + 为什么换"，消除静默降级的困惑。
+            if let Some(info) = self.provider.take_last_failover() {
+                // 提前取出字段（emit 和 eprintln 都要用，避免 move 冲突）
+                let from = info.from.clone();
+                let to = info.to.clone();
+                let reason = info.reason.to_string();
+                // 中文原因（emit 前算好——reason 随后会被 move 进事件）
+                let reason_cn = crate::provider_error_classify::failover_reason_cn(&reason);
+                // 流式宿主（serve/WebUI，chunk_tx 已设置）→ 走 StreamEvent
+                self.emit(StreamEvent::Failover {
+                    from: info.from,
+                    to: info.to,
+                    reason,
+                });
+                // 非流式宿主（REPL/--simple，chunk_tx 为 None）→ 直接打印黄色提示，
+                // 否则 emit 是 no-op，用户看不到降级。
+                if self.chunk_tx.is_none() {
+                    eprintln!(
+                        "\x1b[33m⚠️ {} 失败（{}），已切换到 {}\x1b[0m",
+                        from, reason_cn, to
+                    );
+                }
+            }
 
             let (text, tool_calls) = self.drain_stream(&mut rx).await?;
             if self

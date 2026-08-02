@@ -63,6 +63,36 @@ pub(super) async fn run_repl(
     eprintln!();
     eprintln!("请随时告诉我你的需求，我会全力协助！\x1b[1m有什么我可以帮你开始的吗？\x1b[0m\n");
 
+    // ── 阶段 48：启动横幅显示能力体系状态 ──
+    // 让用户启动就知道：能力路由/降级链/校准是否启用、候选模型池。
+    // 全部关闭或单 provider 时显示简洁提示（不刷屏）。
+    let config = &state.config;
+    let router_on = config.capabilities.router_enabled;
+    let fallback_on = config.fallback.enabled;
+    let calibration_on = config.capabilities.calibration_enabled;
+    let n_models = config.providers.len();
+    let any_feature = router_on || fallback_on || calibration_on;
+    if any_feature && n_models > 0 {
+        eprintln!("\x1b[2m🧠 能力体系: 路由={} 降级={} 校准={}  候选 {n_models} 个模型\x1b[0m", 
+            if router_on { "✅" } else { "❌" },
+            if fallback_on { "✅" } else { "❌" },
+            if calibration_on { "✅" } else { "❌" },
+        );
+        // 列出候选池（仅 router_enabled 时有意义，一行内紧凑展示）
+        if router_on {
+            let mut tags: Vec<String> = Vec::new();
+            for p in &config.providers {
+                let tag = match dtcloud_code_core::capabilities::preset_capabilities(&p.model) {
+                    Some(c) => format!("{}:{}", p.name, c.max_tier),
+                    None => format!("{}:?", p.name),
+                };
+                tags.push(tag);
+            }
+            eprintln!("\x1b[2m    候选: {}\x1b[0m", tags.join(" · "));
+        }
+        eprintln!();
+    }
+
     // Auto-distill trigger (对标 MiMo `auto-dream.ts` `shouldAutoDistill`).
     // One-shot check at session start: shared between chat REPL and the
     // TUI via `commands::auto_distill::check_and_record_auto_distill`.

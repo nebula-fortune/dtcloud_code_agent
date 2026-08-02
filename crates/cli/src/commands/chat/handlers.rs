@@ -17,6 +17,7 @@ enum Slash {
     Discard(String),
     Cost,
     Usage,
+    Status,
     Context,
     Distill(String),
     Compact,
@@ -55,6 +56,7 @@ fn parse_slash(input: &str) -> Option<Slash> {
         }
         "/cost" => Slash::Cost,
         "/usage" => Slash::Usage,
+        "/status" => Slash::Status,
         "/context" => Slash::Context,
         s if s == "/distill" || s.starts_with("/distill ") => {
             Slash::Distill(command_args(s, "/distill"))
@@ -117,6 +119,7 @@ async fn run_slash(slash: Slash, ctx: &mut SlashCtx<'_>) -> SlashCommandResult {
         Slash::Discard(path) => handle_discard(&path, ctx).await,
         Slash::Cost => handle_cost(ctx).await,
         Slash::Usage => handle_usage(ctx).await,
+        Slash::Status => handle_status(ctx).await,
         Slash::Context => handle_context(ctx).await,
         Slash::Distill(focus) => handle_distill(&focus, ctx).await,
         Slash::Compact => handle_compact(ctx).await,
@@ -167,6 +170,7 @@ fn handle_help() -> SlashCommandResult {
     );
     eprintln!("  /cost                        — 显示累计 token 使用统计");
     eprintln!("  /usage                       — 显示当前 + 所有已配置模型的剩余 token 额度（小时窗口 + 周窗口）");
+    eprintln!("  /status                      — 能力体系运行时面板（开关/候选池/会话统计/降级计数）");
     eprintln!("  /compact                     — 手动触发上下文压缩");
     eprintln!("  /distill [focus]             — 回顾近期工作流并打包高置信度候选为 skill/command（对标 MiMo，后台跑）");
     eprintln!("  /skill [name] [args]         — 列出/调用 skill 模板（从 ~/.dtcloud-code/skills/ 和 ./.dtcloud-code/skills/ 加载，对标参仓 skill 菜单 UI）");
@@ -397,6 +401,78 @@ async fn handle_usage(ctx: &SlashCtx<'_>) -> SlashCommandResult {
     for (model, quota) in sorted {
         print_usage_model(ctx, &entries, model, quota, &current_model, now).await;
     }
+    SlashCommandResult::Continue
+}
+
+/// 阶段 47：`/status` —— 运行时能力体系面板。
+///
+/// 展示：开关状态（路由/降级/校准）、当前模型、候选池（能力卡摘要）、
+/// 本会话统计（rounds/tokens/降级计数）、熔断状态。
+/// 让用户随时查看能力体系的运行时状态，不用退出 REPL 跑 `dtcode doctor`。
+async fn handle_status(ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let config = ctx.state.config.clone();
+    let current_model = current_model(ctx).await;
+
+    eprintln!("\x1b[1;36m🧠 能力体系状态\x1b[0m");
+    eprintln!("\x1b[2m──────────────────────────────────────\x1b[0m");
+
+    // 1. 开关状态
+    let router_on = config.capabilities.router_enabled;
+    let fallback_on = config.fallback.enabled;
+    let calibration_on = config.capabilities.calibration_enabled;
+    eprintln!(
+        "路由: {}  降级: {}  校准: {}",
+        if router_on { "✅开" } else { "❌关" },
+        if fallback_on { "✅开" } else { "❌关" },
+        if calibration_on { "✅开" } else { "❌关" },
+    );
+    eprintln!("当前模型: \x1b[1m{current_model}\x1b[0m");
+
+    // 2. 候选池（能力卡摘要）
+    eprintln!("\x1b[2m──────────────────────────────────────\x1b[0m");
+    eprintln!("候选池（能力漏斗）:");
+    for p in &config.providers {
+        match dtcloud_code_core::capabilities::preset_capabilities(&p.model) {
+            Some(c) => {
+                let strengths: Vec<String> =
+                    c.strengths.iter().map(|s| s.to_string()).collect();
+                eprintln!(
+                    "  {:<18} {:<6} vision={} tool={} ctx={}K  cost={}  [{}]",
+                    p.name,
+                    c.max_tier,
+                    if c.hard.vision { "✓" } else { "—" },
+                    if c.hard.tool_use { "✓" } else { "—" },
+                    c.context_window / 1000,
+                    c.cost_tier,
+                    strengths.join(","),
+                );
+            }
+            None => {
+                eprintln!("  {:<18} \x1b[33m（无 preset 能力卡，漏斗退化默认）\x1b[0m", p.name);
+            }
+        }
+    }
+
+    // 3. 本会话统计 + 降级计数
+    eprintln!("\x1b[2m──────────────────────────────────────\x1b[0m");
+    match ctx.state.fg_agent().await {
+        Ok(agent) => {
+            let agent = agent.lock().await;
+            let (rounds, tool_calls, prompt_tokens, completion_tokens, _cached) =
+                agent.session_stats();
+            let failover_count = agent.provider().failed_over_count();
+            eprintln!("本会话统计:");
+            eprintln!(
+                "  turns/rounds: {rounds}  工具调用: {tool_calls}  token: {}",
+                prompt_tokens + completion_tokens
+            );
+            eprintln!("  降级计数: {failover_count} 次");
+        }
+        Err(_) => {
+            eprintln!("\x1b[33m（无法访问当前会话 agent）\x1b[0m");
+        }
+    }
+
     SlashCommandResult::Continue
 }
 

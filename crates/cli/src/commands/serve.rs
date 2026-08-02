@@ -707,6 +707,16 @@ pub fn stream_event_to_sse(
         ),
         dtcloud_code_core::agent::StreamEvent::Done => ("done", String::new()),
         dtcloud_code_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
+        // 阶段 45：降级事件——SSE 透传给 WebUI，让前端展示"换了模型 + 为什么换"
+        dtcloud_code_core::agent::StreamEvent::Failover { from, to, reason } => (
+            "failover",
+            serde_json::json!({"from": from, "to": to, "reason": reason}).to_string(),
+        ),
+        // 阶段 46：路由事件——SSE 透传给 WebUI，让前端展示"任务被路由到了哪个模型"
+        dtcloud_code_core::agent::StreamEvent::Routed { to, tier, gate } => (
+            "routed",
+            serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
+        ),
     }
 }
 

@@ -210,6 +210,14 @@ pub trait Provider: Send + Sync {
         0
     }
 
+    /// 阶段 45：取出最近一次降级信息（take 语义——消费后为 None）。
+    /// 普通 provider 默认返回 None（无降级概念），FallbackProvider 覆盖。
+    /// Agent 在 `provider.stream` 建立成功后调用，有值则 emit `StreamEvent::Failover`。
+    #[must_use]
+    fn take_last_failover(&self) -> Option<crate::provider_fallback::FailoverInfo> {
+        None
+    }
+
     /// Stream a chat completion request.
     ///
     /// `cancel` is plumbed through from the agent loop (`Agent::cancel`).

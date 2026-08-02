@@ -448,3 +448,28 @@ mod tests {
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::EmptyStream));
     }
 }
+
+/// 阶段 45：把错误 kind 的 snake_case 名映射成中文原因（供降级提示展示）。
+/// 入参是 `ProviderErrorKind::to_string()` 的输出（如 "rate_limited"）。
+/// 已知映射返回借用中文串；未识别的名称转为 Owned 原样返回。
+#[must_use]
+pub fn failover_reason_cn(kind_name: &str) -> std::borrow::Cow<'static, str> {
+    match kind_name {
+        "rate_limited" => "限流/配额窗口耗尽".into(),
+        "insufficient_balance" => "余额不足".into(),
+        "server_error" => "服务端故障".into(),
+        "network" => "网络错误".into(),
+        "timeout" => "请求超时".into(),
+        "overloaded" => "服务过载".into(),
+        "auth_failed" => "鉴权失败".into(),
+        "bad_request" => "请求格式错误".into(),
+        "model_not_found" => "模型不存在".into(),
+        "context_too_long" => "上下文超长".into(),
+        "modality_not_supported" => "不支持该模态（如图片）".into(),
+        "tool_use_not_supported" => "不支持工具调用".into(),
+        "content_filtered" => "内容被安全策略拒绝".into(),
+        "stream_interrupted" => "流中途断开".into(),
+        "empty_stream" => "无输出".into(),
+        _ => kind_name.to_string().into(),
+    }
+}
