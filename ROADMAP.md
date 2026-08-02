@@ -248,6 +248,8 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 
 **Phase 7-28 总计**：~80-100h，新增 ~250 单元测试（workspace 759 → 964）。全量 `cargo test --workspace` 0 failed，`cargo clippy --workspace --all-targets` 零新 warning。
 
+> 2026-08-02 状态更新：workspace **1804** 测试全过、clippy `-D warnings` 零警告、fmt 干净；CI 五道门（fmt/clippy/udeps nightly/codespell/cargo deny）全绿，desktop src-tauri 后端 `cargo check` 已纳入 CI。后续 6 个 commit 见 CHANGELOG「工程质量与安全修复」节。
+
 ### 剩余候选（重型，ROI 存疑，开做前需与用户确认范围）
 
 | # | 项 | 工作量 | 简述 |

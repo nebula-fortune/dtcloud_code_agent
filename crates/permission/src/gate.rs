@@ -221,6 +221,24 @@ impl Gate {
             decision = Decision::Ask;
         }
 
+        // 危险模式降级（关键安全层）：即便用户的 prefix allow 规则让某命令
+        // 通过（如 `Bash(rm:*)`），单条命令本身若命中危险黑名单（rm -rf ~、
+        // cat ~/.ssh/id_*、curl | sh、git push -f 等），也必须降级为 Ask——
+        // 用户每次都要在交互 prompt 中显式批准，避免 prompt-injection 一次
+        // 提权永久生效。详见 `dangerous_commands::check_dangerous`。
+        if matches!(decision, Decision::Allow) && family == "bash" {
+            if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
+                if let Some(dm) = crate::dangerous_commands::check_dangerous(cmd) {
+                    tracing::warn!(
+                        pattern = dm.pattern_id,
+                        reason = dm.reason,
+                        "bash command hit dangerous pattern; downgrading Allow to Ask"
+                    );
+                    decision = Decision::Ask;
+                }
+            }
+        }
+
         match decision {
             Decision::Allow => Ok(()),
             Decision::Deny => Err(format!("tool '{tool_name}' is denied by permission policy")),
@@ -476,5 +494,60 @@ mod tests {
         let r: crate::policy::Rule = amendment_rule("bash", "npm test").parse().unwrap();
         assert!(r.matches("bash", "npm test -- --watch"));
         assert!(!r.matches("bash", "rm"));
+    }
+
+    /// 危险模式降级：用户 policy 是 allow + 用户配了 `Bash(rm:*)` allow 规则，
+    /// 仍然要求 `rm -rf ~` 等危险命令必须走 Ask（不能被 prefix allow 自动放行）。
+    #[tokio::test]
+    async fn dangerous_pattern_downgrades_allow_to_ask() {
+        use crate::dangerous_commands::check_dangerous;
+        // 先单独验证 dangerous_commands 模块本身能识别（不是 gate 的责任）。
+        let dm = check_dangerous("rm -rf ~").expect("rm -rf ~ must hit");
+        assert_eq!(dm.pattern_id, "rm-rf-home");
+
+        // 然后验证 gate 在 user allow 规则下也会降级到 Ask：用计数 approver
+        // 断言"approver 真的被调到了"（如果是 Allow 直放行，approver 不会被调）。
+        let approver = std::sync::Arc::new(CountingApprover {
+            count: std::sync::Arc::new(std::sync::Mutex::new(0)),
+        });
+        let gate = Gate::with_approver(
+            crate::policy::policy_from_config("allow", &[], &["Bash(rm:*)".to_string()], &[]),
+            Some(approver.clone()),
+        );
+
+        // 1. 普通 rm（不危险）应被 allow 直接放行，approver 不被调
+        let safe_args = serde_json::json!({"command": "rm -rf node_modules"});
+        gate.check("bash", false, &safe_args)
+            .await
+            .expect("safe rm must pass");
+        assert_eq!(approver.call_count(), 0, "safe rm 不该触发 approver");
+
+        // 2. 危险 rm 必须 Ask → approver 必须被调
+        let danger_args = serde_json::json!({"command": "rm -rf ~"});
+        let _ = gate.check("bash", false, &danger_args).await;
+        assert_eq!(
+            approver.call_count(),
+            1,
+            "rm -rf ~ 必须触发 approver 一次（降级 Ask），实际调用次数={}",
+            approver.call_count()
+        );
+    }
+
+    /// 测试用 Approver：直接返回 AllowOnce 并记录调用次数。
+    #[derive(Clone)]
+    struct CountingApprover {
+        count: std::sync::Arc<std::sync::Mutex<u32>>,
+    }
+    impl CountingApprover {
+        fn call_count(&self) -> u32 {
+            *self.count.lock().unwrap()
+        }
+    }
+    #[async_trait::async_trait]
+    impl Approver for CountingApprover {
+        async fn prompt(&self, _tool: &str, _subject: &str, _read_only: bool) -> crate::Approval {
+            *self.count.lock().unwrap() += 1;
+            crate::Approval::AllowOnce
+        }
     }
 }

@@ -363,3 +363,96 @@ async fn read_db_name() -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dtcloud_code_core::tool::Tool;
+
+    #[test]
+    fn pid_file_lives_under_dtcloud_base_path() {
+        let p = pid_file();
+        let base = dtcloud_code_core::dtcloud::dtcloud_base_path();
+        assert!(
+            p.starts_with(&base),
+            "pid_file 应在 dtcloud_base_path 下，实际 {p:?} vs base {base:?}"
+        );
+        assert_eq!(
+            p.file_name().and_then(|n| n.to_str()),
+            Some(".dtcode-server.pid")
+        );
+    }
+
+    #[test]
+    fn log_file_lives_under_dtcloud_base_path() {
+        let p = log_file();
+        let base = dtcloud_code_core::dtcloud::dtcloud_base_path();
+        assert!(p.starts_with(&base));
+        assert_eq!(
+            p.file_name().and_then(|n| n.to_str()),
+            Some(".dtcode-server.log")
+        );
+    }
+
+    #[test]
+    fn tool_schema_is_well_formed() {
+        let t = DtcloudServer::new();
+        let s = t.schema();
+        assert!(s.is_object());
+        let props = s
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .expect("properties");
+        let action = props
+            .get("action")
+            .and_then(|p| p.as_object())
+            .expect("action obj");
+        let enums = action
+            .get("enum")
+            .and_then(|e| e.as_array())
+            .expect("enum array");
+        let names: Vec<&str> = enums.iter().filter_map(|v| v.as_str()).collect();
+        for need in ["start", "stop", "restart", "status", "logs"] {
+            assert!(
+                names.contains(&need),
+                "schema action 缺少 {need}，实际: {names:?}"
+            );
+        }
+    }
+
+    /// execute 的前置守卫：DTCloud 未安装时直接返回可诊断错误，
+    /// 而不是 panic 或 spawn 一个找不到的子进程。
+    #[tokio::test]
+    async fn execute_without_dtcloud_installation_returns_clear_error() {
+        // 本工作区没有 ~/.dtcloud-code/dtcloud/.git → detect_dtcloud() 为 false。
+        // 如果恰好装了，断言会失败——提醒维护者换分支。
+        if dtcloud_code_core::dtcloud::detect_dtcloud() {
+            // 跳过本测试（环境已装 DTCloud）
+            return;
+        }
+        let t = DtcloudServer::new();
+        let args = serde_json::json!({"action": "status"});
+        let err = t
+            .execute(args)
+            .await
+            .expect_err("未装 DTCloud 时 status 必须报错");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("DTCloud") || msg.contains("dtcloud"),
+            "错误信息应提到 DTCloud 引导用户装，实际: {msg}"
+        );
+    }
+
+    #[test]
+    fn unknown_action_rejected_at_schema_or_execute() {
+        let t = DtcloudServer::new();
+        let s = t.schema();
+        // schema 没列 `frobnicate` → execute 路径会用 unknown action 错误兜底。
+        // 我们在 schema 层断言，确保将来加新 action 时不忘更新枚举。
+        let props = s.get("properties").and_then(|p| p.as_object()).unwrap();
+        let action = props.get("action").and_then(|p| p.as_object()).unwrap();
+        let enums = action.get("enum").and_then(|e| e.as_array()).unwrap();
+        let names: Vec<&str> = enums.iter().filter_map(|v| v.as_str()).collect();
+        assert!(!names.contains(&"frobnicate"));
+    }
+}

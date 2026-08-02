@@ -140,3 +140,15 @@ tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write
   `$HOME` 读写类测试（`util::dtcloud_data_dir_*`）已用 `#[serial_test::serial]` 隔离。
 - 交叉编译验证：`RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-pc-windows-gnu -p dtcloud-code-cli`
   （产物 `target/x86_64-pc-windows-gnu/release/dtcode.exe`，仅依赖 Windows 系统 DLL）
+
+## 4. cargo-deny advisory ignore 跟踪
+
+`deny.toml` 中 ignore 的 advisory 必须在可移除时移除（等上游修）。当前 active ignore：
+
+| ID | crate | 原因 | 移除条件 |
+|----|-------|------|----------|
+| `RUSTSEC-2024-0436` | `paste`（via ratatui 0.29） | 无 safe upgrade；ratatui 上游等依赖修 | ratatui 升级或改用替代依赖时移除 |
+| `RUSTSEC-2025-0141` | `bincode 1.3.3`（via syntect） | bincode 已永久停维护；syntect 暂未切替代（wincode/postcard/bitcode/rkyv） | syntect 切到非 bincode 编码后移除 |
+| `RUSTSEC-2024-0320` | `yaml-rust 0.4.5`（via syntect） | 原维护者不可达；存在 `yaml-rust2` 活跃 fork，syntect 暂未切 | syntect 切到 yaml-rust2 后移除 |
+
+syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/代码块语法高亮），无外部输入解析；评估后保留 ignore 比换掉 syntect 的成本低。**评估时机**：季度或 syntect 新版本发布时复查。

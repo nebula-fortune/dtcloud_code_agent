@@ -3,6 +3,7 @@
 pub mod approver;
 pub mod arity;
 pub mod bash_safety;
+pub mod dangerous_commands;
 mod gate;
 pub mod identity;
 pub mod identity_file;

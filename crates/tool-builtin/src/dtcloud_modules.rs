@@ -341,3 +341,82 @@ fn format_module_models(module: &str) -> String {
     ));
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dtcloud_code_core::tool::Tool;
+
+    #[test]
+    fn format_module_list_handles_empty_or_nonempty() {
+        // 本仓有 addons_ai 实际模块（运行时会列出来）；空与非空两条路径
+        // 都需要清晰文案。这里只断言关键标识（标题行 + 计数），
+        // 不绑死具体模块名（环境相关）。
+        let out = format_module_list();
+        assert!(out.contains("可用模块"), "应含表头标题，实际: {out:?}");
+        assert!(
+            out.contains("| 模块名 |"),
+            "应含 markdown 表头，实际: {out:?}"
+        );
+        // 必须给出计数行（0 或 N）
+        assert!(
+            out.contains("0 个") || out.contains("1 个") || out.contains("2 个"),
+            "应给出模块计数，实际: {out:?}"
+        );
+    }
+
+    #[test]
+    fn format_search_results_empty_when_no_match() {
+        // 搜一个不可能存在的关键词，期望「未找到」文案。
+        let out = format_search_results("__definitely_no_such_module_xyz__");
+        assert!(out.contains("未找到") || out.contains("没有") || out.contains("0 个"));
+    }
+
+    #[test]
+    fn format_module_detail_handles_unknown_module() {
+        let out = format_module_detail("__nonexistent__");
+        assert!(
+            out.contains("未找到") || out.contains("不存在"),
+            "unknown module 应有清晰错误，实际: {out:?}"
+        );
+    }
+
+    #[test]
+    fn format_module_models_handles_unknown_module() {
+        let out = format_module_models("__nonexistent__");
+        assert!(
+            out.contains("未找到"),
+            "unknown module 应有清晰错误，实际: {out:?}"
+        );
+    }
+
+    #[test]
+    fn tool_schema_is_well_formed() {
+        let t = DtcloudModules::new();
+        let s = t.schema();
+        // schema 必须是合法 JSON object 且含 action 枚举
+        assert!(s.is_object());
+        let props = s
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .expect("properties");
+        assert!(props.contains_key("action"));
+        let action = props
+            .get("action")
+            .and_then(|p| p.as_object())
+            .expect("action obj");
+        assert!(action.get("enum").is_some(), "action 应有 enum 约束");
+        let enums = action
+            .get("enum")
+            .and_then(|e| e.as_array())
+            .expect("enum array");
+        let names: Vec<&str> = enums.iter().filter_map(|v| v.as_str()).collect();
+        // 核心动作必须存在
+        for need in ["list", "detail", "search", "models"] {
+            assert!(
+                names.contains(&need),
+                "schema action 缺少 {need}，实际: {names:?}"
+            );
+        }
+    }
+}
