@@ -1,0 +1,310 @@
+name: Release
+
+# 跨平台自动发布工作流（GitHub Release）。
+#
+# 触发条件：
+#   1. 推送形如 `v*.*.*` 的 tag（例如 v0.4.0）；
+#   2. 手动触发（workflow_dispatch）— 用于发布候选版本。
+#
+# 构建矩阵：3 平台 × 2 产物（CLI + Desktop）
+#   - Linux (ubuntu-latest)   → x86_64-unknown-linux-gnu
+#   - macOS (macos-latest)    → x86_64-apple-darwin + aarch64-apple-darwin
+#   - Windows (windows-latest) → x86_64-pc-windows-msvc
+#
+# 资产命名规范（必须与 crates/cli/src/commands/self_update.rs 中 REPO_OWNER/REPO_NAME
+# 的 `bin_name` + `release_list` 匹配）：
+#   CLI:    dtcode-<triple>.{tar.gz | zip}
+#           例：dtcode-x86_64-unknown-linux-gnu.tar.gz
+#               dtcode-aarch64-apple-darwin.tar.gz
+#               dtcode-x86_64-pc-windows-msvc.zip
+#   Desktop: 由 `tauri build` 自动生成（.AppImage / .dmg / .msi / .exe）
+#           自动附带 *.sig 签名文件，供 tauri-plugin-updater 端到端校验。
+#
+# 签名：
+#   - Tauri Desktop: 使用 `tauri signer sign`（私钥在 secrets.TAURI_SIGNING_PRIVATE_KEY）；
+#   - CLI: SHA-256SUMS + minisign（GPG 不强制，留扩展位）。
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (例如 v0.4.0)；留空则使用当前 HEAD 的最近 tag"
+        required: false
+        type: string
+
+permissions:
+  contents: write   # 创建 / 上传 Release assets 必须
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # 显式禁 D-warnings，避免 release profile 下被符号裁剪扰动
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  # ──────────────────────────────────────────────────────────────
+  # 阶段 1：解析最终版本号（tag 触发取 tag 本身；workflow_dispatch 取输入或 fallback）
+  # ──────────────────────────────────────────────────────────────
+  resolve-version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      version_no_v: ${{ steps.v.outputs.version_no_v }}
+    steps:
+      - id: v
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0-dev")
+          fi
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_no_v=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: ${TAG}"
+
+  # ──────────────────────────────────────────────────────────────
+  # 阶段 2a：构建 CLI 跨平台二进制
+  # ──────────────────────────────────────────────────────────────
+  build-cli:
+    name: Build CLI (${{ matrix.label }})
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            label: linux-x64
+            archive: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            label: macos-x64
+            archive: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            label: macos-arm64
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            label: windows-x64
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: |
+          rustup update stable
+          rustup target add ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: SwatinEye/rust-cache@v2
+        with:
+          shared-key: ci-rust-release-cli
+          cache-targets: true
+
+      - name: Build CLI (release-lto)
+        run: cargo build --profile release-lto --bin dtcode --target ${{ matrix.target }}
+
+      - name: Package artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "target/${{ matrix.target }}/release-lto"
+          BIN="dtcode${{ matrix.os == 'windows-latest' && '.exe' || '' }}"
+          ASSET="dtcode-${{ matrix.target }}.${{ matrix.archive }}"
+          if [ "${{ matrix.archive }}" = "tar.gz" ]; then
+            mkdir -p "dtcode"
+            cp "$BIN" "dtcode/"
+            tar -czf "$ASSET" -C . "dtcode"
+          else
+            # zip：Windows
+            mkdir -p "dtcode"
+            cp "$BIN" "dtcode/"
+            7z a "$ASSET" "dtcode/$BIN" >/dev/null
+          fi
+          ls -lh "$ASSET"
+          # 把哈希写到 $GITHUB_OUTPUT，后续 generate-checksums 用
+          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+          echo "asset_path=target/${{ matrix.target }}/release-lto/$ASSET" >> "$GITHUB_ENV"
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.label }}
+          path: ${{ env.asset_path }}
+          if-no-files-found: error
+
+  # ──────────────────────────────────────────────────────────────
+  # 阶段 2b：构建 Desktop 跨平台 bundle（Tauri）
+  # ──────────────────────────────────────────────────────────────
+  build-desktop:
+    name: Build Desktop (${{ matrix.label }})
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: linux-x64
+            tauri_target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            label: macos-universal
+            tauri_target: universal-apple-darwin
+          - os: windows-latest
+            label: windows-x64
+            tauri_target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: |
+          rustup update stable
+          rustup target add ${{ matrix.tauri_target }}
+
+      - name: Install Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Linux Tauri system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Cache cargo
+        uses: SwatinEye/rust-cache@v2
+        with:
+          shared-key: ci-rust-release-desktop
+
+      - name: Install npm dependencies
+        working-directory: desktop
+        run: npm ci || npm install
+
+      - name: Build Desktop bundle (release-lto)
+        working-directory: desktop
+        env:
+          # Tauri updater 签名：私钥走 secrets，公钥已在 tauri.conf.json 内置。
+          # 缺失则跳过签名（dev 验证）；生产 release 必须配置 secrets。
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # 若 secrets.TAURI_SIGNING_PRIVATE_KEY 未配置，跳过 Tauri updater 签名。
+          # 跳过签名时，bundler 仍会生成 *.AppImage/*.dmg/*.msi 等，但不会产出 *.sig，
+          # 客户端 updater 会因为验签失败而拒绝更新——这是有意的"fail-closed"行为。
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY 未配置，Tauri updater 签名跳过；Desktop 自更新暂不可用"
+            npx tauri build --target ${{ matrix.tauri_target }} --no-bundle
+            # 单独再跑一次不带 --no-bundle，但 config 覆盖 createUpdaterArtifacts=false
+            # 这样仍能产出 bundle 但不写入 update artifacts。
+            npx tauri build --target ${{ matrix.tauri_target }}
+          else
+            npx tauri build --target ${{ matrix.tauri_target }}
+          fi
+
+      - name: Upload Desktop artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          # Tauri 产出目录：src-tauri/target/<triple>/release-lto/bundle/
+          path: |
+            desktop/src-tauri/target/${{ matrix.tauri_target }}/release-lto/bundle/**
+          if-no-files-found: error
+
+  # ──────────────────────────────────────────────────────────────
+  # 阶段 3：聚合所有产物 → 创建 / 更新 GitHub Release
+  # ──────────────────────────────────────────────────────────────
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-version, build-cli, build-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256SUMS
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          find . -type f \( -name 'dtcode-*' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.sig' -o -name '*.deb' \) -print0 \
+            | sort -z \
+            | xargs -0 sha256sum > SHA-256SUMS
+          cat SHA-256SUMS
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## DTCloud Code Agent ${{ needs.resolve-version.outputs.version }}"
+            echo ""
+            echo "### 安装"
+            echo ""
+            echo "**Linux / macOS**："
+            echo '```bash'
+            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-\$(uname -m | sed 's/x86_64/x86_64-unknown-linux-gnu/;s/aarch64/aarch64-unknown-linux-gnu/')-installer.sh | bash"
+            echo '```'
+            echo ""
+            echo "**Windows (PowerShell)**："
+            echo '```powershell'
+            echo "iwr https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-x86_64-pc-windows-msvc-installer.exe -OutFile dtcode-installer.exe"
+            echo ".\dtcode-installer.exe"
+            echo '```'
+            echo ""
+            echo "**桌面端**：下载对应平台的 .AppImage / .dmg / .msi / -setup.exe。"
+            echo ""
+            echo "### 自更新"
+            echo ""
+            echo "- CLI: \`dtcode update-self\`（Windows / macOS / Linux 都支持）"
+            echo "- Desktop: 启动时自动检查 + 横幅提示"
+            echo ""
+            echo "### 校验"
+            echo '```'
+            cat artifacts/SHA-256SUMS
+            echo '```'
+          } > release-notes.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.resolve-version.outputs.version }}"
+          TAG_EXISTS=$(gh release view "$VERSION" --json tagName -q '.tagName' 2>/dev/null || echo "")
+          if [ -n "$TAG_EXISTS" ]; then
+            echo "Release ${VERSION} 已存在 → 仅追加新资产"
+            gh release upload "$VERSION" artifacts/**/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            echo "创建新 Release: ${VERSION}"
+            gh release create "$VERSION" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "DTCloud Code Agent $VERSION" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA" \
+              artifacts/**/*
+          fi

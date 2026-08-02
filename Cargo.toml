@@ -26,7 +26,8 @@ edition = "2021"
 #   - MINOR: backward-compatible new feature (default for our per-stage work)
 #   - PATCH: backward-compatible bug fix
 #   - MAJOR: breaking API change (only on first stable 1.0.0 release commitment)
-version = "0.4.0"
+# 0.5.0: 跨平台自更新（Desktop Tauri updater + CLI self_update）
+version = "0.5.0"
 rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/nebula/DeepSeek-Rust"
