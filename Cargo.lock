@@ -850,7 +850,7 @@ checksum = "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -958,7 +958,7 @@ checksum = "1e567bd82dcff979e4b03460c307b3cdc9e96fde3d73bed1496d2bc75d9dd62a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-config"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-lsp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-memory"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dtcloud-code-core",
  "rusqlite",
@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-permission"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-plugin"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-provider-claude"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dtcloud-code-core",
  "dtcloud-code-secrets",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-provider-openai"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dtcloud-code-core",
  "dtcloud-code-secrets",
@@ -1231,7 +1231,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-secrets"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "keyring",
  "tracing",
@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-tool-builtin"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-tool-codegraph"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
@@ -2122,7 +2122,7 @@ dependencies = [
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror 2.0.18",
+ "thiserror 2.0.19",
  "walkdir",
  "windows-link",
 ]
@@ -2137,7 +2137,7 @@ dependencies = [
  "quote",
  "rustc_version",
  "simd_cesu8",
- "syn",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2156,7 +2156,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
 dependencies = [
  "quote",
- "syn",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -5230,7 +5230,7 @@ checksum = "dba6063ff82cdbd9a765add16d369abe81e520f836054e997c2db217ceca40c0"
 dependencies = [
  "base64",
  "ed25519-dalek",
- "thiserror 2.0.18",
+ "thiserror 2.0.19",
 ]
 
 [[package]]
