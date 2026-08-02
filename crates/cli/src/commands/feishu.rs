@@ -28,6 +28,8 @@ use std::sync::Arc;
 pub struct FeishuCreds {
     pub app_id: String,
     pub app_secret: String,
+    /// 事件订阅 Verification Token；非空时 webhook 逐事件校验，拒绝伪造请求。
+    pub verification_token: String,
 }
 
 /// Builds a fully-configured agent per chat_id, replicating today's `feishu()`
@@ -369,6 +371,30 @@ struct VerifyQuery {
 struct FeishuMessage {
     event: FeishuEvent,
     response_url: Option<String>,
+    /// 事件携带的 verification token（v2 schema 在 `header.token`，
+    /// 旧 schema 在顶层 `token`），由 handler 与配置的 token 比对。
+    token: Option<String>,
+}
+
+/// 从事件 payload 提取 verification token（v2 `header.token` 优先，
+/// 兼容旧 schema 顶层 `token`）。
+fn extract_event_token(payload: &serde_json::Value) -> Option<String> {
+    payload
+        .get("header")
+        .and_then(|h| h.get("token"))
+        .and_then(|t| t.as_str())
+        .or_else(|| payload.get("token").and_then(|t| t.as_str()))
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+/// 校验事件 token：配置了 `expected`（非空）时，`presented` 必须与之相等。
+/// 未配置时放行（fail-open，启动时已警告），避免破坏未开事件订阅的部署。
+fn event_token_matches(expected: &str, presented: Option<&str>) -> bool {
+    if expected.is_empty() {
+        return true;
+    }
+    presented == Some(expected)
 }
 
 /// Extract response_url from Feishu event headers on the request.
@@ -404,11 +430,13 @@ where
 
         let payload: serde_json::Value =
             serde_json::from_slice(&body_bytes).unwrap_or(serde_json::json!({}));
+        let token = extract_event_token(&payload);
         let event = FeishuEvent::parse(&payload);
 
         Ok(Self {
             event,
             response_url,
+            token,
         })
     }
 }
@@ -452,12 +480,25 @@ async fn message_handler(
     FeishuMessage {
         event,
         response_url,
+        token,
     }: FeishuMessage,
-) -> axum::Json<serde_json::Value> {
+) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
+    if !event_token_matches(&state.creds.verification_token, token.as_deref()) {
+        tracing::warn!("Feishu event rejected: verification token mismatch");
+        return (
+            axum::http::StatusCode::UNAUTHORIZED,
+            axum::Json(serde_json::json!({
+                "error": "verification token mismatch",
+            })),
+        );
+    }
     if event.message_text.trim().is_empty() {
-        return axum::Json(serde_json::json!({
-            "error": "empty message content",
-        }));
+        return (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({
+                "error": "empty message content",
+            })),
+        );
     }
 
     let message = event.message_text.clone();
@@ -516,10 +557,13 @@ async fn message_handler(
         }
     });
 
-    axum::Json(serde_json::json!({
-        "status": "accepted",
-        "chat_id": event.chat_id,
-    }))
+    (
+        axum::http::StatusCode::OK,
+        axum::Json(serde_json::json!({
+            "status": "accepted",
+            "chat_id": event.chat_id,
+        })),
+    )
 }
 
 // ── Feishu App ────────────────────────────────────────────────────────────────
@@ -568,7 +612,20 @@ pub async fn feishu(
     let feishu_creds = FeishuCreds {
         app_id: creds.0,
         app_secret: creds.1,
+        verification_token: std::env::var("FEISHU_VERIFICATION_TOKEN")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| config.feishu.verification_token.clone()),
     };
+    if feishu_creds.verification_token.is_empty() {
+        eprintln!(
+            "\x1b[33m警告: 未配置飞书 Verification Token，webhook 将不校验事件来源，\
+             任何可达该端口的主机都能伪造消息驱动 agent。\n\
+             建议在飞书开放平台「事件订阅」页获取 token 后，设置 \
+             \x1b[36mFEISHU_VERIFICATION_TOKEN\x1b[0m\x1b[33m 环境变量或 \
+             [feishu].verification_token 配置。\x1b[0m"
+        );
+    }
 
     // Shared agent prelude (see `commands::setup_provider_and_registry`).
     let setup =
@@ -741,6 +798,47 @@ mod tests {
             "timeout path must fail fast, took {:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn extract_event_token_prefers_v2_header() {
+        let payload = serde_json::json!({
+            "schema": "2.0",
+            "header": { "token": "v2-token", "event_type": "im.message.receive_v1" },
+            "token": "v1-token",
+            "event": {}
+        });
+        assert_eq!(extract_event_token(&payload).as_deref(), Some("v2-token"));
+    }
+
+    #[test]
+    fn extract_event_token_falls_back_to_legacy_top_level() {
+        let payload = serde_json::json!({ "token": "legacy-token", "event": {} });
+        assert_eq!(
+            extract_event_token(&payload).as_deref(),
+            Some("legacy-token")
+        );
+    }
+
+    #[test]
+    fn extract_event_token_missing_or_empty_is_none() {
+        assert_eq!(extract_event_token(&serde_json::json!({})), None);
+        assert_eq!(
+            extract_event_token(&serde_json::json!({ "token": "" })),
+            None,
+            "empty token must be treated as absent"
+        );
+    }
+
+    #[test]
+    fn event_token_matches_rules() {
+        // 未配置 token：放行（fail-open，启动时已警告）。
+        assert!(event_token_matches("", None));
+        assert!(event_token_matches("", Some("anything")));
+        // 已配置：必须精确匹配。
+        assert!(event_token_matches("tok", Some("tok")));
+        assert!(!event_token_matches("tok", Some("other")));
+        assert!(!event_token_matches("tok", None));
     }
 
     #[test]

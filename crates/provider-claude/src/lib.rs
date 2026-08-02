@@ -349,7 +349,7 @@ fn resolve_image_for_claude(path: &str) -> Option<(String, String)> {
 /// 最小 base64 编码（与 provider-openai 共享逻辑；Claude crate 独立一份避免跨 crate 依赖）。
 fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = chunk.get(1).copied().unwrap_or(0) as u32;

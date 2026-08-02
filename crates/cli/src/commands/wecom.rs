@@ -45,7 +45,7 @@ impl AgentFactory for WecomAgentFactory {
         // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
         .with_capability_candidates(self.capability_candidates.clone())
         .with_capabilities(self.config.capabilities.clone());
-        let mut agent = if let Some(log) = &self.capability_log {
+        let agent = if let Some(log) = &self.capability_log {
             agent.with_capability_log(Arc::clone(log))
         } else {
             agent
@@ -57,6 +57,19 @@ impl AgentFactory for WecomAgentFactory {
 struct WecomAppState {
     manager: Arc<SessionManager>,
     webhook_url: String,
+    /// 回调共享 token（`WECOM_CALLBACK_TOKEN`）。Some 时要求每个请求带
+    /// `?token=<相同值>`，否则 401——企微群机器人没有官方回调验签机制，
+    /// 该端点默认绑 0.0.0.0，无 token 等于对全网开放 agent 执行入口。
+    callback_token: Option<String>,
+}
+
+/// 校验回调 token：配置了 `expected` 时 `presented` 必须与之精确相等；
+/// 未配置时放行（fail-open，启动时已打印警告）。
+fn callback_token_matches(expected: Option<&str>, presented: Option<&str>) -> bool {
+    match expected {
+        Some(expected) => presented == Some(expected),
+        None => true,
+    }
 }
 
 /// Public entry point called from main.rs.
@@ -74,6 +87,17 @@ pub async fn wecom(
                 "缺少企业微信 Webhook URL。请设置 WECOM_WEBHOOK_URL 环境变量或通过 --webhook-url 指定。"
             ),
         };
+
+    let callback_token = std::env::var("WECOM_CALLBACK_TOKEN")
+        .ok()
+        .filter(|s| !s.is_empty());
+    if callback_token.is_none() {
+        eprintln!(
+            "\x1b[33m警告: 未设置 WECOM_CALLBACK_TOKEN，webhook 将不校验请求来源，\
+             任何可达该端口的主机都能伪造消息驱动 agent。建议设置一个随机 token，\
+             并让消息中转方在回调 URL 上携带 ?token=<相同值>。\x1b[0m"
+        );
+    }
 
     let addr: SocketAddr = addr_str.parse()?;
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
@@ -98,6 +122,7 @@ pub async fn wecom(
     let state = Arc::new(WecomAppState {
         manager,
         webhook_url,
+        callback_token,
     });
 
     run_server(addr, state).await
@@ -115,6 +140,7 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
     #[derive(Deserialize)]
     struct WecomQuery {
         echostr: Option<String>,
+        token: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -129,7 +155,10 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
         content: Option<String>,
     }
 
-    let verify = |Query(q): Query<WecomQuery>| async move {
+    let verify = |State(state): State<Arc<WecomAppState>>, Query(q): Query<WecomQuery>| async move {
+        if !callback_token_matches(state.callback_token.as_deref(), q.token.as_deref()) {
+            return (StatusCode::UNAUTHORIZED, "token mismatch".to_string());
+        }
         match q.echostr {
             Some(echo) => (StatusCode::OK, echo),
             None => (StatusCode::BAD_REQUEST, "missing echostr".to_string()),
@@ -137,8 +166,15 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
     };
 
     let handler = |State(state): State<Arc<WecomAppState>>,
-                   Query(_q): Query<WecomQuery>,
+                   Query(q): Query<WecomQuery>,
                    Json(body): Json<WecomBody>| async move {
+        if !callback_token_matches(state.callback_token.as_deref(), q.token.as_deref()) {
+            tracing::warn!("wecom request rejected: callback token mismatch");
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"errcode": 401, "errmsg": "token mismatch"})),
+            );
+        }
         let text = body
             .text
             .as_ref()
@@ -216,4 +252,20 @@ async fn reply_via_wecom(webhook_url: &str, content: &str) -> anyhow::Result<()>
         .send()
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::callback_token_matches;
+
+    #[test]
+    fn callback_token_matches_rules() {
+        // 未配置 token：放行（fail-open，启动时已警告）。
+        assert!(callback_token_matches(None, None));
+        assert!(callback_token_matches(None, Some("anything")));
+        // 已配置：必须精确匹配。
+        assert!(callback_token_matches(Some("tok"), Some("tok")));
+        assert!(!callback_token_matches(Some("tok"), Some("other")));
+        assert!(!callback_token_matches(Some("tok"), None));
+    }
 }

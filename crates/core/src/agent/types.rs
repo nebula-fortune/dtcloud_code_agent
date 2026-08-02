@@ -323,7 +323,7 @@ impl Agent {
 
     /// 启用能力漏斗路由（阶段 14）。当 `capabilities.router_enabled=true` 时，
     /// agent turn 开头走 `capability_router`（vision/tool_use/long_context 硬门控
-    /// + 擅长打分 + 难度匹配），替代旧的 `model_routing`。
+    /// 加擅长打分加难度匹配），替代旧的 `model_routing`。
     /// 需配合 `with_capability_candidates` 提供候选模型能力卡。
     pub fn with_capabilities(mut self, caps: dtcloud_code_config::CapabilitiesConfig) -> Self {
         self.capabilities_config = caps;

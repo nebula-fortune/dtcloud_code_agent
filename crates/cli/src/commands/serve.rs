@@ -477,7 +477,7 @@ async fn chat_handler(
     let sid = agent.session_id().to_string();
     // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
     let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
-    let (clean_input, image_paths) = extract_image_paths_from(&message, &image_exts);
+    let (clean_input, image_paths) = extract_image_paths_from(message, &image_exts);
     let result = if image_paths.is_empty() {
         agent.run(message).await
     } else {
@@ -720,6 +720,27 @@ pub fn stream_event_to_sse(
     }
 }
 
+/// 阶段 39：从 message 文本里提取图片文件路径（与 repl.rs 的 extract_image_paths 同逻辑）。
+///
+/// 扫描空白分隔 token，若是存在的本地文件且扩展名匹配图片格式，剔除并收集。
+/// WebUI 用户在消息里粘贴图片路径时（如 "描述这张图 /tmp/x.png"），自动带
+/// Attachment 走 vision 路径。
+fn extract_image_paths_from(input: &str, exts: &[&str]) -> (String, Vec<String>) {
+    let mut image_paths = Vec::new();
+    let mut remaining: Vec<&str> = Vec::new();
+    for token in input.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        let is_image = exts.iter().any(|e| lower.ends_with(&format!(".{e}")))
+            && std::path::Path::new(token).exists();
+        if is_image {
+            image_paths.push(token.to_string());
+        } else {
+            remaining.push(token);
+        }
+    }
+    (remaining.join(" "), image_paths)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,25 +913,4 @@ mod tests {
             "factory must share the same Arc<UsageLog> handle"
         );
     }
-}
-
-/// 阶段 39：从 message 文本里提取图片文件路径（与 repl.rs 的 extract_image_paths 同逻辑）。
-///
-/// 扫描空白分隔 token，若是存在的本地文件且扩展名匹配图片格式，剔除并收集。
-/// WebUI 用户在消息里粘贴图片路径时（如 "描述这张图 /tmp/x.png"），自动带
-/// Attachment 走 vision 路径。
-fn extract_image_paths_from(input: &str, exts: &[&str]) -> (String, Vec<String>) {
-    let mut image_paths = Vec::new();
-    let mut remaining: Vec<&str> = Vec::new();
-    for token in input.split_whitespace() {
-        let lower = token.to_ascii_lowercase();
-        let is_image = exts.iter().any(|e| lower.ends_with(&format!(".{e}")))
-            && std::path::Path::new(token).exists();
-        if is_image {
-            image_paths.push(token.to_string());
-        } else {
-            remaining.push(token);
-        }
-    }
-    (remaining.join(" "), image_paths)
 }

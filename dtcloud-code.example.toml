@@ -80,3 +80,15 @@ deny_paths       = []           # explicit deny: no read AND no write in EVERY m
 # events: pre_tool_use | post_tool_use | user_prompt_submit | session_start |
 #         session_end | notification. Hook receives JSON context on stdin;
 # pre_tool_use may print {"action":"block","reason":"..."} to veto.
+
+# Feishu (飞书) Bot: dtcode feishu 子命令的凭证。
+# [feishu]
+# app_id = "cli_xxx"                # 或环境变量 FEISHU_APP_ID
+# app_secret = "xxx"                # 或环境变量 FEISHU_APP_SECRET
+# verification_token = "xxx"        # 事件订阅 Verification Token（强烈建议配置，
+#                                   # 否则 webhook 不校验事件来源）；
+#                                   # 或环境变量 FEISHU_VERIFICATION_TOKEN
+#
+# 企业微信 Bot: dtcode wecom 需要 WECOM_WEBHOOK_URL（回复用），
+# 另建议设置 WECOM_CALLBACK_TOKEN 环境变量（回调共享 token，
+# 中转方在回调 URL 携带 ?token=<相同值>）。

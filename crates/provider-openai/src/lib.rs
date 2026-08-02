@@ -164,18 +164,15 @@ impl OpenAiProvider {
                     let mut parts: Vec<serde_json::Value> =
                         vec![serde_json::json!({"type": "text", "text": msg.content})];
                     for att in &msg.attachments {
-                        match att {
-                            dtcloud_code_core::message::Attachment::Image { path, .. } => {
-                                if let Some(image_url) = resolve_image_for_openai(path) {
-                                    parts.push(serde_json::json!({
-                                        "type": "image_url",
-                                        "image_url": { "url": image_url }
-                                    }));
-                                }
+                        // Audio/File 暂不在 OpenAI content_parts 里传输（各厂商
+                        // 格式不一，留给后续；当前只让 vision 落地）。
+                        if let dtcloud_code_core::message::Attachment::Image { path, .. } = att {
+                            if let Some(image_url) = resolve_image_for_openai(path) {
+                                parts.push(serde_json::json!({
+                                    "type": "image_url",
+                                    "image_url": { "url": image_url }
+                                }));
                             }
-                            // Audio/File 暂不在 OpenAI content_parts 里传输（各厂商
-                            // 格式不一，留给后续；当前只让 vision 落地）。
-                            _ => {}
                         }
                     }
                     if parts.len() > 1 {
@@ -256,7 +253,7 @@ fn resolve_image_for_openai(path: &str) -> Option<String> {
 /// 最小 base64 编码（避免引入新依赖；标准字母表，无换行）。
 fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = chunk.get(1).copied().unwrap_or(0) as u32;

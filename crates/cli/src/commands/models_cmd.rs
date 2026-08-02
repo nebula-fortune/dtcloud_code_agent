@@ -124,8 +124,8 @@ fn print_all_presets() {
     );
     // 表头
     println!(
-        "  {:<20} {:<8} {:<6} {:<6} {:<6} {:<8} {:<8} {:<4} {}",
-        "模型", "tier", "vision", "tool", "reason", "ctx_win", "cost", "rel", "擅长"
+        "  {:<20} {:<8} {:<6} {:<6} {:<6} {:<8} {:<8} {:<4} 擅长",
+        "模型", "tier", "vision", "tool", "reason", "ctx_win", "cost", "rel"
     );
     println!("  {}", "─".repeat(90));
     for (name, _desc) in &presets {

@@ -498,12 +498,12 @@ pub fn run_auto_calibration(
     // 3. 收集涉及的模型名，从 preset 能力卡 + 覆盖文件加载当前状态
     let models: std::collections::HashSet<&str> = patches
         .iter()
-        .filter_map(|p| match p {
+        .map(|p| match p {
             CapabilityPatch::Reliability { model, .. }
             | CapabilityPatch::ContextWindow { model, .. }
             | CapabilityPatch::DisableCapability { model, .. }
             | CapabilityPatch::EnableCapability { model, .. }
-            | CapabilityPatch::MaxTier { model, .. } => Some(model.as_str()),
+            | CapabilityPatch::MaxTier { model, .. } => model.as_str(),
         })
         .collect();
 

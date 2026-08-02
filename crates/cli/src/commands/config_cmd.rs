@@ -201,7 +201,7 @@ fn remove_toml_section(content: &str, section: &str) -> String {
         if skipping {
             // 遇到下一个 [section] 或空行后非段内内容则停止跳过
             if trimmed.starts_with('[')
-                || (trimmed.is_empty() && lines.peek().map_or(false, |l| l.trim().starts_with('[')))
+                || (trimmed.is_empty() && lines.peek().is_some_and(|l| l.trim().starts_with('[')))
             {
                 skipping = false;
                 out.push_str(line);
@@ -980,13 +980,10 @@ async fn update_preset_overrides() {
                 Err(_) => eprintln!("  （文件不存在）"),
             }
         }
-        2 => {
-            if confirm("  确认清空所有覆盖（回退到内置 preset）？", true) {
-                match capabilities::save_preset_overrides(&capabilities::PresetOverrides::default())
-                {
-                    Ok(_) => eprintln!("  ✅ 已清空覆盖"),
-                    Err(e) => eprintln!("  ⚠️ 失败: {e}"),
-                }
+        2 if confirm("  确认清空所有覆盖（回退到内置 preset）？", true) => {
+            match capabilities::save_preset_overrides(&capabilities::PresetOverrides::default()) {
+                Ok(_) => eprintln!("  ✅ 已清空覆盖"),
+                Err(e) => eprintln!("  ⚠️ 失败: {e}"),
             }
         }
         _ => {}

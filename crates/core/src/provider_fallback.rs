@@ -180,7 +180,7 @@ impl FallbackProvider {
         for e in &entries {
             health.insert(e.provider.name().to_string(), ProviderHealth::default());
         }
-        let mut fp = Self {
+        let fp = Self {
             chain: entries,
             health: Mutex::new(health),
             config,

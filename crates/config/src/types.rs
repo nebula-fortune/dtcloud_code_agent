@@ -279,6 +279,11 @@ pub struct FeishuConfig {
     /// 飞书应用 App Secret（飞书开放平台管理后台获取）。
     #[serde(default)]
     pub app_secret: String,
+    /// 事件订阅的 Verification Token（飞书开放平台「事件订阅」页获取）。
+    /// 配置后 webhook 会校验每个事件的 token，拒绝伪造请求；
+    /// 留空则不做校验（启动时会打印警告）。
+    #[serde(default)]
+    pub verification_token: String,
 }
 
 /// A provider entry in config.

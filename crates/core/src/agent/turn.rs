@@ -1,6 +1,6 @@
 //! The agent turn: the main loop that drives provider → tool calls → ... → finish.
 //!
-//! Single entry point: [`Agent::run`] (which scopes `Agent::run_inner` under
+//! Single entry point: [`Agent::run`] (which scopes `Agent::run_inner_opt` under
 //! the `SESSION_ID` task-local so concurrent agents in serve/feishu don't
 //! see each other's session ids). This file is the per-turn state machine:
 //!
@@ -21,16 +21,7 @@ use crate::message::Message;
 use crate::provider::Request;
 
 impl Agent {
-    /// The per-turn agent loop. See module docs for the full protocol.
-    ///
-    /// `input` 是本轮用户输入文本。`pre_pushed` 为 true 时表示调用方已把
-    /// 带附件的 user 消息 push 进 session（阶段 32 的 `run_with_attachments`
-    /// 路径），本函数跳过重复 push + hook gate（附件消息已构造完成）。
-    pub(crate) async fn run_inner(&mut self, input: &str) -> Result<()> {
-        self.run_inner_opt(input, false).await
-    }
-
-    /// `run_inner` 的可配置版本：`pre_pushed=true` 时跳过 user 消息构造+push
+    /// 每轮 agent 循环的实现：`pre_pushed=true` 时跳过 user 消息构造+push
     /// （调用方已 push 了带附件的消息）。
     pub(crate) async fn run_inner_opt(&mut self, input: &str, pre_pushed: bool) -> Result<()> {
         if pre_pushed {

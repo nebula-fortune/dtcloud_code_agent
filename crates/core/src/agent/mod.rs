@@ -605,15 +605,13 @@ impl Agent {
                             "后台能力升级探测完成，部分能力位可能已恢复"
                         );
                         // 把探测后的能力卡写回 preset_overrides，让恢复生效
-                        let mut overrides = match crate::capabilities::preset_overrides_path()
+                        let mut overrides = crate::capabilities::preset_overrides_path()
                             .and_then(|p| std::fs::read_to_string(&p).ok())
                             .and_then(|s| {
                                 serde_json::from_str::<crate::capabilities::PresetOverrides>(&s)
                                     .ok()
-                            }) {
-                            Some(o) => o,
-                            None => crate::capabilities::PresetOverrides::default(),
-                        };
+                            })
+                            .unwrap_or_default();
                         for (name, caps) in &candidates {
                             overrides.overrides.insert(name.clone(), caps.clone());
                         }
@@ -1066,6 +1064,29 @@ impl Agent {
         let tokens = (chars / 4) as u32;
         (self.session.len(), tokens)
     }
+}
+
+/// 阶段 34：判断两个 prompt 是否"高度相似"（用户重试同一任务）。
+///
+/// 启发式：归一化（小写 + 去 whitespace + 去标点）后，若完全相同或一方是另一方
+/// 的前缀（用户微调重试），判为相似。用于 `user_followup = Retry` 检测。
+fn prompts_similar(a: &str, b: &str) -> bool {
+    fn normalize(s: &str) -> String {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    let na = normalize(a);
+    let nb = normalize(b);
+    if na == nb {
+        return true;
+    }
+    // 一方是另一方前缀（用户微调重试，如加了"再试一次"）
+    na.starts_with(&nb) || nb.starts_with(&na)
 }
 
 #[cfg(test)]
@@ -2038,27 +2059,4 @@ mod tests {
              (sub_agent's Arc is a clone of the parent's, not a fresh one)"
         );
     }
-}
-
-/// 阶段 34：判断两个 prompt 是否"高度相似"（用户重试同一任务）。
-///
-/// 启发式：归一化（小写 + 去 whitespace + 去标点）后，若完全相同或一方是另一方
-/// 的前缀（用户微调重试），判为相似。用于 `user_followup = Retry` 检测。
-fn prompts_similar(a: &str, b: &str) -> bool {
-    fn normalize(s: &str) -> String {
-        s.to_lowercase()
-            .chars()
-            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-    let na = normalize(a);
-    let nb = normalize(b);
-    if na == nb {
-        return true;
-    }
-    // 一方是另一方前缀（用户微调重试，如加了"再试一次"）
-    na.starts_with(&nb) || nb.starts_with(&na)
 }

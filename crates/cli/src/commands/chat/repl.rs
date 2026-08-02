@@ -225,14 +225,13 @@ pub(super) async fn run_repl(
             match dtcloud_code_permission::parse_mode_command(args) {
                 Ok(Some(preset)) => {
                     current_sandbox_mode = preset.sandbox;
-                    let gate =
-                        build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
+                    let gate = build_permission_gate(config, yolo, preset.approval, preset.sandbox);
                     let sb = super::super::build_sandbox_with_extras(
-                        &config,
+                        config,
                         preset.sandbox,
                         &extra_dirs,
                     );
-                    let net = super::super::build_network_sandbox(&config, preset.sandbox);
+                    let net = super::super::build_network_sandbox(config, preset.sandbox);
                     {
                         let fg = match state.fg_agent().await {
                             Ok(a) => a,
@@ -273,17 +272,17 @@ pub(super) async fn run_repl(
                 Ok(Some(identity)) => {
                     current_sandbox_mode = identity.preset.sandbox;
                     let gate = build_permission_gate(
-                        &config,
+                        config,
                         yolo,
                         identity.preset.approval,
                         identity.preset.sandbox,
                     );
                     let sb = super::super::build_sandbox_with_extras(
-                        &config,
+                        config,
                         identity.preset.sandbox,
                         &extra_dirs,
                     );
-                    let net = super::super::build_network_sandbox(&config, identity.preset.sandbox);
+                    let net = super::super::build_network_sandbox(config, identity.preset.sandbox);
                     let fg = match state.fg_agent().await {
                         Ok(a) => a,
                         Err(e) => {
@@ -374,7 +373,7 @@ pub(super) async fn run_repl(
                             Ok(fg) => {
                                 apply_owned_identity(
                                     ident,
-                                    &config,
+                                    config,
                                     yolo,
                                     &extra_dirs,
                                     &fg,
@@ -436,10 +435,10 @@ pub(super) async fn run_repl(
                 let preset = dtcloud_code_permission::ModePreset::by_name("build")
                     .expect("build preset always exists");
                 current_sandbox_mode = preset.sandbox;
-                let gate = build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
+                let gate = build_permission_gate(config, yolo, preset.approval, preset.sandbox);
                 let sb =
-                    super::super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
-                let net = super::super::build_network_sandbox(&config, preset.sandbox);
+                    super::super::build_sandbox_with_extras(config, preset.sandbox, &extra_dirs);
+                let net = super::super::build_network_sandbox(config, preset.sandbox);
                 let fg = match state.fg_agent().await {
                     Ok(a) => a,
                     Err(e) => {
@@ -463,9 +462,9 @@ pub(super) async fn run_repl(
             let preset = dtcloud_code_permission::ModePreset::by_name("plan")
                 .expect("plan preset always exists");
             current_sandbox_mode = preset.sandbox;
-            let gate = build_permission_gate(&config, yolo, preset.approval, preset.sandbox);
-            let sb = super::super::build_sandbox_with_extras(&config, preset.sandbox, &extra_dirs);
-            let net = super::super::build_network_sandbox(&config, preset.sandbox);
+            let gate = build_permission_gate(config, yolo, preset.approval, preset.sandbox);
+            let sb = super::super::build_sandbox_with_extras(config, preset.sandbox, &extra_dirs);
+            let net = super::super::build_network_sandbox(config, preset.sandbox);
             {
                 let fg = match state.fg_agent().await {
                     Ok(a) => a,
@@ -564,7 +563,7 @@ pub(super) async fn run_repl(
                             } else {
                                 extra_dirs.push(canonical.clone());
                                 let sb = super::super::build_sandbox_with_extras(
-                                    &config,
+                                    config,
                                     current_sandbox_mode,
                                     &extra_dirs,
                                 );
