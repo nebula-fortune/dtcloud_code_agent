@@ -1,0 +1,295 @@
+# DTCloud Code Agent Release Pipeline (Gitee Go)
+#
+# 跨平台自动发布：推送 `v*.*.*` tag 时触发，构建 7 个产物（CLI 4 平台 +
+# Desktop 3 平台）并统一上传到 Gitee Release。
+#
+# 文件位置：`.gitee/pipeline.yml`（Gitee Go 官方约定路径）
+# 触发规则：triggers.push.tags.match（与 GitHub Actions 的 on:push:tags 等价）
+#
+# 平台支持说明（Gitee Go 执行机限制）：
+# - ✅ Linux x64：Gitee Go 自带 linux 执行机，Rust target `x86_64-unknown-linux-gnu`
+#               可直接 `apt-get install -y mingw-w64` 交叉编译 Windows CLI；
+# - ⚠ macOS / Windows Desktop：Gitee Go 普通版只有 Linux 执行机，需企业版或
+#                              自托管 runner 才能跑 `tauri build`。当前 stage
+#                              保留为占位（步骤会失败但不影响 Linux 产物上传）。
+#
+# 与 `crates/cli/src/commands/self_update.rs` 中 REPO_OWNER/REPO_NAME + bin_name
+# 的 release_list 命名一致：CLI 资产 = `dtcode-<triple>.{tar.gz | zip}`。
+
+version: '1.0'
+name: release
+displayName: DTCloud Code Agent Release
+
+# ──── 触发条件 ────
+# 仅 `v*.*.*` tag 触发；rc/alpha/beta 预发布 tag 排除
+triggers:
+  push:
+    tags:
+      include:
+        - "v*"
+      exclude:
+        - "*-rc.*"
+        - "*-alpha.*"
+        - "*-beta.*"
+
+# ──── 全局环境变量 ────
+env:
+  global:
+    - CARGO_TERM_COLOR=always
+    - RUSTFLAGS=-D warnings
+    - RUSTUP_MAX_RETRIES=5
+
+# ──── 阶段列表 ────
+# Gitee Go 不支持 matrix，每个平台单独写一个 stage。
+stages:
+  # ============================================================
+  # 阶段 1：解析 tag → 版本号
+  # ============================================================
+  - stage: resolve-version
+    displayName: 解析版本号
+    steps:
+      - step: build@shell
+        name: parse_tag
+        displayName: 从 GIT_TAG 解析 semver
+        image: alpine:3.19
+        commands:
+          - apk add --no-cache git bash
+          - echo "GIT_TAG=${GIT_TAG:-unknown}"
+          - VERSION=${GIT_TAG#v}
+          - echo "VERSION=${VERSION}"
+          - echo "${VERSION}" > .version
+        artifacts:
+          - name: VERSION_FILE
+            path:
+              - .version
+
+  # ============================================================
+  # 阶段 2a：构建 CLI（Linux 主战场；交叉编译 Windows）
+  # ============================================================
+  - stage: build-cli-linux
+    displayName: 构建 CLI (Linux x64)
+    depends_on:
+      - resolve-version
+    steps:
+      - step: build@shell
+        name: build_cli_linux
+        displayName: cargo build --profile release-lto (Linux)
+        image: rust:1.85
+        commands:
+          - apt-get update && apt-get install -y -q mingw-w64
+          - cargo build --profile release-lto --bin dtcode
+          - mkdir -p dtcode
+          - cp target/release-lto/dtcode dtcode/dtcode
+          - tar -czf dtcode-x86_64-unknown-linux-gnu.tar.gz -C . dtcode
+          - ls -lh dtcode-x86_64-unknown-linux-gnu.tar.gz
+        artifacts:
+          - name: CLI_LINUX_X64
+            path:
+              - dtcode-x86_64-unknown-linux-gnu.tar.gz
+
+      - step: build@shell
+        name: build_cli_windows_gnu
+        displayName: 交叉编译 CLI (Windows x64 via mingw)
+        image: rust:1.85
+        commands:
+          - apt-get update && apt-get install -y -q mingw-w64
+          - rustup target add x86_64-pc-windows-gnu
+          - cargo build --profile release-lto --bin dtcode --target x86_64-pc-windows-gnu
+          - mkdir -p dtcode && cp target/x86_64-pc-windows-gnu/release-lto/dtcode.exe dtcode/dtcode.exe
+          - 7z a dtcode-x86_64-pc-windows-gnu.zip dtcode/dtcode.exe || (
+              (cd dtcode && zip -r ../dtcode-x86_64-pc-windows-gnu.zip dtcode.exe)
+            )
+          - ls -lh dtcode-x86_64-pc-windows-gnu.zip
+        artifacts:
+          - name: CLI_WINDOWS_X64
+            path:
+              - dtcode-x86_64-pc-windows-gnu.zip
+
+  # ============================================================
+  # 阶段 2b：构建 CLI（macOS；需 Gitee Go 企业版 / 自托管 runner）
+  # ============================================================
+  - stage: build-cli-macos
+    displayName: 构建 CLI (macOS — 需 macOS runner)
+    depends_on:
+      - resolve-version
+    when:
+      # 允许失败：缺少 macOS 执行机时跳过，不阻塞 Linux 产物上传
+      allow_failure: true
+    steps:
+      - step: build@shell
+        name: build_cli_macos_x64
+        displayName: macOS x64 (Intel)
+        image: rust:1.85
+        os: macos
+        commands:
+          - cargo build --profile release-lto --bin dtcode
+          - mkdir -p dtcode && cp target/release-lto/dtcode dtcode/dtcode
+          - tar -czf dtcode-x86_64-apple-darwin.tar.gz -C . dtcode
+        artifacts:
+          - name: CLI_MACOS_X64
+            path:
+              - dtcode-x86_64-apple-darwin.tar.gz
+
+      - step: build@shell
+        name: build_cli_macos_arm64
+        displayName: macOS arm64 (Apple Silicon)
+        image: rust:1.85
+        os: macos
+        commands:
+          - rustup target add aarch64-apple-darwin
+          - cargo build --profile release-lto --bin dtcode --target aarch64-apple-darwin
+          - mkdir -p dtcode && cp target/aarch64-apple-darwin/release-lto/dtcode dtcode/dtcode
+          - tar -czf dtcode-aarch64-apple-darwin.tar.gz -C . dtcode
+        artifacts:
+          - name: CLI_MACOS_ARM64
+            path:
+              - dtcode-aarch64-apple-darwin.tar.gz
+
+  # ============================================================
+  # 阶段 3a：构建 Desktop（Linux 主战场）
+  # ============================================================
+  - stage: build-desktop-linux
+    displayName: 构建 Desktop (Linux — .AppImage / .deb)
+    depends_on:
+      - resolve-version
+    steps:
+      - step: build@shell
+        name: build_desktop_linux
+        displayName: tauri build (Linux x64)
+        image: rust:1.85
+        commands:
+          - apt-get update && apt-get install -y -q
+              libwebkit2gtk-4.1-dev libsoup-3.0-dev libxdo-dev libssl-dev
+              libayatana-appindicator3-dev librsvg2-dev patchelf nodejs npm
+          - rustup target add x86_64-unknown-linux-gnu
+          - cd desktop && npm ci || npm install
+          - cd desktop && npx tauri build --target x86_64-unknown-linux-gnu
+          - ls -lh desktop/src-tauri/target/x86_64-unknown-linux-gnu/release-lto/bundle/
+        artifacts:
+          - name: DESKTOP_LINUX_BUNDLES
+            path:
+              - desktop/src-tauri/target/x86_64-unknown-linux-gnu/release-lto/bundle/**
+
+  # ============================================================
+  # 阶段 3b：构建 Desktop（macOS / Windows — 需对应 runner）
+  # ============================================================
+  - stage: build-desktop-macos
+    displayName: 构建 Desktop (macOS — 需 macOS runner)
+    depends_on:
+      - resolve-version
+    when:
+      allow_failure: true
+    steps:
+      - step: build@shell
+        name: build_desktop_macos
+        displayName: tauri build (macOS universal)
+        image: rust:1.85
+        os: macos
+        commands:
+          - rustup target add universal-apple-darwin
+          - cd desktop && npm ci || npm install
+          - cd desktop && npx tauri build --target universal-apple-darwin
+        artifacts:
+          - name: DESKTOP_MACOS_BUNDLES
+            path:
+              - desktop/src-tauri/target/universal-apple-darwin/release-lto/bundle/**
+
+  - stage: build-desktop-windows
+    displayName: 构建 Desktop (Windows — 需 Windows runner)
+    depends_on:
+      - resolve-version
+    when:
+      allow_failure: true
+    steps:
+      - step: build@shell
+        name: build_desktop_windows
+        displayName: tauri build (Windows x64)
+        image: rust:1.85
+        os: windows
+        commands:
+          - rustup default stable-x86_64-pc-windows-msvc
+          - rustup target add x86_64-pc-windows-msvc
+          - cd desktop && npm ci || npm install
+          - cd desktop && npx tauri build --target x86_64-pc-windows-msvc
+        artifacts:
+          - name: DESKTOP_WINDOWS_BUNDLES
+            path:
+              - desktop/src-tauri/target/x86_64-pc-windows-msvc/release-lto/bundle/**
+
+  # ============================================================
+  # 阶段 4：聚合所有产物 → 上传到 Gitee Release
+  # ============================================================
+  - stage: publish-release
+    displayName: 聚合产物 + 发布到 Gitee Release
+    depends_on:
+      - build-cli-linux
+      - build-cli-macos
+      - build-desktop-linux
+      - build-desktop-macos
+      - build-desktop-windows
+    steps:
+      - step: build@shell
+        name: sha256sum_artifacts
+        displayName: 生成 SHA-256SUMS
+        image: alpine:3.19
+        commands:
+          - apk add --no-cache bash coreutils findutils
+          - find . -type f
+              \( -name 'dtcode-*.tar.gz' -o -name 'dtcode-*.zip'
+              -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi'
+              -o -name '*.exe' -o -name '*.sig' -o -name '*.deb' \)
+              -print0 | sort -z | xargs -0 sha256sum > SHA-256SUMS
+          - cat SHA-256SUMS
+        artifacts:
+          - name: SHA256SUMS
+            path:
+              - SHA-256SUMS
+
+      # 用 `step: publish@general_artifacts` 上传到 Gitee 制品库，
+      # 然后用 Gitee Release API 把制品附加到对应 tag 的 Release。
+      - step: publish@general_artifacts
+        name: upload_to_release
+        displayName: 上传所有产物到 Gitee Release
+        dependArtifact:
+          - CLI_LINUX_X64
+          - CLI_WINDOWS_X64
+          - CLI_MACOS_X64
+          - CLI_MACOS_ARM64
+          - DESKTOP_LINUX_BUNDLES
+          - DESKTOP_MACOS_BUNDLES
+          - DESKTOP_WINDOWS_BUNDLES
+          - SHA256SUMS
+        artifactName: dtcloud-code-agent-${VERSION}
+        # Gitee Go 发布步骤会调用 release API 把 artifactName 包内所有制品
+        # 附加到当前 tag 对应的 Release 上；若 Release 不存在则自动创建。
+        params:
+          release_title: "DTCloud Code Agent ${GIT_TAG}"
+          release_body: |
+            ## DTCloud Code Agent ${GIT_TAG}
+
+            ### 安装
+
+            **Linux**:
+            ```bash
+            curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${GIT_TAG}/dtcode-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin
+            ```
+
+            **macOS** (Homebrew):
+            ```bash
+            brew install dtcloud
+            ```
+
+            **Windows** (PowerShell):
+            ```powershell
+            iwr https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${GIT_TAG}/dtcode-x86_64-pc-windows-gnu.zip -OutFile dtcode.zip
+            Expand-Archive dtcode.zip -DestinationPath $env:LOCALAPPDATA\dtcloud\bin
+            ```
+
+            ### 自更新
+
+            - **CLI**: `dtcode update-self`（Linux / macOS / Windows 全支持）
+            - **Desktop**: 启动时自动检查 + 横幅提示
+
+            ### 校验
+
+            见 `SHA-256SUMS` 附件。
