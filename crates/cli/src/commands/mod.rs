@@ -13,6 +13,7 @@ pub mod init;
 pub mod login;
 pub mod models_cmd;
 pub mod plugin;
+pub mod self_update;
 pub mod plugin_tools;
 mod prompts;
 mod provider_setup;

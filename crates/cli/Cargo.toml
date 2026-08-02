@@ -50,6 +50,10 @@ base64 = "0.22"
 async-trait = { workspace = true }
 qrcode = { version = "0.14", default-features = false }
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+# CLI 自身自更新：支持 Gitee / GitHub 两个后端（项目主仓在 Gitee，镜像在 GitHub）。
+# self_update 0.44 起所有 backend（Gitee/GitHub/GitLab/S3）默认包含，无 feature gate；
+# `reqwest` + `rustls` 用于自更新内部 http_client::get（必须有一个 HTTP client feature）。
+self_update = { version = "0.44", default-features = false, features = ["reqwest", "rustls", "archive-tar", "compression-flate2", "compression-zip-deflate"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

@@ -5,6 +5,65 @@ mod tui;
 mod webui;
 
 use clap::{CommandFactory, Parser};
+use std::sync::Once;
+use std::time::Duration;
+
+/// 在后台 tokio 任务中执行 CLI 自更新检查。
+///
+/// 设计要点（跨 Linux / macOS / Windows）：
+/// - **非阻塞**：`tokio::spawn` + `tokio::time::sleep` 延迟 3 秒，避免与主命令争抢启动资源；
+/// - **24 小时节流**：状态写到 `~/.dtcloud-code/.last-self-update-check`，
+///   节流窗口内直接跳过，不打扰用户；
+/// - **可关闭**：`DTCLOUD_SELF_UPDATE_CHECK=0` 或 `NO_UPDATE_CHECK=1` 完全跳过；
+/// - **平台无关**：实际 in-place 替换由 `self_update` crate 内部处理
+///   （Windows 走 self_replace：先写 `dtcode.exe.new` 再原子 rename；
+///    macOS / Linux 走 `std::fs::rename`）；这里只触发检查，不直接替换；
+/// - **失败静默**：任何网络/API 异常仅写一条 stderr warn，不影响主命令退出码。
+fn spawn_self_update_check() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        // 环境变量关闭
+        if std::env::var("DTCLOUD_SELF_UPDATE_CHECK")
+            .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+            .unwrap_or(false)
+            || std::env::var("NO_UPDATE_CHECK").is_ok()
+        {
+            return;
+        }
+        // 24 小时节流
+        let last_check_path = dtcloud_code_core::util::dtcloud_data_dir()
+            .map(|d| d.join(".last-self-update-check"));
+        if let Some(ref p) = last_check_path {
+            if let Ok(meta) = std::fs::metadata(p) {
+                if let Ok(modified) = meta.modified() {
+                    if let Ok(elapsed) = modified.elapsed() {
+                        if elapsed < Duration::from_secs(24 * 60 * 60) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        // 选择后端：默认 Gitee；用户设置了 GITHUB_ACTIONS / GitHub 凭证则走 GitHub
+        let use_github = std::env::var("DTCLOUD_USE_GITHUB_UPDATE")
+            .map(|v| v == "1")
+            .unwrap_or(false);
+
+        // 写入当前时间戳（即使后续检查失败，也算一次尝试 — 防止网络长时间故障时反复重试）
+        if let Some(ref p) = last_check_path {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(p, b"1");
+        }
+
+        // 后台执行：3 秒延迟让主命令先启动，再发起网络请求
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            commands::self_update::auto_check_in_background(use_github).await;
+        });
+    });
+}
 
 #[derive(Parser)]
 #[command(name = "dtcloud-code")]
@@ -315,6 +374,23 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// 仅查询 dtcode CLI 自身是否有新版本（不下载不安装）。
+    /// 跨 Linux / macOS / Windows。默认走 Gitee，`--github` 切到 GitHub 镜像。
+    CheckSelf {
+        /// 切到 GitHub 镜像（默认 Gitee）。
+        #[arg(long)]
+        github: bool,
+    },
+    /// 检查 + 下载 + in-place 替换 dtcode CLI 自身。
+    /// 跨 Linux / macOS / Windows；Windows 走 self_replace，macOS/Linux 走 rename。
+    UpdateSelf {
+        /// 切到 GitHub 镜像（默认 Gitee）。
+        #[arg(long)]
+        github: bool,
+        /// 跳过交互确认（非交互式 / CI 模式）。
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 #[tokio::main]
@@ -349,6 +425,19 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
+
+    // ── 后台自更新检查（仅普通命令触发；update/check-self/update-self 跳过，
+    //    避免「更新过程中又检查更新」的递归）───────────────────────
+    if !matches!(
+        cli.command.as_ref(),
+        Some(Commands::Update { .. })
+            | Some(Commands::CheckSelf { .. })
+            | Some(Commands::UpdateSelf { .. })
+            | Some(Commands::Completions { .. })
+            | Some(Commands::Doctor)
+    ) {
+        spawn_self_update_check();
+    }
 
     // Resolve the effective sandbox mode + approval policy. `--yolo` is a
     // shorthand for `--sandbox danger-full-access --ask-for-approval never`
@@ -665,6 +754,12 @@ async fn main() -> anyhow::Result<()> {
                 project_root.as_deref(),
             )
             .await?;
+        }
+        Some(Commands::CheckSelf { github }) => {
+            commands::self_update::check_only(github).await?;
+        }
+        Some(Commands::UpdateSelf { github, yes }) => {
+            commands::self_update::apply_update(github, yes).await?;
         }
         Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
         Some(Commands::Completions { .. }) => {
