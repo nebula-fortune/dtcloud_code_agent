@@ -1,6 +1,6 @@
 //! 多任务并行命令。
 
-use crate::commands::agent::build_agent_components;
+use crate::commands::agent_components::build_agent_components;
 use crate::commands::state::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -81,7 +81,8 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
             max_subagent_depth: 1,
             context_window: 0,
             auto_mode: false,
-        quota: Default::default(),
+            quota: Default::default(),
+            guardian: Default::default(),
         };
 
         let (tx, mut rx) =

@@ -1,6 +1,6 @@
 //! SOLO 模式命令。
 
-use crate::commands::agent::build_agent_components;
+use crate::commands::agent_components::build_agent_components;
 use crate::commands::state::AppState;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -90,6 +90,7 @@ async fn run_solo_planning(
         context_window: 0,
         auto_mode: false,
         quota: Default::default(),
+        guardian: Default::default(),
     };
 
     // 创建事件 channel

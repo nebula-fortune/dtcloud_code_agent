@@ -385,8 +385,12 @@ impl Default for PermissionsConfig {
 /// Agent configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
-    /// Max tool-call rounds (0 = unlimited).
-    #[serde(default)]
+    /// Max tool-call rounds per turn（默认 200 防御性上限；显式配 0 = 不限）。
+    ///
+    /// 默认设上限是为防 `auto_mode` + 模型失控循环无限烧 token——
+    /// 200 轮工具调用对正常任务已绰绰有余，触顶报 `MaxStepsExceeded`
+    /// 比无限挂起更容易诊断。确有长任务需求时显式 `max_steps = 0`。
+    #[serde(default = "default_max_steps")]
     pub max_steps: u32,
     /// Planner model (optional, for two-model collaboration).
     #[serde(default)]
@@ -423,6 +427,10 @@ fn default_reasoning_language() -> String {
     "auto".to_string()
 }
 
+fn default_max_steps() -> u32 {
+    200
+}
+
 fn default_max_subagent_depth() -> u32 {
     1
 }
@@ -430,7 +438,7 @@ fn default_max_subagent_depth() -> u32 {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
-            max_steps: 0,
+            max_steps: default_max_steps(),
             planner_model: None,
             planner_max_steps: 0,
             reasoning_language: "auto".to_string(),
@@ -981,6 +989,16 @@ app_secret = "secret456"
         assert_eq!(secret, "env_secret");
         std::env::remove_var("FEISHU_APP_ID");
         std::env::remove_var("FEISHU_APP_SECRET");
+    }
+
+    #[test]
+    fn agent_max_steps_defaults_to_defensive_cap() {
+        // 缺省 → 200 防御性上限（防 auto_mode 失控无限烧 token）。
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.agent.max_steps, 200);
+        // 显式 0 = 不限（长任务逃生门）。
+        let c: Config = toml::from_str("[agent]\nmax_steps = 0").unwrap();
+        assert_eq!(c.agent.max_steps, 0);
     }
 
     #[test]

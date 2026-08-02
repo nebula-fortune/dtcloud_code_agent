@@ -87,6 +87,23 @@ jobs:
       - name: cargo-deny
         run: cargo deny check advisories licenses bans sources
 
+  desktop-backend:
+    name: Desktop Backend (cargo check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: SwatinEye/rust-cache@v2
+        with:
+          shared-key: ci-rust-desktop
+      - name: Install Rust toolchain
+        run: rustup update stable
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsoup-3.0-dev libwebkit2gtk-4.1-dev
+      - name: cargo check (desktop src-tauri)
+        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
+
   release:
     name: Release Build (${{ matrix.os }})
     strategy:

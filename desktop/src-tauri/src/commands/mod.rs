@@ -3,7 +3,7 @@
 //! 按领域拆分为多个子模块，此处统一声明并 re-export，
 //! 供 `lib.rs` 的 `generate_handler!` 引用。
 
-mod agent;
+mod agent_components;
 mod agents;
 mod chat;
 mod code_review;

@@ -92,3 +92,61 @@ deny_paths       = []           # explicit deny: no read AND no write in EVERY m
 # 企业微信 Bot: dtcode wecom 需要 WECOM_WEBHOOK_URL（回复用），
 # 另建议设置 WECOM_CALLBACK_TOKEN 环境变量（回调共享 token，
 # 中转方在回调 URL 携带 ?token=<相同值>）。
+
+# Agent 行为:
+# [agent]
+# max_steps = 200               # 每轮最大工具调用轮数（默认 200 防御性上限；
+#                               # 显式 0 = 不限，auto_mode 长任务用）
+# auto_mode = false             # true = 持续自评估直到任务完成
+# context_window = 0            # 有效 token 预算（0 = 32K 防御性下限）
+# max_subagent_depth = 1        # 子代理嵌套深度（0 = 禁用 subagent 工具）
+# reasoning_language = "auto"   # auto|zh|en
+
+# 网络出站沙箱（独立于文件沙箱的一条轴）:
+# [network]
+# mode = "restricted"           # enabled(默认全开)|restricted(白名单)|disabled(全禁)
+#                               # 留空 = 跟随 sandbox 模式（/mode plan 自动禁网）
+# allowed_schemes = ["https"]   # 空 = ["http", "https"]
+# allowed_hosts   = ["*.github.com", "crates.io"]   # glob，空 = 任意主机
+# denied_hosts    = ["*.internal.example.com"]      # 优先于 allowed
+
+# Goal Mode（长任务停止条件判定）:
+# [goal]
+# judge_enabled = false         # true = 独立 judge 模型验证目标达成，
+#                               # 防"乐观提前停止"（默认信任 agent 自判）
+# judge_model = ""              # 空 = 复用执行器 provider（省钱）；
+#                               # 生产建议配轻量模型避免主模型双倍成本
+
+# Auto-distill（会话启动时自动提炼重复工作流为 skill）:
+# [distill]
+# auto = false                  # true = 满足条件时后台自动跑 distill
+# interval_days = 30            # 两次自动 distill 的最小间隔
+
+# 模型路由（按任务类型选模型，无能力卡场景的旧版分类路由）:
+# [routing]
+# enabled = false
+# [routing.rules]
+# plan    = "deepseek-reasoner"   # 规划/架构任务
+# code    = "deepseek-chat"       # 编码任务
+# review  = "deepseek-reasoner"   # 审查任务
+# explain = "deepseek-chat"       # 解释/问答
+# default = "deepseek-chat"
+
+# 大工具输出落盘（managed output）: 超限输出写磁盘只回摘要:
+# [output]
+# retention_threshold_bytes = 0   # 0 = 关闭（默认）；如 65536
+# output_dir = "outputs"          # 相对 ~/.dtcloud-code/
+
+# 模型配额（按模型限窗口 token 用量）:
+# [quota]
+# quota_enforcement = false         # true = 触配额即拒绝调用
+# [quota.deepseek-chat]
+# window = "rolling"                # rolling|weekly
+# window_hours = 5
+# tokens_per_window = 200000
+
+# Webhook 通知（工具执行/session 事件外发 HTTP POST）:
+# [[webhooks.webhooks]]
+# url = "https://hooks.slack.com/services/xxx"
+# on = "post_tool_use"          # 可选: post_tool_use|session_start|session_end
+# matcher = "bash"              # 可选: 按工具名过滤

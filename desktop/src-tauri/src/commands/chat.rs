@@ -1,6 +1,6 @@
 //! AI 聊天命令。
 
-use crate::commands::agent::ensure_initialized;
+use crate::commands::agent_components::ensure_initialized;
 use crate::commands::state::{AppState, ChatMessage, ToolEvent};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
@@ -257,6 +257,7 @@ pub async fn chat_send(
         context_window: 0,
         auto_mode: false,
         quota: Default::default(),
+        guardian: Default::default(),
     };
 
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
@@ -296,6 +297,14 @@ pub async fn chat_send(
                 }
                 StreamEvent::Done => ("done", String::new()),
                 StreamEvent::Error(e) => ("error", e.clone()),
+                StreamEvent::Failover { from, to, reason } => (
+                    "failover",
+                    serde_json::json!({"from": from, "to": to, "reason": reason}).to_string(),
+                ),
+                StreamEvent::Routed { to, tier, gate } => (
+                    "routed",
+                    serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
+                ),
             };
             let _ = app_fwd.emit(
                 "chat-event",

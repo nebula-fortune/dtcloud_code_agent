@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-config"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dtcloud-code-config",
  "dtcloud-code-core",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-lsp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-memory"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dtcloud-code-core",
  "rusqlite",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-permission"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-plugin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-provider-claude"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dtcloud-code-core",
  "dtcloud-code-secrets",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-provider-openai"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dtcloud-code-core",
  "dtcloud-code-secrets",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-secrets"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "keyring",
  "thiserror 1.0.69",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-tool-builtin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "dtcloud-code-tool-codegraph"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "dtcloud-code-core",

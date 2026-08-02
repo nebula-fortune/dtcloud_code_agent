@@ -98,6 +98,10 @@ pub fn run() {
             commands::dtcloud_delete_module,
             commands::dtcloud_list_modules,
             commands::dtcloud_parse_manifest,
+            // DTCloud 环境初始化（前端 setup 向导调用）
+            commands::check_dtcloud_environment,
+            commands::setup_dtcloud_database,
+            commands::setup_dtcloud_framework,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

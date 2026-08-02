@@ -1,6 +1,6 @@
 //! Agent / Subagent 管理命令。
 
-use crate::commands::agent::build_agent_components;
+use crate::commands::agent_components::build_agent_components;
 use crate::commands::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -223,6 +223,7 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
         context_window: 0,
         auto_mode: false,
         quota: Default::default(),
+        guardian: Default::default(),
     };
 
     let (tx, mut rx) =

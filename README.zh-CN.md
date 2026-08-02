@@ -156,8 +156,8 @@ crates/
 ├── plugin/                 # MCP 客户端（stdio + streamable-http）
 ├── provider-openai/        # OpenAI 兼容流式实现（SSE）
 ├── secrets/               # api_key 统一获取（配置直写 → 环境变量 → OS Keyring）
-├── tool-builtin/          # 19 个内置工具
-└── tool-codegraph/        # 11 个代码智能工具（tree-sitter）
+├── tool-builtin/          # 27 个内置工具
+└── tool-codegraph/        # 12 个代码智能工具（tree-sitter）
 
 desktop/                    # Tauri v2 桌面应用
 ├── src-tauri/             # Rust 后端（Tauri 命令）
@@ -183,7 +183,7 @@ webui/                      # React + Vite Web 前端
 
 ### 内置工具
 
-跨两个 crate 共 24 个内置工具：
+跨两个 crate 共 39 个内置工具（`tool-builtin` 27 + `tool-codegraph` 12）：
 
 **核心文件/Shell 工具**（`tool-builtin`）：
 
@@ -198,11 +198,18 @@ webui/                      # React + Vite Web 前端
 | `glob` | 按 glob 模式查找文件 | ✅ |
 | `grep` | 按正则搜索文件内容 | ✅ |
 | `search_replace` | 多文件批量替换（正则 + 捕获组） | ❌ |
+| `apply_patch` | 应用 unified diff patch（hunk 定位 + 模糊匹配） | ❌ |
 | `change_dir` | 切换 agent 工作目录 | ❌ |
 | `auto_fix` | 运行 lint/typecheck → 解析错误 → 迭代修复 | ❌ |
+| `code_review` | 只读代码审查（git diff + 三优先级审查框架） | ✅ |
 | `read_image` | 读取图片 → base64 + 元数据（视觉模型） | ✅ |
+| `open_file` | 跨平台打开文件（xdg-open/open/wslview） | ❌ |
 | `remember`/`recall`/`forget` | 跨会话持久化记忆 | ❌ |
 | `use_skill` | 调用命名技能模板 | ✅ |
+| `todowrite` | 任务清单管理（树形 id + 持久化） | ❌ |
+| `subagent` | 派生子代理执行子任务（共享 sandbox/权限） | ❌ |
+| `ask_user` | agent 主动向用户提问 | ✅ |
+| `plan_exit` | Plan 模式退出信号（提交计划待批准） | ✅ |
 
 **代码图谱 + Web 工具**（`tool-codegraph`）：
 
@@ -218,6 +225,8 @@ webui/                      # React + Vite Web 前端
 | `blast_radius` | 变更影响分析（传递闭包） | ✅ |
 | `web_search` | 网页搜索 | ✅ |
 | `web_fetch` | 获取 URL → Markdown | ✅ |
+| `lsp_query` | LSP 查询（definition/hover/references/call_hierarchy/diagnostic） | ✅ |
+| `repo_map` | 仓库结构图（tree-sitter AST + PageRank + token 预算） | ✅ |
 
 ### 斜杠命令（`chat` 中）
 
@@ -286,7 +295,7 @@ CLI 会在启动时连接已配置的 stdio 与 streamable-HTTP MCP 服务，完
 
 ## DTCloud 模块开发工具链
 
-本智能体专门为 DTCloud 模块开发提供了 4 个专用工具（共 27 个内置工具）：
+本智能体专门为 DTCloud 模块开发提供了 4 个专用工具（计入上述 39 个内置工具）：
 
 | 工具 | 功能 |
 |------|------|

@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 工程质量与安全修复（2026-08-02）
+
+- **CI 修复**：`cargo fmt` 全量格式化（master 既有 620 处漂移）+ clippy 清零（`--all-targets --all-features -D warnings` 与 CI 门禁一致），删除死代码 `run_inner`
+- **Webhook 来源校验**：飞书 webhook 校验 Verification Token（v2 `header.token` / 旧版顶层 `token`，不匹配 401，`[feishu].verification_token` 或 `FEISHU_VERIFICATION_TOKEN`）；企微 webhook 支持 `WECOM_CALLBACK_TOKEN` 共享 token 校验（`?token=` query）。两者未配置时启动打印警告（fail-open 不破坏现有部署）
+- **SSE 流 idle 超时**：`sse_line_stream_with_idle_timeout()`（默认 120s chunk 间静默超时），修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`，两个 provider 均接入
+- **`max_steps` 防御性默认**：缺省 200 轮（原 0=不限，防 `auto_mode` 失控无限烧 token），显式 `max_steps = 0` 仍可不限制
+- **desktop 后端修复**：`commands/agent.rs` 改名残留的 `mod agent` 声明修正为 `agent_components`；4 处 `AgentConfig` 初始化补 `guardian` 字段；`StreamEvent::Failover/Routed` 两新事件接入桌面端转发；注册 3 个前端在调但未注册的 Tauri 命令（`check_dtcloud_environment` / `setup_dtcloud_database` / `setup_dtcloud_framework`）；CI 新增 desktop src-tauri `cargo check` job
+- **文档**：README.zh-CN 工具数更正为 39（tool-builtin 27 + codegraph 12）并补齐缺失工具行；`dtcloud-code.example.toml` 补 `[agent]`/`[network]`/`[goal]`/`[distill]`/`[routing]`/`[output]`/`[quota]`/`[webhooks]`/`[feishu]` 配置段
+
 ### 智能模型选择：能力漏斗路由 + 失败降级链 + 防误杀三层（2026-08-02）
 
 系统现在能根据任务难度 + 模型擅长 + 硬性能力（vision/tool_use 等）自动选择性价比最高的模型，调用失败时自动降级到备选，且三层防误杀机制确保额度/网络问题不会被误判为模型能力缺陷。
