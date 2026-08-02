@@ -150,6 +150,9 @@ pub struct Agent {
     pub(crate) total_cached_tokens: u32,
     /// Number of LLM rounds run across all turns (one provider stream per).
     pub(crate) total_rounds: u32,
+    /// Number of agent turns completed（阶段 21）。用于按 N 次 turn 触发一次
+    /// 自动校准（`run_auto_calibration`），避免每个 turn 都跑。
+    pub(crate) total_turns: u32,
     /// Number of tool calls executed across all turns.
     pub(crate) total_tool_calls: u32,
     // ─── per-turn state (5 fields) ───

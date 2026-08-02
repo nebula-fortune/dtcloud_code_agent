@@ -48,6 +48,7 @@ pub(crate) fn empty_state(
         total_completion_tokens: 0,
         total_cached_tokens: 0,
         total_rounds: 0,
+        total_turns: 0,
         total_tool_calls: 0,
         // per-turn state
         model_override: None,

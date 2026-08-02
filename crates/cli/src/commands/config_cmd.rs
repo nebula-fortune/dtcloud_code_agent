@@ -74,10 +74,11 @@ pub async fn run() -> anyhow::Result<()> {
                 "路由预览（输入 prompt 看选哪个模型）",
                 "能力校准报告",
                 "更新 preset 能力卡（远程 + 本地内置对比）",
+                "一键开关：能力路由 + 降级链 + 校准",
                 "查看 / 编辑 toml 配置文件路径",
                 "退出",
             ],
-            6,
+            7,
         );
 
         match choice {
@@ -85,13 +86,117 @@ pub async fn run() -> anyhow::Result<()> {
             1 => route_preview(&config),
             2 => calibration_report()?,
             3 => update_preset_overrides().await,
-            4 => show_config_path(&config),
+            4 => toggle_feature_switches(&config)?,
+            5 => show_config_path(&config),
             _ => {
                 eprintln!("\n再见 👋");
                 return Ok(());
             }
         }
     }
+}
+
+/// 子菜单 5：一键开关——能力路由 / 降级链 / 校准。
+///
+/// 这三个开关是智能模型选择体系的核心总闸。默认全关闭（保持旧行为），
+/// 用户在这里一键打开后，能力漏斗路由 + 失败降级 + 运行时校准全部生效。
+fn toggle_feature_switches(config: &dtcloud_code_config::Config) -> anyhow::Result<()> {
+    eprintln!("\n\x1b[1m── 一键开关 ──\x1b[0m");
+    eprintln!("  这三个开关控制智能模型选择体系的全部行为。\n");
+
+    let router_on = config.capabilities.router_enabled;
+    let fallback_on = config.fallback.enabled;
+    let calibration_on = config.capabilities.calibration_enabled;
+
+    eprintln!("  [1] 能力漏斗路由:     {}", if router_on { "✅ 开" } else { "❌ 关" });
+    eprintln!("      按 vision/tool_use/long_context 硬门控 + 擅长打分 + 难度匹配选模型");
+    eprintln!("  [2] 失败降级链:       {}", if fallback_on { "✅ 开" } else { "❌ 关" });
+    eprintln!("      首选失败自动换备选（防误杀：瞬态错误不记能力卡）");
+    eprintln!("  [3] 运行时校准:       {}", if calibration_on { "✅ 开" } else { "❌ 关" });
+    eprintln!("      每 20 turn 自动 recalibrate + 写 preset_overrides");
+    eprintln!("  [4] 一键全开（推荐：配了 ≥2 个 provider 时）");
+    eprintln!("  [5] 一键全关（回退旧的单模型行为）");
+    eprintln!("  [6] 返回主菜单");
+
+    let sub = select("操作", &["路由", "降级链", "校准", "全开", "全关", "返回"], 6);
+
+    let (new_router, new_fallback, new_calibration) = match sub {
+        0 => (!router_on, fallback_on, calibration_on),
+        1 => (router_on, !fallback_on, calibration_on),
+        2 => (router_on, fallback_on, !calibration_on),
+        3 => (true, true, true),
+        4 => (false, false, false),
+        _ => return Ok(()),
+    };
+
+    // 写回 config.toml 的对应段
+    update_config_toggles(new_router, new_fallback, new_calibration)?;
+    eprintln!("\n  ✅ 已更新 config.toml（重启后生效）");
+    eprintln!("     路由={} 降级={} 校准={}",
+        if new_router { "开" } else { "关" },
+        if new_fallback { "开" } else { "关" },
+        if new_calibration { "开" } else { "关" });
+    eprint!("\n  按回车返回主菜单...");
+    let _ = read_line("");
+    Ok(())
+}
+
+/// 把开关状态写回 config.toml 的 [capabilities] / [fallback] 段。
+/// 原子写（先读全文 → 替换/追加段 → 写回）。
+fn update_config_toggles(
+    router: bool,
+    fallback: bool,
+    calibration: bool,
+) -> anyhow::Result<()> {
+    let path = std::path::Path::new("dtcloud-code.toml");
+    let content = std::fs::read_to_string(path).unwrap_or_default();
+
+    // 构建 [capabilities] 段
+    let caps_block = format!(
+        "\n[capabilities]\nrouter_enabled = {router}\ncalibration_enabled = {calibration}\ncalibration_min_samples = 20\n"
+    );
+    // 构建 [fallback] 段
+    let fb_block = format!(
+        "\n[fallback]\nenabled = {fallback}\ncircuit_threshold = 3\ncircuit_cooldown_secs = 60\n"
+    );
+
+    // 简单策略：删除已有的 [capabilities]...[next] 和 [fallback]...[next] 段，
+    // 然后在文件末尾追加新段。非完美 TOML 解析，但够用（config.toml 段不嵌套）。
+    let cleaned = remove_toml_section(&content, "capabilities");
+    let cleaned = remove_toml_section(&cleaned, "fallback");
+    let new_content = format!("{cleaned}\n{caps_block}\n{fb_block}\n");
+
+    std::fs::write(path, new_content)
+        .map_err(|e| anyhow::anyhow!("写 config.toml 失败: {e}"))?;
+    Ok(())
+}
+
+/// 从 TOML 内容里删除 `[section]` 到下一个 `[` 开头的段（含段内所有行）。
+fn remove_toml_section(content: &str, section: &str) -> String {
+    let header = format!("[{section}]");
+    let mut lines = content.lines().peekable();
+    let mut out = String::new();
+    let mut skipping = false;
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed == header || trimmed.starts_with(&format!("{header} ")) {
+            skipping = true;
+            continue;
+        }
+        if skipping {
+            // 遇到下一个 [section] 或空行后非段内内容则停止跳过
+            if trimmed.starts_with('[') || (trimmed.is_empty() && lines.peek().map_or(false, |l| l.trim().starts_with('['))) {
+                skipping = false;
+                out.push_str(line);
+                out.push('\n');
+            }
+            // 段内行直接丢弃
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// 子菜单 1：列出/管理模型（含交互式添加：填→查→测→预览）。

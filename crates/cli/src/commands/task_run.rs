@@ -89,6 +89,12 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     // pattern as chat/serve/feishu/run — use the `Arc<UsageLog>` returned by
     // `setup_provider_and_registry`.
     agent = agent.with_quota_log(std::sync::Arc::clone(&setup.quota_log));
+    // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
+    agent = agent.with_capability_candidates(setup.capability_candidates.clone());
+    if let Some(log) = &setup.capability_log {
+        agent = agent.with_capability_log(std::sync::Arc::clone(log));
+    }
+    agent = agent.with_capabilities(config.capabilities.clone());
 
     // Wire sandbox / permission gate / network sandbox (non-interactive, like
     // feishu.rs). task-run reads arbitrary prompts from the queue dir, so it

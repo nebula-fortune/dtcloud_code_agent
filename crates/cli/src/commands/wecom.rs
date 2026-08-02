@@ -17,6 +17,10 @@ pub struct WecomAgentFactory {
     pub context_window: u32,
     pub auto_mode: bool,
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    /// 能力漏斗候选能力卡（阶段 20）。
+    pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
+    /// 能力数据采集日志（阶段 20）。None = 不采集。
+    pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
 }
 
 impl AgentFactory for WecomAgentFactory {
@@ -38,7 +42,15 @@ impl AgentFactory for WecomAgentFactory {
             agent_config,
         )
         .with_quota_log(Arc::clone(&self.quota_log))
-        .with_routing(self.config.routing.clone());
+        .with_routing(self.config.routing.clone())
+        // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
+        .with_capability_candidates(self.capability_candidates.clone())
+        .with_capabilities(self.config.capabilities.clone());
+        let mut agent = if let Some(log) = &self.capability_log {
+            agent.with_capability_log(Arc::clone(log))
+        } else {
+            agent
+        };
         Ok(agent)
     }
 }
@@ -71,14 +83,16 @@ pub async fn wecom(
     let config = Arc::new(config);
 
     let factory = WecomAgentFactory {
-        provider: setup.provider,
-        registry: setup.registry,
+        provider: setup.provider.clone(),
+        registry: setup.registry.clone(),
         config: Arc::clone(&config),
         max_steps: max_steps_override.unwrap_or(config.agent.max_steps),
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode,
-        quota_log: setup.quota_log,
+        quota_log: setup.quota_log.clone(),
+        capability_candidates: setup.capability_candidates.clone(),
+        capability_log: setup.capability_log.clone(),
     };
 
     let factory = Arc::new(factory);

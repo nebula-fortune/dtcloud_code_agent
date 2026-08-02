@@ -56,6 +56,8 @@ pub async fn webui(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota_log: Arc::clone(&quota_log),
+        capability_candidates: setup.capability_candidates.clone(),
+        capability_log: setup.capability_log.clone(),
     });
     let manager = Arc::new(
         dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),

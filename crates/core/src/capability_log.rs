@@ -415,6 +415,113 @@ pub fn apply_patches(
     }
 }
 
+/// 运行时自动校准闭环（阶段 21）。
+///
+/// 把前面阶段的零件串成完整闭环：
+/// 1. 读 capability_log.jsonl 全部样本
+/// 2. `recalibrate` 产出 patches（冷启动保护：样本不足返回空）
+/// 3. `apply_patches` 应用到内存能力卡（reliability/context_window/能力位翻转）
+/// 4. 把更新后的能力卡写入 `preset_overrides.json`（source=`runtime_calibration`）
+///
+/// ## 防误杀
+///
+/// - 只应用 reliability/context_window/DisableCapability/EnableCapability，
+///   MaxTier 需人工确认（apply_patches 内部已跳过）。
+/// - 样本不足时直接返回空，不校准（冷启动保护）。
+/// - 写 preset_overrides 是原子写（tmp + rename），不会半截损坏。
+///
+/// ## 触发时机
+///
+/// 调用方决定触发频率（建议每 N 个 turn 或每日一次）。本函数幂等——
+/// 多次调用结果一致（基于全量样本重算）。
+///
+/// `min_samples` 是每个模型校准所需的最少样本数（低于此值跳过该模型）。
+/// 返回应用的 patch 数（供日志统计）。0 = 无变更或样本不足。
+pub fn run_auto_calibration(
+    log_path: &std::path::Path,
+    min_samples: usize,
+) -> std::result::Result<usize, String> {
+    // 1. 读样本
+    let log = CapabilityLog::open(log_path);
+    let samples = log
+        .read_all()
+        .map_err(|e| format!("读取 capability_log 失败: {e}"))?;
+    if samples.len() < min_samples {
+        tracing::debug!(
+            total = samples.len(),
+            min = min_samples,
+            "自动校准：样本不足，跳过"
+        );
+        return Ok(0);
+    }
+
+    // 2. recalibrate 产出 patches
+    let (report, patches) = recalibrate(&samples, min_samples);
+    if patches.is_empty() {
+        tracing::debug!("自动校准：无 patch 产出，跳过写入");
+        return Ok(0);
+    }
+
+    // 3. 收集涉及的模型名，从 preset 能力卡 + 覆盖文件加载当前状态
+    let models: std::collections::HashSet<&str> = patches
+        .iter()
+        .filter_map(|p| match p {
+            CapabilityPatch::Reliability { model, .. }
+            | CapabilityPatch::ContextWindow { model, .. }
+            | CapabilityPatch::DisableCapability { model, .. }
+            | CapabilityPatch::EnableCapability { model, .. }
+            | CapabilityPatch::MaxTier { model, .. } => Some(model.as_str()),
+        })
+        .collect();
+
+    // 加载当前能力卡（preset 内置 + 已有覆盖）
+    let mut caps_map: std::collections::HashMap<String, crate::capabilities::ModelCapabilities> =
+        std::collections::HashMap::new();
+    for model in &models {
+        if let Some(c) = crate::capabilities::preset_capabilities(model) {
+            caps_map.insert((*model).to_string(), c);
+        }
+    }
+    if caps_map.is_empty() {
+        // 涉及的模型都没有 preset 能力卡——无法应用（用 default 不安全）
+        tracing::warn!("自动校准：涉及的模型无 preset 能力卡，跳过");
+        return Ok(0);
+    }
+
+    // 4. apply_patches 到内存
+    apply_patches(&mut caps_map, &patches);
+
+    // 5. 写入 preset_overrides.json（合并已有覆盖 + 本次更新）
+    let overrides_path = crate::capabilities::preset_overrides_path()
+        .ok_or_else(|| "$HOME 未设置，无法写 preset_overrides".to_string())?;
+    let mut existing = match std::fs::read_to_string(&overrides_path) {
+        Ok(content) => serde_json::from_str::<crate::capabilities::PresetOverrides>(&content)
+            .unwrap_or_default(),
+        Err(_) => crate::capabilities::PresetOverrides::default(),
+    };
+    // 合并：本次校准的模型覆盖已有
+    for (model, c) in caps_map {
+        existing.overrides.insert(model, c);
+    }
+    existing.source = "runtime_calibration".into();
+    existing.updated_at = Some(chrono::Utc::now());
+    existing.version = 1;
+
+    crate::capabilities::save_preset_overrides(&existing)?;
+
+    // 日志：应用的 patch 摘要
+    for s in &report.suggestions {
+        tracing::info!("自动校准建议: {s}");
+    }
+    tracing::info!(
+        patches_applied = patches.len(),
+        models_updated = models.len(),
+        "自动校准完成"
+    );
+
+    Ok(patches.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

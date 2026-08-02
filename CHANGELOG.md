@@ -48,6 +48,14 @@ All notable changes to this project will be documented in this file.
 - **阶段 17 能力升级主动探测**：`probe_capability_upgrade`——周期性对"被翻转成 false 且 evidence 显示 RuntimeVerified"的能力位重发探针；Confirmed 则 `record_capability_success`（连续 3 次才恢复，防假阳性）。解决供应商模型升级（如 glm-4 突然支持 vision）的能力卡滞后。
 - **阶段 18 交互式添加模型**：`manage_models` 从只读升级为可添加；流程 填（name/kind/base_url/model/api_key_env）→ 查（`probe_via_llm` 用已配 provider 查询）→ 测（`verify_with_probes` 可选探针）→ 预览（能力卡 + 路由预览"此模型会被用在什么场景"）→ 保存（写 config.toml）。
 
+**第三轮（阶段 20-25）**——全链路接线 + 自我进化闭环：
+
+- **阶段 20 provider_setup 全链路注入**：`ProviderSetup` 加 `capability_candidates` + `capability_log` 字段；`setup_provider_and_registry` 从已配置 provider 映射到 preset 能力卡构造候选列表 + 按 router_enabled/calibration_enabled 构造 log handle；chat/serve/feishu/wecom/task_run/webui/tui 全部 8 处工厂构造点注入 `with_capability_candidates` + `with_capability_log` + `with_capabilities`——让阶段 14/15 的 turn 级路由/采集真正生效（此前只在库里有，agent 没接上）。
+- **阶段 21 运行时自动校准闭环**：`run_auto_calibration` 函数串起 读 log → recalibrate → apply_patches → 写 preset_overrides 完整闭环；`Agent` 加 `total_turns` 计数器；`Agent::run` 每 20 turn 异步 spawn 触发校准（不阻塞主流程，幂等，冷启动保护）。
+- **阶段 22 周期性能力升级探测接入**：`Agent::run` 每 100 turn 触发 `probe_capability_upgrade`（比校准低频——探测消耗 token/配额）；只探测首选模型；探测后有恢复则写回 preset_overrides（source=`capability_upgrade_probe`）。
+- **阶段 23 quota_log 与 capability_log 联动**：`Agent::run` 采集层识别 `QuotaExceeded`（quota_log 检测到超配额，含 429 窗口耗尽如商汤 1500 次/5h），映射为 `RateLimited` 记入 `transient_error`（此前 `provider_kind()` 返回 None 会漏记）。
+- **阶段 24 dtcode config 一键开关**：主菜单加"一键开关：能力路由 + 降级链 + 校准"；`toggle_feature_switches` 支持单独切换路由/降级/校准 + 一键全开/全关；`update_config_toggles` 原子写回 config.toml 的 [capabilities]/[fallback] 段。
+
 ### Guardian + feishu 回复可靠性 + bash workdir（本轮）
 
 - **GuardianAssessment**: bash 执行前由 LLM 评估命令风险（low/medium/high/critical），`[guardian] enabled + block_at` 控制，评估失败 fail-open

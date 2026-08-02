@@ -80,6 +80,8 @@ mod tests {
             context_window: 0,
             auto_mode: false,
             quota_log,
+            capability_candidates: Vec::new(),
+            capability_log: None,
         });
         let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
         AppState {

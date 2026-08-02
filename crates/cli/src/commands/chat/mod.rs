@@ -29,6 +29,10 @@ pub struct ChatAgentFactory {
     /// `CheckQuota` tool in `setup_provider_and_registry`; sharing keeps the
     /// tool reads and the agent writes hitting the same file.
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    /// 能力漏斗候选能力卡（阶段 20）。空 Vec 时漏斗退化为用默认 provider。
+    pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
+    /// 能力数据采集日志（阶段 20）。None = 不采集。
+    pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
 }
 
 impl AgentFactory for ChatAgentFactory {
@@ -67,6 +71,13 @@ impl AgentFactory for ChatAgentFactory {
         // stream. `setup_provider_and_registry` builds the same handle, so
         // `/dev/null` fallback is already applied if HOME is unset.
         agent = agent.with_quota_log(Arc::clone(&self.quota_log));
+        // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置，
+        // 让 turn 级路由/采集真正生效。
+        agent = agent.with_capability_candidates(self.capability_candidates.clone());
+        if let Some(log) = &self.capability_log {
+            agent = agent.with_capability_log(Arc::clone(log));
+        }
+        agent = agent.with_capabilities(self.config.capabilities.clone());
         Ok(agent)
     }
 }
@@ -117,6 +128,9 @@ struct SessionManagerConfig {
     max_steps: Option<u32>,
     auto: bool,
     quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    /// 阶段 20：候选能力卡 + 采集日志（透传给 ChatAgentFactory）。
+    capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
+    capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
 }
 
 fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
@@ -129,6 +143,8 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         max_steps,
         auto,
         quota_log,
+        capability_candidates,
+        capability_log,
     } = options;
     let factory = Arc::new(ChatAgentFactory {
         provider,
@@ -141,6 +157,8 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota_log,
+        capability_candidates,
+        capability_log,
     });
     SessionManager::with_max_sessions(factory, 32)
 }
@@ -196,6 +214,8 @@ pub async fn chat(
         max_steps,
         auto,
         quota_log: Arc::clone(&quota_log),
+        capability_candidates: setup.capability_candidates.clone(),
+        capability_log: setup.capability_log.clone(),
     });
 
     // Initial foreground session: resume id, else fresh.
@@ -545,6 +565,8 @@ mod tests {
             context_window: 0,
             auto_mode: false,
             quota_log: Arc::clone(&quota_log),
+            capability_candidates: Vec::new(),
+            capability_log: None,
         };
         let agent = factory.build("session-1").expect("build");
         let attached = agent

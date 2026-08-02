@@ -82,6 +82,13 @@ pub struct ProviderSetup {
     /// `run`/`serve`/`feishu` previously skipped the attach and silently
     /// dropped quota tracking (Bug C1).
     pub quota_log: std::sync::Arc<dtcloud_code_core::quota_log::UsageLog>,
+    /// 能力漏斗的候选能力卡（阶段 20）。由已配置 provider 映射到
+    /// `preset_capabilities` 构造。各命令工厂通过 `with_capability_candidates`
+    /// 注入 agent，让阶段 14 的 turn 级能力漏斗路由真正生效。
+    pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
+    /// 能力数据采集日志 handle（阶段 20）。各命令工厂通过 `with_capability_log`
+    /// 注入 agent，让阶段 15 的 turn 结束采集真正生效。None = 不采集。
+    pub capability_log: Option<std::sync::Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
     pub _mcp_runtime: plugin_tools::ConnectedTools,
 }
 
@@ -267,11 +274,46 @@ pub async fn setup_provider_and_registry(
     ));
     let registry = std::sync::Arc::new(registry);
 
+    // ── 构造能力漏斗候选能力卡（阶段 20）──
+    // 从已配置 provider 映射到 preset_capabilities，让阶段 14 的 turn 级
+    // 能力漏斗路由真正生效（无候选时漏斗退化为用默认 provider）。
+    let capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)> = config
+        .providers
+        .iter()
+        .filter_map(|p| {
+            dtcloud_code_core::capabilities::preset_capabilities(&p.model)
+                .map(|c| (p.name.clone(), c))
+        })
+        .collect();
+
+    // ── 构造 capability_log handle（阶段 20）──
+    // 路径与 quota_log 同目录：~/.dtcloud-code/capability_log.jsonl。
+    // 只在 calibration_enabled=true 或 router_enabled=true 时构造（采集有意义），
+    // 否则 None（保持旧行为，不采集）。
+    let capability_log: Option<std::sync::Arc<dtcloud_code_core::capability_log::CapabilityLog>> =
+        if config.capabilities.calibration_enabled || config.capabilities.router_enabled {
+            let path = dtcloud_code_core::util::dtcloud_data_dir()
+                .map(|dir| dir.join("capability_log.jsonl"))
+                .unwrap_or_else(|| {
+                    tracing::warn!(
+                        "$HOME unset; capability logging disabled (writing to /dev/null)"
+                    );
+                    std::path::PathBuf::from("/dev/null")
+                });
+            Some(std::sync::Arc::new(
+                dtcloud_code_core::capability_log::CapabilityLog::open(path),
+            ))
+        } else {
+            None
+        };
+
     Ok(ProviderSetup {
         provider,
         registry,
         provider_entry: provider_entry.clone(),
         quota_log,
+        capability_candidates,
+        capability_log,
         _mcp_runtime: mcp_runtime,
     })
 }

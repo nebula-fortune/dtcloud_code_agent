@@ -1326,6 +1326,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                     context_window: webui_context_window,
                                     auto_mode: false,
                                     quota_log: Arc::clone(&quota_log),
+                                    capability_candidates: Vec::new(),
+                                    capability_log: None,
                                 });
                                 let manager = Arc::new(
                                     dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),

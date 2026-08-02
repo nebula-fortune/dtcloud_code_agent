@@ -437,13 +437,22 @@ impl Agent {
             let (cap_err, transient_err) = match &result {
                 Ok(_) => (None, None),
                 Err(e) => {
-                    let kind = e.provider_kind().unwrap_or(crate::error::ProviderErrorKind::Unknown);
-                    if kind.is_capability_issue() {
-                        (Some(kind), None)
-                    } else if kind.is_retryable() {
-                        (None, Some(kind))
+                    // QuotaExceeded 是 quota_log 检测到超配额（含 429 窗口耗尽，
+                    // 如商汤 1500 次/5h）。它不是 provider 错误（provider_kind()
+                    // 返回 None），但语义上等同于 RateLimited——记为 transient_error，
+                    // 不计能力统计（防误杀：窗口刷新后恢复）。
+                    if matches!(e, crate::error::CoreError::QuotaExceeded) {
+                        (None, Some(crate::error::ProviderErrorKind::RateLimited))
                     } else {
-                        (None, None)
+                        let kind = e.provider_kind()
+                            .unwrap_or(crate::error::ProviderErrorKind::Unknown);
+                        if kind.is_capability_issue() {
+                            (Some(kind), None)
+                        } else if kind.is_retryable() {
+                            (None, Some(kind))
+                        } else {
+                            (None, None)
+                        }
                     }
                 }
             };
@@ -474,6 +483,93 @@ impl Agent {
                 },
             };
             log.append_quiet(&sample);
+
+            // ── 阶段 21：按 N 次 turn 触发一次自动校准 ──
+            // 避免每个 turn 都跑 recalibrate（读全量 log + 写 preset_overrides
+            // 有 I/O 开销）。每 20 个 turn 触发一次，幂等（基于全量样本重算）。
+            // 校准失败只 warn，绝不阻断主流程。
+            self.total_turns = self.total_turns.saturating_add(1);
+            if self.capabilities_config.calibration_enabled
+                && self.total_turns % 20 == 0
+            {
+                if let Some(log_path) =
+                    crate::capability_log::CapabilityLog::default_path()
+                {
+                    let min_samples = self.capabilities_config.calibration_min_samples;
+                    // 异步跑校准——不阻塞当前 turn 返回。用 tokio::spawn
+                    // fire-and-forget，校准本身的错误只 log。
+                    let log_path = log_path.clone();
+                    tokio::spawn(async move {
+                        match crate::capability_log::run_auto_calibration(&log_path, min_samples) {
+                            Ok(n) if n > 0 => {
+                                tracing::info!(patches_applied = n, "后台自动校准完成");
+                            }
+                            Ok(_) => {}
+                            Err(e) => {
+                                tracing::warn!(error = %e, "后台自动校准失败（不影响主流程）");
+                            }
+                        }
+                    });
+                }
+            }
+
+            // ── 阶段 22：周期性能力升级探测 ──
+            // 比 校准（20 turn）更低频：每 100 turn 触发一次 probe_capability_upgrade。
+            // 原因：探测要真实调用模型 API（消耗 token/配额），频率太高会吃配额。
+            // 只对"被翻转成 false 且 RuntimeVerified"的能力位重发探针——
+            // 检测供应商是否升级了模型（如 glm-4 突然支持 vision）。
+            // 探测在后台 spawn，不阻塞当前 turn；失败只 warn。
+            if self.capabilities_config.router_enabled && self.total_turns % 100 == 0 {
+                let provider = std::sync::Arc::clone(&self.provider);
+                let mut candidates = self.capability_candidates.clone();
+                tokio::spawn(async move {
+                    let mut total_upgraded = 0usize;
+                    for (name, caps) in candidates.iter_mut() {
+                        // probe_capability_upgrade 需要 &dyn Provider，但 Agent 持有的
+                        // 是 FallbackProvider（对外是首选名）。这里只对首选模型探测——
+                        // 候选列表里的其他模型没有独立 provider 句柄，跳过。
+                        // （完整多模型探测留给阶段后续，当前只探测首选。）
+                        if name != provider.name() {
+                            continue;
+                        }
+                        match crate::capability_probe::probe_capability_upgrade(
+                            provider.as_ref(),
+                            caps,
+                        ).await {
+                            Ok(n) => total_upgraded += n,
+                            Err(e) => {
+                                tracing::warn!(
+                                    model = %name,
+                                    error = %e,
+                                    "能力升级探测失败（不影响主流程）"
+                                );
+                            }
+                        }
+                    }
+                    if total_upgraded > 0 {
+                        tracing::info!(
+                            upgraded = total_upgraded,
+                            "后台能力升级探测完成，部分能力位可能已恢复"
+                        );
+                        // 把探测后的能力卡写回 preset_overrides，让恢复生效
+                        let mut overrides = match crate::capabilities::preset_overrides_path()
+                            .and_then(|p| std::fs::read_to_string(&p).ok())
+                            .and_then(|s| serde_json::from_str::<crate::capabilities::PresetOverrides>(&s).ok())
+                        {
+                            Some(o) => o,
+                            None => crate::capabilities::PresetOverrides::default(),
+                        };
+                        for (name, caps) in &candidates {
+                            overrides.overrides.insert(name.clone(), caps.clone());
+                        }
+                        overrides.source = "capability_upgrade_probe".into();
+                        overrides.updated_at = Some(chrono::Utc::now());
+                        if let Err(e) = crate::capabilities::save_preset_overrides(&overrides) {
+                            tracing::warn!(error = %e, "能力升级探测：写 preset_overrides 失败");
+                        }
+                    }
+                });
+            }
         }
 
         result

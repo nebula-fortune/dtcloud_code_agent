@@ -22,6 +22,10 @@ pub struct ServeAgentFactory {
     /// `CheckQuota` tool in `setup_provider_and_registry`; sharing keeps the
     /// tool reads and the agent writes hitting the same file.
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    /// 能力漏斗候选能力卡（阶段 20）。
+    pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
+    /// 能力数据采集日志（阶段 20）。None = 不采集。
+    pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
 }
 
 impl AgentFactory for ServeAgentFactory {
@@ -58,6 +62,12 @@ impl AgentFactory for ServeAgentFactory {
         // zero entries.
         agent = agent.with_quota_log(Arc::clone(&self.quota_log));
         agent = agent.with_routing(self.config.routing.clone());
+        // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
+        agent = agent.with_capability_candidates(self.capability_candidates.clone());
+        if let Some(log) = &self.capability_log {
+            agent = agent.with_capability_log(Arc::clone(log));
+        }
+        agent = agent.with_capabilities(self.config.capabilities.clone());
         Ok(agent)
     }
 }
@@ -169,6 +179,8 @@ pub async fn serve(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota_log: Arc::clone(&quota_log),
+        capability_candidates: setup.capability_candidates.clone(),
+        capability_log: setup.capability_log.clone(),
     });
     let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
 
@@ -836,6 +848,8 @@ mod tests {
             context_window: 0,
             auto_mode: false,
             quota_log: Arc::clone(&quota_log),
+            capability_candidates: Vec::new(),
+            capability_log: None,
         };
         let agent: Agent = factory.build("test-session").expect("build");
         // The agent must carry the same `quota_log` Arc we constructed (not a
