@@ -45,6 +45,14 @@ deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
 allow = []
 # 注: 交互中批准"始终允许"会自动把命令前缀规则（如 "Bash(npm test:*)"）
 # 追加到本文件的 allow 列表，下次启动即生效。
+#
+# bash_safe_env = true           # Bash 工具子进程是否应用 env 隔离（默认 true）：
+#                               # env_clear() + 仅透传 PATH/HOME/LANG/LC_*/TMPDIR/USER/
+#                               # SHELL/TERM/TZ + 此处 env 字段的子集。防 agent 跑
+#                               # `Bash: env` / `Bash: echo $KEY` 直接泄父进程 API key。
+#                               # 与 MCP/插件子进程的凭据隔离共享同一白名单
+#                               # （core::util::safe_env_subset）。极少数真的依赖父
+#                               # 环境的脚本可显式置 false 作为逃生门
 
 # File-access sandbox: confines writes to the workspace and blocks reads of
 # sensitive directories. workspace_root empty = current working directory.

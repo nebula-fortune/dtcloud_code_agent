@@ -9,7 +9,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 fn tool(name: &str) -> Arc<dyn Tool> {
-    all_builtins(None)
+    all_builtins(None, true)
         .into_iter()
         .find(|t| t.name() == name)
         .unwrap_or_else(|| panic!("工具 '{name}' 未在 all_builtins 中找到"))

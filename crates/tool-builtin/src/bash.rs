@@ -16,6 +16,7 @@ use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
+use dtcloud_code_core::util::safe_env_subset;
 use dtcloud_code_permission::bash_safety::check_dangerous_command;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,13 +51,24 @@ fn dirs_like_bg_dir() -> Option<String> {
 /// host (档A remote workspace); otherwise they run locally via `bash -c`.
 pub struct Bash {
     remote: Option<Arc<RemoteTarget>>,
+    /// 子进程 env 隔离开关（默认 true）：
+    /// - true  → `env_clear()` + 仅透传安全子集（PATH / HOME / LANG /
+    ///   LC_* / TMPDIR / USER / SHELL / TERM / TZ）。与 MCP 子进程使用同一
+    ///   白名单（`core::util::safe_env_subset`），防止 agent 跑
+    ///   `Bash: env > /tmp/leak` / `Bash: echo $API_KEY` 时直接泄敏感凭据。
+    /// - false → 继承父进程完整环境（逃生门）。极少数真的依赖父环境
+    ///   （如某些用户脚本硬编码 `$DEEPSEEK_API_KEY`）可显式关掉。
+    safe_env: bool,
 }
 
 impl Bash {
-    /// Default local bash tool.
+    /// Default local bash tool. 子进程 env 隔离默认开启。
     #[must_use]
     pub fn new() -> Self {
-        Self { remote: None }
+        Self {
+            remote: None,
+            safe_env: true,
+        }
     }
 
     /// Attach a remote target so subsequent `execute` calls route the command
@@ -65,6 +77,14 @@ impl Bash {
     #[must_use]
     pub fn with_remote(mut self, target: Arc<RemoteTarget>) -> Self {
         self.remote = Some(target);
+        self
+    }
+
+    /// 是否对子进程应用 env_clear + 安全子集（默认 true）。
+    /// 设为 false 关闭隔离，让命令继承父进程完整环境——逃生门。
+    #[must_use]
+    pub fn with_safe_env(mut self, safe: bool) -> Self {
+        self.safe_env = safe;
         self
     }
 }
@@ -114,6 +134,35 @@ fn resolve_workdir(
             }
             Ok(Some(canon))
         }
+    }
+}
+
+/// 对子进程应用 env 隔离开关：`safe_env=true` 时 `env_clear()` 然后仅透传
+/// `core::util::safe_env_subset` 列出的白名单内变量；`false` 时不动 cmd，
+/// 让子进程继承父进程完整环境（逃生门）。
+///
+/// 抽出来因为 ssh / 本地前台 / 本地后台三条路径都要调用——写三遍
+/// 容易漂移。
+fn apply_safe_env(cmd: &mut std::process::Command, safe_env: bool) {
+    if !safe_env {
+        return;
+    }
+    cmd.env_clear();
+    for (k, v) in safe_env_subset() {
+        cmd.env(k, v);
+    }
+}
+
+/// tokio 版本的同名 helper（`tokio::process::Command` 也要单独抽出来——
+/// `tokio::process::Command::env_clear` 同样存在但签名/借用与 std 不同，
+/// 不能复用 `apply_safe_env`）。
+fn apply_safe_env_tokio(cmd: &mut tokio::process::Command, safe_env: bool) {
+    if !safe_env {
+        return;
+    }
+    cmd.env_clear();
+    for (k, v) in safe_env_subset() {
+        cmd.env(k, v);
     }
 }
 
@@ -183,6 +232,7 @@ impl Tool for Bash {
             ssh.args(["-o", "BatchMode=yes"]);
             ssh.args(["-o", "ConnectTimeout=10"]);
             ssh.args(["-o", "StrictHostKeyChecking=accept-new"]);
+            apply_safe_env_tokio(&mut ssh, self.safe_env);
             if let Some(port) = remote.port() {
                 ssh.arg("-p").arg(port.to_string());
             }
@@ -222,6 +272,7 @@ impl Tool for Bash {
         let output = tokio::time::timeout(std::time::Duration::from_secs(args.timeout_seconds), {
             let mut cmd = tokio::process::Command::new("bash");
             cmd.kill_on_drop(true).arg("-c").arg(&args.command);
+            apply_safe_env_tokio(&mut cmd, self.safe_env);
             if let Some(wd) = &workdir {
                 cmd.current_dir(wd);
             }
@@ -283,6 +334,9 @@ impl Bash {
     ) -> Result<String> {
         // Local handle only labels the log file; it is NOT the pid we return.
         let handle = BG_HANDLE.fetch_add(1, Ordering::SeqCst);
+        // env_clear 开关需在 spawn_blocking 闭包内用到，提前 clone
+        // （否则闭包 borrow `&self` 不能 outlive `'static`）。
+        let safe_env = self.safe_env;
         // `$HOME` may be unset on minimal containers — in that case the
         // bg process still runs (the user's command output just has no
         // on-disk log to tail). The caller gets a clear "no log" line
@@ -314,6 +368,7 @@ impl Bash {
 
             let mut child = std::process::Command::new("bash");
             child.arg("-c").arg(&cmd_for_spawn);
+            apply_safe_env(&mut child, safe_env);
             if let Some(wd) = &workdir {
                 child.current_dir(wd);
             }
@@ -585,6 +640,67 @@ mod tests {
         assert!(
             !raw,
             "raw command leaked through unquoted: lines = {lines:?}"
+        );
+    }
+
+    /// 端到端验证 Bash 工具的凭据隔离：
+    /// 设 sentinel var 模拟父进程持 API key（与 MCP 子进程验证同思路）。
+    /// 默认 safe_env=true → 子进程看不到；显式 with_safe_env(false) → 能看到。
+    const SENTINEL: &str = "DTCLOUD_BASH_SAFE_ENV_TEST_SENTINEL";
+    // 用一个绝对不会触发 output_clean 密钥脱敏正则的值——避免我们想测的
+    // 「子进程能否看到父 env」被输出清洗管线二次干扰。`fakesecret-...`
+    // 不匹配 `sk-`/`Bearer `/`ghp_` 等任何 secret regex 模式。
+    const FAKE_KEY: &str = "fakesecret-must-not-leak-9876543210";
+
+    #[tokio::test]
+    async fn bash_safe_env_blocks_parent_env() {
+        std::env::set_var(SENTINEL, FAKE_KEY);
+
+        // 默认（safe_env=true）：子进程应看不到 sentinel
+        let out = Bash::new()
+            .execute(serde_json::json!({
+                "command": format!("printf '%s' \"${{{SENTINEL:-}}}\""),
+                "timeout_seconds": 5,
+            }))
+            .await
+            .expect("execute safe_env=true");
+        assert!(
+            out.trim().is_empty(),
+            "safe_env=true 时子进程不应能看到父 env var {SENTINEL}，实际 stdout={out:?}"
+        );
+
+        // 显式 with_safe_env(false)：子进程能看到（逃生门）
+        let out = Bash::new()
+            .with_safe_env(false)
+            .execute(serde_json::json!({
+                "command": format!("printf '%s' \"${{{SENTINEL:-}}}\""),
+                "timeout_seconds": 5,
+            }))
+            .await
+            .expect("execute safe_env=false");
+        assert_eq!(
+            out.trim(),
+            FAKE_KEY,
+            "safe_env=false 时子进程必须能看到（逃生门），实际 stdout={out:?}"
+        );
+
+        std::env::remove_var(SENTINEL);
+    }
+
+    /// 正向对照：safe_env=true 不会破坏 HOME 等白名单内变量的透传
+    /// （HOME 几乎所有系统都有）。
+    #[tokio::test]
+    async fn bash_safe_env_still_passes_safe_subset() {
+        let out = Bash::new()
+            .execute(serde_json::json!({
+                "command": "printf '%s' \"${HOME:-}\"",
+                "timeout_seconds": 5,
+            }))
+            .await
+            .expect("execute");
+        assert!(
+            !out.trim().is_empty(),
+            "HOME 应在白名单内能透传，实际 stdout={out:?}"
         );
     }
 }

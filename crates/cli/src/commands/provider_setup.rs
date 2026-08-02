@@ -236,7 +236,7 @@ pub async fn setup_provider_and_registry(
     // to the Bash tool instance so its commands route over SSH. Other tools
     // still operate locally (the intentional档A scope).
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(remote) {
+    for tool in dtcloud_code_tool_builtin::all_builtins(remote, config.permissions.bash_safe_env) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {

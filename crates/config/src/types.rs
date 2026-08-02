@@ -363,10 +363,26 @@ pub struct PermissionsConfig {
     /// Ask-first rules.
     #[serde(default)]
     pub ask: Vec<String>,
+    /// Bash 工具子进程是否启用 env 隔离（默认 true）：
+    /// - true  → 子进程拿不到父进程的 `*_API_KEY` / OAuth token 等敏感
+    ///   凭据，仅透传 PATH / HOME / LANG 等安全子集 + 用户在
+    ///   `env: { KEY = \"...\" }` 显式配置的变量。与 MCP/插件子进程的
+    ///   凭据隔离策略保持一致（共享 `core::util::safe_env_subset`）。
+    /// - false → 关闭隔离，让 bash 子进程继承父进程完整环境——
+    ///   逃生门，极少数真的依赖父环境（如某些脚本硬编码 `$DEEPSEEK_API_KEY`）。
+    ///
+    /// 与 `dangerous_commands` 黑名单不同：本开关是**结构性**的环境
+    /// 隔离，影响每一次 bash 调用；黑名单只针对单条命令模式。
+    #[serde(default = "default_bash_safe_env")]
+    pub bash_safe_env: bool,
 }
 
 fn default_permission_mode() -> String {
     "ask".to_string()
+}
+
+fn default_bash_safe_env() -> bool {
+    true
 }
 
 impl Default for PermissionsConfig {
@@ -378,6 +394,7 @@ impl Default for PermissionsConfig {
             deny: Vec::new(),
             allow: Vec::new(),
             ask: Vec::new(),
+            bash_safe_env: default_bash_safe_env(),
         }
     }
 }

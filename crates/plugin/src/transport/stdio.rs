@@ -34,35 +34,14 @@ pub struct StdioConfig {
     pub inherit_parent_env: bool,
 }
 
-/// Collect a minimal safe allow-list from the current process environment.
-/// Used as the default env passed to plugin/LSP child processes (unless
-/// `inherit_parent_env: true`) — prevents leakage of API keys / OAuth tokens /
-/// anything else in the parent env while keeping what most subprocesses need.
+/// 安全环境子集：仅透传白名单内的变量（PATH / HOME / LANG / LC_* /
+/// TMPDIR / USER / SHELL / TERM / TZ）。复用 `core::util::safe_env_subset`
+/// ——同一份白名单被 MCP 子进程（这里）和 Bash 工具（`crates/tool-builtin/src/bash.rs`）
+/// 共享，避免各 crate 重复维护时漂移。
+///
+/// 关键安全保证：API key / OAuth token / 其他敏感凭据绝不在白名单内。
 fn safe_env_subset() -> Vec<(String, String)> {
-    let mut out = Vec::with_capacity(16);
-    let keep = [
-        "PATH",
-        "HOME",
-        "USER",
-        "SHELL",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "LC_MESSAGES",
-        "LC_NUMERIC",
-        "LC_TIME",
-        "TMPDIR",
-        "TERM",
-        "TZ",
-    ];
-    for key in keep {
-        if let Ok(v) = std::env::var(key) {
-            if !v.is_empty() {
-                out.push((key.to_string(), v));
-            }
-        }
-    }
-    out
+    dtcloud_code_core::util::safe_env_subset()
 }
 
 /// Stdio transport: one JSON message per line over the child's stdin/stdout.

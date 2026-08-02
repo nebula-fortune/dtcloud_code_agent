@@ -50,7 +50,7 @@ use std::sync::Arc;
 /// intentionally stay local — they're either not FileSystem operations or
 /// too heavy for one-shot SSH (留档C). Tool count: 23 (`plan_exit` added 档B).
 #[must_use]
-pub fn all_builtins(remote: Option<Arc<RemoteTarget>>) -> Vec<Arc<dyn Tool>> {
+pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Arc<dyn Tool>> {
     //档B file tools: attach the remote target when given so they route over SSH.
     let read_file = match &remote {
         Some(t) => read_file::ReadFile::new().with_remote(Arc::clone(t)),
@@ -81,9 +81,12 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>) -> Vec<Arc<dyn Tool>> {
         None => move_file::MoveFile::new(),
     };
     //档A: Bash always carried the remote target; unchanged.
+    // safe_env: 来自 [permissions].bash_safe_env，控制 bash 子进程是否
+    // env_clear + 透传安全子集（防止 agent 跑 `Bash: env` / `echo $KEY`
+    // 直接泄父进程 API key）。详见 `core::util::safe_env_subset`。
     let bash = match remote {
-        Some(t) => bash::Bash::new().with_remote(t),
-        None => bash::Bash::new(),
+        Some(t) => bash::Bash::new().with_remote(t).with_safe_env(safe_env),
+        None => bash::Bash::new().with_safe_env(safe_env),
     };
     vec![
         Arc::new(read_file),
@@ -122,13 +125,13 @@ mod tests {
 
     #[test]
     fn test_all_builtins_count() {
-        let tools = all_builtins(None);
+        let tools = all_builtins(None, true);
         assert_eq!(tools.len(), 27);
     }
 
     #[test]
     fn test_all_builtins_names() {
-        let tools = all_builtins(None);
+        let tools = all_builtins(None, true);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert!(names.contains(&"Bash"));
         assert!(names.contains(&"read_file"));
@@ -154,7 +157,7 @@ mod tests {
 
     #[test]
     fn test_all_builtins_unique() {
-        let tools = all_builtins(None);
+        let tools = all_builtins(None, true);
         let mut names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         names.sort_unstable();
         names.dedup();
@@ -163,7 +166,7 @@ mod tests {
 
     #[test]
     fn test_memory_tools_present() {
-        let tools = all_builtins(None);
+        let tools = all_builtins(None, true);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert!(names.contains(&"remember"));
         assert!(names.contains(&"recall"));

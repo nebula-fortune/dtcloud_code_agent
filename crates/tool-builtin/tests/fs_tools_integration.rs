@@ -1,6 +1,6 @@
 //! 文件系统工具端到端集成测试。
 //!
-//! 通过公共入口 `all_builtins(None)` 获取工具集，按 name 查找各工具，
+//! 通过公共入口 `all_builtins(None, true)` 获取工具集，按 name 查找各工具，
 //! 在真实磁盘的临时目录上验证 write_file / read_file / edit_file /
 //! move_file / ls 之间的协作行为。这是模块私有 struct 之外唯一可用的
 //! 黑盒调用路径，能覆盖注册 → dispatch → execute 的完整链路。
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 /// 从 `all_builtins` 返回的工具集中按名字取出一个工具。
 fn tool(name: &str) -> Arc<dyn Tool> {
-    all_builtins(None)
+    all_builtins(None, true)
         .into_iter()
         .find(|t| t.name() == name)
         .unwrap_or_else(|| panic!("工具 '{name}' 未在 all_builtins 中找到"))
