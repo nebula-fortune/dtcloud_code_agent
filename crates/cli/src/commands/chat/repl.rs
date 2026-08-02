@@ -806,7 +806,28 @@ pub(super) async fn run_repl(
                     let _ = stderr.flush();
                 })
             };
-            let result = agent.run(&input).await;
+            // 阶段 38：识别用户输入里的图片路径，自动带 Attachment 走 vision 路径。
+            // 策略：扫描 input 里的空白分隔 token，若某 token 是存在的本地图片
+            // 文件（扩展名 png/jpg/jpeg/gif/webp），把它从纯文本 input 里剔除，
+            // 构造带 Attachment 的 user 消息 push 进 session，改用 run_with_attachments。
+            let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
+            let (clean_input, image_paths) = extract_image_paths(&input, &image_exts);
+            let result = if image_paths.is_empty() {
+                // 无图片附件——走原有 run 路径（零开销透传）
+                agent.run(&input).await
+            } else {
+                // 有图片附件——push 带附件消息后走 run_with_attachments
+                eprintln!(
+                    "\x1b[2m  📎 检测到 {} 张图片，切换 vision 路径\x1b[0m",
+                    image_paths.len()
+                );
+                let msg = dtcloud_code_core::message::Message::user_with_images(
+                    &clean_input,
+                    image_paths,
+                );
+                agent.push_user_message(msg);
+                agent.run_with_attachments(&clean_input).await
+            };
             spinner.abort();
             let _ = spinner.await;
             let elapsed = start.elapsed();
@@ -909,4 +930,30 @@ pub(super) async fn run_repl(
     }
 
     Ok(())
+}
+
+/// 阶段 38：从用户输入里提取图片文件路径。
+///
+/// 扫描空白分隔的 token，若某 token 是存在的本地文件且扩展名匹配图片格式，
+/// 把它从 input 里剔除并收集到 image_paths。
+///
+/// 策略权衡：
+/// - 只识别"存在的本地文件"——避免把 "code.png" 这种代码引用误判成图片
+/// - 扩展名白名单：png/jpg/jpeg/gif/webp（主流图片格式）
+/// - 剔除后 clean_input 保留剩余文本（用户可能同时问了问题 + 贴了路径）
+fn extract_image_paths(input: &str, exts: &[&str]) -> (String, Vec<String>) {
+    let mut image_paths = Vec::new();
+    let mut remaining: Vec<&str> = Vec::new();
+    for token in input.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        let is_image = exts.iter().any(|e| lower.ends_with(&format!(".{e}")))
+            && std::path::Path::new(token).exists();
+        if is_image {
+            image_paths.push(token.to_string());
+        } else {
+            remaining.push(token);
+        }
+    }
+    let clean_input = remaining.join(" ");
+    (clean_input, image_paths)
 }

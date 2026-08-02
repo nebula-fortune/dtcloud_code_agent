@@ -333,6 +333,76 @@ weekly_tokens = 750_000
 
 未配置：[quota.*] = 零开销、不写日志。
 
+## 智能模型选择（可选）
+
+DTCloud Code Agent 能按任务自动选性价比最高的模型、失败时自动降级备选、并持续校准模型能力——全程无需手动 `/model` 切换。
+
+### 一键启用
+
+```bash
+dtcode config   # → "一键开关" → 全开（需配置 ≥2 个 provider）
+```
+
+或编辑 `dtcloud-code.toml`：
+
+```toml
+[capabilities]
+router_enabled = true           # 能力漏斗：按 vision/tool/难度选模型
+calibration_enabled = true      # 每 20 turn 自动校准能力卡
+
+[fallback]
+enabled = true                  # 失败自动降级到备选
+circuit_threshold = 3           # 连续失败 3 次熔断
+circuit_cooldown_secs = 60      # 熔断冷却（429 带 Retry-After 时动态延长）
+```
+
+### 工作原理
+
+**三步漏斗**为每个 turn 选模型：
+
+1. **能力门控**（硬过滤）："用户发了图片" → 只留支持 vision 的模型；"上下文 200K" → 只留 long_context 模型。
+2. **擅长打分**：重构任务 → 带 `Refactor` 擅长的模型优先。
+3. **难度分档**：`git commit` → trivial（flash 类）；"重构整个系统" → hard（reasoner/kimi）。
+
+**降级链**：首选失败（provider 内层已重试 3 次后）自动换下一个 provider。瞬态错误（限流/网络/配额窗口）**绝不**污染能力卡——只有真能力错误（ContextTooLong、ModalityNotSupported）才记录。
+
+### 命令一览
+
+| 命令 | 说明 |
+|------|------|
+| `dtcode config` | 交互式：模型管理、路由预览、校准报告、一键开关 |
+| `dtcode models` | 列出全部 preset 能力卡（表格） |
+| `dtcode models glm-4` | 查询单个模型的完整能力卡 |
+| `dtcode models --json` | JSON 输出（供脚本/CI 程序化解析） |
+| `dtcode doctor` | 体检（开关/候选/覆盖文件/日志/一致性） |
+
+### 场景示例
+
+| 输入 | 选中模型 | 原因 |
+|------|---------|------|
+| `git commit 并 push` | glm-4-flash | trivial 档 + 最便宜 |
+| `重构整个认证模块` | deepseek-reasoner / kimi | hard 档 + Refactor 擅长 |
+| （带图片）`/tmp/error.png` | glm-4v / claude | vision 硬门控 |
+| 长会话（150K token） | 256K 窗口模型 | long_context 门控 |
+
+### REPL 粘贴图片
+
+在 `dtcode chat` 里，消息中粘贴本地图片路径会被自动识别并路由到 vision 模型：
+
+```
+> 描述这张报错截图 /tmp/error.png
+📎 检测到 1 张图片，切换 vision 路径
+```
+
+### 自我进化的能力卡
+
+- **运行时校准**：每 20 turn 读 `capability_log.jsonl` → 校准 reliability/context_window/能力位 → 写 `preset_overrides.json`。
+- **升级探测**：每 100 turn 对被翻转成 false 的能力位重发探针（检测供应商模型升级，如 glm-4 突然支持 vision）。
+- **远程覆盖**：`dtcode config` → "更新 preset 能力卡" → 从 URL 拉取热更新，无需改代码。
+- **持久化熔断**：熔断状态跨重启保留（`provider_health.json`）——商汤 5 小时窗口不会因重启被遗忘。
+
+所有功能**默认关闭**（向后兼容）。单 provider 配置不受影响。
+
 ## 许可证
 
 MIT

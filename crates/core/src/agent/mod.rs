@@ -918,6 +918,12 @@ impl Agent {
         &self.session
     }
 
+    /// 阶段 38：push 一条带附件的 user 消息进 session（供 `run_with_attachments` 前置调用）。
+    /// `pre_pushed=true` 的 run 路径会跳过重复 push，直接进入 agent loop。
+    pub fn push_user_message(&mut self, msg: crate::message::Message) {
+        self.session.push(msg);
+    }
+
     /// Get the session ID.
     #[must_use]
     pub fn session_id(&self) -> &str {

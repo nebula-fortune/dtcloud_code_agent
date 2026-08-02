@@ -307,9 +307,13 @@ enum Commands {
     Config,
     /// 列出所有 preset 能力卡，或查询指定模型的能力。
     /// 对应阶段 36 的 `dtcode models [model_name]` 子命令。
+    /// 阶段 40：加 --json 输出供脚本/CI 程序化查询。
     Models {
         /// 可选模型名（如 "glm-4"）。省略则列出全部 preset。
         model: Option<String>,
+        /// 输出 JSON（供脚本/CI 程序化解析）。默认人类可读表格。
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -667,7 +671,7 @@ async fn main() -> anyhow::Result<()> {
             unreachable!("doctor subcommand is handled before main()")
         }
         Some(Commands::Config) => commands::config_cmd::run().await?,
-        Some(Commands::Models { model }) => commands::models_cmd::run(model.as_deref())?,
+        Some(Commands::Models { model, json }) => commands::models_cmd::run(model.as_deref(), json)?,
         Some(Commands::Setup) => commands::setup().await?,
     }
 

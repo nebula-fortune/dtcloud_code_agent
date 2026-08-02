@@ -72,6 +72,14 @@ All notable changes to this project will be documented in this file.
 - **阶段 35 多附件场景模拟**：`route_preview` 把单图片模拟升级为 5 种场景（单图/多图/图片+音频/长会话+图片/纯长会话），展示各场景下能力漏斗的推断要求 + 选中模型 + 拒绝原因。
 - **阶段 36 dtcode models 子命令**：`models_cmd::run`——无参数列出全部 preset 能力卡表格（tier/vision/tool/reason/ctx/cost/rel/擅长），带参数查询单模型完整能力卡（含 Evidence 运行时观察 + 覆盖文件来源提示）；`EvidenceSource` 加 Display impl。
 
+**第六轮（阶段 38-42）**——端到端可用 + 可观测性 + 用户文档：
+
+- **阶段 38 chat REPL 图片路径识别**：`extract_image_paths` 扫描输入 token 识别存在的本地图片文件（png/jpg/jpeg/gif/webp），自动构造带 Attachment 的消息走 `run_with_attachments`；`Agent::push_user_message` 公开方法让 REPL 能前置 push 带附件消息。用户在 REPL 粘贴 `/tmp/error.png` 即自动切 vision 路径。
+- **阶段 39 serve WebUI 附件传输**：`chat_handler` + `chat_stream_handler` 同样识别 message 里的图片路径（`extract_image_paths_from`），自动带 Attachment 走 vision 路径。WebUI 用户在消息里粘贴图片路径即可触发 vision 路由。
+- **阶段 40 dtcode models --json**：`Models` 枚举加 `--json` 标志；`print_json` 输出单模型能力卡或全部 preset 数组的 JSON，供脚本/CI 程序化解析（`dtcode models glm-4 --json | jq .hard.vision`）。
+- **阶段 41 provider_setup 启动日志摘要**：构造候选能力卡后输出 `tracing::info!` 摘要——候选数/总 provider 数/路由+降级开关状态 + 每个候选的 tier/vision/tool/cost/reliability + 缺 preset 的 provider 警告。仅在 router_enabled 或多 provider 时输出（避免单 provider 刷屏）。
+- **阶段 42 README 用户指南**：README.md（英文）+ README.zh-CN.md（中文）各加"Smart Model Selection / 智能模型选择"章节——一键启用、工作原理（三步漏斗 + 降级链 + 防误杀）、命令一览表、场景示例表、REPL 粘贴图片、自我进化能力卡（校准/探测/远程覆盖/持久化熔断）。
+
 ### Guardian + feishu 回复可靠性 + bash workdir（本轮）
 
 - **GuardianAssessment**: bash 执行前由 LLM 评估命令风险（low/medium/high/critical），`[guardian] enabled + block_at` 控制，评估失败 fail-open

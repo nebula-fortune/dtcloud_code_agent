@@ -286,6 +286,51 @@ pub async fn setup_provider_and_registry(
         })
         .collect();
 
+    // ── 阶段 41：候选能力卡日志摘要（启动时可见候选模型 + 能力概览）──
+    // 让用户在启动时就知道能力漏斗的候选池：哪些模型有能力卡、各自的
+    // tier/vision/tool/cost，以及哪些 provider 因缺 preset 能力卡被漏斗
+    // 忽略。仅在 router_enabled 或多 provider（降级链）时输出，避免单
+    // provider 默认场景刷屏。
+    let n_models = config.providers.len();
+    if config.capabilities.router_enabled || n_models > 1 {
+        let with_caps = capability_candidates.len();
+        let without_caps: Vec<&str> = config
+            .providers
+            .iter()
+            .filter(|p| {
+                dtcloud_code_core::capabilities::preset_capabilities(&p.model).is_none()
+            })
+            .map(|p| p.name.as_str())
+            .collect();
+        tracing::info!(
+            candidates = with_caps,
+            total_providers = n_models,
+            router_enabled = config.capabilities.router_enabled,
+            fallback_enabled = config.fallback.enabled,
+            "能力漏斗候选池已构造",
+        );
+        for (name, caps) in &capability_candidates {
+            tracing::info!(
+                model = %name,
+                tier = %caps.max_tier,
+                vision = caps.hard.vision,
+                tool_use = caps.hard.tool_use,
+                reasoning = caps.hard.reasoning,
+                long_context = caps.hard.long_context,
+                context_window = caps.context_window,
+                cost_tier = caps.cost_tier,
+                reliability = caps.reliability,
+                "  候选能力卡",
+            );
+        }
+        if !without_caps.is_empty() {
+            tracing::warn!(
+                models = ?without_caps,
+                "这些 provider 无 preset 能力卡——能力漏斗对它们退化为默认（不影响降级链使用）",
+            );
+        }
+    }
+
     // ── 构造 capability_log handle（阶段 20）──
     // 路径与 quota_log 同目录：~/.dtcloud-code/capability_log.jsonl。
     // 只在 calibration_enabled=true 或 router_enabled=true 时构造（采集有意义），

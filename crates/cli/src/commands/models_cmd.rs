@@ -9,13 +9,54 @@
 
 use dtcloud_code_core::capabilities;
 
-/// 入口：`dtcode models [model_name]`。
-pub fn run(model_name: Option<&str>) -> anyhow::Result<()> {
-    match model_name {
-        Some(name) => print_single_model(name),
-        None => print_all_presets(),
+/// 入口：`dtcode models [model_name] [--json]`。
+///
+/// - 无 `--json`：人类可读表格/详情（阶段 36 原有行为）。
+/// - 有 `--json`：输出 JSON（供脚本/CI 程序化解析，阶段 40）。
+pub fn run(model_name: Option<&str>, json: bool) -> anyhow::Result<()> {
+    if json {
+        print_json(model_name);
+    } else {
+        match model_name {
+            Some(name) => print_single_model(name),
+            None => print_all_presets(),
+        }
     }
     Ok(())
+}
+
+/// 阶段 40：JSON 输出（程序化查询）。
+fn print_json(model_name: Option<&str>) {
+    use dtcloud_code_core::capabilities;
+    use dtcloud_code_core::provider_presets::list_presets;
+    match model_name {
+        Some(name) => {
+            // 单模型：输出该模型能力卡 JSON（不存在则输出 null）
+            let caps = capabilities::preset_capabilities(name);
+            let json = match caps {
+                Some(c) => serde_json::to_string_pretty(&c).unwrap_or_else(|_| "null".into()),
+                None => "null".into(),
+            };
+            println!("{json}");
+        }
+        None => {
+            // 全部 preset：输出 [{name, caps}, ...] 数组
+            let presets = list_presets();
+            let entries: Vec<serde_json::Value> = presets
+                .iter()
+                .filter_map(|(name, _)| {
+                    capabilities::preset_capabilities(name).map(|c| {
+                        serde_json::json!({
+                            "name": name,
+                            "capabilities": c,
+                        })
+                    })
+                })
+                .collect();
+            let json = serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".into());
+            println!("{json}");
+        }
+    }
 }
 
 /// 打印单个模型的完整能力卡（preset 内置 + 覆盖文件合并结果）。

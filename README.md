@@ -399,6 +399,76 @@ Every LLM call is appended to `~/.dtcloud-code/usage.jsonl`.
 
 Unconfigured models: zero overhead, no logs written.
 
+## Smart Model Selection (optional)
+
+DTCloud Code Agent can automatically pick the best model per task, fall back to alternatives on failure, and continuously calibrate model capabilities — all without manual `/model` switching.
+
+### One-line enable
+
+```bash
+dtcode config   # → "一键开关" → 全开（需 ≥2 providers configured）
+```
+
+Or edit `dtcloud-code.toml`:
+
+```toml
+[capabilities]
+router_enabled = true           # 能力漏斗：按 vision/tool/difficulty 选模型
+calibration_enabled = true      # 每 20 turns 自动校准能力卡
+
+[fallback]
+enabled = true                  # 失败自动降级到备选
+circuit_threshold = 3           # 连续失败 3 次熔断
+circuit_cooldown_secs = 60      # 熔断冷却（429 带 Retry-After 时动态延长）
+```
+
+### How it works
+
+**Three-step funnel** picks the model per turn:
+
+1. **Capability gate** (hard filter): "user sent an image" → only vision-capable models; "200K context" → only long-context models.
+2. **Strength scoring**: refactor → models with `Refactor` strength ranked higher.
+3. **Difficulty tier**: `git commit` → trivial (flash); "重构整个系统" → hard (reasoner/kimi).
+
+**Fallback chain**: if the primary fails (after the provider's own 3-retry), it switches to the next provider. Transient errors (rate limit / network / quota window) **never** pollute the capability card — only real capability errors (ContextTooLong, ModalityNotSupported) do.
+
+### Commands
+
+| Command | Description |
+|---------|-------------|
+| `dtcode config` | Interactive: manage models, route preview, calibration report, one-switch |
+| `dtcode models` | List all preset capability cards (table) |
+| `dtcode models glm-4` | Query a single model's full capability card |
+| `dtcode models --json` | JSON output for scripts/CI |
+| `dtcode doctor` | Health check (switches / candidates / overrides / logs / consistency) |
+
+### Scenario examples
+
+| Input | Selected model | Why |
+|-------|---------------|-----|
+| `git commit 并 push` | glm-4-flash | trivial tier + cheapest |
+| `重构整个认证模块` | deepseek-reasoner / kimi | hard tier + Refactor strength |
+| (image attached) `/tmp/error.png` | glm-4v / claude | vision hard gate |
+| long session (150K tokens) | 256K-context model | long_context gate |
+
+### Paste images in REPL
+
+In `dtcode chat`, paste a local image path in your message — it's auto-detected and routed to a vision model:
+
+```
+> 描述这张报错截图 /tmp/error.png
+📎 检测到 1 张图片，切换 vision 路径
+```
+
+### Self-evolving capability cards
+
+- **Runtime calibration**: every 20 turns, reads `capability_log.jsonl` → recalibrates reliability/context_window/capability bits → writes `preset_overrides.json`.
+- **Upgrade probe**: every 100 turns, re-probes capability bits that were flipped to `false` (detects vendor model upgrades, e.g. glm-4 suddenly supports vision).
+- **Remote override**: `dtcode config` → "更新 preset 能力卡" → pull from a URL to hot-update without code changes.
+- **Persistent circuit breaker**: breaker state persists across restarts (`provider_health.json`) — a 5-hour rate-limit window isn't forgotten on restart.
+
+All features are **off by default** (backward compatible). Single-provider setups are unaffected.
+
 ## License
 
 MIT
