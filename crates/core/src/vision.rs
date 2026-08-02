@@ -98,12 +98,20 @@ pub fn resolve_vision_model(
 #[must_use]
 pub fn is_vision_capable(reference: &str, _providers: &[ProviderInfo]) -> bool {
     // The reference may be "provider/model" or just a model id / preset name.
-    // Try the preset table on the last path segment.
+    // Try the capabilities table (preferred) on the last path segment first;
+    // fall back to the legacy preset.vision flag if no capability card exists.
     let last = reference.rsplit('/').next().unwrap_or(reference);
+    // ── 优先查结构化能力卡（capabilities.rs），消除 vision 特例 ──
+    if let Some(caps) = crate::capabilities::preset_capabilities(last) {
+        return caps.hard.vision;
+    }
+    if let Some(caps) = crate::capabilities::preset_capabilities(reference) {
+        return caps.hard.vision;
+    }
+    // ── 能力卡未覆盖的自定义模型：回退到旧 preset.vision（向前兼容）──
     if let Some(preset) = get_preset(last) {
         return preset.vision;
     }
-    // Also try the whole reference (some presets are keyed by compound names).
     if let Some(preset) = get_preset(reference) {
         return preset.vision;
     }

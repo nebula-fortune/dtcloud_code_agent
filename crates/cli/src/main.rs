@@ -302,6 +302,9 @@ enum Commands {
     /// Useful for "is my install actually working" smoke tests and CI
     /// pre-flight. Exits non-zero if any check fails.
     Doctor,
+    /// 交互式配置：管理模型、查看路由预览、跑能力校准报告。
+    /// 对应阶段 11 的 `dtcode config` 子命令。
+    Config,
 }
 
 #[tokio::main]
@@ -657,6 +660,7 @@ async fn main() -> anyhow::Result<()> {
             // required for match exhaustiveness.
             unreachable!("doctor subcommand is handled before main()")
         }
+        Some(Commands::Config) => commands::config_cmd::run()?,
         Some(Commands::Setup) => commands::setup().await?,
     }
 

@@ -397,6 +397,7 @@ pub fn load_session(id: &str) -> std::io::Result<Vec<Message>> {
                     tool_calls,
                     tool_call_id,
                     is_error: Some(err != 0),
+                    attachments: Vec::new(),
                 })
             })?
             .collect::<rusqlite::Result<Vec<Message>>>()?;
@@ -554,6 +555,7 @@ pub fn load_archived(session_id: &str) -> std::io::Result<Vec<Message>> {
                     tool_calls,
                     tool_call_id,
                     is_error: Some(err != 0),
+                    attachments: Vec::new(),
                 })
             })?
             .collect::<rusqlite::Result<Vec<Message>>>()?;
@@ -702,6 +704,7 @@ mod tests {
             tool_calls: vec![],
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         };
         append_message(&sid, &msg).unwrap();
         let msgs = load_session(&sid).unwrap();
@@ -719,6 +722,7 @@ mod tests {
             tool_calls: vec![],
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         };
         append_message(&sid, &msg).unwrap();
         let sessions = list_sessions();
@@ -742,6 +746,7 @@ mod tests {
                 tool_calls: vec![],
                 tool_call_id: None,
                 is_error: None,
+                attachments: Vec::new(),
             };
             append_message(&sid, &msg).unwrap();
         }
@@ -764,6 +769,7 @@ mod tests {
             tool_calls: vec![],
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         };
         let items = vec![
             (sid_a.clone(), mk("a1")),
@@ -799,6 +805,7 @@ mod tests {
             tool_calls: vec![],
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         };
         append_message(&sid, &msg).unwrap();
         let sessions = list_sessions();
@@ -861,6 +868,7 @@ mod tests {
                 tool_calls: vec![],
                 tool_call_id: None,
                 is_error: None,
+                attachments: Vec::new(),
             },
             Message {
                 role: Role::Assistant,
@@ -868,6 +876,7 @@ mod tests {
                 tool_calls: vec![],
                 tool_call_id: Some("tc-1".into()),
                 is_error: Some(true),
+                attachments: Vec::new(),
             },
         ];
         archive_messages_batch(&sid, &msgs).unwrap();

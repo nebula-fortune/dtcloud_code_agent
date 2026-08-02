@@ -79,7 +79,7 @@ Ctrl-C 跨切换为人工验证项。
 - ✅ `useSession` 启动失败 3s 自动重试（`webui/src/hooks/useSession.ts`）
 - ✅ REPL `/clear` 保留设置、pool 上限均已处理
 
-**唯一残留**：feishu webhook 内联超时/重试（需 tenant_token + messages API + 真实飞书应用联调，**已搁置**）。
+~~**唯一残留**：feishu webhook 内联超时/重试~~ — **已解决（2026-08-02）**：message_handler 改 ack-first（立即 200，agent 后台执行，杜绝飞书超时重推导致的重复执行）；回复路径统一走 `post_json_with_retry`（单次 5s 超时 + 3 次尝试 + 300ms×n 退避，3 个 mock-server 集成测试）；无 response_url 时回退 tenant_token + messages API（`reply_via_messages_api`）。真实飞书应用联调仍需应用凭据，属部署验证项。
 
 ## 2. ~~`std::env::set_var("DTCLOUD_CODE_SESSION_ID")` 竞态~~ — ✅ 已彻底移除
 

@@ -182,6 +182,7 @@ async fn agent_commit_subject_taken_from_model_text() {
             context_window: 0,
             auto_mode: false,
             quota: Default::default(),
+            guardian: Default::default(),
         },
     );
     let mut agent = agent.with_git_workflow(wf.clone());
@@ -253,6 +254,7 @@ async fn agent_commit_falls_back_when_model_gives_no_prose() {
             context_window: 0,
             auto_mode: false,
             quota: Default::default(),
+            guardian: Default::default(),
         },
     );
     let mut agent = agent.with_git_workflow(wf.clone());

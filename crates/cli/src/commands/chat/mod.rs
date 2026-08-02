@@ -41,6 +41,7 @@ impl AgentFactory for ChatAgentFactory {
             context_window: self.context_window,
             auto_mode: self.auto_mode,
             quota: self.config.quota.clone(),
+            guardian: self.config.guardian.clone(),
         };
         let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
         let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
@@ -276,6 +277,7 @@ pub async fn chat_tui(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota: config.quota.clone(),
+            guardian: config.guardian.clone(),
     };
 
     crate::tui::app::run_tui(crate::tui::app::TuiConfig {

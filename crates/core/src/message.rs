@@ -34,6 +34,65 @@ pub struct ToolResult {
     pub is_error: bool,
 }
 
+/// 多模态附件。挂在 `Message.attachments` 上，供能力漏斗的"硬性能力门控"
+/// 推断任务要求——例如"用户发了图片"→ 必须 vision=true 的模型。
+///
+/// **设计取舍**：当前 `Message.content` 是纯 `String`，无法承载图片/音频的
+/// 二进制或 URL。全面改造 Message 为 content-parts 数组（OpenAI/Anthropic
+/// 风格）会破坏 session 序列化、provider build_body、truncate 等多处，工程
+/// 量过大且偏离本轮目标。这里用独立的 `attachments` 字段旁路承载附件
+/// 元信息，能力路由只读它的"类型标志"（有没有图/音频/文件），不需要真正
+/// 把二进制塞进消息体——具体的多模态 wire format 仍由 provider 在 build_body
+/// 时按需处理。向前兼容：字段 `#[serde(default)]`，旧 session 反序列化得空 Vec。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Attachment {
+    /// 图片附件。`path` 是本地文件路径或 URL；`mime` 可选（image/png 等）。
+    /// 能力漏斗据此设 `hard.vision = true` 的门控要求。
+    Image {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mime: Option<String>,
+    },
+    /// 音频附件（预留）。能力漏斗据此设 `hard.audio = true`。
+    Audio {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mime: Option<String>,
+    },
+    /// 普通文件附件（PDF、代码、文档等）。当前不触发能力门控，但能力漏斗
+    /// 可用它计数（文件数多 → 任务可能更复杂）。
+    File {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mime: Option<String>,
+    },
+}
+
+impl Attachment {
+    /// 是否为图片附件。
+    #[must_use]
+    pub fn is_image(&self) -> bool {
+        matches!(self, Self::Image { .. })
+    }
+
+    /// 是否为音频附件。
+    #[must_use]
+    pub fn is_audio(&self) -> bool {
+        matches!(self, Self::Audio { .. })
+    }
+
+    /// 附件路径（所有变体都有）。
+    #[must_use]
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Image { path, .. }
+            | Self::Audio { path, .. }
+            | Self::File { path, .. } => path,
+        }
+    }
+}
+
 /// A single message in the conversation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
@@ -48,6 +107,11 @@ pub struct Message {
     /// Whether the tool execution failed (only when role == Tool).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_error: Option<bool>,
+    /// 多模态附件（仅 role == User 时有意义）。向前兼容：`#[serde(default)]`
+    /// 让旧 session 反序列化得空 Vec。能力漏斗据此推断任务对模型的硬性
+    /// 能力要求（如"有图片→必须 vision"）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
 }
 
 impl Message {
@@ -58,6 +122,7 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -68,6 +133,22 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
+        }
+    }
+
+    /// 带附件的用户消息。能力漏斗据此推断"用户发了图片→必须 vision 模型"。
+    pub fn user_with_attachments(
+        content: impl Into<String>,
+        attachments: Vec<Attachment>,
+    ) -> Self {
+        Self {
+            role: Role::User,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            is_error: None,
+            attachments,
         }
     }
 
@@ -78,6 +159,7 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -91,6 +173,7 @@ impl Message {
             tool_calls,
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -105,6 +188,36 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
             is_error: Some(is_error),
+            attachments: Vec::new(),
+        }
+    }
+
+    /// 该消息是否包含图片附件（能力漏斗的便捷查询）。
+    #[must_use]
+    pub fn has_image_attachment(&self) -> bool {
+        self.attachments.iter().any(Attachment::is_image)
+    }
+
+    /// 该消息是否包含音频附件。
+    #[must_use]
+    pub fn has_audio_attachment(&self) -> bool {
+        self.attachments.iter().any(Attachment::is_audio)
+    }
+}
+
+/// `Default` 让全仓 `Message { role, content, ..Default::default() }` 构造
+/// 能补齐新字段（attachments 等），加字段时不破坏现有构造点。
+/// `role` 默认 `User`、`content` 默认空——但这只是为了让 Default 成立，
+/// 实际构造点都应显式设置 role 和 content。
+impl Default for Message {
+    fn default() -> Self {
+        Self {
+            role: Role::User,
+            content: String::new(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            is_error: None,
+            attachments: Vec::new(),
         }
     }
 }
@@ -185,5 +298,55 @@ mod tests {
         assert!(json.contains("bash"));
         let back: ToolCall = serde_json::from_str(&json).unwrap();
         assert_eq!(back.name, "bash");
+    }
+
+    // ── attachments 多模态字段测试 ──
+
+    #[test]
+    fn user_with_image_attachment_flags_vision_need() {
+        let msg = Message::user_with_attachments(
+            "描述这张图",
+            vec![Attachment::Image {
+                path: "/tmp/x.png".into(),
+                mime: Some("image/png".into()),
+            }],
+        );
+        assert!(msg.has_image_attachment());
+        assert!(!msg.has_audio_attachment());
+    }
+
+    #[test]
+    fn user_without_attachments_has_no_image_flag() {
+        let msg = Message::user("普通文本");
+        assert!(!msg.has_image_attachment());
+        assert!(msg.attachments.is_empty());
+    }
+
+    #[test]
+    fn old_session_without_attachments_deserializes_to_empty() {
+        // 向前兼容：旧 session JSON 没有 attachments 字段，反序列化得空 Vec。
+        let old_json = r#"{"role":"user","content":"hi","tool_calls":[],"tool_call_id":null,"is_error":null}"#;
+        let msg: Message = serde_json::from_str(old_json).expect("old session deserializes");
+        assert_eq!(msg.content, "hi");
+        assert!(msg.attachments.is_empty());
+    }
+
+    #[test]
+    fn attachment_serde_roundtrip() {
+        let a = Attachment::Image {
+            path: "/tmp/a.png".into(),
+            mime: None,
+        };
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(json.contains("\"kind\":\"image\""));
+        let back: Attachment = serde_json::from_str(&json).unwrap();
+        assert!(back.is_image());
+        assert_eq!(back.path(), "/tmp/a.png");
+    }
+
+    #[test]
+    fn default_message_has_empty_attachments() {
+        let m = Message::default();
+        assert!(m.attachments.is_empty());
     }
 }

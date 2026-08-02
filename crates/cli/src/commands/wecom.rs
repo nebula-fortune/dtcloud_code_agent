@@ -30,6 +30,7 @@ impl AgentFactory for WecomAgentFactory {
             context_window: self.context_window,
             auto_mode: self.auto_mode,
             quota: self.config.quota.clone(),
+            guardian: self.config.guardian.clone(),
         };
         let agent = dtcloud_code_core::agent::Agent::new(
             Arc::clone(&self.provider),

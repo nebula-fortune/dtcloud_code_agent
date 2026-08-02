@@ -107,6 +107,7 @@ mod tests {
             tool_calls: Vec::new(),
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -117,6 +118,7 @@ mod tests {
             tool_calls: Vec::new(),
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         }
     }
 

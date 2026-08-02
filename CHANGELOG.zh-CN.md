@@ -2,6 +2,22 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [未发布]
+
+### 安全模型对齐 Codex（0db30876）
+
+- **ExecPolicyAmendment 命令前缀授权**: 批准"会话允许/始终允许"按命令前缀授权（边界匹配），不再放开整个 bash family
+- **AllowAlways 持久化**: 前缀规则写入 `~/.dtcloud-code/config.toml` 的 `[permissions].allow`
+- **文件沙箱 Deny + WritableRoot**: `deny_paths` 全模式读写双拒；`[[sandbox.writable_roots]]` per-root ACL
+- **Shift+Tab 模式热切换**: TUI 循环 plan→build→auto→yolo
+- **Hooks 接线**: `hooks.json`（全局+项目级）自动加载，`AgentFactory` 统一注入
+- **修复**: batcher 测试 flakiness；session_id env 竞态回退移除；clippy 清零；commands/mod.rs 拆分
+
+### AGENTS.md 按需加载（d5c57a0d）
+
+- **AGENTS.md 瘦身 83%**（37.5KB → 6.3KB）：速查表下沉 `dtcloud-module` skill 按需加载
+- **修复**: skill frontmatter 下划线键静默丢字段；过期 skill 名测试
+
 ## [未发布] — TUI/UX 全面重设计 + Tool 系统形式化
 
 ### TUI 操作体验重设计

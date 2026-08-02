@@ -45,6 +45,10 @@ pub struct Config {
     #[serde(default)]
     pub sandbox: SandboxConfig,
 
+    /// Guardian (LLM 命令风险审查器) settings.
+    #[serde(default)]
+    pub guardian: GuardianConfig,
+
     /// Network egress settings (independent of the file sandbox).
     #[serde(default)]
     pub network: NetworkConfig,
@@ -103,6 +107,16 @@ pub struct Config {
     /// models. Eliminates manual /model switching. 对标 oh-my-openagent.
     #[serde(default)]
     pub routing: RoutingConfig,
+
+    /// 模型能力卡配置——控制能力漏斗路由（阶段 4）的开关 + 运行时校准。
+    /// 详见 [`CapabilitiesConfig`]。
+    #[serde(default)]
+    pub capabilities: CapabilitiesConfig,
+
+    /// 失败降级链配置——控制 [`FallbackProvider`] 的熔断阈值/冷却时长。
+    /// 详见 [`FallbackConfig`]。
+    #[serde(default)]
+    pub fallback: FallbackConfig,
 }
 
 /// Managed output configuration — 对标 OpenCode V2 output bounding.
@@ -168,6 +182,94 @@ pub struct RoutingRules {
     /// Default model when no rule matches.
     #[serde(default)]
     pub default: Option<String>,
+}
+
+
+/// 模型能力卡配置段 `[capabilities]`——控制能力漏斗路由的开关 + 运行时校准。
+///
+/// 这是阶段 4（能力漏斗路由）和阶段 8（运行时数据采集）的配置入口。
+/// 默认全关闭，保持旧行为（单 provider + 旧 model_routing）。
+///
+/// ```toml
+/// [capabilities]
+/// # 启用能力漏斗路由（按 vision/tool_use/难度 联合选模型）
+/// router_enabled = true
+/// # 启用运行时能力卡校准（攒够样本后自动修正 reliability/能力位）
+/// calibration_enabled = true
+/// # 校准触发所需的最少样本数（冷启动保护，默认 20）
+/// calibration_min_samples = 20
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapabilitiesConfig {
+    /// 是否启用能力漏斗路由（vision/tool_use/long_context 硬门控 + 擅长打分 + 难度匹配）。
+    /// 关闭时退回旧的 `model_routing`（按 plan/code/review/explain 关键词分类）。
+    #[serde(default)]
+    pub router_enabled: bool,
+    /// 是否启用运行时能力卡校准。关闭时 capability_log 仍采集，但不自动应用 patches。
+    #[serde(default)]
+    pub calibration_enabled: bool,
+    /// 校准触发的最少样本数（每个模型）。低于此值不校准（冷启动保护）。
+    #[serde(default = "default_calibration_min_samples")]
+    pub calibration_min_samples: usize,
+}
+
+impl Default for CapabilitiesConfig {
+    fn default() -> Self {
+        Self {
+            router_enabled: false,        // 默认关闭，保持旧行为
+            calibration_enabled: false,
+            calibration_min_samples: 20,
+        }
+    }
+}
+
+fn default_calibration_min_samples() -> usize {
+    20
+}
+
+/// 失败降级链配置段 `[fallback]`——控制 `FallbackProvider` 的熔断行为。
+///
+/// ```toml
+/// [fallback]
+/// # 降级链是否启用（仅当配置了 ≥2 个 provider 时生效）
+/// enabled = true
+/// # 熔断阈值：连续失败 N 次后熔断该 provider
+/// circuit_threshold = 3
+/// # 熔断冷却时长（秒）
+/// circuit_cooldown_secs = 60
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FallbackConfig {
+    /// 是否启用降级链。默认 true（只要有多 provider 就自动启用）。
+    /// 设为 false 可强制禁用降级（即便配了多 provider 也只用首选）。
+    #[serde(default = "default_fallback_enabled")]
+    pub enabled: bool,
+    /// 熔断阈值：连续失败 N 次后熔断该 provider（短期内跳过它）。
+    #[serde(default = "default_circuit_threshold")]
+    pub circuit_threshold: u32,
+    /// 熔断冷却时长（秒）。冷却期内该 provider 被跳过（除链末尾兜底位）。
+    #[serde(default = "default_circuit_cooldown_secs")]
+    pub circuit_cooldown_secs: u64,
+}
+
+impl Default for FallbackConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            circuit_threshold: 3,
+            circuit_cooldown_secs: 60,
+        }
+    }
+}
+
+fn default_fallback_enabled() -> bool {
+    true
+}
+fn default_circuit_threshold() -> u32 {
+    3
+}
+fn default_circuit_cooldown_secs() -> u64 {
+    60
 }
 
 
@@ -333,6 +435,31 @@ impl Default for AgentConfig {
             max_subagent_depth: 1,
             context_window: 0,
             auto_mode: false,
+        }
+    }
+}
+
+/// Guardian configuration (Codex `GuardianAssessment`): 执行 bash 前由模型
+/// 评估命令风险等级，达到阈值即阻止自动执行。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuardianConfig {
+    /// 总开关。默认关闭——每个 bash 调用多一次 LLM 往返（成本+延迟）。
+    #[serde(default)]
+    pub enabled: bool,
+    /// 阻止阈值："high"（默认，high+critical 阻止）或 "critical"（仅 critical 阻止）。
+    #[serde(default = "default_guardian_block_at")]
+    pub block_at: String,
+}
+
+fn default_guardian_block_at() -> String {
+    "high".to_string()
+}
+
+impl Default for GuardianConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            block_at: default_guardian_block_at(),
         }
     }
 }

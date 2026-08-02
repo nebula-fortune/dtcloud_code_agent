@@ -12,11 +12,12 @@
 //! - `message_delta` — carries `usage.output_tokens`.
 //! - `message_stop` — end of stream.
 
-use dtcloud_code_core::error::{CoreError, Result};
+use dtcloud_code_core::error::Result;
 use dtcloud_code_core::message::ToolCall;
 use dtcloud_code_core::provider::Chunk;
 use dtcloud_code_core::sse::sse_line_stream;
-use dtcloud_code_core::util::redact_secrets;
+// redact_secrets 已下沉到 provider_error_classify::classify_stream_error，
+// 本文件不再直接调用。
 use reqwest::Response;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -35,10 +36,11 @@ use tokio_util::sync::CancellationToken;
 pub fn stream_sse(
     resp: Response,
     cancel: CancellationToken,
+    provider_name: String,
 ) -> Result<mpsc::Receiver<Result<Chunk>>> {
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
-        if let Err(e) = process_sse_stream(resp, &tx, cancel).await {
+        if let Err(e) = process_sse_stream(resp, &tx, cancel, &provider_name).await {
             let _ = tx.send(Err(e)).await;
         }
     });
@@ -49,6 +51,7 @@ async fn process_sse_stream(
     resp: Response,
     tx: &mpsc::Sender<Result<Chunk>>,
     cancel: CancellationToken,
+    provider_name: &str,
 ) -> Result<()> {
     use futures::StreamExt;
 
@@ -194,19 +197,21 @@ async fn process_sse_stream(
                 // Anthropic emits `error` events mid-stream for rate
                 // limits / overload / server errors. Surface them to the
                 // caller and stop instead of silently dropping them.
+                // Stream-side errors may also leak key-shaped strings;
+                // 结构化错误：流式 error 事件走共享分类（classify_stream_error
+                // 内部完成脱敏），产出带 ProviderErrorKind 的 typed error，
+                // 供降级链区分 rate_limit / overloaded / server_error。
                 let msg = match &ev.error {
                     Some(e) if !e.message.is_empty() => format!("{}: {}", e.type_, e.message),
                     Some(e) => e.type_.clone(),
                     None => "unknown error".to_string(),
                 };
-                // Stream-side errors may also leak key-shaped strings;
-                // apply the same redaction pass as the setup-phase
-                // 4xx/5xx handler.
-                let safe = redact_secrets(&msg);
                 let _ = tx
-                    .send(Err(CoreError::ProviderError(format!(
-                        "Anthropic stream error: {safe}"
-                    ))))
+                    .send(Err(dtcloud_code_core::provider_error_classify::classify_stream_error(
+                        ev.error.as_ref().map(|e| e.type_.as_str()).unwrap_or(""),
+                        &msg,
+                        provider_name,
+                    )))
                     .await;
                 return Ok(());
             }

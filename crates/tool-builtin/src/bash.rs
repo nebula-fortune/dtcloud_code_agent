@@ -83,10 +83,38 @@ struct Args {
     /// If true, spawn the command detached and return immediately with a pid + log path.
     #[serde(default)]
     run_in_background: bool,
+    /// Optional working directory for the command (per-agent cwd 第一增量：
+    /// 不改变进程全局 cwd，仅作用于本次子进程）。必须存在且为目录。
+    #[serde(default)]
+    workdir: Option<String>,
 }
 
 fn default_timeout() -> u64 {
     120
+}
+
+/// Resolve and validate the optional `workdir`: canonicalize (collapses
+/// `..` and symlinks) and require an existing directory. Returns `None`
+/// when no workdir was given (command inherits the process cwd as before).
+fn resolve_workdir(
+    workdir: &Option<String>,
+) -> std::result::Result<Option<std::path::PathBuf>, dtcloud_code_core::error::CoreError> {
+    match workdir {
+        None => Ok(None),
+        Some(w) => {
+            let canon = std::path::PathBuf::from(w).canonicalize().map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "workdir '{w}' cannot be resolved: {e}"
+                ))
+            })?;
+            if !canon.is_dir() {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "workdir '{w}' is not a directory"
+                )));
+            }
+            Ok(Some(canon))
+        }
+    }
 }
 
 #[async_trait]
@@ -105,7 +133,8 @@ impl Tool for Bash {
             "properties": {
                 "command": { "type": "string", "description": "Shell command to run" },
                 "timeout_seconds": { "type": "integer", "description": "Timeout in seconds (default 120). Ignored when run_in_background=true." },
-                "run_in_background": { "type": "boolean", "description": "If true, spawn detached and return the OS pid + log path immediately instead of waiting for output.", "default": false }
+                "run_in_background": { "type": "boolean", "description": "If true, spawn detached and return the OS pid + log path immediately instead of waiting for output.", "default": false },
+                "workdir": { "type": "string", "description": "Optional working directory for the command (must exist). Defaults to the process cwd." }
             },
             "required": ["command"]
         })
@@ -132,6 +161,9 @@ impl Tool for Bash {
             )));
         }
 
+        // workdir（可选）：仅作用于本次子进程，不改进程全局 cwd。
+        let workdir = resolve_workdir(&args.workdir)?;
+
         // 档A remote workspace: route over SSH to the remote host. We reuse the
         // system `ssh` client (no SSH library) so the user's `~/.ssh/config`
         // aliases, ControlMaster multiplexing, and agent forwarding all work.
@@ -154,8 +186,17 @@ impl Tool for Bash {
             if let Some(port) = remote.port() {
                 ssh.arg("-p").arg(port.to_string());
             }
-            ssh.arg(remote.host_arg())
-                .arg(format!("'{}'", args.command.replace('\'', r"'\''")));
+            ssh.arg(remote.host_arg());
+            // workdir 在远端同样生效：cd 失败即整条命令失败（&& 短路）。
+            let remote_cmd = match &workdir {
+                Some(wd) => format!(
+                    "cd '{}' && {}",
+                    wd.display().to_string().replace('\'', r"'\''"),
+                    args.command
+                ),
+                None => args.command.clone(),
+            };
+            ssh.arg(format!("'{}'", remote_cmd.replace('\'', r"'\''")));
             let output = tokio::time::timeout(
                 std::time::Duration::from_secs(args.timeout_seconds),
                 ssh.output(),
@@ -175,16 +216,19 @@ impl Tool for Bash {
         }
 
         if args.run_in_background {
-            return self.spawn_background(&args.command).await;
+            return self.spawn_background(&args.command, workdir).await;
         }
 
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(args.timeout_seconds),
-            tokio::process::Command::new("bash")
-                .kill_on_drop(true)
-                .arg("-c")
-                .arg(&args.command)
-                .output(),
+            {
+                let mut cmd = tokio::process::Command::new("bash");
+                cmd.kill_on_drop(true).arg("-c").arg(&args.command);
+                if let Some(wd) = &workdir {
+                    cmd.current_dir(wd);
+                }
+                cmd.output()
+            },
         )
         .await
         .map_err(|_| {
@@ -235,7 +279,11 @@ fn render_output(stdout: &[u8], stderr: &[u8], status: std::process::ExitStatus)
 impl Bash {
     /// Spawn a detached command, redirecting stdout+stderr to a log file,
     /// and return immediately with the real OS pid + log path.
-    async fn spawn_background(&self, command: &str) -> Result<String> {
+    async fn spawn_background(
+        &self,
+        command: &str,
+        workdir: Option<std::path::PathBuf>,
+    ) -> Result<String> {
         // Local handle only labels the log file; it is NOT the pid we return.
         let handle = BG_HANDLE.fetch_add(1, Ordering::SeqCst);
         // `$HOME` may be unset on minimal containers — in that case the
@@ -269,6 +317,9 @@ impl Bash {
 
             let mut child = std::process::Command::new("bash");
             child.arg("-c").arg(&cmd_for_spawn);
+            if let Some(wd) = &workdir {
+                child.current_dir(wd);
+            }
             child.stdin(std::process::Stdio::null());
             if let Some(ref lf) = log_file {
                 child.stdout(lf.try_clone()?);
@@ -340,6 +391,53 @@ mod tests {
             .await
             .unwrap();
         assert!(out.contains("foreground-ok"));
+    }
+
+    #[tokio::test]
+    async fn bash_workdir_runs_command_in_given_dir() {
+        let dir = std::env::temp_dir().join(format!("dtcloud-bash-wd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = Bash::new()
+            .execute(serde_json::json!({
+                "command": "pwd",
+                "timeout_seconds": 5,
+                "workdir": dir.to_string_lossy(),
+            }))
+            .await
+            .unwrap();
+        let canon = dir.canonicalize().unwrap();
+        assert!(
+            out.contains(&canon.display().to_string()),
+            "pwd must report the workdir: {out}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn bash_workdir_missing_dir_is_rejected() {
+        let err = Bash::new()
+            .execute(serde_json::json!({
+                "command": "pwd",
+                "workdir": "/nonexistent-dir-xyz-12345",
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("cannot be resolved"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn bash_workdir_file_path_is_rejected() {
+        let f = std::env::temp_dir().join(format!("dtcloud-bash-wd-file-{}", std::process::id()));
+        std::fs::write(&f, "x").unwrap();
+        let err = Bash::new()
+            .execute(serde_json::json!({
+                "command": "pwd",
+                "workdir": f.to_string_lossy(),
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("not a directory"), "got: {err}");
+        std::fs::remove_file(&f).ok();
     }
 
     #[tokio::test]

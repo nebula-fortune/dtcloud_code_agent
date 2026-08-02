@@ -4,6 +4,7 @@ use std::path::Path;
 
 pub mod auto_distill;
 pub mod chat;
+pub mod config_cmd;
 pub mod doctor;
 pub mod editor;
 pub mod feishu;
@@ -173,6 +174,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota: config.quota.clone(),
+            guardian: config.guardian.clone(),
     };
 
     // Create agent.
@@ -218,6 +220,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             context_window: config.agent.context_window,
             auto_mode: false,
             quota: config.quota.clone(),
+            guardian: config.guardian.clone(),
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
         let executor_config = dtcloud_code_core::agent::AgentConfig {
@@ -228,6 +231,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             context_window: config.agent.context_window,
             auto_mode: false,
             quota: config.quota.clone(),
+            guardian: config.guardian.clone(),
         };
         let coord_config = dtcloud_code_core::coordinator::CoordinatorConfig {
             planner_config,

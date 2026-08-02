@@ -167,6 +167,7 @@ mod tests {
                     tool_calls: vec![],
                     tool_call_id: None,
                     is_error: None,
+                    attachments: Vec::new(),
                 },
             );
         }
@@ -204,6 +205,7 @@ mod tests {
                 tool_calls: vec![],
                 tool_call_id: None,
                 is_error: None,
+                attachments: Vec::new(),
             },
         );
     }

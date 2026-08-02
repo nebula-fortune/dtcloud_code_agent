@@ -2,7 +2,64 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased] — TUI/UX 全面重设计 + Tool 系统形式化
+## [Unreleased]
+
+### 智能模型选择：能力漏斗路由 + 失败降级链 + 防误杀三层（2026-08-02）
+
+系统现在能根据任务难度 + 模型擅长 + 硬性能力（vision/tool_use 等）自动选择性价比最高的模型，调用失败时自动降级到备选，且三层防误杀机制确保额度/网络问题不会被误判为模型能力缺陷。
+
+**新增模块**（`crates/core/src/`，共 ~2700 行 + 99 个单测）：
+- `error.rs` 重构：`ProviderErrorTyped` 结构化错误 + 16 种 `ProviderErrorKind`（瞬态/能力/配置三分类）
+- `provider_error_classify.rs`：HTTP 状态码 + body → `ProviderErrorKind` 共享分类（429/402/400+image 等细分）
+- `capabilities.rs`：`ModelCapabilities` 能力卡（vision/tool_use/reasoning/long_context + strengths + tier + cost）+ `Evidence` 阈值翻转/成功回滚机制
+- `capability_router.rs`：三步漏斗路由（①能力过滤②擅长打分③难度匹配）
+- `provider_fallback.rs`：`FallbackProvider` 降级链（熔断器 + 上下文兼容校验 + 三层防误杀决策）
+- `capability_probe.rs`：AI 查询填充（`probe_via_llm`）+ 探针实测（`verify_with_probes`）
+- `capability_log.rs`：运行时数据采集（`capability_log.jsonl`）+ 离线校准（`recalibrate` + `apply_patches`）
+- `message.rs`：`Attachment` 多模态字段（Image/Audio/File）+ `Message::attachments`
+
+**接入点**：
+- 两个 provider（`provider-openai` / `provider-claude`）改用共享分类，错误不再塌缩为字符串
+- `vision.rs` 改查能力卡，消除 `vision: bool` 特例硬编码
+- `provider_setup.rs` 单点注入 `FallbackProvider`——chat/serve/feishu/wecom/task_run 全链路透明覆盖
+- `config/types.rs` 新增 `[capabilities]` + `[fallback]` 配置段
+- `dtcloud-code.example.toml` 同步配置示例
+- 新增 `dtcode config` 交互式命令（模型管理/路由预览/能力校准报告）
+
+**防误杀三层**：
+1. 错误分类层：`RateLimited`/`Network`/`InsufficientBalance`/`Timeout`/`ServerError`/`Overloaded` 的 `is_capability_issue()` 全为 false——绝不污染能力卡
+2. 降级决策层：瞬态错误降级时不写能力卡；provider 内层重试耗尽（如商汤 1500 次/5h 窗口）才触发降级，避免双重重试
+3. 能力卡 Evidence 层：单次失败不翻转（阈值默认 3），连续成功 3 次可回滚——防抖动 + 支持供应商模型升级后能力恢复
+
+**场景验证**（单测覆盖）：
+- "git commit" → trivial 档 → 选 glm-4-flash（最便宜）
+- "重构整个认证模块" → hard 档 → 选 reasoner/claude
+- 发图片 → vision 硬门控 → 自动选 vision 模型，无 vision 模型则提示用户
+- 商汤 5 小时窗口耗尽 → 降级到备选模型，但不记能力卡（窗口刷新后恢复）
+
+### Guardian + feishu 回复可靠性 + bash workdir（本轮）
+
+- **GuardianAssessment**: bash 执行前由 LLM 评估命令风险（low/medium/high/critical），`[guardian] enabled + block_at` 控制，评估失败 fail-open
+- **feishu webhook**: ack-first（立即 200，杜绝飞书超时重推致重复执行）；回复统一超时+重试；无 response_url 回退 messages API
+- **bash workdir 参数**: 命令在指定目录执行（本地前台/后台 + SSH 远端），不改进程全局 cwd——per-agent cwd 第一增量
+- **工程**: 版本 bump 0.4.0；example.toml 同步 deny_paths/writable_roots/guardian/hooks 说明；CHANGELOG/ROADMAP 与代码对齐
+
+### 安全模型对齐 Codex（0db30876）
+
+- **ExecPolicyAmendment 命令前缀授权**: 批准"会话允许/始终允许"按命令前缀授权（边界匹配：`npm test` → `npm test --watch` 放行、`npm testify` 拒绝），不再放开整个 bash family
+- **AllowAlways 持久化**: `Gate::with_persist_hook` 把前缀规则写入 `~/.dtcloud-code/config.toml` 的 `[permissions].allow`，下次启动生效
+- **文件沙箱 Deny + WritableRoot**: `FileSystemAccessMode::{Read,Write,Deny}`；`deny_paths` 在所有模式（含 danger-full-access）读写双拒；`[[sandbox.writable_roots]]` per-root 只读子路径 ACL
+- **Shift+Tab 模式热切换**: TUI 循环 plan→build→auto→yolo，与 `/mode` 共用 Gate+Sandbox+Network 重建路径
+- **Hooks 接线**: `~/.dtcloud-code/hooks.json` + 项目级 `.dtcloud-code/hooks.json` 自动加载，`AgentFactory` 统一注入全运行时
+- **修复**: batcher 测试 flakiness（deadline 轮询）；`DTCLOUD_CODE_SESSION_ID` 进程级 env 竞态回退彻底移除；9 个 clippy 警告清零；`commands/mod.rs` 1070→695 行拆分
+
+### AGENTS.md 按需加载（d5c57a0d）
+
+- **AGENTS.md 瘦身 83%**（37.5KB → 6.3KB）：字段/视图/Widget/Controller 等速查表下沉到内置 `dtcloud-module` skill，仅 `/skill` 调用时注入，每轮 prompt 省 ~8k token
+- **修复**: 5 个内置 skill 的 frontmatter 下划线键（`argument_hint`/`allowed_tools`）解析器不认导致元数据静默丢弃——解析器兼容两种写法，frontmatter 统一连字符规范式
+- **修复**: 测试引用已改名的 `dtcloud-module-dev` skill（HEAD 上 4 个测试红）
+
+## [0.3.0] — TUI/UX 全面重设计 + Tool 系统形式化
 
 ### TUI 操作体验重设计
 

@@ -15,6 +15,26 @@ api_key_env = "DEEPSEEK_API_KEY"
 # model       = "deepseek-reasoner"
 # api_key_env = "DEEPSEEK_API_KEY"
 
+# ── 能力漏斗路由 + 降级链 ──
+# 配置 ≥2 个 provider 后自动启用降级链：首选失败时按能力/成本/稳定性
+# 换备选模型。能力问题（不支持 vision/上下文超长）换模型+记能力卡；
+# 瞬态错误（限流/网络/商汤窗口耗尽）换模型但不记能力卡（防误杀）。
+
+[capabilities]
+# 能力漏斗路由：按 vision/tool_use/long_context 硬门控 + 擅长打分 + 难度匹配选模型。
+# 启用后"发图片→自动选 vision 模型""git commit→flash""重构→reasoner"等场景自动成立。
+router_enabled        = false          # 默认关闭，保持旧的 plan/code/review 分类
+# 运行时校准：攒够样本后自动修正 reliability/能力位（防 preset 过时）
+calibration_enabled   = false
+calibration_min_samples = 20           # 冷启动保护，样本不足时不校准
+
+[fallback]
+# 降级链：首选 provider 调用失败时自动换备选（需配置 ≥2 个 provider）。
+# 关闭时即便配了多 provider 也只用首选。
+enabled               = true
+circuit_threshold     = 3              # 连续失败 N 次后熔断该 provider
+circuit_cooldown_secs = 60             # 熔断冷却时长（秒）
+
 [tools]
 enabled = []                  # omit/empty = all built-ins
 bash_timeout_seconds = 120
@@ -23,6 +43,8 @@ bash_timeout_seconds = 120
 mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
 allow = []
+# 注: 交互中批准"始终允许"会自动把命令前缀规则（如 "Bash(npm test:*)"）
+# 追加到本文件的 allow 列表，下次启动即生效。
 
 # File-access sandbox: confines writes to the workspace and blocks reads of
 # sensitive directories. workspace_root empty = current working directory.
@@ -33,3 +55,28 @@ allow_write      = []           # extra write-allowed dirs (absolute paths)
 forbid_read      = []           # read-forbidden dirs, e.g. ["~/.ssh", "~/.aws"]
 read_only_paths  = []           # subpaths forced read-only even inside the workspace,
                                # e.g. ["Cargo.lock", "target/", "vendor/"]
+deny_paths       = []           # explicit deny: no read AND no write in EVERY mode
+                               # (incl. danger-full-access), e.g. ["~/.ssh", "~/.aws"]
+
+# Extra writable roots with per-root read-only ACLs:
+# [[sandbox.writable_roots]]
+# root = "/data/shared"
+# read_only_subpaths = ["/data/shared/vendor"]
+
+# Guardian (LLM 命令风险审查器): 执行 bash 前由模型评估风险等级，
+# 达到阈值即阻止自动执行。默认关闭（每个 bash 调用多一次 LLM 往返）。
+# [guardian]
+# enabled  = false
+# block_at = "high"             # "high" = high+critical 阻止; "critical" = 仅 critical
+
+# Hooks: shell commands fired on agent lifecycle events, configured via
+# ~/.dtcloud-code/hooks.json and/or <project>/.dtcloud-code/hooks.json:
+# {
+#   "hooks": [
+#     { "event": "pre_tool_use", "matcher": "bash",
+#       "command": "./scripts/check.sh", "timeout_ms": 10000 }
+#   ]
+# }
+# events: pre_tool_use | post_tool_use | user_prompt_submit | session_start |
+#         session_end | notification. Hook receives JSON context on stdin;
+# pre_tool_use may print {"action":"block","reason":"..."} to veto.

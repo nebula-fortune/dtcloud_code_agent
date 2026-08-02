@@ -272,6 +272,7 @@ pub fn apply_plan(session: &mut Session, plan: &CompactionPlan, summary: String)
         tool_calls: Vec::new(),
         tool_call_id: None,
         is_error: None,
+        attachments: Vec::new(),
     };
 
     let mut final_msgs = plan.kept.clone();

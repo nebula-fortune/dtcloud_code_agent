@@ -118,6 +118,8 @@ impl Agent {
             // Inherit auto_mode so sub-agents also self-evaluate when needed.
             auto_mode: self.config.auto_mode,
             quota: self.config.quota.clone(),
+            // 子代理继承 guardian 配置（bash 风险评估对子代理同样生效）。
+            guardian: self.config.guardian.clone(),
         };
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);

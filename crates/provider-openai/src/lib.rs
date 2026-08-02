@@ -8,7 +8,7 @@ use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::provider::{
     strip_model_date_suffix, Chunk, Provider, ProviderConfig, Request,
 };
-use dtcloud_code_core::util::redact_secrets;
+// redact_secrets 已下沉到 provider_error_classify，本文件不再直接调用。
 use reqwest::Client;
 
 /// 限制连接建立（握手）阶段的挂起，不限制流式响应的整体时长。
@@ -246,16 +246,14 @@ impl Provider for OpenAiProvider {
                                 || status.is_server_error();
                             if !retryable || attempt > MAX_RETRIES {
                                 let text = r.text().await.unwrap_or_default();
-                                // Strip API keys / Bearer tokens from the
-                                // error body before it's surfaced to the
-                                // LLM — without redaction, an upstream
-                                // echo of `Authorization: Bearer ...`
-                                // would leak the key into the model
-                                // context and back out to the user.
-                                let safe = redact_secrets(&text);
-                                return Err(CoreError::ProviderError(format!(
-                                    "API error {status}: {safe}"
-                                )));
+                                // 结构化错误：把状态码 + body 交给共享分类函数，
+                                // 产出带 ProviderErrorKind 的 typed error，供降级链
+                                // /能力卡校准做"该重试/该降级/该记能力卡"的决策。
+                                // 脱敏 + 截断在 classify_http_error 内部完成。
+                                let code = status.as_u16();
+                                return Err(dtcloud_code_core::provider_error_classify::classify_http_error(
+                                    code, &text, &self.name,
+                                ));
                             }
                             // Honor `Retry-After` if the server sent it
                             // (typically on 429). Format is either
@@ -282,15 +280,11 @@ impl Provider for OpenAiProvider {
                         }
                         Err(e) => {
                             if attempt > MAX_RETRIES {
-                                // `reqwest::Error::Display` may include
-                                // the URL, which can carry key-shaped
-                                // query params (`?api_key=...`). Redact
-                                // before it reaches the LLM.
-                                let msg = e.to_string();
-                                let safe = redact_secrets(&msg);
-                                return Err(CoreError::ProviderError(format!(
-                                    "HTTP request failed: {safe}"
-                                )));
+                                // 结构化错误：reqwest 连接级错误统一走共享分类，
+                                // 区分 Network / Timeout，供降级链判断。
+                                return Err(dtcloud_code_core::provider_error_classify::classify_connect_error(
+                                    &e, &self.name,
+                                ));
                             }
                             tracing::warn!(error = %e, attempt, "连接级错误，指数退避后重试");
                             tokio::time::sleep(Duration::from_millis(

@@ -102,6 +102,8 @@ pub struct AgentConfig {
     /// Default false preserves the original step-by-step behaviour.
     pub auto_mode: bool,
     pub quota: dtcloud_code_config::quota::QuotaConfig,
+    /// Guardian（LLM 命令风险审查器）配置；默认关闭。
+    pub guardian: dtcloud_code_config::GuardianConfig,
 }
 
 impl Default for AgentConfig {
@@ -116,6 +118,7 @@ impl Default for AgentConfig {
             context_window: 0,
             auto_mode: false,
             quota: dtcloud_code_config::quota::QuotaConfig::default(),
+            guardian: dtcloud_code_config::GuardianConfig::default(),
         }
     }
 }

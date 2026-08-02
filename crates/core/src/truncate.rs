@@ -276,6 +276,7 @@ mod tests {
             tool_calls: Vec::new(),
             tool_call_id: Some(call_id.to_string()),
             is_error: Some(false),
+            attachments: Vec::new(),
         }
     }
 
@@ -290,6 +291,7 @@ mod tests {
             }],
             tool_call_id: None,
             is_error: None,
+            attachments: Vec::new(),
         }
     }
 

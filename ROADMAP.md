@@ -18,6 +18,7 @@
 | **Agent 优化** | `0d5859a` | reject_tool 去重 / auto_mode 修复 / UTF-8 panic ×6 / session_store 连接复用+竞态修复 |
 | **UI 重设计** | `5d002c5` | TUI 语义配色 + 桌面版 VS Code 风格布局 + 设计令牌系统 |
 | **并发解耦** | `6521fb4..924c4b0` | 异步 IO 扫荡 + `/compact` 三阶段拆锁（summarize 不持锁）+ `SessionManager` 跨会话真并发（P1 core 池 / P2 serve / P3 feishu / P4 chat REPL）。`Agent::run(&mut self)` 全程未改 |
+| **智能模型选择** | 2026-08-02 | **能力漏斗路由 + 失败降级链 + 防误杀三层**（13 阶段闭环）：`CoreError::ProviderErrorTyped` 结构化错误分类（16 种 ProviderErrorKind，区分瞬态/能力/配置）→ `provider_error_classify` 共享分类（429/402/400+image 等细分）→ `ModelCapabilities` 能力卡（vision/tool_use/reasoning/long_context + strengths + tier + Evidence 阈值翻转/成功回滚）→ `capability_router` 三步漏斗（①能力过滤②擅长打分③难度匹配）→ `FallbackProvider` 降级链（熔断器 + 上下文兼容校验 + provider 内层重试耗尽才降级）→ `capability_probe`（AI 查询 + 探针实测）→ `capability_log` 运行时采集 + 离线校准 → `provider_setup` 单点注入（chat/serve/feishu/wecom/task_run 全覆盖）→ `dtcode config` 交互式配置（路由预览/校准报告）|
 
 ---
 
@@ -252,7 +253,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | # | 项 | 工作量 | 简述 |
 |---|---|---|---|
 | 🔵 6 | Remote Workspace 档C | ~40-60h | 对标 Codex exec-server Noise+WebSocket+pty 全套。档A+B SSH proxy 已覆盖终端 REPL 核心需求，真差异是公网中继多 environment 注册（Codex 云服务需求，非本仓终端 REPL 需求） |
-| 🟡 8 | 档B 重型后续三选一 | 各 ~6-32h | ① 真双 agent 实例并存可热切换 ② ~~Hook 引擎完整执行器~~ **轻量已接线（2026-08-01）**：executor 早已完整（pre/post tool + user-prompt，script 经 tokio::process 执行），本轮补上 `hooks.json` 加载（`~/.dtcloud-code/hooks.json` + 项目 `.dtcloud-code/hooks.json`）+ `AgentFactory` 统一注入；重型 webhook 路由/async_batcher 仍留档B ③ `/skill` 菜单 UI 的 TUI 面板（Ctrl+K 弹出选择列表+Enter 调用） |
+| 🟡 8 | 档B 重型后续三选一 | 各 ~6-32h | ① 真双 agent 实例并存可热切换 ② ~~Hook 引擎完整执行器~~ **轻量已接线（2026-08-01）**：executor 早已完整（pre/post tool + user-prompt，script 经 tokio::process 执行），本轮补上 `hooks.json` 加载（`~/.dtcloud-code/hooks.json` + 项目 `.dtcloud-code/hooks.json`）+ `AgentFactory` 统一注入；重型 webhook 路由/async_batcher 仍留档B ③ ~~`/skill` 菜单 UI 的 TUI 面板~~ **已实现**（`tui/app.rs` `skill_picker` + `handle_skill_picker_key`，列表选择+Enter 调用） |
 
 ---
 
@@ -301,7 +302,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 |-----------|------|---------|--------|
 | ✅ **`NetworkSandboxPolicy`（Restricted/Enabled）** — 独立的网络轴，按 host+协议拦截出站流量 | `permissions.rs` + `NetworkApprovalContext{host,protocol}` | **已完成 `ea62280`（2026-07-04）**。`permission/src/network.rs`：`NetworkSandbox` trait（core）+ `NetworkPolicy`（permission）双方法 `check_url`/`check_command`；`NetworkMode::{Enabled,Restricted,Disabled}`，Restricted 按 scheme allow-list + host glob allow/deny；bash 嗅探 curl/wget/ssh/scp/git clone/pip/npm/cargo 等；4 处接线 + `[network]` config；30 个 unit test | ✅ P1 |
 | ✅ **`FileSystemSandboxPolicy`（per-path ACL）** — `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` + `default_read_only_subpaths_for_writable_root`，工作区内可设子路径只读 | `permissions.rs` | **已完成（2026-08-01）**：`Sandbox.read_only_paths` + 元数据保护之外，补齐 `FileSystemAccessMode::{Read,Write,Deny}` + `WritableRoot` per-root ACL（`sandbox.rs`：`deny_paths` 全模式（含 DangerFullAccess）读写双拒、`writable_roots` per-root 只读子路径 ACL；config `[sandbox].deny_paths` / `[[sandbox.writable_roots]]` 已接线） | ✅ P2 |
-| **`GuardianAssessment`（LLM 审查器）** — 执行前由模型对命令评 `RiskLevel{Low,Medium,High,Critical}`，再决定 allow/deny | `approvals.rs` `GuardianAssessmentOutcome` | **完全无**。`bash_safety` 是 regex 黑名单 | 🔵 P3（需第二模型调用，成本高）|
+| ✅ **`GuardianAssessment`（LLM 审查器）** — 执行前由模型对命令评 `RiskLevel{Low,Medium,High,Critical}`，再决定 allow/deny | `approvals.rs` `GuardianAssessmentOutcome` | **已完成（2026-08-02）**：`core/src/guardian.rs`（RiskLevel 四档 + 一词 prompt + 15s 超时 + fail-open）；`[guardian] enabled/block_at` 配置（默认关，每个 bash 一次 LLM 往返的成本由用户显式开启）；接线于 `execute_tool`（permission/network/sandbox 之后执行之前），子代理继承配置 | ✅ P3 |
 | ✅ **`ExecPolicyAmendment`（命令前缀策略引擎）** — `prefix_rule(..., decision="allow")` 真正的命令策略，独立于文件沙箱 | `approvals.rs` | **已完成（2026-08-01）**：静态 `Bash(prefix:*)` 规则引擎早已在 `policy.rs`；本轮补齐运行时 amendment——批准"会话允许/始终允许"按**命令前缀**授权（边界匹配 `npm test` → `npm test --watch` 放行、`npm testify` 拒），不再放开整个 family；`AllowAlways` 经 `Gate::with_persist_hook` 持久化到用户配置 `[permissions].allow`（`config::append_permission_allow_rule`），chat REPL + TUI 已接线 | ✅ P2 |
 | ✅ **`PermissionProfile` + `EscalationPermissions`** — profile 可在 turn 中途**升级/替换** | `approvals.rs` `EscalationPermissions` | **已完成（2026-08-01）**：`/mode <preset>` 运行时重建 Gate+Sandbox+Network 早已在；本轮补齐 **Shift+Tab 循环**（plan→build→auto→yolo，crossterm BackTab），与 `/mode` 共用同一重建路径（`tui/app.rs`）| ✅ P0 |
 | **`CollaborationMode` / `MultiAgentMode`** — 多代理协作原语 | `protocol/src/protocol.rs` imports | 无（我以为只在 ZCode，Codex v3 也有）| 🔵 P3 |
@@ -379,7 +380,7 @@ OpenCode 的权限是**规则三元组 + 双通配匹配**，比 Codex 正则黑
 
 #### OpenCode 对照小结
 
-最高 ROI 是 **bash arity 规范化**（🔴 P0，纯逻辑无依赖，让规则真正可写）和 **多层 AGENTS.md + CLAUDE.md 兼容**（🟡 P1，迁移友好）。其余多与 Codex/ZCode 已记项重合（per-agent 权限≈执行模式热切换，provider 无关≈多后端）。
+~~最高 ROI 是 bash arity 规范化和多层 AGENTS.md~~ — **两者均已完成**：bash arity 规范化已实现（`permission/src/arity.rs` 309 行，`npm run dev --force` → `npm run dev`，Gate 匹配前归一化 subject+specifier，含回归测试）；多层 AGENTS.md + CLAUDE.md 兼容已完成（2026-07-03，见下排期）。其余多与 Codex/ZCode 已记项重合（per-agent 权限≈执行模式热切换，provider 无关≈多后端）。
 
 ---
 

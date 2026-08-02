@@ -60,6 +60,7 @@ impl AgentFactory for FeishuAgentFactory {
             context_window: self.context_window,
             auto_mode: self.auto_mode,
             quota: self.config.quota.clone(),
+            guardian: self.config.guardian.clone(),
         };
         let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
         let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
@@ -92,19 +93,59 @@ impl AgentFactory for FeishuAgentFactory {
 #[derive(Clone)]
 pub struct FeishuAppState {
     pub manager: Arc<SessionManager>,
-    #[allow(dead_code)] // 回复路径（WIP）
     pub creds: FeishuCreds,
     pub client: reqwest::Client,
 }
 
 // ── Feishu API helpers ────────────────────────────────────────────────────────
 
-#[allow(dead_code)] // 回复路径（WIP）
 const FEISHU_BASE_URL: &str = "https://open.feishu.cn/open-apis";
+
+/// 回复路径的单次尝试超时（飞书 webhook 对端慢时不拖住重试节奏）。
+const REPLY_ATTEMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// 回复路径的最大尝试次数（1 次首发 + 2 次重试）。
+const REPLY_MAX_ATTEMPTS: u32 = 3;
+
+/// POST JSON with per-attempt timeout + bounded retries (feishu reply path).
+///
+/// 每次尝试独立计时；传输错误/非 2xx/超时都计入重试，退避 300ms×attempt。
+/// `bearer` 用于 messages API 的 tenant_access_token 认证。
+async fn post_json_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    body: &serde_json::Value,
+    bearer: Option<&str>,
+    attempts: u32,
+    attempt_timeout: std::time::Duration,
+) -> anyhow::Result<()> {
+    let mut last_err = String::new();
+    for attempt in 1..=attempts.max(1) {
+        let mut req = client.post(url).json(body);
+        if let Some(token) = bearer {
+            req = req.bearer_auth(token);
+        }
+        match tokio::time::timeout(attempt_timeout, req.send()).await {
+            Ok(Ok(resp)) if resp.status().is_success() => return Ok(()),
+            Ok(Ok(resp)) => {
+                last_err = format!("HTTP {}", resp.status());
+            }
+            Ok(Err(e)) => {
+                last_err = e.to_string();
+            }
+            Err(_) => {
+                last_err = format!("timeout after {}ms", attempt_timeout.as_millis());
+            }
+        }
+        tracing::warn!(url, attempt, error = %last_err, "feishu reply attempt failed");
+        if attempt < attempts {
+            tokio::time::sleep(std::time::Duration::from_millis(300 * u64::from(attempt))).await;
+        }
+    }
+    anyhow::bail!("reply failed after {attempts} attempt(s): {last_err}")
+}
 
 /// Fetch a tenant_access_token using app_id + app_secret.
 /// Returns the token string on success.
-#[allow(dead_code)] // 回复路径（WIP，当前仅用 response_url）
 pub async fn fetch_tenant_token(
     client: &reqwest::Client,
     creds: &FeishuCreds,
@@ -144,6 +185,8 @@ pub async fn fetch_tenant_token(
 /// This avoids needing a tenant_access_token and works for all message types.
 /// `response_url` is obtained from Feishu event response headers
 /// (`X-Feishu-Reply-Url`) or from the event payload.
+///
+/// 带超时 + 重试（`REPLY_MAX_ATTEMPTS` 次，`REPLY_ATTEMPT_TIMEOUT` 单次超时）。
 pub async fn reply_via_response_url(
     client: &reqwest::Client,
     response_url: &str,
@@ -154,15 +197,48 @@ pub async fn reply_via_response_url(
         .replace('"', "\\\"")
         .replace('\n', "\\n");
     let content = format!("{{\"text\":\"{}\"}}", escaped);
-    client
-        .post(response_url)
-        .json(&serde_json::json!({
+    post_json_with_retry(
+        client,
+        response_url,
+        &serde_json::json!({
             "msg_type": "text",
             "content": content,
-        }))
-        .send()
-        .await?;
-    Ok(())
+        }),
+        None,
+        REPLY_MAX_ATTEMPTS,
+        REPLY_ATTEMPT_TIMEOUT,
+    )
+    .await
+}
+
+/// 无 response_url 时的兜底回复：tenant_access_token + messages API。
+/// （对应技术债「webhook 内联超时/重试需 tenant_token + messages API」的
+/// messages API 半部分；真实飞书联调仍需应用凭据。）
+pub async fn reply_via_messages_api(
+    client: &reqwest::Client,
+    creds: &FeishuCreds,
+    chat_id: &str,
+    reply_text: &str,
+) -> anyhow::Result<()> {
+    let token = fetch_tenant_token(client, creds).await?;
+    let escaped = reply_text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    let content = format!("{{\"text\":\"{}\"}}", escaped);
+    post_json_with_retry(
+        client,
+        &format!("{FEISHU_BASE_URL}/im/v1/messages?receive_id_type=chat_id"),
+        &serde_json::json!({
+            "receive_id": chat_id,
+            "msg_type": "text",
+            "content": content,
+        }),
+        Some(&token),
+        REPLY_MAX_ATTEMPTS,
+        REPLY_ATTEMPT_TIMEOUT,
+    )
+    .await
 }
 
 // ── Feishu event types ────────────────────────────────────────────────────────
@@ -357,8 +433,10 @@ async fn verify_handler(
 
 /// Feishu webhook message handler.
 ///
-/// Receives Feishu event (POST JSON). Extracts the user message, runs the Agent,
-/// and replies via `response_url` (from event headers) or messages API.
+/// Receives Feishu event (POST JSON). **Ack-first**: 飞书要求 webhook 在
+/// 几秒内返回，否则会重推同一事件（导致 agent 重复执行同一消息）。这里
+/// 立即 200 ack，把 agent 执行 + 回复放到后台任务；回复优先走事件头里的
+/// `response_url`，缺失时回退 tenant_token + messages API。
 async fn message_handler(
     axum::extract::State(state): axum::extract::State<FeishuAppState>,
     FeishuMessage {
@@ -372,84 +450,66 @@ async fn message_handler(
         }));
     }
 
-    let message = &event.message_text;
+    let message = event.message_text.clone();
+    let chat_id = event.chat_id.clone();
     tracing::info!(
         "Feishu message received: type={}, text={}",
         event.msg_type,
         message
     );
 
-    // Route by Feishu chat_id: each chat/DM gets its own agent (cross-chat
-    // concurrent, same-chat serialized). Reply behavior is unchanged.
-    let chat_id = event.chat_id.clone();
-    let agent = match state.manager.get_or_create(&chat_id).await {
-        Ok(a) => a,
-        Err(e) => {
-            return axum::Json(serde_json::json!({
-                "status": "error",
-                "error": format!("session create failed: {e}"),
-            }));
-        }
-    };
-    let mut agent = agent.lock().await;
-    let session_id = agent.session_id().to_string();
-
-    let result = agent.run(message).await;
-    let reply = match result {
-        Ok(()) => {
-            // Read the last assistant message from the session.
-            let last_msg = agent
-                .session()
-                .messages()
-                .iter()
-                .rev()
-                .find(|m| matches!(m.role, dtcloud_code_core::message::Role::Assistant))
-                .map(|m| m.content.clone())
-                .unwrap_or_default();
-            tracing::info!("Agent reply generated, session={}", session_id);
-            last_msg
-        }
-        Err(dtcloud_code_core::error::CoreError::Cancelled) => "已取消。".to_string(),
-        Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
-            "已超出最大步骤数，请减少任务复杂度后重试。".to_string()
-        }
-        Err(e) => format!("执行出错: {}", e),
-    };
-
-    // Reply via response_url (from Feishu event headers).
-    let reply_result = if let Some(url) = response_url {
-        match reply_via_response_url(&state.client, &url, &reply).await {
-            Ok(()) => {
-                tracing::info!("Replied via response_url");
-                axum::Json(serde_json::json!({
-                    "status": "ok",
-                    "replied": true,
-                    "session_id": session_id,
-                }))
-            }
+    tokio::spawn(async move {
+        // Route by Feishu chat_id: each chat/DM gets its own agent (cross-chat
+        // concurrent, same-chat serialized).
+        let agent = match state.manager.get_or_create(&chat_id).await {
+            Ok(a) => a,
             Err(e) => {
-                tracing::error!("Failed to reply via response_url: {}", e);
-                axum::Json(serde_json::json!({
-                    "status": "error",
-                    "error": format!("reply failed: {}", e),
-                    "session_id": session_id,
-                }))
+                tracing::error!("feishu session create failed: {e}");
+                return;
             }
-        }
-    } else {
-        tracing::warn!(
-            "No response_url in headers; cannot reply directly. session={}",
-            session_id
-        );
-        axum::Json(serde_json::json!({
-            "status": "ok",
-            "replied": false,
-            "note": "no response_url; reply not sent (check Feishu event headers)",
-            "session_id": session_id,
-        }))
-    };
+        };
+        let reply = {
+            let mut agent = agent.lock().await;
+            let session_id = agent.session_id().to_string();
+            let result = agent.run(&message).await;
+            let reply = match result {
+                Ok(()) => {
+                    let last_msg = agent
+                        .session()
+                        .messages()
+                        .iter()
+                        .rev()
+                        .find(|m| matches!(m.role, dtcloud_code_core::message::Role::Assistant))
+                        .map(|m| m.content.clone())
+                        .unwrap_or_default();
+                    tracing::info!("Agent reply generated, session={}", session_id);
+                    last_msg
+                }
+                Err(dtcloud_code_core::error::CoreError::Cancelled) => "已取消。".to_string(),
+                Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
+                    "已超出最大步骤数，请减少任务复杂度后重试。".to_string()
+                }
+                Err(e) => format!("执行出错: {}", e),
+            };
+            reply
+        };
 
-    reply_result
+        // 回复：response_url 优先；缺失时回退 messages API（tenant_token）。
+        let send_result = if let Some(url) = response_url {
+            reply_via_response_url(&state.client, &url, &reply).await
+        } else {
+            tracing::warn!("no response_url; falling back to messages API, chat={chat_id}");
+            reply_via_messages_api(&state.client, &state.creds, &chat_id, &reply).await
+        };
+        if let Err(e) = send_result {
+            tracing::error!("feishu reply failed: {e}");
+        }
+    });
+
+    axum::Json(serde_json::json!({
+        "status": "accepted",
+        "chat_id": event.chat_id,
+    }))
 }
 
 // ── Feishu App ────────────────────────────────────────────────────────────────
@@ -566,6 +626,106 @@ pub async fn feishu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 启动一个一次性 axum mock server，返回 (base_url, 请求计数句柄, JoinHandle)。
+    /// `fail_first_n`：前 N 个请求返回 500，其后返回 200。
+    async fn spawn_mock_reply_server(
+        fail_first_n: u32,
+    ) -> (String, Arc<std::sync::atomic::AtomicU32>, tokio::task::JoinHandle<()>) {
+        let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let c2 = counter.clone();
+        let app = axum::Router::new().route(
+            "/reply",
+            axum::routing::post(move || {
+                let c = c2.clone();
+                async move {
+                    let n = c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if n < fail_first_n {
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+                    } else {
+                        axum::http::StatusCode::OK
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        (format!("http://{addr}/reply"), counter, handle)
+    }
+
+    #[tokio::test]
+    async fn post_json_with_retry_succeeds_after_transient_failure() {
+        let (url, counter, _h) = spawn_mock_reply_server(1).await;
+        let client = reqwest::Client::new();
+        post_json_with_retry(
+            &client,
+            &url,
+            &serde_json::json!({"msg": "hi"}),
+            None,
+            3,
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("second attempt must succeed");
+        assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn post_json_with_retry_gives_up_after_max_attempts() {
+        let (url, counter, _h) = spawn_mock_reply_server(u32::MAX).await;
+        let client = reqwest::Client::new();
+        let err = post_json_with_retry(
+            &client,
+            &url,
+            &serde_json::json!({"msg": "hi"}),
+            None,
+            2,
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("after 2 attempt"), "got: {err}");
+        assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn post_json_with_retry_times_out_slow_server() {
+        // 服务端睡眠 2s，单次超时 100ms → 每次尝试都超时，整体快速失败。
+        let app = axum::Router::new().route(
+            "/slow",
+            axum::routing::post(|| async {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                axum::http::StatusCode::OK
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        let url = format!("http://{addr}/slow");
+        let client = reqwest::Client::new();
+        let start = std::time::Instant::now();
+        let err = post_json_with_retry(
+            &client,
+            &url,
+            &serde_json::json!({"msg": "hi"}),
+            None,
+            2,
+            std::time::Duration::from_millis(100),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("timeout"), "got: {err}");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "timeout path must fail fast, took {:?}",
+            start.elapsed()
+        );
+    }
 
     #[test]
     fn parse_extracts_chat_id() {

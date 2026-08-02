@@ -244,6 +244,7 @@ mod tests {
                 context_window: 0,
                 auto_mode: false,
                 quota: Default::default(),
+                guardian: Default::default(),
             };
             Ok(Agent::new(provider, registry, config))
         }

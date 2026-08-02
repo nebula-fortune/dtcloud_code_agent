@@ -401,6 +401,7 @@ impl Agent {
             tool_calls: Vec::new(),
             tool_call_id: Some(tc.id.clone()),
             is_error: Some(true),
+            attachments: Vec::new(),
         };
         self.persist_message(&msg);
         self.session.push(msg);
@@ -866,6 +867,7 @@ mod tests {
             context_window: 0,
             auto_mode: false,
             quota: Default::default(),
+            guardian: Default::default(),
         };
         let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
             Arc::new(MockProvider::new("mock", "mock-model")),

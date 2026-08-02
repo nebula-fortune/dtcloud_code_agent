@@ -190,6 +190,7 @@ impl Agent {
                     tool_calls: Vec::new(),
                     tool_call_id: Some(tc.id.clone()),
                     is_error: Some(false),
+                    attachments: Vec::new(),
                 };
                 self.persist_message(&msg);
                 self.session.push(msg);
@@ -214,6 +215,7 @@ impl Agent {
                     tool_calls: Vec::new(),
                     tool_call_id: Some(tc.id.clone()),
                     is_error: Some(true),
+                    attachments: Vec::new(),
                 };
                 self.persist_message(&msg);
                 self.session.push(msg);
@@ -384,6 +386,33 @@ impl Agent {
         // inspection tools) are checked with `check_read`; mutating tools
         // (write_file, edit_file, move_file, search_replace) with `check_write`.
         self.check_sandbox(tool.read_only(), &args)?;
+
+        // Guardian (Codex `GuardianAssessment`): 执行 bash 前由模型评估命令
+        // 风险，达到 [guardian].block_at 阈值即拒绝——捕捉正则黑名单和前缀
+        // 规则表达不了的语义级危险（数据外泄、fork bomb 等）。评估调用本身
+        // 失败时 fail-open（静态权限层仍在）。
+        if self.config.guardian.enabled && tc.name == "bash" {
+            if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
+                match crate::guardian::assess_command(&self.provider, cmd).await {
+                    Ok(level) => {
+                        let threshold =
+                            crate::guardian::RiskLevel::from_config(&self.config.guardian.block_at);
+                        if level >= threshold {
+                            return Err(CoreError::ToolError(format!(
+                                "blocked by guardian assessment (risk={}, threshold={}): \
+                                 command rated too dangerous to auto-run",
+                                level.as_str(),
+                                threshold.as_str()
+                            )));
+                        }
+                        tracing::info!(risk = level.as_str(), command = cmd, "guardian assessment passed");
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, command = cmd, "guardian assessment failed (fail-open)");
+                    }
+                }
+            }
+        }
 
         // Capture the paths this tool will mutate so we can auto-commit them
         // *after* a successful execution (Aider route: git is the single
