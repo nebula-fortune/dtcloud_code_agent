@@ -335,6 +335,99 @@ pub async fn verify_with_probes(new_provider: &dyn Provider) -> Result<VerifiedC
     Ok(result)
 }
 
+/// 能力升级主动探测（阶段 17）——周期性地对"被翻转成 false"的能力位重新发探针。
+///
+/// 供应商会定期升级模型（如 glm-4 突然支持 vision 了）。被动机制（运行时成功
+/// 回滚）依赖用户恰好触发该能力任务；主动探测则定期检查，确保能力卡及时反映
+/// 模型升级。
+///
+/// ## 设计
+///
+/// - 只探测"当前 false 且 evidence 显示曾被翻转过"的能力位（`RuntimeVerified`
+///   来源 + failure_count > 0）。preset 预置的 false 不探测（没证据表明它变过）。
+/// - 每个能力位发一个最小探针（复用 `probe_vision`/`probe_tool_use`）。
+/// - 探针 Confirmed → 调 `record_capability_success` 恢复能力位（但需连续 3 次
+///   成功才真正恢复，复用 Evidence 机制防单次假阳性）。
+/// - 探针 Refuted/Inconclusive → 不动能力卡。
+///
+/// ## 防误杀
+///
+/// 只对"有翻转证据"的能力位探测，不会对从未翻转过的能力位发探针（避免无谓
+/// 消耗配额）。探针失败不改能力卡（Inconclusive 可能是网络问题）。
+///
+/// `provider` 是指向该模型的 provider 实例。`caps` 是该模型的当前能力卡
+/// （会被探针结果更新）。返回更新的能力位数（供日志统计）。
+pub async fn probe_capability_upgrade(
+    provider: &dyn Provider,
+    caps: &mut ModelCapabilities,
+) -> Result<usize> {
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let mut upgraded = 0usize;
+
+    // 找出"当前 false 且曾被翻转过"的能力位
+    let candidates: Vec<CapabilityKey> = [
+        CapabilityKey::Vision,
+        CapabilityKey::ToolUse,
+        CapabilityKey::Reasoning,
+        CapabilityKey::Audio,
+        CapabilityKey::LongContext,
+        CapabilityKey::CodeInterpreter,
+    ]
+    .into_iter()
+    .filter(|key| {
+        // 当前是 false
+        if key.get(&caps.hard) {
+            return false;
+        }
+        // 且 evidence 显示曾被运行时翻转过
+        caps.evidence
+            .points
+            .get(key)
+            .is_some_and(|ev| {
+                ev.source == EvidenceSource::RuntimeVerified && ev.failure_count > 0
+            })
+    })
+    .collect();
+
+    if candidates.is_empty() {
+        return Ok(0); // 没有需要探测的升级候选
+    }
+
+    tracing::info!(
+        model = provider.name(),
+        candidates = ?candidates.iter().map(|k| k.to_string()).collect::<Vec<_>>(),
+        "能力升级探测：检查 {} 个曾翻转的能力位",
+        candidates.len()
+    );
+
+    for key in candidates {
+        let outcome = match key {
+            CapabilityKey::Vision => probe_vision(provider, &cancel).await,
+            CapabilityKey::ToolUse => probe_tool_use(provider, &cancel).await,
+            // reasoning/audio/code_interpreter/long_context 没有轻量探针，
+            // 跳过（留给运行时自然验证）。
+            _ => continue,
+        };
+        match outcome {
+            ProbeOutcome::Confirmed => {
+                // 探针说支持了——记一次成功（连续 3 次才真正恢复，防假阳性）
+                caps.record_capability_success(key);
+                upgraded += 1;
+                tracing::info!(
+                    model = provider.name(),
+                    capability = %key,
+                    "能力升级探测：探针确认支持（累计成功将触发恢复）"
+                );
+            }
+            ProbeOutcome::Refuted | ProbeOutcome::Inconclusive => {
+                // 仍不支持或不确定——不动能力卡
+            }
+        }
+    }
+
+    Ok(upgraded)
+}
+
 /// vision 探针：问模型是否支持图片。
 async fn probe_vision(provider: &dyn Provider, cancel: &tokio_util::sync::CancellationToken) -> ProbeOutcome {
     let request = Request {

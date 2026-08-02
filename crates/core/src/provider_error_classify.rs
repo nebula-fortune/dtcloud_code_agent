@@ -28,8 +28,18 @@ use crate::util::redact_secrets;
 ///
 /// `provider` 参数填 provider 实例名（如 `"deepseek-flash"`），写入错误
 /// 结构供降级链日志定位。
+///
+/// `retry_after_secs` 是 429 / 配额耗尽时服务器返回的 `Retry-After` 头
+/// （秒）。provider 层已在重试时解析过它——这里透传给错误结构，熔断器
+/// 据此动态决定冷却时长（商汤 1500 次/5h 窗口：Retry-After=18000 →
+/// 熔断 5 小时，而非默认 60s）。传 `None` 表示服务器没给。
 #[must_use]
-pub fn classify_http_error(status: u16, body: &str, provider: &str) -> CoreError {
+pub fn classify_http_error(
+    status: u16,
+    body: &str,
+    provider: &str,
+    retry_after_secs: Option<u64>,
+) -> CoreError {
     let kind = match status {
         429 => ProviderErrorKind::RateLimited,
         408 => ProviderErrorKind::Timeout,
@@ -46,11 +56,20 @@ pub fn classify_http_error(status: u16, body: &str, provider: &str) -> CoreError
     let safe = redact_secrets(body);
     // 截断超长 body，避免错误消息本身吃掉上下文预算。
     let message: String = safe.chars().take(500).collect();
+    // 只有 RateLimited / InsufficientBalance 才尊重 Retry-After——其它错误
+    // 即使服务器附带该头，也用配置默认冷却（避免语义混淆）。
+    let effective_retry_after = match kind {
+        ProviderErrorKind::RateLimited | ProviderErrorKind::InsufficientBalance => {
+            retry_after_secs
+        }
+        _ => None,
+    };
     CoreError::ProviderErrorTyped {
         kind,
         status: Some(status),
         message,
         provider: provider.to_string(),
+        retry_after_secs: effective_retry_after,
     }
 }
 
@@ -78,6 +97,7 @@ pub fn classify_connect_error(err: &reqwest::Error, provider: &str) -> CoreError
         status: None, // 连接级错误没有 HTTP 状态码
         message,
         provider: provider.to_string(),
+        retry_after_secs: None, // 连接级错误没有 Retry-After
     }
 }
 
@@ -99,6 +119,7 @@ pub fn classify_stream_error(event_type: &str, message: &str, provider: &str) ->
         status: None, // 流式错误通常没有 HTTP 状态码（已在 2xx 之后）
         message: msg,
         provider: provider.to_string(),
+        retry_after_secs: None, // 流式 error 事件不带 Retry-After
     }
 }
 
@@ -123,6 +144,7 @@ pub fn classify_stream_disconnect(produced_anything: bool, provider: &str) -> Co
             "stream ended with no output".to_string()
         },
         provider: provider.to_string(),
+        retry_after_secs: None,
     }
 }
 
@@ -216,7 +238,7 @@ mod tests {
 
     #[test]
     fn http_429_is_rate_limited() {
-        let e = classify_http_error(429, "too many requests", PROV);
+        let e = classify_http_error(429, "too many requests", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::RateLimited));
         assert!(e.is_retryable_provider_error());
         assert!(!e.is_capability_issue()); // 防误杀
@@ -224,14 +246,14 @@ mod tests {
 
     #[test]
     fn http_402_is_insufficient_balance() {
-        let e = classify_http_error(402, "payment required", PROV);
+        let e = classify_http_error(402, "payment required", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::InsufficientBalance));
         assert!(!e.is_capability_issue()); // 防误杀
     }
 
     #[test]
     fn http_403_with_balance_keyword_is_insufficient_balance() {
-        let e = classify_http_error(403, "账户余额不足", PROV);
+        let e = classify_http_error(403, "账户余额不足", PROV, None);
         assert_eq!(
             e.provider_kind(),
             Some(ProviderErrorKind::InsufficientBalance)
@@ -240,13 +262,13 @@ mod tests {
 
     #[test]
     fn http_403_without_balance_keyword_is_auth_failed() {
-        let e = classify_http_error(403, "forbidden", PROV);
+        let e = classify_http_error(403, "forbidden", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::AuthFailed));
     }
 
     #[test]
     fn http_401_is_auth_failed() {
-        let e = classify_http_error(401, "unauthorized", PROV);
+        let e = classify_http_error(401, "unauthorized", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::AuthFailed));
         assert!(!e.is_capability_issue());
         assert!(e.should_failover());
@@ -254,7 +276,7 @@ mod tests {
 
     #[test]
     fn http_404_is_model_not_found() {
-        let e = classify_http_error(404, "model not found", PROV);
+        let e = classify_http_error(404, "model not found", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ModelNotFound));
     }
 
@@ -264,6 +286,7 @@ mod tests {
             400,
             "This model's maximum context length is 8192 tokens",
             PROV,
+            None,
         );
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ContextTooLong));
         assert!(e.is_capability_issue()); // 真能力问题
@@ -271,7 +294,7 @@ mod tests {
 
     #[test]
     fn http_400_image_unsupported_is_modality_not_supported() {
-        let e = classify_http_error(400, "image input is not supported by this model", PROV);
+        let e = classify_http_error(400, "image input is not supported by this model", PROV, None);
         assert_eq!(
             e.provider_kind(),
             Some(ProviderErrorKind::ModalityNotSupported)
@@ -282,13 +305,13 @@ mod tests {
     #[test]
     fn http_400_anthropic_context_error_is_context_too_long() {
         // Anthropic 用 context_too_long 这个 type
-        let e = classify_http_error(400, r#"{"type":"error","error":{"type":"context_too_long"}}"#, PROV);
+        let e = classify_http_error(400, r#"{"type":"error","error":{"type":"context_too_long"}}"#, PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ContextTooLong));
     }
 
     #[test]
     fn http_400_anthropic_invalid_image_is_modality() {
-        let e = classify_http_error(400, "invalid_image: image format not supported", PROV);
+        let e = classify_http_error(400, "invalid_image: image format not supported", PROV, None);
         assert_eq!(
             e.provider_kind(),
             Some(ProviderErrorKind::ModalityNotSupported)
@@ -297,7 +320,7 @@ mod tests {
 
     #[test]
     fn http_400_tool_unsupported_is_tool_use_not_supported() {
-        let e = classify_http_error(400, "tools are not supported by this model", PROV);
+        let e = classify_http_error(400, "tools are not supported by this model", PROV, None);
         assert_eq!(
             e.provider_kind(),
             Some(ProviderErrorKind::ToolUseNotSupported)
@@ -306,26 +329,26 @@ mod tests {
 
     #[test]
     fn http_400_content_filter_is_content_filtered() {
-        let e = classify_http_error(400, "content_policy violation", PROV);
+        let e = classify_http_error(400, "content_policy violation", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ContentFiltered));
     }
 
     #[test]
     fn http_400_generic_is_bad_request_not_capability() {
-        let e = classify_http_error(400, "some random bad request", PROV);
+        let e = classify_http_error(400, "some random bad request", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::BadRequest));
         assert!(!e.is_capability_issue()); // 模糊 400 不写能力卡
     }
 
     #[test]
     fn http_413_is_context_too_long() {
-        let e = classify_http_error(413, "payload too large", PROV);
+        let e = classify_http_error(413, "payload too large", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ContextTooLong));
     }
 
     #[test]
     fn http_500_is_server_error_retryable() {
-        let e = classify_http_error(500, "internal server error", PROV);
+        let e = classify_http_error(500, "internal server error", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ServerError));
         assert!(e.is_retryable_provider_error());
         assert!(!e.is_capability_issue());
@@ -333,13 +356,13 @@ mod tests {
 
     #[test]
     fn http_503_is_server_error() {
-        let e = classify_http_error(503, "service unavailable", PROV);
+        let e = classify_http_error(503, "service unavailable", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::ServerError));
     }
 
     #[test]
     fn http_unknown_status_is_unknown_kind() {
-        let e = classify_http_error(418, "I'm a teapot", PROV);
+        let e = classify_http_error(418, "I'm a teapot", PROV, None);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::Unknown));
     }
 
@@ -351,6 +374,7 @@ mod tests {
             400,
             "error: invalid api key sk-1234567890abcdef1234567890abcdef",
             PROV,
+            None,
         );
         let msg = e.provider_message().unwrap();
         assert!(
@@ -362,14 +386,14 @@ mod tests {
     #[test]
     fn classify_truncates_long_body() {
         let long_body = "x".repeat(10_000);
-        let e = classify_http_error(400, &long_body, PROV);
+        let e = classify_http_error(400, &long_body, PROV, None);
         let msg = e.provider_message().unwrap();
         assert!(msg.chars().count() <= 500, "body not truncated: {} chars", msg.chars().count());
     }
 
     #[test]
     fn classify_preserves_provider_name() {
-        let e = classify_http_error(429, "rate limited", "my-deepseek");
+        let e = classify_http_error(429, "rate limited", "my-deepseek", None);
         match e {
             CoreError::ProviderErrorTyped { provider, .. } => {
                 assert_eq!(provider, "my-deepseek");

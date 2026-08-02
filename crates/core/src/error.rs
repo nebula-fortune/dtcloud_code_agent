@@ -37,6 +37,11 @@ pub enum CoreError {
         message: String,
         /// 哪个 provider 报的（用于日志和降级链定位）。
         provider: String,
+        /// 429 / 配额耗尽时服务器返回的 `Retry-After`（秒）。
+        /// 熔断器据此动态决定冷却时长（商汤 1500 次/5h 窗口场景：
+        /// Retry-After=18000 → 熔断 5 小时，而非默认 60s）。
+        /// None = 服务器没给，熔断器用配置默认值。
+        retry_after_secs: Option<u64>,
     },
 
     /// 旧的字符串变体保留，用于无法分类的错误（向前兼容）。
@@ -519,6 +524,7 @@ mod tests {
             status: Some(429),
             message: "rate limited".into(),
             provider: "deepseek".into(),
+            retry_after_secs: None,
         };
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::RateLimited));
         assert!(e.is_retryable_provider_error());
@@ -550,6 +556,7 @@ mod tests {
             status: Some(400),
             message: "image not supported".into(),
             provider: "deepseek-chat".into(),
+            retry_after_secs: None,
         };
         let s = e.to_string();
         assert!(s.contains("modality_not_supported"));

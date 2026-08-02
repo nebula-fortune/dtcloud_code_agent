@@ -253,6 +253,17 @@ pub struct Agent {
     /// Model routing config. When enabled, automatically selects the model
     /// based on task type detection from the user's prompt before each turn.
     pub(crate) routing_config: RoutingConfig,
+    /// 能力漏斗路由配置（阶段 14）。当 `router_enabled=true` 时，agent turn
+    /// 开头走 `capability_router`（vision/tool_use/long_context 硬门控 + 擅长
+    /// 打分 + 难度匹配）；否则保留旧的 `model_routing`（plan/code/review 分类）。
+    pub(crate) capabilities_config: dtcloud_code_config::CapabilitiesConfig,
+    /// 能力漏斗的候选模型能力卡（阶段 14）。由 `provider_setup` 从已配置的
+    /// provider 映射到 `preset_capabilities` 后注入。空 Vec 时漏斗退化为
+    /// "用当前 provider 默认模型"。
+    pub(crate) capability_candidates: Vec<(String, crate::capabilities::ModelCapabilities)>,
+    /// 能力数据采集日志（阶段 15）。每个 turn 结束时写一条 CapabilitySample
+    /// （任务要求 + 实际结果），供离线校准用。None = 不采集（保持旧行为）。
+    pub(crate) capability_log: Option<std::sync::Arc<crate::capability_log::CapabilityLog>>,
 }
 
 impl Agent {
@@ -270,6 +281,40 @@ impl Agent {
     /// from the user's prompt before each turn.
     pub fn with_routing(mut self, routing: RoutingConfig) -> Self {
         self.routing_config = routing;
+        self
+    }
+
+    /// 启用能力漏斗路由（阶段 14）。当 `capabilities.router_enabled=true` 时，
+    /// agent turn 开头走 `capability_router`（vision/tool_use/long_context 硬门控
+    /// + 擅长打分 + 难度匹配），替代旧的 `model_routing`。
+    /// 需配合 `with_capability_candidates` 提供候选模型能力卡。
+    pub fn with_capabilities(
+        mut self,
+        caps: dtcloud_code_config::CapabilitiesConfig,
+    ) -> Self {
+        self.capabilities_config = caps;
+        self
+    }
+
+    /// 注入能力漏斗的候选模型能力卡（阶段 14）。`provider_setup` 从已配置的
+    /// provider 映射到 `preset_capabilities` 后调用此方法。空 Vec 时漏斗退化为
+    /// "用当前 provider 默认模型"（保持旧行为）。
+    pub fn with_capability_candidates(
+        mut self,
+        candidates: Vec<(String, crate::capabilities::ModelCapabilities)>,
+    ) -> Self {
+        self.capability_candidates = candidates;
+        self
+    }
+
+    /// 注入能力数据采集日志（阶段 15）。设置后，每个 turn 结束时写一条
+    /// `CapabilitySample`（任务要求 + 实际结果）到 `capability_log.jsonl`，
+    /// 供离线校准用。None/未调用 = 不采集（保持旧行为）。
+    pub fn with_capability_log(
+        mut self,
+        log: std::sync::Arc<crate::capability_log::CapabilityLog>,
+    ) -> Self {
+        self.capability_log = Some(log);
         self
     }
 }

@@ -70,6 +70,9 @@ struct ProviderHealth {
     consecutive_failures: u32,
     /// 熔断到期时间（`Some` = Open 态，冷却中；`None` = Closed 态）。
     circuit_open_until: Option<Instant>,
+    /// 本次熔断实际使用的冷却时长（秒，可能来自 Retry-After 或配置默认）。
+    /// 诊断/日志用，不影响决策。
+    last_cooldown_secs: u64,
     /// 累计成功调用次数（统计用，不影响决策）。
     success_count: u64,
     /// 累计失败调用次数。
@@ -158,7 +161,12 @@ impl FallbackProvider {
     }
 
     /// 记录一次失败：增加连续失败计数，达阈值则熔断。
-    fn record_failure(&self, name: &str) {
+    ///
+    /// `retry_after_secs`：429/配额耗尽时服务器的 `Retry-After` 头（秒）。
+    /// 有值时用它作为熔断冷却时长（商汤 1500 次/5h 窗口场景：
+    /// Retry-After=18000 → 熔断 5 小时，而非默认 60s，避免每分钟白试一次）；
+    /// None 时用配置默认值 `circuit_cooldown_secs`。
+    fn record_failure(&self, name: &str, retry_after_secs: Option<u64>) {
         let mut guard = self.health.lock().unwrap();
         let tripped = if let Some(h) = guard.get_mut(name) {
             h.consecutive_failures += 1;
@@ -166,8 +174,13 @@ impl FallbackProvider {
             if h.consecutive_failures >= self.config.circuit_threshold
                 && h.circuit_open_until.is_none()
             {
-                h.circuit_open_until =
-                    Some(Instant::now() + Duration::from_secs(self.config.circuit_cooldown_secs));
+                // 动态冷却：优先用 Retry-After，否则用配置默认值。
+                // Retry-After 封顶 6 小时（21600s），防恶意/异常值锁死太久。
+                let cooldown = retry_after_secs
+                    .map(|s| s.min(21_600))
+                    .unwrap_or(self.config.circuit_cooldown_secs);
+                h.circuit_open_until = Some(Instant::now() + Duration::from_secs(cooldown));
+                h.last_cooldown_secs = cooldown;
                 true
             } else {
                 false
@@ -176,10 +189,15 @@ impl FallbackProvider {
             false
         };
         if tripped {
+            let used = retry_after_secs
+                .map(|s| s.min(21_600))
+                .unwrap_or(self.config.circuit_cooldown_secs);
+            let source = if retry_after_secs.is_some() { "Retry-After" } else { "config default" };
             warn!(
                 provider = name,
                 threshold = self.config.circuit_threshold,
-                cooldown_secs = self.config.circuit_cooldown_secs,
+                cooldown_secs = used,
+                cooldown_source = source,
                 "降级链：provider 连续失败达阈值，熔断中"
             );
         }
@@ -187,7 +205,7 @@ impl FallbackProvider {
 
     /// 当前会话占用的大致 token 数（粗估：messages 总字符数 / 4）。
     /// 用于降级前的上下文兼容校验。粗估足够——降级是"宁可多试一次"。
-    fn estimate_session_tokens(messages: &[crate::message::Message]) -> u32 {
+    pub fn estimate_session_tokens(messages: &[crate::message::Message]) -> u32 {
         let chars: usize = messages
             .iter()
             .map(|m| m.content.chars().count() + m.tool_calls.len() * 50)
@@ -263,7 +281,13 @@ impl FallbackProvider {
                     return Ok(rx);
                 }
                 Err(err) => {
-                    self.record_failure(name);
+                    // 从结构化错误里提取 Retry-After（商汤 5h 窗口场景），
+                    // 传给 record_failure 让熔断器动态冷却。
+                    let retry_after = match &err {
+                        CoreError::ProviderErrorTyped { retry_after_secs, .. } => *retry_after_secs,
+                        _ => None,
+                    };
+                    self.record_failure(name, retry_after);
                     // CoreError 不 Clone（含 serde_json::Error），存可读消息用于兜底。
                     last_err_msg = Some(err.to_string());
                     let kind = err.provider_kind().unwrap_or(ProviderErrorKind::Unknown);
@@ -423,6 +447,7 @@ mod tests {
             status: Some(400),
             message: "test".into(),
             provider: "mock".into(),
+            retry_after_secs: None,
         }
     }
 

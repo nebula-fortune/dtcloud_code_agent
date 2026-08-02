@@ -245,14 +245,18 @@ impl Provider for OpenAiProvider {
                                 || code == 408
                                 || status.is_server_error();
                             if !retryable || attempt > MAX_RETRIES {
+                                // 重试耗尽——在 drop 响应前先解析 Retry-After，
+                                // 让熔断器能动态冷却（商汤 5h 窗口场景）。
+                                let retry_after_secs = parse_retry_after_ms(&r)
+                                    .map(|ms| ms / 1000);
                                 let text = r.text().await.unwrap_or_default();
-                                // 结构化错误：把状态码 + body 交给共享分类函数，
-                                // 产出带 ProviderErrorKind 的 typed error，供降级链
-                                // /能力卡校准做"该重试/该降级/该记能力卡"的决策。
+                                // 结构化错误：把状态码 + body + Retry-After 交给
+                                // 共享分类函数，产出带 ProviderErrorKind 的 typed error，
+                                // 供降级链/能力卡校准做"该重试/该降级/该记能力卡"的决策。
                                 // 脱敏 + 截断在 classify_http_error 内部完成。
                                 let code = status.as_u16();
                                 return Err(dtcloud_code_core::provider_error_classify::classify_http_error(
-                                    code, &text, &self.name,
+                                    code, &text, &self.name, retry_after_secs,
                                 ));
                             }
                             // Honor `Retry-After` if the server sent it

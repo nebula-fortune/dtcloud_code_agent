@@ -660,7 +660,7 @@ async fn main() -> anyhow::Result<()> {
             // required for match exhaustiveness.
             unreachable!("doctor subcommand is handled before main()")
         }
-        Some(Commands::Config) => commands::config_cmd::run()?,
+        Some(Commands::Config) => commands::config_cmd::run().await?,
         Some(Commands::Setup) => commands::setup().await?,
     }
 

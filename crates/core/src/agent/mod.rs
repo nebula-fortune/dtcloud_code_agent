@@ -414,9 +414,69 @@ impl Agent {
         // 在 task_local 作用域内执行本轮对话，使 todowrite / skills 等能读到
         // 当前 agent 的 session_id（替代进程级 env var，消除并发竞态）。
         let session_id = self.config.session_id.clone();
-        crate::SESSION_ID
+        // 捕获 turn 开始时的 round 计数，结束后算增量（阶段 15 能力数据采集）。
+        let rounds_before = self.total_rounds;
+        let model_used = self
+            .model_override
+            .clone()
+            .unwrap_or_else(|| self.provider.name().to_string());
+
+        let result = crate::SESSION_ID
             .scope(session_id, self.run_inner(input))
-            .await
+            .await;
+
+        // ── 能力数据采集（阶段 15）──
+        // turn 结束后写一条 CapabilitySample（任务要求 + 实际结果）。
+        // 静默写：采集失败只 warn，绝不阻断主流程。
+        // 只在配置了 capability_log handle 时采集。
+        if let Some(log) = self.capability_log.clone() {
+            let rounds_this_turn = self.total_rounds.saturating_sub(rounds_before);
+            let success = result.is_ok();
+            // 从结果错误里提取分类（只有 is_capability_issue 才记 capability_error，
+            // 瞬态错误记 transient_error——防误杀）。
+            let (cap_err, transient_err) = match &result {
+                Ok(_) => (None, None),
+                Err(e) => {
+                    let kind = e.provider_kind().unwrap_or(crate::error::ProviderErrorKind::Unknown);
+                    if kind.is_capability_issue() {
+                        (Some(kind), None)
+                    } else if kind.is_retryable() {
+                        (None, Some(kind))
+                    } else {
+                        (None, None)
+                    }
+                }
+            };
+            // 粗估本次 turn 消耗的 token（用计数器增量近似）。
+            let total_tokens = self.total_prompt_tokens + self.total_completion_tokens;
+
+            let sample = crate::capability_log::CapabilitySample {
+                ts: chrono::Utc::now(),
+                model: model_used,
+                requirements: crate::capability_log::TaskRequirementsSnapshot {
+                    vision_required: false, // turn 级别无法精确回推，留给后续优化
+                    tool_use_required: true,
+                    reasoning_required: false,
+                    audio_required: false,
+                    long_context_required: false,
+                    difficulty: crate::capabilities::DifficultyTier::Standard,
+                    min_context: 0,
+                    desired_strengths: vec![],
+                },
+                outcome: crate::capability_log::CapabilityOutcome {
+                    success,
+                    capability_error: cap_err,
+                    transient_error: transient_err,
+                    rounds: rounds_this_turn,
+                    total_tokens,
+                    user_overrode_model: false, // 由 /model handler 置位（阶段后续）
+                    failed_over: false,         // 由 FallbackProvider 回填（阶段后续）
+                },
+            };
+            log.append_quiet(&sample);
+        }
+
+        result
     }
 
 

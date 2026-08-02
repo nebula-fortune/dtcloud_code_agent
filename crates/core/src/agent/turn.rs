@@ -80,33 +80,77 @@ impl Agent {
             }
             step += 1;
 
-            // ── Quota-aware model routing ──
-            // On the first LLM round of each turn, auto-select the best model
-            // based on task type + remaining token quota. Models over quota
-            // are automatically skipped; falls back to default → provider default.
-            if step == 0
-                && self.routing_config.enabled
-                && self.model_override.is_none()
-            {
-                let quota_check = |model: &str| -> bool {
-                    if let Some(ref enforcer) = self.quota_enforcer {
-                        // Create a temporary enforcer for the candidate model
-                        let candidate_enforcer = crate::quota_log::QuotaEnforcer::new(
-                            enforcer.config().clone(),
-                            enforcer.log().clone(),
-                            model,
+            // ── 模型路由：能力漏斗（阶段14）优先，否则旧 model_routing ──
+            // On the first LLM round of each turn, auto-select the best model.
+            // 能力漏斗路由（vision/tool_use/long_context 硬门控 + 擅长打分 +
+            // 难度匹配）优先；未启用时回退到旧的 plan/code/review 关键词分类。
+            if step == 0 && self.model_override.is_none() {
+                // 尝试能力漏斗路由（需 router_enabled + 有候选能力卡）
+                let routed_via_capability = if self.capabilities_config.router_enabled
+                    && !self.capability_candidates.is_empty()
+                {
+                    // 从会话消息推断附件（最近一条 user 消息的 attachments）
+                    let attachments: Vec<crate::message::Attachment> = self
+                        .session
+                        .messages_arc()
+                        .iter()
+                        .rev()
+                        .find(|m| m.role == crate::message::Role::User)
+                        .map(|m| m.attachments.clone())
+                        .unwrap_or_default();
+                    // 粗估当前会话 token 数（用于 long_context 门控）
+                    let session_tokens =
+                        crate::provider_fallback::FallbackProvider::estimate_session_tokens(
+                            &self.session.messages_arc(),
                         );
-                        candidate_enforcer.is_over_quota()
-                    } else {
-                        false // no quota config → no limit
+                    // 借候选能力卡给路由器
+                    let refs: Vec<(&str, &crate::capabilities::ModelCapabilities)> = self
+                        .capability_candidates
+                        .iter()
+                        .map(|(n, c)| (n.as_str(), c))
+                        .collect();
+                    match crate::capability_router::route(&refs, input, &attachments, session_tokens)
+                    {
+                        Some((model_name, _caps)) => {
+                            tracing::info!(
+                                routed_to = %model_name,
+                                "能力漏斗路由选中模型"
+                            );
+                            self.model_override = Some(model_name.to_string());
+                            true
+                        }
+                        None => {
+                            // 无模型满足能力要求（如发图片但没配 vision 模型）——
+                            // 不设 model_override，用默认 provider 跑，让错误自然冒出。
+                            tracing::warn!("能力漏斗：无模型满足任务能力要求，用默认 provider");
+                            false
+                        }
                     }
+                } else {
+                    false
                 };
-                if let Some(routed_model) = crate::model_routing::route_model_quota_aware(
-                    &self.routing_config,
-                    input,
-                    quota_check,
-                ) {
-                    self.model_override = Some(routed_model);
+
+                // 能力漏斗未启用或未命中 → 回退到旧的 model_routing
+                if !routed_via_capability && self.routing_config.enabled {
+                    let quota_check = |model: &str| -> bool {
+                        if let Some(ref enforcer) = self.quota_enforcer {
+                            let candidate_enforcer = crate::quota_log::QuotaEnforcer::new(
+                                enforcer.config().clone(),
+                                enforcer.log().clone(),
+                                model,
+                            );
+                            candidate_enforcer.is_over_quota()
+                        } else {
+                            false
+                        }
+                    };
+                    if let Some(routed_model) = crate::model_routing::route_model_quota_aware(
+                        &self.routing_config,
+                        input,
+                        quota_check,
+                    ) {
+                        self.model_override = Some(routed_model);
+                    }
                 }
             }
 

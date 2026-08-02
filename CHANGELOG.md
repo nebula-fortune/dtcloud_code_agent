@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 系统现在能根据任务难度 + 模型擅长 + 硬性能力（vision/tool_use 等）自动选择性价比最高的模型，调用失败时自动降级到备选，且三层防误杀机制确保额度/网络问题不会被误判为模型能力缺陷。
 
+**第一轮（阶段 0-12）**——核心体系搭建：
+
 **新增模块**（`crates/core/src/`，共 ~2700 行 + 99 个单测）：
 - `error.rs` 重构：`ProviderErrorTyped` 结构化错误 + 16 种 `ProviderErrorKind`（瞬态/能力/配置三分类）
 - `provider_error_classify.rs`：HTTP 状态码 + body → `ProviderErrorKind` 共享分类（429/402/400+image 等细分）
@@ -36,6 +38,15 @@ All notable changes to this project will be documented in this file.
 - "重构整个认证模块" → hard 档 → 选 reasoner/claude
 - 发图片 → vision 硬门控 → 自动选 vision 模型，无 vision 模型则提示用户
 - 商汤 5 小时窗口耗尽 → 降级到备选模型，但不记能力卡（窗口刷新后恢复）
+
+**第二轮（阶段 13-18）**——防误杀深化 + 供应商更新模型闭环：
+
+- **阶段 13 熔断器读 Retry-After**：`ProviderErrorTyped` 加 `retry_after_secs` 字段；两 provider 重试耗尽时把 429 的 `Retry-After` 头传入；熔断器据此动态冷却（商汤 1500 次/5h 窗口 → Retry-After=18000 → 熔断 5 小时，而非默认 60s 每分钟白试）。封顶 6 小时防恶意值。
+- **阶段 14 能力漏斗接入 agent turn**：`Agent` 加 `capabilities_config` + `capability_candidates` 字段 + `with_capabilities`/`with_capability_candidates` builder；turn.rs 在 step==0 时优先走能力漏斗（vision/tool_use/long_context 硬门控 + 擅长打分 + 难度匹配），未启用回退旧 model_routing。
+- **阶段 15 capability_log 采集接入**：`Agent::run` 外层包采集层——turn 结束后写一条 `CapabilitySample`（模型 + rounds + 成功/失败 + 错误分类），静默写不阻断主流程；瞬态错误记 `transient_error`（不计能力统计，防误杀）。
+- **阶段 16 preset 能力卡版本化**：`PresetOverrides` 结构 + `preset_overrides.json` 覆盖文件 + `load/save_preset_overrides`；`preset_capabilities` 优先查覆盖文件（远程更新/运行时校准写入），无需改代码刷新能力卡。`dtcode config` 加"远程更新 preset"菜单（拉 URL → 解析 → 原子写）。
+- **阶段 17 能力升级主动探测**：`probe_capability_upgrade`——周期性对"被翻转成 false 且 evidence 显示 RuntimeVerified"的能力位重发探针；Confirmed 则 `record_capability_success`（连续 3 次才恢复，防假阳性）。解决供应商模型升级（如 glm-4 突然支持 vision）的能力卡滞后。
+- **阶段 18 交互式添加模型**：`manage_models` 从只读升级为可添加；流程 填（name/kind/base_url/model/api_key_env）→ 查（`probe_via_llm` 用已配 provider 查询）→ 测（`verify_with_probes` 可选探针）→ 预览（能力卡 + 路由预览"此模型会被用在什么场景"）→ 保存（写 config.toml）。
 
 ### Guardian + feishu 回复可靠性 + bash workdir（本轮）
 

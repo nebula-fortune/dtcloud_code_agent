@@ -77,5 +77,11 @@ pub(crate) fn empty_state(
         output_config: dtcloud_code_config::OutputConfig::default(),
         // model routing: auto-select model by task type
         routing_config: dtcloud_code_config::RoutingConfig::default(),
+        // 能力漏斗路由（阶段 14）：默认关闭，保持旧的 model_routing 行为
+        capabilities_config: dtcloud_code_config::CapabilitiesConfig::default(),
+        // 候选能力卡：空 Vec，由 provider_setup 注入
+        capability_candidates: Vec::new(),
+        // 能力数据采集日志（阶段 15）：默认不采集
+        capability_log: None,
     }
 }

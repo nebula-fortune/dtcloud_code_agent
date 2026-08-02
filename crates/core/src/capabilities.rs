@@ -342,16 +342,119 @@ impl std::fmt::Display for TaskStrength {
     }
 }
 
+/// preset 覆盖文件结构——`~/.dtcloud-code/preset_overrides.json`。
+///
+/// 用于解决"供应商定期更新模型导致代码内置 preset 过时"的问题：
+/// 远程更新或运行时校准把修正后的能力卡写入此文件，`preset_capabilities`
+/// 查询时优先用它，无需改代码。
+///
+/// 格式：
+/// ```json
+/// {
+///   "version": 1,
+///   "updated_at": "2026-08-02T12:00:00Z",
+///   "source": "runtime_calibration",
+///   "overrides": {
+///     "glm-4": { "vision": true, "context_window": 256000, ... }
+///   }
+/// }
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PresetOverrides {
+    /// 覆盖文件格式版本（向后兼容用）。
+    pub version: u32,
+    /// 最后更新时间。
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// 覆盖来源：`"runtime_calibration"` / `"remote_update"` / `"user_manual"`。
+    #[serde(default)]
+    pub source: String,
+    /// 模型名 → 覆盖的能力卡（只覆盖存在的字段，缺省用内置 preset 填充）。
+    pub overrides: std::collections::HashMap<String, ModelCapabilities>,
+}
+
+impl Default for PresetOverrides {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            updated_at: None,
+            source: String::new(),
+            overrides: std::collections::HashMap::new(),
+        }
+    }
+}
+
+/// 解析 preset 覆盖文件路径：`$HOME/.dtcloud-code/preset_overrides.json`。
+/// `$HOME` 未设置时返回 None（测试隔离）。
+#[must_use]
+pub fn preset_overrides_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join(".dtcloud-code")
+            .join("preset_overrides.json"),
+    )
+}
+
+/// 读取覆盖文件（best-effort：文件不存在/损坏返回空默认，不报错）。
+/// 用 OnceCell 缓存，避免每次 `preset_capabilities` 都读盘。
+fn load_preset_overrides() -> &'static PresetOverrides {
+    static CACHED: once_cell::sync::OnceCell<PresetOverrides> = once_cell::sync::OnceCell::new();
+    CACHED.get_or_init(|| {
+        let Some(path) = preset_overrides_path() else {
+            return PresetOverrides::default();
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
+            Err(_) => PresetOverrides::default(), // 文件不存在 = 正常（没覆盖）
+        }
+    })
+}
+
+/// 写入覆盖文件（原子写：先写 tmp 再 rename，避免半截写损坏）。
+/// `source` 标记覆盖来源（runtime_calibration / remote_update / user_manual）。
+pub fn save_preset_overrides(
+    overrides: &PresetOverrides,
+) -> std::result::Result<(), String> {
+    let path = preset_overrides_path()
+        .ok_or_else(|| "$HOME 未设置，无法定位 preset_overrides.json".to_string())?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(overrides)
+        .map_err(|e| format!("序列化失败: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| format!("写入 tmp 失败: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("rename 失败: {e}"))?;
+    Ok(())
+}
+
 /// 内置预设能力卡——按 preset 名查。
 ///
 /// 与 `provider_presets.rs::get_preset` 对齐：每个已知 preset 在这里有
 /// 对应的能力描述。查不到的返回 `None`，调用方退化为保守默认（阶段 4
 /// 的漏斗会用 `ModelCapabilities::default()`）。
 ///
+/// **版本化（阶段 16）**：优先查 `preset_overrides.json`（远程更新/运行时
+/// 校准写入），其次用代码内置 preset。这让供应商更新模型后不用改代码
+/// 就能刷新能力卡。
+///
 /// 注意：这里的值是"开发者维护的初值"，运行时校准（阶段 6/8）会基于
 /// 实测修正它们（尤其 reliability 和 context_window）。
 #[must_use]
 pub fn preset_capabilities(name: &str) -> Option<ModelCapabilities> {
+    // 1. 优先查覆盖文件（阶段 16 版本化）
+    let overrides = load_preset_overrides();
+    if let Some(caps) = overrides.overrides.get(name) {
+        return Some(caps.clone());
+    }
+    // 2. 回退到代码内置 preset
+    builtin_preset_capabilities(name)
+}
+
+/// 代码内置 preset（不含覆盖文件逻辑）。供 `preset_capabilities` 内部
+/// 和测试直接调用。
+#[must_use]
+fn builtin_preset_capabilities(name: &str) -> Option<ModelCapabilities> {
     // 局部构造辅助，减少重复样板。
     // 字段顺序：hard, strengths, max_tier, cost_tier, reliability, ctx, max_out
     let caps = |vision: bool, tool: bool, reasoning: bool, long_ctx: bool,

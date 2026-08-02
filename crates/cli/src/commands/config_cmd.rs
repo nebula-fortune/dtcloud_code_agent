@@ -47,7 +47,7 @@ fn confirm(prompt: &str, default_yes: bool) -> bool {
 }
 
 /// 入口：`dtcode config`。
-pub fn run() -> anyhow::Result<()> {
+pub async fn run() -> anyhow::Result<()> {
     loop {
         eprintln!("\n\x1b[1m╔═ DTCloud Code 配置 ═════════════════════════════╗\x1b[0m");
         // 当前状态概览
@@ -73,17 +73,19 @@ pub fn run() -> anyhow::Result<()> {
                 "列出 / 管理模型",
                 "路由预览（输入 prompt 看选哪个模型）",
                 "能力校准报告",
+                "更新 preset 能力卡（远程 + 本地内置对比）",
                 "查看 / 编辑 toml 配置文件路径",
                 "退出",
             ],
-            5,
+            6,
         );
 
         match choice {
-            0 => manage_models(&config)?,
+            0 => manage_models(&config).await?,
             1 => route_preview(&config),
             2 => calibration_report()?,
-            3 => show_config_path(&config),
+            3 => update_preset_overrides().await,
+            4 => show_config_path(&config),
             _ => {
                 eprintln!("\n再见 👋");
                 return Ok(());
@@ -92,33 +94,250 @@ pub fn run() -> anyhow::Result<()> {
     }
 }
 
-/// 子菜单 1：列出/管理模型。
-fn manage_models(config: &dtcloud_code_config::Config) -> anyhow::Result<()> {
-    eprintln!("\n\x1b[1m── 已配置模型 ──\x1b[0m");
-    if config.providers.is_empty() {
-        eprintln!("  （无，请先运行 `dtcode setup` 添加首个模型）");
+/// 子菜单 1：列出/管理模型（含交互式添加：填→查→测→预览）。
+async fn manage_models(config: &dtcloud_code_config::Config) -> anyhow::Result<()> {
+    loop {
+        eprintln!("\n\x1b[1m── 已配置模型 ──\x1b[0m");
+        if config.providers.is_empty() {
+            eprintln!("  （无，请先添加首个模型）");
+        } else {
+            for (i, p) in config.providers.iter().enumerate() {
+                let caps = dtcloud_code_core::capabilities::preset_capabilities(&p.model);
+                let tier = caps.as_ref().map(|c| c.max_tier.to_string()).unwrap_or_else(|| "?".into());
+                let vision = caps.as_ref().map(|c| c.hard.vision).unwrap_or(false);
+                let cost = caps.as_ref().map(|c| c.cost_tier).unwrap_or(3);
+                let vision_tag = if vision { " [vision]" } else { "" };
+                eprintln!(
+                    "  {i}) {name:<20} model={model:<25} tier={tier} cost={cost}{vision}",
+                    i = i + 1,
+                    name = p.name,
+                    model = p.model,
+                    tier = tier,
+                    cost = cost,
+                    vision = vision_tag
+                );
+            }
+        }
+
+        let choice = select(
+            "操作",
+            &[
+                "交互式添加模型（填→查→测→预览）",
+                "返回主菜单",
+            ],
+            2,
+        );
+
+        match choice {
+            0 => {
+                if let Err(e) = add_model_interactive(config).await {
+                    eprintln!("\n  ⚠️ 添加失败: {e}");
+                    eprint!("  按回车继续...");
+                    let _ = read_line("");
+                }
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
+/// 交互式添加模型：填→查→测→预览。
+///
+/// 流程：
+/// 1. 填：用户输入 name/kind/base_url/model/api_key_env
+/// 2. 查：用已配置的任一 provider 调 `probe_via_llm` 查询新模型能力（带 confidence）
+/// 3. 测：可选——构造新 provider 调 `verify_with_probes` 实测验证
+/// 4. 预览：展示能力卡 + 路由预览（此模型会被用在什么场景）
+/// 5. 保存：写入 config.toml 的 [[providers]] 段
+async fn add_model_interactive(config: &dtcloud_code_config::Config) -> anyhow::Result<()> {
+    eprintln!("\n\x1b[1m── 交互式添加模型 ──\x1b[0m");
+    eprintln!("  按 Ctrl-C 或留空任意字段取消。\n");
+
+    // 1. 填
+    eprint!("  模型显示名 (如 my-glm): ");
+    let name = read_line("");
+    if name.is_empty() {
+        anyhow::bail!("已取消");
+    }
+    eprint!("  kind [openai]: ");
+    let kind = {
+        let k = read_line("openai");
+        if k.is_empty() { "openai".into() } else { k }
+    };
+    eprint!("  base_url (如 https://open.bigmodel.cn/api/paas/v4): ");
+    let base_url = read_line("");
+    if base_url.is_empty() {
+        anyhow::bail!("base_url 不能为空");
+    }
+    eprint!("  model ID (如 glm-4): ");
+    let model = read_line("");
+    if model.is_empty() {
+        anyhow::bail!("model 不能为空");
+    }
+    eprint!("  api_key_env (如 GLM_API_KEY): ");
+    let api_key_env = read_line("");
+    if api_key_env.is_empty() {
+        anyhow::bail!("api_key_env 不能为空");
+    }
+
+    // 2. 查：AI 查询填充（如果有已配置的 provider 可用作查询模型）
+    eprintln!("\n\x1b[36m── 能力发现：AI 查询 ──\x1b[0m");
+    let probed_caps = if let Some(probe_provider) = first_working_provider(config) {
+        eprintln!("  用 {} 查询 {model} 的能力...", probe_provider.name());
+        match dtcloud_code_core::capability_probe::probe_via_llm(
+            probe_provider.as_ref(),
+            &model,
+            Some(&base_url),
+        ).await {
+            Ok(probed) => {
+                eprintln!("  ✓ 查询成功（置信度 {:.0}%）", probed.confidence * 100.0);
+                eprintln!("    vision={} tool_use={} reasoning={} ctx={}",
+                    probed.vision, probed.tool_use, probed.reasoning, probed.context_window);
+                if !probed.uncertain_fields.is_empty() {
+                    eprintln!("    ⚠ 不确定字段: {}", probed.uncertain_fields.join(", "));
+                }
+                Some(probed)
+            }
+            Err(e) => {
+                eprintln!("  ⚠ AI 查询失败: {e}（将用保守默认能力卡）");
+                None
+            }
+        }
+    } else {
+        eprintln!("  ⚠ 没有已配置的 provider 可用作查询模型，跳过 AI 查询");
+        None
+    };
+    let mut caps = probed_caps
+        .map(|p| p.into_capabilities())
+        .unwrap_or_default();
+
+    // 3. 测：探针实测（可选）
+    eprintln!("\n\x1b[36m── 能力发现：探针实测 ──\x1b[0m");
+    let do_probe = confirm("  是否立即发探针实测验证？（消耗少量 token）", false);
+    if do_probe {
+        match build_provider_for_probe(config, &name, &kind, &base_url, &model, &api_key_env) {
+            Ok(provider) => {
+                eprintln!("  正在发探针...");
+                match dtcloud_code_core::capability_probe::verify_with_probes(provider.as_ref()).await {
+                    Ok(verified) => {
+                        eprintln!("  ✓ 探针完成");
+                        if let Some(outcome) = &verified.vision {
+                            eprintln!("    vision 探针: {outcome:?}");
+                        }
+                        if let Some(outcome) = &verified.tool_use {
+                            eprintln!("    tool_use 探针: {outcome:?}");
+                        }
+                        verified.apply_to(&mut caps);
+                    }
+                    Err(e) => eprintln!("  ⚠ 探针失败: {e}（保留 AI 查询结果）"),
+                }
+            }
+            Err(e) => eprintln!("  ⚠ 无法构造 provider 发探针（API key 未配置？）: {e}"),
+        }
+    }
+
+    // 4. 预览：展示能力卡
+    eprintln!("\n\x1b[36m── 能力卡预览 ──\x1b[0m");
+    eprintln!("  {name} (model={model})");
+    eprintln!("    vision={}  tool_use={}  reasoning={}  long_context={}",
+        caps.hard.vision, caps.hard.tool_use, caps.hard.reasoning, caps.hard.long_context);
+    eprintln!("    context_window={}  max_tier={}  cost_tier={}  reliability={:.2}",
+        caps.context_window, caps.max_tier, caps.cost_tier, caps.reliability);
+    if !caps.strengths.is_empty() {
+        let s: Vec<String> = caps.strengths.iter().map(|s| s.to_string()).collect();
+        eprintln!("    strengths: {}", s.join(", "));
+    }
+    // 路由预览
+    eprintln!("\n  \x1b[36m路由预览（此模型会被用在什么场景）：\x1b[0m");
+    let candidates = vec![(name.as_str(), &caps)];
+    let trivial_req = dtcloud_code_core::capability_router::infer_requirements("git commit", &[], 0);
+    let hard_req = dtcloud_code_core::capability_router::infer_requirements("重构整个系统", &[], 0);
+    let img_req = dtcloud_code_core::capability_router::infer_requirements("看图", &[dtcloud_code_core::message::Attachment::Image { path: "/tmp/x.png".into(), mime: None }], 0);
+    let can_serve = |req: &dtcloud_code_core::capability_router::TaskRequirements| {
+        dtcloud_code_core::capability_router::filter_by_capability(&candidates, &req.hard, req.min_context).len() == 1
+    };
+    eprintln!("    \"git commit\" (trivial):     {}",
+        if can_serve(&trivial_req) && caps.max_tier >= dtcloud_code_core::capabilities::DifficultyTier::Trivial { "✓ 候选" } else { "✗ 不选" });
+    eprintln!("    \"重构系统\" (hard):          {}",
+        if can_serve(&hard_req) && caps.max_tier >= dtcloud_code_core::capabilities::DifficultyTier::Hard { "✓ 候选" } else { "✗ 不选" });
+    eprintln!("    发图片 (vision 门控):        {}",
+        if can_serve(&img_req) { "✓ 候选" } else { "✗ 不选（不支持 vision）" });
+
+    // 5. 保存
+    if !confirm("\n  保存到 config.toml？", true) {
+        eprintln!("  已取消，未保存。");
         return Ok(());
     }
-    for (i, p) in config.providers.iter().enumerate() {
-        let caps = dtcloud_code_core::capabilities::preset_capabilities(&p.model);
-        let tier = caps.as_ref().map(|c| c.max_tier.to_string()).unwrap_or_else(|| "?".into());
-        let vision = caps.as_ref().map(|c| c.hard.vision).unwrap_or(false);
-        let cost = caps.as_ref().map(|c| c.cost_tier).unwrap_or(3);
-        let vision_tag = if vision { " [vision]" } else { "" };
-        eprintln!(
-            "  {i}) {name:<20} model={model:<25} tier={tier} cost={cost}{vision}",
-            i = i + 1,
-            name = p.name,
-            model = p.model,
-            tier = tier,
-            cost = cost,
-            vision = vision_tag
-        );
-    }
-    eprintln!("\n  提示：添加/删除模型请直接编辑 toml 配置文件（菜单 4 查看路径）。");
-    eprintln!("  交互式添加模型的能力发现（AI 查询 + 探针实测）将在后续版本集成。");
-    eprint!("\n  按回车返回主菜单...");
+    save_provider_to_config(&name, &kind, &base_url, &model, &api_key_env)?;
+    eprintln!("\n  ✅ 已写入 config.toml。重启后生效，或用 preset 覆盖文件立即刷新能力卡。");
+    eprint!("\n  按回车返回...");
     let _ = read_line("");
+    Ok(())
+}
+
+/// 从已配置的 provider 里取第一个可用的（用作 AI 查询的查询模型）。
+fn first_working_provider(config: &dtcloud_code_config::Config) -> Option<std::sync::Arc<dyn dtcloud_code_core::provider::Provider>> {
+    dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
+    for entry in &config.providers {
+        let cfg = dtcloud_code_core::provider::ProviderConfig {
+            name: entry.name.clone(),
+            kind: entry.kind.clone(),
+            base_url: entry.base_url.clone(),
+            model: entry.model.clone(),
+            api_key: entry.api_key.clone(),
+            api_key_env: entry.api_key_env.clone(),
+            extra: entry.extra.clone(),
+            model_alias: entry.model_alias.clone(),
+        };
+        if let Ok(p) = dtcloud_code_core::provider::new_provider(cfg) {
+            return Some(std::sync::Arc::from(p));
+        }
+    }
+    None
+}
+
+/// 构造一个临时 provider 用于发探针（不写入 config）。
+fn build_provider_for_probe(
+    _config: &dtcloud_code_config::Config,
+    name: &str,
+    kind: &str,
+    base_url: &str,
+    model: &str,
+    api_key_env: &str,
+) -> anyhow::Result<std::sync::Arc<dyn dtcloud_code_core::provider::Provider>> {
+    dtcloud_code_provider_openai::register();
+    dtcloud_code_provider_claude::register();
+    let cfg = dtcloud_code_core::provider::ProviderConfig {
+        name: name.into(),
+        kind: kind.into(),
+        base_url: base_url.into(),
+        model: model.into(),
+        api_key: String::new(),
+        api_key_env: api_key_env.into(),
+        extra: std::collections::HashMap::new(),
+        model_alias: None,
+    };
+    let p = dtcloud_code_core::provider::new_provider(cfg)
+        .map_err(|e| anyhow::anyhow!("provider 构造失败: {e}"))?;
+    Ok(std::sync::Arc::from(p))
+}
+
+/// 把新 provider 写入 config.toml 的 [[providers]] 段。
+fn save_provider_to_config(
+    name: &str,
+    kind: &str,
+    base_url: &str,
+    model: &str,
+    api_key_env: &str,
+) -> anyhow::Result<()> {
+    let path = std::path::Path::new("dtcloud-code.toml");
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let block = format!(
+        "\n[[providers]]\nname        = \"{name}\"\nkind        = \"{kind}\"\nbase_url    = \"{base_url}\"\nmodel       = \"{model}\"\napi_key_env = \"{api_key_env}\"\n"
+    );
+    std::fs::write(path, format!("{existing}{block}"))
+        .map_err(|e| anyhow::anyhow!("写入 config.toml 失败: {e}"))?;
     Ok(())
 }
 
@@ -324,6 +543,140 @@ fn show_config_path(config: &dtcloud_code_config::Config) {
     // 当前生效的 provider 数
     eprintln!("\n  当前加载到 {} 个 provider。", config.providers.len());
     eprintln!("  编辑 toml 后重启生效，或部分项（如 allow 规则）运行时即更新。");
+    eprint!("\n  按回车返回主菜单...");
+    let _ = read_line("");
+}
+
+/// 子菜单 4：更新 preset 能力卡覆盖文件。
+///
+/// 展示当前覆盖文件状态（本地内置 vs 覆盖差异），支持：
+/// - 从远程 URL 拉取最新覆盖（解决供应商更新模型导致 preset 过时）
+/// - 查看覆盖文件内容
+/// - 清空覆盖（回退到代码内置 preset）
+async fn update_preset_overrides() {
+    use dtcloud_code_core::capabilities;
+
+    eprintln!("\n\x1b[1m── preset 能力卡覆盖 ──\x1b[0m");
+
+    let path = match capabilities::preset_overrides_path() {
+        Some(p) => p,
+        None => {
+            eprintln!("  ⚠️ $HOME 未设置，无法定位覆盖文件");
+            eprint!("\n  按回车返回...");
+            let _ = read_line("");
+            return;
+        }
+    };
+
+    eprintln!("  覆盖文件: {}", path.display());
+
+    // 读当前覆盖
+    let current = match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<capabilities::PresetOverrides>(&content).unwrap_or_default(),
+        Err(_) => capabilities::PresetOverrides::default(),
+    };
+
+    if current.overrides.is_empty() {
+        eprintln!("  当前状态: 无覆盖（全部用代码内置 preset）");
+    } else {
+        eprintln!(
+            "  当前状态: {} 个模型被覆盖（来源: {}，更新于: {}）",
+            current.overrides.len(),
+            if current.source.is_empty() { "未知" } else { &current.source },
+            current.updated_at.map(|t| t.to_rfc3339()).unwrap_or_else(|| "未知".into())
+        );
+        eprintln!("  被覆盖的模型:");
+        for name in current.overrides.keys() {
+            eprintln!("    • {name}");
+        }
+    }
+
+    eprintln!("\n  \x1b[36m远程更新说明：\x1b[0m");
+    eprintln!("    供应商会定期更新模型（新能力/参数变更），代码内置 preset 会过时。");
+    eprintln!("    远程覆盖文件让能力卡可热更新，无需改代码、无需重启。");
+    eprintln!("    （远程 URL 由项目维护方发布，包含社区校准后的能力卡。）");
+
+    let sub = select(
+        "操作",
+        &[
+            "输入远程 URL 拉取最新覆盖",
+            "查看当前覆盖文件原始 JSON",
+            "清空覆盖（回退到内置 preset）",
+            "返回主菜单",
+        ],
+        4,
+    );
+
+    match sub {
+        0 => {
+            eprint!("\n  远程覆盖文件 URL: ");
+            let url = read_line("");
+            if url.is_empty() || !url.starts_with("http") {
+                eprintln!("  ⚠️ 无效 URL，已取消");
+            } else {
+                let prompt_str = format!("  从 {url} 拉取并覆盖本地覆盖文件？");
+                if confirm(&prompt_str, false) {
+                    eprintln!("\n  正在拉取...");
+                    // async reqwest（workspace reqwest 没开 blocking feature）
+                    let client = match reqwest::Client::builder()
+                        .timeout(std::time::Duration::from_secs(30))
+                        .build()
+                    {
+                        Ok(c) => c,
+                        Err(e) => {
+                            eprintln!("  ⚠️ 构造 HTTP client 失败: {e}");
+                            eprint!("\n  按回车返回...");
+                            let _ = read_line("");
+                            return;
+                        }
+                    };
+                    match client.get(&url).send().await {
+                        Ok(resp) => {
+                            let status = resp.status();
+                            if !status.is_success() {
+                                eprintln!("  ⚠️ HTTP {status}");
+                            } else {
+                                match resp.text().await {
+                                    Ok(body) => {
+                                        match serde_json::from_str::<capabilities::PresetOverrides>(&body) {
+                                            Ok(mut overrides) => {
+                                                overrides.source = "remote_update".into();
+                                                overrides.updated_at = Some(chrono::Utc::now());
+                                                match capabilities::save_preset_overrides(&overrides) {
+                                                    Ok(_) => eprintln!("  ✅ 已更新 {} 个模型的能力卡覆盖", overrides.overrides.len()),
+                                                    Err(e) => eprintln!("  ⚠️ 写入失败: {e}"),
+                                                }
+                                            }
+                                            Err(e) => eprintln!("  ⚠️ 远程文件格式错误: {e}"),
+                                        }
+                                    }
+                                    Err(e) => eprintln!("  ⚠️ 读取响应体失败: {e}"),
+                                }
+                            }
+                        }
+                        Err(e) => eprintln!("  ⚠️ 网络请求失败: {e}"),
+                    }
+                }
+            }
+        }
+        1 => {
+            eprintln!("\n\x1b[36m当前覆盖文件内容：\x1b[0m");
+            match std::fs::read_to_string(&path) {
+                Ok(content) => eprintln!("{content}"),
+                Err(_) => eprintln!("  （文件不存在）"),
+            }
+        }
+        2 => {
+            if confirm("  确认清空所有覆盖（回退到内置 preset）？", true) {
+                match capabilities::save_preset_overrides(&capabilities::PresetOverrides::default()) {
+                    Ok(_) => eprintln!("  ✅ 已清空覆盖"),
+                    Err(e) => eprintln!("  ⚠️ 失败: {e}"),
+                }
+            }
+        }
+        _ => {}
+    }
+
     eprint!("\n  按回车返回主菜单...");
     let _ = read_line("");
 }
