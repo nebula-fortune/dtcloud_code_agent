@@ -28,6 +28,7 @@ mod state;
 mod symbols;
 mod tasks;
 mod terminal;
+mod update;
 
 pub use fs::*;
 pub use state::*;
@@ -54,3 +55,4 @@ pub use ssh::*;
 pub use symbols::*;
 pub use tasks::*;
 pub use terminal::*;
+pub use update::*;

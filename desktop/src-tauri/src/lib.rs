@@ -10,6 +10,29 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        // 自更新插件（仅桌面端：Linux / Windows / macOS）
+        // mobile 平台（Android / iOS）走应用商店通道，不编译此插件。
+        .setup(|app| {
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_updater::UpdaterExt;
+                // 注册 updater 插件（Linux/Windows/macOS）
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+                // 注册 process 插件（用于 update 安装后 relaunch 重启应用）
+                app.handle().plugin(tauri_plugin_process::init())?;
+                // 预热 updater 句柄：仅验证配置（pubkey/endpoints）能否正确解析，
+                // 不在启动时发起网络请求——网络检查由前端 useEffect 统一调度，
+                // 避免 setup 同步闭包内 .await 与应用首屏渲染争用资源。
+                // check() 是 async；这里仅触发一次 get_latest_release_no_download
+                // 之外的配置加载，将可能的 pubkey 错误暴露到 stderr。
+                if let Err(e) = app.handle().updater() {
+                    eprintln!("⚠ [updater] 启动时获取 updater 句柄失败: {e}");
+                }
+            }
+            let _ = app; // mobile 路径下不使用
+            Ok(())
+        })
         .manage(AppState::default())
         .manage(SoloState::default())
         .invoke_handler(tauri::generate_handler![
@@ -102,6 +125,9 @@ pub fn run() {
             commands::check_dtcloud_environment,
             commands::setup_dtcloud_database,
             commands::setup_dtcloud_framework,
+            // 自更新（跨 Linux/Windows/macOS；mobile 走应用商店通道）
+            commands::manual_check_update,
+            commands::manual_apply_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -262,3 +262,93 @@ export function onFigmaEvent(handler: (data: string) => void): Promise<UnlistenF
 export const windowMinimize = () => getCurrentWindow().minimize();
 export const windowToggleMaximize = () => getCurrentWindow().toggleMaximize();
 export const windowClose = () => getCurrentWindow().close();
+
+// ── Self Update (tauri-plugin-updater) ──
+// 跨平台包装：Linux / Windows / macOS 都走同一接口。
+// 若当前平台不支持（如 web / 移动端），check() 返回 null，调用方直接忽略。
+export interface UpdateInfo {
+  /** 是否存在可用的新版本 */
+  available: boolean;
+  /** 新版本号；available=false 时为空 */
+  version: string;
+  /** 发布日期（ISO 8601）；available=false 时为空 */
+  date: string;
+  /** 更新说明；available=false 时为空 */
+  body: string;
+}
+
+/**
+ * 检查是否有新版本。
+ * 返回 null 表示当前平台不支持（web / mobile）。
+ */
+export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  try {
+    // 动态 import：仅 Tauri 桌面环境存在该模块；web 端 import 失败时静默返回 null。
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const update = await check();
+    if (!update) return { available: false, version: "", date: "", body: "" };
+    return {
+      available: true,
+      version: update.version,
+      date: update.date ?? "",
+      body: update.body ?? "",
+    };
+  } catch (e) {
+    // 不支持的平台 / 插件未注册 / 网络异常 — 一律降级，不抛
+    console.debug("[updater] check failed (non-fatal):", e);
+    return null;
+  }
+}
+
+export interface UpdateProgress {
+  /** 累计已下载字节 */
+  downloaded: number;
+  /** 总字节数（未知时为 0） */
+  contentLength: number;
+  /** 0..1 */
+  ratio: number;
+}
+
+export type UpdateProgressCallback = (p: UpdateProgress) => void;
+
+/**
+ * 下载并安装更新；安装后自动调用 relaunch 重启应用。
+ * 返回更新后的版本号；无更新或失败时返回 null。
+ */
+export async function downloadAndInstallUpdate(
+  onProgress?: UpdateProgressCallback,
+): Promise<string | null> {
+  try {
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const { relaunch } = await import("@tauri-apps/plugin-process");
+    const update = await check();
+    if (!update) return null;
+    let downloaded = 0;
+    let contentLength = 0;
+    await update.downloadAndInstall((event) => {
+      switch (event.event) {
+        case "Started":
+          contentLength = event.data.contentLength ?? 0;
+          break;
+        case "Progress":
+          downloaded += event.data.chunkLength;
+          if (onProgress) {
+            onProgress({
+              downloaded,
+              contentLength,
+              ratio: contentLength > 0 ? downloaded / contentLength : 0,
+            });
+          }
+          break;
+        case "Finished":
+          if (onProgress) onProgress({ downloaded, contentLength, ratio: 1 });
+          break;
+      }
+    });
+    await relaunch();
+    return update.version;
+  } catch (e) {
+    console.error("[updater] downloadAndInstall failed:", e);
+    return null;
+  }
+}

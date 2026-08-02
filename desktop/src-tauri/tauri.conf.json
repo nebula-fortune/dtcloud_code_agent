@@ -30,6 +30,20 @@
     "targets": "all",
     "icon": [
       "icons/icon.png"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "active": true,
+      "dialog": true,
+      "endpoints": [
+        "https://gitee.com/dtcloud360/dtcloud_code_agent/raw/master/desktop/src-tauri/updates/{{target}}/{{arch}}/{{current_version}}"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFDRkY2MDFFQ0YxMkQxNEYKUldSUDBSTFBIbUQvckE5NlRNOVVLdlQzTmtOTi90V3dSNHVNNlVIUC9BS1Q5dm1kOUJtOG9QdHQK",
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
