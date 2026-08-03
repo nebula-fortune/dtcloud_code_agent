@@ -5,6 +5,7 @@ import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
 import { useTheme } from "./hooks/useTheme";
 import { useSession } from "./hooks/useSession";
+import { fetchMode, setMode as persistMode } from "./lib/api";
 import { SessionList } from "./components/chat/SessionList";
 import { CommandPalette } from "./components/layout/CommandPalette";
 import { BottomPanel } from "./components/panels/BottomPanel";
@@ -17,13 +18,33 @@ const ChatPanel = lazy(() =>
 
 export function App() {
   const [mode, setMode] = useState<AppMode>("build");
+  const [modeBusy, setModeBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanelType | null>("explorer");
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showBottomPanel, setShowBottomPanel] = useState(false);
   const [bottomTab, setBottomTab] = useState("terminal");
   const { theme, toggleTheme } = useTheme();
-  const { sessionId, startNew, setSession } = useSession();
+  const { sessionId, startNew, setSession, error: sessionError } = useSession();
+
+  useEffect(() => {
+    if (!sessionId) return;
+    fetchMode(sessionId).then(setMode).catch(() => {});
+  }, [sessionId]);
+
+  const handleModeChange = async (next: AppMode) => {
+    if (!sessionId || next === mode || modeBusy) return;
+    setModeBusy(true);
+    try {
+      setMode(await persistMode(sessionId, next));
+      setNotice(null);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "模式切换失败");
+    } finally {
+      setModeBusy(false);
+    }
+  };
 
   const handlePanelClick = (panel: SidebarPanelType) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
@@ -66,7 +87,8 @@ export function App() {
       <div className="flex flex-col h-full bg-base">
         <TitleBar
           mode={mode}
-          onModeChange={setMode}
+          onModeChange={handleModeChange}
+          modeBusy={modeBusy}
           theme={theme}
           onThemeToggle={toggleTheme}
         />
@@ -75,7 +97,7 @@ export function App() {
           <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
 
           {activeSidebar && (
-            <aside className="w-60 bg-surface border-r border-border-1 shrink-0 flex flex-col overflow-hidden panel-enter">
+            <aside className="web-sidebar w-60 bg-surface border-r border-border-1 shrink-0 flex flex-col overflow-hidden panel-enter" aria-label="侧边栏">
               <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
                 <span className="text-xs font-semibold uppercase tracking-wide text-content-3">
                   {activeSidebar === "explorer" ? "Explorer" :
@@ -136,6 +158,13 @@ export function App() {
           onToggleBottomPanel={() => setShowBottomPanel((p) => !p)}
         />
 
+        {(notice || sessionError) && (
+          <div className="fixed bottom-10 left-1/2 z-toast -translate-x-1/2 max-w-[min(92vw,560px)] rounded border border-danger/40 bg-surface px-4 py-2 text-sm text-danger shadow-lg" role="alert">
+            {notice || sessionError}
+            <button className="ml-3 text-content-3 hover:text-content" onClick={() => setNotice(null)} aria-label="关闭提示">×</button>
+          </div>
+        )}
+
         {showCommandPalette && (
           <CommandPalette
             onClose={() => setShowCommandPalette(false)}
@@ -143,6 +172,7 @@ export function App() {
             onToggleTheme={toggleTheme}
             onToggleSidebar={() => setActiveSidebar((p) => (p ? null : "explorer"))}
             onToggleBottomPanel={() => setShowBottomPanel((p) => !p)}
+            onClearChat={() => setNotice("清空会话请使用“新建会话”，避免误删服务端历史")}
           />
         )}
       </div>

@@ -3,6 +3,9 @@
 use dtcloud_code_core::error::Result as CoreResult;
 use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
 use std::sync::Arc;
+use std::sync::LazyLock;
+use std::collections::HashMap;
+use tokio::sync::Mutex as AsyncMutex;
 
 /// Builds a fully-configured agent per session_id, replicating the assembly
 /// done by today's `serve()` startup. Captured deps are Arc-cloned per agent.
@@ -79,6 +82,9 @@ pub struct AppState {
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
     pub config: Arc<dtcloud_code_config::Config>,
 }
+
+static SESSION_MODES: LazyLock<AsyncMutex<HashMap<String, String>>> =
+    LazyLock::new(|| AsyncMutex::new(HashMap::new()));
 
 /// Header name carrying the session id for session-bearing endpoints.
 const SESSION_HEADER: &str = "x-session-id";
@@ -240,6 +246,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/admin/stats", get(admin_stats_handler))
         // WebUI sidebar panel endpoints
         .route("/api/files", get(files_handler))
+        .route("/api/search", get(search_handler))
         .route("/api/skills", get(skills_handler))
         .route("/api/plugins", get(plugins_handler))
         .layer(axum::middleware::from_fn(crate::webui::require_session));
@@ -302,9 +309,14 @@ async fn tools_handler(
 }
 
 /// Get current mode.
-async fn get_mode_handler(_state: axum::extract::State<AppState>) -> axum::Json<serde_json::Value> {
-    let mode = "build";
-    axum::Json(serde_json::json!({ "mode": mode }))
+async fn get_mode_handler(
+    _state: axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    let session_id = require_session_id(&headers)?;
+    let modes = SESSION_MODES.lock().await;
+    let mode = modes.get(&session_id).map(String::as_str).unwrap_or("build");
+    Ok(axum::Json(serde_json::json!({ "mode": mode })))
 }
 
 /// List available modes.
@@ -324,10 +336,15 @@ async fn list_modes_handler() -> axum::Json<serde_json::Value> {
 }
 
 /// List project files for the WebUI file explorer sidebar panel.
-async fn files_handler(_state: axum::extract::State<AppState>) -> axum::Json<serde_json::Value> {
+async fn files_handler(
+    _state: axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::Json<serde_json::Value> {
     let cwd = std::env::current_dir().unwrap_or_default();
+    let root = query.get("path").map(std::path::PathBuf::from).unwrap_or_else(|| cwd.clone());
+    let root = root.canonicalize().ok().filter(|path| path.starts_with(&cwd)).unwrap_or_else(|| cwd.clone());
     let mut files = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&cwd) {
+    if let Ok(entries) = std::fs::read_dir(&root) {
         // Only surface the top-level entries; deep tree via recursive listing
         // would be too expensive for an HTTP endpoint.
         for entry in entries.flatten() {
@@ -357,6 +374,36 @@ async fn files_handler(_state: axum::extract::State<AppState>) -> axum::Json<ser
         })
     });
     axum::Json(serde_json::json!({ "files": files }))
+}
+
+/// Search text in a bounded set of project files for the WebUI sidebar.
+async fn search_handler(
+    _state: axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::Json<serde_json::Value> {
+    let needle = query.get("q").map(String::as_str).unwrap_or("").trim().to_lowercase();
+    if needle.is_empty() { return axum::Json(serde_json::json!({ "results": [] })); }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut results = Vec::new();
+    let mut stack = vec![cwd.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.starts_with('.') || matches!(name, "target" | "node_modules" | "dist") { continue; }
+            if path.is_dir() { stack.push(path); continue; }
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            if meta.len() > 512 * 1024 { continue; }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            if text.to_lowercase().contains(&needle) {
+                results.push(path.strip_prefix(&cwd).unwrap_or(&path).display().to_string());
+                if results.len() >= 100 { break; }
+            }
+        }
+        if results.len() >= 100 { break; }
+    }
+    axum::Json(serde_json::json!({ "results": results }))
 }
 
 /// List loaded skills for the WebUI skills sidebar panel.
@@ -435,6 +482,7 @@ async fn post_mode_handler(
             }
             agent.set_sandbox(super::build_sandbox(&state.config, preset.sandbox));
             agent.set_network_sandbox(super::build_network_sandbox(&state.config, preset.sandbox));
+            SESSION_MODES.lock().await.insert(session_id, preset.name.to_string());
             Ok(axum::Json(
                 serde_json::json!({ "ok": true, "mode": preset.name, "label": preset.label() }),
             ))

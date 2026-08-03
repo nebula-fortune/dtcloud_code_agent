@@ -44,22 +44,28 @@ function FileExplorer() {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [children, setChildren] = useState<Record<string, FileEntry[]>>({});
+  const [error, setError] = useState(false);
 
-  useEffect(() => {
-    fetch("/api/files", { credentials: "include" })
+  const load = (path = "") => {
+    setLoading(true);
+    fetch(`/api/files${path ? `?path=${encodeURIComponent(path)}` : ""}`, { credentials: "include" })
       .then((r) => r.json())
       .then((data) => {
-        setFiles(data.files ?? []);
+        if (path) setChildren((prev) => ({ ...prev, [path]: data.files ?? [] }));
+        else setFiles(data.files ?? []);
+        setError(false);
         setLoading(false);
       })
-      .catch(() => setLoading(false));
-  }, []);
+      .catch(() => { setLoading(false); setError(true); });
+  };
+  useEffect(() => { load(); }, []);
 
   const toggleDir = (path: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
-      else next.add(path);
+      else { next.add(path); if (!children[path]) load(path); }
       return next;
     });
   };
@@ -71,20 +77,24 @@ function FileExplorer() {
         <span>Files</span>
         {loading && <span className="ml-auto text-content-4 animate-pulse">...</span>}
       </div>
-      {loading ? (
+      {loading && files.length === 0 ? (
         <div className="space-y-1">
           {[1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="h-4 shimmer rounded" />
           ))}
         </div>
+      ) : error ? (
+        <p className="text-xs text-danger">加载失败。<button className="underline ml-1" onClick={() => load()}>重试</button></p>
       ) : files.length === 0 ? (
         <p className="text-xs text-content-4">No files found.</p>
       ) : (
         <div className="space-y-0.5">
           {files.map((f) => (
-            <div
-              key={f.path}
-              className={`text-sm cursor-pointer hover:text-content transition-colors flex items-center gap-1 ${
+            <div key={f.path}>
+            <button
+              type="button"
+              aria-expanded={f.is_dir ? expanded.has(f.path) : undefined}
+              className={`w-full text-left text-sm hover:text-content transition-colors flex items-center gap-1 ${
                 f.is_dir ? "text-content-2" : "text-content-3"
               }`}
               onClick={() => f.is_dir && toggleDir(f.path)}
@@ -95,6 +105,13 @@ function FileExplorer() {
                 className={f.is_dir ? "text-warning" : "text-content-4"}
               />
               <span>{f.name}</span>
+            </button>
+            {f.is_dir && expanded.has(f.path) && (
+              <div className="pl-4 border-l border-border-1 ml-1">
+                {(children[f.path] ?? []).map((child) => <div key={child.path} className="text-xs text-content-3 py-0.5 truncate">{child.name}</div>)}
+                {loading && !children[f.path] && <div className="text-xs text-content-4 py-1">加载中…</div>}
+              </div>
+            )}
             </div>
           ))}
         </div>
@@ -181,20 +198,29 @@ function HelpPanel({ label, text, children }: { label: string; text: string; chi
 
 function SearchPanel() {
   const [query, setQuery] = useState("");
+  const [results, setResults] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const search = async (value: string) => {
+    setQuery(value);
+    if (!value.trim()) { setResults([]); return; }
+    setLoading(true);
+    try {
+      const response = await fetch(`/api/search?q=${encodeURIComponent(value)}`, { credentials: "include" });
+      if (response.ok) setResults(((await response.json()) as { results?: string[] }).results ?? []);
+    } finally { setLoading(false); }
+  };
   return (
     <div className="p-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Search</h3>
       <input
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => search(e.target.value)}
         placeholder="Search files…"
         className="w-full px-3 py-1.5 bg-base border border-border-1 rounded text-sm text-content outline-none focus:border-brand transition-colors"
       />
-      {query && (
-        <div className="mt-3 text-xs text-content-4">
-          Type <code className="bg-surface-2 px-1 rounded">/grep {query}</code> in chat.
-        </div>
-      )}
+      {loading && <div className="mt-3 text-xs text-content-4">搜索中…</div>}
+      {!loading && query && results.length === 0 && <div className="mt-3 text-xs text-content-4">未找到匹配内容</div>}
+      {results.length > 0 && <div className="mt-3 space-y-1">{results.map((result) => <div key={result} className="truncate text-xs text-content-3" title={result}>{result}</div>)}</div>}
     </div>
   );
 }

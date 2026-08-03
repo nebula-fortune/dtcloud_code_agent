@@ -15,6 +15,7 @@ export function useSession() {
   // Bump to re-trigger the create effect after a failure (local server may
   // still be starting up); resets to 0 once a session is obtained.
   const [retry, setRetry] = useState(0);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (sessionId) return;
@@ -26,8 +27,9 @@ export function useSession() {
         if (cancelled) return;
         localStorage.setItem(STORAGE_KEY, id);
         setSessionId(id);
+        setError(null);
       } catch {
-        if (!cancelled) setRetry((r) => r + 1); // re-run this effect → retry
+        if (!cancelled) { setError("无法连接到本地服务，正在重试…"); setRetry((r) => r + 1); }
       }
     }, retry === 0 ? 0 : 3000);
     return () => {
@@ -42,7 +44,7 @@ export function useSession() {
       localStorage.setItem(STORAGE_KEY, id);
       setSessionId(id);
     } catch (e) {
-      console.error("Failed to create new session:", e);
+      setError(e instanceof Error ? e.message : "新建会话失败");
     }
   }, []);
 
@@ -56,5 +58,5 @@ export function useSession() {
     setSessionId(id);
   }, []);
 
-  return { sessionId, startNew, setSession };
+  return { sessionId, startNew, setSession, error };
 }

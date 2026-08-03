@@ -46,9 +46,10 @@ fn main() {
         return;
     }
 
-    // Run npm install if node_modules is missing.
+    // Run npm install if either the local or workspace install is missing.
     let node_modules = webui_dir.join("node_modules");
-    if !node_modules.exists() {
+    let workspace_modules = webui_dir.parent().map(|p| p.join("node_modules")).unwrap_or_default();
+    if !node_modules.exists() || !workspace_modules.exists() {
         println!("cargo:warning=webui/ running npm install...");
         let status = Command::new("npm")
             .arg("install")
@@ -73,7 +74,7 @@ fn main() {
         .expect("failed to run npm build");
 
     if !status.success() {
-        println!("cargo:warning=npm run build failed — SPA build skipped. Inline HTML fallback will be used.");
+            println!("cargo:warning=npm run build failed — SPA bundle may be stale.");
         return;
     }
 
@@ -95,10 +96,8 @@ fn needs_rebuild(webui_dir: &Path, dist_index: &Path) -> bool {
         return true;
     };
 
-    // Check key source files. If any is newer than dist, rebuild.
-    // These file paths match the current webui/src/ directory layout.
-    // Adding a new top-level source file? Add it here so the cache
-    // knows to re-trigger `npm run build`.
+    // Check all tracked source files. A partial list caused stale UI bundles
+    // after changing a panel that was not listed here.
     let sources = [
         "package.json",
         "vite.config.ts",
@@ -122,6 +121,9 @@ fn needs_rebuild(webui_dir: &Path, dist_index: &Path) -> bool {
         "src/components/layout/ActivityBar.tsx",
         "src/components/layout/StatusBar.tsx",
         "src/components/common/ErrorBoundary.tsx",
+        "src/components/layout/CommandPalette.tsx",
+        "src/components/panels/SidebarPanel.tsx",
+        "src/components/panels/BottomPanel.tsx",
     ];
 
     for src in &sources {

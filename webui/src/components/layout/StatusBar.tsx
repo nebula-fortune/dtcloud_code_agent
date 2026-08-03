@@ -23,9 +23,9 @@ export function StatusBar({ mode, activeSidebar, showBottomPanel }: Props) {
 
       <span className="border-l border-border-1 h-3" />
 
-      <span>Ctrl+B {activeSidebar ? "Sidebar" : "Explorer"}</span>
-      <span>Ctrl+J {showBottomPanel ? "Panel" : "Terminal"}</span>
-      <span>Ctrl+P Commands</span>
+      <span className="hidden md:inline">Ctrl+B {activeSidebar ? "Sidebar" : "Explorer"}</span>
+      <span className="hidden md:inline">Ctrl+J {showBottomPanel ? "Panel" : "Terminal"}</span>
+      <span className="hidden md:inline">Ctrl+P Commands</span>
 
       <span className="ml-auto text-content-4 hidden sm:inline">DTCloud Code Agent</span>
     </footer>

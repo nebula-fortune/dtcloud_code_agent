@@ -6,6 +6,27 @@ interface HistoryResponse {
 
 const SESSION_HEADER = "X-Session-Id";
 
+export async function fetchMode(sessionId?: string): Promise<"build" | "plan"> {
+  const headers = sessionId ? { [SESSION_HEADER]: sessionId } : undefined;
+  const res = await fetch("/api/mode", { headers });
+  if (!res.ok) throw new Error(`mode: HTTP ${res.status}`);
+  const data = (await res.json()) as { mode?: string };
+  return data.mode === "plan" ? "plan" : "build";
+}
+
+export async function setMode(sessionId: string, mode: "build" | "plan"): Promise<"build" | "plan"> {
+  const res = await fetch("/api/mode", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(detail || `mode: HTTP ${res.status}`);
+  }
+  return mode;
+}
+
 /** Create a new session on the server. Returns the new session id. */
 export async function newSession(): Promise<string> {
   const res = await fetch("/api/session/new", { method: "POST" });

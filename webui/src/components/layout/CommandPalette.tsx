@@ -6,6 +6,7 @@ interface Props {
   onToggleTheme: () => void;
   onToggleSidebar: () => void;
   onToggleBottomPanel: () => void;
+  onClearChat?: () => void;
 }
 
 interface Command {
@@ -26,16 +27,7 @@ export function CommandPalette({ onClose, ...actions }: Props) {
     { id: "toggle-sidebar", label: "Toggle Sidebar", shortcut: "Ctrl+B", action: actions.onToggleSidebar, category: "View" },
     { id: "toggle-bottom", label: "Toggle Bottom Panel", shortcut: "Ctrl+J", action: actions.onToggleBottomPanel, category: "View" },
     { id: "toggle-theme", label: "Toggle Dark/Light Theme", shortcut: "Ctrl+T", action: actions.onToggleTheme, category: "Appearance" },
-    { id: "mode-build", label: "Switch to Build Mode", shortcut: "", action: () => {}, category: "Mode" },
-    { id: "mode-plan", label: "Switch to Plan Mode", shortcut: "", action: () => {}, category: "Mode" },
-    { id: "compact", label: "Compact Context", shortcut: "/compact", action: () => {}, category: "Chat" },
-    { id: "clear", label: "Clear Chat", shortcut: "/clear", action: () => {}, category: "Chat" },
-    { id: "cost", label: "Show Token Usage", shortcut: "/cost", action: () => {}, category: "Chat" },
-    { id: "undo", label: "Undo Last Change", shortcut: "/undo", action: () => {}, category: "Git" },
-    { id: "diff", label: "Show Diff", shortcut: "/diff", action: () => {}, category: "Git" },
-    { id: "skills", label: "List Skills", shortcut: "/skill", action: () => {}, category: "Skills" },
-    { id: "route-auto", label: "Enable Model Auto-Routing", shortcut: "/route auto", action: () => {}, category: "Model" },
-    { id: "route-off", label: "Disable Model Routing", shortcut: "/route off", action: () => {}, category: "Model" },
+    ...(actions.onClearChat ? [{ id: "clear", label: "Clear Chat", shortcut: "", action: actions.onClearChat, category: "Chat" }] : []),
     { id: "command-palette", label: "Command Palette", shortcut: "Ctrl+P", action: onClose, category: "General" },
   ];
 
@@ -78,6 +70,9 @@ export function CommandPalette({ onClose, ...actions }: Props) {
     <div
       className="fixed inset-0 z-modal flex items-start justify-center pt-[20vh] bg-black/40 overlay-enter"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
     >
       <div
         className="w-[480px] max-w-[90vw] bg-surface border border-border-1 rounded-lg shadow-xl overflow-hidden"
@@ -91,6 +86,7 @@ export function CommandPalette({ onClose, ...actions }: Props) {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Type a command…"
+            aria-label="搜索命令"
             className="flex-1 bg-transparent text-content text-sm outline-none placeholder:text-content-4"
           />
         </div>

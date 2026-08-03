@@ -6,10 +6,11 @@ interface TitleBarProps {
   onModeChange: (mode: AppMode) => void;
   theme: "dark" | "light";
   onThemeToggle: () => void;
+  modeBusy?: boolean;
   model?: string;
 }
 
-export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model }: TitleBarProps) {
+export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, modeBusy = false }: TitleBarProps) {
   return (
     <header className="flex items-center gap-3 px-4 h-12 bg-surface-2 border-b border-border shrink-0 select-none">
       {/* Logo */}
@@ -27,6 +28,8 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model }: Ti
       <div className="flex items-center gap-0.5 bg-base rounded p-0.5 ml-2">
         <button
           onClick={() => onModeChange("build")}
+          disabled={modeBusy}
+          aria-pressed={mode === "build"}
           className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
             mode === "build"
               ? "text-white"
@@ -38,6 +41,8 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model }: Ti
         </button>
         <button
           onClick={() => onModeChange("plan")}
+          disabled={modeBusy}
+          aria-pressed={mode === "plan"}
           className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
             mode === "plan"
               ? "text-white"
@@ -61,6 +66,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model }: Ti
         onClick={onThemeToggle}
         className="ml-auto p-1.5 rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
         title="切换主题"
+        aria-label="切换主题"
       >
         <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
       </button>

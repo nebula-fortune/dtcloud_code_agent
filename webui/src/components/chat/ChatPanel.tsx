@@ -65,7 +65,7 @@ export function ChatPanel({ sessionId, onNewSession, mode }: Props) {
         </button>
       </div>
 
-      <div ref={chatRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      <div ref={chatRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3" aria-live="polite">
         {messages.map((msg) => (
           <MessageBubble key={msg.id} message={msg} />
         ))}

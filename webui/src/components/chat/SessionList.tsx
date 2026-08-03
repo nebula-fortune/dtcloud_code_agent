@@ -26,15 +26,16 @@ interface Props {
 export function SessionList({ currentSessionId, onSelect, onNewSession, refreshKey = 0 }: Props) {
   const [sessions, setSessions] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setIsLoading(true);
     try {
       const list = await fetchSessions();
       setSessions(list);
+      setError(null);
     } catch (e) {
-      // Soft-fail: the list just stays empty; the user can still
-      // interact with the current session. Don't spam the console.
+      setError("会话列表加载失败");
     } finally {
       setIsLoading(false);
     }
@@ -65,7 +66,9 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
           <div className="px-3 py-2 text-xs text-muted">加载中…</div>
         )}
         {!isLoading && sessions.length === 0 && (
-          <div className="px-3 py-2 text-xs text-muted">暂无活跃会话</div>
+          <div className="px-3 py-2 text-xs text-muted">
+            {error ? <><span className="text-danger">{error}</span><button className="ml-2 text-content-2 underline" onClick={reload}>重试</button></> : "暂无活跃会话"}
+          </div>
         )}
         {sessions.map((sid) => {
           const isActive = sid === currentSessionId;
