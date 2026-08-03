@@ -19,12 +19,14 @@ export function App() {
   const [mode, setMode] = useState<AppMode>("build");
   const [modeBusy, setModeBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [activeSidebar, setActiveSidebar] = useState<SidebarPanelType | null>("explorer");
+  const [activeSidebar, setActiveSidebar] = useState<SidebarPanelType | null>(() =>
+    window.matchMedia("(max-width: 768px)").matches ? null : "explorer"
+  );
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [draftRequest, setDraftRequest] = useState<{ id: number; text: string } | null>(null);
   const { theme, toggleTheme } = useTheme();
-  const { sessionId, startNew, setSession, error: sessionError, clearError: clearSessionError } = useSession();
+  const { sessionId, startNew, setSession, error: sessionError, connectionState, retryNow } = useSession();
 
   useEffect(() => {
     if (!sessionId) return;
@@ -50,6 +52,11 @@ export function App() {
 
   const insertFileContext = (path: string) => {
     setDraftRequest({ id: Date.now(), text: `请查看文件 @${path} ` });
+    if (window.matchMedia("(max-width: 768px)").matches) setActiveSidebar(null);
+  };
+
+  const selectSession = (id: string) => {
+    setSession(id);
     if (window.matchMedia("(max-width: 768px)").matches) setActiveSidebar(null);
   };
 
@@ -96,7 +103,11 @@ export function App() {
         />
 
         <div className="flex flex-1 min-h-0">
-          <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
+          <ActivityBar
+            activePanel={activeSidebar}
+            onPanelClick={handlePanelClick}
+            onChatClick={() => setActiveSidebar(null)}
+          />
 
           {activeSidebar && (
             <>
@@ -126,7 +137,7 @@ export function App() {
                 {activeSidebar === "sessions" ? (
                   <SessionList
                     currentSessionId={sessionId ?? ""}
-                    onSelect={setSession}
+                    onSelect={selectSession}
                     onNewSession={handleNewSession}
                     refreshKey={sessionRefreshKey}
                   />
@@ -143,17 +154,27 @@ export function App() {
           )}
 
           <main className="flex flex-1 min-w-0 min-h-0 flex-col">
+            {connectionState !== "connected" && (
+              <div className="connection-banner" role="status">
+                <span className={`connection-indicator ${connectionState}`} />
+                <span className="min-w-0 flex-1">
+                  {connectionState === "connecting" ? "正在连接本地服务…" : (sessionError || "本地服务暂不可用")}
+                </span>
+                <button type="button" onClick={retryNow} disabled={connectionState === "connecting"}>
+                  <span className="hidden sm:inline">立即</span>重试
+                </button>
+              </div>
+            )}
             <div className="flex-1 min-h-0 flex">
               <Suspense fallback={
-                <div className="flex-1 flex items-center justify-center text-content-3 text-sm">Loading chat…</div>
+                <div className="flex-1 flex items-center justify-center text-content-3 text-sm">正在加载对话…</div>
               }>
                 <ChatPanel
                   key={sessionId ?? "loading"}
                   sessionId={sessionId ?? ""}
                   onNewSession={startNew}
-                  mode={mode}
-                  hasSidebar={!!activeSidebar}
                   draftRequest={draftRequest}
+                  connected={connectionState === "connected" && !!sessionId}
                 />
               </Suspense>
             </div>
@@ -164,12 +185,13 @@ export function App() {
         <StatusBar
           mode={mode}
           activeSidebar={activeSidebar}
+          connectionState={connectionState}
         />
 
-        {(notice || sessionError) && (
+        {notice && (
           <div className="fixed bottom-10 left-1/2 z-toast -translate-x-1/2 max-w-[min(92vw,560px)] rounded border border-danger/40 bg-surface px-4 py-2 text-sm text-danger shadow-lg" role="alert">
-            {notice || sessionError}
-            <button className="ml-3 text-content-3 hover:text-content" onClick={() => { setNotice(null); clearSessionError(); }} aria-label="关闭提示">×</button>
+            {notice}
+            <button className="ml-3 text-content-3 hover:text-content" onClick={() => setNotice(null)} aria-label="关闭提示">×</button>
           </div>
         )}
 

@@ -27,6 +27,10 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
   const [sessions, setSessions] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sessionLabel = (sid: string, index: number) => {
+    const suffix = sid.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase();
+    return `会话 ${sessions.length - index}${suffix ? ` · ${suffix}` : ""}`;
+  };
 
   const reload = useCallback(async () => {
     setIsLoading(true);
@@ -70,21 +74,24 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
             {error ? <><span className="text-danger">{error}</span><button className="ml-2 text-content-2 underline" onClick={reload}>重试</button></> : "暂无活跃会话"}
           </div>
         )}
-        {sessions.map((sid) => {
+        {sessions.map((sid, index) => {
           const isActive = sid === currentSessionId;
           return (
             <button
               key={sid}
               onClick={() => onSelect(sid)}
-              className={`w-full text-left px-3 py-1.5 text-xs font-mono truncate transition-colors ${
+              className={`session-row ${
                 isActive
                   ? "bg-primary/20 text-content"
                   : "text-muted hover:bg-surface-2 hover:text-content"
               }`}
               title={sid}
             >
-              {isActive ? "▸ " : "  "}
-              {sid}
+              <span className="session-row-dot" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium">{sessionLabel(sid, index)}</span>
+                <span className="block truncate text-[10px] font-mono text-content-4">{isActive ? "当前会话" : "点击切换"}</span>
+              </span>
             </button>
           );
         })}

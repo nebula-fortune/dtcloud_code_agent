@@ -4,6 +4,7 @@ import type { SidebarPanel } from "../../types";
 interface ActivityBarProps {
   activePanel: SidebarPanel | null;
   onPanelClick: (panel: SidebarPanel) => void;
+  onChatClick: () => void;
 }
 
 const PANEL_GROUPS: Array<Array<{ id: SidebarPanel; icon: IconName; label: string }>> = [
@@ -21,9 +22,17 @@ const PANEL_GROUPS: Array<Array<{ id: SidebarPanel; icon: IconName; label: strin
   ],
 ];
 
-export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
+const MOBILE_ITEMS: Array<{ id: SidebarPanel | "chat"; icon: IconName; label: string }> = [
+  { id: "chat", icon: "chat", label: "对话" },
+  { id: "explorer", icon: "files", label: "文件" },
+  { id: "sessions", icon: "memories", label: "会话" },
+  { id: "tools", icon: "tools", label: "更多" },
+];
+
+export function ActivityBar({ activePanel, onPanelClick, onChatClick }: ActivityBarProps) {
   return (
-    <nav className="w-12 bg-surface-2 border-r border-border flex flex-col items-center py-2 gap-1 shrink-0">
+    <>
+    <nav className="desktop-activity-bar w-12 bg-surface-2 border-r border-border flex flex-col items-center py-2 gap-1 shrink-0" aria-label="功能导航">
       {PANEL_GROUPS.map((group, groupIndex) => (
         <div key={groupIndex} className="flex w-full flex-col items-center gap-1">
           {groupIndex > 0 && <div className="my-1 h-px w-5 bg-border-1" />}
@@ -55,5 +64,23 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
         </div>
       ))}
     </nav>
+    <nav className="mobile-activity-bar" aria-label="主要导航">
+      {MOBILE_ITEMS.map((item) => {
+        const active = item.id === "chat" ? activePanel === null : activePanel === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            className={active ? "active" : ""}
+            aria-current={active ? "page" : undefined}
+            onClick={() => item.id === "chat" ? onChatClick() : onPanelClick(item.id)}
+          >
+            <Icon name={item.icon} size={20} />
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+    </>
   );
 }

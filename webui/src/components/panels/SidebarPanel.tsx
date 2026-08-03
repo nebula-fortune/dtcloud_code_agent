@@ -267,11 +267,11 @@ function SearchPanel({ onInsertContext }: { onInsertContext?: (path: string) => 
   }, [query]);
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Search</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">搜索</h3>
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search files…"
+        placeholder="搜索项目文件…"
         aria-label="搜索项目文件内容"
         className="w-full px-3 py-1.5 bg-base border border-border-1 rounded text-sm text-content outline-none focus:border-brand transition-colors"
       />
@@ -288,7 +288,7 @@ function SearchPanel({ onInsertContext }: { onInsertContext?: (path: string) => 
 function GitPanel() {
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Git</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">源代码管理</h3>
       <div className="space-y-2 text-sm">
         <div className="flex flex-col gap-1 pl-1">
           <span className="text-xs text-content-3">/diff — working tree vs HEAD</span>
@@ -302,11 +302,11 @@ function GitPanel() {
 }
 
 function RulesPanel() {
-  return <HelpPanel label="Project Rules" text="Coding conventions from AGENTS.md and .dtcloud-code.md are active." />;
+  return <HelpPanel label="项目规则" text="已启用 AGENTS.md 和 .dtcloud-code.md 中的开发约定。" />;
 }
 
 function MemoriesPanel() {
-  return <HelpPanel label="Memories" text="Cross-session memory persists important context. Use /remember in chat." />;
+  return <HelpPanel label="记忆" text="跨会话保存重要上下文，可在对话中使用 /remember。" />;
 }
 
 function ToolsPanel() {

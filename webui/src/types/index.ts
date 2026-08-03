@@ -5,6 +5,7 @@ export interface Message {
 }
 
 export interface ToolAnnotation {
+  id: string;
   label: string;
   type: "call" | "result";
   success?: boolean;
