@@ -10,6 +10,7 @@ interface Props {
   onNewSession: () => void;
   mode: AppMode;
   hasSidebar: boolean;
+  draftRequest?: { id: number; text: string } | null;
 }
 
 const EXAMPLE_PROMPTS = [
@@ -19,7 +20,7 @@ const EXAMPLE_PROMPTS = [
   { icon: "skills", label: "Review code", text: "Review the last changes for security and performance issues." },
 ] as const;
 
-export function ChatPanel({ sessionId, onNewSession, mode }: Props) {
+export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props) {
   const {
     messages,
     streaming,
@@ -157,7 +158,7 @@ export function ChatPanel({ sessionId, onNewSession, mode }: Props) {
         )}
       </div>
 
-      <InputArea onSend={send} onStop={stop} streaming={streaming} />
+      <InputArea onSend={send} onStop={stop} streaming={streaming} draftRequest={draftRequest} />
     </div>
   );
 }

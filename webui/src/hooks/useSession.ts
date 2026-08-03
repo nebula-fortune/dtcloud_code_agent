@@ -43,10 +43,15 @@ export function useSession() {
       const id = await newSession();
       localStorage.setItem(STORAGE_KEY, id);
       setSessionId(id);
+      setError(null);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "新建会话失败");
+      return false;
     }
   }, []);
+
+  const clearError = useCallback(() => setError(null), []);
 
   /// Switch to a specific existing session id (selected from the sidebar
   /// session picker). The server already has it in its SessionManager
@@ -58,5 +63,5 @@ export function useSession() {
     setSessionId(id);
   }, []);
 
-  return { sessionId, startNew, setSession, error };
+  return { sessionId, startNew, setSession, error, clearError };
 }

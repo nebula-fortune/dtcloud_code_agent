@@ -5,14 +5,15 @@ import type { SidebarPanel as SP } from "../../types";
 interface Props {
   panel: SP;
   sessionId?: string;
+  onInsertContext?: (path: string) => void;
 }
 
-export function SidebarPanel({ panel }: Props) {
+export function SidebarPanel({ panel, onInsertContext }: Props) {
   switch (panel) {
     case "explorer":
-      return <FileExplorer />;
+      return <FileExplorer onInsertContext={onInsertContext} />;
     case "search":
-      return <SearchPanel />;
+      return <SearchPanel onInsertContext={onInsertContext} />;
     case "git":
       return <GitPanel />;
     case "skills":
@@ -40,15 +41,63 @@ interface FileEntry {
   is_dir: boolean;
 }
 
-function FileExplorer() {
+interface FileRowsProps {
+  entries: FileEntry[];
+  depth?: number;
+  expanded: Set<string>;
+  children: Record<string, FileEntry[]>;
+  loadingPath: string | null;
+  onToggle: (path: string) => void;
+  onInsertContext?: (path: string) => void;
+}
+
+function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggle, onInsertContext }: FileRowsProps) {
+  return entries.map((entry) => {
+    const isExpanded = entry.is_dir && expanded.has(entry.path);
+    return (
+      <div key={entry.path}>
+        <button
+          type="button"
+          aria-expanded={entry.is_dir ? isExpanded : undefined}
+          className={`w-full text-left text-sm hover:text-content transition-colors flex items-center gap-1 ${entry.is_dir ? "text-content-2" : "text-content-3"}`}
+          style={{ paddingLeft: depth * 12 }}
+          onClick={() => entry.is_dir ? onToggle(entry.path) : onInsertContext?.(entry.path)}
+          title={entry.is_dir ? entry.path : `添加 ${entry.path} 到聊天`}
+        >
+          <Icon name={entry.is_dir ? (isExpanded ? "chevronDown" : "chevronRight") : "file"} size={14} className={entry.is_dir ? "text-warning" : "text-content-4"} />
+          <span className="truncate">{entry.name}</span>
+        </button>
+        {isExpanded && (
+          loadingPath === entry.path ? (
+            <div className="text-xs text-content-4 py-1" style={{ paddingLeft: (depth + 1) * 12 }}>加载中…</div>
+          ) : (
+            <FileRows
+              entries={children[entry.path] ?? []}
+              depth={depth + 1}
+              expanded={expanded}
+              children={children}
+              loadingPath={loadingPath}
+              onToggle={onToggle}
+              onInsertContext={onInsertContext}
+            />
+          )
+        )}
+      </div>
+    );
+  });
+}
+
+function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) => void }) {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [children, setChildren] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState(false);
+  const [loadingPath, setLoadingPath] = useState<string | null>(null);
 
   const load = (path = "") => {
-    setLoading(true);
+    if (path) setLoadingPath(path);
+    else setLoading(true);
     fetch(`/api/files${path ? `?path=${encodeURIComponent(path)}` : ""}`, { credentials: "include" })
       .then((r) => r.json())
       .then((data) => {
@@ -56,8 +105,9 @@ function FileExplorer() {
         else setFiles(data.files ?? []);
         setError(false);
         setLoading(false);
+        setLoadingPath(null);
       })
-      .catch(() => { setLoading(false); setError(true); });
+      .catch(() => { setLoading(false); setLoadingPath(null); setError(true); });
   };
   useEffect(() => { load(); }, []);
 
@@ -89,31 +139,7 @@ function FileExplorer() {
         <p className="text-xs text-content-4">No files found.</p>
       ) : (
         <div className="space-y-0.5">
-          {files.map((f) => (
-            <div key={f.path}>
-            <button
-              type="button"
-              aria-expanded={f.is_dir ? expanded.has(f.path) : undefined}
-              className={`w-full text-left text-sm hover:text-content transition-colors flex items-center gap-1 ${
-                f.is_dir ? "text-content-2" : "text-content-3"
-              }`}
-              onClick={() => f.is_dir && toggleDir(f.path)}
-            >
-              <Icon
-                name={f.is_dir ? (expanded.has(f.path) ? "folder" : "folder") : "file"}
-                size={14}
-                className={f.is_dir ? "text-warning" : "text-content-4"}
-              />
-              <span>{f.name}</span>
-            </button>
-            {f.is_dir && expanded.has(f.path) && (
-              <div className="pl-4 border-l border-border-1 ml-1">
-                {(children[f.path] ?? []).map((child) => <div key={child.path} className="text-xs text-content-3 py-0.5 truncate">{child.name}</div>)}
-                {loading && !children[f.path] && <div className="text-xs text-content-4 py-1">加载中…</div>}
-              </div>
-            )}
-            </div>
-          ))}
+          <FileRows entries={files} expanded={expanded} children={children} loadingPath={loadingPath} onToggle={toggleDir} onInsertContext={onInsertContext} />
         </div>
       )}
     </div>
@@ -196,31 +222,50 @@ function HelpPanel({ label, text, children }: { label: string; text: string; chi
   );
 }
 
-function SearchPanel() {
+function SearchPanel({ onInsertContext }: { onInsertContext?: (path: string) => void }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
-  const search = async (value: string) => {
-    setQuery(value);
-    if (!value.trim()) { setResults([]); return; }
-    setLoading(true);
-    try {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(value)}`, { credentials: "include" });
-      if (response.ok) setResults(((await response.json()) as { results?: string[] }).results ?? []);
-    } finally { setLoading(false); }
-  };
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    const value = query.trim();
+    if (!value) { setResults([]); setLoading(false); setError(false); return; }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError(false);
+      try {
+        const response = await fetch(`/api/search?q=${encodeURIComponent(value)}`, {
+          credentials: "include",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        setResults(((await response.json()) as { results?: string[] }).results ?? []);
+      } catch (requestError) {
+        if ((requestError as Error).name !== "AbortError") setError(true);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, 300);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [query]);
   return (
     <div className="p-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Search</h3>
       <input
         value={query}
-        onChange={(e) => search(e.target.value)}
+        onChange={(e) => setQuery(e.target.value)}
         placeholder="Search files…"
+        aria-label="搜索项目文件内容"
         className="w-full px-3 py-1.5 bg-base border border-border-1 rounded text-sm text-content outline-none focus:border-brand transition-colors"
       />
       {loading && <div className="mt-3 text-xs text-content-4">搜索中…</div>}
-      {!loading && query && results.length === 0 && <div className="mt-3 text-xs text-content-4">未找到匹配内容</div>}
-      {results.length > 0 && <div className="mt-3 space-y-1">{results.map((result) => <div key={result} className="truncate text-xs text-content-3" title={result}>{result}</div>)}</div>}
+      {!loading && error && <div className="mt-3 text-xs text-danger">搜索失败，请稍后重试</div>}
+      {!loading && !error && query && results.length === 0 && <div className="mt-3 text-xs text-content-4">未找到匹配内容</div>}
+      {results.length > 0 && <div className="mt-3 space-y-1">{results.map((result) => (
+        <button key={result} type="button" className="block w-full truncate text-left text-xs text-content-3 hover:text-content" title={`添加 ${result} 到聊天`} onClick={() => onInsertContext?.(result)}>{result}</button>
+      ))}</div>}
     </div>
   );
 }

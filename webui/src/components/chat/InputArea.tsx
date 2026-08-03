@@ -5,6 +5,7 @@ interface Props {
   onSend: (text: string) => void;
   onStop: () => void;
   streaming: boolean;
+  draftRequest?: { id: number; text: string } | null;
 }
 
 /// Maximum file size for drag-and-drop attachments: 4 MiB. Past this the
@@ -28,7 +29,7 @@ interface Attachment {
   dataUrl: string;
 }
 
-export function InputArea({ onSend, onStop, streaming }: Props) {
+export function InputArea({ onSend, onStop, streaming, draftRequest }: Props) {
   const [text, setText] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -40,6 +41,12 @@ export function InputArea({ onSend, onStop, streaming }: Props) {
     ta.style.height = "auto";
     ta.style.height = Math.min(ta.scrollHeight, 200) + "px";
   }, [text]);
+
+  useEffect(() => {
+    if (!draftRequest) return;
+    setText((current) => current ? `${current.trimEnd()}\n${draftRequest.text}` : draftRequest.text);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [draftRequest]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

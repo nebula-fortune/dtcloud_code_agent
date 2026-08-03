@@ -65,7 +65,18 @@ function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => vo
   return (
     <div
       onMouseDown={handleMouseDown}
-      className={`shrink-0 bg-border transition-colors hover:bg-primary ${
+      onKeyDown={(e) => {
+        const negative = direction === "horizontal" ? e.key === "ArrowLeft" : e.key === "ArrowUp";
+        const positive = direction === "horizontal" ? e.key === "ArrowRight" : e.key === "ArrowDown";
+        if (!negative && !positive) return;
+        e.preventDefault();
+        onResize(negative ? -12 : 12);
+      }}
+      role="separator"
+      aria-label={direction === "horizontal" ? "调整面板宽度" : "调整面板高度"}
+      aria-orientation={direction === "horizontal" ? "vertical" : "horizontal"}
+      tabIndex={0}
+      className={`shrink-0 bg-border transition-colors hover:bg-primary focus-visible:bg-primary ${
         direction === "horizontal" ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize"
       }`}
     />

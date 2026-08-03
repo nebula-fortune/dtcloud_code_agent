@@ -34,7 +34,7 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
       const list = await fetchSessions();
       setSessions(list);
       setError(null);
-    } catch (e) {
+    } catch {
       setError("会话列表加载失败");
     } finally {
       setIsLoading(false);

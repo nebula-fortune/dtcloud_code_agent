@@ -11,6 +11,7 @@ body {
   background: var(--bg-base);
   color: var(--content-1);
 }
+.mobile-sidebar-backdrop { display: none; }
 
 /* ── Markdown ── */
 .md-content { line-height: 1.7; font-size: 14px; }
@@ -99,6 +100,14 @@ button {
 
 /* ── Responsive ── */
 @media (max-width: 768px) {
+  .mobile-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 48px 0 28px 48px;
+    z-index: calc(var(--z-overlay) - 1);
+    border: 0;
+    background: rgba(0, 0, 0, 0.35);
+  }
   .web-sidebar {
     position: fixed;
     z-index: var(--z-overlay);
@@ -107,14 +116,6 @@ button {
     left: 48px;
     width: min(82vw, 320px) !important;
     box-shadow: var(--shadow-lg);
-  }
-  .web-sidebar + main { min-width: 0; }
-  .web-sidebar ~ main::before {
-    content: "";
-    position: fixed;
-    inset: 48px 0 28px 48px;
-    z-index: calc(var(--z-overlay) - 1);
-    background: rgba(0, 0, 0, 0.35);
   }
   header { padding-left: 8px; padding-right: 8px; }
   header > div:first-child span { max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

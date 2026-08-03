@@ -1,4 +1,4 @@
-import { useState, useEffect, Suspense, lazy } from "react";
+import { useState, useEffect, useCallback, Suspense, lazy } from "react";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
@@ -25,8 +25,9 @@ export function App() {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showBottomPanel, setShowBottomPanel] = useState(false);
   const [bottomTab, setBottomTab] = useState("terminal");
+  const [draftRequest, setDraftRequest] = useState<{ id: number; text: string } | null>(null);
   const { theme, toggleTheme } = useTheme();
-  const { sessionId, startNew, setSession, error: sessionError } = useSession();
+  const { sessionId, startNew, setSession, error: sessionError, clearError: clearSessionError } = useSession();
 
   useEffect(() => {
     if (!sessionId) return;
@@ -50,10 +51,14 @@ export function App() {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
   };
 
-  const handleNewSession = async () => {
-    await startNew();
-    setSessionRefreshKey((k) => k + 1);
+  const insertFileContext = (path: string) => {
+    setDraftRequest({ id: Date.now(), text: `请查看文件 @${path} ` });
+    if (window.matchMedia("(max-width: 768px)").matches) setActiveSidebar(null);
   };
+
+  const handleNewSession = useCallback(async () => {
+    if (await startNew()) setSessionRefreshKey((k) => k + 1);
+  }, [startNew]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -61,6 +66,10 @@ export function App() {
       if (mod && e.key === "b") {
         e.preventDefault();
         setActiveSidebar((prev) => (prev ? null : "explorer"));
+      }
+      if (mod && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void handleNewSession();
       }
       if (mod && e.key === "j") {
         e.preventDefault();
@@ -80,7 +89,7 @@ export function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [handleNewSession]);
 
   return (
     <ErrorBoundary>
@@ -97,6 +106,8 @@ export function App() {
           <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
 
           {activeSidebar && (
+            <>
+            <button className="mobile-sidebar-backdrop" onClick={() => setActiveSidebar(null)} aria-label="关闭侧边栏" />
             <aside className="web-sidebar w-60 bg-surface border-r border-border-1 shrink-0 flex flex-col overflow-hidden panel-enter" aria-label="侧边栏">
               <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
                 <span className="text-xs font-semibold uppercase tracking-wide text-content-3">
@@ -108,6 +119,7 @@ export function App() {
                 <button
                   onClick={() => setActiveSidebar(null)}
                   className="text-muted hover:text-content transition-colors text-xs"
+                  aria-label="关闭侧边栏"
                 >
                   ✕
                 </button>
@@ -124,10 +136,12 @@ export function App() {
                   <SidebarPanel
                     panel={activeSidebar}
                     sessionId={sessionId ?? ""}
+                    onInsertContext={insertFileContext}
                   />
                 )}
               </div>
             </aside>
+            </>
           )}
 
           <main className="flex flex-1 min-w-0 min-h-0 flex-col">
@@ -141,6 +155,7 @@ export function App() {
                   onNewSession={startNew}
                   mode={mode}
                   hasSidebar={!!activeSidebar}
+                  draftRequest={draftRequest}
                 />
               </Suspense>
             </div>
@@ -161,7 +176,7 @@ export function App() {
         {(notice || sessionError) && (
           <div className="fixed bottom-10 left-1/2 z-toast -translate-x-1/2 max-w-[min(92vw,560px)] rounded border border-danger/40 bg-surface px-4 py-2 text-sm text-danger shadow-lg" role="alert">
             {notice || sessionError}
-            <button className="ml-3 text-content-3 hover:text-content" onClick={() => setNotice(null)} aria-label="关闭提示">×</button>
+            <button className="ml-3 text-content-3 hover:text-content" onClick={() => { setNotice(null); clearSessionError(); }} aria-label="关闭提示">×</button>
           </div>
         )}
 
