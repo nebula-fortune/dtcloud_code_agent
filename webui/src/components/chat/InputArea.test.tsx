@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { InputArea } from "./InputArea";
 
@@ -10,5 +10,46 @@ describe("InputArea file context", () => {
     rerender(<InputArea {...props} draftRequest={{ id: 1, text: "请查看文件 @src/App.tsx " }} />);
 
     expect(screen.getByRole("textbox")).toHaveValue("请查看文件 @src/App.tsx " );
+  });
+
+  it("shows invalid attachment feedback inline", () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => undefined);
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["plain text"], "notes.txt", { type: "text/plain" })] } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("仅支持 PNG、JPEG、GIF 或 WebP 图片");
+    expect(alertSpy).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
+  });
+
+  it("explains why input is disabled while disconnected", () => {
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} connected={false} />);
+
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByPlaceholderText("连接本地服务后即可开始对话")).toBeInTheDocument();
+  });
+
+  it("keeps the textarea enabled while streaming and shows the queue placeholder", () => {
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={true} connected={true} />);
+
+    const textarea = screen.getByRole("textbox");
+    expect(textarea).not.toBeDisabled();
+    expect(textarea).toHaveAttribute("placeholder", "回答生成中，Enter 将消息加入队列");
+    // Both buttons stay visible during streaming — 停止 aborts the turn,
+    // 发送 submits to the queue path.
+    expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发送" })).toBeInTheDocument();
+  });
+
+  it("submits through onSend when 发送 is clicked while streaming", () => {
+    const onSend = vi.fn();
+    render(<InputArea onSend={onSend} onStop={vi.fn()} streaming={true} connected={true} />);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "follow up" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    expect(onSend).toHaveBeenCalledWith("follow up");
   });
 });

@@ -6,6 +6,7 @@ interface Props {
   onStop: () => void;
   streaming: boolean;
   draftRequest?: { id: number; text: string } | null;
+  connected?: boolean;
 }
 
 /// Maximum file size for drag-and-drop attachments: 4 MiB. Past this the
@@ -29,11 +30,13 @@ interface Attachment {
   dataUrl: string;
 }
 
-export function InputArea({ onSend, onStop, streaming, draftRequest }: Props) {
+export function InputArea({ onSend, onStop, streaming, draftRequest, connected = true }: Props) {
   const [text, setText] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -50,7 +53,12 @@ export function InputArea({ onSend, onStop, streaming, draftRequest }: Props) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (streaming) return;
+    if (!connected) return;
+    // Note: `streaming` is intentionally NOT a hard gate here. While a turn
+    // is in flight, the submission flows through `useChat.send`, which
+    // detects `streaming=true` and enqueues the payload instead of starting
+    // a parallel SSE session. The textarea + attachment still clear on
+    // submit so the user can keep composing the next message.
     let payload = text.trim();
     if (attachment) {
       // The leading `data:` URL is the same shape as a `/image` slash
@@ -80,23 +88,24 @@ export function InputArea({ onSend, onStop, streaming, draftRequest }: Props) {
   const ingestFile = useCallback((file: File) => {
     if (file.size > MAX_ATTACHMENT_BYTES) {
       const mb = (file.size / 1024 / 1024).toFixed(1);
-      alert(`文件太大 (${mb} MiB)，最大 ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB`);
+      setAttachmentError(`图片过大（${mb} MiB），最大支持 ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB。`);
       return;
     }
     if (!file.type.startsWith("image/")) {
-      alert(`仅支持图片文件 (PNG/JPEG/GIF/WebP); 收到: ${file.type || "未知类型"}`);
+      setAttachmentError("仅支持 PNG、JPEG、GIF 或 WebP 图片。");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result ?? "");
       if (!dataUrl.startsWith("data:")) {
-        alert("文件读取失败");
+        setAttachmentError("图片读取失败，请重新选择。");
         return;
       }
+      setAttachmentError(null);
       setAttachment({ name: file.name, size: file.size, dataUrl });
     };
-    reader.onerror = () => alert("文件读取失败");
+    reader.onerror = () => setAttachmentError("图片读取失败，请重新选择。");
     reader.readAsDataURL(file);
   }, []);
 
@@ -133,6 +142,15 @@ export function InputArea({ onSend, onStop, streaming, draftRequest }: Props) {
         isDragOver ? "ring-2 ring-primary" : ""
       }`}
     >
+      {attachmentError && (
+        <div className="input-inline-error" role="alert">
+          <Icon name="alert" size={14} />
+          <span>{attachmentError}</span>
+          <button type="button" onClick={() => setAttachmentError(null)} aria-label="关闭附件提示">
+            <Icon name="close" size={13} />
+          </button>
+        </div>
+      )}
       {attachment && (
         <div className="flex items-center gap-2 px-3 py-1.5 bg-base border border-border rounded text-xs">
           <Icon name="image" size={14} className="text-primary shrink-0" />
@@ -151,17 +169,45 @@ export function InputArea({ onSend, onStop, streaming, draftRequest }: Props) {
         </div>
       )}
       <div className="flex gap-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          className="sr-only"
+          tabIndex={-1}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) ingestFile(file);
+            event.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          className="attachment-button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={!connected}
+          title="添加图片"
+          aria-label="添加图片"
+        >
+          <Icon name="image" size={18} />
+        </button>
         <textarea
           ref={textareaRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="输入消息... (Shift+Enter 换行, 拖入图片附加)"
-          disabled={streaming}
+          placeholder={
+            connected
+              ? streaming
+                ? "回答生成中，Enter 将消息加入队列"
+                : "输入需求，Enter 发送"
+              : "连接本地服务后即可开始对话"
+          }
+          disabled={!connected}
           rows={1}
           className="flex-1 px-4 py-2.5 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary transition-colors disabled:opacity-50 resize-none min-h-[40px] max-h-[200px]"
         />
-        {streaming ? (
+        {streaming && (
           <button
             type="button"
             onClick={onStop}
@@ -171,17 +217,19 @@ export function InputArea({ onSend, onStop, streaming, draftRequest }: Props) {
             <Icon name="stop" size={16} />
             停止
           </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!text.trim() && !attachment}
-            className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
-            style={{ background: "var(--color-primary)" }}
-          >
-            <Icon name="send" size={16} />
-            发送
-          </button>
         )}
+        <button
+          type="submit"
+          disabled={!connected || (!text.trim() && !attachment)}
+          className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
+          style={{ background: "var(--color-primary)" }}
+        >
+          <Icon name="send" size={16} />
+          发送
+        </button>
+      </div>
+      <div className="input-hint">
+        <span>{connected ? "Shift+Enter 换行 · 支持拖入图片" : "服务恢复后会自动启用输入"}</span>
       </div>
     </form>
   );

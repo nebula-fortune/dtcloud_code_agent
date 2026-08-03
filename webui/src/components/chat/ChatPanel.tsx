@@ -1,16 +1,14 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import { useChat } from "../../hooks/useChat";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
 import { Icon } from "../common/Icons";
-import type { AppMode } from "../../types";
 
 interface Props {
   sessionId: string;
   onNewSession: () => void;
-  mode: AppMode;
-  hasSidebar: boolean;
   draftRequest?: { id: number; text: string } | null;
+  connected: boolean;
 }
 
 const EXAMPLE_PROMPTS = [
@@ -20,7 +18,7 @@ const EXAMPLE_PROMPTS = [
   { icon: "skills", label: "审查代码", text: "审查最近的代码改动，重点检查缺陷、安全和性能风险。" },
 ] as const;
 
-export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props) {
+export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: Props) {
   const {
     messages,
     streaming,
@@ -29,17 +27,33 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
     reasoning,
     elapsed,
     formatElapsed,
+    pendingQueue,
+    removeFromQueue,
     send,
     stop,
   } = useChat(sessionId);
 
   const chatRef = useRef<HTMLDivElement>(null);
+  const [followOutput, setFollowOutput] = useState(true);
 
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   useEffect(() => {
-    if (!chatRef.current) return;
+    if (!chatRef.current || !followOutput) return;
     chatRef.current.scrollTo({ top: chatRef.current.scrollHeight, behavior: "smooth" });
-  }, [lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length]);
+  }, [lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length, followOutput]);
+
+  const handleScroll = () => {
+    const el = chatRef.current;
+    if (!el) return;
+    setFollowOutput(el.scrollHeight - el.scrollTop - el.clientHeight < 96);
+  };
+
+  const scrollToBottom = () => {
+    const el = chatRef.current;
+    if (!el) return;
+    setFollowOutput(true);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
 
   const handleExample = (text: string) => {
     send(text);
@@ -50,13 +64,6 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
       <div className="flex items-center gap-2 px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
         <Icon name="chat" size={16} className="text-brand" />
         <span className="text-xs font-semibold uppercase tracking-wide text-content-3">AI 对话</span>
-        <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${
-          mode === "build"
-            ? "bg-success/15 text-success"
-            : "bg-warning/15 text-warning"
-        }`}>
-          {mode === "build" ? "Build" : "Plan"}
-        </span>
         <button
           onClick={onNewSession}
           className="ml-auto text-xs px-2 py-0.5 rounded border border-border-1 text-content-4 hover:text-content hover:border-brand transition-colors"
@@ -66,7 +73,7 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
         </button>
       </div>
 
-      <div ref={chatRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3" aria-live="polite">
+      <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto px-4 py-3 space-y-3" aria-live="polite" role="log">
         {messages.map((msg) => (
           <MessageBubble key={msg.id} message={msg} />
         ))}
@@ -81,22 +88,24 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
               <span>思考中 · {formatElapsed(elapsed)}</span>
             </div>
             {toolAnnotations.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+              <details className="tool-timeline" open={toolAnnotations.some((item) => item.success === false)}>
+                <summary>
+                  <Icon name="tools" size={14} />
+                  已执行 {toolAnnotations.length} 个工具
+                </summary>
+                <div className="tool-timeline-list">
                 {toolAnnotations.map((a, i) => (
-                  <span
+                  <div
                     key={i}
-                    className="text-xs px-2 py-0.5 rounded font-mono"
-                    style={{
-                      color: a.type === "result" && !a.success ? "var(--color-danger)" : "var(--color-success)",
-                      background: a.type === "result" && !a.success
-                        ? "rgba(220,53,69,0.15)"
-                        : "rgba(40,167,69,0.15)",
-                    }}
+                    className={`tool-timeline-item ${a.type === "call" ? "running" : a.success === false ? "failed" : "done"}`}
                   >
-                    {a.type === "call" ? "▶" : a.success === false ? "✗" : "✓"} {a.label}
-                  </span>
+                    <Icon name={a.type === "call" ? "loading" : a.success === false ? "error" : "check"} size={13} />
+                    <span className="font-mono">{a.label}</span>
+                    <span>{a.type === "call" ? "运行中" : a.success === false ? "失败" : "完成"}</span>
+                  </div>
                 ))}
-              </div>
+                </div>
+              </details>
             )}
             {streaming && reasoning && (
               <details className="text-xs text-content-4 px-1 mb-1">
@@ -136,7 +145,7 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
                 <button
                   key={p.label}
                   onClick={() => handleExample(p.text)}
-                  disabled={!sessionId}
+                  disabled={!connected}
                   className="flex items-center gap-3 px-4 py-3 rounded-lg border border-border-1 bg-surface hover:bg-surface-2 hover:border-border-2 transition-colors text-left group disabled:opacity-50"
                 >
                   <span className="w-8 h-8 rounded-md flex items-center justify-center bg-brand-subtle group-hover:bg-brand-light transition-colors">
@@ -157,8 +166,44 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
           </div>
         )}
       </div>
+      {!followOutput && (
+        <button type="button" className="scroll-to-bottom" onClick={scrollToBottom}>
+          <Icon name="chevronDown" size={15} />
+          查看最新消息
+        </button>
+      )}
 
-      <InputArea onSend={send} onStop={stop} streaming={streaming} draftRequest={draftRequest} />
+      <InputArea onSend={send} onStop={stop} streaming={streaming} draftRequest={draftRequest} connected={connected} />
+
+      {/* Queued messages preview. Each pill is the user's submission
+          captured while a turn was streaming; they drain FIFO into `send`
+          once the current turn ends. The X button removes an individual
+          item without dispatching it. */}
+      {pendingQueue.length > 0 && (
+        <div className="queued-messages" aria-label="已排队等待发送的消息">
+          <div className="queued-messages-header">
+            <span>已排队 · {pendingQueue.length}</span>
+            <span className="queued-messages-hint">回答结束后自动发送</span>
+          </div>
+          <div className="queued-messages-list">
+            {pendingQueue.map((text, i) => (
+              <div key={`${i}-${text.slice(0, 8)}`} className="queued-message">
+                <Icon name="clock" size={13} className="text-content-4 shrink-0" />
+                <span className="queued-message-text">{text}</span>
+                <button
+                  type="button"
+                  className="queued-message-remove"
+                  onClick={() => removeFromQueue(i)}
+                  aria-label={`移除排队消息 ${i + 1}`}
+                  title="移除"
+                >
+                  <Icon name="close" size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -54,6 +54,27 @@ export function useChat(sessionId: string) {
   const annotationsRef = useRef<ToolAnnotation[]>([]);
   const annotationsRafRef = useRef<number | null>(null);
 
+  // Messages the user submitted while a turn is streaming. They are
+  // dispatched FIFO once the current turn ends (done / error / stop) so the
+  // user can keep typing instead of being blocked until the model finishes.
+  //
+  // `pendingQueueRef` mirrors `pendingQueue` state for the drain effect
+  // below, which fires on the streaming false-transition and reads the queue
+  // synchronously without going through a setState callback (which would be
+  // awkward to combine with kicking off the next `send`).
+  const [pendingQueue, setPendingQueue] = useState<string[]>([]);
+  const pendingQueueRef = useRef<string[]>([]);
+  useEffect(() => {
+    pendingQueueRef.current = pendingQueue;
+  }, [pendingQueue]);
+  // `sendRef` lets the drain effect call the latest `send` binding. Doing
+  // this through a ref avoids a `send → setState → new send → effect`
+  // round-trip that would lag behind the streaming state change.
+  // The ref is declared here (no TDZ risk because `useRef` only allocates
+  // the slot) and the binding-update effect sits next to `send` further
+  // down — that's the only point where `send` is in scope.
+  const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
+
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
@@ -199,7 +220,16 @@ export function useChat(sessionId: string) {
 
   const send = useCallback(
     async (text: string) => {
-      if (streaming || !text.trim() || !sessionId) return;
+      const trimmed = text.trim();
+      if (!trimmed || !sessionId) return;
+      // While a turn is already streaming, the submission joins the queue
+      // and is dispatched automatically when the current turn ends. The
+      // user gets immediate feedback (textarea clears, queue pill appears)
+      // without waiting for the SSE loop to drain.
+      if (streaming) {
+        setPendingQueue((prev) => [...prev, trimmed]);
+        return;
+      }
 
       const userMsg: Message = {
         role: "user",
@@ -229,15 +259,21 @@ export function useChat(sessionId: string) {
               scheduleFlush(assistantText);
               break;
             case "tool_call":
-              annotationsRef.current.push({ label: event.data.name, type: "call" });
+              annotationsRef.current.push({ id: event.data.id, label: event.data.name, type: "call" });
               scheduleAnnotationsCommit();
               break;
             case "tool_result":
-              annotationsRef.current.push({
-                label: event.data.name,
-                type: "result",
-                success: event.data.success,
-              });
+              {
+                const existingIndex = annotationsRef.current.findIndex((item) => item.id === event.data.id);
+                const result = {
+                  id: event.data.id,
+                  label: event.data.name,
+                  type: "result" as const,
+                  success: event.data.success,
+                };
+                if (existingIndex >= 0) annotationsRef.current[existingIndex] = result;
+                else annotationsRef.current.push(result);
+              }
               scheduleAnnotationsCommit();
               break;
             case "reasoning":
@@ -300,6 +336,30 @@ export function useChat(sessionId: string) {
     [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleAnnotationsCommit, cancelAnnotationsCommit, resetStreamingBuffers]
   );
 
+  // Mirror the latest `send` binding into `sendRef` so the drain effect can
+  // call it without taking `send` itself as a dep (which would force the
+  // effect to re-run on every render — defeating the point of pinning it to
+  // the streaming false-transition).
+  useEffect(() => {
+    sendRef.current = send;
+  }, [send]);
+
+  // Drain the next queued message whenever a turn ends. Declared AFTER the
+  // `sendRef` mirror effect above so both run in the same commit with the
+  // mirror first — otherwise the drain would call a stale `send` whose
+  // closure still has `streaming=true` and would re-enqueue the message
+  // instead of dispatching it.
+  useEffect(() => {
+    if (streaming) return;
+    const queue = pendingQueueRef.current;
+    if (queue.length === 0) return;
+    const next = queue[0];
+    const rest = queue.slice(1);
+    pendingQueueRef.current = rest;
+    setPendingQueue(rest);
+    void sendRef.current(next);
+  }, [streaming]);
+
   const stop = useCallback(async () => {
     await cancelChat(sessionId);
     if (abortRef.current) {
@@ -328,6 +388,12 @@ export function useChat(sessionId: string) {
     setToolAnnotations([]);
   }, [sessionId, stopTimer, resetStreamingBuffers, cancelAnnotationsCommit]);
 
+  // Remove a single queued message at `index`. Exposed to the panel so the
+  // user can prune an item they regret before it gets dispatched.
+  const removeFromQueue = useCallback((index: number) => {
+    setPendingQueue((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
   return {
     messages,
     streaming,
@@ -336,6 +402,8 @@ export function useChat(sessionId: string) {
     reasoning,
     elapsed,
     formatElapsed,
+    pendingQueue,
+    removeFromQueue,
     send,
     stop,
   };

@@ -102,6 +102,87 @@ describe("useChat streaming throttle", () => {
   });
 });
 
+describe("useChat message queue", () => {
+  // Build a `streamChat` mock where each call returns a controllable
+  // async iterator: it yields a single text chunk and then parks on a
+  // per-call `released` promise before emitting `done`. Tests can resolve
+  // that promise to advance the in-flight turn while the queue drain
+  // effect fires.
+  function setupControllableStream() {
+    const controllers: { release: () => void }[] = [];
+    const streamMock = streamChat as unknown as ReturnType<typeof vi.fn>;
+    streamMock.mockImplementation(() => {
+      let release: () => void = () => {};
+      const released = new Promise<void>((r) => { release = r; });
+      controllers.push({ release: () => release() });
+      return (async function* () {
+        yield { type: "text" as const, data: "x" };
+        await released;
+        yield { type: "done" as const };
+      })();
+    });
+    return { controllers, streamMock };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("enqueues a submission that arrives while streaming and removeFromQueue drops it", async () => {
+    const { controllers } = setupControllableStream();
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    // Kick off the first turn without awaiting completion — the stream
+    // parks on `released` so `streaming` stays true.
+    act(() => { void result.current.send("first"); });
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.streaming).toBe(true);
+    expect(result.current.pendingQueue).toEqual([]);
+
+    // Second send while streaming=true should enqueue, not dispatch.
+    await act(async () => { await result.current.send("second"); });
+    expect(result.current.pendingQueue).toEqual(["second"]);
+
+    // The user can prune a queued message before it gets dispatched.
+    act(() => result.current.removeFromQueue(0));
+    expect(result.current.pendingQueue).toEqual([]);
+
+    // Cleanup so the dangling `released` promise doesn't keep the test alive.
+    controllers[0].release();
+  });
+
+  it("auto-drains the queue FIFO when the in-flight turn ends", async () => {
+    const { controllers, streamMock } = setupControllableStream();
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    act(() => { void result.current.send("first"); });
+    await act(async () => { await Promise.resolve(); });
+    expect(controllers.length).toBe(1);
+
+    await act(async () => { await result.current.send("second"); });
+    await act(async () => { await result.current.send("third"); });
+    expect(result.current.pendingQueue).toEqual(["second", "third"]);
+
+    // Release the first turn; the drain effect should pop `second` and
+    // dispatch it, leaving `third` queued and the second stream open.
+    await act(async () => {
+      controllers[0].release();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(streamMock.mock.calls.length).toBe(2);
+    expect(streamMock.mock.calls[1][1]).toBe("second");
+    expect(result.current.pendingQueue).toEqual(["third"]);
+    expect(result.current.streaming).toBe(true);
+
+    // Cleanup: release the second stream so the test exits cleanly.
+    controllers[1].release();
+  });
+});
+
 describe("MessageBubble memoization", () => {
   it("historical_messages_dont_rerender_on_stream", () => {
     // Mount a tiny stand-in for ChatPanel that mimics its structure: 10
