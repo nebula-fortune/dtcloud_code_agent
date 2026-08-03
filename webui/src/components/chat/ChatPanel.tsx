@@ -14,10 +14,10 @@ interface Props {
 }
 
 const EXAMPLE_PROMPTS = [
-  { icon: "search", label: "Explain this project", text: "Explain the structure and architecture of this project." },
-  { icon: "play", label: "Add a feature", text: "Add a new REST API endpoint for listing user sessions." },
-  { icon: "tools", label: "Fix a bug", text: "The login form isn't working. Help me debug it." },
-  { icon: "skills", label: "Review code", text: "Review the last changes for security and performance issues." },
+  { icon: "search", label: "了解项目", text: "分析这个项目的结构、技术栈和核心模块。" },
+  { icon: "play", label: "开发功能", text: "根据现有代码风格实现一个新功能，并补充必要测试。" },
+  { icon: "tools", label: "排查问题", text: "检查当前项目中可能导致运行失败的问题并定位原因。" },
+  { icon: "skills", label: "审查代码", text: "审查最近的代码改动，重点检查缺陷、安全和性能风险。" },
 ] as const;
 
 export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props) {
@@ -49,7 +49,7 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
     <div className="flex flex-col flex-1 min-h-0 h-full">
       <div className="flex items-center gap-2 px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
         <Icon name="chat" size={16} className="text-brand" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-content-3">AI Chat</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-content-3">AI 对话</span>
         <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${
           mode === "build"
             ? "bg-success/15 text-success"
@@ -62,7 +62,7 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
           className="ml-auto text-xs px-2 py-0.5 rounded border border-border-1 text-content-4 hover:text-content hover:border-brand transition-colors"
           title="New session (Ctrl+N)"
         >
-          + New
+          + 新建
         </button>
       </div>
 
@@ -78,7 +78,7 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
                 className="inline-block w-2 h-2 rounded-full animate-pulse"
                 style={{ background: "var(--color-success)" }}
               />
-              <span>Thinking · {formatElapsed(elapsed)}</span>
+              <span>思考中 · {formatElapsed(elapsed)}</span>
             </div>
             {toolAnnotations.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -100,7 +100,7 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
             )}
             {streaming && reasoning && (
               <details className="text-xs text-content-4 px-1 mb-1">
-                <summary className="cursor-pointer hover:text-content-2">Reasoning</summary>
+                <summary className="cursor-pointer hover:text-content-2">推理过程</summary>
                 <div className="mt-1 px-2 py-1 bg-surface-2 rounded text-content-3 whitespace-pre-wrap">
                   {reasoning}
                 </div>
@@ -126,8 +126,8 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
                 D
               </div>
               <div className="space-y-1">
-                <div className="text-content-2 font-semibold text-base">DTCloud Code Agent</div>
-                <div className="text-content-4 text-xs">AI-powered coding assistant for DTCloud ERP</div>
+                <div className="text-content-2 font-semibold text-base">DTCloud 编程智能体</div>
+                <div className="text-content-4 text-xs">面向 DTCloud 项目的智能编程助手</div>
               </div>
             </div>
 
@@ -151,8 +151,8 @@ export function ChatPanel({ sessionId, onNewSession, mode, draftRequest }: Props
             </div>
 
             <div className="text-center text-xs text-content-4 space-y-1">
-              <p>Try an example above or type a message to get started.</p>
-              <p>Ctrl+B Toggle sidebar · Ctrl+J Terminal · Ctrl+P Commands</p>
+              <p>选择一个常用任务，或在下方输入你的需求。</p>
+              <p>Ctrl+B 侧栏 · Ctrl+N 新会话 · Ctrl+P 命令</p>
             </div>
           </div>
         )}

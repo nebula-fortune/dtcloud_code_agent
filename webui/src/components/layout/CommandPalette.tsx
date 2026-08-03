@@ -5,7 +5,6 @@ interface Props {
   onNewSession: () => void;
   onToggleTheme: () => void;
   onToggleSidebar: () => void;
-  onToggleBottomPanel: () => void;
   onClearChat?: () => void;
 }
 
@@ -23,12 +22,11 @@ export function CommandPalette({ onClose, ...actions }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const commands: Command[] = [
-    { id: "new-session", label: "New Session", shortcut: "Ctrl+N", action: actions.onNewSession, category: "Session" },
-    { id: "toggle-sidebar", label: "Toggle Sidebar", shortcut: "Ctrl+B", action: actions.onToggleSidebar, category: "View" },
-    { id: "toggle-bottom", label: "Toggle Bottom Panel", shortcut: "Ctrl+J", action: actions.onToggleBottomPanel, category: "View" },
-    { id: "toggle-theme", label: "Toggle Dark/Light Theme", shortcut: "Ctrl+T", action: actions.onToggleTheme, category: "Appearance" },
-    ...(actions.onClearChat ? [{ id: "clear", label: "Clear Chat", shortcut: "", action: actions.onClearChat, category: "Chat" }] : []),
-    { id: "command-palette", label: "Command Palette", shortcut: "Ctrl+P", action: onClose, category: "General" },
+    { id: "new-session", label: "新建会话", shortcut: "Ctrl+N", action: actions.onNewSession, category: "会话" },
+    { id: "toggle-sidebar", label: "切换侧边栏", shortcut: "Ctrl+B", action: actions.onToggleSidebar, category: "视图" },
+    { id: "toggle-theme", label: "切换明暗主题", shortcut: "Ctrl+T", action: actions.onToggleTheme, category: "外观" },
+    ...(actions.onClearChat ? [{ id: "clear", label: "清空聊天", shortcut: "", action: actions.onClearChat, category: "会话" }] : []),
+    { id: "command-palette", label: "命令面板", shortcut: "Ctrl+P", action: onClose, category: "常规" },
   ];
 
   const filtered = query
@@ -85,7 +83,7 @@ export function CommandPalette({ onClose, ...actions }: Props) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Type a command…"
+            placeholder="输入命令…"
             aria-label="搜索命令"
             className="flex-1 bg-transparent text-content text-sm outline-none placeholder:text-content-4"
           />
@@ -105,7 +103,7 @@ export function CommandPalette({ onClose, ...actions }: Props) {
             </button>
           ))}
           {filtered.length === 0 && (
-            <div className="px-4 py-6 text-center text-content-4 text-sm">No matching commands</div>
+            <div className="px-4 py-6 text-center text-content-4 text-sm">没有匹配的命令</div>
           )}
         </div>
       </div>

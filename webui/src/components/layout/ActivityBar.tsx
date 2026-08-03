@@ -6,23 +6,28 @@ interface ActivityBarProps {
   onPanelClick: (panel: SidebarPanel) => void;
 }
 
-const PANELS: Array<{ id: SidebarPanel; icon: IconName; label: string }> = [
-  { id: "explorer", icon: "files", label: "文件" },
-  { id: "search", icon: "search", label: "搜索" },
-  { id: "git", icon: "git", label: "Git" },
-  { id: "skills", icon: "skills", label: "技能" },
-  { id: "rules", icon: "rules", label: "规则" },
-  { id: "memories", icon: "memories", label: "记忆" },
-  { id: "mcp", icon: "mcp", label: "插件" },
-  { id: "tools", icon: "tools", label: "工具" },
-  { id: "settings", icon: "settings", label: "设置" },
-  { id: "sessions", icon: "chat", label: "会话" },
+const PANEL_GROUPS: Array<Array<{ id: SidebarPanel; icon: IconName; label: string }>> = [
+  [
+    { id: "explorer", icon: "files", label: "文件" },
+    { id: "search", icon: "search", label: "搜索" },
+  ],
+  [
+    { id: "sessions", icon: "chat", label: "会话" },
+    { id: "skills", icon: "skills", label: "技能" },
+    { id: "tools", icon: "tools", label: "工具" },
+  ],
+  [
+    { id: "mcp", icon: "mcp", label: "插件" },
+  ],
 ];
 
 export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
   return (
     <nav className="w-12 bg-surface-2 border-r border-border flex flex-col items-center py-2 gap-1 shrink-0">
-      {PANELS.map((panel) => {
+      {PANEL_GROUPS.map((group, groupIndex) => (
+        <div key={groupIndex} className="flex w-full flex-col items-center gap-1">
+          {groupIndex > 0 && <div className="my-1 h-px w-5 bg-border-1" />}
+          {group.map((panel) => {
         const isActive = activePanel === panel.id;
         return (
           <button
@@ -46,7 +51,9 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
             <Icon name={panel.icon} size={24} />
           </button>
         );
-      })}
+          })}
+        </div>
+      ))}
     </nav>
   );
 }

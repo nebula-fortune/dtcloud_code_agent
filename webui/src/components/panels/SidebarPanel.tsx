@@ -124,7 +124,7 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
     <div className="p-3">
       <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">
         <Icon name="files" size={14} />
-        <span>Files</span>
+        <span>项目文件</span>
         {loading && <span className="ml-auto text-content-4 animate-pulse">...</span>}
       </div>
       {loading && files.length === 0 ? (
@@ -136,7 +136,7 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
       ) : error ? (
         <p className="text-xs text-danger">加载失败。<button className="underline ml-1" onClick={() => load()}>重试</button></p>
       ) : files.length === 0 ? (
-        <p className="text-xs text-content-4">No files found.</p>
+        <p className="text-xs text-content-4">项目目录为空</p>
       ) : (
         <div className="space-y-0.5">
           <FileRows entries={files} expanded={expanded} children={children} loadingPath={loadingPath} onToggle={toggleDir} onInsertContext={onInsertContext} />
@@ -154,22 +154,29 @@ interface SkillEntry {
 
 function SkillsPanel() {
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  useEffect(() => {
+  const load = () => {
+    setLoading(true);
     fetch("/api/skills", { credentials: "include" })
-      .then((r) => r.json())
-      .then((data) => setSkills(data.skills ?? []))
-      .catch(() => {});
-  }, []);
+      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
+      .then((data) => { setSkills(data.skills ?? []); setError(false); })
+      .catch(() => setError(true))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, []);
 
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Skills</h3>
-      {skills.length === 0 ? (
-        <p className="text-xs text-content-4">No skills loaded. Add SKILL.md files to .dtcloud-code/skills/.</p>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">已加载技能</h3>
+      {loading ? <p className="text-xs text-content-4">加载中…</p> : error ? (
+        <p className="text-xs text-danger">加载失败。<button className="ml-1 underline" onClick={load}>重试</button></p>
+      ) : skills.length === 0 ? (
+        <p className="text-xs text-content-4">当前没有可用技能</p>
       ) : (
         skills.map((s) => (
-          <div key={s.name} className="mb-1 p-2 rounded bg-surface-2 hover:bg-surface-3 cursor-pointer transition-colors">
+          <div key={s.name} className="mb-1 p-2 rounded bg-surface-2">
             <div className="text-sm text-content font-mono">{s.name}</div>
           </div>
         ))
@@ -187,16 +194,24 @@ interface PluginEntry {
 
 function McpPanel() {
   const [plugins, setPlugins] = useState<PluginEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  useEffect(() => {
+  const load = () => {
+    setLoading(true);
     fetch("/api/plugins", { credentials: "include" })
-      .then((r) => r.json())
-      .then((data) => setPlugins(data.plugins ?? []))
-      .catch(() => {});
-  }, []);
+      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
+      .then((data) => { setPlugins(data.plugins ?? []); setError(false); })
+      .catch(() => setError(true))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, []);
 
   return (
-    <HelpPanel label="MCP Plugins" text="Configure in ~/.dtcloud-code/config.toml [plugins] section.">
+    <HelpPanel label="MCP 插件" text="显示当前配置中已启用的 MCP 服务。">
+      {loading && <p className="mt-2 text-xs text-content-4">加载中…</p>}
+      {error && <p className="mt-2 text-xs text-danger">加载失败。<button className="ml-1 underline" onClick={load}>重试</button></p>}
+      {!loading && !error && plugins.length === 0 && <p className="mt-2 text-xs text-content-4">当前没有已配置插件</p>}
       {plugins.length > 0 && (
         <div className="mt-2 space-y-1">
           {plugins.map((p) => (
@@ -295,13 +310,23 @@ function MemoriesPanel() {
 }
 
 function ToolsPanel() {
-  const tools = [
-    "read_file", "write_file", "edit_file", "Bash", "grep", "glob",
-    "list_symbols", "web_search", "lsp_query", "subagent", "repo_map",
-  ];
+  const [tools, setTools] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const load = () => {
+    setLoading(true);
+    fetch("/api/tools", { credentials: "include" })
+      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
+      .then((data) => { setTools(data.tools ?? []); setError(false); })
+      .catch(() => setError(true))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, []);
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Tools ({tools.length})</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">可用工具 ({tools.length})</h3>
+      {loading && <p className="text-xs text-content-4">加载中…</p>}
+      {error && <p className="text-xs text-danger">加载失败。<button className="ml-1 underline" onClick={load}>重试</button></p>}
       <div className="space-y-0.5">
         {tools.map((t) => (
           <div key={t} className="text-xs font-mono text-content-3 py-0.5">{t}</div>

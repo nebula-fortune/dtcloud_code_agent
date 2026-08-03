@@ -3,11 +3,9 @@ import type { AppMode, SidebarPanel } from "../../types";
 interface Props {
   mode: AppMode;
   activeSidebar?: SidebarPanel | null;
-  showBottomPanel?: boolean;
-  onToggleBottomPanel?: () => void;
 }
 
-export function StatusBar({ mode, activeSidebar, showBottomPanel }: Props) {
+export function StatusBar({ mode, activeSidebar }: Props) {
   const modeColor = mode === "build" ? "var(--color-success)" : "var(--color-warning)";
   const modeLabel = mode === "build" ? "Build" : "Plan";
 
@@ -24,7 +22,6 @@ export function StatusBar({ mode, activeSidebar, showBottomPanel }: Props) {
       <span className="border-l border-border-1 h-3" />
 
       <span className="hidden md:inline">Ctrl+B {activeSidebar ? "Sidebar" : "Explorer"}</span>
-      <span className="hidden md:inline">Ctrl+J {showBottomPanel ? "Panel" : "Terminal"}</span>
       <span className="hidden md:inline">Ctrl+P Commands</span>
 
       <span className="ml-auto text-content-4 hidden sm:inline">DTCloud Code Agent</span>

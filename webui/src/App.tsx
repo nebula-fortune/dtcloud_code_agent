@@ -8,7 +8,6 @@ import { useSession } from "./hooks/useSession";
 import { fetchMode, setMode as persistMode } from "./lib/api";
 import { SessionList } from "./components/chat/SessionList";
 import { CommandPalette } from "./components/layout/CommandPalette";
-import { BottomPanel } from "./components/panels/BottomPanel";
 import { SidebarPanel } from "./components/panels/SidebarPanel";
 import type { SidebarPanel as SidebarPanelType, AppMode } from "./types";
 
@@ -23,8 +22,6 @@ export function App() {
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanelType | null>("explorer");
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
-  const [showBottomPanel, setShowBottomPanel] = useState(false);
-  const [bottomTab, setBottomTab] = useState("terminal");
   const [draftRequest, setDraftRequest] = useState<{ id: number; text: string } | null>(null);
   const { theme, toggleTheme } = useTheme();
   const { sessionId, startNew, setSession, error: sessionError, clearError: clearSessionError } = useSession();
@@ -71,10 +68,6 @@ export function App() {
         e.preventDefault();
         void handleNewSession();
       }
-      if (mod && e.key === "j") {
-        e.preventDefault();
-        setShowBottomPanel((p) => !p);
-      }
       if (mod && e.key === "p") {
         e.preventDefault();
         setShowCommandPalette((p) => !p);
@@ -111,10 +104,15 @@ export function App() {
             <aside className="web-sidebar w-60 bg-surface border-r border-border-1 shrink-0 flex flex-col overflow-hidden panel-enter" aria-label="侧边栏">
               <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
                 <span className="text-xs font-semibold uppercase tracking-wide text-content-3">
-                  {activeSidebar === "explorer" ? "Explorer" :
-                   activeSidebar === "sessions" ? "Sessions" :
-                   activeSidebar === "skills" ? "Skills" :
-                   activeSidebar}
+                  {activeSidebar === "explorer" ? "文件" :
+                   activeSidebar === "sessions" ? "会话" :
+                   activeSidebar === "skills" ? "技能" :
+                   activeSidebar === "search" ? "搜索" :
+                   activeSidebar === "git" ? "源代码管理" :
+                   activeSidebar === "rules" ? "规则" :
+                   activeSidebar === "memories" ? "记忆" :
+                   activeSidebar === "mcp" ? "插件" :
+                   activeSidebar === "tools" ? "工具" : "设置"}
                 </span>
                 <button
                   onClick={() => setActiveSidebar(null)}
@@ -160,17 +158,12 @@ export function App() {
               </Suspense>
             </div>
 
-            {showBottomPanel && (
-              <BottomPanel activeTab={bottomTab} onTabChange={setBottomTab} />
-            )}
           </main>
         </div>
 
         <StatusBar
           mode={mode}
           activeSidebar={activeSidebar}
-          showBottomPanel={showBottomPanel}
-          onToggleBottomPanel={() => setShowBottomPanel((p) => !p)}
         />
 
         {(notice || sessionError) && (
@@ -186,7 +179,6 @@ export function App() {
             onNewSession={handleNewSession}
             onToggleTheme={toggleTheme}
             onToggleSidebar={() => setActiveSidebar((p) => (p ? null : "explorer"))}
-            onToggleBottomPanel={() => setShowBottomPanel((p) => !p)}
             onClearChat={() => setNotice("清空会话请使用“新建会话”，避免误删服务端历史")}
           />
         )}
