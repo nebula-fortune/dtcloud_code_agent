@@ -206,7 +206,10 @@ mod tests {
     async fn reports_remaining_when_configured() {
         let dir = TempDir::new().unwrap();
         let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
-        add_entry(&log, "claude-3-5-sonnet", 30, 100_000, 20_000);
+        // `mins_ago = 1` 让 entry 落在当前 minute——避免周一 00:00 UTC
+        // 边界时 30 分钟前的 entry 落在上周，导致 weekly 聚合得 0。
+        // （CI 在 UTC 跑；本地在 UTC+8 跑也安全——entry 始终在 now 之前 < 1min）
+        add_entry(&log, "claude-3-5-sonnet", 1, 100_000, 20_000);
 
         let tool = build_check_quota(quota_with(750_000), &log);
         let out = tool

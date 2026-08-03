@@ -56,7 +56,11 @@ pub async fn check_only(github: bool) -> Result<()> {
 
     match release {
         Some(r) => {
-            eprintln!("📦 最新版本: {} ({})", r.version, r.date.unwrap_or_default());
+            eprintln!(
+                "📦 最新版本: {} ({})",
+                r.version,
+                r.date.unwrap_or_default()
+            );
             if r.version == current {
                 eprintln!("✅ 已是最新版本");
                 Ok(())
@@ -95,8 +99,7 @@ pub async fn apply_update(github: bool, yes: bool) -> Result<()> {
         }
     }
 
-    let status = run_update(backend, &current, yes)
-        .context("更新失败（详见上方错误）")?;
+    let status = run_update(backend, &current, yes).context("更新失败（详见上方错误）")?;
 
     match status {
         Status::UpToDate(_) => {
@@ -132,10 +135,7 @@ struct ReleaseInfo {
 ///   - `Ok(release)`：远端有 release，且 `release.version` 是「最新」
 ///   - `Ok(release)` 且 `release.version == current`：已是最新（无需更新）
 ///   - `Err(_)`：API 调用失败（网络/认证/解析）— 上层决定是否升级为错误
-fn fetch_latest_release(
-    backend: Backend,
-    current: &str,
-) -> Result<Option<ReleaseInfo>> {
+fn fetch_latest_release(backend: Backend, current: &str) -> Result<Option<ReleaseInfo>> {
     match backend {
         Backend::Gitee => {
             // Gitee API 与 GitHub v3 兼容；直接复用 github backend（自 update 0.44 起
@@ -226,7 +226,7 @@ pub async fn auto_check_in_background(github: bool) {
 /// 工具：把当前可执行文件路径打印到 stderr（诊断用）。
 #[allow(dead_code)]
 pub fn print_exe_path() {
-    if let Some(p) = std::env::current_exe().ok() {
+    if let Ok(p) = std::env::current_exe() {
         eprintln!("exe path: {}", p.display());
         eprintln!("exe exists: {}", Path::new(&p).exists());
     }

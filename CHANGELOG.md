@@ -22,6 +22,13 @@ All notable changes to this project will be documented in this file.
   - `/app` 的提示从「`/webui`」改为「`dtcode webui`」（REPL 里跑不通 /webui）
 - **依赖更新 + udeps 再扫**：`cargo update` 升级 ~40 个依赖到最新补丁/小版本（hyper 1.11、tokio 1.53、serde 1.0.229、uuid 1.24、thiserror 2.0.19、regex 1.13.1 等）；新增 syn 3.0.3 与既有 syn 2.0.119 并存（cargo 自动处理）；`cargo +nightly udeps --workspace --all-targets` 再扫无新未用依赖。验证 workspace 1835 测试全过、clippy `-D warnings` 零警告
 - **`/distill` 空 session 守卫**：审计 `distill.rs` (927行/23测试) + auto_distill.rs 接线，发现手动 `/distill` 在 sessions.db 为空时仍 spawn bg task——bg agent 跑到 prompt 阶段 0 自己会停，但那之前已烧一次 LLM 往返 + 占一个 bg 槽。修复：spawn 前先 `list_sessions()`，空就拒绝并提示用户。审计还确认：`record_auto_distill_spawn` stamp-before-handoff 正确防 double-fire；sqlite datetime UTC 串一致；`epoch_secs_to_rfc3339` 负值守卫"`<invalid>`"经 `chrono_like_parse_to_epoch` 返回 None 自动回退 first-time 决策
+- **`config_cmd.rs` 重构 + `save_provider_to_config` 三个真 bug 修复**：
+  1. **路径跟随 cwd 错写文件**：之前用相对路径 `"dtcloud-code.toml"`，用户在项目子目录跑 `dtcode config` 会写到错的地方 → 改用 `dtcloud_code_config::loader::user_config_path()` 解析 `~/.dtcloud-code/config.toml`
+  2. **`unwrap_or_default()` 静默覆盖**：读失败时直接 `String::new()` → 后续 write 把用户现有 config 全清空（数据丢失）→ 改为 propagate error
+  3. **非原子写**：`std::fs::write` 中断留下半写状态 → 改 tmp + rename（POSIX 原子；Windows 兜底 remove+rename），与 `save_auto_distill_meta` 对齐
+- **`config_cmd.rs` 新增 5 个 `remove_toml_section` 单元测试**（之前 0 测试）：删除指定 TOML 段 + 段内行，保留其他段；no-op when absent；empty input/section 边界
+- **clippy `match_result_ok` / `doc_overindented_list_items` 修复**（rust 1.97 新增的 lint）：`self_update.rs::print_exe_path` 的 `if let Some(p) = …current_exe().ok()` → `if let Ok(p) = …`；`main.rs` 文档列表缩进修正（远程 release commit 引入的回归）
+- **`check_quota` 测试周一 UTC 边界 flakiness 修复**：`reports_remaining_when_configured` 把 `mins_ago=30` 改为 `mins_ago=1`——之前在 UTC 周一 00:00-00:30 之间跑会失败（30 分钟前的 entry 落在上周，weekly 聚合得 0）
 - **Webhook 来源校验**：飞书 webhook 校验 Verification Token（v2 `header.token` / 旧版顶层 `token`，不匹配 401，`[feishu].verification_token` 或 `FEISHU_VERIFICATION_TOKEN`）；企微 webhook 支持 `WECOM_CALLBACK_TOKEN` 共享 token 校验（`?token=` query）。两者未配置时启动打印警告（fail-open 不破坏现有部署）
 - **企微 webhook ack-first**：立即 200 ack，agent 执行 + webhook 回复移入后台任务（对齐 feishu 修复，杜绝中转方/企微超时重推导致同一消息被重复执行；同会话串行由 SessionManager 锁保证）
 - **SSE 流 idle 超时**：`sse_line_stream_with_idle_timeout()`（默认 120s chunk 间静默超时），修复半开连接/provider 挂起导致 turn 无限卡死；超时产出 `ProviderErrorTyped{kind:Timeout}`，两个 provider 均接入

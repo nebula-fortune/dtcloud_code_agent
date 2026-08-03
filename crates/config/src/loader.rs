@@ -140,8 +140,9 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     config
 }
 
-/// Get the user config path.
-fn user_config_path() -> Option<std::path::PathBuf> {
+/// Get the user config path (`~/.dtcloud-code/config.toml`).
+#[must_use]
+pub fn user_config_path() -> Option<std::path::PathBuf> {
     let home = std::env::var("HOME").ok()?;
     Some(Path::new(&home).join(".dtcloud-code").join("config.toml"))
 }

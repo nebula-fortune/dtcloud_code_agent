@@ -17,7 +17,7 @@ use std::time::Duration;
 /// - **可关闭**：`DTCLOUD_SELF_UPDATE_CHECK=0` 或 `NO_UPDATE_CHECK=1` 完全跳过；
 /// - **平台无关**：实际 in-place 替换由 `self_update` crate 内部处理
 ///   （Windows 走 self_replace：先写 `dtcode.exe.new` 再原子 rename；
-///    macOS / Linux 走 `std::fs::rename`）；这里只触发检查，不直接替换；
+///   macOS / Linux 走 `std::fs::rename`）；这里只触发检查，不直接替换；
 /// - **失败静默**：任何网络/API 异常仅写一条 stderr warn，不影响主命令退出码。
 fn spawn_self_update_check() {
     static STARTED: Once = Once::new();
@@ -31,8 +31,8 @@ fn spawn_self_update_check() {
             return;
         }
         // 24 小时节流
-        let last_check_path = dtcloud_code_core::util::dtcloud_data_dir()
-            .map(|d| d.join(".last-self-update-check"));
+        let last_check_path =
+            dtcloud_code_core::util::dtcloud_data_dir().map(|d| d.join(".last-self-update-check"));
         if let Some(ref p) = last_check_path {
             if let Ok(meta) = std::fs::metadata(p) {
                 if let Ok(modified) = meta.modified() {
