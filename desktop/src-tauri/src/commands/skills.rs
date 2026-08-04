@@ -1,5 +1,6 @@
 //! Skills 技能管理命令。
 
+use super::config::home_str;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -33,7 +34,7 @@ pub async fn list_skills() -> Result<Vec<SkillInfo>, String> {
     }
 
     // 2. 文件系统技能（global + project）
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_str();
     let skill_dirs = [
         (format!("{home}/.dtcloud-code/skills"), "global"),
         (".dtcloud-code/skills".to_string(), "project"),

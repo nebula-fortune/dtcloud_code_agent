@@ -1,5 +1,6 @@
 //! Agent / Subagent 管理命令。
 
+use super::config::home_str;
 use crate::commands::agent_components::build_agent_components;
 use crate::commands::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -62,7 +63,7 @@ pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
     });
 
     // 自定义 agents（从 .dtcloud-code/agents/ 加载）
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_str();
     let custom_dirs = [
         format!("{home}/.dtcloud-code/agents"),
         ".dtcloud-code/agents".to_string(),

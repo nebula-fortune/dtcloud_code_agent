@@ -1,5 +1,6 @@
 //! Rules 规则管理命令。
 
+use super::config::home_str;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -15,7 +16,7 @@ pub struct RuleFile {
 #[tauri::command]
 pub async fn list_rules() -> Result<Vec<RuleFile>, String> {
     let mut rules = Vec::new();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_str();
 
     // 全局规则
     let global_candidates = [
