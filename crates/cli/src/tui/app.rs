@@ -15,6 +15,7 @@ use crossterm::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::prelude::*;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
@@ -35,7 +36,10 @@ impl App {
         }
 
         // File explorer navigation (when sidebar is focused).
-        if self.file_explorer_focused && self.sidebar_visible && !self.all_files.is_empty() {
+        if self.file_explorer_focused
+            && self.sidebar_mode.renders_sidebar()
+            && !self.all_files.is_empty()
+        {
             match key.code {
                 KeyCode::Up => {
                     self.file_explorer_selected = self.file_explorer_selected.saturating_sub(1);
@@ -102,18 +106,15 @@ impl App {
             return None;
         }
 
-        // Ctrl+B — toggle sidebar visibility.
+        // Ctrl+B — cycle sidebar mode (Full → Compact → Hidden → Full).
         if key.modifiers == crossterm::event::KeyModifiers::CONTROL
             && matches!(key.code, KeyCode::Char('b') | KeyCode::Char('B'))
         {
-            self.sidebar_visible = !self.sidebar_visible;
+            let new_mode = self.sidebar_mode.cycle();
+            self.set_sidebar_mode(new_mode);
             self.entries.push(ChatEntry::System(format!(
-                "侧边栏已{}",
-                if self.sidebar_visible {
-                    "显示"
-                } else {
-                    "隐藏"
-                }
+                "侧边栏:{}",
+                self.sidebar_mode.label()
             )));
             return None;
         }
@@ -154,7 +155,7 @@ impl App {
         {
             self.file_explorer_focused = !self.file_explorer_focused;
             if self.file_explorer_focused {
-                self.sidebar_visible = true;
+                self.set_sidebar_mode(crate::tui::state::SidebarMode::Full);
             }
             self.entries.push(ChatEntry::System(format!(
                 "文件浏览器已{}",
@@ -173,7 +174,7 @@ impl App {
             && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
         {
             self.file_explorer_focused = true;
-            self.sidebar_visible = true;
+            self.set_sidebar_mode(crate::tui::state::SidebarMode::Full);
             self.file_search_query = String::new();
             self.entries.push(ChatEntry::System(
                 "全局搜索已打开 (在侧边栏输入搜索)".to_string(),
@@ -586,14 +587,25 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
 
     // ── Title bar mode toggle (row 0) ──
     // Click on "BUILD" or "PLAN" badge to toggle
-    if row == 0 && col > 20 && col < 50 {
-        // Simple heuristic: the mode badge is around col 25-45
-        let mode_col = app.project_name.len() as u16 + 32; // approximate
-        if col >= mode_col && col <= mode_col + 12 {
-            app.mode = match app.mode {
-                Mode::Plan => Mode::Build,
-                Mode::Build => Mode::Plan,
-            };
+    if row == 0 {
+        // 列 0-3:侧边栏 [≡] 指示符,等价于 Ctrl+B。
+        if col <= 3 {
+            app.set_sidebar_mode(app.sidebar_mode.cycle());
+            app.entries.push(ChatEntry::System(format!(
+                "侧边栏:{}",
+                app.sidebar_mode.label()
+            )));
+            return;
+        }
+        // 中段:模式徽章 (BUILD/PLAN)。
+        if col > 20 && col < 50 {
+            let mode_col = app.project_name.len() as u16 + 32;
+            if col >= mode_col && col <= mode_col + 12 {
+                app.mode = match app.mode {
+                    Mode::Plan => Mode::Build,
+                    Mode::Build => Mode::Plan,
+                };
+            }
         }
     }
 }
@@ -631,6 +643,33 @@ fn handle_bottom_bar_click(app: &mut App, col: u16) {
             Mode::Plan => Mode::Build,
             Mode::Build => Mode::Plan,
         };
+    }
+}
+
+fn update_active_tool(
+    app: &mut App,
+    pending_tools: &mut VecDeque<(String, String)>,
+    event: &dtcloud_code_core::agent::StreamEvent,
+) {
+    match event {
+        dtcloud_code_core::agent::StreamEvent::ToolCall { name, id, .. } => {
+            pending_tools.push_back((id.clone(), name.clone()));
+            if pending_tools.len() == 1 {
+                app.active_tool = Some((name.clone(), std::time::Instant::now()));
+            }
+        }
+        dtcloud_code_core::agent::StreamEvent::ToolResult { id, .. } => {
+            pending_tools.retain(|(pending_id, _)| pending_id != id);
+            app.active_tool = pending_tools
+                .front()
+                .map(|(_, name)| (name.clone(), std::time::Instant::now()));
+        }
+        dtcloud_code_core::agent::StreamEvent::Done
+        | dtcloud_code_core::agent::StreamEvent::Error(_) => {
+            pending_tools.clear();
+            app.active_tool = None;
+        }
+        _ => {}
     }
 }
 
@@ -1074,6 +1113,38 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         // takes an argument and (b) it rebuilds Gate+Sandbox via
                         // the permission crate directly (the build_* helpers in
                         // commands/mod.rs are private).
+                        // `/sidebar [full|compact|hidden|toggle]` — 切换/循环侧边栏三态。
+                        // 空参数或 toggle/cycle 等价于 Ctrl+B 三态循环。
+                        // 立即落盘 `~/.dtcloud-code/ui-state.json`,与 Ctrl+B / 鼠标点击同一路径。
+                        if user_input == "/sidebar" || user_input.starts_with("/sidebar ") {
+                            let args = user_input.strip_prefix("/sidebar").unwrap_or("").trim();
+                            let new_mode = match args {
+                                "" | "toggle" | "cycle" => app.sidebar_mode.cycle(),
+                                "full" | "show" | "on" => crate::tui::state::SidebarMode::Full,
+                                "compact" | "icon" => crate::tui::state::SidebarMode::Compact,
+                                "hidden" | "hide" | "off" => crate::tui::state::SidebarMode::Hidden,
+                                "status" => app.sidebar_mode, // 不切换,只显示当前状态
+                                _ => {
+                                    app.entries.push(ChatEntry::System(
+                                        "\x1b[33m用法: /sidebar [full|compact|hidden|toggle|status]\x1b[0m"
+                                            .to_string(),
+                                    ));
+                                    continue;
+                                }
+                            };
+                            if args != "status" {
+                                app.set_sidebar_mode(new_mode);
+                            }
+                            app.entries
+                                .push(ChatEntry::System(format!("侧边栏:{}", new_mode.label())));
+                            continue;
+                        }
+
+                        // `/mode` — runtime hot-switch of sandbox+approval.
+                        // Handled before the generic slash block because (a) it
+                        // takes an argument and (b) it rebuilds Gate+Sandbox via
+                        // the permission crate directly (the build_* helpers in
+                        // commands/mod.rs are private).
                         if user_input == "/mode" || user_input.starts_with("/mode ") {
                             let args = user_input.strip_prefix("/mode").unwrap_or("").trim();
                             match dtcloud_code_permission::parse_mode_command(args) {
@@ -1227,7 +1298,17 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                         start_time: std::time::Instant::now(),
                                     });
                                     // Run the resolved template through the agent.
-                                    match run_agent_turn(&mut agent, &resolved).await {
+                                    let mut pending_tools = VecDeque::new();
+                                    match run_agent_turn(&mut agent, &resolved, |event| {
+                                        update_active_tool(&mut app, &mut pending_tools, event);
+                                        shared_terminal
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .draw(|f| ui::render(f, &app))
+                                            .ok();
+                                    })
+                                    .await
+                                    {
                                         Ok(turn_result) => {
                                             for entry in turn_result {
                                                 app.entries.push(entry);
@@ -1482,6 +1563,8 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         // Generic slash commands not yet handled above.
                         if user_input.starts_with('/')
                             && user_input != "/new"
+                            && !user_input.starts_with("/sidebar ")
+                            && user_input != "/sidebar"
                             && !user_input.starts_with("/mode ")
                             && user_input != "/mode"
                             && !user_input.starts_with("/add-dir ")
@@ -1944,8 +2027,20 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         app.entries.push(ChatEntry::Thinking {
                             start_time: std::time::Instant::now(),
                         });
+                        // Clear any active tool left over from a previous turn.
+                        app.active_tool = None;
 
-                        match run_agent_turn(&mut agent, &user_input).await {
+                        let mut pending_tools = VecDeque::new();
+                        match run_agent_turn(&mut agent, &user_input, |event| {
+                            update_active_tool(&mut app, &mut pending_tools, event);
+                            shared_terminal
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .draw(|f| ui::render(f, &app))
+                                .ok();
+                        })
+                        .await
+                        {
                             Ok(turn_result) => {
                                 for entry in turn_result {
                                     app.entries.push(entry);
@@ -1957,6 +2052,7 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                                 app.entries.push(ChatEntry::System(format!("Error: {e}")));
                             }
                         }
+                        app.active_tool = None;
 
                         // ── End thinking ──
                         // Remove the now-stale Thinking entry.

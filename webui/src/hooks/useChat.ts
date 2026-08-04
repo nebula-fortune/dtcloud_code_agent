@@ -53,6 +53,26 @@ export function useChat(sessionId: string) {
   // surfaces the new snapshot to the panel.
   const annotationsRef = useRef<ToolAnnotation[]>([]);
   const annotationsRafRef = useRef<number | null>(null);
+  // 活动工具:最后一次 tool_call 的 {name, startedAt},由 tool_result 清空。
+  // 同样用 ref + rAF 提交,避免每个事件都触发 React 重渲染。
+  // 用 object 而不是数组,因为一次只跟踪一个活动工具。
+  type ActiveTool = { name: string; startedAt: number };
+  const activeToolRef = useRef<ActiveTool | null>(null);
+  const [activeTool, _setActiveTool] = useState<ActiveTool | null>(null);
+  const activeToolRafRef = useRef<number | null>(null);
+  const scheduleActiveToolCommit = useCallback(() => {
+    if (activeToolRafRef.current !== null) return;
+    const flush = () => {
+      activeToolRafRef.current = null;
+      if (!isMountedRef.current) return;
+      _setActiveTool(activeToolRef.current);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      activeToolRafRef.current = requestAnimationFrame(flush);
+    } else {
+      activeToolRafRef.current = setTimeout(flush, 16) as unknown as number;
+    }
+  }, []);
 
   // Messages the user submitted while a turn is streaming. They are
   // dispatched FIFO once the current turn ends (done / error / stop) so the
@@ -258,24 +278,45 @@ export function useChat(sessionId: string) {
               assistantText += event.data;
               scheduleFlush(assistantText);
               break;
-            case "tool_call":
-              annotationsRef.current.push({ id: event.data.id, label: event.data.name, type: "call" });
+            case "tool_call": {
+              const now = Date.now();
+              annotationsRef.current.push({
+                id: event.data.id,
+                label: event.data.name,
+                type: "call",
+                startedAt: now,
+              });
+              // 活动工具 = 最后一个未结束的 call(若有)。
+              activeToolRef.current = { name: event.data.name, startedAt: now };
+              scheduleActiveToolCommit();
               scheduleAnnotationsCommit();
               break;
-            case "tool_result":
-              {
-                const existingIndex = annotationsRef.current.findIndex((item) => item.id === event.data.id);
-                const result = {
-                  id: event.data.id,
-                  label: event.data.name,
-                  type: "result" as const,
-                  success: event.data.success,
-                };
-                if (existingIndex >= 0) annotationsRef.current[existingIndex] = result;
-                else annotationsRef.current.push(result);
+            }
+            case "tool_result": {
+              const existingIndex = annotationsRef.current.findIndex((item) => item.id === event.data.id);
+              const now = Date.now();
+              const startedAt = existingIndex >= 0
+                ? annotationsRef.current[existingIndex].startedAt
+                : undefined;
+              const durationMs = startedAt !== undefined ? now - startedAt : undefined;
+              const result = {
+                id: event.data.id,
+                label: event.data.name,
+                type: "result" as const,
+                success: event.data.success,
+                startedAt,
+                durationMs,
+              };
+              if (existingIndex >= 0) annotationsRef.current[existingIndex] = result;
+              else annotationsRef.current.push(result);
+              // 工具结束:如果当前活动工具就是它,清空活动标记。
+              if (activeToolRef.current?.name === event.data.name) {
+                activeToolRef.current = null;
+                scheduleActiveToolCommit();
               }
               scheduleAnnotationsCommit();
               break;
+            }
             case "reasoning":
               setReasoning((prev) => prev + event.data);
               break;
@@ -399,6 +440,7 @@ export function useChat(sessionId: string) {
     streaming,
     streamingContent,
     toolAnnotations,
+    activeTool,
     reasoning,
     elapsed,
     formatElapsed,

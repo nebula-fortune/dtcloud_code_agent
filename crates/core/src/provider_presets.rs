@@ -131,6 +131,31 @@ pub fn get_preset(name: &str) -> Option<ProviderPreset> {
             api_key_env: "SILICONFLOW_API_KEY".to_string(),
             vision: false,
         }),
+        // ── 国内常用大模型供应商 ──
+        // MiniMax(MiniMax Tech): 多模态旗舰 MiniMax-M3 — 原生支持图片/视频/工具调用/
+        // Interleaved Thinking(交错思考),OpenAI 兼容 /chat/completions 端点。
+        // 国内 Token Plan / 订阅 Key: https://platform.minimax.io/user-center/payment/token-plan
+        "MiniMax" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://api.minimaxi.com/v1".to_string(),
+            model: "MiniMax-M3".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: true,
+        }),
+        // 小米 MiMo: 旗舰 mimo-v2.5-pro,OpenAI 兼容端点。
+        // 注: MiMo 文档未明确列出 VL 多模态能力,默认按 text-only 标记;
+        // 如需启用 vision,可在 wizard 选 "Custom OpenAI-compatible" 覆盖 model/base_url,
+        // 或通过 ~/.dtcloud-code/preset_overrides.json 修正能力卡。
+        // 国内 Token Plan 用户 base_url 应改为 https://token-plan-cn.xiaomimimo.com/v1。
+        "MiMo" => Some(ProviderPreset {
+            kind: "openai".to_string(),
+            base_url: "https://api.xiaomimimo.com/v1".to_string(),
+            model: "mimo-v2.5-pro".to_string(),
+            api_key: String::new(),
+            api_key_env: "MIMO_API_KEY".to_string(),
+            vision: false,
+        }),
         _ => None,
     }
 }
@@ -168,6 +193,8 @@ pub fn list_presets() -> Vec<(&'static str, &'static str)> {
         ("claude", "Claude Sonnet 4 (vision)"),
         ("ollama", "Ollama (local, llama3)"),
         ("siliconflow", "SiliconFlow (Qwen2.5-7B)"),
+        ("MiniMax", "MiniMax MiniMax-M3 (vision)"),
+        ("MiMo", "小米 MiMo (mimo-v2.5-pro)"),
     ]
 }
 
@@ -199,6 +226,8 @@ mod tests {
             "qwen-vl-plus",
             "ollama",
             "siliconflow",
+            "MiniMax",
+            "MiMo",
         ];
         for name in &openai_kind {
             let preset = get_preset(name);
@@ -213,7 +242,13 @@ mod tests {
     #[test]
     fn test_vision_flag_set_correctly() {
         // Vision-capable presets.
-        for name in ["deepseek-vl2", "glm-4v", "qwen-vl-plus", "claude"] {
+        for name in [
+            "deepseek-vl2",
+            "glm-4v",
+            "qwen-vl-plus",
+            "claude",
+            "MiniMax",
+        ] {
             let p = get_preset(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(p.vision, "{name} should be vision-capable");
         }
@@ -227,6 +262,7 @@ mod tests {
             "qwen-plus",
             "ollama",
             "siliconflow",
+            "MiMo",
         ] {
             let p = get_preset(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(!p.vision, "{name} should NOT be vision-capable");
@@ -241,10 +277,12 @@ mod tests {
         assert!(names.contains(&"glm-4v"));
         assert!(names.contains(&"qwen-vl-plus"));
         assert!(names.contains(&"claude"));
+        assert!(names.contains(&"MiniMax"));
         // Text-only must be excluded.
         assert!(!names.contains(&"deepseek-chat"));
         assert!(!names.contains(&"ollama"));
-        assert_eq!(names.len(), 4);
+        assert!(!names.contains(&"MiMo"));
+        assert_eq!(names.len(), 5);
     }
 
     #[test]
@@ -276,7 +314,7 @@ mod tests {
     #[test]
     fn test_list_presets_count() {
         let list = list_presets();
-        assert_eq!(list.len(), 12);
+        assert_eq!(list.len(), 14);
     }
 
     #[test]
@@ -285,6 +323,8 @@ mod tests {
         let names: Vec<&str> = list.iter().map(|(n, _)| *n).collect();
         assert!(names.contains(&"deepseek-chat"));
         assert!(names.contains(&"siliconflow"));
+        assert!(names.contains(&"MiniMax"));
+        assert!(names.contains(&"MiMo"));
     }
 
     #[test]

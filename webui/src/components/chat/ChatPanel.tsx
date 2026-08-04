@@ -24,6 +24,7 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
     streaming,
     streamingContent,
     toolAnnotations,
+    activeTool,
     reasoning,
     elapsed,
     formatElapsed,
@@ -83,9 +84,13 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
             <div className="flex items-center gap-2 text-xs text-content-4 px-1">
               <span
                 className="inline-block w-2 h-2 rounded-full animate-pulse"
-                style={{ background: "var(--color-success)" }}
+                style={{ background: activeTool ? "var(--color-warning, #f59e0b)" : "var(--color-success)" }}
               />
-              <span>思考中 · {formatElapsed(elapsed)}</span>
+              <span className={activeTool ? "text-content-2" : ""}>
+                {activeTool
+                  ? `🔧 ${activeTool.name} · ${formatElapsed(Math.max(0, Math.floor((Date.now() - activeTool.startedAt) / 1000)))}`
+                  : `思考中 · ${formatElapsed(elapsed)}`}
+              </span>
             </div>
             {toolAnnotations.length > 0 && (
               <details className="tool-timeline" open={toolAnnotations.some((item) => item.success === false)}>
@@ -94,16 +99,28 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
                   已执行 {toolAnnotations.length} 个工具
                 </summary>
                 <div className="tool-timeline-list">
-                {toolAnnotations.map((a, i) => (
-                  <div
-                    key={i}
-                    className={`tool-timeline-item ${a.type === "call" ? "running" : a.success === false ? "failed" : "done"}`}
-                  >
-                    <Icon name={a.type === "call" ? "loading" : a.success === false ? "error" : "check"} size={13} />
-                    <span className="font-mono">{a.label}</span>
-                    <span>{a.type === "call" ? "运行中" : a.success === false ? "失败" : "完成"}</span>
-                  </div>
-                ))}
+                {toolAnnotations.map((a, i) => {
+                  // 实时耗时:call 状态显示自 startedAt 至今;result 显示保存的 durationMs。
+                  const liveMs = a.type === "call" && a.startedAt
+                    ? Date.now() - a.startedAt
+                    : a.durationMs;
+                  const durStr = liveMs !== undefined
+                    ? liveMs < 1000 ? `${liveMs}ms` : `${(liveMs / 1000).toFixed(1)}s`
+                    : null;
+                  return (
+                    <div
+                      key={i}
+                      className={`tool-timeline-item ${a.type === "call" ? "running" : a.success === false ? "failed" : "done"}`}
+                    >
+                      <Icon name={a.type === "call" ? "loading" : a.success === false ? "error" : "check"} size={13} />
+                      <span className="font-mono">{a.label}</span>
+                      <span>{a.type === "call" ? "运行中" : a.success === false ? "失败" : "完成"}</span>
+                      {durStr && (
+                        <span className="ml-auto text-content-4 font-mono text-xs">{durStr}</span>
+                      )}
+                    </div>
+                  );
+                })}
                 </div>
               </details>
             )}
@@ -136,7 +153,7 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
               </div>
               <div className="space-y-1">
                 <div className="text-content-2 font-semibold text-base">DTCloud 编程智能体</div>
-                <div className="text-content-4 text-xs">面向 DTCloud 项目的智能编程助手</div>
+                <div className="text-content-4 text-xs">DTCloud 编程智能体小助手</div>
               </div>
             </div>
 
@@ -161,7 +178,7 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
 
             <div className="text-center text-xs text-content-4 space-y-1">
               <p>选择一个常用任务，或在下方输入你的需求。</p>
-              <p>Ctrl+B 侧栏 · Ctrl+N 新会话 · Ctrl+P 命令</p>
+              <p>Ctrl+B 侧栏三态 · Ctrl+N 新会话 · Ctrl+P 命令</p>
             </div>
           </div>
         )}

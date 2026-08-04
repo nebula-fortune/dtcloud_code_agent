@@ -640,6 +640,35 @@ fn builtin_preset_capabilities(name: &str) -> Option<ModelCapabilities> {
             4_000,
         ),
 
+        // ── 国内常用大模型供应商 ──
+        // MiniMax(MiniMax Tech) MiniMax-M3: 原生多模态(图/视频) + 工具调用 +
+        // Interleaved Thinking,官方模型概览标注 1M 上下文。
+        "MiniMax" => caps(
+            true, // vision
+            true, // tool_use
+            true, // reasoning
+            true, // long_context (>=128K)
+            &[Plan, Code, Review, Refactor, DtCloud],
+            DifficultyTier::Hard,
+            4, // cost_tier: 旗舰价位
+            0.93,
+            1_000_000,
+            8_000,
+        ),
+        // 小米 MiMo mimo-v2.5-pro: 支持工具调用 + thinking,文档未列 VL 多模态。
+        "MiMo" => caps(
+            false, // vision (未确认)
+            true,  // tool_use
+            true,  // reasoning (thinking)
+            false, // long_context
+            &[Code, Debug, DtCloud, Explain],
+            DifficultyTier::Standard,
+            2,
+            0.90,
+            64_000,
+            8_000,
+        ),
+
         _ => return None,
     })
 }
@@ -686,7 +715,13 @@ mod tests {
     #[test]
     fn vision_models_all_marked_vision() {
         // 对齐原 provider_presets 的 test_vision_flag_set_correctly
-        for name in &["deepseek-vl2", "glm-4v", "qwen-vl-plus", "claude"] {
+        for name in &[
+            "deepseek-vl2",
+            "glm-4v",
+            "qwen-vl-plus",
+            "claude",
+            "MiniMax",
+        ] {
             let c = preset_capabilities(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(c.hard.vision, "{name} should be vision-capable");
         }
@@ -699,6 +734,7 @@ mod tests {
             "qwen-plus",
             "ollama",
             "siliconflow",
+            "MiMo",
         ] {
             let c = preset_capabilities(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(!c.hard.vision, "{name} should NOT be vision-capable");

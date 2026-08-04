@@ -62,7 +62,8 @@ export type IconName =
   | "error"
   | "loading"
   | "image"
-  | "clock";
+  | "clock"
+  | "panelLeft";
 
 const icons: Record<IconName, React.ReactNode> = {
   files: (
@@ -301,6 +302,12 @@ const icons: Record<IconName, React.ReactNode> = {
     <>
       <circle cx="12" cy="12" r="10" />
       <polyline points="12 6 12 12 16 14" />
+    </>
+  ),
+  panelLeft: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <line x1="9" y1="3" x2="9" y2="21" />
     </>
   ),
 };

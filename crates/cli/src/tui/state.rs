@@ -208,20 +208,106 @@ impl StatusState {
     }
 }
 
-/// Slide animation state for panel transitions.
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub struct SlideAnimation {
-    pub progress: f32,   // 0.0 → 1.0
-    pub direction: bool, // true = in, false = out
-    pub target: SlideTarget,
+/// 侧边栏三态模式。TUI 侧只有 Full 与 Hidden/Compact 渲染分支,
+/// 但保留 Compact 作为未来"迷你图标条"中间态,与 WebUI 对齐。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarMode {
+    /// 24 列侧栏内容显示。
+    Full,
+    /// 侧栏隐藏,但保留迷你图标条(TUI 暂未实现,与 Hidden 渲染等价)。
+    Compact,
+    /// 侧栏完全隐藏。
+    Hidden,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum SlideTarget {
-    Sidebar,
-    BottomPanel,
+impl Default for SidebarMode {
+    fn default() -> Self {
+        SidebarMode::Full
+    }
+}
+
+impl SidebarMode {
+    /// Ctrl+B 循环:Full → Compact → Hidden → Full。
+    pub fn cycle(self) -> Self {
+        match self {
+            SidebarMode::Full => SidebarMode::Compact,
+            SidebarMode::Compact => SidebarMode::Hidden,
+            SidebarMode::Hidden => SidebarMode::Full,
+        }
+    }
+
+    /// 是否渲染侧栏(TUI 中 Compact 与 Hidden 都隐藏,留接口给未来扩展)。
+    pub fn renders_sidebar(self) -> bool {
+        matches!(self, SidebarMode::Full)
+    }
+
+    /// 人类可读状态名,用于系统消息和状态栏。
+    pub fn label(self) -> &'static str {
+        match self {
+            SidebarMode::Full => "显示",
+            SidebarMode::Compact => "图标",
+            SidebarMode::Hidden => "隐藏",
+        }
+    }
+}
+
+/// 侧边栏持久化文件路径。`$HOME` 未设置时返回 None,调用方走默认 Full。
+fn ui_state_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let mut path = std::path::PathBuf::from(home);
+    path.push(".dtcloud-code");
+    path.push("ui-state.json");
+    Some(path)
+}
+
+/// 从 `~/.dtcloud-code/ui-state.json` 读取侧边栏模式。
+/// 文件不存在/解析失败 → 返回默认 Full(不报错,首次启动静默走默认)。
+fn load_sidebar_mode_from_disk() -> Option<SidebarMode> {
+    let path = ui_state_path()?;
+    let body = std::fs::read_to_string(&path).ok()?;
+    parse_sidebar_mode(&body)
+}
+
+fn parse_sidebar_mode(body: &str) -> Option<SidebarMode> {
+    match serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .get("sidebar_mode")?
+        .as_str()?
+    {
+        "full" => Some(SidebarMode::Full),
+        "compact" => Some(SidebarMode::Compact),
+        "hidden" => Some(SidebarMode::Hidden),
+        _ => None,
+    }
+}
+
+/// 显式加载入口:首次启动失败 → 默认 Full;之后失败也回退 Full。
+pub fn load_sidebar_mode() -> SidebarMode {
+    load_sidebar_mode_from_disk().unwrap_or(SidebarMode::Full)
+}
+
+/// 持久化当前模式。失败静默(权限/磁盘满),内存态仍生效。
+pub fn save_sidebar_mode(mode: SidebarMode) {
+    let Some(path) = ui_state_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut state = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let value = match mode {
+        SidebarMode::Full => "full",
+        SidebarMode::Compact => "compact",
+        SidebarMode::Hidden => "hidden",
+    };
+    state["sidebar_mode"] = serde_json::Value::String(value.to_string());
+    if let Ok(body) = serde_json::to_vec_pretty(&state) {
+        let _ = std::fs::write(&path, body);
+    }
 }
 
 /// File icon mapping by extension.
@@ -582,6 +668,12 @@ pub struct App {
     /// Total tokens used this session (prompt + completion), refreshed before
     /// each frame from `agent.token_usage()`. Mirrors Hermes' token counter.
     pub tokens_used: u32,
+    /// Currently-executing tool call (name + start instant), or None when the
+    /// agent is reasoning / waiting between tool calls. Populated from
+    /// `turn_result` events (`Assistant` with non-empty `tool_calls` sets it,
+    /// `Assistant` with `tool_call_id` clears it). Rendered in the thinking
+    /// indicator as "🔧 {name}" so users see what the agent is doing.
+    pub active_tool: Option<(String, std::time::Instant)>,
     /// Session start instant, for the elapsed-time field.
     pub session_start: Option<std::time::Instant>,
     /// Optional thinking start time (when the agent is processing). Set before
@@ -604,8 +696,11 @@ pub struct App {
     /// Whether the task tree sidebar section is collapsed.
     #[allow(dead_code)]
     pub task_tree_collapsed: bool,
-    /// Whether the sidebar is visible.
-    pub sidebar_visible: bool,
+    /// 侧边栏三态模式。`Full` 渲染 24 列侧栏,`Compact`/`Hidden` 不渲染。
+    /// 与 WebUI 三态 (Full / Compact / Hidden) 对齐;TUI 没有 ActivityBar,
+    /// Compact/Hidden 渲染等价,但保留区分便于未来加迷你图标条。
+    /// 持久化到 `~/.dtcloud-code/ui-state.json`,Ctrl+B / /sidebar / 鼠标点击会写盘。
+    pub sidebar_mode: SidebarMode,
     /// Whether the bottom panel is visible.
     pub bottom_panel_visible: bool,
     /// Active bottom panel tab.
@@ -616,9 +711,6 @@ pub struct App {
     pub status_state: StatusState,
     /// Animation frame counter for visual effects (e.g. thinking dots).
     pub animation_frame: u8,
-    /// Optional slide animation for panel transitions.
-    #[allow(dead_code)]
-    pub slide_animation: Option<SlideAnimation>,
     /// Project name extracted from cwd.
     pub project_name: String,
     /// File explorer search filter query.
@@ -646,6 +738,17 @@ impl Default for App {
 }
 
 impl App {
+    /// 设置侧边栏模式并持久化。
+    /// 所有变更入口(Ctrl+B、/sidebar、Ctrl+Shift E/F、鼠标点击)都走这个方法,
+    /// 保证 UI 与磁盘同步更新。
+    pub fn set_sidebar_mode(&mut self, mode: SidebarMode) {
+        if mode == self.sidebar_mode {
+            return;
+        }
+        self.sidebar_mode = mode;
+        save_sidebar_mode(mode);
+    }
+
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
@@ -669,6 +772,7 @@ impl App {
             model_name: String::new(),
             cwd: String::new(),
             tokens_used: 0,
+            active_tool: None,
             session_start: None,
             thinking_at: None,
             git_branch: String::new(),
@@ -677,13 +781,12 @@ impl App {
             help_panel: HelpPanel::new(),
             task_tree: HashMap::new(),
             task_tree_collapsed: true,
-            sidebar_visible: true,
+            sidebar_mode: load_sidebar_mode(),
             bottom_panel_visible: false,
             bottom_panel_tab: BottomPanelTab::Terminal,
             theme: Theme::Dark,
             status_state: StatusState::Ready,
             animation_frame: 0,
-            slide_animation: None,
             project_name: String::new(),
             file_search_query: String::new(),
             file_explorer_loading: false,
@@ -844,5 +947,27 @@ impl App {
             .collect();
         paths.sort();
         self.all_files = paths;
+    }
+}
+
+#[cfg(test)]
+mod sidebar_tests {
+    use super::{parse_sidebar_mode, SidebarMode};
+
+    #[test]
+    fn sidebar_mode_cycles_through_all_states() {
+        assert_eq!(SidebarMode::Full.cycle(), SidebarMode::Compact);
+        assert_eq!(SidebarMode::Compact.cycle(), SidebarMode::Hidden);
+        assert_eq!(SidebarMode::Hidden.cycle(), SidebarMode::Full);
+    }
+
+    #[test]
+    fn sidebar_mode_parser_accepts_structured_json() {
+        assert_eq!(
+            parse_sidebar_mode(r#"{ "sidebar_mode": "compact", "other": true }"#),
+            Some(SidebarMode::Compact)
+        );
+        assert_eq!(parse_sidebar_mode("not-json"), None);
+        assert_eq!(parse_sidebar_mode(r#"{"sidebar_mode":"wide"}"#), None);
     }
 }

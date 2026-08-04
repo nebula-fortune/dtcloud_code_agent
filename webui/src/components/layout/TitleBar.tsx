@@ -8,11 +8,28 @@ interface TitleBarProps {
   onThemeToggle: () => void;
   modeBusy?: boolean;
   model?: string;
+  sidebarVisible: boolean;
+  onToggleSidebar: () => void;
 }
 
-export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, modeBusy = false }: TitleBarProps) {
+export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, modeBusy = false, sidebarVisible, onToggleSidebar }: TitleBarProps) {
   return (
     <header className="flex items-center gap-3 px-4 h-12 bg-surface-2 border-b border-border shrink-0 select-none">
+      {/* Sidebar toggle (mirrors Ctrl+B) — gives mouse users a visible entry point. */}
+      <button
+        onClick={onToggleSidebar}
+        title="切换侧边栏状态 (Ctrl+B)"
+        aria-label="切换侧边栏状态"
+        aria-pressed={sidebarVisible}
+        className={`p-1.5 rounded transition-colors ${
+          sidebarVisible
+            ? "text-content bg-surface-3 hover:bg-surface"
+            : "text-muted hover:text-content hover:bg-surface-3"
+        }`}
+      >
+        <Icon name="panelLeft" size={18} />
+      </button>
+
       {/* Logo */}
       <div className="flex items-center gap-2 shrink-0">
         <div

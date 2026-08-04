@@ -5,8 +5,8 @@ use crate::tui::format::{
     wrap_simple,
 };
 use crate::tui::state::{
-    file_icon, file_name, App, BottomPanelTab, ChangesView, ChatEntry, Mode, TaskNode, TaskStatus,
-    Theme,
+    file_icon, file_name, App, BottomPanelTab, ChangesView, ChatEntry, Mode, SidebarMode, TaskNode,
+    TaskStatus, Theme,
 };
 use crate::tui::theme;
 use crate::tui::widgets;
@@ -44,10 +44,15 @@ type Word = (Vec<Cell>, usize, bool);
 /// │ 底部状态条 (1行): 状态·tokens·耗时·分支·模式  │
 /// └───────────────────────────────────────────────┘
 /// ```
-/// 左侧边栏在窄终端(<100列)或隐藏时自动隐藏，回退到纯竖向布局。
+/// 左侧边栏在窄终端(<100列)或非 Full 模式时自动隐藏，回退到纯竖向布局。
 pub fn render(f: &mut Frame, app: &App) {
     let area = f.area();
-    let narrow = area.width < 100 || !app.sidebar_visible;
+
+    let sidebar_w = if app.sidebar_mode.renders_sidebar() {
+        24
+    } else {
+        0
+    };
 
     // ── 主纵向分割: 标题(1) + 主体(min) + 输入(4) + 底部面板(可选) + 状态(1) ──
     let mut constraints = vec![
@@ -70,14 +75,14 @@ pub fn render(f: &mut Frame, app: &App) {
 
     render_title_bar(f, app, outer[0]);
 
-    if narrow {
-        // 窄屏: 仅聊天，无侧边栏
+    if area.width < 100 || sidebar_w == 0 {
+        // 窄屏或侧栏完全收起: 仅聊天
         render_chat(f, app, outer[1]);
     } else {
-        // 宽屏: 左侧边栏(24列) + 聊天
+        // 宽屏 + 侧栏可见(或动画展开中): 侧栏(sidebar_w 列) + 聊天
         let body = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(24), Constraint::Min(3)])
+            .constraints([Constraint::Length(sidebar_w), Constraint::Min(3)])
             .split(outer[1]);
         render_sidebar(f, app, body[0]);
         render_chat(f, app, body[1]);
@@ -135,7 +140,7 @@ fn render_chat(f: &mut Frame, app: &App, area: Rect) {
             }
             ChatEntry::Assistant { content, ts } => {
                 lines.push(message_header(
-                    "助手",
+                    "DTCloud 编程智能体小助手",
                     ts,
                     theme::role_assistant(),
                     inner_width,
@@ -456,6 +461,20 @@ fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     let model_w = UnicodeWidthStr::width(model.as_str());
 
     let mut spans: Vec<Span> = Vec::new();
+
+    // ── 侧边栏切换指示符 (列 0-3,鼠标点击触发 Ctrl+B 同效) ──
+    // 视觉反馈当前模式:Full=亮品牌色 + [≡],Compact=[▤],Hidden=[ ]。
+    let (sidebar_glyph, sidebar_color) = match app.sidebar_mode {
+        SidebarMode::Full => ("[≡] ", theme::brand()),
+        SidebarMode::Compact => ("[▤] ", theme::dim()),
+        SidebarMode::Hidden => ("[ ] ", theme::dim()),
+    };
+    spans.push(Span::styled(
+        sidebar_glyph,
+        Style::default()
+            .fg(sidebar_color)
+            .add_modifier(Modifier::BOLD),
+    ));
 
     // 品牌
     spans.push(Span::styled(
@@ -1065,18 +1084,30 @@ fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'sta
     ])
 }
 
-/// Thinking indicator: "🤔 思考中... 0:05" with elapsed time.
-fn render_thinking_line(start_time: &std::time::Instant, _app: &App) -> Line<'static> {
+/// Thinking indicator: 活动 tool 名 + elapsed,用户实时知道 agent 当前阶段。
+/// - 有 active_tool:"🔧 {name} 0:05"(青色,聚焦当前任务)
+/// - 无 active_tool:"🤔 思考中... 0:05"(黄色,纯推理阶段)
+fn render_thinking_line(start_time: &std::time::Instant, app: &App) -> Line<'static> {
     let elapsed = start_time.elapsed();
     let time_str = if elapsed.as_secs() < 60 {
         format!("0:{:02}", elapsed.as_secs())
     } else {
         format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
     };
-    Line::from(vec![
-        Span::styled("🤔 思考中...", Style::default().fg(Color::Yellow)),
-        Span::styled(time_str, Style::default().fg(Color::Yellow)),
-    ])
+    let (label, label_color) = match &app.active_tool {
+        Some((name, tool_started)) => {
+            let t = tool_started.elapsed();
+            let tool_str = if t.as_secs() < 60 {
+                format!("0:{:02}", t.as_secs())
+            } else {
+                format!("{}:{:02}", t.as_secs() / 60, t.as_secs() % 60)
+            };
+            (format!("🔧 {name} {tool_str}"), Color::Cyan)
+        }
+        None => (format!("🤔 思考中... {time_str}"), Color::Yellow),
+    };
+
+    Line::from(Span::styled(label, Style::default().fg(label_color)))
 }
 
 /// Task chain event line: `[task abc-123] ⏳ running — install postgresql`

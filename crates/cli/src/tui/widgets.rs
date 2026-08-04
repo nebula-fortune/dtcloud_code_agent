@@ -37,6 +37,10 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
             "/mode [build|plan|auto|yolo]",
             "切换沙箱/审批模式 (Shift+Tab 循环)",
         ),
+        (
+            "/sidebar [full|compact|hidden|toggle]",
+            "侧边栏三态循环 (Ctrl+B 同效,持久化)",
+        ),
         ("/agent [名称]", "切换内置代理身份"),
         ("/effort [low|med|high]", "设置推理强度"),
         ("/model [名称|auto]", "切换模型 (/model auto 启用自动路由)"),

@@ -9,6 +9,12 @@ export interface ToolAnnotation {
   label: string;
   type: "call" | "result";
   success?: boolean;
+  /** 调用开始时间戳(Date.now),仅 call 时有值,用于实时显示运行中工具的耗时。
+   * result 时由 useChat 计算出 duration 后回填,前端可读 a.startedAt 和
+   * Date.now() 差值渲染。*/
+  startedAt?: number;
+  /** 工具执行耗时(毫秒),result 时由 useChat 填入。 */
+  durationMs?: number;
 }
 
 export type StreamEvent =

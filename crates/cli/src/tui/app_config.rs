@@ -165,28 +165,36 @@ impl Drop for TerminalGuard {
 }
 
 /// Run a single agent turn and capture transcript entries.
-pub(crate) async fn run_agent_turn(
+pub(crate) async fn run_agent_turn<F>(
     agent: &mut dtcloud_code_core::agent::Agent,
     input: &str,
-) -> anyhow::Result<Vec<ChatEntry>> {
+    mut on_event: F,
+) -> anyhow::Result<Vec<ChatEntry>>
+where
+    F: FnMut(&dtcloud_code_core::agent::StreamEvent),
+{
     // Mode-specific tool-registry and system-prompt are applied by the caller
     // before invoking this function; here we just drive one agent turn.
     //
-    // Attach a SINK chunk sender so the agent treats this as a streaming
+    // Attach a chunk sender so the agent treats this as a streaming
     // context (serve/TUI): without one, the agent streams the model's text
     // deltas via `eprint!` straight to stderr. Inside the alternate-screen
-    // TUI, stderr writes land on the same terminal surface and overwrite the
-    // rendered frame — the AI text then bleeds across both the chat area and
-    // the input box. We drain the events here (the TUI renders only the final
-    // assistant message after the turn, fetched from the session below);
-    // their sole purpose is to suppress the stderr path. Restore the previous
-    // sender afterward so we don't disturb any caller-managed state.
-    let (sink_tx, mut sink_rx) =
+    // TUI, stderr writes land on the same terminal surface. Consume events
+    // concurrently so callers can update progress while tools are running.
+    let (event_tx, mut event_rx) =
         tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
-    let prev_sender = agent.swap_chunk_sender(Some(sink_tx));
-    let result = agent.run(input).await;
-    // Drain any queued events so the channel drops cleanly, then restore.
-    while sink_rx.try_recv().is_ok() {}
+    let prev_sender = agent.swap_chunk_sender(Some(event_tx));
+    let mut run = Box::pin(agent.run(input));
+    let result = loop {
+        tokio::select! {
+            result = &mut run => break result,
+            Some(event) = event_rx.recv() => on_event(&event),
+        }
+    };
+    drop(run);
+    while let Ok(event) = event_rx.try_recv() {
+        on_event(&event);
+    }
     agent.swap_chunk_sender(prev_sender);
     let mut entries = Vec::new();
 
