@@ -58,6 +58,10 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// output files (edit_file, apply_patch, write_file) that need a wider
 /// mode so collaborators can read them, or for future callers that want
 /// `0o644` deliberately.
+/// 注：`mode` 仅在 Unix（`#[cfg(unix)]`）分支用于设置文件权限；Windows 下
+/// 无文件权限概念，该参数不参与逻辑。`#[allow(unused_variables)]` 抑制
+/// Windows 编译时的 "unused variable" 警告。
+#[allow(unused_variables)]
 pub fn atomic_write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     let parent = path.parent().map(Path::to_path_buf).unwrap_or_else(|| {
         // `Path::new("name")` has no parent — fall back to the current
