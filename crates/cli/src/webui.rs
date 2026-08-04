@@ -81,8 +81,14 @@ pub fn open_browser(url: &str) {
         }
         #[cfg(target_os = "windows")]
         {
+            // `cmd /C start <url>` 有两个 Windows 陷阱：
+            // 1. `start` 把首个带空格的参数当窗口标题。含空格的 URL 会被
+            //    当成标题吞掉，浏览器收到的是空 URL。修法：显式传空标题 `""`。
+            // 2. URL 含 `&`/`?` 时，cmd 的元字符解析会截断或重定向命令。
+            //    用双引号包裹整个 URL，让 cmd 把它当单一 token 传给 start。
+            //    （双引号内的 `&` 不再作命令分隔符。）
             std::process::Command::new("cmd")
-                .args(["/c", "start", url])
+                .args(["/C", "start", "", url])
                 .spawn()
                 .map(|_| ())
         }

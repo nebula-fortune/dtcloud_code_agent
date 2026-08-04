@@ -5,7 +5,7 @@
 //! `make doctor` scripts.
 //!
 //! Checks currently run (in order):
-//! 1. **$HOME** — set + writable
+//! 1. **$HOME** — set + writable（Windows 下回退 `%USERPROFILE%`）
 //! 2. **Config file** — `~/.dtcloud-code/config.toml` exists and parses
 //! 3. **Credentials** — `~/.dtcloud-code/credentials` exists with at
 //!    least one `*_API_KEY` entry, mode 0o600
@@ -67,11 +67,13 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 fn check_home() -> anyhow::Result<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        anyhow::bail!("$HOME is not set");
+    // 跨平台解析 home：$HOME 优先，Windows 原生环境回退 %USERPROFILE%。
+    // 复用 core 的统一逻辑，避免 doctor 和数据目录解析口径不一致。
+    let Some(home) = dtcloud_code_core::util::home_dir() else {
+        anyhow::bail!("$HOME is not set (and %USERPROFILE% on Windows)");
     };
     if !home.exists() {
-        anyhow::bail!("$HOME={} does not exist", home.display());
+        anyhow::bail!("home dir {} does not exist", home.display());
     }
     // Probe writability with a temp file (read-only check is too lax).
     let probe = home.join(".dtcode-write-probe");
@@ -179,6 +181,17 @@ fn check_sessions_db(home: &std::path::Path) -> u32 {
 fn check_usage_log_dir(home: &std::path::Path) -> u32 {
     let dir = home.join(".dtcloud-code");
     let probe = dir.join(".dtcode-write-probe");
+    // 首次运行时 .dtcloud-code 尚不存在。程序别处写 usage.jsonl 时会自己
+    // create_dir_all，doctor 应模拟同样的"能创建并写入"语义，否则在干净
+    // 机器上对一个不存在的目录直接 write 探测会报 ENOENT/os error 3
+    // （Windows 尤其严格），误判为不可写。
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        println!(
+            "\x1b[31m✖\x1b[0m Usage log dir: {} not creatable: {e}",
+            dir.display()
+        );
+        return 1;
+    }
     match std::fs::write(&probe, b"") {
         Ok(_) => {
             let _ = std::fs::remove_file(&probe);

@@ -137,29 +137,44 @@ fn with_bak_suffix(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Resolve `$HOME/.dtcloud-code` for callers that need a writable data
-/// directory (sessions.db, memory.db, usage.jsonl, scaffold state, ...).
+/// Resolve the user's home directory across platforms.
 ///
-/// Returns `Some(path)` when `$HOME` is set and non-empty. Returns `None`
-/// and emits a single `tracing::warn!` when `$HOME` is unset or empty —
-/// callers then decide whether to skip the operation (e.g. quota log:
-/// no-op is fine) or to hard-fail (e.g. session_store: agent can't run
-/// without sessions.db so it panics with a clear message).
+/// 查找顺序：`$HOME` 优先（Unix 通用，Windows 下 Git Bash/MSYS/WSL 也会设）；
+/// `$HOME` 缺失或为空时，Windows 回退到 `%USERPROFILE%`（原生 cmd/PowerShell
+/// 环境下 `$HOME` 通常不存在，`USERPROFILE` 才是用户主目录的标准位置）。
 ///
-/// We deliberately do NOT silently fall back to `.` (the process's cwd).
-/// Doing so drops the user's data into whatever directory the agent was
-/// launched from, which is almost always the project they're working on —
-/// that leakage is worse than a noisy failure. Centralizing the lookup
-/// here keeps all four call sites in lock-step.
+/// 注意：刻意**不**回退到进程 cwd。把用户数据写进 agent 启动时的任意目录
+/// （几乎总是用户正在开发的项目）比报错更糟。`USERPROFILE` 不是 cwd，是
+/// Windows 上与 `$HOME` 语义等价的用户主目录，回退到它是正确行为。
+///
+/// 返回 `None`（并打一条 `tracing::warn!`）当两个变量都没有，由调用方决定
+/// 是跳过（如 quota log）还是硬失败（如 session_store 没 sessions.db 跑不起来）。
 #[must_use]
-pub fn dtcloud_data_dir() -> Option<PathBuf> {
-    match std::env::var_os("HOME") {
-        Some(h) if !h.is_empty() => Some(PathBuf::from(h).join(".dtcloud-code")),
-        _ => {
-            tracing::warn!("$HOME unset; dtcloud data dir disabled");
-            None
+pub fn home_dir() -> Option<PathBuf> {
+    if let Some(h) = std::env::var_os("HOME") {
+        if !h.is_empty() {
+            return Some(PathBuf::from(h));
         }
     }
+    // Windows 原生环境（cmd/PowerShell）下 $HOME 一般不存在，回退 USERPROFILE。
+    if let Some(u) = std::env::var_os("USERPROFILE") {
+        if !u.is_empty() {
+            return Some(PathBuf::from(u));
+        }
+    }
+    tracing::warn!("neither $HOME nor %USERPROFILE% set; home dir disabled");
+    None
+}
+
+/// Resolve `<home>/.dtcloud-code` for callers that need a writable data
+/// directory (sessions.db, memory.db, usage.jsonl, scaffold state, ...).
+///
+/// 基于 [`home_dir()`]；当 home 无法解析时返回 `None`（见其文档）。
+/// 调用方决定是跳过操作（如 quota log: no-op 即可）还是硬失败（如
+/// session_store 没 sessions.db 跑不起来，直接 panic 并给清晰报错）。
+#[must_use]
+pub fn dtcloud_data_dir() -> Option<PathBuf> {
+    home_dir().map(|h| h.join(".dtcloud-code"))
 }
 
 /// Strip API keys, Bearer tokens, and `KEY=`/`TOKEN=`/`SECRET=` env-style
@@ -709,13 +724,17 @@ mod tests {
         // bash::dirs_like_bg_dir). This helper funnels them all through a
         // single, loudly-warned lookup.
         //
-        // `#[serial]` (via `serial_test`) — the `$HOME` mutation races
-        // with any other test in the workspace that reads `$HOME`
-        // (e.g. `feishu_creds_resolve_from_env` reads
+        // `#[serial]` (via `serial_test`) — the `$HOME`/`$USERPROFILE`
+        // mutation races with any other test in the workspace that reads
+        // them (e.g. `feishu_creds_resolve_from_env` reads
         // `FEISHU_*_FROM_ENV` env vars). Without serial scoping, the
         // crate-level test runner in parallel mode occasionally sees a
-        // blanked `$HOME` between two unrelated tests.
-        let prev = std::env::var_os("HOME");
+        // blanked value between two unrelated tests.
+        //
+        // 必须**同时**清掉 HOME 和 USERPROFILE：Windows 下 dtcloud_data_dir
+        // 会从 USERPROFILE 回退，只清 HOME 测不出"真没有 home"的情况。
+        let prev_home = std::env::var_os("HOME");
+        let prev_userprofile = std::env::var_os("USERPROFILE");
         // SAFETY: hermetic single-process test isolation. `std::env`
         // mutation is unsafe in 2024+; we save+restore and keep the
         // unsafe block minimal. The `#[serial]` attribute above gives
@@ -723,16 +742,22 @@ mod tests {
         // test.
         unsafe {
             std::env::remove_var("HOME");
+            std::env::remove_var("USERPROFILE");
         }
         let got = dtcloud_data_dir();
-        if let Some(p) = prev.as_ref() {
+        if let Some(p) = prev_home.as_ref() {
             unsafe {
                 std::env::set_var("HOME", p);
             }
         }
+        if let Some(p) = prev_userprofile.as_ref() {
+            unsafe {
+                std::env::set_var("USERPROFILE", p);
+            }
+        }
         assert!(
             got.is_none(),
-            "HOME unset -> dtcloud_data_dir must return None, not fall back to cwd"
+            "HOME and USERPROFILE both unset -> dtcloud_data_dir must return None, not fall back to cwd"
         );
     }
 
@@ -766,13 +791,16 @@ mod tests {
     fn dtcloud_data_dir_returns_none_when_home_empty() {
         // An empty HOME string is treated as unset — empty is as
         // nonsensical as missing for our purposes (home-dir-shaped paths
-        // can't be derived from `""`).
-        let prev = std::env::var_os("HOME");
+        // can't be derived from `""`).此时应回退 USERPROFILE；只有
+        // USERPROFILE 也没设时才返回 None。本测试把两者都清空以验证该路径。
+        let prev_home = std::env::var_os("HOME");
+        let prev_userprofile = std::env::var_os("USERPROFILE");
         unsafe {
             std::env::set_var("HOME", "");
+            std::env::remove_var("USERPROFILE");
         }
         let got = dtcloud_data_dir();
-        if let Some(p) = prev {
+        if let Some(p) = prev_home {
             unsafe {
                 std::env::set_var("HOME", p);
             }
@@ -781,9 +809,52 @@ mod tests {
                 std::env::remove_var("HOME");
             }
         }
+        if let Some(p) = prev_userprofile {
+            unsafe {
+                std::env::set_var("USERPROFILE", p);
+            }
+        }
         assert!(
             got.is_none(),
-            "HOME empty -> dtcloud_data_dir must return None"
+            "HOME empty and USERPROFILE unset -> dtcloud_data_dir must return None"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn dtcloud_data_dir_falls_back_to_userprofile_on_windows() {
+        // Windows 原生环境（cmd/PowerShell）下 $HOME 通常不存在，
+        // dtcloud_data_dir 应回退到 %USERPROFILE%。HOME 优先级仍最高。
+        let prev_home = std::env::var_os("HOME");
+        let prev_userprofile = std::env::var_os("USERPROFILE");
+        unsafe {
+            std::env::remove_var("HOME");
+            std::env::set_var("USERPROFILE", "/tmp/fake-userprofile");
+        }
+        let got = dtcloud_data_dir();
+        if let Some(p) = prev_home {
+            unsafe {
+                std::env::set_var("HOME", p);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("HOME");
+            }
+        }
+        if let Some(p) = prev_userprofile {
+            unsafe {
+                std::env::set_var("USERPROFILE", p);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("USERPROFILE");
+            }
+        }
+        let p = got.expect("HOME unset + USERPROFILE set -> must fall back to USERPROFILE");
+        assert_eq!(
+            p,
+            std::path::PathBuf::from("/tmp/fake-userprofile").join(".dtcloud-code"),
+            "HOME unset 时必须回退 USERPROFILE，而不是返回 None"
         );
     }
 
