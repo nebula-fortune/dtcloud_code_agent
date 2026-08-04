@@ -374,7 +374,7 @@ export function useChat(sessionId: string) {
         stopTimer();
       }
     },
-    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleAnnotationsCommit, cancelAnnotationsCommit, resetStreamingBuffers]
+    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleAnnotationsCommit, cancelAnnotationsCommit, scheduleActiveToolCommit, resetStreamingBuffers]
   );
 
   // Mirror the latest `send` binding into `sendRef` so the drain effect can

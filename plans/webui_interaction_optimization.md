@@ -41,3 +41,16 @@
 - `git diff --check`：通过。
 - Chromium 截图：1440x900、390x844 均通过，无主内容、状态条、输入区或导航遮挡。
 - 本轮 P0、P1、P2 共 14 项，已核销 14 项。桌面端 3 个后续事项不计入本轮完成率。
+
+## 2026-08-04 续作核销
+
+- [x] WebUI 与 TUI 侧边栏统一为 Full / Compact / Hidden 三态，并持久化用户选择。
+- [x] TUI 工具执行状态改由实时 `StreamEvent` 驱动，支持连续多个工具按调用 ID 切换。
+- [x] 侧边栏持久化改为结构化 JSON 解析，拒绝损坏值并保留状态文件其他字段。
+- [x] MiniMax-M3 / MiMo 供应商预设与能力卡补齐；MiniMax-M3 上下文按官方模型概览校正为 1M。
+- [x] WebUI 本地状态补 3 项测试，TUI 三态和活动工具队列补 4 项测试。
+- [x] `npm run test`：7 个测试文件、30 项测试通过。
+- [x] `npm run lint`：通过，无错误或警告。
+- [x] `npm run build`、`cargo check -p dtcloud-code-cli -p dtcloud-code-core`、触及文件 `rustfmt --check`、`git diff --check` 通过。
+- [x] `cargo test -p dtcloud-code-core`：729 项单元测试、4 项集成测试通过，2 项文档测试按定义忽略。
+- [ ] `cargo test -p dtcloud-code-cli`：除既有 `task_run_subprocess_exits_after_sigint` 外均通过；该测试单独重跑仍在 1 秒退出期限后失败，与本轮修改无代码交集，需单独修复任务运行的 SIGINT 退出路径。

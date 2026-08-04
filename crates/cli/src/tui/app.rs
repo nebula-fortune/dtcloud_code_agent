@@ -2116,3 +2116,61 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     // 终端还原由 _guard 的 Drop 保证。
     Ok(())
 }
+
+#[cfg(test)]
+mod active_tool_tests {
+    use super::{update_active_tool, App, VecDeque};
+    use dtcloud_code_core::agent::StreamEvent;
+
+    fn tool_call(name: &str, id: &str) -> StreamEvent {
+        StreamEvent::ToolCall {
+            name: name.to_string(),
+            id: id.to_string(),
+            arguments: "{}".to_string(),
+        }
+    }
+
+    fn tool_result(name: &str, id: &str) -> StreamEvent {
+        StreamEvent::ToolResult {
+            name: name.to_string(),
+            id: id.to_string(),
+            result: String::new(),
+            success: true,
+        }
+    }
+
+    #[test]
+    fn active_tool_advances_through_parallel_calls() {
+        let mut app = App::new();
+        let mut pending = VecDeque::new();
+
+        update_active_tool(&mut app, &mut pending, &tool_call("read_file", "1"));
+        update_active_tool(&mut app, &mut pending, &tool_call("bash", "2"));
+        assert_eq!(
+            app.active_tool.as_ref().map(|(name, _)| name.as_str()),
+            Some("read_file")
+        );
+
+        update_active_tool(&mut app, &mut pending, &tool_result("read_file", "1"));
+        assert_eq!(
+            app.active_tool.as_ref().map(|(name, _)| name.as_str()),
+            Some("bash")
+        );
+
+        update_active_tool(&mut app, &mut pending, &tool_result("bash", "2"));
+        assert!(app.active_tool.is_none());
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn done_clears_all_pending_tools() {
+        let mut app = App::new();
+        let mut pending = VecDeque::new();
+        update_active_tool(&mut app, &mut pending, &tool_call("bash", "1"));
+
+        update_active_tool(&mut app, &mut pending, &StreamEvent::Done);
+
+        assert!(app.active_tool.is_none());
+        assert!(pending.is_empty());
+    }
+}
