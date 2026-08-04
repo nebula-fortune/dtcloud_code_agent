@@ -24,6 +24,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_icon();
     }
+    // 指示 build.rs 重跑时机：webui 源文件或图标变化时才重新编译。
+    // （放在函数体顶层，避免下面的 early return 跳过它。）
+    println!("cargo:rerun-if-changed=build.rs");
 
     // Path to the webui frontend directory (relative to workspace root).
     // build.rs runs from `crates/cli/`, so we go up two levels.
@@ -64,31 +67,46 @@ fn main() {
         .unwrap_or_default();
     if !node_modules.exists() || !workspace_modules.exists() {
         println!("cargo:warning=webui/ running npm install...");
-        let status = Command::new("npm")
-            .arg("install")
-            .arg("--prefix")
-            .arg(&webui_dir)
-            .status()
-            .expect("failed to run npm install");
-        if !status.success() {
-            println!("cargo:warning=npm install failed — SPA build skipped. Inline HTML fallback will be used.");
-            return;
+        // Windows 上 npm 是 .cmd 批处理脚本，std::Command 不会自动按 PATHEXT
+        // 解析后缀，必须经 `cmd /C` 调用，否则 NotFound 直接 panic。
+        // 注意：不用 `--prefix <path>` 传路径——路径含空格/中文时与 cmd /C 的
+        // 引号处理冲突，改用 current_dir 在目标目录执行，参数里完全不出现路径。
+        let status = run_npm(&webui_dir, &["install"]);
+        match status {
+            Ok(s) if s.success() => {}
+            Ok(s) => {
+                println!(
+                    "cargo:warning=npm install exited with {s:?} — SPA build skipped. \
+                     Inline HTML fallback will be used."
+                );
+                return;
+            }
+            Err(e) => {
+                println!(
+                    "cargo:warning=failed to run npm install ({e}) — SPA build skipped. \
+                     Install Node.js or run `npm install` in webui/ manually. \
+                     Inline HTML fallback will be used."
+                );
+                return;
+            }
         }
     }
 
     // Run npm run build.
     println!("cargo:warning=webui/ building SPA frontend...");
-    let status = Command::new("npm")
-        .arg("run")
-        .arg("build")
-        .arg("--prefix")
-        .arg(&webui_dir)
-        .status()
-        .expect("failed to run npm build");
-
-    if !status.success() {
-        println!("cargo:warning=npm run build failed — SPA bundle may be stale.");
-        return;
+    let status = run_npm(&webui_dir, &["run", "build"]);
+    match status {
+        Ok(s) if s.success() => {}
+        Ok(s) => {
+            println!("cargo:warning=npm run build exited with {s:?} — SPA bundle may be stale.");
+            return;
+        }
+        Err(e) => {
+            println!(
+                "cargo:warning=failed to run npm build ({e}) — SPA bundle may be stale."
+            );
+            return;
+        }
     }
 
     println!("cargo:warning=webui/ SPA build complete.");
@@ -96,13 +114,20 @@ fn main() {
 
 /// Embed `assets/dtcode.ico` into the Windows .exe as the RT_ICON resource.
 ///
-/// 跳过 winres crate，直接用 `x86_64-w64-mingw32-windres` 把 .ico 编成 COFF
-/// `.res` 对象文件，再用 `cargo:rustc-link-arg=...` 把它链进 .exe。
-/// 优点：调用链完全可控（绕过 winres 自己的工具探测），失败信息明确。
+/// 两条路径，按构建模式自动选择：
 ///
-/// 注意：函数本体不带 `#[cfg(windows)]`，因为 build.rs 编译在 HOST 上；
-/// 交叉编译到 windows 时本函数也会编译但通过 `CARGO_CFG_TARGET_OS` 守护
-/// 只在目标为 windows 时实际调用。
+/// - **原生 Windows 构建**（build.rs 本身编译在 Windows 上，即 `cfg!(windows)` 为真）
+///   走 `winres` crate。winres 内部会自动探测 MSVC 的 `rc.exe`（含 VS Build Tools
+///   环境），不需要 windres，也不需要把 rc.exe 放进全局 PATH。这是
+///   `cargo build` 在 Windows 开发机上的正常路径。
+///
+/// - **交叉编译**（host=Linux/macOS, target=windows）winres 不可用（它依赖
+///   目标机的 rc.exe），改用 `x86_64-w64-mingw32-windres` 把 .ico 经 .rc 编成
+///   COFF .res 对象文件链进 PE 镜像。这是 CI/release 构建路径。
+///
+/// 注意：build.rs 里的 `#[cfg(windows)]` / `cfg!(windows)` 评估的是 **HOST**
+/// （运行 build.rs 的机器），不是 TARGET。所以用 `cfg!(windows)` 判断"是否
+/// 原生构建"，用 `CARGO_CFG_TARGET_OS` 判断"目标是否 windows"，两者配合。
 fn embed_windows_icon() {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
     let icon_path = Path::new(&manifest_dir)
@@ -119,6 +144,38 @@ fn embed_windows_icon() {
         return;
     }
 
+    // 图标源变化时重跑 build.rs。
+    println!("cargo:rerun-if-changed={}", icon_path.display());
+
+    if cfg!(windows) {
+        // 原生 Windows 构建：交给 winres（自动找 rc.exe）。
+        embed_icon_winres(&icon_path);
+    } else {
+        // 交叉编译（Linux/macOS → windows）：用 windres。
+        embed_icon_windres(&icon_path);
+    }
+}
+
+/// 原生 Windows 构建路径：通过 `winres` crate 调用 MSVC `rc.exe`。
+fn embed_icon_winres(icon_path: &Path) {
+    let mut res = winres::WindowsResource::new();
+    res.set_icon_with_id(&icon_path.to_string_lossy(), "IDI_ICON1");
+    if let Err(e) = res.compile() {
+        println!(
+            "cargo:warning=winres compile failed ({e}); icon not embedded. \
+             Ensure Windows SDK / rc.exe is available (e.g. VS Build Tools)."
+        );
+        return;
+    }
+    println!(
+        "cargo:warning=embedded Windows icon from {} via winres (rc.exe)",
+        icon_path.display()
+    );
+}
+
+/// 交叉编译路径：host=Linux/macOS，target=windows。用 MinGW windres 把
+/// .ico（经 .rc 脚本）编成 COFF .res，再作为对象文件链进 PE。
+fn embed_icon_windres(icon_path: &Path) {
     // 探测 windres：Debian/Ubuntu mingw-w64 包装成 target-prefixed 名字，
     // 其他发行版 / 自编译可能用裸名 `windres`。
     let windres = ["x86_64-w64-mingw32-windres", "windres"]
@@ -173,14 +230,59 @@ fn embed_windows_icon() {
     }
 }
 
+/// 在 `cwd` 目录下运行 `npm <args...>`。
+///
+/// Windows 上 npm 是 `.cmd` 批处理脚本，`std::process::Command::new("npm")`
+/// 不会按 PATHEXT 解析后缀，会直接 NotFound。标准做法是经 `cmd /C npm ...`
+/// 调用，让 cmd.exe 负责后缀解析。非 Windows 直接 exec npm。
+///
+/// 用 `current_dir` 切换工作目录而不是 `npm --prefix <path>`：路径含空格/中文
+/// 时，`--prefix` 的参数与 `cmd /C` 的引号处理会冲突（npm 收到带引号的字面
+/// 路径），current_dir 则完全不把路径放进命令行，最稳。
+fn run_npm(cwd: &Path, args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    if cfg!(target_os = "windows") {
+        // 把参数拼成单行交给 cmd /C。这里 args 不含路径（见上），不会有空格，
+        // 无需特殊引号处理。
+        let mut line = String::from("npm");
+        for a in args {
+            line.push(' ');
+            line.push_str(a);
+        }
+        Command::new("cmd")
+            .current_dir(cwd)
+            .arg("/C")
+            .arg(line)
+            .status()
+    } else {
+        Command::new("npm").current_dir(cwd).args(args).status()
+    }
+}
+
 /// `which` 的最小实现：在 PATH 中找可执行文件。Rust 1.79+ 没有 `which` crate
 /// 但 std 没有这函数；这里手写一个足够用于 build script。
+///
+/// Windows 上还会尝试 PATHEXT 后缀（`.exe`/`.cmd`/`.bat`），否则裸名匹配
+/// 永远找不到 `npm.cmd` 这类脚本。
 fn which(cmd: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var("PATH").ok()?;
+    // Windows 可执行后缀；非 Windows 为空（只匹配裸名）。
+    let exts_owned: String;
+    let exts: Vec<&str> = if cfg!(windows) {
+        exts_owned = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into());
+        exts_owned.split(';').collect()
+    } else {
+        vec![""]
+    };
     for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(cmd);
-        if candidate.is_file() {
-            return Some(candidate);
+        for ext in &exts {
+            let mut name = cmd.to_string();
+            if !ext.is_empty() && !name.to_ascii_uppercase().ends_with(&ext.to_ascii_uppercase()) {
+                name.push_str(ext);
+            }
+            let candidate = dir.join(&name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     None

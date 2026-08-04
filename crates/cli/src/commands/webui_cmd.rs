@@ -112,8 +112,17 @@ pub async fn webui(
     // Open the browser (against the actual bound address; for non-loopback
     // binds the user is on a remote machine and the open-browser is a
     // no-op signal at best).
-    if is_loopback {
+    // 设 `DTCODE_NO_OPEN_BROWSER=1` 可跳过自动开浏览器（CI / 无头环境 /
+    // 想自己复制 URL 到指定浏览器的场景）。一次性 bootstrap token 会被
+    // 自动打开的浏览器抢先消费，导致手动在另一浏览器粘贴该 token 时
+    // 得到 401——跳过自动打开可避免这个竞争。
+    let skip_browser = std::env::var_os("DTCODE_NO_OPEN_BROWSER")
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(false);
+    if is_loopback && !skip_browser {
         webui::open_browser(&serve_url);
+    } else if skip_browser {
+        eprintln!("  (跳过自动打开浏览器 — DTCODE_NO_OPEN_BROWSER 已设)");
     } else {
         eprintln!(
             "  (跳过自动打开浏览器 — 非 loopback 绑定通常代表远程/容器环境,无法可靠启动浏览器)"
