@@ -48,7 +48,10 @@ fn main() {
 
     // Run npm install if either the local or workspace install is missing.
     let node_modules = webui_dir.join("node_modules");
-    let workspace_modules = webui_dir.parent().map(|p| p.join("node_modules")).unwrap_or_default();
+    let workspace_modules = webui_dir
+        .parent()
+        .map(|p| p.join("node_modules"))
+        .unwrap_or_default();
     if !node_modules.exists() || !workspace_modules.exists() {
         println!("cargo:warning=webui/ running npm install...");
         let status = Command::new("npm")
@@ -74,7 +77,7 @@ fn main() {
         .expect("failed to run npm build");
 
     if !status.success() {
-            println!("cargo:warning=npm run build failed — SPA bundle may be stale.");
+        println!("cargo:warning=npm run build failed — SPA bundle may be stale.");
         return;
     }
 

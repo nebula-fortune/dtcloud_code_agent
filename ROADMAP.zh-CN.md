@@ -14,32 +14,35 @@
 | M6 | `cda8219` | 压缩，协调器，斜杠命令，serve web |
 | 联调 | `7b2054d` | 真实 DeepSeek API 端到端验证通过 |
 | TUI | `181444a` | ratatui + crossterm 终端聊天界面 |
+| **DTCloud 工具链** | `ea94e68` | DTCloud 模块开发工具链（4 工具）+ PostgreSQL + DTCloud-Plus + Flutter |
+| **Agent 优化** | `0d5859a` | reject_tool 去重 / auto_mode 修复 / UTF-8 panic 修复 / session_store 连接复用与竞态修复 |
+| **UI 重设计** | `5d002c5` | TUI 语义配色 + 桌面版 VS Code 风格布局 + 设计令牌系统 |
 | **并发解耦** | `6521fb4..924c4b0` | 异步 IO 扫荡 + `/compact` 三阶段拆锁（summarize 不持锁）+ `SessionManager` 跨会话真并发（P1 core 池 / P2 serve / P3 feishu / P4 chat REPL）。`Agent::run(&mut self)` 全程未改 |
 
 ---
 
-## 差距分析：AtomCode 有而我们缺的
+## 能力对照：AtomCode 差距已补齐
 
-### 🔴 高价值差距（核心能力缺失）
-
-| # | 特性 | AtomCode | 我们 | 价值说明 |
-|---|------|----------|------|----------|
-| 1 | **代码图谱工具 (8个)** | `list_symbols` `read_symbol` `find_references` `trace_callers` `trace_callees` `trace_chain` `file_deps` `blast_radius` | ❌ 无 | **最大差距**。让模型精准定位符号/调用链，不用全量扫描，大型代码库必备 |
-| 2 | **Web 工具 (2个)** | `web_search` `web_fetch` | ❌ 无 | 查文档、查 API、读 issue，日常高频使用 |
-| 3 | **Session 持久化** | `~/.atomcode/sessions/`，`/resume` `/undo` `/compact` `/clear` `/cost` `/session` | ❌ 仅内存 | 长任务中断恢复、上下文回退，生产必备 |
-| 4 | **search_replace 工具** | 批量多行多站点替换 | ❌ 仅 edit_file 单点替换 | 重构/重命名场景刚需 |
-
-### 🟡 中价值差距（体验与生态）
+### 高价值能力
 
 | # | 特性 | AtomCode | 我们 | 价值说明 |
 |---|------|----------|------|----------|
-| 5 | **Skills 系统** | `SKILL.md` + frontmatter，`~/.atomcode/skills/` + `.atomcode/skills/`，`use_skill` 工具 + `$` 菜单 | ❌ 仅基础 slash_command | 可复用工作流（发布、审阅、调试），生态扩展核心 |
-| 6 | **change_dir 工具** | `cd` 切换工作目录 | ❌ 无 | 多项目工作流 |
-| 7 | **auto_fix 工具** | 自动 lint/typecheck → 迭代修复 | ❌ 无 | 自动修错循环，减少人工干预 |
-| 8 | **项目指令文件** | `.atomcode.md` 项目级约定 | ❌ 无 | 让 agent 遵循项目规范（技术栈、代码风格） |
-| 9 | **永久记忆** | 跨 session 持久化记忆 | ❌ 无 | 长期偏好/决策保留 |
-| 10 | **多 Provider 预设** | Claude/OpenAI/DeepSeek/GLM/Qwen/Ollama/SiliconFlow | 仅 OpenAI 兼容 | 国产模型一等公民支持 |
-| 11 | **后台 Session** | `/bg` 多任务并行，16 槽位 | ❌ 无 | 多任务并行，不阻塞主对话 |
+| 1 | **代码图谱工具 (8个)** | `list_symbols` `read_symbol` `find_references` `trace_callers` `trace_callees` `trace_chain` `file_deps` `blast_radius` | ✅ | `crates/tool-codegraph/`，8 工具全注册，另含 LSP 查询能力 |
+| 2 | **Web 工具 (2个)** | `web_search` `web_fetch` | ✅ | `crates/tool-builtin/src/web_fetch.rs` + `web_search.rs` |
+| 3 | **Session 持久化** | SQLite 持久化，`/resume` `/undo` `/compact` `/clear` `/cost` `/sessions` | ✅ | `crates/core/src/session_store.rs` + chat slash commands |
+| 4 | **search_replace 工具** | 批量多行多站点替换 | ✅ | `crates/tool-builtin/src/search_replace.rs` |
+
+### 体验与生态能力
+
+| # | 特性 | AtomCode | 我们 | 价值说明 |
+|---|------|----------|------|----------|
+| 5 | **Skills 系统** | `SKILL.md` + frontmatter，用户与项目技能目录，`use_skill` + `/skill` | ✅ | `crates/core/src/skills.rs` + `tool-builtin/src/use_skill.rs` |
+| 6 | **change_dir 工具** | 切换 agent 工作目录并更新沙箱根目录 | ✅ | `tool-builtin/src/change_dir.rs` |
+| 7 | **auto_fix 工具** | 自动 lint/typecheck 与迭代修复 | ✅ | `tool-builtin/src/auto_fix.rs` |
+| 8 | **项目指令文件** | 多层 `AGENTS.md`，兼容 `CLAUDE.md` 与 `.dtcloud-code.md` | ✅ | `crates/core/src/project_instructions.rs` |
+| 9 | **永久记忆** | SQLite + FTS5 BM25 跨 Session 检索 | ✅ | `crates/core/src/memory.rs` + `crates/memory/` |
+| 10 | **多 Provider 预设** | Claude/DeepSeek/GLM/Qwen/Ollama/SiliconFlow | ✅ | `crates/core/src/provider_presets.rs` + `crates/provider-claude/` |
+| 11 | **后台 Session** | `/bg` 多任务并行与任务管理 | ✅ | `crates/core/src/bg_session.rs` + chat handlers |
 
 ### 🟢 低价值差距（锦上添花）
 

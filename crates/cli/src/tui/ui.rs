@@ -1133,6 +1133,31 @@ fn colorize_diff_line(line: &str) -> Line<'static> {
     Line::from(Span::styled(line.to_string(), style))
 }
 
+/// Build styled lines for the recent-commits log view.
+fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
+    if recent.is_empty() {
+        return vec![Line::from(Span::styled(
+            " 暂无文件变更 — 编辑文件后在此查看",
+            Style::default().fg(theme::dim()),
+        ))];
+    }
+    recent
+        .iter()
+        .enumerate()
+        .map(|(i, change)| {
+            let color = if i % 2 == 0 {
+                theme::role_assistant()
+            } else {
+                Color::White
+            };
+            Line::from(Span::styled(
+                format!("  {}. {}", i + 1, change),
+                Style::default().fg(color),
+            ))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod sidebar_render_tests {
     use super::{render, App, SidebarMode};
@@ -1180,29 +1205,4 @@ mod sidebar_render_tests {
         assert!(screen.contains("⇧^E 聚"), "{screen}");
         assert!(screen.contains("^B 隐"), "{screen}");
     }
-}
-
-/// Build styled lines for the recent-commits log view.
-fn render_log_lines(recent: &[String]) -> Vec<Line<'static>> {
-    if recent.is_empty() {
-        return vec![Line::from(Span::styled(
-            " 暂无文件变更 — 编辑文件后在此查看",
-            Style::default().fg(theme::dim()),
-        ))];
-    }
-    recent
-        .iter()
-        .enumerate()
-        .map(|(i, change)| {
-            let color = if i % 2 == 0 {
-                theme::role_assistant()
-            } else {
-                Color::White
-            };
-            Line::from(Span::styled(
-                format!("  {}. {}", i + 1, change),
-                Style::default().fg(color),
-            ))
-        })
-        .collect()
 }

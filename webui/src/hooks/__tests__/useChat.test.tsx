@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
-import { act, render, renderHook } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { useChat } from "../useChat";
 import { streamChat } from "../../lib/api";
 
@@ -134,7 +134,8 @@ describe("useChat message queue", () => {
 
     // Kick off the first turn without awaiting completion — the stream
     // parks on `released` so `streaming` stays true.
-    act(() => { void result.current.send("first"); });
+    let firstTurn!: Promise<void>;
+    act(() => { firstTurn = result.current.send("first"); });
     await act(async () => { await Promise.resolve(); });
     expect(result.current.streaming).toBe(true);
     expect(result.current.pendingQueue).toEqual([]);
@@ -148,14 +149,18 @@ describe("useChat message queue", () => {
     expect(result.current.pendingQueue).toEqual([]);
 
     // Cleanup so the dangling `released` promise doesn't keep the test alive.
-    controllers[0].release();
+    await act(async () => {
+      controllers[0].release();
+      await firstTurn;
+    });
   });
 
   it("auto-drains the queue FIFO when the in-flight turn ends", async () => {
     const { controllers, streamMock } = setupControllableStream();
     const { result } = renderHook(() => useChat("test-sid"));
 
-    act(() => { void result.current.send("first"); });
+    let firstTurn!: Promise<void>;
+    act(() => { firstTurn = result.current.send("first"); });
     await act(async () => { await Promise.resolve(); });
     expect(controllers.length).toBe(1);
 
@@ -167,6 +172,7 @@ describe("useChat message queue", () => {
     // dispatch it, leaving `third` queued and the second stream open.
     await act(async () => {
       controllers[0].release();
+      await firstTurn;
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
@@ -178,8 +184,16 @@ describe("useChat message queue", () => {
     expect(result.current.pendingQueue).toEqual(["third"]);
     expect(result.current.streaming).toBe(true);
 
-    // Cleanup: release the second stream so the test exits cleanly.
-    controllers[1].release();
+    // Drain the remaining turns inside act so no state update survives the test.
+    await act(async () => {
+      controllers[1].release();
+    });
+    await waitFor(() => expect(controllers.length).toBe(3));
+    await act(async () => {
+      controllers[2].release();
+    });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+    expect(result.current.pendingQueue).toEqual([]);
   });
 });
 

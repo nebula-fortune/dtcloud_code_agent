@@ -2,9 +2,9 @@
 
 use dtcloud_code_core::error::Result as CoreResult;
 use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
-use std::collections::HashMap;
 use tokio::sync::Mutex as AsyncMutex;
 
 /// Builds a fully-configured agent per session_id, replicating the assembly
@@ -312,10 +312,14 @@ async fn tools_handler(
 async fn get_mode_handler(
     _state: axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
-) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
     let session_id = require_session_id(&headers)?;
     let modes = SESSION_MODES.lock().await;
-    let mode = modes.get(&session_id).map(String::as_str).unwrap_or("build");
+    let mode = modes
+        .get(&session_id)
+        .map(String::as_str)
+        .unwrap_or("build");
     Ok(axum::Json(serde_json::json!({ "mode": mode })))
 }
 
@@ -341,8 +345,15 @@ async fn files_handler(
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> axum::Json<serde_json::Value> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let root = query.get("path").map(std::path::PathBuf::from).unwrap_or_else(|| cwd.clone());
-    let root = root.canonicalize().ok().filter(|path| path.starts_with(&cwd)).unwrap_or_else(|| cwd.clone());
+    let root = query
+        .get("path")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| cwd.clone());
+    let root = root
+        .canonicalize()
+        .ok()
+        .filter(|path| path.starts_with(&cwd))
+        .unwrap_or_else(|| cwd.clone());
     let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&root) {
         // Only surface the top-level entries; deep tree via recursive listing
@@ -381,29 +392,76 @@ async fn search_handler(
     _state: axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> axum::Json<serde_json::Value> {
-    let needle = query.get("q").map(String::as_str).unwrap_or("").trim().to_lowercase();
-    if needle.is_empty() { return axum::Json(serde_json::json!({ "results": [] })); }
+    let needle = query
+        .get("q")
+        .map(String::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if needle.is_empty() {
+        return axum::Json(serde_json::json!({ "results": [] }));
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
+    let results = tokio::task::spawn_blocking(move || search_project_files(&cwd, &needle))
+        .await
+        .unwrap_or_default();
+    axum::Json(serde_json::json!({ "results": results }))
+}
+
+/// 同步文件扫描放在阻塞线程池执行，避免占用处理聊天流的 Tokio worker。
+fn search_project_files(cwd: &std::path::Path, needle: &str) -> Vec<String> {
+    const MAX_RESULTS: usize = 100;
+    const MAX_SCANNED_FILES: usize = 10_000;
+    const MAX_FILE_SIZE: u64 = 512 * 1024;
+
     let mut results = Vec::new();
-    let mut stack = vec![cwd.clone()];
+    let mut scanned_files = 0;
+    let mut stack = vec![cwd.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name.starts_with('.') || matches!(name, "target" | "node_modules" | "dist") { continue; }
-            if path.is_dir() { stack.push(path); continue; }
-            let Ok(meta) = std::fs::metadata(&path) else { continue };
-            if meta.len() > 512 * 1024 { continue; }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            if text.to_lowercase().contains(&needle) {
-                results.push(path.strip_prefix(&cwd).unwrap_or(&path).display().to_string());
-                if results.len() >= 100 { break; }
+            if name.starts_with('.') || matches!(name, "target" | "node_modules" | "dist") {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            scanned_files += 1;
+            if scanned_files > MAX_SCANNED_FILES {
+                break;
+            }
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if meta.len() > MAX_FILE_SIZE {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if text.to_lowercase().contains(needle) {
+                results.push(
+                    path.strip_prefix(cwd)
+                        .unwrap_or(&path)
+                        .display()
+                        .to_string(),
+                );
+                if results.len() >= MAX_RESULTS {
+                    break;
+                }
             }
         }
-        if results.len() >= 100 { break; }
+        if results.len() >= MAX_RESULTS || scanned_files > MAX_SCANNED_FILES {
+            break;
+        }
     }
-    axum::Json(serde_json::json!({ "results": results }))
+    results.sort();
+    results
 }
 
 /// List loaded skills for the WebUI skills sidebar panel.
@@ -482,7 +540,10 @@ async fn post_mode_handler(
             }
             agent.set_sandbox(super::build_sandbox(&state.config, preset.sandbox));
             agent.set_network_sandbox(super::build_network_sandbox(&state.config, preset.sandbox));
-            SESSION_MODES.lock().await.insert(session_id, preset.name.to_string());
+            SESSION_MODES
+                .lock()
+                .await
+                .insert(session_id, preset.name.to_string());
             Ok(axum::Json(
                 serde_json::json!({ "ok": true, "mode": preset.name, "label": preset.label() }),
             ))
@@ -912,6 +973,22 @@ mod tests {
         h2.insert("x-session-id", "  ".parse().unwrap());
         let err = require_session_id(&h2).expect_err("whitespace header must error");
         assert_eq!(err.0, axum::http::StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn project_search_is_bounded_to_visible_project_files() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("src")).unwrap();
+        std::fs::create_dir_all(temp.path().join(".git")).unwrap();
+        std::fs::create_dir_all(temp.path().join("target")).unwrap();
+        std::fs::write(temp.path().join("src/main.rs"), "Needle").unwrap();
+        std::fs::write(temp.path().join("src/other.rs"), "unrelated").unwrap();
+        std::fs::write(temp.path().join(".git/config"), "needle").unwrap();
+        std::fs::write(temp.path().join("target/output.txt"), "needle").unwrap();
+
+        let results = search_project_files(temp.path(), "needle");
+
+        assert_eq!(results, vec!["src/main.rs"]);
     }
 
     /// Bug C1 regression: `ServeAgentFactory::build` must attach the shared

@@ -57,29 +57,7 @@ impl App {
                     return None;
                 }
                 KeyCode::Enter => {
-                    let entries = crate::tui::state::visible_file_entries(
-                        &self.all_files,
-                        &self.expanded_dirs,
-                        &self.file_search_query,
-                    );
-                    if let Some((_, _, path, is_dir, is_expanded)) =
-                        entries.get(self.file_explorer_selected)
-                    {
-                        if *is_dir {
-                            if *is_expanded {
-                                self.expanded_dirs.remove(path);
-                            } else {
-                                self.expanded_dirs.insert(path.clone());
-                            }
-                        } else {
-                            let context = format!("@{} ", path);
-                            self.input.insert_str(self.cursor_pos, &context);
-                            self.cursor_pos += context.len();
-                            self.input_focused = true;
-                            self.file_explorer_focused = false;
-                            self.file_search_query.clear();
-                        }
-                    }
+                    self.activate_selected_file_entry();
                     return None;
                 }
                 KeyCode::Esc => {
@@ -131,6 +109,10 @@ impl App {
         {
             let new_mode = self.sidebar_mode.toggle();
             self.set_sidebar_mode(new_mode);
+            if !self.sidebar_mode.renders_sidebar() {
+                self.file_explorer_focused = false;
+                self.file_search_query.clear();
+            }
             self.entries.push(ChatEntry::System(format!(
                 "侧边栏:{}",
                 self.sidebar_mode.label()
@@ -328,6 +310,34 @@ impl App {
             }
             _ => None,
         }
+    }
+
+    /// 展开选中目录，或把选中文件作为上下文插入输入框。
+    fn activate_selected_file_entry(&mut self) {
+        let entries = crate::tui::state::visible_file_entries(
+            &self.all_files,
+            &self.expanded_dirs,
+            &self.file_search_query,
+        );
+        let Some((_, _, path, is_dir, is_expanded)) = entries.get(self.file_explorer_selected)
+        else {
+            return;
+        };
+        if *is_dir {
+            if *is_expanded {
+                self.expanded_dirs.remove(path);
+            } else {
+                self.expanded_dirs.insert(path.clone());
+            }
+            return;
+        }
+
+        let context = format!("@{} ", path);
+        self.input.insert_str(self.cursor_pos, &context);
+        self.cursor_pos += context.len();
+        self.input_focused = true;
+        self.file_explorer_focused = false;
+        self.file_search_query.clear();
     }
 
     /// Handle keys while the @ file picker is active.
@@ -565,6 +575,7 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
     }
     let col = column;
     // row is already u16 from destructuring
+    let terminal_size = crossterm::terminal::size().unwrap_or((100, 24));
 
     // ── Bottom panel tab bar (row = terminal_height - 1) ──
     // Click on a tab name to switch tabs; click on "✕" to close panel.
@@ -610,6 +621,10 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
         // 列 0-3:侧边栏 [≡] 指示符,等价于 Ctrl+B。
         if col <= 3 {
             app.set_sidebar_mode(app.sidebar_mode.toggle());
+            if !app.sidebar_mode.renders_sidebar() {
+                app.file_explorer_focused = false;
+                app.file_search_query.clear();
+            }
             app.entries.push(ChatEntry::System(format!(
                 "侧边栏:{}",
                 app.sidebar_mode.label()
@@ -627,6 +642,47 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
             }
         }
     }
+
+    handle_sidebar_click(app, col, row, terminal_size.0, terminal_size.1);
+}
+
+/// 将侧栏点击坐标映射到搜索框或当前滚动窗口内的文件项。
+fn handle_sidebar_click(app: &mut App, col: u16, row: u16, width: u16, height: u16) {
+    if width < 100 || col >= 30 || !app.sidebar_mode.renders_sidebar() {
+        return;
+    }
+    let panel_rows = if app.bottom_panel_visible { 8 } else { 0 };
+    let body_height = height.saturating_sub(1 + 4 + panel_rows + 1);
+    if row == 1 {
+        app.file_explorer_focused = true;
+        app.input_focused = false;
+        return;
+    }
+    if row < 3 || row > body_height {
+        return;
+    }
+
+    let entries = crate::tui::state::visible_file_entries(
+        &app.all_files,
+        &app.expanded_dirs,
+        &app.file_search_query,
+    );
+    let footer_rows = if app.task_tree.is_empty() { 2 } else { 3 };
+    let file_rows = (body_height as usize).saturating_sub(2 + footer_rows);
+    let selected = app
+        .file_explorer_selected
+        .min(entries.len().saturating_sub(1));
+    let start = selected.saturating_add(1).saturating_sub(file_rows);
+    let visible_index = row.saturating_sub(3) as usize;
+    let index = start + visible_index;
+    if visible_index >= file_rows || index >= entries.len() {
+        return;
+    }
+
+    app.file_explorer_selected = index;
+    app.file_explorer_focused = true;
+    app.input_focused = false;
+    app.activate_selected_file_entry();
 }
 
 /// Calculate which row the bottom bar is on.
@@ -2197,7 +2253,7 @@ mod active_tool_tests {
 
 #[cfg(test)]
 mod sidebar_interaction_tests {
-    use super::App;
+    use super::{handle_sidebar_click, App};
     use crate::tui::state::SidebarMode;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -2214,15 +2270,17 @@ mod sidebar_interaction_tests {
     }
 
     #[test]
-    fn ctrl_b_still_toggles_sidebar_while_file_explorer_is_focused() {
+    fn ctrl_b_hides_sidebar_and_returns_focus_to_input() {
         let mut app = App::new();
         app.sidebar_mode = SidebarMode::Full;
         app.file_explorer_focused = true;
+        app.file_search_query = "main".to_string();
         app.all_files = vec!["src/main.rs".to_string()];
 
         app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
 
         assert_eq!(app.sidebar_mode, SidebarMode::Hidden);
+        assert!(!app.file_explorer_focused);
         assert!(app.file_search_query.is_empty());
     }
 
@@ -2241,5 +2299,31 @@ mod sidebar_interaction_tests {
         assert_eq!(app.cursor_pos, app.input.len());
         assert!(!app.file_explorer_focused);
         assert!(app.file_search_query.is_empty());
+    }
+
+    #[test]
+    fn clicking_sidebar_file_inserts_context() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Full;
+        app.all_files = vec!["README.md".to_string()];
+
+        handle_sidebar_click(&mut app, 5, 3, 120, 24);
+
+        assert_eq!(app.input, "@README.md ");
+        assert!(app.input_focused);
+        assert!(!app.file_explorer_focused);
+    }
+
+    #[test]
+    fn clicking_sidebar_directory_expands_it() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Full;
+        app.all_files = vec!["src/main.rs".to_string()];
+
+        handle_sidebar_click(&mut app, 5, 3, 120, 24);
+
+        assert!(app.expanded_dirs.contains("src"));
+        assert!(app.file_explorer_focused);
+        assert!(!app.input_focused);
     }
 }

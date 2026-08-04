@@ -210,20 +210,15 @@ impl StatusState {
 
 /// 侧边栏三态模式。TUI 侧只有 Full 与 Hidden/Compact 渲染分支,
 /// 但保留 Compact 作为未来"迷你图标条"中间态,与 WebUI 对齐。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SidebarMode {
     /// 完整侧栏内容显示。
+    #[default]
     Full,
     /// 兼容 WebUI 的收起状态；TUI 中与 Hidden 渲染等价。
     Compact,
     /// 侧栏完全隐藏。
     Hidden,
-}
-
-impl Default for SidebarMode {
-    fn default() -> Self {
-        SidebarMode::Full
-    }
 }
 
 impl SidebarMode {
