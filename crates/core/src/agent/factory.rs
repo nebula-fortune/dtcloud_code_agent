@@ -45,6 +45,7 @@ pub(crate) fn empty_state(
         network_sandbox: None,
         // counters
         total_prompt_tokens: 0,
+        last_prompt_tokens: 0,
         total_completion_tokens: 0,
         total_cached_tokens: 0,
         total_rounds: 0,

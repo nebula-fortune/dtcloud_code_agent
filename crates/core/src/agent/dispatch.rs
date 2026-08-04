@@ -282,6 +282,10 @@ impl Agent {
                             }
                             Chunk::Usage { prompt_tokens, completion_tokens, cached_tokens } => {
                                 self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(prompt_tokens);
+                                // 记录本轮 prompt token（覆盖，不累加）——供 compaction
+                                // 阈值判断使用；每轮 prompt_tokens 已等于当前完整上下文
+                                // 大小，用累计值会重复计数导致过早触发 compaction。
+                                self.last_prompt_tokens = prompt_tokens;
                                 self.total_completion_tokens = self.total_completion_tokens.saturating_add(completion_tokens);
                                 self.total_cached_tokens = self.total_cached_tokens.saturating_add(cached_tokens);
                                 if let Some(log) = &self.quota_log {
@@ -320,11 +324,14 @@ impl Agent {
             max_summary_tokens: 500,
             keep_recent: 6,
         };
-        if !compaction_cfg.should_compact(self.total_prompt_tokens) {
+        // 用最近一轮的 prompt token 数判断（等于当前完整上下文大小），
+        // 而非终生累计的 total_prompt_tokens——后者跨轮累加会远超真实上下文，
+        // 导致 compaction 过早触发。
+        if !compaction_cfg.should_compact(self.last_prompt_tokens) {
             return Ok(false);
         }
         tracing::info!(
-            prompt_tokens = self.total_prompt_tokens,
+            prompt_tokens = self.last_prompt_tokens,
             threshold = compaction_cfg.threshold(),
             "auto-compaction triggered",
         );
@@ -335,7 +342,10 @@ impl Agent {
             Some(&self.config.session_id),
         )
         .await?;
-        self.total_prompt_tokens = 0;
+        // 折叠上下文后，下一轮 provider 会汇报更小的 prompt_tokens，
+        // last_prompt_tokens 随之刷新；这里清零它避免同一大值触发二次 compaction。
+        // total_prompt_tokens 保持纯累计语义不动（摘要行 token 统计不失真）。
+        self.last_prompt_tokens = 0;
         Ok(true)
     }
 

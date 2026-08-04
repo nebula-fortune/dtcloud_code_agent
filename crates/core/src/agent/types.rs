@@ -170,6 +170,13 @@ pub struct Agent {
     pub(crate) network_sandbox: Option<Arc<dyn NetworkSandbox>>,
     // ─── counters (5 fields) ───
     pub(crate) total_prompt_tokens: u32,
+    /// Prompt tokens reported by the provider for the MOST RECENT LLM round
+    /// only (overwritten each round, never accumulated). Because each round's
+    /// `prompt_tokens` already reflects the full current context size, this is
+    /// the correct signal for the compaction threshold — using the lifetime
+    /// accumulator `total_prompt_tokens` instead would over-count across rounds
+    /// and trigger compaction far too early.
+    pub(crate) last_prompt_tokens: u32,
     pub(crate) total_completion_tokens: u32,
     /// Prompt tokens served from the provider's prompt cache (DeepSeek
     /// `prompt_cache_hit_tokens`), accumulated across all rounds. Used for

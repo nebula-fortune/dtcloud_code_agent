@@ -123,15 +123,18 @@ impl Agent {
             // On the first LLM round of each turn, auto-select the best model.
             // 能力漏斗路由（vision/tool_use/long_context 硬门控 + 擅长打分 +
             // 难度匹配）优先；未启用时回退到旧的 plan/code/review 关键词分类。
-            if step == 0 && self.model_override.is_none() {
+            // 注意：step 在上方已自增，首轮为 1（不是 0），故这里判 step == 1，
+            // 否则整块路由永远不执行（历史 bug：写成 step == 0）。
+            if step == 1 && self.model_override.is_none() {
                 // 尝试能力漏斗路由（需 router_enabled + 有候选能力卡）
                 let routed_via_capability = if self.capabilities_config.router_enabled
                     && !self.capability_candidates.is_empty()
                 {
+                    // 取一次消息 Arc 供两处复用（推断附件 + 估算 token），
+                    // 避免此前每轮两次 messages_arc()+iter() 的重复遍历。
+                    let msgs = self.session.messages_arc();
                     // 从会话消息推断附件（最近一条 user 消息的 attachments）
-                    let attachments: Vec<crate::message::Attachment> = self
-                        .session
-                        .messages_arc()
+                    let attachments: Vec<crate::message::Attachment> = msgs
                         .iter()
                         .rev()
                         .find(|m| m.role == crate::message::Role::User)
@@ -139,9 +142,7 @@ impl Agent {
                         .unwrap_or_default();
                     // 粗估当前会话 token 数（用于 long_context 门控）
                     let session_tokens =
-                        crate::provider_fallback::FallbackProvider::estimate_session_tokens(
-                            &self.session.messages_arc(),
-                        );
+                        crate::provider_fallback::FallbackProvider::estimate_session_tokens(&msgs);
                     // 借候选能力卡给路由器
                     let refs: Vec<(&str, &crate::capabilities::ModelCapabilities)> = self
                         .capability_candidates
