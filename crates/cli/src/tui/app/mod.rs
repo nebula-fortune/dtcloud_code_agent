@@ -1,0 +1,61 @@
+//! TUI application: key handling, event loop, and agent integration.
+
+mod helpers;
+mod keys;
+mod mouse;
+mod run;
+
+#[cfg(test)]
+mod tests;
+
+use crate::tui::state::App;
+use ratatui::backend::CrosstermBackend;
+use ratatui::prelude::*;
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+
+pub use run::run_tui;
+
+pub(crate) use helpers::{capture_tool_outputs, detect_local_ip, update_active_tool};
+pub(crate) use mouse::handle_mouse_event;
+
+use crate::tui::event::Event;
+
+/// Configuration for the TUI chat loop.
+pub struct TuiConfig {
+    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    pub registry: Arc<dtcloud_code_core::tool::Registry>,
+    pub agent_config: dtcloud_code_core::agent::AgentConfig,
+    pub sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>,
+    pub network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
+    pub config: dtcloud_code_config::Config,
+    pub yolo: bool,
+    /// Shared usage log handle. Attached via `with_quota_log` so every
+    /// `Chunk::Usage` from the provider is appended to
+    /// `~/.dtcloud-code/usage.jsonl`. Same handle as the one passed to the
+    /// `CheckQuota` tool in `setup_provider_and_registry`; sharing keeps the
+    /// tool reads and the agent writes hitting the same file.
+    pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+}
+
+pub(crate) struct TuiSetup {
+    pub(crate) provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    pub(crate) registry: Arc<dtcloud_code_core::tool::Registry>,
+    pub(crate) config: dtcloud_code_config::Config,
+    pub(crate) yolo: bool,
+    pub(crate) quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    pub(crate) quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
+    pub(crate) shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
+    pub(crate) app: App,
+    pub(crate) rx: mpsc::UnboundedReceiver<Event>,
+    pub(crate) pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) base_system_prompt: String,
+    pub(crate) plan_registry: Arc<dtcloud_code_core::tool::Registry>,
+    pub(crate) webui_max_steps: u32,
+    pub(crate) webui_max_subagent_depth: u32,
+    pub(crate) webui_context_window: u32,
+    pub(crate) agent: dtcloud_code_core::agent::Agent,
+    pub(crate) project_key: String,
+    pub(crate) extra_dirs: Vec<std::path::PathBuf>,
+    pub(crate) current_sandbox_mode: dtcloud_code_permission::SandboxMode,
+}
