@@ -140,11 +140,42 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     config
 }
 
-/// Get the user config path (`~/.dtcloud-code/config.toml`).
+/// Cross-platform home directory resolver.
+///
+/// Order of preference:
+/// 1. `HOME` (Unix / macOS / Git-Bash on Windows)
+/// 2. `USERPROFILE` (native Windows)
+/// 3. `HOMEDRIVE` + `HOMEPATH` (Windows fallback when USERPROFILE is unset,
+///    e.g. some cmd.exe child processes / scheduled tasks)
+///
+/// Returns `None` when none are set (e.g. headless service / Windows container
+/// without a user profile). Callers should degrade gracefully in that case.
+#[must_use]
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            return Some(PathBuf::from(home));
+        }
+    }
+    if let Ok(up) = std::env::var("USERPROFILE") {
+        if !up.is_empty() {
+            return Some(PathBuf::from(up));
+        }
+    }
+    if let (Ok(drive), Ok(path)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
+        if !drive.is_empty() && !path.is_empty() {
+            return Some(PathBuf::from(format!("{drive}{path}")));
+        }
+    }
+    None
+}
+
+/// Get the user config path (`~/.dtcloud-code/config.toml` on Unix,
+/// `%USERPROFILE%\.dtcloud-code\config.toml` on Windows).
 #[must_use]
 pub fn user_config_path() -> Option<std::path::PathBuf> {
-    let home = std::env::var("HOME").ok()?;
-    Some(Path::new(&home).join(".dtcloud-code").join("config.toml"))
+    Some(home_dir()?.join(".dtcloud-code").join("config.toml"))
 }
 
 /// Append a rule to `[permissions].allow` in the user config file

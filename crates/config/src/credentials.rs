@@ -12,10 +12,10 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-/// Resolve the credentials directory `~/.dtcloud-code`.
+/// Resolve the credentials directory (`~/.dtcloud-code` on Unix,
+/// `%USERPROFILE%\.dtcloud-code` on Windows).
 pub fn credentials_dir() -> Option<PathBuf> {
-    let home = std::env::var("HOME").ok()?;
-    Some(Path::new(&home).join(".dtcloud-code"))
+    Some(crate::loader::home_dir()?.join(".dtcloud-code"))
 }
 
 /// Resolve the credentials file path `~/.dtcloud-code/credentials`.
@@ -98,10 +98,15 @@ fn set_in(dir: &Path, key: &str, value: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Persist a credential. Creates the credentials dir (0700) and file (0600).
+/// Persist a credential. Creates the credentials dir (0700 on Unix) and file
+/// (0600 on Unix; default ACL on Windows).
 pub fn set(key: &str, value: &str) -> std::io::Result<()> {
-    let dir = credentials_dir()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "$HOME is not set"))?;
+    let dir = credentials_dir().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "cannot resolve user home directory (HOME / USERPROFILE unset)",
+        )
+    })?;
     set_in(&dir, key, value)
 }
 

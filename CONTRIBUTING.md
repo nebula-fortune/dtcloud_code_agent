@@ -115,3 +115,42 @@ cargo test --workspace            # 全量测试
 - [ ] 新功能有测试覆盖
 - [ ] 公开 API 有文档注释
 - [ ] AGENTS.md 的「最近进度」已更新
+
+## CI Release 与 Secrets
+
+`.github/workflows/release.yml` 会在打 `v*.*.*` tag（或手动 `workflow_dispatch`）时自动构建 4 平台 CLI + 3 平台 Desktop 产物，并依次上传到 **GitHub Release** 和 **Gitee Release**（镜像）。
+
+### 必需 Secrets
+
+| Secret | 用途 | 来源 |
+|---|---|---|
+| `GITHUB_TOKEN` | GitHub Release 创建/上传 | GitHub Actions 自动注入（无需手动配） |
+| `GITEE_TOKEN` | Gitee Release 创建/上传（镜像） | **需手动配置**，缺失时 release.yml 会 `::warning::` 跳过 Gitee 步骤 |
+
+### 配置 `GITEE_TOKEN`
+
+1. 打开 https://gitee.com/profile/personal_access_tokens → **生成新令牌**
+2. 权限勾选：`projects`（仓库读写）+ `pull_requests`（按需）
+3. 提交后将令牌粘到 GitHub 仓库的 **Settings → Secrets and variables → Actions → New repository secret**
+   - Name: `GITEE_TOKEN`
+   - Value: 上一步生成的令牌
+4. 下次跑 release workflow 时会自动镜像到 https://gitee.com/dtcloud360/dtcloud_code_agent/releases
+
+> **安全提示**：令牌只授必要权限，定期轮换；泄漏后在 Gitee 页面立刻 revoke。
+
+### 手动触发 release
+
+1. GitHub 仓库 → Actions → **Release** → Run workflow
+2. 可选输入 `tag`（留空则取最近 tag）
+3. 跑完后到 https://gitee.com/dtcloud360/dtcloud_code_agent/releases 验证镜像结果
+
+### 本地交叉编译
+
+Linux/macOS 上零 sudo 出 Windows 单文件 exe：
+
+```bash
+./scripts/build-windows.sh         # 编译 + 打包 zip
+./scripts/build-windows.sh --no-pack  # 只编译
+```
+
+要求：本机有 `curl` 或 `python3`（脚本会自动选最快的下载路径）。

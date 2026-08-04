@@ -49,26 +49,53 @@ ensure_zig() {
     info "安装 zig ${ZIG_VERSION} 到 ${ZIG_DIR}（零 sudo）"
 
     mkdir -p "${LOCAL_BIN}" "${LOCAL_SHARE}" /tmp/dtcode-zig
-    local tmp="/tmp/dtcode-zig/${ZIG_TAR}"
     local url="${ZIG_URL_BASE}/${ZIG_TAR}"
+    local work="/tmp/dtcode-zig"
 
     # 优先 aria2c 多线程（实测 627KB/s vs 单线程 ~30KB/s）
     if command -v aria2c >/dev/null 2>&1; then
         ok "使用 aria2c 多线程下载"
         aria2c -x16 -s16 -k1M --max-tries=5 --retry-wait=3 \
-            --console-log-level=warn -d /tmp/dtcode-zig -o "${ZIG_TAR}" "${url}"
+            --console-log-level=warn -d "${work}" -o "${ZIG_TAR}" "${url}"
+    elif command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+        warn "未找到 aria2c，回退到 Python 多线程 Range 分块下载（实测 ~0.28 MB/s vs curl ~14 KB/s）"
+        python3 - "${url}" "${work}/${ZIG_TAR}" <<'PYEOF'
+import os, sys, threading, urllib.request, time
+url, dst = sys.argv[1], sys.argv[2]
+TOTAL = int(urllib.request.urlopen(url, timeout=15).headers["Content-Length"])
+PARTS = 16
+PART = TOTAL // PARTS
+done = [0]; lock = threading.Lock()
+def fetch(i):
+    s = i * PART
+    e = s + PART - 1
+    if i == PARTS - 1: e = TOTAL - 1
+    req = urllib.request.Request(url, headers={"Range": f"bytes={s}-{e}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read()
+    with open(f"{dst}.part-{i:03d}", "wb") as f: f.write(data)
+    with lock: done[0] += len(data)
+threads = [threading.Thread(target=fetch, args=(i,), daemon=True) for i in range(PARTS)]
+t0 = time.time()
+for t in threads: t.start()
+for t in threads: t.join()
+with open(dst, "wb") as out:
+    for i in range(PARTS): out.write(open(f"{dst}.part-{i:03d}", "rb").read())
+    os.remove(f"{dst}.part-{i:03d}")
+print(f"zig 下载完成 {TOTAL} bytes in {time.time()-t0:.1f}s", file=sys.stderr)
+PYEOF
     elif command -v curl >/dev/null 2>&1; then
-        warn "未找到 aria2c，回退到 curl（较慢，建议安装：apt install aria2）"
-        curl -fL --retry 3 -o "${tmp}" "${url}"
+        warn "未找到 aria2c 与 python3，回退到 curl 单线程（极慢，建议安装：apt install aria2）"
+        curl -fL --retry 3 -o "${work}/${ZIG_TAR}" "${url}"
     else
-        die "需要 aria2c 或 curl 来下载 zig"
+        die "需要 aria2c / python3 / curl 中至少一个来下载 zig"
     fi
 
-    tar -xf "${tmp}" -C /tmp/dtcode-zig
+    tar -xf "${work}/${ZIG_TAR}" -C "${work}"
     rm -rf "${ZIG_DIR}"
-    mv "/tmp/dtcode-zig/zig-linux-x86_64-${ZIG_VERSION}" "${ZIG_DIR}"
+    mv "${work}/zig-linux-x86_64-${ZIG_VERSION}" "${ZIG_DIR}"
     ln -sf "${ZIG_DIR}/zig" "${ZIG_BIN}"
-    rm -rf /tmp/dtcode-zig
+    rm -rf "${work}"
     ok "zig 安装完成：$(${ZIG_BIN} version)"
 }
 
@@ -99,6 +126,11 @@ ensure_zigbuild() {
 build() {
     info "开始交叉编译（release）到 ${REPO_ROOT}"
     export PATH="${LOCAL_BIN}:${PATH}"
+
+    # aws-lc-sys 0.43 在 x86_64-pc-windows-gnu 上无法编译 jitterentropy
+    # （缺 POSIX <sched.h>）。aws-lc-sys 官方支持的关闭开关。
+    # 见 ~/.cargo/registry/src/*/aws-lc-sys-*/builder/main.rs::should_build_jitter_entropy
+    export AWS_LC_SYS_NO_JITTER_ENTROPY=1
 
     # 确保 webui 前端资源存在（rust-embed 编译时嵌入；缺失则构建）
     if [[ ! -d "${REPO_ROOT}/webui/dist" ]]; then
@@ -133,13 +165,28 @@ pack() {
     ver="$(grep -m1 '^version' "${REPO_ROOT}/Cargo.toml" | sed 's/.*= *"\(.*\)".*/\1/')"
     local zip_name="dtcode-v${ver}-windows-x86_64.zip"
     local dist="${REPO_ROOT}/dist-windows"
+    local zip_path="${REPO_ROOT}/${zip_name}"
 
     mkdir -p "${dist}"
     cp "${exe}" "${dist}/dtcode.exe"
-    rm -f "${REPO_ROOT}/${zip_name}"
-    (cd "${dist}" && zip -j "${REPO_ROOT}/${zip_name}" dtcode.exe) || die "打包失败"
+    rm -f "${zip_path}"
 
-    ok "已打包：${REPO_ROOT}/${zip_name} ($(du -h "${REPO_ROOT}/${zip_name}" | cut -f1))"
+    # 优先 zip；缺失时回退 Python zipfile（最小镜像 / 无 zip 包时仍可打包）
+    if command -v zip >/dev/null 2>&1; then
+        (cd "${dist}" && zip -j "${zip_path}" dtcode.exe) >/dev/null || die "zip 打包失败"
+    elif command -v python3 >/dev/null 2>&1; then
+        warn "未找到 zip，回退到 python3 zipfile"
+        python3 - "${dist}/dtcode.exe" "${zip_path}" <<'PYEOF' || die "Python zipfile 打包失败"
+import sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    z.write(src, arcname="dtcode.exe")
+PYEOF
+    else
+        die "打包失败：需要 zip 或 python3"
+    fi
+
+    ok "已打包：${zip_path} ($(du -h "${zip_path}" | cut -f1))"
 }
 
 # === 主流程 ===

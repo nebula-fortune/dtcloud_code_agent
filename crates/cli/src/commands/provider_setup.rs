@@ -31,8 +31,18 @@ pub fn ensure_providers_or_guide(
     // Interactive: guide the user to input their key right now.
     use std::io::{BufRead, Write};
     eprintln!("\n\x1b[1m未检测到 API key。\x1b[0m");
+    // Display the OS-correct credentials path; show Unix permission hint only
+    // when chmod is meaningful (Unix). On Windows the path comes from
+    // %USERPROFILE% and the file gets default ACL.
+    let cred_path_display = dtcloud_code_config::credentials::credentials_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| match std::env::var("USERPROFILE") {
+            Ok(up) if !up.is_empty() => format!("{up}\\.dtcloud-code\\credentials"),
+            _ => "~/.dtcloud-code/credentials".to_string(),
+        });
+    let mode_hint = if cfg!(unix) { "（权限 0600）" } else { "" };
     eprintln!(
-        "  输入后将保存到 \x1b[36m~/.dtcloud-code/credentials\x1b[0m（权限 0600），以后自动加载。"
+        "  输入后将保存到 \x1b[36m{cred_path_display}\x1b[0m{mode_hint}，以后自动加载。"
     );
     eprintln!("  如需修改，可直接编辑该文件或设置环境变量覆盖。\n");
     eprint!("\x1b[1m请输入 DEEPSEEK_API_KEY (sk-...):\x1b[0m ");

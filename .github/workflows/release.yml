@@ -308,3 +308,81 @@ jobs:
               --target "$GITHUB_SHA" \
               artifacts/**/*
           fi
+
+      # ──────────────────────────────────────────────────────────────
+      # 镜像上传到 Gitee Release（与 GitHub Release 同步）。
+      # - secrets.GITEE_TOKEN 缺失时优雅跳过（::warning:: + exit 0）。
+      # - 已存在 tag 则仅追加 asset；不存在则创建。
+      # - 上传文件清单与 SHA-256SUMS 步骤对齐。
+      # Token 申请：https://gitee.com/profile/personal_access_tokens (勾选 projects / pull_requests)
+      # ──────────────────────────────────────────────────────────────
+      - name: Upload to Gitee Release
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          OWNER_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "::warning::GITEE_TOKEN 未配置，跳过 Gitee Release 上传；可在 https://gitee.com/profile/personal_access_tokens 申请"
+            exit 0
+          fi
+          OWNER="${OWNER_REPO%%/*}"
+          REPO="${OWNER_REPO##*/}"
+          BASE="https://gitee.com/api/v5"
+
+          # 1. 幂等：按 tag 查 release
+          echo "查找 Gitee release ${VERSION}…"
+          REL_JSON=$(curl -fsSL \
+            -H "Authorization: token ${GITEE_TOKEN}" \
+            "${BASE}/repos/${OWNER}/${REPO}/releases/tags/${VERSION}" 2>/dev/null || true)
+
+          if [ -n "${REL_JSON:-}" ] && echo "$REL_JSON" | jq -e '.id' >/dev/null 2>&1; then
+            REL_ID=$(echo "$REL_JSON" | jq -r '.id')
+            echo "已存在 release id=${REL_ID}，仅追加资产"
+          else
+            # 2. 不存在则创建（复用 GitHub release 的 notes）
+            NOTES=""
+            if [ -f release-notes.md ]; then NOTES=$(cat release-notes.md); fi
+            echo "创建 Gitee release ${VERSION}…"
+            CREATE_PAYLOAD=$(jq -n \
+              --arg tag "${VERSION}" \
+              --arg name "DTCloud Code Agent ${VERSION}" \
+              --arg body "${NOTES}" \
+              --arg target "${TARGET_SHA:-master}" \
+              '{tag_name:$tag, name:$name, body:$body, target_commitish:$target}')
+            REL_JSON=$(curl -fsSL -X POST \
+              -H "Authorization: token ${GITEE_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data "${CREATE_PAYLOAD}" \
+              "${BASE}/repos/${OWNER}/${REPO}/releases")
+            REL_ID=$(echo "$REL_JSON" | jq -r '.id // empty')
+            if [ -z "${REL_ID}" ]; then
+              echo "::error::创建 Gitee release 失败：${REL_JSON}"
+              exit 1
+            fi
+            echo "已创建 release id=${REL_ID}"
+          fi
+
+          # 3. 上传所有 release 资产（与 SHA-256SUMS 步骤一致）
+          echo "上传 assets 到 release ${REL_ID}…"
+          UPLOADED=0
+          FAILED=0
+          find artifacts -type f \( \
+              -name 'dtcode-*' -o -name '*.AppImage' -o -name '*.dmg' \
+              -o -name '*.msi' -o -name '*.exe' -o -name '*.sig' -o -name '*.deb' \
+            \) -print0 | sort -z | while IFS= read -r -d '' f; do
+            bn=$(basename "$f")
+            HTTP=$(curl -fsS -o /dev/null -w '%{http_code}' \
+              -H "Authorization: token ${GITEE_TOKEN}" \
+              -F "file=@${f}" \
+              "${BASE}/repos/${OWNER}/${REPO}/releases/${REL_ID}/attach_files" || echo "000")
+            if [ "$HTTP" = "201" ]; then
+              echo "  ✔ ${bn}"
+            else
+              echo "  ✖ ${bn} (HTTP ${HTTP})"
+            fi
+          done
+
+          echo "✅ Gitee Release: https://gitee.com/${OWNER}/${REPO}/releases/tag/${VERSION}"

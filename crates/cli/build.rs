@@ -15,6 +15,16 @@ use std::path::Path;
 use std::process::Command;
 
 fn main() {
+    // Windows：嵌入 RT_ICON 资源，否则 Explorer 显示默认空白图标。
+    // 图标源文件位于仓库根的 assets/dtcode.ico（多分辨率，从 Tauri icon.ico 复制）。
+    //
+    // 重要：`#[cfg(windows)]` 在 build.rs 里评估的是 HOST（构建机），不是 TARGET。
+    // 交叉编译时（Linux host → windows target）必须用 `CARGO_CFG_TARGET_OS`
+    // 运行时判断当前构建目标是否是 Windows。
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_icon();
+    }
+
     // Path to the webui frontend directory (relative to workspace root).
     // build.rs runs from `crates/cli/`, so we go up two levels.
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
@@ -82,6 +92,98 @@ fn main() {
     }
 
     println!("cargo:warning=webui/ SPA build complete.");
+}
+
+/// Embed `assets/dtcode.ico` into the Windows .exe as the RT_ICON resource.
+///
+/// 跳过 winres crate，直接用 `x86_64-w64-mingw32-windres` 把 .ico 编成 COFF
+/// `.res` 对象文件，再用 `cargo:rustc-link-arg=...` 把它链进 .exe。
+/// 优点：调用链完全可控（绕过 winres 自己的工具探测），失败信息明确。
+///
+/// 注意：函数本体不带 `#[cfg(windows)]`，因为 build.rs 编译在 HOST 上；
+/// 交叉编译到 windows 时本函数也会编译但通过 `CARGO_CFG_TARGET_OS` 守护
+/// 只在目标为 windows 时实际调用。
+fn embed_windows_icon() {
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+    let icon_path = Path::new(&manifest_dir)
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.join("assets").join("dtcode.ico"))
+        .unwrap_or_else(|| Path::new("../../assets/dtcode.ico").to_path_buf());
+
+    if !icon_path.exists() {
+        println!(
+            "cargo:warning=Windows icon not found at {} — skipping icon embed",
+            icon_path.display()
+        );
+        return;
+    }
+
+    // 探测 windres：Debian/Ubuntu mingw-w64 包装成 target-prefixed 名字，
+    // 其他发行版 / 自编译可能用裸名 `windres`。
+    let windres = ["x86_64-w64-mingw32-windres", "windres"]
+        .into_iter()
+        .find(|n| which(n).is_some())
+        .unwrap_or("x86_64-w64-mingw32-windres");
+
+    let out_dir = std::env::var("OUT_DIR").unwrap_or_else(|_| ".".into());
+    let res_file = Path::new(&out_dir).join("dtcode_icon.res");
+    let rc_file = Path::new(&out_dir).join("dtcode_icon.rc");
+
+    // windres 不能直接吃 .ico —— `.ico` 是图标容器格式，`.RES` 是 Windows
+    // 资源编译器输出格式，两者不同。正确做法：先写一个 .rc 脚本把 .ico 声明
+    // 成 RT_ICON 资源，再让 windres 把 .rc 编成 COFF .res。
+    let rc_body = format!("IDI_ICON1 ICON \"{}\"\n", icon_path.display());
+    if let Err(e) = std::fs::write(&rc_file, rc_body) {
+        println!(
+            "cargo:warning=failed to write {rc_file:?} ({e}); icon not embedded"
+        );
+        return;
+    }
+
+    let status = Command::new(windres)
+        .arg("--input")
+        .arg(&rc_file)
+        .arg("--output")
+        .arg(&res_file)
+        .arg("--output-format=coff")
+        .status();
+
+    match status {
+        Ok(s) if s.success() => {
+            // 把生成的 COFF .res 当成普通对象文件链进最终 PE 镜像
+            println!("cargo:rustc-link-arg={}", res_file.display());
+            println!(
+                "cargo:warning=embedded Windows icon from {} via {}",
+                icon_path.display(),
+                windres
+            );
+        }
+        Ok(s) => {
+            println!(
+                "cargo:warning=windres exited with {s:?}; icon not embedded"
+            );
+        }
+        Err(e) => {
+            println!(
+                "cargo:warning=failed to invoke {windres} ({e}); icon not embedded. \
+                 Install mingw-w64: apt install mingw-w64-tools"
+            );
+        }
+    }
+}
+
+/// `which` 的最小实现：在 PATH 中找可执行文件。Rust 1.79+ 没有 `which` crate
+/// 但 std 没有这函数；这里手写一个足够用于 build script。
+fn which(cmd: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var("PATH").ok()?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(cmd);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Check whether the SPA dist needs to be rebuilt by comparing file
