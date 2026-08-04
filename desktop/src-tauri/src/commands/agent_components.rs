@@ -51,7 +51,7 @@ pub(crate) async fn build_agent_components(
     let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
 
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
+    for tool in dtcloud_code_tool_builtin::all_builtins(None, config.permissions.bash_safe_env) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
@@ -88,6 +88,7 @@ async fn register_mcp_tools(
                     url: plugin.url.clone(),
                     headers: plugin.headers.clone(),
                     call_timeout_seconds: plugin.call_timeout_seconds,
+                    inherit_parent_env: plugin.inherit_parent_env,
                 });
             }
         }
@@ -153,7 +154,7 @@ pub(crate) async fn ensure_initialized(state: &State<'_, AppState>) -> Result<()
     let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
 
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(None) {
+    for tool in dtcloud_code_tool_builtin::all_builtins(None, config.permissions.bash_safe_env) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
