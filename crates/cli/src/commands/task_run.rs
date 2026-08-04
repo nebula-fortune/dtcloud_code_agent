@@ -61,7 +61,16 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     // prelude (see `commands::setup_provider_and_registry`). Detached task
     // runner: pass `None` for remote — no --remote SSH routing in background.
     let config = crate::commands::ensure_providers_or_guide(None)?;
-    let setup = crate::commands::setup_provider_and_registry(&config, None).await?;
+    if cancelled.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    // Provider/plugin setup can perform asynchronous work. Keep Ctrl-C
+    // responsive during this phase too; previously cancellation was only
+    // observed after setup completed, leaving detached runners alive.
+    let setup = tokio::select! {
+        setup = crate::commands::setup_provider_and_registry(&config, None) => setup?,
+        _ = wait_for_cancellation(Arc::clone(&cancelled)) => return Ok(()),
+    };
     let provider = setup.provider;
     let registry = setup.registry;
 

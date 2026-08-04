@@ -111,11 +111,12 @@ pub fn open_browser(url: &str) {
 /// disabling auth for subsequent calls.
 const SESSION_COOKIE: &str = "dtcode_webui";
 
-/// In-memory store for the one-time bootstrap token. Set by
-/// [`generate_token`], consumed by [`consume_token`]. While this is
-/// `Some(_)`, an unconsumed bootstrap is still valid — asset requests
-/// can use it on first SPA load before the user has a session.
-static WEBUI_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+/// In-memory store for one-time bootstrap tokens. Set by
+/// [`generate_token`], consumed by [`exchange_token`] or cleared by
+/// [`consume_token`]. An unconsumed bootstrap is valid for asset requests
+/// on the first SPA load before the user has a session.
+static WEBUI_TOKEN: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Test-only mutex: serializes the auth-state-touching tests so the
 /// process-global `WEBUI_TOKEN` and `SESSIONS` don't get clobbered by
@@ -142,13 +143,16 @@ static SESSIONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(
 /// the user can paste it into the browser.
 pub fn generate_token() -> String {
     let token = Uuid::new_v4().to_string();
-    *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
+    WEBUI_TOKEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(token.clone());
     token
 }
 
-/// Clear the current bootstrap token (used on `/webui stop`).
+/// Clear all bootstrap tokens (used on `/webui stop`).
 pub fn clear_token() {
-    *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    consume_token();
 }
 
 /// Check whether a given bootstrap-token value is currently valid
@@ -157,15 +161,25 @@ pub fn is_valid_token(token: &str) -> bool {
     WEBUI_TOKEN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .as_deref()
-        .is_some_and(|stored| stored == token)
+        .contains(token)
 }
 
-/// Consume (invalidate) the current bootstrap token so it can't be
-/// reused. Called as soon as a successful exchange has minted a
-/// session. Idempotent — calling on a None token is a no-op.
+/// Consume (invalidate) all bootstrap tokens so they can't be reused.
+/// Idempotent when no token is active.
 pub fn consume_token() {
-    *WEBUI_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    WEBUI_TOKEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+/// Atomically consume one bootstrap token and mint its session.
+fn exchange_token(token: &str) -> Option<String> {
+    let consumed = WEBUI_TOKEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(token);
+    consumed.then(mint_session_token)
 }
 
 /// Clear every active session. (Removed in round 16 — tests now rely
@@ -369,12 +383,9 @@ pub async fn webui_root(
 ) -> Response {
     // Phase 1: bootstrap-token handoff via ?token= query param.
     if let Some(token_str) = query.get("token") {
-        if is_valid_token(token_str) {
-            // Mint a fresh session, set the cookie, redirect to clean URL.
-            let session = mint_session_token();
-            // Bootstrap is exactly-once — burn it AFTER the session is in
-            // hand so a single failed roundtrip can't lose both.
-            consume_token();
+        if let Some(session) = exchange_token(token_str) {
+            // The token is consumed before returning, so concurrent replays
+            // cannot mint a second session.
             let cookie = format!("{SESSION_COOKIE}={session}; HttpOnly; SameSite=Lax; Path=/");
             return ([(header::SET_COOKIE, cookie.as_str())], Redirect::to("/")).into_response();
         }
@@ -574,7 +585,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         generate_token();
         clear_token();
-        assert!(WEBUI_TOKEN.lock().unwrap().is_none());
+        assert!(WEBUI_TOKEN.lock().unwrap().is_empty());
     }
 
     #[test]
