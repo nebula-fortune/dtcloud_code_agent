@@ -59,6 +59,18 @@ export interface GitInfo {
   commits: Array<{ hash: string; message: string; author: string; date: string }>;
 }
 
+export interface GitFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface GitStatus {
+  files: GitFile[];
+  current_diff: string;
+}
+
 export interface SearchResult {
   path: string;
   line: number;

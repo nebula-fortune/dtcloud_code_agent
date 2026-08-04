@@ -63,6 +63,14 @@ impl Memory {
                 });
                 match db {
                     Ok(db) => {
+                        // 记忆写入是高频小事务；WAL + NORMAL 避免每次 remember
+                        // 都触发完整日志同步，同时保持进程崩溃后的数据库一致性。
+                        if let Err(e) = db.execute_batch(
+                            "PRAGMA journal_mode = WAL;
+                             PRAGMA synchronous = NORMAL;",
+                        ) {
+                            tracing::warn!(error = %e, "failed to configure memory database pragmas");
+                        }
                         match db.execute_batch(
                     "CREATE TABLE IF NOT EXISTS entries (
                         key TEXT PRIMARY KEY,
@@ -535,6 +543,8 @@ mod tests {
         let previous_home = std::env::var("HOME").ok();
         std::env::set_var("HOME", &home);
 
+        // 首次加载包含建库、建表和 PRAGMA 初始化；本测试只衡量缓存连接路径。
+        let _ = Memory::load();
         let started = std::time::Instant::now();
         for i in 0..100 {
             let memory = Memory::load();

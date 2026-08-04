@@ -554,15 +554,9 @@ mod tests {
     #[test]
     fn normalize_keeps_trailing_background_ampersand() {
         // User/LLM genuinely means "background this": don't change.
-        assert_eq!(
-            normalize_bare_ampersand("sleep 10 &"),
-            "sleep 10 &"
-        );
+        assert_eq!(normalize_bare_ampersand("sleep 10 &"), "sleep 10 &");
         // Same with a trailing newline.
-        assert_eq!(
-            normalize_bare_ampersand("sleep 10 &\n"),
-            "sleep 10 &\n"
-        );
+        assert_eq!(normalize_bare_ampersand("sleep 10 &\n"), "sleep 10 &\n");
     }
 
     #[test]
@@ -577,18 +571,12 @@ mod tests {
     fn normalize_ignores_ampersand_inside_double_ampersand() {
         // First '&' of "&&" must not be doubled; the second '&' must not
         // be doubled either (it's already part of the pair).
-        assert_eq!(
-            normalize_bare_ampersand("ls & & other"),
-            "ls & & other"
-        );
+        assert_eq!(normalize_bare_ampersand("ls & & other"), "ls & & other");
     }
 
     #[test]
     fn normalize_handles_tabs_as_whitespace() {
-        assert_eq!(
-            normalize_bare_ampersand("foo\t&\tbar"),
-            "foo\t&&\tbar"
-        );
+        assert_eq!(normalize_bare_ampersand("foo\t&\tbar"), "foo\t&&\tbar");
     }
 
     #[test]

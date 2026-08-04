@@ -28,6 +28,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   } = useChat();
 
   const chatRef = useRef<HTMLDivElement>(null);
+  const shouldFollowOutputRef = useRef(true);
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
 
@@ -46,14 +47,20 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
       // 清除 pendingMessage 防止重复发送
       // 由父组件在 onSendToChat 回调中重置
     }
-  }, [pendingMessage]);
+  }, [pendingMessage, send]);
 
   const scrollToBottom = () => {
     setTimeout(() => {
-      if (chatRef.current) {
+      if (chatRef.current && shouldFollowOutputRef.current) {
         chatRef.current.scrollTop = chatRef.current.scrollHeight;
       }
     }, 10);
+  };
+
+  const handleChatScroll = () => {
+    const el = chatRef.current;
+    if (!el) return;
+    shouldFollowOutputRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   };
 
   useEffect(() => {
@@ -65,6 +72,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   };
 
   const handleSend = (text: string) => {
+    shouldFollowOutputRef.current = true;
     send(text, contextFiles);
     setContextFiles([]);
   };
@@ -96,7 +104,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
         </div>
       )}
 
-      <div ref={chatRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      <div ref={chatRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {historyLoading ? (
           <LoadingSkeleton message="加载历史记录..." />
         ) : (

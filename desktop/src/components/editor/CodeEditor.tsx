@@ -12,6 +12,7 @@ interface CodeEditorProps {
   onTabClose: (path: string) => void;
   onContentChange: (path: string, content: string) => void;
   onSave?: (path: string) => void;
+  onSaveError?: (path: string) => void;
 }
 
 export function CodeEditor({
@@ -21,6 +22,7 @@ export function CodeEditor({
   onTabClose,
   onContentChange,
   onSave,
+  onSaveError,
 }: CodeEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -111,6 +113,7 @@ export function CodeEditor({
           onSave?.(path);
         }).catch(() => {
           // 保存失败时保留 dirty 状态，避免误导用户。
+          onSaveError?.(path);
         });
       }
     });
@@ -119,7 +122,7 @@ export function CodeEditor({
       editorRef.current?.dispose();
       editorRef.current = null;
     };
-  }, [onSave]);
+  }, [onSave, onSaveError]);
 
   // Sync models with tabs
   useEffect(() => {
@@ -186,7 +189,22 @@ export function CodeEditor({
           <div
             key={tab.path}
             onClick={() => onTabSwitch(tab.path)}
-            className={`flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer border-r border-border whitespace-nowrap ${
+            onMouseDown={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                onTabClose(tab.path);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onTabSwitch(tab.path);
+              }
+            }}
+            role="tab"
+            aria-selected={activeTabPath === tab.path}
+            tabIndex={activeTabPath === tab.path ? 0 : -1}
+            className={`flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer border-r border-border whitespace-nowrap focus-visible:outline-none ${
               activeTabPath === tab.path
                 ? "bg-base text-content"
                 : "text-muted hover:bg-surface-3"
@@ -195,11 +213,14 @@ export function CodeEditor({
             <span>{tab.name}</span>
             {tab.dirty && <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--color-warning)" }} />}
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onTabClose(tab.path);
               }}
-              className="hover:text-content"
+              className="w-5 h-5 inline-flex items-center justify-center rounded hover:text-content hover:bg-surface-3"
+              title={`关闭 ${tab.name}`}
+              aria-label={`关闭 ${tab.name}`}
             >
               <Icon name="close" size={14} />
             </button>

@@ -21,6 +21,7 @@ const COMMANDS = [
 export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<FileNode[]>([]);
+  const [loadingFiles, setLoadingFiles] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -30,8 +31,9 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
       setSelectedIdx(0);
       const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 10);
       if (mode === "file") {
+        setLoadingFiles(true);
         tauriGetProjectPath().then((p) => {
-          tauriSearchFiles(p, "").then(setFiles).catch(() => {});
+          tauriSearchFiles(p, "").then(setFiles).catch(() => {}).finally(() => setLoadingFiles(false));
         });
       }
       return () => window.clearTimeout(focusTimer);
@@ -106,7 +108,9 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
           />
         </div>
         <div className="max-h-80 overflow-y-auto py-1">
-          {mode === "file"
+          {loadingFiles && mode === "file" ? (
+            <p className="px-4 py-4 text-center text-xs text-muted">正在加载文件...</p>
+          ) : mode === "file"
             ? filteredFiles.map((file, i) => (
                 <button
                   key={file.path}
@@ -140,7 +144,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   {cmd.label}
                 </button>
               ))}
-          {items.length === 0 && (
+          {!loadingFiles && items.length === 0 && (
             <p className="px-4 py-4 text-center text-xs text-muted">无匹配项</p>
           )}
         </div>

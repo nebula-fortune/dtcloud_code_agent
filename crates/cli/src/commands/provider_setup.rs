@@ -41,9 +41,7 @@ pub fn ensure_providers_or_guide(
             _ => "~/.dtcloud-code/credentials".to_string(),
         });
     let mode_hint = if cfg!(unix) { "（权限 0600）" } else { "" };
-    eprintln!(
-        "  输入后将保存到 \x1b[36m{cred_path_display}\x1b[0m{mode_hint}，以后自动加载。"
-    );
+    eprintln!("  输入后将保存到 \x1b[36m{cred_path_display}\x1b[0m{mode_hint}，以后自动加载。");
     eprintln!("  如需修改，可直接编辑该文件或设置环境变量覆盖。\n");
     eprint!("\x1b[1m请输入 DEEPSEEK_API_KEY (sk-...):\x1b[0m ");
     std::io::stderr().flush().ok();

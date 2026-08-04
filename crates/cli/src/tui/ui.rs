@@ -574,7 +574,8 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
 
     let entries = visible_file_entries(&app.all_files, &app.expanded_dirs, search_query);
     let footer_rows = if app.task_tree.is_empty() { 2 } else { 3 };
-    let file_rows = (area.height as usize).saturating_sub(2 + footer_rows);
+    // Block 标题会占用首个内容行，因此除搜索和分隔线外还需额外预留一行。
+    let file_rows = (area.height as usize).saturating_sub(3 + footer_rows);
 
     if app.file_explorer_loading {
         let dots = ".".repeat((app.animation_frame as usize % 4) + 1);
@@ -632,7 +633,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
         }
     }
 
-    while lines.len() < (area.height as usize).saturating_sub(footer_rows) {
+    while lines.len() < (area.height as usize).saturating_sub(1 + footer_rows) {
         lines.push(Line::from(""));
     }
 
@@ -648,14 +649,17 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
         )));
     }
 
-    lines.push(Line::from(Span::styled(
-        if app.file_explorer_focused {
-            " ↑↓ 选择 · Enter/鼠标点击添加到输入框 · Esc 返回"
-        } else {
-            " ⇧^E 聚焦 · 鼠标点击文件添加到输入框 · ^B 隐藏"
-        },
-        Style::default().fg(theme::dim()),
-    )));
+    let footer_style = Style::default().fg(theme::dim());
+    let footer = if app.file_explorer_focused {
+        [" ↑↓ 选择 · Enter 添加", " Esc 返回"]
+    } else {
+        [" ⇧^E 聚焦 · 点击文件", " ^B 隐藏"]
+    };
+    lines.extend(
+        footer
+            .into_iter()
+            .map(|text| Line::from(Span::styled(text, footer_style))),
+    );
 
     let title = format!(" 资源管理器  {} ", entries.len());
     let sidebar = Paragraph::new(lines).block(

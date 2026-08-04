@@ -353,16 +353,19 @@ mod tests {
         // 都需要清晰文案。这里只断言关键标识（标题行 + 计数），
         // 不绑死具体模块名（环境相关）。
         let out = format_module_list();
-        assert!(out.contains("可用模块"), "应含表头标题，实际: {out:?}");
-        assert!(
-            out.contains("| 模块名 |"),
-            "应含 markdown 表头，实际: {out:?}"
-        );
-        // 必须给出计数行（0 或 N）
-        assert!(
-            out.contains("0 个") || out.contains("1 个") || out.contains("2 个"),
-            "应给出模块计数，实际: {out:?}"
-        );
+        if out.contains("没有找到任何已安装") {
+            assert!(
+                out.contains("addons/"),
+                "空列表应给出目录提示，实际: {out:?}"
+            );
+        } else {
+            assert!(out.contains("可用模块"), "应含表头标题，实际: {out:?}");
+            assert!(
+                out.contains("| 模块名 |"),
+                "应含 markdown 表头，实际: {out:?}"
+            );
+            assert!(out.contains(" 个"), "应给出模块计数，实际: {out:?}");
+        }
     }
 
     #[test]

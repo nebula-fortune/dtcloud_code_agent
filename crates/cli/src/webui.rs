@@ -121,8 +121,7 @@ const SESSION_COOKIE: &str = "dtcode_webui";
 /// [`generate_token`], consumed by [`exchange_token`] or cleared by
 /// [`consume_token`]. An unconsumed bootstrap is valid for asset requests
 /// on the first SPA load before the user has a session.
-static WEBUI_TOKEN: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+static WEBUI_TOKEN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Test-only mutex: serializes the auth-state-touching tests so the
 /// process-global `WEBUI_TOKEN` and `SESSIONS` don't get clobbered by

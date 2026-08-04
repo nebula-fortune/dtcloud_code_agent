@@ -1,19 +1,22 @@
 import { useState, useEffect } from "react";
 import { tauriGitStatus, tauriGitDiff } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
+import type { GitFile } from "../../types";
 
 export function DiffPanel() {
-  const [changes, setChanges] = useState<Record<string, string>>({});
+  const [changes, setChanges] = useState<GitFile[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diff, setDiff] = useState("");
 
   const load = async () => {
     try {
       const status = await tauriGitStatus();
-      setChanges(status);
-      const files = Object.keys(status);
-      if (files.length > 0 && !selectedFile) {
-        setSelectedFile(files[0]);
+      setChanges(status.files);
+      if (status.files.length > 0 && !selectedFile) {
+        setSelectedFile(status.files[0].path);
+      } else if (status.files.length === 0) {
+        setSelectedFile(null);
+        setDiff("");
       }
     } catch {}
   };
@@ -47,14 +50,14 @@ export function DiffPanel() {
       <div className="flex flex-1 min-h-0">
         {/* File list */}
         <div className="w-56 border-r border-border overflow-y-auto">
-          {Object.entries(changes).map(([file, status]) => (
-            <div key={file} onClick={() => setSelectedFile(file)}
-              className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer text-sm ${selectedFile === file ? "bg-surface-2" : "hover:bg-surface-2"}`}>
-              <span className="font-mono text-xs w-4 shrink-0" style={{ color: getStatusColor(status) }}>{status}</span>
-              <span className="truncate text-content-2">{file}</span>
+          {changes.map((file) => (
+            <div key={file.path} onClick={() => setSelectedFile(file.path)}
+              className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer text-sm ${selectedFile === file.path ? "bg-surface-2" : "hover:bg-surface-2"}`}>
+              <span className="font-mono text-xs w-4 shrink-0" style={{ color: getStatusColor(file.status) }}>{file.status}</span>
+              <span className="truncate text-content-2">{file.path}</span>
             </div>
           ))}
-          {Object.keys(changes).length === 0 && (
+          {changes.length === 0 && (
             <p className="px-3 py-4 text-xs text-muted text-center">无变更</p>
           )}
         </div>

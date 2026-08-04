@@ -102,9 +102,7 @@ fn main() {
             return;
         }
         Err(e) => {
-            println!(
-                "cargo:warning=failed to run npm build ({e}) — SPA bundle may be stale."
-            );
+            println!("cargo:warning=failed to run npm build ({e}) — SPA bundle may be stale.");
             return;
         }
     }
@@ -192,9 +190,7 @@ fn embed_icon_windres(icon_path: &Path) {
     // 成 RT_ICON 资源，再让 windres 把 .rc 编成 COFF .res。
     let rc_body = format!("IDI_ICON1 ICON \"{}\"\n", icon_path.display());
     if let Err(e) = std::fs::write(&rc_file, rc_body) {
-        println!(
-            "cargo:warning=failed to write {rc_file:?} ({e}); icon not embedded"
-        );
+        println!("cargo:warning=failed to write {rc_file:?} ({e}); icon not embedded");
         return;
     }
 
@@ -217,9 +213,7 @@ fn embed_icon_windres(icon_path: &Path) {
             );
         }
         Ok(s) => {
-            println!(
-                "cargo:warning=windres exited with {s:?}; icon not embedded"
-            );
+            println!("cargo:warning=windres exited with {s:?}; icon not embedded");
         }
         Err(e) => {
             println!(
@@ -276,7 +270,11 @@ fn which(cmd: &str) -> Option<std::path::PathBuf> {
     for dir in std::env::split_paths(&path) {
         for ext in &exts {
             let mut name = cmd.to_string();
-            if !ext.is_empty() && !name.to_ascii_uppercase().ends_with(&ext.to_ascii_uppercase()) {
+            if !ext.is_empty()
+                && !name
+                    .to_ascii_uppercase()
+                    .ends_with(&ext.to_ascii_uppercase())
+            {
                 name.push_str(ext);
             }
             let candidate = dir.join(&name);

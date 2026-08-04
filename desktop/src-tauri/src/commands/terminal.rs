@@ -1,16 +1,17 @@
 //! 集成终端命令。
 
 use std::process::Stdio;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 
-/// 终端 writer 存储。
-static TERMINAL_WRITERS: once_cell::sync::Lazy<
-    tokio::sync::RwLock<
-        std::collections::HashMap<
-            u32,
-            std::sync::Arc<tokio::sync::Mutex<Option<tokio::process::ChildStdin>>>,
-        >,
-    >,
+struct TerminalProcess {
+    stdin: Arc<tokio::sync::Mutex<Option<tokio::process::ChildStdin>>>,
+    child: Arc<tokio::sync::Mutex<tokio::process::Child>>,
+}
+
+/// 终端进程存储，关闭标签页时需要同时关闭输入流并回收子进程。
+static TERMINAL_PROCESSES: once_cell::sync::Lazy<
+    tokio::sync::RwLock<std::collections::HashMap<u32, TerminalProcess>>,
 > = once_cell::sync::Lazy::new(|| tokio::sync::RwLock::new(std::collections::HashMap::new()));
 
 static TERMINAL_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -39,9 +40,16 @@ pub async fn terminal_create(app: AppHandle, cwd: Option<String>) -> Result<u32,
     let stderr = child.stderr.take();
 
     let id = TERMINAL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    let stdin_arc = std::sync::Arc::new(tokio::sync::Mutex::new(Some(stdin)));
+    let stdin = Arc::new(tokio::sync::Mutex::new(Some(stdin)));
+    let child = Arc::new(tokio::sync::Mutex::new(child));
 
-    TERMINAL_WRITERS.write().await.insert(id, stdin_arc.clone());
+    TERMINAL_PROCESSES.write().await.insert(
+        id,
+        TerminalProcess {
+            stdin: Arc::clone(&stdin),
+            child,
+        },
+    );
 
     // 后台读取 stdout 并发到前端
     let app_clone = app.clone();
@@ -92,9 +100,13 @@ pub async fn terminal_create(app: AppHandle, cwd: Option<String>) -> Result<u32,
 /// 向终端写入数据。
 #[tauri::command]
 pub async fn terminal_write(id: u32, data: String) -> Result<(), String> {
-    let writers = TERMINAL_WRITERS.read().await;
-    if let Some(stdin_arc) = writers.get(&id) {
-        let mut guard = stdin_arc.lock().await;
+    let stdin = TERMINAL_PROCESSES
+        .read()
+        .await
+        .get(&id)
+        .map(|process| Arc::clone(&process.stdin));
+    if let Some(stdin) = stdin {
+        let mut guard = stdin.lock().await;
         if let Some(stdin) = guard.as_mut() {
             use tokio::io::AsyncWriteExt;
             stdin
@@ -116,6 +128,63 @@ pub async fn terminal_resize(_id: u32, _cols: u16, _rows: u16) -> Result<(), Str
 /// 关闭终端。
 #[tauri::command]
 pub async fn terminal_kill(id: u32) -> Result<(), String> {
-    TERMINAL_WRITERS.write().await.remove(&id);
+    let Some(process) = TERMINAL_PROCESSES.write().await.remove(&id) else {
+        return Ok(());
+    };
+
+    process.stdin.lock().await.take();
+    let mut child = process.child.lock().await;
+    if child
+        .try_wait()
+        .map_err(|e| format!("检查终端进程失败: {e}"))?
+        .is_none()
+    {
+        child
+            .kill()
+            .await
+            .map_err(|e| format!("终止终端进程失败: {e}"))?;
+    }
+    child
+        .wait()
+        .await
+        .map_err(|e| format!("回收终端进程失败: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn killing_unknown_terminal_is_idempotent() {
+        terminal_kill(u32::MAX).await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminal_kill_reaps_child_process() {
+        let mut command = tokio::process::Command::new("sleep");
+        command
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let child = Arc::new(tokio::sync::Mutex::new(child));
+        let id = TERMINAL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+
+        TERMINAL_PROCESSES.write().await.insert(
+            id,
+            TerminalProcess {
+                stdin: Arc::new(tokio::sync::Mutex::new(Some(stdin))),
+                child: Arc::clone(&child),
+            },
+        );
+
+        terminal_kill(id).await.unwrap();
+
+        assert!(TERMINAL_PROCESSES.read().await.get(&id).is_none());
+        assert!(child.lock().await.try_wait().unwrap().is_some());
+    }
 }

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
-import { ToastProvider } from "./components/common/Toast";
+import { ToastProvider, useToast } from "./components/common/Toast";
 import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
@@ -33,6 +33,8 @@ const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m =>
 import { tauriReadFile, tauriWriteFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
 import { getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
+
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 // 面板拖拽调整大小的手柄：horizontal = 左右拖（列宽），vertical = 上下拖（行高）
 function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => void; direction: "horizontal" | "vertical" }) {
@@ -83,7 +85,8 @@ function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => vo
   );
 }
 
-export function App() {
+function AppContent() {
+  const { toast } = useToast();
   const [mode, setMode] = useState<AppMode>("build");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>("explorer");
   const [activeBottomPanel, setActiveBottomPanel] = useState<BottomPanelTab | null>(null);
@@ -106,7 +109,6 @@ export function App() {
   const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   // 检查时间窗：从上次检查到现在不到 6 小时就不再自动检查（避免每次启动都请求服务端）
-  const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
   const handlePanelClick = (panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
@@ -166,6 +168,10 @@ export function App() {
     setTabs((prev) => prev.map((tab) => tab.path === path ? { ...tab, dirty: false } : tab));
   }, []);
 
+  const handleSaveError = useCallback(() => {
+    toast("保存失败，请检查文件权限", "error");
+  }, [toast]);
+
   const handleCommand = useCallback(async (command: string) => {
     if (command === "save") {
       const tab = tabs.find((item) => item.path === activeTabPath);
@@ -173,8 +179,10 @@ export function App() {
       try {
         await tauriWriteFile(tab.path, tab.content);
         setTabs((prev) => prev.map((item) => item.path === tab.path ? { ...item, dirty: false } : item));
+        toast("文件已保存", "success");
       } catch {
         // 编辑器自身会继续保留 dirty 状态，避免保存失败后误报已保存。
+        toast("保存失败，请检查文件权限", "error");
       }
       return;
     }
@@ -185,7 +193,7 @@ export function App() {
     if (command === "terminal") {
       setActiveBottomPanel("terminal");
     }
-  }, [activeTabPath, tabs]);
+  }, [activeTabPath, tabs, toast]);
 
   // 键盘快捷键
   useEffect(() => {
@@ -205,12 +213,15 @@ export function App() {
         } else if (e.key === "j") {
           e.preventDefault();
           setActiveBottomPanel((prev) => (prev ? null : "terminal"));
+        } else if (e.key.toLowerCase() === "w") {
+          e.preventDefault();
+          if (activeTabPath) handleTabClose(activeTabPath);
         }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [activeTabPath, handleTabClose]);
 
   // 启动后延迟自动检查更新（避免阻塞首屏渲染；受 6 小时节流保护）
   useEffect(() => {
@@ -283,7 +294,6 @@ export function App() {
 
   return (
     <ErrorBoundary>
-      <ToastProvider>
         <div className="flex flex-col h-full">
         <TitleBar mode={mode} onModeChange={setMode} model="DeepSeek" />
 
@@ -336,6 +346,7 @@ export function App() {
               onTabClose={handleTabClose}
               onContentChange={handleContentChange}
               onSave={handleSave}
+              onSaveError={handleSaveError}
             />
 
             {/* 底部面板 */}
@@ -452,7 +463,14 @@ export function App() {
           onCommand={handleCommand}
         />
       </div>
-      </ToastProvider>
     </ErrorBoundary>
+  );
+}
+
+export function App() {
+  return (
+    <ToastProvider>
+      <AppContent />
+    </ToastProvider>
   );
 }

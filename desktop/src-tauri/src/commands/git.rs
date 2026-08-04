@@ -18,6 +18,12 @@ pub struct GitFile {
     pub deletions: usize,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub struct GitStatus {
+    pub files: Vec<GitFile>,
+    pub current_diff: String,
+}
+
 /// 获取 Git 信息（当前分支 + 最近提交）。
 #[tauri::command]
 pub async fn git_info() -> Result<serde_json::Value, String> {
@@ -69,14 +75,17 @@ pub async fn git_info() -> Result<serde_json::Value, String> {
 
 /// 获取 Git 变更状态。
 #[tauri::command]
-pub async fn git_status() -> Result<serde_json::Value, String> {
+pub async fn git_status() -> Result<GitStatus, String> {
     let output = std::process::Command::new("git")
         .args(["status", "--porcelain"])
         .output()
         .map_err(|e| format!("git status 失败: {e}"))?;
 
     if !output.status.success() {
-        return Ok(serde_json::json!({ "files": [], "current_diff": "" }));
+        return Ok(GitStatus {
+            files: Vec::new(),
+            current_diff: String::new(),
+        });
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -110,7 +119,10 @@ pub async fn git_status() -> Result<serde_json::Value, String> {
         })
         .unwrap_or_default();
 
-    Ok(serde_json::json!({ "files": files, "current_diff": diff }))
+    Ok(GitStatus {
+        files,
+        current_diff: diff,
+    })
 }
 
 /// 获取指定文件的 diff。

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { FileNode, GitInfo, SearchResult, ChatEvent, ModelConfig } from "../types";
+import type { FileNode, GitInfo, GitStatus, SearchResult, ChatEvent, ModelConfig } from "../types";
 
 // ── File Operations ──
 export const tauriListDirectory = (path: string) =>
@@ -91,7 +91,7 @@ export const tauriGitDiff = (path: string) =>
   invoke<string>("git_diff", { path });
 
 export const tauriGitStatus = () =>
-  invoke<Record<string, string>>("git_status");
+  invoke<GitStatus>("git_status");
 
 // ── Review ──
 export const tauriCodeReview = () =>

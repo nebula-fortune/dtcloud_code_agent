@@ -44,14 +44,29 @@ api_key_env = ""
         .spawn()
         .unwrap();
 
-    thread::sleep(Duration::from_millis(150));
+    // registry.db 在 Ctrl-C handler 安装后创建。等待这个就绪信号，避免在
+    // 较慢的 CI 主机上过早发送 SIGINT，导致信号在 handler 生效前丢失。
+    let registry_path = home.path().join(".dtcode-task-queue/registry.db");
+    let ready_deadline = Instant::now() + Duration::from_secs(5);
+    while !registry_path.exists() {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("task-run exited before becoming ready: {status}");
+        }
+        if Instant::now() >= ready_deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("task-run did not become ready");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
     let signal = Command::new("kill")
         .args(["-INT", &child.id().to_string()])
         .status()
         .unwrap();
     assert!(signal.success());
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         if child.try_wait().unwrap().is_some() {
             break;
