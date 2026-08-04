@@ -80,36 +80,6 @@ pub fn truncate_suffix(s: &str, max: usize) -> String {
     out
 }
 
-/// Simple column-aware word wrap for plain strings (no styling). Used by the
-/// sidebar for long model names / cwd paths. Returns a list of lines that
-/// each fit within `max_width` display columns.
-pub fn wrap_simple(s: &str, max_width: usize) -> Vec<String> {
-    if max_width == 0 {
-        return vec![s.to_string()];
-    }
-    let mut out: Vec<String> = Vec::new();
-    for line in s.lines() {
-        let mut cur = String::new();
-        let mut cur_w = 0usize;
-        for ch in line.chars() {
-            let w = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if cur_w + w > max_width && !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-                cur_w = 0;
-            }
-            cur.push(ch);
-            cur_w += w;
-        }
-        if !cur.is_empty() || out.is_empty() {
-            out.push(cur);
-        }
-    }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,25 +131,5 @@ mod tests {
     #[test]
     fn truncate_suffix_zero_max_returns_empty() {
         assert_eq!(truncate_suffix("anything", 0), "");
-    }
-
-    #[test]
-    fn wrap_simple_breaks_at_width_boundary() {
-        // ASCII: breaks when the next char would overflow. The original
-        // algorithm keeps the leading space on the next line (it only
-        // breaks at a position that's about to overflow), so the wrapped
-        // output is `["hello", " worl", "d"]` — three lines, not two.
-        assert_eq!(wrap_simple("hello world", 5), vec!["hello", " worl", "d"]);
-        // CJK: each char is 2 cols. "中文" = 4 cols fits max=4, then
-        // "字符" = 4 cols fits, then "串" = 2 cols (under max=4).
-        assert_eq!(wrap_simple("中文字符串", 4), vec!["中文", "字符", "串"]);
-        // Multi-line input preserved (each \n is a hard break).
-        assert_eq!(wrap_simple("ab\ncd", 5), vec!["ab", "cd"]);
-    }
-
-    #[test]
-    fn wrap_simple_zero_width_returns_input() {
-        // max_width=0 is a degenerate "no wrap" sentinel — return as-is.
-        assert_eq!(wrap_simple("hello", 0), vec!["hello"]);
     }
 }

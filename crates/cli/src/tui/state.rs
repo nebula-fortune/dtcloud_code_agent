@@ -212,9 +212,9 @@ impl StatusState {
 /// 但保留 Compact 作为未来"迷你图标条"中间态,与 WebUI 对齐。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarMode {
-    /// 24 列侧栏内容显示。
+    /// 完整侧栏内容显示。
     Full,
-    /// 侧栏隐藏,但保留迷你图标条(TUI 暂未实现,与 Hidden 渲染等价)。
+    /// 兼容 WebUI 的收起状态；TUI 中与 Hidden 渲染等价。
     Compact,
     /// 侧栏完全隐藏。
     Hidden,
@@ -236,6 +236,14 @@ impl SidebarMode {
         }
     }
 
+    /// TUI 的主交互只在显示和隐藏之间切换，避免相同视觉状态需要按两次。
+    pub fn toggle(self) -> Self {
+        match self {
+            SidebarMode::Full => SidebarMode::Hidden,
+            SidebarMode::Compact | SidebarMode::Hidden => SidebarMode::Full,
+        }
+    }
+
     /// 是否渲染侧栏(TUI 中 Compact 与 Hidden 都隐藏,留接口给未来扩展)。
     pub fn renders_sidebar(self) -> bool {
         matches!(self, SidebarMode::Full)
@@ -245,7 +253,7 @@ impl SidebarMode {
     pub fn label(self) -> &'static str {
         match self {
             SidebarMode::Full => "显示",
-            SidebarMode::Compact => "图标",
+            SidebarMode::Compact => "收起",
             SidebarMode::Hidden => "隐藏",
         }
     }
@@ -453,6 +461,33 @@ pub fn flatten_dir_tree(
     // Start from root
     walk("", 0, &children, &dirs, expanded, &mut result);
     result
+}
+
+/// 返回侧栏当前实际展示和导航的文件项。筛选与键盘必须共用此列表，
+/// 否则搜索后选中索引会指向未筛选树中的其他文件。
+pub fn visible_file_entries(
+    paths: &[String],
+    expanded: &HashSet<String>,
+    query: &str,
+) -> Vec<(usize, String, String, bool, bool)> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        flatten_dir_tree(paths, expanded)
+    } else {
+        let all_dirs = paths
+            .iter()
+            .flat_map(|path| {
+                let parts = path.split('/').collect::<Vec<_>>();
+                (1..parts.len()).map(move |end| parts[..end].join("/"))
+            })
+            .collect();
+        flatten_dir_tree(paths, &all_dirs)
+            .into_iter()
+            .filter(|(_, name, path, _, _)| {
+                name.to_lowercase().contains(&query) || path.to_lowercase().contains(&query)
+            })
+            .collect()
+    }
 }
 
 impl Mode {
@@ -696,7 +731,7 @@ pub struct App {
     /// Whether the task tree sidebar section is collapsed.
     #[allow(dead_code)]
     pub task_tree_collapsed: bool,
-    /// 侧边栏三态模式。`Full` 渲染 24 列侧栏,`Compact`/`Hidden` 不渲染。
+    /// 侧边栏三态模式。`Full` 渲染完整侧栏,`Compact`/`Hidden` 不渲染。
     /// 与 WebUI 三态 (Full / Compact / Hidden) 对齐;TUI 没有 ActivityBar,
     /// Compact/Hidden 渲染等价,但保留区分便于未来加迷你图标条。
     /// 持久化到 `~/.dtcloud-code/ui-state.json`,Ctrl+B / /sidebar / 鼠标点击会写盘。
@@ -952,13 +987,21 @@ impl App {
 
 #[cfg(test)]
 mod sidebar_tests {
-    use super::{parse_sidebar_mode, SidebarMode};
+    use super::{parse_sidebar_mode, visible_file_entries, SidebarMode};
+    use std::collections::HashSet;
 
     #[test]
     fn sidebar_mode_cycles_through_all_states() {
         assert_eq!(SidebarMode::Full.cycle(), SidebarMode::Compact);
         assert_eq!(SidebarMode::Compact.cycle(), SidebarMode::Hidden);
         assert_eq!(SidebarMode::Hidden.cycle(), SidebarMode::Full);
+    }
+
+    #[test]
+    fn sidebar_toggle_is_direct_and_recovers_compat_compact_state() {
+        assert_eq!(SidebarMode::Full.toggle(), SidebarMode::Hidden);
+        assert_eq!(SidebarMode::Hidden.toggle(), SidebarMode::Full);
+        assert_eq!(SidebarMode::Compact.toggle(), SidebarMode::Full);
     }
 
     #[test]
@@ -969,5 +1012,16 @@ mod sidebar_tests {
         );
         assert_eq!(parse_sidebar_mode("not-json"), None);
         assert_eq!(parse_sidebar_mode(r#"{"sidebar_mode":"wide"}"#), None);
+    }
+
+    #[test]
+    fn visible_files_filter_name_and_path_consistently() {
+        let paths = vec!["src/main.rs".to_string(), "tests/sidebar.rs".to_string()];
+        let expanded = HashSet::new();
+
+        let matches = visible_file_entries(&paths, &expanded, "sidebar");
+
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].2, "tests/sidebar.rs");
     }
 }

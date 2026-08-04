@@ -39,7 +39,7 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
         ),
         (
             "/sidebar [full|compact|hidden|toggle]",
-            "侧边栏三态循环 (Ctrl+B 同效,持久化)",
+            "设置侧边栏状态 (Ctrl+B 直接显示/隐藏)",
         ),
         ("/agent [名称]", "切换内置代理身份"),
         ("/effort [low|med|high]", "设置推理强度"),

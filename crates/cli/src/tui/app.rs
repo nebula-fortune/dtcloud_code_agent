@@ -46,18 +46,24 @@ impl App {
                     return None;
                 }
                 KeyCode::Down => {
-                    let tree =
-                        crate::tui::state::flatten_dir_tree(&self.all_files, &self.expanded_dirs);
-                    if self.file_explorer_selected + 1 < tree.len() {
+                    let entries = crate::tui::state::visible_file_entries(
+                        &self.all_files,
+                        &self.expanded_dirs,
+                        &self.file_search_query,
+                    );
+                    if self.file_explorer_selected + 1 < entries.len() {
                         self.file_explorer_selected += 1;
                     }
                     return None;
                 }
                 KeyCode::Enter => {
-                    let tree =
-                        crate::tui::state::flatten_dir_tree(&self.all_files, &self.expanded_dirs);
+                    let entries = crate::tui::state::visible_file_entries(
+                        &self.all_files,
+                        &self.expanded_dirs,
+                        &self.file_search_query,
+                    );
                     if let Some((_, _, path, is_dir, is_expanded)) =
-                        tree.get(self.file_explorer_selected)
+                        entries.get(self.file_explorer_selected)
                     {
                         if *is_dir {
                             if *is_expanded {
@@ -65,6 +71,13 @@ impl App {
                             } else {
                                 self.expanded_dirs.insert(path.clone());
                             }
+                        } else {
+                            let context = format!("@{} ", path);
+                            self.input.insert_str(self.cursor_pos, &context);
+                            self.cursor_pos += context.len();
+                            self.input_focused = true;
+                            self.file_explorer_focused = false;
+                            self.file_search_query.clear();
                         }
                     }
                     return None;
@@ -74,7 +87,13 @@ impl App {
                     self.file_search_query.clear();
                     return None;
                 }
-                KeyCode::Char(c) => {
+                KeyCode::Char(c)
+                    if matches!(
+                        key.modifiers,
+                        crossterm::event::KeyModifiers::NONE
+                            | crossterm::event::KeyModifiers::SHIFT
+                    ) =>
+                {
                     self.file_search_query.push(c);
                     self.file_explorer_selected = 0;
                     return None;
@@ -106,11 +125,11 @@ impl App {
             return None;
         }
 
-        // Ctrl+B — cycle sidebar mode (Full → Compact → Hidden → Full).
+        // Ctrl+B — direct show/hide toggle. Compact remains available via /sidebar.
         if key.modifiers == crossterm::event::KeyModifiers::CONTROL
             && matches!(key.code, KeyCode::Char('b') | KeyCode::Char('B'))
         {
-            let new_mode = self.sidebar_mode.cycle();
+            let new_mode = self.sidebar_mode.toggle();
             self.set_sidebar_mode(new_mode);
             self.entries.push(ChatEntry::System(format!(
                 "侧边栏:{}",
@@ -590,7 +609,7 @@ fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
     if row == 0 {
         // 列 0-3:侧边栏 [≡] 指示符,等价于 Ctrl+B。
         if col <= 3 {
-            app.set_sidebar_mode(app.sidebar_mode.cycle());
+            app.set_sidebar_mode(app.sidebar_mode.toggle());
             app.entries.push(ChatEntry::System(format!(
                 "侧边栏:{}",
                 app.sidebar_mode.label()
@@ -1113,13 +1132,14 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
                         // takes an argument and (b) it rebuilds Gate+Sandbox via
                         // the permission crate directly (the build_* helpers in
                         // commands/mod.rs are private).
-                        // `/sidebar [full|compact|hidden|toggle]` — 切换/循环侧边栏三态。
+                        // `/sidebar [full|compact|hidden|toggle]` — 设置或切换侧边栏状态。
                         // 空参数或 toggle/cycle 等价于 Ctrl+B 三态循环。
                         // 立即落盘 `~/.dtcloud-code/ui-state.json`,与 Ctrl+B / 鼠标点击同一路径。
                         if user_input == "/sidebar" || user_input.starts_with("/sidebar ") {
                             let args = user_input.strip_prefix("/sidebar").unwrap_or("").trim();
                             let new_mode = match args {
-                                "" | "toggle" | "cycle" => app.sidebar_mode.cycle(),
+                                "" | "toggle" => app.sidebar_mode.toggle(),
+                                "cycle" => app.sidebar_mode.cycle(),
                                 "full" | "show" | "on" => crate::tui::state::SidebarMode::Full,
                                 "compact" | "icon" => crate::tui::state::SidebarMode::Compact,
                                 "hidden" | "hide" | "off" => crate::tui::state::SidebarMode::Hidden,
@@ -2172,5 +2192,54 @@ mod active_tool_tests {
 
         assert!(app.active_tool.is_none());
         assert!(pending.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod sidebar_interaction_tests {
+    use super::App;
+    use crate::tui::state::SidebarMode;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn ctrl_b_toggles_sidebar_without_intermediate_duplicate_state() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Full;
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        assert_eq!(app.sidebar_mode, SidebarMode::Hidden);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        assert_eq!(app.sidebar_mode, SidebarMode::Full);
+    }
+
+    #[test]
+    fn ctrl_b_still_toggles_sidebar_while_file_explorer_is_focused() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Full;
+        app.file_explorer_focused = true;
+        app.all_files = vec!["src/main.rs".to_string()];
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+
+        assert_eq!(app.sidebar_mode, SidebarMode::Hidden);
+        assert!(app.file_search_query.is_empty());
+    }
+
+    #[test]
+    fn enter_on_filtered_file_inserts_context_and_returns_to_input() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Full;
+        app.file_explorer_focused = true;
+        app.file_search_query = "target".to_string();
+        app.all_files = vec!["src/main.rs".to_string(), "src/target.rs".to_string()];
+        app.expanded_dirs.insert("src".to_string());
+
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(app.input, "@src/target.rs ");
+        assert_eq!(app.cursor_pos, app.input.len());
+        assert!(!app.file_explorer_focused);
+        assert!(app.file_search_query.is_empty());
     }
 }
