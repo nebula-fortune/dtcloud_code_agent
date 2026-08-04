@@ -1,11 +1,92 @@
 use super::git;
 use super::git::{current_head, describe_tags, rev_count_head_to_upstream};
 use super::meta::{short_sha, write_meta};
-use super::{
-    company_ai_rules_path, dtcloud_base_path, UpdateError, UpdateReport, UpdateStatus,
-    COMPANY_AI_RULES_REPO, DTCLOUD_REPO,
-};
+use super::{company_ai_rules_path, dtcloud_base_path, COMPANY_AI_RULES_REPO, DTCLOUD_REPO};
 use std::path::Path;
+
+/// 单组件的更新报告，落盘到 `<component_root>/.dtcloud-meta.json`。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct UpdateReport {
+    /// 组件名：`"dtcloud"` 或 `"company-ai-rules"`。
+    pub component: String,
+    /// 框架目录绝对路径。
+    pub path: std::path::PathBuf,
+    /// 仓库 URL。
+    pub source: String,
+    /// 拉取前的本地 commit 短 SHA（fresh 时为 `"unknown"`）。
+    pub local_before: String,
+    /// 拉取后的本地 commit 短 SHA（check 路径留空 —— check 不改本地）。
+    pub local_after: String,
+    /// 远端领先本地 HEAD 的 commit 数（`git rev-list --count HEAD..@{u}`）。
+    ///
+    /// - `check_*` 路径：fetch 后统计，本地无变化；
+    /// - `update_*` 成功路径：pull 后 HEAD == @{u}，记 0；
+    /// - `update_*` 失败（Diverged/Failed）路径：保留 fetch 缓存里的上游偏移；
+    /// - `pin_*` 路径：钉到具体 commit 后 HEAD 已脱离 @{u}，记 0（pin 不 fetch）。
+    #[serde(default)]
+    pub remote_ahead: usize,
+    /// `git tag --points-at HEAD` 命中 HEAD 的 tag 列表。
+    pub tags: Vec<String>,
+    /// 更新状态。
+    pub status: UpdateStatus,
+    /// 此次调用是否写入项目级 lock 文件。
+    pub pinned: bool,
+}
+
+/// 受管 update/pin 的失败分类。
+///
+/// 区分 git 操作失败（`Git`）与「本地与远端已分叉」（`Diverged`）——
+/// 分叉时给调用方明确信号（不是 pull 错误，是历史已经分叉），便于上层
+/// 提示「先 commit 或 git pull 后再 update」。
+#[derive(Debug)]
+pub enum UpdateError {
+    /// git 操作失败（pull/fetch/checkout 启动或退出非零；meta 写盘失败等）。
+    Git(String),
+    /// 本地与远端分叉：`git pull --ff-only` 无法 fast-forward。
+    Diverged {
+        /// 本地 HEAD 短 SHA。
+        local: String,
+        /// 远端领先本地 HEAD 的 commit 数（`rev-list HEAD..@{u}`）。
+        remote_ahead: usize,
+    },
+}
+
+impl std::fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UpdateError::Git(msg) => f.write_str(msg),
+            UpdateError::Diverged { local, remote_ahead } => write!(
+                f,
+                "本地分叉（本地 {local}，远端领先 {remote_ahead} 个 commit）。先 commit 或 git pull 后再 update"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UpdateError {}
+
+impl From<String> for UpdateError {
+    fn from(s: String) -> Self {
+        UpdateError::Git(s)
+    }
+}
+
+/// 更新状态枚举。
+///
+/// `Failed(String)` 携带原始错误信息；`strict=false` 时容忍并写入 meta，
+/// `strict=true` 时上抛 `Err`。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStatus {
+    /// 本地已是最新。
+    UpToDate,
+    /// 成功拉取新 commit。
+    Updated,
+    /// local 与 remote 已分叉（pull 失败：non-fast-forward 等）。
+    Diverged,
+    /// pull 命令本身报错（网络/git 错误）；strict=false 容忍，true 上抛。
+    Failed(String),
+}
 
 /// 受管更新核心逻辑（可复用）。
 ///
