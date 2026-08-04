@@ -15,6 +15,10 @@ function Svg({ children, size = 24, className }: IconProps & { children: React.R
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
+      // SVG 元素 CSS transform-origin 默认是 0 0(左上角),不是 center。
+      // 旋转动画(animate-spin / tool-timeline running)会因此把内容甩到
+      // 包围盒外,视觉上压住旁边的文字。这里给所有图标统一锁定到中心。
+      style={{ transformOrigin: "center" }}
     >
       {children}
     </svg>
@@ -57,6 +61,7 @@ export type IconName =
   | "chevronDown"
   | "folder"
   | "file"
+  | "copy"
   | "check"
   | "alert"
   | "error"
@@ -258,6 +263,12 @@ const icons: Record<IconName, React.ReactNode> = {
     <>
       <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
       <polyline points="13 2 13 9 20 9" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
     </>
   ),
   check: (

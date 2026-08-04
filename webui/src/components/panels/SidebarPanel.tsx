@@ -49,9 +49,11 @@ interface FileRowsProps {
   loadingPath: string | null;
   onToggle: (path: string) => void;
   onInsertContext?: (path: string) => void;
+  selectedPath: string | null;
+  onSelectFile: (path: string) => void;
 }
 
-function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggle, onInsertContext }: FileRowsProps) {
+function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggle, onInsertContext, selectedPath, onSelectFile }: FileRowsProps) {
   return entries.map((entry) => {
     const isExpanded = entry.is_dir && expanded.has(entry.path);
     return (
@@ -59,10 +61,17 @@ function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggl
         <button
           type="button"
           aria-expanded={entry.is_dir ? isExpanded : undefined}
-          className={`w-full text-left text-sm hover:text-content transition-colors flex items-center gap-1 ${entry.is_dir ? "text-content-2" : "text-content-3"}`}
+          className={`w-full text-left text-sm transition-colors flex items-center gap-1 rounded py-0.5 ${entry.is_dir ? "text-content-2 hover:bg-surface-2" : "text-content-3 hover:bg-surface-2 cursor-pointer"} ${selectedPath === entry.path ? "bg-surface-3 text-content" : ""}`}
           style={{ paddingLeft: depth * 12 }}
-          onClick={() => entry.is_dir ? onToggle(entry.path) : onInsertContext?.(entry.path)}
-          title={entry.is_dir ? entry.path : `添加 ${entry.path} 到聊天`}
+          onClick={() => {
+            if (entry.is_dir) onToggle(entry.path);
+            else {
+              onSelectFile(entry.path);
+              onInsertContext?.(entry.path);
+            }
+          }}
+          title={entry.is_dir ? `展开 ${entry.path}` : `添加 ${entry.path} 到对话输入框`}
+          aria-label={entry.is_dir ? `展开 ${entry.name}` : `添加文件 ${entry.path} 到对话`}
         >
           <Icon name={entry.is_dir ? (isExpanded ? "chevronDown" : "chevronRight") : "file"} size={14} className={entry.is_dir ? "text-warning" : "text-content-4"} />
           <span className="truncate">{entry.name}</span>
@@ -79,6 +88,8 @@ function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggl
               loadingPath={loadingPath}
               onToggle={onToggle}
               onInsertContext={onInsertContext}
+              selectedPath={selectedPath}
+              onSelectFile={onSelectFile}
             />
           )
         )}
@@ -94,6 +105,7 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
   const [children, setChildren] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState(false);
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
   const load = (path = "") => {
     if (path) setLoadingPath(path);
@@ -125,6 +137,7 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
       <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">
         <Icon name="files" size={14} />
         <span>项目文件</span>
+        <span className="font-normal normal-case text-content-4">点击文件添加到对话</span>
         {loading && <span className="ml-auto text-content-4 animate-pulse">...</span>}
       </div>
       {loading && files.length === 0 ? (
@@ -139,7 +152,16 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
         <p className="text-xs text-content-4">项目目录为空</p>
       ) : (
         <div className="space-y-0.5">
-          <FileRows entries={files} expanded={expanded} children={children} loadingPath={loadingPath} onToggle={toggleDir} onInsertContext={onInsertContext} />
+          <FileRows
+            entries={files}
+            expanded={expanded}
+            children={children}
+            loadingPath={loadingPath}
+            onToggle={toggleDir}
+            onInsertContext={onInsertContext}
+            selectedPath={selectedPath}
+            onSelectFile={setSelectedPath}
+          />
         </div>
       )}
     </div>

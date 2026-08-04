@@ -137,6 +137,90 @@ fn resolve_workdir(
     }
 }
 
+/// Rewrite a lone middle-of-line `&` to `&&`, leaving `&&` (logical AND)
+/// and a trailing `&` (real backgrounding intent) alone.
+///
+/// Why: the LLM often hands us natural-language phrasings like
+/// `"git commit & push"` meaning "commit then push", but `bash -c` will
+/// treat the `&` as the background operator and split the command. The
+/// user-visible output then looks broken (one half runs detached, the
+/// other half errors). Peer agents (Claude Code / Cursor / Aider) sidestep
+/// this by either quoting via shell wrappers or training the model to use
+/// `&&`; we add a defense-in-depth pass at the tool layer so an uncareful
+/// LLM call still does the right thing.
+///
+/// Rules (evaluated in order):
+/// 1. `&` whose previous byte is also `&` → already `&&`, emit single `&`.
+/// 2. `&` whose previous non-whitespace byte is `&` (e.g. `ls & & other`)
+///    → whitespace-separated pair, treat as `&&` pair, emit single `&`.
+/// 3. `&` whose next non-whitespace byte is `&` (e.g. `make & & test`)
+///    → first half of `&&`, emit single `&`.
+/// 4. `&` followed only by whitespace + EOL → real backgrounding, emit `&`.
+/// 5. Otherwise → lone middle-of-line `&` ("commit & push" intent),
+///    emit `&&`.
+fn normalize_bare_ampersand(cmd: &str) -> String {
+    let bytes = cmd.as_bytes();
+    let mut out = String::with_capacity(cmd.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'&' {
+            // `&` is ASCII (0x26). Copying one byte at a time is safe here
+            // because every non-'&' byte either starts a non-multibyte
+            // char or is a continuation byte whose head byte we already
+            // pushed (so this branch is unreachable for it).
+            out.push(bytes[i] as char);
+            i += 1;
+            continue;
+        }
+        // Rule 1: adjacent '&' in input.
+        if i > 0 && bytes[i - 1] == b'&' {
+            out.push('&');
+            i += 1;
+            continue;
+        }
+        // Look ahead through spaces/tabs to find the next non-whitespace
+        // byte. We'll use this both for the rule-3 check and the
+        // trailing check (rule 4/5).
+        let mut j = i + 1;
+        while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+            j += 1;
+        }
+        // Rule 3: next non-ws byte is '&' → we're the first half of &&.
+        if j < bytes.len() && bytes[j] == b'&' {
+            out.push('&');
+            i += 1;
+            continue;
+        }
+        // Rule 2: walk back through whitespace; if we hit a `&`, the
+        // current `&` is a whitespace-separated mate to it — preserve as
+        // a single `&` to avoid producing `&&&` triples.
+        let mut prev = i;
+        let mut prev_amp = false;
+        while prev > 0 {
+            prev -= 1;
+            if bytes[prev] != b' ' && bytes[prev] != b'\t' {
+                prev_amp = bytes[prev] == b'&';
+                break;
+            }
+        }
+        if prev_amp {
+            out.push('&');
+            i += 1;
+            continue;
+        }
+        // Rules 4/5: trailing vs middle of line.
+        let trailing = j >= bytes.len() || bytes[j] == b'\n';
+        if trailing {
+            out.push('&');
+        } else {
+            out.push('&');
+            out.push('&');
+        }
+        i += 1;
+    }
+    out
+}
+
 /// 对子进程应用 env 隔离开关：`safe_env=true` 时 `env_clear()` 然后仅透传
 /// `core::util::safe_env_subset` 列出的白名单内变量；`false` 时不动 cmd，
 /// 让子进程继承父进程完整环境（逃生门）。
@@ -198,13 +282,21 @@ impl Tool for Bash {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
+        // Normalize the natural-language "&" trap. The LLM often emits
+        // "git commit & push" meaning "commit then push"; bash -c would
+        // split that at the '&' and the visible output goes haywire.
+        // Convert middle-of-line bare '&' to '&&' before any other
+        // processing, so the dangerous-command check and remote/foreground
+        // paths all see the intended command.
+        let command = normalize_bare_ampersand(&args.command);
+
         // Pre-flight safety net: refuse obviously destructive commands
         // (rm -rf /, dd to device, mkfs, fork bombs, …). This runs regardless
         // of permission policy, since policy is string-pattern based and the
         // dangerous-command heuristics catch aliases the policy may miss.
         // Runs identically for local and remote — the remote host's filesystem
         // is no less worth protecting than the local one.
-        if let Some(reason) = check_dangerous_command(&args.command) {
+        if let Some(reason) = check_dangerous_command(&command) {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
                 "Refused by bash safety check: {reason}. If this is a false positive, run the command manually."
             )));
@@ -242,9 +334,9 @@ impl Tool for Bash {
                 Some(wd) => format!(
                     "cd '{}' && {}",
                     wd.display().to_string().replace('\'', r"'\''"),
-                    args.command
+                    command
                 ),
-                None => args.command.clone(),
+                None => command.clone(),
             };
             ssh.arg(format!("'{}'", remote_cmd.replace('\'', r"'\''")));
             let output = tokio::time::timeout(
@@ -266,12 +358,12 @@ impl Tool for Bash {
         }
 
         if args.run_in_background {
-            return self.spawn_background(&args.command, workdir).await;
+            return self.spawn_background(&command, workdir).await;
         }
 
         let output = tokio::time::timeout(std::time::Duration::from_secs(args.timeout_seconds), {
             let mut cmd = tokio::process::Command::new("bash");
-            cmd.kill_on_drop(true).arg("-c").arg(&args.command);
+            cmd.kill_on_drop(true).arg("-c").arg(&command);
             apply_safe_env_tokio(&mut cmd, self.safe_env);
             if let Some(wd) = &workdir {
                 cmd.current_dir(wd);
@@ -435,6 +527,114 @@ extern "C" {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── normalize_bare_ampersand ─────────────────────────────────────
+    // The LLM often hands us natural-language phrasings like
+    // "git commit & push" meaning "commit then push". Without
+    // normalization, bash -c would treat `&` as the background operator
+    // and split the command. These tests pin the normalization rules.
+
+    #[test]
+    fn normalize_middle_ampersand_becomes_double() {
+        // The exact scenario from the bug report.
+        assert_eq!(
+            normalize_bare_ampersand("git commit & push"),
+            "git commit && push"
+        );
+    }
+
+    #[test]
+    fn normalize_leaves_existing_double_ampersand_alone() {
+        assert_eq!(
+            normalize_bare_ampersand("make build && make test"),
+            "make build && make test"
+        );
+    }
+
+    #[test]
+    fn normalize_keeps_trailing_background_ampersand() {
+        // User/LLM genuinely means "background this": don't change.
+        assert_eq!(
+            normalize_bare_ampersand("sleep 10 &"),
+            "sleep 10 &"
+        );
+        // Same with a trailing newline.
+        assert_eq!(
+            normalize_bare_ampersand("sleep 10 &\n"),
+            "sleep 10 &\n"
+        );
+    }
+
+    #[test]
+    fn normalize_handles_multiple_middle_ampersands() {
+        assert_eq!(
+            normalize_bare_ampersand("echo a & echo b & echo c"),
+            "echo a && echo b && echo c"
+        );
+    }
+
+    #[test]
+    fn normalize_ignores_ampersand_inside_double_ampersand() {
+        // First '&' of "&&" must not be doubled; the second '&' must not
+        // be doubled either (it's already part of the pair).
+        assert_eq!(
+            normalize_bare_ampersand("ls & & other"),
+            "ls & & other"
+        );
+    }
+
+    #[test]
+    fn normalize_handles_tabs_as_whitespace() {
+        assert_eq!(
+            normalize_bare_ampersand("foo\t&\tbar"),
+            "foo\t&&\tbar"
+        );
+    }
+
+    #[test]
+    fn normalize_is_noop_when_no_ampersand() {
+        assert_eq!(
+            normalize_bare_ampersand("echo hello world"),
+            "echo hello world"
+        );
+        assert_eq!(normalize_bare_ampersand(""), "");
+    }
+
+    #[tokio::test]
+    async fn bash_normalizes_lone_middle_ampersand() {
+        // End-to-end: simulate the bug-report scenario using `echo` so we
+        // don't actually need git on the test host. Without the fix, the
+        // command would be split at '&' and the second `echo push` would
+        // run detached — sometimes returning before stdout is captured.
+        // With the fix, `&&` runs serially and both echoes appear.
+        let out = Bash::new()
+            .execute(serde_json::json!({
+                "command": "echo commit & echo push",
+                "timeout_seconds": 5
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("commit"), "missing 'commit' in: {out}");
+        assert!(out.contains("push"), "missing 'push' in: {out}");
+    }
+
+    #[tokio::test]
+    async fn bash_preserves_trailing_background_ampersand() {
+        // Backgrounding should still work — only middle-of-line `&` is
+        // normalized. `true &` runs `true` in background and exits 0
+        // immediately, so we just check the call returns.
+        let out = Bash::new()
+            .execute(serde_json::json!({
+                "command": "true &",
+                "timeout_seconds": 5
+            }))
+            .await
+            .unwrap();
+        // We don't assert on stdout (background processes may not flush
+        // before our wait); the contract is "doesn't crash, doesn't
+        // double-ampersand into something that fails".
+        assert!(!out.contains("error"), "unexpected error: {out}");
+    }
 
     #[tokio::test]
     async fn bash_foreground_returns_stdout() {

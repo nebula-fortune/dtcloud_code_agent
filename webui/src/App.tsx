@@ -169,6 +169,8 @@ export function App() {
         <div className="flex flex-1 min-h-0">
           {sidebar.mode !== "hidden" && (
             <ActivityBar
+              // 侧栏状态切换时强制重建活动栏，避免条件渲染的活动指示线被复用后残留。
+              key={`${sidebar.mode}:${sidebar.panel}`}
               activePanel={sidebarFull ? sidebar.panel : null}
               onPanelClick={selectPanel}
               onChatClick={collapseSidebar}
@@ -178,7 +180,11 @@ export function App() {
           {sidebarFull && (
             <>
             <button className="mobile-sidebar-backdrop" onClick={collapseSidebar} aria-label="关闭侧边栏" />
-            <aside className="web-sidebar w-60 bg-surface border-r border-border-1 shrink-0 flex flex-col overflow-hidden panel-enter" aria-label="侧边栏">
+            <aside
+              key={`${sidebar.mode}:${sidebar.panel}`}
+              className="web-sidebar w-60 bg-surface border-r border-border-1 shrink-0 flex flex-col overflow-hidden"
+              aria-label="侧边栏"
+            >
               <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
                 <span className="text-xs font-semibold uppercase tracking-wide text-content-3">
                   {sidebar.panel === "explorer" ? "文件" :

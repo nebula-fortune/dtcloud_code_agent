@@ -25,8 +25,11 @@ desktop/dist/
 packages/*/node_modules/
 
 # AtomCode local-scope configs (machine-specific)
-.atomcode/local/
+.atomcode/
 desktop/src-tauri/target/
+
+# Local build logs (build-windows.sh / zigbuild)
+build-*.log
 
 # Windows cross-compile build output (scripts/build-windows.sh)
 dist-windows/

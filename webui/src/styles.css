@@ -192,6 +192,47 @@ body {
 .md-code-copy:focus, .md-code-copy.copied { opacity: 1; }
 .md-code-copy:hover { color: var(--content-1); background: var(--bg-surface-3); }
 
+/* ── Whole-message copy button (user / assistant / tool 气泡) ──
+   悬浮在气泡右上角;hover 整个气泡时才出现,避免抢正文焦点影响文本选中。
+   user 气泡右侧靠边,所以复制按钮放左上角,避免溢出聊天区。 */
+.msg-copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-1);
+  background: var(--bg-surface-2);
+  color: var(--content-4);
+  font-size: 11px;
+  font-family: var(--font-sans);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default),
+              background var(--duration-fast) var(--ease-default),
+              border-color var(--duration-fast) var(--ease-default);
+}
+.msg-bubble:hover .msg-copy-btn,
+.msg-copy-btn:focus,
+.msg-copy-btn:focus-visible,
+.msg-copy-btn.copied { opacity: 1; }
+.msg-copy-btn:hover {
+  color: var(--content-1);
+  background: var(--bg-surface-3);
+  border-color: var(--border-2);
+}
+.msg-copy-btn.copied {
+  color: var(--color-success);
+  border-color: var(--color-success);
+}
+/* 用户消息气泡靠右,把按钮放到左上角避免被裁。 */
+.msg-bubble.flex.justify-end > .msg-copy-btn { right: auto; left: 6px; }
+
 /* ── Scrollbar ── */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: var(--bg-base); }

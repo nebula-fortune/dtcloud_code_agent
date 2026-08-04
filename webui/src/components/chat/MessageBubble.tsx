@@ -1,6 +1,7 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState, useCallback } from "react";
 import type { Message } from "../../types";
 import { renderMarkdown } from "../../lib/markdown";
+import { Icon } from "../common/Icons";
 
 interface Props {
   message: Message;
@@ -29,6 +30,7 @@ function MessageBubbleInner({ message }: Props) {
   // re-render cost at one listener per bubble regardless of how many
   // code blocks it contains.
   const mdRef = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const el = mdRef.current;
@@ -73,15 +75,58 @@ function MessageBubbleInner({ message }: Props) {
     return () => el.removeEventListener("click", onClick);
   }, [message.content]); // re-bind on content change (bubble re-mounts naturally)
 
+  // 整条消息的复制:抄原始 content(markdown 源码,不是渲染后的 HTML)。
+  // 与代码块上的 .md-code-copy 共存,后者只抄单段代码。
+  // 视觉反馈用 copied 状态,1.5s 后自动复位。
+  const handleCopy = useCallback(async () => {
+    const text = message.content;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        // 非 secure context 兜底(老 execCommand)。
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      console.error("clipboard write failed:", err);
+    }
+  }, [message.content]);
+
+  // 复制按钮放在气泡内部右上角;通过 .msg-bubble:hover 触发显示,
+  // 不依赖父级 group,这样三种气泡(user/assistant/tool)共用一个规则。
+  const copyBtn = (
+    <button
+      type="button"
+      onClick={handleCopy}
+      aria-label={copied ? "已复制" : "复制消息"}
+      title={copied ? "已复制" : "复制消息"}
+      className={`msg-copy-btn ${copied ? "copied" : ""}`}
+    >
+      <Icon name={copied ? "check" : "copy"} size={12} />
+      <span>{copied ? "已复制" : "复制"}</span>
+    </button>
+  );
+
   if (isTool) {
     return (
       <div className="msg-bubble flex justify-start">
-        <div className="text-xs rounded px-3 py-2 max-w-[80%] font-mono"
+        <div
+          className="relative text-xs rounded px-3 py-2 max-w-[80%] font-mono"
           style={{
             background: "rgba(40, 167, 69, 0.15)",
             color: "var(--color-success)",
           }}
         >
+          {copyBtn}
           {message.content}
         </div>
       </div>
@@ -91,13 +136,14 @@ function MessageBubbleInner({ message }: Props) {
   return (
     <div className={`msg-bubble flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
-        className={`rounded-lg px-4 py-3 max-w-[80%] ${
+        className={`relative rounded-lg px-4 py-3 max-w-[80%] ${
           isUser ? "text-white" : "text-content"
         }`}
         style={{
           background: isUser ? "var(--color-primary)" : "var(--bg-secondary)",
         }}
       >
+        {copyBtn}
         {isUser ? (
           <p className="whitespace-pre-wrap">{message.content}</p>
         ) : (

@@ -650,9 +650,9 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
 
     lines.push(Line::from(Span::styled(
         if app.file_explorer_focused {
-            " ↑↓ 选择 · Enter 使用 · Esc 返回"
+            " ↑↓ 选择 · Enter/鼠标点击添加到输入框 · Esc 返回"
         } else {
-            " ⇧^E 聚焦 · ^B 隐藏"
+            " ⇧^E 聚焦 · 鼠标点击文件添加到输入框 · ^B 隐藏"
         },
         Style::default().fg(theme::dim()),
     )));

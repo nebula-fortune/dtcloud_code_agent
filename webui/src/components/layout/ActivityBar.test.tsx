@@ -21,4 +21,18 @@ describe("ActivityBar", () => {
     expect(onChatClick).toHaveBeenCalledOnce();
     expect(onPanelClick).toHaveBeenCalledWith("explorer");
   });
+
+  it("clears the active vertical indicator when the sidebar enters compact mode", () => {
+    const onPanelClick = vi.fn();
+    const onChatClick = vi.fn();
+    const { rerender } = render(
+      <ActivityBar activePanel="explorer" onPanelClick={onPanelClick} onChatClick={onChatClick} />
+    );
+
+    const explorerButton = screen.getAllByRole("button", { name: "文件" })[0];
+    expect(explorerButton.querySelector("span")).not.toBeNull();
+
+    rerender(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={onChatClick} />);
+    expect(explorerButton.querySelector("span")).toBeNull();
+  });
 });
