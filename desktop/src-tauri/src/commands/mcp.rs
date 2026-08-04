@@ -1,5 +1,6 @@
 //! MCP Server 管理命令。
 
+use super::config::home_str;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -16,7 +17,7 @@ pub struct McpServer {
 #[tauri::command]
 pub async fn list_mcp_servers() -> Result<Vec<McpServer>, String> {
     let mut servers = Vec::new();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_str();
 
     let plugin_dirs = [
         (format!("{home}/.dtcloud-code/plugins"), "global"),
@@ -117,7 +118,7 @@ pub async fn uninstall_mcp_server(name: String) -> Result<(), String> {
         format!(".dtcloud-code/plugins/{name}"),
         format!(
             "{}/.dtcloud-code/plugins/{name}",
-            std::env::var("HOME").unwrap_or_default()
+            home_str()
         ),
     ];
 

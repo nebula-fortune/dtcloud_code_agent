@@ -45,3 +45,6 @@ tauri-plugin-process = "2"
 # Tauri updater 在 Linux 上要求 zstd-rs 解压 .tar.zst
 # 默认 feature 已开启；显式列出仅供查阅
 # zstd = "0.13"
+
+[dev-dependencies]
+tempfile = "3"

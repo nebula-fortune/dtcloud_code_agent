@@ -2,6 +2,20 @@
 
 use tauri::{AppHandle, Emitter};
 
+/// 返回用户主目录路径（String 形式），供各 commands 模块拼接
+/// `.dtcloud-code/...` 子路径。
+///
+/// 用 core 的 `home_dir()`（$HOME 优先，Windows 回退 %USERPROFILE%），
+/// 与 config crate 的 `dtcloud_data_dir()` 路径保持一致。此前多个命令
+/// 直接读 `std::env::var("HOME")`，在 Windows 原生环境（无 HOME）下返回
+/// 空串，导致路径拼成 `/.dtcloud-code/...`（根目录），记忆/技能/MCP/规则
+/// /agent 配置等持久化功能全部失效。集中到此处统一修正。
+pub(crate) fn home_str() -> String {
+    dtcloud_code_core::util::home_dir()
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// 获取模型配置（完整版：包含每个 provider 的 models 列表）。
 #[tauri::command]
 pub async fn get_model_config() -> Result<serde_json::Value, String> {
@@ -29,8 +43,13 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
 
 /// 将 provider 配置写入 config.toml。
 fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Result<(), String> {
-    let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量")?;
-    let config_dir = std::path::PathBuf::from(home).join(".dtcloud-code");
+    // 用 home_str()（$HOME 优先，Windows 回退 %USERPROFILE%），与
+    // load_or_auto() 的读取路径保持一致。见 home_str() 文档。
+    let home = home_str();
+    if home.is_empty() {
+        return Err("无法确定用户主目录（$HOME / %USERPROFILE% 均未设置）".into());
+    }
+    let config_dir = std::path::PathBuf::from(&home).join(".dtcloud-code");
     std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建目录失败: {e}"))?;
     let config_path = config_dir.join("config.toml");
 
@@ -335,4 +354,75 @@ pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, 
             .unwrap_or_default()
     });
     Ok(format!("已切换到: {provider_name}/{display_model}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_providers_toml_renders_full_block() {
+        // 模拟前端 set_model_config 传来的 provider 结构。
+        let providers = vec![serde_json::json!({
+            "name": "deepseek",
+            "kind": "openai",
+            "baseUrl": "https://api.deepseek.com",
+            "model": "deepseek-chat",
+            "apiKey": "sk-test-123",
+            "models": ["deepseek-chat", "deepseek-reasoner"],
+        })];
+        let out = build_providers_toml(&providers);
+        assert!(out.contains("[[providers]]"), "缺 [[providers]] 头");
+        assert!(out.contains("name     = \"deepseek\""), "name 行错误");
+        assert!(out.contains("base_url = \"https://api.deepseek.com\""));
+        assert!(out.contains("api_key  = \"sk-test-123\""), "api_key 未写入");
+        assert!(out.contains("\"deepseek-chat\", \"deepseek-reasoner\""), "models 列表错误");
+    }
+
+    #[test]
+    fn build_providers_toml_skips_masked_key() {
+        // 前端回传 "****" 时不应写 api_key（避免把掩码当真 key 落盘）。
+        let providers = vec![serde_json::json!({
+            "name": "deepseek",
+            "kind": "openai",
+            "baseUrl": "https://api.deepseek.com",
+            "model": "deepseek-chat",
+            "apiKey": "****",
+        })];
+        let out = build_providers_toml(&providers);
+        assert!(!out.contains("api_key"), "掩码 key 不应写入: {out}");
+    }
+
+    #[test]
+    fn write_config_toml_appends_providers_on_first_write() {
+        // 首次写入：config.toml 原本不存在 [[providers]]，应追加完整块。
+        // 用临时 HOME 隔离，避免污染真实配置。
+        let tmp = tempfile::TempDir::new().unwrap();
+        // write_config_toml 用 home_str() → home_dir()；设 HOME 指向临时目录。
+        // SAFETY: 测试隔离，保存恢复。
+        let prev_home = std::env::var_os("HOME");
+        let prev_userprofile = std::env::var_os("USERPROFILE");
+        unsafe {
+            std::env::set_var("HOME", tmp.path());
+            std::env::remove_var("USERPROFILE");
+        }
+        let providers = vec![serde_json::json!({
+            "name": "deepseek",
+            "kind": "openai",
+            "baseUrl": "https://api.deepseek.com",
+            "model": "deepseek-chat",
+            "apiKey": "sk-real-key",
+        })];
+        let result = write_config_toml("deepseek", &providers);
+        // 恢复环境变量
+        unsafe {
+            if let Some(h) = prev_home { std::env::set_var("HOME", h); }
+            if let Some(u) = prev_userprofile { std::env::set_var("USERPROFILE", u); }
+        }
+        assert!(result.is_ok(), "write_config_toml 失败: {:?}", result.err());
+        let written = std::fs::read_to_string(tmp.path().join(".dtcloud-code/config.toml")).unwrap();
+        assert!(written.contains("default_model = \"deepseek\""), "缺 default_model: {written}");
+        assert!(written.contains("[[providers]]"), "缺 providers 块: {written}");
+        assert!(written.contains("api_key  = \"sk-real-key\""), "缺 api_key: {written}");
+    }
 }

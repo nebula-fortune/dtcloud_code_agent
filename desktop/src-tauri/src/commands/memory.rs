@@ -1,5 +1,6 @@
 //! Memories 记忆管理命令。
 
+use super::config::home_str;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -12,7 +13,7 @@ pub struct MemoryEntry {
 /// 列出所有记忆。
 #[tauri::command]
 pub async fn list_memories() -> Result<Vec<MemoryEntry>, String> {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_str();
     let db_path = format!("{home}/.dtcloud-code/memory.db");
 
     if !Path::new(&db_path).exists() {
@@ -43,7 +44,7 @@ pub async fn list_memories() -> Result<Vec<MemoryEntry>, String> {
 /// 添加或更新记忆。
 #[tauri::command]
 pub async fn set_memory(key: String, value: String) -> Result<(), String> {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_str();
     let dir = format!("{home}/.dtcloud-code");
     std::fs::create_dir_all(&dir).ok();
     let db_path = format!("{dir}/memory.db");
@@ -68,7 +69,7 @@ pub async fn set_memory(key: String, value: String) -> Result<(), String> {
 /// 删除记忆。
 #[tauri::command]
 pub async fn delete_memory(key: String) -> Result<(), String> {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_str();
     let db_path = format!("{home}/.dtcloud-code/memory.db");
 
     if !Path::new(&db_path).exists() {
