@@ -4,6 +4,7 @@ import { Icon } from "../common/Icons";
 interface Props {
   onSend: (text: string) => void;
   onStop: () => void;
+  onContextOpen: () => void;
   streaming: boolean;
 }
 
@@ -21,7 +22,7 @@ const COMMANDS = [
   { name: "/list-modules", desc: "列出所有 DTCloud 模块", icon: "dtcloud" as const },
 ];
 
-export function InputArea({ onSend, onStop, streaming }: Props) {
+export function InputArea({ onSend, onStop, onContextOpen, streaming }: Props) {
   const [text, setText] = useState("");
   const [showCommands, setShowCommands] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -132,6 +133,16 @@ export function InputArea({ onSend, onStop, streaming }: Props) {
         onSubmit={handleSubmit}
         className="flex gap-2 p-3 bg-surface border-t border-border shrink-0"
       >
+        <button
+          type="button"
+          onClick={onContextOpen}
+          disabled={streaming}
+          className="w-10 shrink-0 flex items-center justify-center rounded border border-border text-muted hover:text-content hover:bg-surface-3 disabled:opacity-50 disabled:cursor-not-allowed"
+          title="引用文件"
+          aria-label="引用文件"
+        >
+          <Icon name="file" size={16} />
+        </button>
         <textarea
           ref={textareaRef}
           value={text}

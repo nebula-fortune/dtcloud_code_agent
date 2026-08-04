@@ -30,7 +30,7 @@ const AgentPanel = lazy(() => import("./components/panels/AgentPanel").then(m =>
 const BrowserPanel = lazy(() => import("./components/panels/BrowserPanel").then(m => ({ default: m.BrowserPanel })));
 const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m => ({ default: m.FigmaPanel })));
 
-import { tauriReadFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
+import { tauriReadFile, tauriWriteFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
 import { getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
 
@@ -161,6 +161,31 @@ export function App() {
       })
     );
   }, []);
+
+  const handleSave = useCallback((path: string) => {
+    setTabs((prev) => prev.map((tab) => tab.path === path ? { ...tab, dirty: false } : tab));
+  }, []);
+
+  const handleCommand = useCallback(async (command: string) => {
+    if (command === "save") {
+      const tab = tabs.find((item) => item.path === activeTabPath);
+      if (!tab) return;
+      try {
+        await tauriWriteFile(tab.path, tab.content);
+        setTabs((prev) => prev.map((item) => item.path === tab.path ? { ...item, dirty: false } : item));
+      } catch {
+        // 编辑器自身会继续保留 dirty 状态，避免保存失败后误报已保存。
+      }
+      return;
+    }
+    if (command === "search" || command === "git") {
+      setActiveSidebar(command);
+      return;
+    }
+    if (command === "terminal") {
+      setActiveBottomPanel("terminal");
+    }
+  }, [activeTabPath, tabs]);
 
   // 键盘快捷键
   useEffect(() => {
@@ -310,6 +335,7 @@ export function App() {
               onTabSwitch={setActiveTabPath}
               onTabClose={handleTabClose}
               onContentChange={handleContentChange}
+              onSave={handleSave}
             />
 
             {/* 底部面板 */}
@@ -423,6 +449,7 @@ export function App() {
           mode={paletteMode}
           onClose={() => setPaletteOpen(false)}
           onFileSelect={handleFileSelect}
+          onCommand={handleCommand}
         />
       </div>
       </ToastProvider>

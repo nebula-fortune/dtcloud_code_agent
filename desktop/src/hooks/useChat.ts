@@ -26,6 +26,8 @@ export function useChat() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef(0);
   const unlistenRef = useRef<(() => void) | null>(null);
+  // React state 更新是异步的，单独用 ref 防止同一事件循环内重复发起请求。
+  const sendingRef = useRef(false);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -79,7 +81,9 @@ export function useChat() {
 
   const send = useCallback(
     async (text: string, contextFiles?: string[]) => {
-      if (streaming || !text.trim()) return;
+      if (sendingRef.current || streaming || !text.trim()) return;
+
+      sendingRef.current = true;
 
       const trimmed = text.trim();
 
@@ -90,6 +94,7 @@ export function useChat() {
         setReasoning("");
         setToolAnnotations([]);
         setMessages([{ role: "assistant", content: "对话已清空。", id: `sys-${++msgId.current}` }]);
+        sendingRef.current = false;
         return;
       }
       if (trimmed === "/help") {
@@ -107,11 +112,13 @@ export function useChat() {
 - \`/delete-module <名称>\` — 删除 DTCloud 模块
 - \`/list-modules\` — 列出所有 DTCloud 模块`;
         setMessages((prev) => [...prev, { role: "assistant", content: helpText, id: `sys-${++msgId.current}` }]);
+        sendingRef.current = false;
         return;
       }
       if (trimmed === "/webui") {
         window.open("http://localhost:1420", "_blank");
         setMessages((prev) => [...prev, { role: "assistant", content: "已在浏览器中打开 WebUI。", id: `sys-${++msgId.current}` }]);
+        sendingRef.current = false;
         return;
       }
       if (trimmed === "/model" || trimmed.startsWith("/model ")) {
@@ -132,6 +139,7 @@ export function useChat() {
           } catch (e) {
             setMessages((prev) => [...prev, { role: "assistant", content: `获取模型信息失败: ${e}`, id: `sys-${++msgId.current}` }]);
           }
+          sendingRef.current = false;
           return;
         }
         try {
@@ -140,6 +148,7 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: `${e}`, id: `sys-${++msgId.current}` }]);
         }
+        sendingRef.current = false;
         return;
       }
       if (trimmed === "/list-modules") {
@@ -150,12 +159,14 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: `获取模块列表失败: ${e}`, id: `sys-${++msgId.current}` }]);
         }
+        sendingRef.current = false;
         return;
       }
       if (trimmed.startsWith("/create-module")) {
         const name = trimmed.replace("/create-module", "").trim();
         if (!name) {
           setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`", id: `sys-${++msgId.current}` }]);
+          sendingRef.current = false;
           return;
         }
         // 先检查 DTCloud 环境
@@ -163,6 +174,7 @@ export function useChat() {
           const env = await tauriCheckDtcloudEnvironment();
           if (!env.dtcloud_installed) {
             setMessages((prev) => [...prev, { role: "assistant", content: "⚠ DTCloud 框架未安装，无法创建模块。\n\n请先调用 `setup_dtcloud_framework` 命令：\n- 已有框架：`setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- 自动安装：`setup_dtcloud_framework(mode=\"auto\")`\n- 暂时跳过：`setup_dtcloud_framework(mode=\"skip\")`", id: `sys-${++msgId.current}` }]);
+            sendingRef.current = false;
             return;
           }
         } catch {}
@@ -172,12 +184,14 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: `创建模块失败: ${e}`, id: `sys-${++msgId.current}` }]);
         }
+        sendingRef.current = false;
         return;
       }
       if (trimmed.startsWith("/delete-module")) {
         const name = trimmed.replace("/delete-module", "").trim();
         if (!name) {
           setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/delete-module <模块技术名>`", id: `sys-${++msgId.current}` }]);
+          sendingRef.current = false;
           return;
         }
         try {
@@ -186,6 +200,7 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: `删除模块失败: ${e}`, id: `sys-${++msgId.current}` }]);
         }
+        sendingRef.current = false;
         return;
       }
 
@@ -224,19 +239,27 @@ export function useChat() {
               setCurrentAssistant(assistantText);
               break;
             case "tool_call": {
-              const toolData = JSON.parse(event.data);
-              annotations.push({ label: toolData.name, type: "call" });
-              setToolAnnotations([...annotations]);
+              try {
+                const toolData = JSON.parse(event.data) as { name?: string };
+                annotations.push({ label: toolData.name || "工具调用", type: "call" });
+                setToolAnnotations([...annotations]);
+              } catch {
+                // 后端异常数据不应中断整个流式会话。
+              }
               break;
             }
             case "tool_result": {
-              const toolData = JSON.parse(event.data);
-              annotations.push({
-                label: toolData.name,
-                type: "result",
-                success: toolData.success,
-              });
-              setToolAnnotations([...annotations]);
+              try {
+                const toolData = JSON.parse(event.data) as { name?: string; success?: boolean };
+                annotations.push({
+                  label: toolData.name || "工具结果",
+                  type: "result",
+                  success: toolData.success,
+                });
+                setToolAnnotations([...annotations]);
+              } catch {
+                // 后端异常数据不应中断整个流式会话。
+              }
               break;
             }
             case "done":
@@ -255,6 +278,7 @@ export function useChat() {
                 unlistenRef.current();
                 unlistenRef.current = null;
               }
+              sendingRef.current = false;
               break;
             case "error":
               setMessages((prev) => [
@@ -267,6 +291,7 @@ export function useChat() {
                 unlistenRef.current();
                 unlistenRef.current = null;
               }
+              sendingRef.current = false;
               break;
           }
         });
@@ -284,6 +309,7 @@ export function useChat() {
           unlistenRef.current();
           unlistenRef.current = null;
         }
+        sendingRef.current = false;
       }
     },
     [streaming, startTimer, stopTimer]
@@ -306,6 +332,7 @@ export function useChat() {
     setCurrentAssistant("");
     setReasoning("");
     setToolAnnotations([]);
+    sendingRef.current = false;
     if (unlistenRef.current) {
       unlistenRef.current();
       unlistenRef.current = null;

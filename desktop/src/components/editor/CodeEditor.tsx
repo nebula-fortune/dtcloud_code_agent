@@ -11,6 +11,7 @@ interface CodeEditorProps {
   onTabSwitch: (path: string) => void;
   onTabClose: (path: string) => void;
   onContentChange: (path: string, content: string) => void;
+  onSave?: (path: string) => void;
 }
 
 export function CodeEditor({
@@ -19,6 +20,7 @@ export function CodeEditor({
   onTabSwitch,
   onTabClose,
   onContentChange,
+  onSave,
 }: CodeEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -106,7 +108,9 @@ export function CodeEditor({
         const path = activeModel.uri.path;
         const content = activeModel.getValue();
         tauriWriteFile(path, content).then(() => {
-          onContentChange(path, content);
+          onSave?.(path);
+        }).catch(() => {
+          // 保存失败时保留 dirty 状态，避免误导用户。
         });
       }
     });
@@ -115,7 +119,7 @@ export function CodeEditor({
       editorRef.current?.dispose();
       editorRef.current = null;
     };
-  }, []);
+  }, [onSave]);
 
   // Sync models with tabs
   useEffect(() => {

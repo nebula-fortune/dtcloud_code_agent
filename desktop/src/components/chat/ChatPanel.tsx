@@ -61,7 +61,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   }, [messages, currentAssistant, toolAnnotations]);
 
   const handleContextSelect = (path: string) => {
-    setContextFiles((prev) => [...prev, path]);
+    setContextFiles((prev) => (prev.includes(path) ? prev : [...prev, path]));
   };
 
   const handleSend = (text: string) => {
@@ -210,7 +210,12 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
         />
       )}
 
-      <InputArea onSend={handleSend} onStop={stop} streaming={streaming} />
+      <InputArea
+        onSend={handleSend}
+        onStop={stop}
+        onContextOpen={() => setShowContextPicker(true)}
+        streaming={streaming}
+      />
     </div>
   );
 });

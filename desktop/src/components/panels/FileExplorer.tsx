@@ -10,6 +10,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../common/Icons";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
+import { useToast } from "../common/Toast";
 import { getFileIcon } from "../../lib/utils";
 import type { FileNode } from "../../types";
 
@@ -21,28 +22,36 @@ interface FileExplorerProps {
 const MAX_DIR_CHILDREN = 200;
 
 export function FileExplorer({ onFileOpen }: FileExplorerProps) {
-  const [, setRootPath] = useState("");
+  const [rootPath, setRootPath] = useState("");
   const [tree, setTree] = useState<FileNode[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
+  const { toast } = useToast();
 
   const loadDir = async (path: string) => {
-    try {
-      const nodes = await tauriListDirectory(path);
-      return nodes;
-    } catch {
-      return [];
-    }
+    return tauriListDirectory(path);
+  };
+
+  const refreshRoot = async () => {
+    if (!rootPath) return;
+    const nodes = await loadDir(rootPath);
+    setTree(nodes);
+    setExpanded((prev) => new Set([...prev].filter((path) => path === rootPath)));
   };
 
   const openProject = async () => {
-    const selected = await open({ directory: true, multiple: false });
-    if (typeof selected === "string") {
-      setRootPath(selected);
-      const nodes = await loadDir(selected);
-      setTree(nodes);
-      setExpanded(new Set([selected]));
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (typeof selected === "string") {
+        const nodes = await loadDir(selected);
+        setRootPath(selected);
+        setTree(nodes);
+        setExpanded(new Set([selected]));
+      }
+    } catch {
+      toast("无法打开项目目录", "error");
     }
   };
 
@@ -72,17 +81,44 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       try {
         const content = await tauriReadFile(node.path);
         onFileOpen(node.path, node.name, content);
-      } catch {}
+      } catch {
+        toast(`无法打开文件：${node.name}`, "error");
+      }
     }
   };
 
   const toggleDir = async (node: FileNode) => {
     if (!node.is_dir) return;
-    if (!expanded.has(node.path)) {
-      const children = await loadDir(node.path);
-      node.children = children;
+    if (expanded.has(node.path)) {
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        next.delete(node.path);
+        return next;
+      });
+      return;
     }
-    handleFileClick(node);
+    if (!node.children) {
+      setLoadingPaths((prev) => new Set(prev).add(node.path));
+      try {
+        const children = await tauriListDirectory(node.path);
+        const updateChildren = (nodes: FileNode[]): FileNode[] => nodes.map((item) =>
+          item.path === node.path
+            ? { ...item, children }
+            : item.children ? { ...item, children: updateChildren(item.children) } : item
+        );
+        setTree((prev) => updateChildren(prev));
+      } catch {
+        toast(`无法读取目录：${node.name}`, "error");
+        return;
+      } finally {
+        setLoadingPaths((prev) => {
+          const next = new Set(prev);
+          next.delete(node.path);
+          return next;
+        });
+      }
+    }
+    setExpanded((prev) => new Set(prev).add(node.path));
   };
 
   const handleContextMenu = (e: React.MouseEvent, node: FileNode) => {
@@ -102,14 +138,18 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
     return (
       <div key={node.path}>
         <div
-          onClick={() => toggleDir(node)}
+          onClick={() => node.is_dir ? toggleDir(node) : handleFileClick(node)}
           onContextMenu={(e) => handleContextMenu(e, node)}
           className="flex items-center gap-1 px-2 py-1 text-sm cursor-pointer hover:bg-surface-2 rounded truncate"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
         >
           {node.is_dir ? (
             <>
-              <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size={14} className="text-muted shrink-0" />
+              {loadingPaths.has(node.path) ? (
+                <span className="w-3.5 h-3.5 border-2 border-primary border-t-transparent rounded-full animate-spin shrink-0" />
+              ) : (
+                <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size={14} className="text-muted shrink-0" />
+              )}
               <Icon name="folder" size={16} className="text-primary shrink-0" />
             </>
           ) : (
@@ -184,7 +224,12 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             onClick={async () => {
               const name = prompt("文件名:");
               if (name) {
-                await tauriWriteFile(`${contextMenu.path}/${name}`, "");
+                try {
+                  const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
+                  await tauriWriteFile(`${base}/${name}`, "");
+                  await refreshRoot();
+                  toast("文件已创建", "success");
+                } catch { toast("创建文件失败", "error"); }
               }
               setContextMenu(null);
             }}
@@ -196,7 +241,12 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             onClick={async () => {
               const name = prompt("目录名:");
               if (name) {
-                await tauriWriteFile(`${contextMenu.path}/${name}/.gitkeep`, "");
+                try {
+                  const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
+                  await tauriWriteFile(`${base}/${name}/.gitkeep`, "");
+                  await refreshRoot();
+                  toast("目录已创建", "success");
+                } catch { toast("创建目录失败", "error"); }
               }
               setContextMenu(null);
             }}
@@ -208,8 +258,12 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             onClick={async () => {
               const newName = prompt("新名称:", contextMenu.path.split("/").pop());
               if (newName) {
-                const parent = contextMenu.path.split("/").slice(0, -1).join("/");
-                await tauriRenameFile(contextMenu.path, `${parent}/${newName}`);
+                try {
+                  const parent = contextMenu.path.split("/").slice(0, -1).join("/");
+                  await tauriRenameFile(contextMenu.path, `${parent}/${newName}`);
+                  await refreshRoot();
+                  toast("已重命名", "success");
+                } catch { toast("重命名失败", "error"); }
               }
               setContextMenu(null);
             }}
@@ -219,7 +273,15 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           </button>
           <button
             onClick={async () => {
-              await tauriDeleteFile(contextMenu.path);
+              if (!confirm(`确定删除“${contextMenu.path.split("/").pop() || contextMenu.path}”？`)) {
+                setContextMenu(null);
+                return;
+              }
+              try {
+                await tauriDeleteFile(contextMenu.path);
+                await refreshRoot();
+                toast("已删除", "success");
+              } catch { toast("删除失败", "error"); }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2"
