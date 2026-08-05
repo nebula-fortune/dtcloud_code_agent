@@ -86,7 +86,8 @@ export function InputArea({ onSend, onStop, onContextOpen, streaming }: Props) {
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
-        handleCommandSelect(filteredCommands[selectedIdx].name);
+        const cmd = filteredCommands[selectedIdx];
+        if (cmd) handleCommandSelect(cmd.name);
         return;
       }
       if (e.key === "Escape") {

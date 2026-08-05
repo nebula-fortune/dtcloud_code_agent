@@ -50,7 +50,7 @@ export interface EditorTab {
 }
 
 export interface ChatEvent {
-  event_type: "text" | "tool_call" | "tool_result" | "done" | "error";
+  event_type: "text" | "reasoning" | "tool_call" | "tool_result" | "done" | "error";
   data: string;
 }
 

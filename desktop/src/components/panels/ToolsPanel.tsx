@@ -4,6 +4,7 @@ import {
   tauriSshTest, tauriSshSave, tauriSshList, tauriSshDelete,
   tauriSpecGenerate, onSpecEvent,
 } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
 import { Icon } from "../common/Icons";
 
 export function ToolsPanel() {
@@ -18,7 +19,7 @@ export function ToolsPanel() {
   const [sshResult, setSshResult] = useState("");
 
   const loadSsh = async () => {
-    try { setSshList(await tauriSshList()); } catch {}
+    try { setSshList(await tauriSshList()); } catch (e) { console.warn("[ToolsPanel] load ssh failed", e); }
   };
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export function ToolsPanel() {
     try {
       const result = await tauriSshTest(sshHost, sshPort, sshUser, sshPassword || undefined);
       setSshResult(`✓ ${result}`);
-    } catch (e) { setSshResult(`✗ ${e}`); } finally { setSshTesting(false); }
+    } catch (e) { setSshResult(`✗ ${formatError(e)}`); } finally { setSshTesting(false); }
   };
 
   const handleSshSave = async () => {
@@ -38,14 +39,17 @@ export function ToolsPanel() {
     try {
       await tauriSshSave(sshName, sshHost, sshPort, sshUser);
       setSshName(""); loadSsh();
-    } catch {}
+    } catch (e) {
+      console.warn("[ToolsPanel] ssh save failed", e);
+      setSshResult(`✗ 保存失败: ${formatError(e)}`);
+    }
   };
 
   const handleSshDelete = async (name: string) => {
     try {
       await tauriSshDelete(name);
       loadSsh();
-    } catch {}
+    } catch (e) { console.warn("[ToolsPanel] ssh delete failed", name, e); }
   };
 
   const handleSshSelect = (config: { host: string; port: number; user: string }) => {
@@ -71,7 +75,7 @@ export function ToolsPanel() {
       });
       await tauriSpecGenerate(specReq);
     } catch (e) {
-      setSpecResult(`生成失败: ${e}`);
+      setSpecResult(`生成失败: ${formatError(e)}`);
     } finally {
       setSpecRunning(false);
       unlisten?.();

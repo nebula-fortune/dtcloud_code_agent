@@ -89,12 +89,16 @@ export function TerminalPanel() {
     setTabIds((prev) => prev.filter((t) => t !== id));
     if (activeIdRef.current === id) {
       const remaining = [...instancesRef.current.keys()];
-      setActiveId(remaining.length ? remaining[remaining.length - 1] : null);
+      const last = remaining[remaining.length - 1];
+      setActiveId(last ?? null);
     }
   }, []);
 
   // Single global output listener routes data to the correct terminal by id
   useEffect(() => {
+    // cancelled 标志：onTerminalOutput 是 Promise，若组件在 resolve 前卸载，
+    // 必须保证后续拿到的 unlisten 立刻被调用，避免监听器永久残留。
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     onTerminalOutput((data) => {
       const inst = instancesRef.current.get(data.id);
@@ -102,7 +106,14 @@ export function TerminalPanel() {
         inst.term.write(data.data);
       }
     }).then((un) => {
-      unlisten = un;
+      if (cancelled) {
+        // 组件已卸载，立即取消监听
+        un();
+      } else {
+        unlisten = un;
+      }
+    }).catch(() => {
+      // 监听注册失败：忽略，不阻塞终端创建
     });
 
     // Spawn the initial terminal
@@ -110,6 +121,7 @@ export function TerminalPanel() {
 
     // Clean up all terminals + listener on unmount
     return () => {
+      cancelled = true;
       unlisten?.();
       instancesRef.current.forEach((inst) => {
         inst.term.dispose();

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getFileIcon, getLanguage, formatTime, truncate } from "../utils";
+import { getFileIcon, getLanguage, formatTime, truncate, formatError } from "../utils";
 
 describe("utils", () => {
   describe("getFileIcon", () => {
@@ -45,6 +45,38 @@ describe("utils", () => {
 
     it("超长文本截断并加省略号", () => {
       expect(truncate("abcdefghij", 5)).toBe("abcde...");
+    });
+  });
+
+  describe("formatError", () => {
+    it("字符串错误直接返回", () => {
+      expect(formatError("网络错误")).toBe("网络错误");
+    });
+
+    it("空字符串走兜底", () => {
+      expect(formatError("", "默认")).toBe("默认");
+    });
+
+    it("Error 对象取 message", () => {
+      expect(formatError(new Error("boom"))).toBe("boom");
+    });
+
+    it("带 message 的对象取 message", () => {
+      expect(formatError({ message: "tauri error" })).toBe("tauri error");
+    });
+
+    it("普通对象用 String 兜底", () => {
+      // {a:1} 的 String 是 "[object Object]"，应走 fallback
+      expect(formatError({ a: 1 }, "失败")).toBe("失败");
+    });
+
+    it("null/undefined 走 fallback", () => {
+      expect(formatError(null, "默认")).toBe("默认");
+      expect(formatError(undefined, "默认")).toBe("默认");
+    });
+
+    it("不传 fallback 默认为 操作失败", () => {
+      expect(formatError(null)).toBe("操作失败");
     });
   });
 });

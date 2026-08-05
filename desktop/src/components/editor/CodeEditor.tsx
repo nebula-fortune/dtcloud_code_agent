@@ -29,7 +29,15 @@ export function CodeEditor({
   const monacoModels = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const [completionLoading, setCompletionLoading] = useState(false);
 
-  // Initialize Monaco
+  // 用 ref 持有最新回调，避免回调引用变化触发 Monaco 重建（重建代价极大）。
+  const onSaveRef = useRef(onSave);
+  const onSaveErrorRef = useRef(onSaveError);
+  useEffect(() => {
+    onSaveRef.current = onSave;
+    onSaveErrorRef.current = onSaveError;
+  }, [onSave, onSaveError]);
+
+  // Initialize Monaco（只在挂载时执行一次）
   useEffect(() => {
     if (!containerRef.current || editorRef.current) return;
 
@@ -110,10 +118,10 @@ export function CodeEditor({
         const path = activeModel.uri.path;
         const content = activeModel.getValue();
         tauriWriteFile(path, content).then(() => {
-          onSave?.(path);
+          onSaveRef.current?.(path);
         }).catch(() => {
           // 保存失败时保留 dirty 状态，避免误导用户。
-          onSaveError?.(path);
+          onSaveErrorRef.current?.(path);
         });
       }
     });
@@ -122,7 +130,7 @@ export function CodeEditor({
       editorRef.current?.dispose();
       editorRef.current = null;
     };
-  }, [onSave, onSaveError]);
+  }, []);
 
   // Sync models with tabs
   useEffect(() => {

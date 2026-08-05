@@ -129,8 +129,20 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
 
   useEffect(() => {
     const close = () => setContextMenu(null);
+    // 右键菜单关闭：点击任意位置 + Esc + 滚动/缩放（避免菜单漂离触发位置）
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
   }, []);
 
   const renderNode = (node: FileNode, depth: number): React.ReactNode => {
@@ -201,7 +213,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         {loading ? (
           <LoadingSkeleton />
         ) : tree.length > 0 ? (
-          tree
+          [...tree]
             .sort((a, b) => (a.is_dir === b.is_dir ? a.name.localeCompare(b.name) : a.is_dir ? -1 : 1))
             .map((node) => renderNode(node, 0))
         ) : (

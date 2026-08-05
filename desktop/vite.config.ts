@@ -17,13 +17,18 @@ export default defineConfig({
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
-    target: "esnext",
+    target: "es2022",
     minify: "esbuild",
     sourcemap: false,
+    chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
         manualChunks: {
+          // Monaco 编辑器（最大、首屏延迟加载）
           monaco: ["monaco-editor"],
+          // 终端库（首屏不渲染）
+          xterm: ["xterm", "xterm-addon-fit"],
+          // React 运行时
           vendor: ["react", "react-dom"],
         },
       },

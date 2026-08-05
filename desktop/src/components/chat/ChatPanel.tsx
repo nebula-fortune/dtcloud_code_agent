@@ -8,12 +8,11 @@ import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { renderMarkdown } from "../../lib/markdown";
 
 interface ChatPanelProps {
-  pendingMessage?: string | null;
   onSendReady?: (send: (msg: string) => void) => void;
 }
 
 export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelProps>(
-  function ChatPanel({ pendingMessage, onSendReady }, ref) {
+  function ChatPanel({ onSendReady }, ref) {
   const {
     messages,
     streaming,
@@ -39,15 +38,6 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   useEffect(() => {
     onSendReady?.(send);
   }, [send, onSendReady]);
-
-  // Auto-send pending message from browser errors
-  useEffect(() => {
-    if (pendingMessage) {
-      send(pendingMessage, []);
-      // 清除 pendingMessage 防止重复发送
-      // 由父组件在 onSendToChat 回调中重置
-    }
-  }, [pendingMessage, send]);
 
   const scrollToBottom = () => {
     setTimeout(() => {

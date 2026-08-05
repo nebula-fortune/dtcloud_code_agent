@@ -16,7 +16,7 @@ export function StatusBar({ mode }: StatusBarProps) {
     const refresh = async () => {
       try {
         const info = await tauriGitInfo().catch(() => ({ branch: "", commits: [] }));
-        setBranch((info as any).branch || "");
+        setBranch(info.branch || "");
         const cwd = await tauriGetProjectPath().catch(() => "");
         setProjectDir(cwd);
       } catch {}

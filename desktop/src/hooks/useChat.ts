@@ -12,6 +12,7 @@ import {
   tauriDtcloudDeleteModule,
   tauriDtcloudListModules,
 } from "../lib/tauri";
+import { formatError } from "../lib/utils";
 import type { Message, ToolAnnotation, ChatEvent } from "../types";
 
 export function useChat() {
@@ -28,6 +29,9 @@ export function useChat() {
   const unlistenRef = useRef<(() => void) | null>(null);
   // React state 更新是异步的，单独用 ref 防止同一事件循环内重复发起请求。
   const sendingRef = useRef(false);
+  // streamingRef / assistantTextRef：让 stop() 等回调始终读取最新值，依赖稳定。
+  const streamingRef = useRef(false);
+  const assistantTextRef = useRef("");
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -52,6 +56,36 @@ export function useChat() {
   }, []);
 
   useEffect(() => {
+    streamingRef.current = streaming;
+  }, [streaming]);
+
+  // 统一的流式会话清理：done / error / catch / stop 都调用它，避免重复粘贴且互斥不严的 bug。
+  // `assistantFinal`：若提供，则把该文本作为 assistant 消息落库（用于 stop 场景追加 *[已取消]*）。
+  const cleanupStream = useCallback((assistantFinal?: () => string | null) => {
+    if (assistantFinal) {
+      const finalText = assistantFinal();
+      if (finalText && finalText.trim()) {
+        setMessages((prev) => [
+          ...prev,
+          { role: "assistant", content: finalText, id: `a-${++msgId.current}` },
+        ]);
+      }
+    }
+    setCurrentAssistant("");
+    assistantTextRef.current = "";
+    setReasoning("");
+    setToolAnnotations([]);
+    setStreaming(false);
+    streamingRef.current = false;
+    stopTimer();
+    if (unlistenRef.current) {
+      unlistenRef.current();
+      unlistenRef.current = null;
+    }
+    sendingRef.current = false;
+  }, [stopTimer]);
+
+  useEffect(() => {
     const loadHistory = async () => {
       try {
         const history = await tauriChatHistory();
@@ -64,10 +98,12 @@ export function useChat() {
           }
         }
         if (msgs.length > 0) {
-          msgId.current = msgs.length;
+          // 用累计 id 而非 msgs.length，避免后续过滤导致 id 复用
+          msgId.current = id;
           setMessages(msgs);
         }
-      } catch {
+      } catch (e) {
+        console.warn("[useChat] loadHistory failed", e);
       } finally {
         setHistoryLoading(false);
       }
@@ -75,29 +111,35 @@ export function useChat() {
     loadHistory();
     return () => {
       stopTimer();
-      if (unlistenRef.current) unlistenRef.current();
+      unlistenRef.current?.();
+      unlistenRef.current = null;
     };
   }, [stopTimer]);
 
   const send = useCallback(
     async (text: string, contextFiles?: string[]) => {
-      if (sendingRef.current || streaming || !text.trim()) return;
+      if (sendingRef.current || streamingRef.current || !text.trim()) return;
 
       sendingRef.current = true;
 
       const trimmed = text.trim();
 
-      // ── 斜杠命令拦截 ──
-      if (trimmed === "/clear") {
+      // ── 斜杠命令拦截（用 split 精确匹配命令名，避免 /modeling 等被 /model 误伤）──
+      const parts = trimmed.split(/\s+/);
+      const cmd = parts[0];
+      const arg = parts.slice(1).join(" ");
+
+      if (cmd === "/clear") {
         setMessages([]);
         setCurrentAssistant("");
+        assistantTextRef.current = "";
         setReasoning("");
         setToolAnnotations([]);
         setMessages([{ role: "assistant", content: "对话已清空。", id: `sys-${++msgId.current}` }]);
         sendingRef.current = false;
         return;
       }
-      if (trimmed === "/help") {
+      if (cmd === "/help") {
         const helpText = `**可用命令：**
 
 - \`/clear\` — 清空对话历史
@@ -115,15 +157,14 @@ export function useChat() {
         sendingRef.current = false;
         return;
       }
-      if (trimmed === "/webui") {
+      if (cmd === "/webui") {
         window.open("http://localhost:1420", "_blank");
         setMessages((prev) => [...prev, { role: "assistant", content: "已在浏览器中打开 WebUI。", id: `sys-${++msgId.current}` }]);
         sendingRef.current = false;
         return;
       }
-      if (trimmed === "/model" || trimmed.startsWith("/model ")) {
-        const args = trimmed.replace("/model", "").trim();
-        if (!args) {
+      if (cmd === "/model") {
+        if (!arg) {
           try {
             const config = await tauriGetModelConfig();
             const lines = config.providers.map((p) => {
@@ -137,33 +178,33 @@ export function useChat() {
               id: `sys-${++msgId.current}`,
             }]);
           } catch (e) {
-            setMessages((prev) => [...prev, { role: "assistant", content: `获取模型信息失败: ${e}`, id: `sys-${++msgId.current}` }]);
+            setMessages((prev) => [...prev, { role: "assistant", content: `获取模型信息失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
           }
           sendingRef.current = false;
           return;
         }
         try {
-          const result = await tauriSwitchModel(args);
+          const result = await tauriSwitchModel(arg);
           setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: `${e}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: formatError(e), id: `sys-${++msgId.current}` }]);
         }
         sendingRef.current = false;
         return;
       }
-      if (trimmed === "/list-modules") {
+      if (cmd === "/list-modules") {
         try {
           const modules = await tauriDtcloudListModules();
           const list = modules.map((m) => `- ${m.name} (${m.description || "无描述"})`).join("\n") || "暂无模块";
           setMessages((prev) => [...prev, { role: "assistant", content: `**DTCloud 模块列表：**\n\n${list}`, id: `sys-${++msgId.current}` }]);
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: `获取模块列表失败: ${e}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: `获取模块列表失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
         }
         sendingRef.current = false;
         return;
       }
-      if (trimmed.startsWith("/create-module")) {
-        const name = trimmed.replace("/create-module", "").trim();
+      if (cmd === "/create-module") {
+        const name = arg;
         if (!name) {
           setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`", id: `sys-${++msgId.current}` }]);
           sendingRef.current = false;
@@ -177,18 +218,20 @@ export function useChat() {
             sendingRef.current = false;
             return;
           }
-        } catch {}
+        } catch (e) {
+          console.warn("[useChat] check dtcloud env failed", e);
+        }
         try {
           const result = await tauriDtcloudCreateModule(name);
           setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: `创建模块失败: ${e}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: `创建模块失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
         }
         sendingRef.current = false;
         return;
       }
-      if (trimmed.startsWith("/delete-module")) {
-        const name = trimmed.replace("/delete-module", "").trim();
+      if (cmd === "/delete-module") {
+        const name = arg;
         if (!name) {
           setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/delete-module <模块技术名>`", id: `sys-${++msgId.current}` }]);
           sendingRef.current = false;
@@ -198,7 +241,7 @@ export function useChat() {
           const result = await tauriDtcloudDeleteModule(name);
           setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: `删除模块失败: ${e}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: `删除模块失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
         }
         sendingRef.current = false;
         return;
@@ -211,7 +254,11 @@ export function useChat() {
             const content = await tauriReadFile(filePath);
             const fileName = filePath.split("/").pop() || filePath;
             fullMessage += `\n\n--- ${fileName} ---\n${content}`;
-          } catch {}
+          } catch (e) {
+            // 上下文文件读取失败：在消息里附提示，让用户知道附带失败
+            console.warn("[useChat] read context file failed", filePath, e);
+            fullMessage += `\n\n--- ${filePath} (读取失败) ---\n`;
+          }
         }
       }
 
@@ -222,21 +269,24 @@ export function useChat() {
       };
       setMessages((prev) => [...prev, userMsg]);
       setStreaming(true);
+      streamingRef.current = true;
       setCurrentAssistant("");
+      assistantTextRef.current = "";
       setReasoning("");
       setToolAnnotations([]);
       startTimer();
 
-      let assistantText = "";
-      const assistantId = `a-${++msgId.current}`;
       const annotations: ToolAnnotation[] = [];
 
       try {
         const unlisten = await onChatEvent((event: ChatEvent) => {
           switch (event.event_type) {
             case "text":
-              assistantText += event.data;
-              setCurrentAssistant(assistantText);
+              assistantTextRef.current += event.data;
+              setCurrentAssistant(assistantTextRef.current);
+              break;
+            case "reasoning":
+              setReasoning((prev) => prev + event.data);
               break;
             case "tool_call": {
               try {
@@ -263,35 +313,14 @@ export function useChat() {
               break;
             }
             case "done":
-              if (assistantText.trim()) {
-                setMessages((prev) => [
-                  ...prev,
-                  { role: "assistant", content: assistantText, id: assistantId },
-                ]);
-              }
-              setCurrentAssistant("");
-              setReasoning("");
-              setToolAnnotations([]);
-              setStreaming(false);
-              stopTimer();
-              if (unlistenRef.current) {
-                unlistenRef.current();
-                unlistenRef.current = null;
-              }
-              sendingRef.current = false;
+              cleanupStream(() => assistantTextRef.current || null);
               break;
             case "error":
               setMessages((prev) => [
                 ...prev,
                 { role: "assistant", content: `错误: ${event.data}`, id: `e-${++msgId.current}` },
               ]);
-              setStreaming(false);
-              stopTimer();
-              if (unlistenRef.current) {
-                unlistenRef.current();
-                unlistenRef.current = null;
-              }
-              sendingRef.current = false;
+              cleanupStream();
               break;
           }
         });
@@ -301,43 +330,20 @@ export function useChat() {
       } catch (e) {
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: `错误: ${e}`, id: `e-${++msgId.current}` },
+          { role: "assistant", content: `错误: ${formatError(e)}`, id: `e-${++msgId.current}` },
         ]);
-        setStreaming(false);
-        stopTimer();
-        if (unlistenRef.current) {
-          unlistenRef.current();
-          unlistenRef.current = null;
-        }
-        sendingRef.current = false;
+        cleanupStream();
       }
     },
-    [streaming, startTimer, stopTimer]
+    [startTimer, cleanupStream]
   );
 
+  // stop：从 assistantTextRef 读取最新流式文本（不依赖 currentAssistant 闭包）。
   const stop = useCallback(async () => {
     await tauriChatCancel().catch(() => {});
-    setStreaming(false);
-    stopTimer();
-    if (currentAssistant.trim()) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: currentAssistant + "\n\n*[已取消]*",
-          id: `a-${++msgId.current}`,
-        },
-      ]);
-    }
-    setCurrentAssistant("");
-    setReasoning("");
-    setToolAnnotations([]);
-    sendingRef.current = false;
-    if (unlistenRef.current) {
-      unlistenRef.current();
-      unlistenRef.current = null;
-    }
-  }, [currentAssistant, stopTimer]);
+    const partial = assistantTextRef.current;
+    cleanupStream(() => (partial.trim() ? `${partial}\n\n*[已取消]*` : null));
+  }, [cleanupStream]);
 
   return {
     messages,

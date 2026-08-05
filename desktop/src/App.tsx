@@ -9,7 +9,7 @@ import { StatusBar } from "./components/layout/StatusBar";
 import { CodeEditor } from "./components/editor/CodeEditor";
 import { ChatPanel } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
-import { CommandPalette } from "./components/panels/CommandPalette";
+import { CommandPalette, type AppCommand } from "./components/panels/CommandPalette";
 
 // 非默认面板：懒加载，减少首屏包体积（FileExplorer / CodeEditor / ChatPanel 为默认视图，保持同步加载）
 const SearchPanel = lazy(() => import("./components/panels/SearchPanel").then(m => ({ default: m.SearchPanel })));
@@ -31,16 +31,48 @@ const BrowserPanel = lazy(() => import("./components/panels/BrowserPanel").then(
 const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m => ({ default: m.FigmaPanel })));
 
 import { tauriReadFile, tauriWriteFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
-import { getLanguage } from "./lib/utils";
+import { formatError, getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
 
+// 更新检查节流：6 小时内不重复请求服务端
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const UPDATE_CHECK_STORAGE_KEY = "dtcloud-last-update-check";
+// 启动后延迟自动检查（毫秒），避免阻塞首屏渲染
+const UPDATE_CHECK_DELAY_MS = 3000;
+
+const SAVE_ERR_MSG = "保存失败，请检查文件权限";
+
+// 底部面板 tab 配置（模块级常量，避免每次渲染重建）
+const BOTTOM_PANEL_TABS: ReadonlyArray<{ id: BottomPanelTab; label: string }> = [
+  { id: "terminal", label: "终端" },
+  { id: "diff", label: "差异" },
+  { id: "review", label: "审查" },
+  { id: "solo", label: "自动开发" },
+  { id: "tasks", label: "任务" },
+  { id: "agent", label: "智能体" },
+  { id: "browser", label: "浏览器" },
+  { id: "figma", label: "Figma" },
+];
+
+// 侧边栏标题文案（模块级常量）
+const SIDEBAR_TITLES: Record<SidebarPanel, string> = {
+  explorer: "资源管理器",
+  search: "搜索",
+  git: "源代码管理",
+  skills: "技能",
+  rules: "规则",
+  memories: "记忆",
+  dtcloud: "DTCloud",
+  mcp: "插件",
+  tools: "工具",
+  settings: "设置",
+};
 
 // 面板拖拽调整大小的手柄：horizontal = 左右拖（列宽），vertical = 上下拖（行高）
 function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => void; direction: "horizontal" | "vertical" }) {
   const startRef = useRef(0);
 
-  const handleMouseDown = (e: ReactMouseEvent) => {
+  const handleMouseDown = useCallback((e: ReactMouseEvent) => {
     e.preventDefault();
     const startPos = direction === "horizontal" ? e.clientX : e.clientY;
     startRef.current = startPos;
@@ -62,7 +94,7 @@ function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => vo
     document.addEventListener("mouseup", handleMouseUp);
     document.body.style.cursor = direction === "horizontal" ? "col-resize" : "row-resize";
     document.body.style.userSelect = "none";
-  };
+  }, [direction, onResize]);
 
   return (
     <div
@@ -99,7 +131,7 @@ function AppContent() {
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [chatWidth, setChatWidth] = useState(384);
   const [bottomPanelHeight, setBottomPanelHeight] = useState(288);
-  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
+  // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
   const chatSendRef = useRef<((msg: string) => void) | null>(null);
 
   // ── 自更新状态 ──
@@ -108,15 +140,21 @@ function AppContent() {
   // downloadProgress: 用户点击"立即更新"后显示的下载进度
   const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
-  // 检查时间窗：从上次检查到现在不到 6 小时就不再自动检查（避免每次启动都请求服务端）
 
-  const handlePanelClick = (panel: SidebarPanel) => {
+  // tabs 镜像：让依赖 tabs 的回调保持稳定引用（不在依赖里写 tabs）
+  const tabsRef = useRef<EditorTab[]>([]);
+  useEffect(() => { tabsRef.current = tabs; }, [tabs]);
+  // activeTabPath 镜像：键盘快捷键、close 时读取最新值
+  const activeTabPathRef = useRef<string | null>(null);
+  useEffect(() => { activeTabPathRef.current = activeTabPath; }, [activeTabPath]);
+
+  const handlePanelClick = useCallback((panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
-  };
+  }, []);
 
-  const handleBottomPanelClick = (tab: BottomPanelTab) => {
+  const handleBottomPanelClick = useCallback((tab: BottomPanelTab) => {
     setActiveBottomPanel((prev) => (prev === tab ? null : tab));
-  };
+  }, []);
 
   const handleFileOpen = useCallback(async (path: string, name: string, content: string) => {
     setTabs((prev) => {
@@ -126,8 +164,9 @@ function AppContent() {
     setActiveTabPath(path);
   }, []);
 
+  // 注意：依赖里不写 tabs —— 通过 tabsRef 读取最新值，避免每次按键让此回调重建。
   const handleFileSelect = useCallback(async (path: string) => {
-    const existing = tabs.find((t) => t.path === path);
+    const existing = tabsRef.current.find((t) => t.path === path);
     if (existing) {
       setActiveTabPath(path);
       return;
@@ -135,54 +174,51 @@ function AppContent() {
     try {
       const content = await tauriReadFile(path);
       const name = path.split("/").pop() || path;
-      handleFileOpen(path, name, content);
-    } catch {}
-  }, [tabs, handleFileOpen]);
-
-  const handleTabClose = useCallback((path: string) => {
-    const tab = tabs.find((t) => t.path === path);
-    if (tab?.dirty) {
-      if (!confirm(`"${tab.name}" 有未保存的更改，确定关闭？`)) return;
+      await handleFileOpen(path, name, content);
+    } catch (e) {
+      // 文件读失败给用户反馈，避免"点了没反应"
+      toast(`打开失败：${formatError(e)}`, "error");
     }
+  }, [handleFileOpen, toast]);
+
+  // 通过 setTabs 函数式更新读取最新 tabs 和 active，依赖稳定。
+  const handleTabClose = useCallback((path: string) => {
+    const tab = tabsRef.current.find((t) => t.path === path);
+    if (tab?.dirty && !window.confirm(`"${tab.name}" 有未保存的更改，确定关闭？`)) return;
     setTabs((prev) => {
       const filtered = prev.filter((t) => t.path !== path);
-      if (activeTabPath === path) {
-        setActiveTabPath(filtered.length > 0 ? filtered[filtered.length - 1].path : null);
+      if (activeTabPathRef.current === path) {
+        setActiveTabPath(filtered.length > 0 ? filtered[filtered.length - 1]!.path : null);
       }
       return filtered;
     });
-  }, [tabs, activeTabPath]);
+  }, []);
 
   const handleContentChange = useCallback((path: string, content: string) => {
     setTabs((prev) =>
-      prev.map((t) => {
-        if (t.path === path) {
-          return { ...t, content, dirty: true };
-        }
-        return t;
-      })
+      prev.map((t) => (t.path === path ? { ...t, content, dirty: true } : t))
     );
   }, []);
 
   const handleSave = useCallback((path: string) => {
-    setTabs((prev) => prev.map((tab) => tab.path === path ? { ...tab, dirty: false } : tab));
+    setTabs((prev) => prev.map((tab) => (tab.path === path ? { ...tab, dirty: false } : tab)));
   }, []);
 
   const handleSaveError = useCallback(() => {
-    toast("保存失败，请检查文件权限", "error");
+    toast(SAVE_ERR_MSG, "error");
   }, [toast]);
 
-  const handleCommand = useCallback(async (command: string) => {
+  const handleCommand = useCallback(async (command: AppCommand) => {
     if (command === "save") {
-      const tab = tabs.find((item) => item.path === activeTabPath);
+      const tab = tabsRef.current.find((item) => item.path === activeTabPathRef.current);
       if (!tab) return;
       try {
         await tauriWriteFile(tab.path, tab.content);
-        setTabs((prev) => prev.map((item) => item.path === tab.path ? { ...item, dirty: false } : item));
+        setTabs((prev) => prev.map((item) => (item.path === tab.path ? { ...item, dirty: false } : item)));
         toast("文件已保存", "success");
-      } catch {
+      } catch (e) {
         // 编辑器自身会继续保留 dirty 状态，避免保存失败后误报已保存。
-        toast("保存失败，请检查文件权限", "error");
+        toast(formatError(e, SAVE_ERR_MSG), "error");
       }
       return;
     }
@@ -193,7 +229,7 @@ function AppContent() {
     if (command === "terminal") {
       setActiveBottomPanel("terminal");
     }
-  }, [activeTabPath, tabs, toast]);
+  }, [toast]);
 
   // 键盘快捷键
   useEffect(() => {
@@ -215,23 +251,23 @@ function AppContent() {
           setActiveBottomPanel((prev) => (prev ? null : "terminal"));
         } else if (e.key.toLowerCase() === "w") {
           e.preventDefault();
-          if (activeTabPath) handleTabClose(activeTabPath);
+          if (activeTabPathRef.current) handleTabClose(activeTabPathRef.current);
         }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [activeTabPath, handleTabClose]);
+  }, [handleTabClose]);
 
   // 启动后延迟自动检查更新（避免阻塞首屏渲染；受 6 小时节流保护）
   useEffect(() => {
-    const STORAGE_KEY = "dtcloud-last-update-check";
     let cancelled = false;
     const tick = async () => {
       try {
-        const last = Number(localStorage.getItem(STORAGE_KEY) ?? 0);
-        if (last && Date.now() - last < UPDATE_CHECK_INTERVAL_MS) return;
-        localStorage.setItem(STORAGE_KEY, String(Date.now()));
+        const lastRaw = localStorage.getItem(UPDATE_CHECK_STORAGE_KEY);
+        const last = Number(lastRaw ?? 0);
+        if (Number.isFinite(last) && last > 0 && Date.now() - last < UPDATE_CHECK_INTERVAL_MS) return;
+        localStorage.setItem(UPDATE_CHECK_STORAGE_KEY, String(Date.now()));
       } catch {
         // localStorage 不可用（隐私模式）— 仍然检查，但不写入
       }
@@ -240,8 +276,7 @@ function AppContent() {
         setUpdateInfo(info);
       }
     };
-    // 给主界面 3 秒启动窗口，再触发网络请求
-    const t = window.setTimeout(tick, 3000);
+    const t = window.setTimeout(tick, UPDATE_CHECK_DELAY_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(t);
@@ -262,39 +297,28 @@ function AppContent() {
     }
   }, []);
 
-  const sidebarContent = () => {
-    switch (activeSidebar) {
-      case "explorer": return <FileExplorer onFileOpen={handleFileOpen} />;
-      case "search": return <SearchPanel />;
-      case "git": return <GitPanel />;
-      case "skills": return <SkillsPanel />;
-      case "rules": return <RulesPanel />;
-      case "memories": return <MemoriesPanel />;
-      case "mcp": return <McpPanel />;
-      case "tools": return <ToolsPanel />;
-      case "dtcloud": return <DTCloudPanel />;
-      case "settings": return <SettingsPanel />;
-      default: return null;
-    }
-  };
+  // 稳定的 resize 回调（依赖稳定，子组件可 memo）
+  const handleResizeSidebar = useCallback((d: number) => {
+    setSidebarWidth((w) => Math.min(Math.max(w + d, 180), 480));
+  }, []);
+  const handleResizeChat = useCallback((d: number) => {
+    setChatWidth((w) => Math.min(Math.max(w - d, 280), 700));
+  }, []);
+  const handleResizeBottom = useCallback((d: number) => {
+    setBottomPanelHeight((h) => Math.min(Math.max(h - d, 100), 600));
+  }, []);
 
-  const bottomPanelContent = () => {
-    switch (activeBottomPanel) {
-      case "terminal": return <TerminalPanel />;
-      case "diff": return <DiffPanel />;
-      case "review": return <ReviewPanel />;
-      case "solo": return <SoloPanel />;
-      case "tasks": return <TasksPanel />;
-      case "agent": return <AgentPanel />;
-      case "browser": return <BrowserPanel onSendToChat={(msg) => { setPendingMessage(msg); setTimeout(() => setPendingMessage(null), 100); }} />;
-      case "figma": return <FigmaPanel />;
-      default: return null;
-    }
-  };
+  // BrowserPanel → ChatPanel 消息发送（走 ref，去掉 setTimeout/pendingMessage 双套方案）
+  const handleSendToChat = useCallback((msg: string) => {
+    chatSendRef.current?.(msg);
+  }, []);
+  const handleSendReady = useCallback((sendFn: (msg: string) => void) => {
+    chatSendRef.current = sendFn;
+  }, []);
 
   return (
-    <ErrorBoundary>
-        <div className="flex flex-col h-full">
+    <ErrorBoundary name="App">
+      <div className="flex flex-col h-full">
         <TitleBar mode={mode} onModeChange={setMode} model="DeepSeek" />
 
         <div className="flex flex-1 min-h-0">
@@ -308,16 +332,7 @@ function AppContent() {
               >
                 <div className="flex items-center justify-between px-3 h-9 border-b border-border shrink-0">
                   <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-                    {activeSidebar === "explorer" ? "资源管理器" :
-                     activeSidebar === "search" ? "搜索" :
-                     activeSidebar === "git" ? "源代码管理" :
-                     activeSidebar === "skills" ? "技能" :
-                     activeSidebar === "rules" ? "规则" :
-                     activeSidebar === "memories" ? "记忆" :
-                     activeSidebar === "dtcloud" ? "DTCloud" :
-                     activeSidebar === "mcp" ? "插件" :
-                     activeSidebar === "tools" ? "工具" :
-                     activeSidebar === "settings" ? "设置" : ""}
+                    {SIDEBAR_TITLES[activeSidebar]}
                   </span>
                   <button
                     onClick={() => setActiveSidebar(null)}
@@ -327,47 +342,50 @@ function AppContent() {
                     ✕
                   </button>
                 </div>
-                <Suspense fallback={<LoadingSkeleton />}>
-                  {sidebarContent()}
-                </Suspense>
+                <ErrorBoundary name={`Sidebar:${activeSidebar}`}>
+                  <Suspense fallback={<LoadingSkeleton />}>
+                    {(() => {
+                      switch (activeSidebar) {
+                        case "explorer": return <FileExplorer onFileOpen={handleFileOpen} />;
+                        case "search": return <SearchPanel />;
+                        case "git": return <GitPanel />;
+                        case "skills": return <SkillsPanel />;
+                        case "rules": return <RulesPanel />;
+                        case "memories": return <MemoriesPanel />;
+                        case "mcp": return <McpPanel />;
+                        case "tools": return <ToolsPanel />;
+                        case "dtcloud": return <DTCloudPanel />;
+                        case "settings": return <SettingsPanel />;
+                        default: return null;
+                      }
+                    })()}
+                  </Suspense>
+                </ErrorBoundary>
               </aside>
-              <ResizeHandle
-                direction="horizontal"
-                onResize={(d) => setSidebarWidth((w) => Math.min(Math.max(w + d, 180), 480))}
-              />
+              <ResizeHandle direction="horizontal" onResize={handleResizeSidebar} />
             </>
           )}
 
           <main className="flex flex-1 min-w-0 flex-col">
-            <CodeEditor
-              tabs={tabs}
-              activeTabPath={activeTabPath}
-              onTabSwitch={setActiveTabPath}
-              onTabClose={handleTabClose}
-              onContentChange={handleContentChange}
-              onSave={handleSave}
-              onSaveError={handleSaveError}
-            />
+            <ErrorBoundary name="CodeEditor">
+              <CodeEditor
+                tabs={tabs}
+                activeTabPath={activeTabPath}
+                onTabSwitch={setActiveTabPath}
+                onTabClose={handleTabClose}
+                onContentChange={handleContentChange}
+                onSave={handleSave}
+                onSaveError={handleSaveError}
+              />
+            </ErrorBoundary>
 
             {/* 底部面板 */}
             {activeBottomPanel && (
               <>
-                <ResizeHandle
-                  direction="vertical"
-                  onResize={(d) => setBottomPanelHeight((h) => Math.min(Math.max(h - d, 100), 600))}
-                />
+                <ResizeHandle direction="vertical" onResize={handleResizeBottom} />
                 <div className="shrink-0 border-t border-border" style={{ height: bottomPanelHeight }}>
                   <div className="flex items-center bg-surface-2 border-b border-border h-9 shrink-0">
-                    {([
-                      { id: "terminal", label: "终端" },
-                      { id: "diff", label: "差异" },
-                      { id: "review", label: "审查" },
-                      { id: "solo", label: "自动开发" },
-                      { id: "tasks", label: "任务" },
-                      { id: "agent", label: "智能体" },
-                      { id: "browser", label: "浏览器" },
-                      { id: "figma", label: "Figma" },
-                    ] as Array<{ id: BottomPanelTab; label: string }>).map((tab) => (
+                    {BOTTOM_PANEL_TABS.map((tab) => (
                       <button
                         key={tab.id}
                         onClick={() => handleBottomPanelClick(tab.id)}
@@ -383,9 +401,23 @@ function AppContent() {
                     ))}
                   </div>
                   <div className="h-[calc(100%-2.25rem)]">
-                    <Suspense fallback={<LoadingSkeleton />}>
-                      {bottomPanelContent()}
-                    </Suspense>
+                    <ErrorBoundary name={`BottomPanel:${activeBottomPanel}`}>
+                      <Suspense fallback={<LoadingSkeleton />}>
+                        {(() => {
+                          switch (activeBottomPanel) {
+                            case "terminal": return <TerminalPanel />;
+                            case "diff": return <DiffPanel />;
+                            case "review": return <ReviewPanel />;
+                            case "solo": return <SoloPanel />;
+                            case "tasks": return <TasksPanel />;
+                            case "agent": return <AgentPanel />;
+                            case "browser": return <BrowserPanel onSendToChat={handleSendToChat} />;
+                            case "figma": return <FigmaPanel />;
+                            default: return null;
+                          }
+                        })()}
+                      </Suspense>
+                    </ErrorBoundary>
                   </div>
                 </div>
               </>
@@ -393,20 +425,16 @@ function AppContent() {
           </main>
 
           {/* 编辑器与聊天面板之间的拖拽手柄 */}
-          <ResizeHandle
-            direction="horizontal"
-            onResize={(d) => setChatWidth((w) => Math.min(Math.max(w - d, 280), 700))}
-          />
+          <ResizeHandle direction="horizontal" onResize={handleResizeChat} />
 
           {/* AI 聊天面板 */}
           <aside
             className="bg-surface border-l border-border shrink-0 min-w-0"
             style={{ width: chatWidth }}
           >
-            <ChatPanel
-              pendingMessage={pendingMessage}
-              onSendReady={(sendFn) => { chatSendRef.current = sendFn; }}
-            />
+            <ErrorBoundary name="ChatPanel">
+              <ChatPanel onSendReady={handleSendReady} />
+            </ErrorBoundary>
           </aside>
         </div>
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Icon } from "../common/Icons";
 import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
 import type { ProviderConfig, ModelConfig } from "../../types";
 
 interface Settings {
@@ -35,6 +36,7 @@ export function SettingsPanel() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState("");
   const [saving, setSaving] = useState(false);
+  const [customModel, setCustomModel] = useState("");
 
   useEffect(() => {
     const saved = localStorage.getItem("dtcloud-settings");
@@ -128,7 +130,7 @@ export function SettingsPanel() {
       });
       setTestResult("✓ 配置已保存");
     } catch (e) {
-      setTestResult(`✗ 保存失败: ${e}`);
+      setTestResult(`✗ 保存失败: ${formatError(e)}`);
     } finally {
       setSaving(false);
     }
@@ -142,7 +144,7 @@ export function SettingsPanel() {
       const result = await tauriSwitchModel(`${currentProvider.name}/${currentProvider.model}`);
       setTestResult(`✓ ${result}`);
     } catch (e) {
-      setTestResult(`✗ ${e}`);
+      setTestResult(`✗ ${formatError(e)}`);
     } finally {
       setTesting(false);
     }
@@ -214,8 +216,13 @@ export function SettingsPanel() {
             </div>
             <div className="flex flex-wrap gap-1.5">
               {modelConfig.providers.map((p, idx) => (
-                <button key={p.name} onClick={() => setSelectedProviderIdx(idx)}
-                  className={`px-2 py-1 text-xs rounded border transition-colors flex items-center gap-1.5 ${
+                <div
+                  key={p.name}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedProviderIdx(idx)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedProviderIdx(idx); } }}
+                  className={`px-2 py-1 text-xs rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
                     idx === selectedProviderIdx
                       ? "border-primary text-white"
                       : "border-border text-muted hover:text-content hover:border-primary"
@@ -225,11 +232,16 @@ export function SettingsPanel() {
                   {modelConfig.defaultModel === p.name && (
                     <span className="text-[10px] opacity-70">(默认)</span>
                   )}
-                  <button onClick={(e) => { e.stopPropagation(); handleDeleteProvider(idx); }}
-                    className="ml-1 opacity-50 hover:opacity-100">
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); handleDeleteProvider(idx); }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="ml-1 opacity-50 hover:opacity-100"
+                    aria-label={`删除 ${p.name}`}
+                    title={`删除 ${p.name}`}>
                     <Icon name="close" size={10} />
                   </button>
-                </button>
+                </div>
               ))}
               {modelConfig.providers.length === 0 && (
                 <span className="text-xs text-muted">点击上方按钮添加 Provider</span>
@@ -283,11 +295,19 @@ export function SettingsPanel() {
                   ))}
                 </div>
                 <div className="flex gap-2">
-                  <input id="custom-model" placeholder="添加自定义模型..."
+                  <input
+                    value={customModel}
+                    onChange={(e) => setCustomModel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && customModel.trim()) {
+                        handleAddCustomModel(customModel);
+                        setCustomModel("");
+                      }
+                    }}
+                    placeholder="添加自定义模型..."
                     className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
                   <button onClick={() => {
-                    const input = document.getElementById("custom-model") as HTMLInputElement;
-                    if (input?.value) { handleAddCustomModel(input.value); input.value = ""; }
+                    if (customModel.trim()) { handleAddCustomModel(customModel); setCustomModel(""); }
                   }}
                     className="px-2 py-1 text-xs rounded border border-border text-muted hover:text-content">
                     添加

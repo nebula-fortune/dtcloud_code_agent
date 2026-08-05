@@ -13,7 +13,8 @@ export function DiffPanel() {
       const status = await tauriGitStatus();
       setChanges(status.files);
       if (status.files.length > 0 && !selectedFile) {
-        setSelectedFile(status.files[0].path);
+        const first = status.files[0];
+        if (first) setSelectedFile(first.path);
       } else if (status.files.length === 0) {
         setSelectedFile(null);
         setDiff("");

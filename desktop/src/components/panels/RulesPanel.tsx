@@ -14,8 +14,11 @@ export function RulesPanel() {
       const list = await tauriListRules();
       setRules(list);
       if (list.length > 0 && !selected) {
-        setSelected(list[0].path);
-        setEditContent(list[0].content);
+        const first = list[0];
+        if (first) {
+          setSelected(first.path);
+          setEditContent(first.content);
+        }
       }
     } catch {}
   };

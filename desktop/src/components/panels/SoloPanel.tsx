@@ -41,14 +41,16 @@ export function SoloPanel() {
           case "step_done":
             setSteps((prev) => {
               const next = [...prev];
-              if (next.length > 0) next[next.length - 1].status = "done";
+              const last = next[next.length - 1];
+              if (last) last.status = "done";
               return next;
             });
             break;
           case "step_error":
             setSteps((prev) => {
               const next = [...prev];
-              if (next.length > 0) next[next.length - 1].status = "error";
+              const last = next[next.length - 1];
+              if (last) last.status = "error";
               return next;
             });
             break;

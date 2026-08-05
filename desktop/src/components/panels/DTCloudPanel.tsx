@@ -5,6 +5,7 @@ import {
   tauriDtcloudListModules,
   tauriDtcloudParseManifest,
 } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
 import { Icon } from "../common/Icons";
 
 interface ModuleInfo {
@@ -27,7 +28,9 @@ export function DTCloudPanel() {
     try {
       const list = await tauriDtcloudListModules();
       setModules(list);
-    } catch {}
+    } catch (e) {
+      console.warn("[DTCloudPanel] load modules failed", e);
+    }
     setLoading(false);
   };
 
@@ -43,7 +46,7 @@ export function DTCloudPanel() {
       setResult(`✓ 模块已创建: ${path}`);
       setModuleName("");
       loadModules();
-    } catch (e) { setResult(`✗ ${e}`); }
+    } catch (e) { setResult(`✗ ${formatError(e)}`); }
     setLoading(false);
   };
 
@@ -56,7 +59,10 @@ export function DTCloudPanel() {
         setSelectedModule(null);
         setModuleDetail(null);
       }
-    } catch {}
+    } catch (e) {
+      console.warn("[DTCloudPanel] delete module failed", name, e);
+      setResult(`✗ 删除失败: ${formatError(e)}`);
+    }
   };
 
   const handleSelect = async (mod: ModuleInfo) => {
@@ -64,7 +70,8 @@ export function DTCloudPanel() {
     try {
       const detail = await tauriDtcloudParseManifest(mod.path);
       setModuleDetail(detail);
-    } catch {
+    } catch (e) {
+      console.warn("[DTCloudPanel] parse manifest failed", mod.path, e);
       setModuleDetail(null);
     }
   };

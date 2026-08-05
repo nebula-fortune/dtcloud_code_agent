@@ -1,3 +1,25 @@
+/**
+ * 将任意错误（Error / Tauri 字符串 / 未知对象）归一化为用户可读的中文文案。
+ *
+ * Tauri 后端抛出的错误通常是字符串（Rust 端 `Err(String)`）或 `{ message }` 对象。
+ * 这里统一处理，避免各面板各自拼接 `${e}` 把原始异常对象渲染到 UI。
+ *
+ * @param e 任意 catch 到的值
+ * @param fallback 没有可读信息时的兜底文案
+ */
+export function formatError(e: unknown, fallback = "操作失败"): string {
+  if (typeof e === "string") return e || fallback;
+  if (e instanceof Error) return e.message || fallback;
+  if (e && typeof e === "object") {
+    const msg = (e as { message?: unknown }).message;
+    if (typeof msg === "string" && msg) return msg;
+    // 兜底：直接 String 化（可能是 Rust enum 的字符串）
+    const str = String(e);
+    if (str && str !== "[object Object]") return str;
+  }
+  return fallback;
+}
+
 export function getFileIcon(name: string, isDir: boolean): string {
   if (isDir) return "📁";
   const ext = name.split(".").pop()?.toLowerCase();
@@ -31,7 +53,7 @@ export function truncate(text: string, maxLen: number): string {
   return text.slice(0, maxLen) + "...";
 }
 
-export function debounce<T extends (...args: any[]) => void>(fn: T, delay: number): (...args: Parameters<T>) => void {
+export function debounce<T extends (...args: never[]) => void>(fn: T, delay: number): (...args: Parameters<T>) => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   return (...args: Parameters<T>) => {
     if (timer) clearTimeout(timer);

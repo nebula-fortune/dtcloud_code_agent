@@ -8,8 +8,10 @@ interface CommandPaletteProps {
   mode: "file" | "command";
   onClose: () => void;
   onFileSelect: (path: string) => void;
-  onCommand?: (cmd: string) => void;
+  onCommand?: (cmd: AppCommand) => void;
 }
+
+export type AppCommand = "save" | "search" | "terminal" | "git";
 
 const COMMANDS = [
   { id: "save", label: "保存文件", icon: "save" as const },
@@ -38,6 +40,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
       }
       return () => window.clearTimeout(focusTimer);
     }
+    return undefined;
   }, [open, mode]);
 
   const filteredFiles = query
