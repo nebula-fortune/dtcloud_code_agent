@@ -7,6 +7,7 @@ import {
   tauriDtcloudParseManifest,
 } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
+import { useConfirm, ConfirmDialog } from "../common/ConfirmDialog";
 import { Icon } from "../common/Icons";
 
 interface ModuleInfo {
@@ -18,12 +19,14 @@ interface ModuleInfo {
 
 export function DTCloudPanel() {
   const { t } = useTranslation();
+  const { confirm, state: confirmState, handleResult } = useConfirm();
   const [moduleName, setModuleName] = useState("");
   const [modules, setModules] = useState<ModuleInfo[]>([]);
   const [selectedModule, setSelectedModule] = useState<ModuleInfo | null>(null);
   const [moduleDetail, setModuleDetail] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState("");
+  const [resultStatus, setResultStatus] = useState<"success" | "error">("success");
 
   const loadModules = async () => {
     setLoading(true);
@@ -42,18 +45,26 @@ export function DTCloudPanel() {
 
   const handleCreate = async () => {
     if (!moduleName.trim()) return;
-    setLoading(true); setResult("");
+    setLoading(true); setResult(""); setResultStatus("success");
     try {
       const path = await tauriDtcloudCreateModule(moduleName);
       setResult(t("dtcloud.created", { path }));
+      setResultStatus("success");
       setModuleName("");
       loadModules();
-    } catch (e) { setResult(t("dtcloud.createFailed", { error: formatError(e) })); }
+    } catch (e) {
+      setResult(t("dtcloud.createFailed", { error: formatError(e) }));
+      setResultStatus("error");
+    }
     setLoading(false);
   };
 
   const handleDelete = async (name: string) => {
-    if (!confirm(t("dtcloud.deleteConfirm", { name }))) return;
+    const ok = await confirm({
+      message: t("dtcloud.deleteConfirm", { name }),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await tauriDtcloudDeleteModule(name);
       loadModules();
@@ -64,6 +75,7 @@ export function DTCloudPanel() {
     } catch (e) {
       console.warn("[DTCloudPanel] delete module failed", name, e);
       setResult(t("dtcloud.deleteFailed", { error: formatError(e) }));
+      setResultStatus("error");
     }
   };
 
@@ -107,7 +119,7 @@ export function DTCloudPanel() {
             </button>
           </div>
           {result && (
-            <p className="mt-2 text-xs" style={{ color: result.startsWith("✓") ? "var(--color-success)" : "var(--color-danger)" }}>
+            <p className="mt-2 text-xs" style={{ color: resultStatus === "success" ? "var(--color-success)" : "var(--color-danger)" }}>
               {result}
             </p>
           )}
@@ -125,7 +137,16 @@ export function DTCloudPanel() {
               {modules.map((mod) => (
                 <div
                   key={mod.name}
-                  className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer ${
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={selectedModule?.name === mod.name}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleSelect(mod);
+                    }
+                  }}
+                  className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                     selectedModule?.name === mod.name ? "bg-surface-3" : "bg-surface-2 hover:bg-surface-3"
                   }`}
                   onClick={() => handleSelect(mod)}
@@ -136,6 +157,7 @@ export function DTCloudPanel() {
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); handleDelete(mod.name); }}
+                    aria-label={`${t("common.delete")} ${mod.name}`}
                     className="ml-2 text-danger hover:text-danger/80"
                   >
                     {t("dtcloud.deleteBtn")}
@@ -185,6 +207,7 @@ export function DTCloudPanel() {
           </section>
         )}
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

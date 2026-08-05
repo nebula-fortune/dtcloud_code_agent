@@ -6,10 +6,12 @@ import {
   tauriSpecGenerate, onSpecEvent,
 } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
+import { useToast } from "../common/Toast";
 import { Icon } from "../common/Icons";
 
 export function ToolsPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   // SSH
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState(22);
@@ -19,31 +21,40 @@ export function ToolsPanel() {
   const [sshList, setSshList] = useState<Array<{ name: string; host: string; port: number; user: string }>>([]);
   const [sshTesting, setSshTesting] = useState(false);
   const [sshResult, setSshResult] = useState("");
+  const [sshStatus, setSshStatus] = useState<"success" | "error">("success");
 
   const loadSsh = async () => {
-    try { setSshList(await tauriSshList()); } catch (e) { console.warn("[ToolsPanel] load ssh failed", e); }
+    try { setSshList(await tauriSshList()); }
+    catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
   };
 
   useEffect(() => {
     loadSsh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   }, []);
 
   const handleSshTest = async () => {
-    setSshTesting(true); setSshResult("");
+    setSshTesting(true); setSshResult(""); setSshStatus("success");
     try {
       const result = await tauriSshTest(sshHost, sshPort, sshUser, sshPassword || undefined);
       setSshResult(t("tools.ssh.success", { result }));
-    } catch (e) { setSshResult(t("tools.ssh.failed", { error: formatError(e) })); } finally { setSshTesting(false); }
+      setSshStatus("success");
+    } catch (e) {
+      setSshResult(t("tools.ssh.failed", { error: formatError(e) }));
+      setSshStatus("error");
+    } finally { setSshTesting(false); }
   };
 
   const handleSshSave = async () => {
     if (!sshName.trim()) return;
     try {
       await tauriSshSave(sshName, sshHost, sshPort, sshUser);
-      setSshName(""); loadSsh();
+      setSshName("");
+      loadSsh();
+      // 明示：保存的连接不含密码（出于安全），密码仅本次会话用于测试
+      toast(t("tools.ssh.savedNoPassword"), "info");
     } catch (e) {
-      console.warn("[ToolsPanel] ssh save failed", e);
-      setSshResult(t("tools.ssh.saveFailed", { error: formatError(e) }));
+      toast(formatError(e, t("tools.ssh.saveFailed", { error: formatError(e) })), "error");
     }
   };
 
@@ -51,7 +62,9 @@ export function ToolsPanel() {
     try {
       await tauriSshDelete(name);
       loadSsh();
-    } catch (e) { console.warn("[ToolsPanel] ssh delete failed", name, e); }
+    } catch (e) {
+      toast(formatError(e, t("error.deleteFailed")), "error");
+    }
   };
 
   const handleSshSelect = (config: { host: string; port: number; user: string }) => {
@@ -113,7 +126,7 @@ export function ToolsPanel() {
               <input value={sshName} onChange={(e) => setSshName(e.target.value)} placeholder={t("tools.ssh.saveName")} className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
               <button onClick={handleSshSave} className="px-3 py-1.5 rounded text-xs border border-border text-muted hover:text-content">{t("tools.ssh.save")}</button>
             </div>
-            {sshResult && <p className="text-xs" style={{ color: sshResult.startsWith("✓") ? "var(--color-success)" : "var(--color-danger)" }}>{sshResult}</p>}
+            {sshResult && <p className="text-xs" style={{ color: sshStatus === "success" ? "var(--color-success)" : "var(--color-danger)" }}>{sshResult}</p>}
             {sshList.length > 0 && (
               <div className="mt-2">
                 <p className="text-xs text-muted mb-1">{t("tools.ssh.saved")}</p>
@@ -122,7 +135,7 @@ export function ToolsPanel() {
                     <button onClick={() => handleSshSelect(s)} className="flex-1 text-left hover:text-primary">
                       {s.name}: {s.user}@{s.host}:{s.port}
                     </button>
-                    <button onClick={() => handleSshDelete(s.name)} className="ml-2 text-danger hover:text-danger/80">{t("tools.ssh.delete")}</button>
+                    <button onClick={() => handleSshDelete(s.name)} aria-label={`${t("common.delete")} ${s.name}`} className="ml-2 text-danger hover:text-danger/80">{t("tools.ssh.delete")}</button>
                   </div>
                 ))}
               </div>

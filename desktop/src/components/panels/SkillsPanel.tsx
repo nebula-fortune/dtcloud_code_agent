@@ -1,10 +1,13 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriListSkills, tauriCreateSkill, tauriDeleteSkill } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/Toast";
 import { Icon } from "../common/Icons";
 
 export function SkillsPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [skills, setSkills] = useState<Array<{ name: string; description: string; source: string }>>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -12,9 +15,11 @@ export function SkillsPanel() {
   const [newContent, setNewContent] = useState("");
 
   const load = async () => {
-    try { setSkills(await tauriListSkills()); } catch {}
+    try { setSkills(await tauriListSkills()); }
+    catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   useEffect(() => { load(); }, []);
 
   const handleCreate = async () => {
@@ -24,7 +29,18 @@ export function SkillsPanel() {
       setNewName(""); setNewDesc(""); setNewContent("");
       setShowCreate(false);
       load();
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.createFailed")), "error");
+    }
+  };
+
+  const handleDelete = async (name: string) => {
+    try {
+      await tauriDeleteSkill(name);
+      load();
+    } catch (e) {
+      toast(formatError(e, t("error.deleteFailed")), "error");
+    }
   };
 
   return (
@@ -66,7 +82,8 @@ export function SkillsPanel() {
               style={{ background: "var(--color-primary-light)", color: "var(--color-primary)" }}>
               {skill.source === "global" ? "🌍" : "📦"}
             </span>
-            <button onClick={async () => { await tauriDeleteSkill(skill.name); load(); }}
+            <button onClick={() => handleDelete(skill.name)}
+              aria-label={t("common.delete")}
               className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
               <Icon name="close" size={14} />
             </button>

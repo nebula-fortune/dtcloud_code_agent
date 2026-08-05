@@ -1,10 +1,13 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriListRules, tauriSaveRule, tauriCreateRule, tauriDeleteRule } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/Toast";
 import { Icon } from "../common/Icons";
 
 export function RulesPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [rules, setRules] = useState<Array<{ path: string; name: string; content: string }>>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [editContent, setEditContent] = useState("");
@@ -22,9 +25,12 @@ export function RulesPanel() {
           setEditContent(first.content);
         }
       }
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.loadFailed")), "error");
+    }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   useEffect(() => { load(); }, []);
 
   const handleSelect = (path: string, content: string) => {
@@ -36,7 +42,10 @@ export function RulesPanel() {
     if (!selected) return;
     try {
       await tauriSaveRule(selected, editContent);
-    } catch {}
+      toast(t("rules.saved"), "success");
+    } catch (e) {
+      toast(formatError(e, t("error.updateFailed")), "error");
+    }
   };
 
   const handleCreate = async () => {
@@ -46,7 +55,18 @@ export function RulesPanel() {
       setNewName("");
       setShowCreate(false);
       load();
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.createFailed")), "error");
+    }
+  };
+
+  const handleDelete = async (path: string) => {
+    try {
+      await tauriDeleteRule(path);
+      load();
+    } catch (e) {
+      toast(formatError(e, t("error.deleteFailed")), "error");
+    }
   };
 
   const selectedRule = rules.find((r) => r.path === selected);
@@ -74,11 +94,22 @@ export function RulesPanel() {
             </div>
           )}
           {rules.map((rule) => (
-            <div key={rule.path} onClick={() => handleSelect(rule.path, rule.content)}
-              className={`flex items-center gap-2 px-3 py-2 cursor-pointer group ${selected === rule.path ? "bg-surface-2" : "hover:bg-surface-2"}`}>
+            <div key={rule.path}
+              role="button"
+              tabIndex={0}
+              onClick={() => handleSelect(rule.path, rule.content)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  handleSelect(rule.path, rule.content);
+                }
+              }}
+              aria-pressed={selected === rule.path}
+              className={`flex items-center gap-2 px-3 py-2 cursor-pointer group outline-none focus-visible:bg-surface-2 ${selected === rule.path ? "bg-surface-2" : "hover:bg-surface-2"}`}>
               <Icon name="rules" size={14} className="text-muted shrink-0" />
               <span className="text-sm text-content-2 truncate flex-1">{rule.name}</span>
-              <button onClick={(e) => { e.stopPropagation(); tauriDeleteRule(rule.path).then(load); }}
+              <button onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
+                aria-label={t("common.delete")}
                 className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
                 <Icon name="close" size={12} />
               </button>

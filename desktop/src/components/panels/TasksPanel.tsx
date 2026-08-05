@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/Toast";
 import { Icon } from "../common/Icons";
 
 interface Task {
@@ -11,25 +13,29 @@ interface Task {
 
 export function TasksPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
   const unlistenRef = useRef<(() => void) | null>(null);
 
   const load = async () => {
-    try { setTasks(await tauriListTasks()); } catch {}
+    try { setTasks(await tauriListTasks()); }
+    catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
   };
 
   useEffect(() => {
     load();
     const setup = async () => {
       const unlisten = await onTaskEvent((data) => {
-        setTasks((prev) => prev.map((t) => (t.id === data.id ? { ...t, status: data.status } : t)));
+        // 注意：map 回调参数命名避免与 i18n 的 t 同名遮蔽
+        setTasks((prev) => prev.map((task) => (task.id === data.id ? { ...task, status: data.status } : task)));
       });
       unlistenRef.current = unlisten;
     };
     setup();
     return () => { if (unlistenRef.current) unlistenRef.current(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   }, []);
 
   const handleCreate = async () => {
@@ -38,7 +44,18 @@ export function TasksPanel() {
       await tauriTaskCreate(newTitle, newPrompt);
       setNewTitle(""); setNewPrompt("");
       load();
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.createFailed")), "error");
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await tauriDeleteTask(id);
+      load();
+    } catch (e) {
+      toast(formatError(e, t("error.deleteFailed")), "error");
+    }
   };
 
   const getStatusColor = (status: string) => {
@@ -64,7 +81,8 @@ export function TasksPanel() {
               <span className="w-2 h-2 rounded-full shrink-0" style={{ background: getStatusColor(task.status) }} />
               <span className="text-sm text-content flex-1 truncate">{task.title}</span>
               <span className="text-xs text-muted shrink-0">{task.status}</span>
-              <button onClick={async () => { await tauriDeleteTask(task.id); load(); }}
+              <button onClick={() => handleDelete(task.id)}
+                aria-label={t("common.delete")}
                 className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
                 <Icon name="close" size={14} />
               </button>

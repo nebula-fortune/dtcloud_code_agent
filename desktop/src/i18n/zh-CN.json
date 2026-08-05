@@ -62,7 +62,6 @@
       "unknown": "发生了未知错误",
       "reload": "重新加载"
     },
-    "operationFailed": "操作失败",
     "openProjectFailed": "无法打开项目目录",
     "openFileFailed": "无法打开文件：{{name}}",
     "readDirFailed": "无法读取目录：{{name}}",
@@ -70,6 +69,9 @@
     "createDirFailed": "创建目录失败",
     "renameFailed": "重命名失败",
     "deleteFailed": "删除失败",
+    "loadFailed": "加载失败",
+    "createFailed": "创建失败",
+    "updateFailed": "保存失败",
     "deleteConfirm": "确定删除\"{{name}}\"？",
     "fileCreated": "文件已创建",
     "dirCreated": "目录已创建",
@@ -181,30 +183,7 @@
     "toggleTheme": "切换主题",
     "minimize": "最小化",
     "maximize": "最大化",
-    "restore": "还原",
     "close": "关闭"
-  },
-  "activityBar": {
-    "files": "文件",
-    "filesDesc": "文件资源管理器",
-    "search": "搜索",
-    "searchDesc": "全局搜索",
-    "git": "Git",
-    "gitDesc": "源代码管理",
-    "dtcloud": "DTCloud",
-    "dtcloudDesc": "DTCloud 模块",
-    "skills": "技能",
-    "skillsDesc": "技能库",
-    "rules": "规则",
-    "rulesDesc": "规则配置",
-    "memories": "记忆",
-    "memoriesDesc": "持久记忆",
-    "tools": "工具",
-    "toolsDesc": "工具集成",
-    "mcp": "MCP",
-    "mcpDesc": "MCP 服务器",
-    "settings": "设置",
-    "settingsDesc": "应用设置"
   },
   "settings": {
     "title": "设置",
@@ -244,7 +223,6 @@
     "langEnUS": "English"
   },
   "terminal": {
-    "title": "DTCloud Terminal",
     "tabLabel": "终端 {{id}}",
     "close": "关闭终端",
     "newTerminal": "新建终端"
@@ -282,6 +260,7 @@
       "success": "✓ {{result}}",
       "failed": "✗ {{error}}",
       "saveFailed": "✗ 保存失败: {{error}}",
+      "savedNoPassword": "已保存（不含密码：密码仅本次会话用于测试，重连需重新输入）",
       "delete": "删除"
     },
     "spec": {
@@ -293,87 +272,62 @@
     }
   },
   "diff": {
+    "title": "Git Diff",
     "noChanges": "无变更",
-    "noChangesDesc": "工作区干净，没有未提交的更改",
     "selectFile": "选择文件查看 diff"
   },
   "search": {
     "placeholder": "搜索...",
-    "caseSensitive": "区分大小写",
-    "regex": "正则模式",
     "noResults": "无结果",
     "results": "{{count}} 个结果",
     "truncated": "（显示前 500 条）"
   },
   "git": {
-    "title": "源代码管理",
-    "changes": "更改 ({{count}})",
     "commitPlaceholder": "提交信息（Ctrl+Enter 提交）",
     "commit": "提交",
-    "committing": "提交中...",
-    "committed": "已提交",
-    "commitFailed": "提交失败",
-    "noChanges": "没有更改可提交",
     "refresh": "刷新",
     "branch": "分支",
     "commitHistory": "提交历史",
     "noCommits": "暂无提交记录"
   },
   "review": {
-    "title": "代码审查",
     "header": "AI 代码审查",
     "start": "开始审查",
     "running": "审查中...",
     "empty": "点击\"开始审查\"对当前更改进行 AI 审查"
   },
   "solo": {
-    "title": "自动开发",
     "header": "SOLO 自动开发",
     "placeholder": "描述你的开发需求...",
     "start": "开始",
-    "starting": "启动中...",
     "confirm": "确认",
-    "cancel": "取消",
     "stop": "停止",
-    "running": "运行中",
     "plan": "AI 计划",
     "steps": "执行步骤",
     "output": "输出"
   },
   "tasks": {
-    "title": "任务",
     "header": "并行任务",
-    "newTask": "新建任务",
     "titlePlaceholder": "任务标题",
     "promptPlaceholder": "任务描述...",
-    "create": "创建",
     "createTask": "创建任务",
-    "empty": "暂无任务",
-    "delete": "删除"
+    "empty": "暂无任务"
   },
   "agent": {
     "title": "智能体",
-    "create": "创建智能体",
     "newAgent": "+ 新建",
     "namePlaceholder": "Agent 名称",
     "descPlaceholder": "描述",
     "promptPlaceholder": "System Prompt",
     "modelPlaceholder": "模型 (可选)",
-    "builtin": "内置",
-    "custom": "自定义",
-    "delete": "删除",
-    "empty": "暂无自定义智能体",
-    "run": "运行"
+    "builtin": "内置"
   },
   "browser": {
-    "title": "浏览器",
     "urlPlaceholder": "输入 URL...",
-    "navigate": "前往",
     "back": "后退",
     "forward": "前进",
     "reload": "刷新",
     "sendToChat": "发送到聊天",
-    "empty": "输入 URL 开始浏览",
     "console": "控制台",
     "consoleLogs": "控制台日志",
     "clear": "清空",
@@ -390,68 +344,45 @@
     }
   },
   "figma": {
-    "title": "Figma",
     "restore": "Figma 还原",
     "urlPlaceholder": "Figma 设计稿 URL...",
-    "framework": "框架",
     "componentOnly": "仅组件",
-    "convert": "转换",
-    "converting": "转换中...",
     "generateCode": "生成代码",
     "generating": "生成中...",
-    "result": "转换结果",
     "empty": "输入 Figma URL 生成代码"
   },
   "skills": {
     "title": "技能",
-    "create": "创建技能",
     "newBtn": "+ 新建",
     "namePlaceholder": "技能名称",
     "descPlaceholder": "技能描述",
     "contentPlaceholder": "技能内容 (Markdown)",
-    "builtin": "内置",
-    "custom": "自定义",
-    "delete": "删除",
     "empty": "暂无技能"
   },
   "rules": {
     "title": "规则",
-    "newRule": "新建规则",
     "newBtn": "+ 新建",
     "namePlaceholder": "规则名称",
     "contentPlaceholder": "规则内容 (Markdown)...",
     "selectPrompt": "选择一个规则",
     "save": "保存",
-    "saved": "已保存",
-    "delete": "删除",
-    "empty": "暂无规则"
+    "saved": "已保存"
   },
   "memories": {
     "title": "记忆",
     "searchPlaceholder": "搜索记忆...",
     "keyPlaceholder": "键",
     "valuePlaceholder": "值",
-    "save": "保存",
-    "saved": "已保存",
-    "delete": "删除",
     "empty": "暂无记忆"
   },
   "mcp": {
     "title": "MCP 服务器",
     "installPlaceholder": "Git URL 或 npm 包名",
     "install": "安装",
-    "installing": "安装中...",
-    "uninstall": "卸载",
-    "empty": "暂无已安装的 MCP 服务器",
-    "source": "来源"
+    "empty": "暂无已安装的 MCP 服务器"
   },
   "contextPicker": {
-    "title": "选择上下文文件",
     "placeholder": "搜索文件...",
     "empty": "无匹配文件"
-  },
-  "updater": {
-    "checkFailed": "[updater] check failed (non-fatal)",
-    "downloadFailed": "[updater] downloadAndInstall failed"
   }
 }

@@ -1,19 +1,24 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriListMemories, tauriSetMemory, tauriDeleteMemory } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/Toast";
 import { Icon } from "../common/Icons";
 
 export function MemoriesPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [memories, setMemories] = useState<Array<{ key: string; value: string }>>([]);
   const [query, setQuery] = useState("");
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
 
   const load = async () => {
-    try { setMemories(await tauriListMemories()); } catch {}
+    try { setMemories(await tauriListMemories()); }
+    catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   useEffect(() => { load(); }, []);
 
   const handleAdd = async () => {
@@ -22,7 +27,18 @@ export function MemoriesPanel() {
       await tauriSetMemory(newKey, newValue);
       setNewKey(""); setNewValue("");
       load();
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.updateFailed")), "error");
+    }
+  };
+
+  const handleDelete = async (key: string) => {
+    try {
+      await tauriDeleteMemory(key);
+      load();
+    } catch (e) {
+      toast(formatError(e, t("error.deleteFailed")), "error");
+    }
   };
 
   const filtered = query ? memories.filter((m) => m.key.toLowerCase().includes(query.toLowerCase()) || m.value.toLowerCase().includes(query.toLowerCase())) : memories;
@@ -47,7 +63,8 @@ export function MemoriesPanel() {
                 <div className="text-sm text-content font-mono">{mem.key}</div>
                 <div className="text-xs text-muted mt-0.5 truncate">{mem.value}</div>
               </div>
-              <button onClick={async () => { await tauriDeleteMemory(mem.key); load(); }}
+              <button onClick={() => handleDelete(mem.key)}
+                aria-label={t("common.delete")}
                 className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
                 <Icon name="close" size={14} />
               </button>

@@ -38,6 +38,7 @@ export function SettingsPanel() {
   const [selectedProviderIdx, setSelectedProviderIdx] = useState(0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState("");
+  const [testStatus, setTestStatus] = useState<"success" | "error">("success");
   const [saving, setSaving] = useState(false);
   const [customModel, setCustomModel] = useState("");
 
@@ -121,6 +122,7 @@ export function SettingsPanel() {
   const saveConfig = async () => {
     setSaving(true);
     setTestResult("");
+    setTestStatus("success");
     try {
       const providers = modelConfig.providers.map((p) => ({
         ...p,
@@ -132,8 +134,10 @@ export function SettingsPanel() {
         providers,
       });
       setTestResult(t("settings.configSaved"));
+      setTestStatus("success");
     } catch (e) {
       setTestResult(t("settings.saveFailed", { error: formatError(e) }));
+      setTestStatus("error");
     } finally {
       setSaving(false);
     }
@@ -143,11 +147,14 @@ export function SettingsPanel() {
     if (!currentProvider) return;
     setTesting(true);
     setTestResult("");
+    setTestStatus("success");
     try {
       const result = await tauriSwitchModel(`${currentProvider.name}/${currentProvider.model}`);
       setTestResult(t("settings.switched", { result }));
+      setTestStatus("success");
     } catch (e) {
       setTestResult(t("settings.switchFailed", { error: formatError(e) }));
+      setTestStatus("error");
     } finally {
       setTesting(false);
     }
@@ -339,8 +346,8 @@ export function SettingsPanel() {
                   {testing ? t("settings.switching") : t("settings.switchModel")}
                 </button>
                 {testResult && (
-                  <span className={`text-xs ${testResult.startsWith("✓") ? "text-success" : ""}`}
-                    style={!testResult.startsWith("✓") ? { color: "var(--color-danger)" } : undefined}>
+                  <span className={`text-xs ${testStatus === "success" ? "text-success" : ""}`}
+                    style={testStatus === "error" ? { color: "var(--color-danger)" } : undefined}>
                     {testResult}
                   </span>
                 )}

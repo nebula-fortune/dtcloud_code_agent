@@ -87,7 +87,10 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                 style={{ background: "var(--color-primary-light)", color: "var(--color-primary)" }}
               >
                 {name}
-                <button onClick={() => setContextFiles((prev) => prev.filter((x) => x !== f))}>
+                <button
+                  onClick={() => setContextFiles((prev) => prev.filter((x) => x !== f))}
+                  aria-label={t("common.delete")}
+                >
                   <Icon name="close" size={12} />
                 </button>
               </span>

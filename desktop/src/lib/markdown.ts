@@ -1,3 +1,5 @@
+import DOMPurify from "dompurify";
+
 export function renderMarkdown(raw: string): string {
   const codeBlocks: string[] = [];
 
@@ -94,7 +96,21 @@ export function renderMarkdown(raw: string): string {
   // eslint-disable-next-line no-control-regex -- NUL 字节作为占位符，用于保护代码块内容不被其它规则误改
   text = text.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeBlocks[+idx] || "");
 
-  return text;
+  // 兜底净化：手写 esc 已做基本 XSS 防护，这里用 DOMPurify 兜底，
+  // 防止未来新增 markdown 规则时漏掉某个分支导致注入。
+  // 允许常规标签 + target/rel（链接新窗口打开）
+  return DOMPurify.sanitize(text, {
+    ALLOWED_TAGS: [
+      "h1", "h2", "h3", "h4", "h5", "h6",
+      "p", "br", "hr",
+      "strong", "em", "del", "code", "pre",
+      "blockquote",
+      "ul", "ol", "li",
+      "table", "thead", "tbody", "tr", "th", "td",
+      "a", "span",
+    ],
+    ALLOWED_ATTR: ["href", "target", "rel", "class"],
+  });
 }
 
 function esc(s: string): string {

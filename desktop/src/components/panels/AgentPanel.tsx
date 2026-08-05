@@ -1,10 +1,13 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriListAgents, tauriCreateAgent, tauriDeleteAgent, tauriListSubagents } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/Toast";
 import { Icon } from "../common/Icons";
 
 export function AgentPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [agents, setAgents] = useState<Array<{ name: string; description: string; model?: string; builtin: boolean }>>([]);
   const [, setSubagents] = useState<Array<Record<string, unknown>>>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -17,9 +20,12 @@ export function AgentPanel() {
     try {
       setAgents(await tauriListAgents());
       setSubagents(await tauriListSubagents());
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.loadFailed")), "error");
+    }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   useEffect(() => { load(); }, []);
 
   const handleCreate = async () => {
@@ -29,7 +35,18 @@ export function AgentPanel() {
       setNewName(""); setNewDesc(""); setNewPrompt(""); setNewModel("");
       setShowCreate(false);
       load();
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.createFailed")), "error");
+    }
+  };
+
+  const handleDelete = async (name: string) => {
+    try {
+      await tauriDeleteAgent(name);
+      load();
+    } catch (e) {
+      toast(formatError(e, t("error.deleteFailed")), "error");
+    }
   };
 
   return (
@@ -37,7 +54,7 @@ export function AgentPanel() {
       <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <div className="flex items-center">
           <Icon name="agent" size={16} className="text-primary" />
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">Agent</span>
+          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("agent.title")}</span>
         </div>
         <button onClick={() => setShowCreate(!showCreate)} className="text-xs text-muted hover:text-content">
           {showCreate ? t("common.cancel") : t("agent.newAgent")}
@@ -72,7 +89,8 @@ export function AgentPanel() {
             {agent.builtin ? (
               <span className="text-xs px-1.5 py-0.5 rounded shrink-0" style={{ background: "var(--bg-tertiary)", color: "var(--text-muted)" }}>{t("agent.builtin")}</span>
             ) : (
-              <button onClick={async () => { await tauriDeleteAgent(agent.name); load(); }}
+              <button onClick={() => handleDelete(agent.name)}
+                aria-label={t("common.delete")}
                 className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
                 <Icon name="close" size={14} />
               </button>

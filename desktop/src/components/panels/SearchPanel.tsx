@@ -63,6 +63,7 @@ export function SearchPanel() {
 
   useEffect(() => {
     doSearch(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- doSearch 为 debounce 包装，故意不列入依赖
   }, [query, caseSensitive, regexMode]);
 
   return (

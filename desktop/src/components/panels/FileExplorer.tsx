@@ -12,6 +12,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../common/Icons";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { useToast } from "../common/Toast";
+import { useConfirm, ConfirmDialog } from "../common/ConfirmDialog";
 import { getFileIcon } from "../../lib/utils";
 import type { FileNode } from "../../types";
 
@@ -31,6 +32,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
   const { toast } = useToast();
+  const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
 
   const loadDir = async (path: string) => {
     return tauriListDirectory(path);
@@ -288,16 +290,17 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           <button
             onClick={async () => {
               const targetName = contextMenu.path.split("/").pop() || contextMenu.path;
-              if (!confirm(t("error.deleteConfirm", { name: targetName }))) {
-                setContextMenu(null);
-                return;
-              }
+              setContextMenu(null);
+              const ok = await confirmDelete({
+                message: t("error.deleteConfirm", { name: targetName }),
+                danger: true,
+              });
+              if (!ok) return;
               try {
                 await tauriDeleteFile(contextMenu.path);
                 await refreshRoot();
                 toast(t("error.deleted"), "success");
               } catch { toast(t("error.deleteFailed"), "error"); }
-              setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2"
             style={{ color: "var(--color-danger)" }}
@@ -306,6 +309,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           </button>
         </div>
       )}
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

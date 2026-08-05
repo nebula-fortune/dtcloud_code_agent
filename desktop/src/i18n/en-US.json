@@ -62,7 +62,6 @@
       "unknown": "An unknown error occurred",
       "reload": "Reload"
     },
-    "operationFailed": "Operation failed",
     "openProjectFailed": "Failed to open project directory",
     "openFileFailed": "Failed to open file: {{name}}",
     "readDirFailed": "Failed to read directory: {{name}}",
@@ -70,6 +69,9 @@
     "createDirFailed": "Failed to create directory",
     "renameFailed": "Rename failed",
     "deleteFailed": "Delete failed",
+    "loadFailed": "Failed to load",
+    "createFailed": "Failed to create",
+    "updateFailed": "Failed to save",
     "deleteConfirm": "Delete \"{{name}}\"?",
     "fileCreated": "File created",
     "dirCreated": "Directory created",
@@ -181,30 +183,7 @@
     "toggleTheme": "Toggle theme",
     "minimize": "Minimize",
     "maximize": "Maximize",
-    "restore": "Restore",
     "close": "Close"
-  },
-  "activityBar": {
-    "files": "Files",
-    "filesDesc": "File explorer",
-    "search": "Search",
-    "searchDesc": "Global search",
-    "git": "Git",
-    "gitDesc": "Source control",
-    "dtcloud": "DTCloud",
-    "dtcloudDesc": "DTCloud modules",
-    "skills": "Skills",
-    "skillsDesc": "Skill library",
-    "rules": "Rules",
-    "rulesDesc": "Rule configuration",
-    "memories": "Memories",
-    "memoriesDesc": "Persistent memory",
-    "tools": "Tools",
-    "toolsDesc": "Tool integrations",
-    "mcp": "MCP",
-    "mcpDesc": "MCP servers",
-    "settings": "Settings",
-    "settingsDesc": "App settings"
   },
   "settings": {
     "title": "Settings",
@@ -244,7 +223,6 @@
     "langEnUS": "English"
   },
   "terminal": {
-    "title": "DTCloud Terminal",
     "tabLabel": "Terminal {{id}}",
     "close": "Close terminal",
     "newTerminal": "New terminal"
@@ -282,6 +260,7 @@
       "success": "✓ {{result}}",
       "failed": "✗ {{error}}",
       "saveFailed": "✗ Save failed: {{error}}",
+      "savedNoPassword": "Saved (without password: password is only used for testing this session; re-enter when reconnecting)",
       "delete": "Delete"
     },
     "spec": {
@@ -293,87 +272,62 @@
     }
   },
   "diff": {
+    "title": "Git Diff",
     "noChanges": "No changes",
-    "noChangesDesc": "Working tree is clean, no uncommitted changes",
     "selectFile": "Select a file to view diff"
   },
   "search": {
     "placeholder": "Search...",
-    "caseSensitive": "Case sensitive",
-    "regex": "Regex mode",
     "noResults": "No results",
     "results": "{{count}} results",
     "truncated": " (showing first 500)"
   },
   "git": {
-    "title": "Source control",
-    "changes": "Changes ({{count}})",
     "commitPlaceholder": "Commit message (Ctrl+Enter to commit)",
     "commit": "Commit",
-    "committing": "Committing...",
-    "committed": "Committed",
-    "commitFailed": "Commit failed",
-    "noChanges": "No changes to commit",
     "refresh": "Refresh",
     "branch": "Branch",
     "commitHistory": "Commit history",
     "noCommits": "No commits yet"
   },
   "review": {
-    "title": "Code review",
     "header": "AI Code Review",
     "start": "Start review",
     "running": "Reviewing...",
     "empty": "Click \"Start review\" to AI-review current changes"
   },
   "solo": {
-    "title": "Auto dev",
     "header": "SOLO Auto Dev",
     "placeholder": "Describe what you want to build...",
     "start": "Start",
-    "starting": "Starting...",
     "confirm": "Confirm",
-    "cancel": "Cancel",
     "stop": "Stop",
-    "running": "Running",
     "plan": "AI Plan",
     "steps": "Steps",
     "output": "Output"
   },
   "tasks": {
-    "title": "Tasks",
     "header": "Parallel tasks",
-    "newTask": "New task",
     "titlePlaceholder": "Task title",
     "promptPlaceholder": "Task description...",
-    "create": "Create",
     "createTask": "Create task",
-    "empty": "No tasks",
-    "delete": "Delete"
+    "empty": "No tasks"
   },
   "agent": {
     "title": "Agents",
-    "create": "Create agent",
     "newAgent": "+ New",
     "namePlaceholder": "Agent name",
     "descPlaceholder": "Description",
     "promptPlaceholder": "System prompt",
     "modelPlaceholder": "Model (optional)",
-    "builtin": "Built-in",
-    "custom": "Custom",
-    "delete": "Delete",
-    "empty": "No custom agents",
-    "run": "Run"
+    "builtin": "Built-in"
   },
   "browser": {
-    "title": "Browser",
     "urlPlaceholder": "Enter URL...",
-    "navigate": "Go",
     "back": "Back",
     "forward": "Forward",
     "reload": "Reload",
     "sendToChat": "Send to chat",
-    "empty": "Enter a URL to start browsing",
     "console": "Console",
     "consoleLogs": "Console logs",
     "clear": "Clear",
@@ -390,68 +344,45 @@
     }
   },
   "figma": {
-    "title": "Figma",
     "restore": "Figma restore",
     "urlPlaceholder": "Figma design URL...",
-    "framework": "Framework",
     "componentOnly": "Component only",
-    "convert": "Convert",
-    "converting": "Converting...",
     "generateCode": "Generate code",
     "generating": "Generating...",
-    "result": "Result",
     "empty": "Enter a Figma URL to generate code"
   },
   "skills": {
     "title": "Skills",
-    "create": "Create skill",
     "newBtn": "+ New",
     "namePlaceholder": "Skill name",
     "descPlaceholder": "Skill description",
     "contentPlaceholder": "Skill content (Markdown)",
-    "builtin": "Built-in",
-    "custom": "Custom",
-    "delete": "Delete",
     "empty": "No skills"
   },
   "rules": {
     "title": "Rules",
-    "newRule": "New rule",
     "newBtn": "+ New",
     "namePlaceholder": "Rule name",
     "contentPlaceholder": "Rule content (Markdown)...",
     "selectPrompt": "Select a rule",
     "save": "Save",
-    "saved": "Saved",
-    "delete": "Delete",
-    "empty": "No rules"
+    "saved": "Saved"
   },
   "memories": {
     "title": "Memories",
     "searchPlaceholder": "Search memories...",
     "keyPlaceholder": "Key",
     "valuePlaceholder": "Value",
-    "save": "Save",
-    "saved": "Saved",
-    "delete": "Delete",
     "empty": "No memories"
   },
   "mcp": {
     "title": "MCP servers",
     "installPlaceholder": "Git URL or npm package name",
     "install": "Install",
-    "installing": "Installing...",
-    "uninstall": "Uninstall",
-    "empty": "No MCP servers installed",
-    "source": "Source"
+    "empty": "No MCP servers installed"
   },
   "contextPicker": {
-    "title": "Select context files",
     "placeholder": "Search files...",
     "empty": "No matching files"
-  },
-  "updater": {
-    "checkFailed": "[updater] check failed (non-fatal)",
-    "downloadFailed": "[updater] downloadAndInstall failed"
   }
 }
