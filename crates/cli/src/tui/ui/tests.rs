@@ -1,0 +1,52 @@
+//! ui 模块渲染测试：侧栏布局与足部可见性。
+
+#[cfg(test)]
+mod sidebar_render_tests {
+    use super::super::render;
+    use crate::tui::state::{App, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn sidebar_uses_resource_focused_layout_without_duplicate_status_blocks() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Full;
+        app.all_files = vec!["src/main.rs".to_string(), "README.md".to_string()];
+
+        let screen = render_text(120, 32, &app);
+        let compact = screen.replace(' ', "");
+
+        assert!(compact.contains("资源管理器"), "{screen}");
+        assert!(screen.contains("README.md"), "{screen}");
+        assert!(!compact.contains("会话状态"), "{screen}");
+        assert!(!compact.contains("工作目录"), "{screen}");
+        assert!(!compact.contains("快捷键"), "{screen}");
+    }
+
+    #[test]
+    fn sidebar_footer_remains_visible_at_minimum_wide_terminal_size() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Full;
+        app.all_files = (0..40).map(|i| format!("file-{i:02}.rs")).collect();
+
+        let screen = render_text(100, 24, &app);
+
+        assert!(screen.contains("⇧^E 聚"), "{screen}");
+        assert!(screen.contains("^B 隐"), "{screen}");
+    }
+
+}
