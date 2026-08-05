@@ -258,7 +258,6 @@ fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
     Line::from(spans)
 }
 
-
 fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'static> {
     let glyph = if color == theme::role_user() {
         "▸"

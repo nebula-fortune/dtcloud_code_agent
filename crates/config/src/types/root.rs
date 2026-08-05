@@ -1,0 +1,118 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+
+/// Top-level configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Config {
+    /// Default model reference (provider name or provider/model).
+    #[serde(default)]
+    pub default_model: String,
+
+    /// Vision-capable model reference for image tasks (provider name or
+    /// `provider/model`). Mirrors mimo/OpenCode `vision_model`. If unset, the
+    /// agent auto-selects the first vision-capable provider configured (in-house
+    /// /国产 VL preferred, e.g. glm-4v / qwen-vl-plus / deepseek-vl2 / claude).
+    /// When the active model is NOT vision-capable and a vision model resolves,
+    /// the system prompt injects a `<vision-capability>` notice telling the
+    /// agent it cannot see images and must dispatch a vision subagent for any
+    /// image task.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+
+    /// UI language (empty = auto-detect).
+    #[serde(default)]
+    pub language: Option<String>,
+
+    /// Provider entries.
+    #[serde(default)]
+    pub providers: Vec<ProviderEntry>,
+
+    /// Tool settings.
+    #[serde(default)]
+    pub tools: ToolsConfig,
+
+    /// Permission settings.
+    #[serde(default)]
+    pub permissions: PermissionsConfig,
+
+    /// Agent settings.
+    #[serde(default)]
+    pub agent: AgentConfig,
+
+    /// Sandbox settings.
+    #[serde(default)]
+    pub sandbox: SandboxConfig,
+
+    /// Guardian (LLM 命令风险审查器) settings.
+    #[serde(default)]
+    pub guardian: GuardianConfig,
+
+    /// Network egress settings (independent of the file sandbox).
+    #[serde(default)]
+    pub network: NetworkConfig,
+
+    /// Goal Mode settings (judge verification, etc.).
+    #[serde(default)]
+    pub goal: GoalConfig,
+
+    /// Auto-distill settings (session-start trigger, 对标 MiMo
+    /// `auto-dream.ts`). Manual `/distill` is unaffected.
+    #[serde(default)]
+    pub distill: DistillConfig,
+
+    /// Plugin (MCP server) entries.
+    #[serde(default)]
+    pub plugins: Vec<PluginEntry>,
+
+    /// Skills 兼容性配置 — 是否扫描 OpenCode/Claude Code 的 skills 目录。
+    #[serde(default)]
+    pub skill_compat: SkillCompatConfig,
+
+    /// MCP 服务器（从 opencode.json / mcp.json 读取，与 plugins 合并）。
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerEntry>,
+
+    /// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
+    /// 档A 軚量只接 `hooks` 列表;参仓另有 `webhooks`/`async_webhooks` 段(关联
+    /// webhook/async_batcher 重型执行器)留档B 后续重型。
+    #[serde(default)]
+    pub hooks: HooksConfig,
+
+    /// Webhook 通知配置段。工具执行完成后向指定 URL 发送 HTTP POST 通知。
+    /// 对标参仓 `webhooks` 段的轻量子集——只做 outgoing 通知,不做 incoming 路由。
+    #[serde(default)]
+    pub webhooks: WebhooksConfig,
+
+    /// 飞书（Feishu/Lark）Bot 配置。用于 `dtcode feishu` 子命令:
+    /// 接收飞书 Webhook 事件 (`im.message.receive_v1`),将消息发送给 Agent 处理,
+    /// 再通过飞书 API 回复消息。App 凭证优先从环境变量读取:
+    /// `FEISHU_APP_ID` / `FEISHU_APP_SECRET`。
+    #[serde(default)]
+    pub feishu: FeishuConfig,
+
+    /// Per-model token quota configuration. Loaded from `[quota.<model>]`.
+    /// When empty (default), `/usage` and `check_quota` report "no quota configured".
+    #[serde(default)]
+    pub quota: crate::quota::QuotaConfig,
+
+    /// Managed output configuration. Controls whether large tool outputs are
+    /// written to disk instead of being sent inline to the LLM.
+    #[serde(default)]
+    pub output: OutputConfig,
+
+    /// Model routing configuration. When enabled, different task types
+    /// (plan/code/review/explain) are automatically routed to different
+    /// models. Eliminates manual /model switching. 对标 oh-my-openagent.
+    #[serde(default)]
+    pub routing: RoutingConfig,
+
+    /// 模型能力卡配置——控制能力漏斗路由（阶段 4）的开关 + 运行时校准。
+    /// 详见 [`CapabilitiesConfig`]。
+    #[serde(default)]
+    pub capabilities: CapabilitiesConfig,
+
+    /// 失败降级链配置——控制 [`FallbackProvider`] 的熔断阈值/冷却时长。
+    /// 详见 [`FallbackConfig`]。
+    #[serde(default)]
+    pub fallback: FallbackConfig,
+}

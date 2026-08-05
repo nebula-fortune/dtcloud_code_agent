@@ -295,4 +295,3 @@ pub(crate) fn calibration_report() -> anyhow::Result<()> {
     let _ = read_line("");
     Ok(())
 }
-

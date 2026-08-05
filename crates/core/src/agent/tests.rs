@@ -1,969 +1,970 @@
-    use super::*;
-    use crate::agent::helpers::{canonical_family, extract_skill_acl};
-    use crate::message::ToolCall;
-    use crate::provider::MockProvider;
+
+use super::*;
+use crate::agent::helpers::{canonical_family, extract_skill_acl};
+use crate::message::ToolCall;
+use crate::provider::MockProvider;
+use crate::tool::Registry;
+
+fn make_agent(max_subagent_depth: u32, current_depth: u32) -> Agent {
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
+    let registry = Arc::new(Registry::new());
+    let config = AgentConfig {
+        max_steps: 1,
+        system_prompt: String::new(),
+        session_id: String::new(),
+        max_subagent_depth,
+        context_window: 0,
+        auto_mode: false,
+        quota: Default::default(),
+        guardian: Default::default(),
+    };
+    let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
+        Arc::new(MockProvider::new("mock", "mock-model")),
+        Arc::new(Registry::new()),
+    );
+    agent.subagent_depth = current_depth;
+    agent
+}
+
+/// `max_subagent_depth=0` disables the subagent tool entirely: even the
+/// top-level agent (depth 0) cannot spawn. This is the "off switch" a
+/// user gets by setting `[agent] max_subagent_depth = 0` in config.
+#[tokio::test]
+async fn subagent_depth_zero_disables_tool() {
+    let agent = make_agent(0, 0);
+    let args = serde_json::json!({"task": "do something"});
+    let res = agent.execute_subagent(&args).await;
+    assert!(
+        res.is_err(),
+        "max_subagent_depth=0 must reject every spawn, got {res:?}"
+    );
+    let msg = format!("{}", res.unwrap_err());
+    assert!(
+        msg.contains("disabled"),
+        "error should mention disabled, got: {msg}"
+    );
+}
+
+/// Top-level agent (depth 0) with `max_subagent_depth=1` may spawn a
+/// child (child_depth=1 <= max=1). The child runs against MockProvider
+/// which yields no tool calls, so the run terminates and we get a
+/// success-shaped result rather than a depth rejection.
+#[tokio::test]
+async fn subagent_depth_one_allows_top_level_spawn() {
+    let agent = make_agent(1, 0);
+    let args = serde_json::json!({"task": "trivial"});
+    let res = agent.execute_subagent(&args).await;
+    assert!(
+        res.is_ok(),
+        "depth 0 → 1 must be allowed under max=1: {res:?}"
+    );
+    let out = res.unwrap();
+    assert!(
+        out.contains("depth=1"),
+        "result should report child depth=1, got: {out}"
+    );
+}
+
+/// A sub-agent already at depth 1 under `max_subagent_depth=1` cannot
+/// spawn its own child (child_depth=2 > max=1). This is the historical
+/// single-layer behaviour preserved by the default.
+#[tokio::test]
+async fn subagent_depth_one_blocks_nested_spawn() {
+    let agent = make_agent(1, 1);
+    let args = serde_json::json!({"task": "nested"});
+    let res = agent.execute_subagent(&args).await;
+    assert!(
+        res.is_err(),
+        "depth 1 → 2 must be rejected under max=1, got {res:?}"
+    );
+    let msg = format!("{}", res.unwrap_err());
+    assert!(
+        msg.contains("exceeds max_subagent_depth"),
+        "error should mention depth cap, got: {msg}"
+    );
+}
+
+/// `max_subagent_depth=2` allows one level of nesting: depth 1 may
+/// spawn a depth-2 child. Verifies the new capability propagates the
+/// full budget rather than re-clamping to the single-layer default.
+#[tokio::test]
+async fn subagent_depth_two_allows_nested_spawn() {
+    let agent = make_agent(2, 1);
+    let args = serde_json::json!({"task": "nested-ok"});
+    let res = agent.execute_subagent(&args).await;
+    assert!(
+        res.is_ok(),
+        "depth 1 → 2 must be allowed under max=2: {res:?}"
+    );
+    let out = res.unwrap();
+    assert!(
+        out.contains("depth=2"),
+        "result should report child depth=2, got: {out}"
+    );
+}
+
+/// Missing `task` is rejected before the depth check runs, regardless of
+/// depth budget. Guards the existing required-field validation.
+#[tokio::test]
+async fn subagent_missing_task_rejected() {
+    let agent = make_agent(5, 0);
+    let args = serde_json::json!({"role": "scout"});
+    let res = agent.execute_subagent(&args).await;
+    assert!(res.is_err(), "empty task must be rejected");
+    let msg = format!("{}", res.unwrap_err());
+    assert!(msg.contains("'task' field is required"));
+}
+
+// --- per-skill tool ACL tests (阶段 24: 对标参仓 turn/runner.rs allowed_tools) ---
+
+#[test]
+fn test_canonical_family_edit_variants() {
+    assert_eq!(canonical_family("edit_file"), "edit");
+    assert_eq!(canonical_family("WRITE_FILE"), "edit");
+    assert_eq!(canonical_family("move_file"), "edit");
+    assert_eq!(canonical_family("search_replace"), "edit");
+    assert_eq!(canonical_family("apply_patch"), "edit");
+}
+
+#[test]
+fn test_canonical_family_read_variants() {
+    assert_eq!(canonical_family("read_file"), "read");
+    assert_eq!(canonical_family("read_image"), "read");
+    assert_eq!(canonical_family("ls"), "read");
+    assert_eq!(canonical_family("glob"), "read");
+    assert_eq!(canonical_family("grep"), "read");
+}
+
+#[test]
+fn test_canonical_family_bash_and_passthrough() {
+    assert_eq!(canonical_family("bash"), "bash");
+    // Unknown tools pass through lowercased so users can still target them.
+    assert_eq!(canonical_family("web_fetch"), "web_fetch");
+    assert_eq!(canonical_family("UseSkill"), "useskill"); // lowercase only, no _ inserted
+}
+
+#[test]
+fn test_extract_skill_acl_present() {
+    let (clean, acl) = extract_skill_acl("Do something.\n<!--skill-acl:bash,read_file-->");
+    assert_eq!(clean, "Do something.");
+    assert_eq!(acl, Some(vec!["bash".to_string(), "read_file".to_string()]));
+}
+
+#[test]
+fn test_extract_skill_acl_absent() {
+    let (clean, acl) = extract_skill_acl("Just a normal tool result.");
+    assert_eq!(clean, "Just a normal tool result.");
+    assert!(acl.is_none());
+}
+
+#[test]
+fn test_extract_skill_acl_unclosed_leaves_untouched() {
+    let (clean, acl) = extract_skill_acl("Oops: <!--skill-acl:bash,read");
+    assert_eq!(clean, "Oops: <!--skill-acl:bash,read");
+    assert!(acl.is_none());
+}
+
+#[test]
+fn test_extract_skill_acl_handles_spaces_and_commas() {
+    // Mixed delimiters (对标 use_skill.rs emit 的 join(",") 但 lenient 解析).
+    let (clean, acl) = extract_skill_acl("body\n<!--skill-acl:bash, read_file edit_file-->");
+    assert_eq!(clean, "body");
+    assert_eq!(
+        acl,
+        Some(vec![
+            "bash".to_string(),
+            "read_file".to_string(),
+            "edit_file".to_string()
+        ])
+    );
+}
+
+#[test]
+fn test_extract_skill_acl_trims_trailing_newline() {
+    // The single `\n` use_skill inserts before the trailer is trimmed so
+    // we don't leave a dangling blank line in the model-visible content.
+    let (clean, acl) = extract_skill_acl("body\n\n<!--skill-acl:bash-->");
+    assert_eq!(clean, "body");
+    assert_eq!(acl, Some(vec!["bash".to_string()]));
+}
+
+#[test]
+fn test_set_and_clear_active_skill_acl() {
+    let mut agent = make_agent(1, 0);
+    assert!(agent.active_skill_acl().is_none());
+    agent.set_active_skill_acl(Some(vec!["bash".to_string()]));
+    assert_eq!(agent.active_skill_acl(), Some(&vec!["bash".to_string()]));
+    agent.clear_active_skill_acl();
+    assert!(agent.active_skill_acl().is_none());
+}
+
+#[test]
+fn test_stream_event_reasoning_delta_serializes() {
+    // `ReasoningDelta` must serialize under the `reasoning` tag so SSE
+    // clients (serve) and TUIs can route it distinctly from `text`.
+    let ev = StreamEvent::ReasoningDelta("let me consider".to_string());
+    let json = serde_json::to_string(&ev).unwrap();
+    assert_eq!(json, r#"{"type":"reasoning","data":"let me consider"}"#);
+}
+
+#[test]
+fn test_stream_event_text_delta_serializes_unchanged() {
+    // Regression: adding `ReasoningDelta` must not perturb the existing
+    // `TextDelta` wire shape — clients key off the `text` tag.
+    let ev = StreamEvent::TextDelta("hi".to_string());
+    let json = serde_json::to_string(&ev).unwrap();
+    assert_eq!(json, r#"{"type":"text","data":"hi"}"#);
+}
+
+// ── Turn-end verify nudge tests (对标参仓 agent/verify.rs) ──
+
+/// Helper: build an agent with a session pre-populated with the given
+/// messages (in order), plus a marker of edited files. Mirrors the run
+/// loop's state after a turn that touched some files.
+fn make_agent_with_turn(messages: Vec<Message>, edited: Vec<String>) -> Agent {
+    let mut agent = make_agent(1, 0);
+    // Disable the step cap so should_verify's near-limit guard doesn't
+    // fire under the test's small step values.
+    agent.config.max_steps = 0;
+    for msg in messages {
+        agent.session.push(msg);
+    }
+    agent.files_edited_this_turn = edited;
+    agent
+}
+
+/// No edits this turn → nothing to verify.
+#[test]
+fn verify_no_edits_returns_false() {
+    let agent = make_agent_with_turn(
+        vec![
+            Message::user("do something"),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "1".into(),
+                    name: "bash".into(),
+                    arguments: r#"{"command":"ls"}"#.into(),
+                }],
+            ),
+            Message::tool_result("1", "ok", false),
+        ],
+        Vec::new(),
+    );
+    assert!(!agent.should_verify(1), "no edits → no verify needed");
+}
+
+/// Edit made, then a successful bash afterwards → already verified.
+#[test]
+fn verify_successful_bash_after_edit_returns_false() {
+    let agent = make_agent_with_turn(
+        vec![
+            Message::user("fix the bug"),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "1".into(),
+                    name: "edit_file".into(),
+                    arguments: r#"{"path":"x.rs"}"#.into(),
+                }],
+            ),
+            Message::tool_result("1", "edited", false),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "2".into(),
+                    name: "bash".into(),
+                    arguments: r#"{"command":"cargo check"}"#.into(),
+                }],
+            ),
+            Message::tool_result("2", "all good", false),
+        ],
+        vec!["x.rs".to_string()],
+    );
+    assert!(
+        !agent.should_verify(1),
+        "successful bash after edit → already verified"
+    );
+}
+
+/// Edit made, then a FAILED bash afterwards → needs verify/fix.
+#[test]
+fn verify_failed_bash_after_edit_returns_true() {
+    let agent = make_agent_with_turn(
+        vec![
+            Message::user("fix the bug"),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "1".into(),
+                    name: "edit_file".into(),
+                    arguments: r#"{"path":"x.rs"}"#.into(),
+                }],
+            ),
+            Message::tool_result("1", "edited", false),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "2".into(),
+                    name: "bash".into(),
+                    arguments: r#"{"command":"cargo check"}"#.into(),
+                }],
+            ),
+            Message::tool_result("2", "error: type mismatch", true),
+        ],
+        vec!["x.rs".to_string()],
+    );
+    assert!(
+        agent.should_verify(1),
+        "failed bash after edit → needs verify/fix"
+    );
+}
+
+/// Edit made, last tool was edit_file (not bash) → hasn't verified.
+#[test]
+fn verify_last_tool_is_edit_returns_true() {
+    let agent = make_agent_with_turn(
+        vec![
+            Message::user("refactor"),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "1".into(),
+                    name: "edit_file".into(),
+                    arguments: r#"{"path":"x.rs"}"#.into(),
+                }],
+            ),
+            Message::tool_result("1", "edited", false),
+        ],
+        vec!["x.rs".to_string()],
+    );
+    assert!(agent.should_verify(1), "edit without bash → needs verify");
+}
+
+/// Bash output containing "build failed" keywords → treated as failure.
+#[test]
+fn verify_bash_with_build_failed_keyword_returns_true() {
+    // Assistant tool_calls message precedes the tool result (as the run
+    // loop emits); the reverse walk finds the last tool name from the
+    // assistant message and success from the tool result that follows it.
+    let agent = make_agent_with_turn(
+        vec![
+            Message::user("add feature"),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "1".into(),
+                    name: "bash".into(),
+                    arguments: r#"{"command":"cargo build"}"#.into(),
+                }],
+            ),
+            // Tool exited 0 but output contains "build failed" — model
+            // may have ignored the output. Treat as needs-verify.
+            Message::tool_result("1", "error: build failed", false),
+        ],
+        vec!["x.rs".to_string()],
+    );
+    assert!(
+        agent.should_verify(1),
+        "bash output with build failed keyword → needs verify"
+    );
+}
+
+/// Already injected a verify prompt this turn → don't re-inject.
+#[test]
+fn verify_already_injected_returns_false() {
+    let mut agent = make_agent_with_turn(
+        vec![
+            Message::user("do"),
+            Message::assistant_with_tool_calls(
+                "",
+                vec![ToolCall {
+                    id: "1".into(),
+                    name: "edit_file".into(),
+                    arguments: r#"{"path":"x.rs"}"#.into(),
+                }],
+            ),
+            Message::tool_result("1", "ok", false),
+        ],
+        vec!["x.rs".to_string()],
+    );
+    agent.verify_injected = true;
+    assert!(
+        !agent.should_verify(1),
+        "already injected → don't re-inject"
+    );
+}
+
+/// Near step limit (within 2 of cap) → don't waste steps on verify.
+#[test]
+fn verify_near_step_limit_returns_false() {
+    let mut agent = make_agent(1, 0);
+    agent.config.max_steps = 10;
+    agent.files_edited_this_turn = vec!["x.rs".to_string()];
+    // Push an assistant+tool pair so the reverse walk finds a last tool
+    // (edit_file) and the near-limit guard is the only thing gating.
+    agent.session.push(Message::assistant_with_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "1".into(),
+            name: "edit_file".into(),
+            arguments: r#"{"path":"x.rs"}"#.into(),
+        }],
+    ));
+    agent.session.push(Message::tool_result("1", "ok", false));
+    // step=8, max=10 → 8 >= 10-2=8 → near cap, skip verify
+    assert!(!agent.should_verify(8), "step 8 with max 10 → near cap");
+    // step=7 → 7 < 8 → ok to verify
+    assert!(agent.should_verify(7), "step 7 with max 10 → ok to verify");
+}
+
+/// inject_verify_prompt pushes a user message and sets the flag.
+#[test]
+fn inject_verify_prompt_pushes_message_and_sets_flag() {
+    let mut agent = make_agent_with_turn(
+        vec![Message::user("do")],
+        vec!["x.rs".to_string(), "y.rs".to_string()],
+    );
+    assert!(!agent.verify_injected());
+    let before = agent.session.messages().len();
+    agent.inject_verify_prompt();
+    let after = agent.session.messages().len();
+    assert_eq!(after, before + 1, "one user message pushed");
+    assert!(agent.verify_injected(), "flag set after inject");
+    // The pushed message mentions both edited files.
+    let pushed = &agent.session.messages()[after - 1];
+    assert_eq!(pushed.role, crate::message::Role::User);
+    assert!(pushed.content.contains("x.rs"), "mentions x.rs");
+    assert!(pushed.content.contains("y.rs"), "mentions y.rs");
+    // Tech-stack neutral: no npm/cargo/mvn named.
+    assert!(
+        pushed.content.contains("build/check/compile"),
+        "neutral wording"
+    );
+    // Forbids long-running processes.
+    assert!(
+        pushed.content.contains("long-running"),
+        "forbids long-running"
+    );
+}
+
+/// files_edited_this_turn getter exposes the tracker.
+#[test]
+fn files_edited_this_turn_getter_exposes_tracker() {
+    let agent = make_agent_with_turn(
+        vec![Message::user("do")],
+        vec!["a.rs".to_string(), "b.rs".to_string()],
+    );
+    assert_eq!(agent.files_edited_this_turn(), &["a.rs", "b.rs"]);
+}
+
+/// `Chunk::Usage` from the provider is appended to the `UsageLog` when one
+/// is attached via `with_quota_log`. Uses a small `ChainedProvider` mock
+/// (raw `Provider` impl, not the heavier `MockProvider`) so it can emit a
+/// `Usage` chunk with non-zero tokens — `MockProvider` always yields zeros
+/// which would be a weak assertion. Verifies all three fields the entry
+/// must carry (provider name, model name, prompt token count) so a future
+/// regression that drops any of them surfaces here.
+#[tokio::test]
+async fn usage_chunk_appends_to_log_when_attached() {
+    use crate::agent::Agent;
+    use crate::provider::{Chunk, Provider, Request};
+    use crate::quota_log::UsageLog;
     use crate::tool::Registry;
+    use async_trait::async_trait;
+    use std::sync::Arc;
 
-    fn make_agent(max_subagent_depth: u32, current_depth: u32) -> Agent {
-        let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
-        let registry = Arc::new(Registry::new());
-        let config = AgentConfig {
-            max_steps: 1,
-            system_prompt: String::new(),
-            session_id: String::new(),
-            max_subagent_depth,
-            context_window: 0,
-            auto_mode: false,
-            quota: Default::default(),
-            guardian: Default::default(),
-        };
-        let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
-            Arc::new(MockProvider::new("mock", "mock-model")),
-            Arc::new(Registry::new()),
-        );
-        agent.subagent_depth = current_depth;
-        agent
+    struct ChainedProvider {
+        name: &'static str,
+        model: &'static str,
     }
-
-    /// `max_subagent_depth=0` disables the subagent tool entirely: even the
-    /// top-level agent (depth 0) cannot spawn. This is the "off switch" a
-    /// user gets by setting `[agent] max_subagent_depth = 0` in config.
-    #[tokio::test]
-    async fn subagent_depth_zero_disables_tool() {
-        let agent = make_agent(0, 0);
-        let args = serde_json::json!({"task": "do something"});
-        let res = agent.execute_subagent(&args).await;
-        assert!(
-            res.is_err(),
-            "max_subagent_depth=0 must reject every spawn, got {res:?}"
-        );
-        let msg = format!("{}", res.unwrap_err());
-        assert!(
-            msg.contains("disabled"),
-            "error should mention disabled, got: {msg}"
-        );
-    }
-
-    /// Top-level agent (depth 0) with `max_subagent_depth=1` may spawn a
-    /// child (child_depth=1 <= max=1). The child runs against MockProvider
-    /// which yields no tool calls, so the run terminates and we get a
-    /// success-shaped result rather than a depth rejection.
-    #[tokio::test]
-    async fn subagent_depth_one_allows_top_level_spawn() {
-        let agent = make_agent(1, 0);
-        let args = serde_json::json!({"task": "trivial"});
-        let res = agent.execute_subagent(&args).await;
-        assert!(
-            res.is_ok(),
-            "depth 0 → 1 must be allowed under max=1: {res:?}"
-        );
-        let out = res.unwrap();
-        assert!(
-            out.contains("depth=1"),
-            "result should report child depth=1, got: {out}"
-        );
-    }
-
-    /// A sub-agent already at depth 1 under `max_subagent_depth=1` cannot
-    /// spawn its own child (child_depth=2 > max=1). This is the historical
-    /// single-layer behaviour preserved by the default.
-    #[tokio::test]
-    async fn subagent_depth_one_blocks_nested_spawn() {
-        let agent = make_agent(1, 1);
-        let args = serde_json::json!({"task": "nested"});
-        let res = agent.execute_subagent(&args).await;
-        assert!(
-            res.is_err(),
-            "depth 1 → 2 must be rejected under max=1, got {res:?}"
-        );
-        let msg = format!("{}", res.unwrap_err());
-        assert!(
-            msg.contains("exceeds max_subagent_depth"),
-            "error should mention depth cap, got: {msg}"
-        );
-    }
-
-    /// `max_subagent_depth=2` allows one level of nesting: depth 1 may
-    /// spawn a depth-2 child. Verifies the new capability propagates the
-    /// full budget rather than re-clamping to the single-layer default.
-    #[tokio::test]
-    async fn subagent_depth_two_allows_nested_spawn() {
-        let agent = make_agent(2, 1);
-        let args = serde_json::json!({"task": "nested-ok"});
-        let res = agent.execute_subagent(&args).await;
-        assert!(
-            res.is_ok(),
-            "depth 1 → 2 must be allowed under max=2: {res:?}"
-        );
-        let out = res.unwrap();
-        assert!(
-            out.contains("depth=2"),
-            "result should report child depth=2, got: {out}"
-        );
-    }
-
-    /// Missing `task` is rejected before the depth check runs, regardless of
-    /// depth budget. Guards the existing required-field validation.
-    #[tokio::test]
-    async fn subagent_missing_task_rejected() {
-        let agent = make_agent(5, 0);
-        let args = serde_json::json!({"role": "scout"});
-        let res = agent.execute_subagent(&args).await;
-        assert!(res.is_err(), "empty task must be rejected");
-        let msg = format!("{}", res.unwrap_err());
-        assert!(msg.contains("'task' field is required"));
-    }
-
-    // --- per-skill tool ACL tests (阶段 24: 对标参仓 turn/runner.rs allowed_tools) ---
-
-    #[test]
-    fn test_canonical_family_edit_variants() {
-        assert_eq!(canonical_family("edit_file"), "edit");
-        assert_eq!(canonical_family("WRITE_FILE"), "edit");
-        assert_eq!(canonical_family("move_file"), "edit");
-        assert_eq!(canonical_family("search_replace"), "edit");
-        assert_eq!(canonical_family("apply_patch"), "edit");
-    }
-
-    #[test]
-    fn test_canonical_family_read_variants() {
-        assert_eq!(canonical_family("read_file"), "read");
-        assert_eq!(canonical_family("read_image"), "read");
-        assert_eq!(canonical_family("ls"), "read");
-        assert_eq!(canonical_family("glob"), "read");
-        assert_eq!(canonical_family("grep"), "read");
-    }
-
-    #[test]
-    fn test_canonical_family_bash_and_passthrough() {
-        assert_eq!(canonical_family("bash"), "bash");
-        // Unknown tools pass through lowercased so users can still target them.
-        assert_eq!(canonical_family("web_fetch"), "web_fetch");
-        assert_eq!(canonical_family("UseSkill"), "useskill"); // lowercase only, no _ inserted
-    }
-
-    #[test]
-    fn test_extract_skill_acl_present() {
-        let (clean, acl) = extract_skill_acl("Do something.\n<!--skill-acl:bash,read_file-->");
-        assert_eq!(clean, "Do something.");
-        assert_eq!(acl, Some(vec!["bash".to_string(), "read_file".to_string()]));
-    }
-
-    #[test]
-    fn test_extract_skill_acl_absent() {
-        let (clean, acl) = extract_skill_acl("Just a normal tool result.");
-        assert_eq!(clean, "Just a normal tool result.");
-        assert!(acl.is_none());
-    }
-
-    #[test]
-    fn test_extract_skill_acl_unclosed_leaves_untouched() {
-        let (clean, acl) = extract_skill_acl("Oops: <!--skill-acl:bash,read");
-        assert_eq!(clean, "Oops: <!--skill-acl:bash,read");
-        assert!(acl.is_none());
-    }
-
-    #[test]
-    fn test_extract_skill_acl_handles_spaces_and_commas() {
-        // Mixed delimiters (对标 use_skill.rs emit 的 join(",") 但 lenient 解析).
-        let (clean, acl) = extract_skill_acl("body\n<!--skill-acl:bash, read_file edit_file-->");
-        assert_eq!(clean, "body");
-        assert_eq!(
-            acl,
-            Some(vec![
-                "bash".to_string(),
-                "read_file".to_string(),
-                "edit_file".to_string()
-            ])
-        );
-    }
-
-    #[test]
-    fn test_extract_skill_acl_trims_trailing_newline() {
-        // The single `\n` use_skill inserts before the trailer is trimmed so
-        // we don't leave a dangling blank line in the model-visible content.
-        let (clean, acl) = extract_skill_acl("body\n\n<!--skill-acl:bash-->");
-        assert_eq!(clean, "body");
-        assert_eq!(acl, Some(vec!["bash".to_string()]));
-    }
-
-    #[test]
-    fn test_set_and_clear_active_skill_acl() {
-        let mut agent = make_agent(1, 0);
-        assert!(agent.active_skill_acl().is_none());
-        agent.set_active_skill_acl(Some(vec!["bash".to_string()]));
-        assert_eq!(agent.active_skill_acl(), Some(&vec!["bash".to_string()]));
-        agent.clear_active_skill_acl();
-        assert!(agent.active_skill_acl().is_none());
-    }
-
-    #[test]
-    fn test_stream_event_reasoning_delta_serializes() {
-        // `ReasoningDelta` must serialize under the `reasoning` tag so SSE
-        // clients (serve) and TUIs can route it distinctly from `text`.
-        let ev = StreamEvent::ReasoningDelta("let me consider".to_string());
-        let json = serde_json::to_string(&ev).unwrap();
-        assert_eq!(json, r#"{"type":"reasoning","data":"let me consider"}"#);
-    }
-
-    #[test]
-    fn test_stream_event_text_delta_serializes_unchanged() {
-        // Regression: adding `ReasoningDelta` must not perturb the existing
-        // `TextDelta` wire shape — clients key off the `text` tag.
-        let ev = StreamEvent::TextDelta("hi".to_string());
-        let json = serde_json::to_string(&ev).unwrap();
-        assert_eq!(json, r#"{"type":"text","data":"hi"}"#);
-    }
-
-    // ── Turn-end verify nudge tests (对标参仓 agent/verify.rs) ──
-
-    /// Helper: build an agent with a session pre-populated with the given
-    /// messages (in order), plus a marker of edited files. Mirrors the run
-    /// loop's state after a turn that touched some files.
-    fn make_agent_with_turn(messages: Vec<Message>, edited: Vec<String>) -> Agent {
-        let mut agent = make_agent(1, 0);
-        // Disable the step cap so should_verify's near-limit guard doesn't
-        // fire under the test's small step values.
-        agent.config.max_steps = 0;
-        for msg in messages {
-            agent.session.push(msg);
+    #[async_trait]
+    impl Provider for ChainedProvider {
+        fn name(&self) -> &str {
+            self.name
         }
-        agent.files_edited_this_turn = edited;
-        agent
-    }
-
-    /// No edits this turn → nothing to verify.
-    #[test]
-    fn verify_no_edits_returns_false() {
-        let agent = make_agent_with_turn(
-            vec![
-                Message::user("do something"),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "1".into(),
-                        name: "bash".into(),
-                        arguments: r#"{"command":"ls"}"#.into(),
-                    }],
-                ),
-                Message::tool_result("1", "ok", false),
-            ],
-            Vec::new(),
-        );
-        assert!(!agent.should_verify(1), "no edits → no verify needed");
-    }
-
-    /// Edit made, then a successful bash afterwards → already verified.
-    #[test]
-    fn verify_successful_bash_after_edit_returns_false() {
-        let agent = make_agent_with_turn(
-            vec![
-                Message::user("fix the bug"),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "1".into(),
-                        name: "edit_file".into(),
-                        arguments: r#"{"path":"x.rs"}"#.into(),
-                    }],
-                ),
-                Message::tool_result("1", "edited", false),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "2".into(),
-                        name: "bash".into(),
-                        arguments: r#"{"command":"cargo check"}"#.into(),
-                    }],
-                ),
-                Message::tool_result("2", "all good", false),
-            ],
-            vec!["x.rs".to_string()],
-        );
-        assert!(
-            !agent.should_verify(1),
-            "successful bash after edit → already verified"
-        );
-    }
-
-    /// Edit made, then a FAILED bash afterwards → needs verify/fix.
-    #[test]
-    fn verify_failed_bash_after_edit_returns_true() {
-        let agent = make_agent_with_turn(
-            vec![
-                Message::user("fix the bug"),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "1".into(),
-                        name: "edit_file".into(),
-                        arguments: r#"{"path":"x.rs"}"#.into(),
-                    }],
-                ),
-                Message::tool_result("1", "edited", false),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "2".into(),
-                        name: "bash".into(),
-                        arguments: r#"{"command":"cargo check"}"#.into(),
-                    }],
-                ),
-                Message::tool_result("2", "error: type mismatch", true),
-            ],
-            vec!["x.rs".to_string()],
-        );
-        assert!(
-            agent.should_verify(1),
-            "failed bash after edit → needs verify/fix"
-        );
-    }
-
-    /// Edit made, last tool was edit_file (not bash) → hasn't verified.
-    #[test]
-    fn verify_last_tool_is_edit_returns_true() {
-        let agent = make_agent_with_turn(
-            vec![
-                Message::user("refactor"),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "1".into(),
-                        name: "edit_file".into(),
-                        arguments: r#"{"path":"x.rs"}"#.into(),
-                    }],
-                ),
-                Message::tool_result("1", "edited", false),
-            ],
-            vec!["x.rs".to_string()],
-        );
-        assert!(agent.should_verify(1), "edit without bash → needs verify");
-    }
-
-    /// Bash output containing "build failed" keywords → treated as failure.
-    #[test]
-    fn verify_bash_with_build_failed_keyword_returns_true() {
-        // Assistant tool_calls message precedes the tool result (as the run
-        // loop emits); the reverse walk finds the last tool name from the
-        // assistant message and success from the tool result that follows it.
-        let agent = make_agent_with_turn(
-            vec![
-                Message::user("add feature"),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "1".into(),
-                        name: "bash".into(),
-                        arguments: r#"{"command":"cargo build"}"#.into(),
-                    }],
-                ),
-                // Tool exited 0 but output contains "build failed" — model
-                // may have ignored the output. Treat as needs-verify.
-                Message::tool_result("1", "error: build failed", false),
-            ],
-            vec!["x.rs".to_string()],
-        );
-        assert!(
-            agent.should_verify(1),
-            "bash output with build failed keyword → needs verify"
-        );
-    }
-
-    /// Already injected a verify prompt this turn → don't re-inject.
-    #[test]
-    fn verify_already_injected_returns_false() {
-        let mut agent = make_agent_with_turn(
-            vec![
-                Message::user("do"),
-                Message::assistant_with_tool_calls(
-                    "",
-                    vec![ToolCall {
-                        id: "1".into(),
-                        name: "edit_file".into(),
-                        arguments: r#"{"path":"x.rs"}"#.into(),
-                    }],
-                ),
-                Message::tool_result("1", "ok", false),
-            ],
-            vec!["x.rs".to_string()],
-        );
-        agent.verify_injected = true;
-        assert!(
-            !agent.should_verify(1),
-            "already injected → don't re-inject"
-        );
-    }
-
-    /// Near step limit (within 2 of cap) → don't waste steps on verify.
-    #[test]
-    fn verify_near_step_limit_returns_false() {
-        let mut agent = make_agent(1, 0);
-        agent.config.max_steps = 10;
-        agent.files_edited_this_turn = vec!["x.rs".to_string()];
-        // Push an assistant+tool pair so the reverse walk finds a last tool
-        // (edit_file) and the near-limit guard is the only thing gating.
-        agent.session.push(Message::assistant_with_tool_calls(
-            "",
-            vec![ToolCall {
-                id: "1".into(),
-                name: "edit_file".into(),
-                arguments: r#"{"path":"x.rs"}"#.into(),
-            }],
-        ));
-        agent.session.push(Message::tool_result("1", "ok", false));
-        // step=8, max=10 → 8 >= 10-2=8 → near cap, skip verify
-        assert!(!agent.should_verify(8), "step 8 with max 10 → near cap");
-        // step=7 → 7 < 8 → ok to verify
-        assert!(agent.should_verify(7), "step 7 with max 10 → ok to verify");
-    }
-
-    /// inject_verify_prompt pushes a user message and sets the flag.
-    #[test]
-    fn inject_verify_prompt_pushes_message_and_sets_flag() {
-        let mut agent = make_agent_with_turn(
-            vec![Message::user("do")],
-            vec!["x.rs".to_string(), "y.rs".to_string()],
-        );
-        assert!(!agent.verify_injected());
-        let before = agent.session.messages().len();
-        agent.inject_verify_prompt();
-        let after = agent.session.messages().len();
-        assert_eq!(after, before + 1, "one user message pushed");
-        assert!(agent.verify_injected(), "flag set after inject");
-        // The pushed message mentions both edited files.
-        let pushed = &agent.session.messages()[after - 1];
-        assert_eq!(pushed.role, crate::message::Role::User);
-        assert!(pushed.content.contains("x.rs"), "mentions x.rs");
-        assert!(pushed.content.contains("y.rs"), "mentions y.rs");
-        // Tech-stack neutral: no npm/cargo/mvn named.
-        assert!(
-            pushed.content.contains("build/check/compile"),
-            "neutral wording"
-        );
-        // Forbids long-running processes.
-        assert!(
-            pushed.content.contains("long-running"),
-            "forbids long-running"
-        );
-    }
-
-    /// files_edited_this_turn getter exposes the tracker.
-    #[test]
-    fn files_edited_this_turn_getter_exposes_tracker() {
-        let agent = make_agent_with_turn(
-            vec![Message::user("do")],
-            vec!["a.rs".to_string(), "b.rs".to_string()],
-        );
-        assert_eq!(agent.files_edited_this_turn(), &["a.rs", "b.rs"]);
-    }
-
-    /// `Chunk::Usage` from the provider is appended to the `UsageLog` when one
-    /// is attached via `with_quota_log`. Uses a small `ChainedProvider` mock
-    /// (raw `Provider` impl, not the heavier `MockProvider`) so it can emit a
-    /// `Usage` chunk with non-zero tokens — `MockProvider` always yields zeros
-    /// which would be a weak assertion. Verifies all three fields the entry
-    /// must carry (provider name, model name, prompt token count) so a future
-    /// regression that drops any of them surfaces here.
-    #[tokio::test]
-    async fn usage_chunk_appends_to_log_when_attached() {
-        use crate::agent::Agent;
-        use crate::provider::{Chunk, Provider, Request};
-        use crate::quota_log::UsageLog;
-        use crate::tool::Registry;
-        use async_trait::async_trait;
-        use std::sync::Arc;
-
-        struct ChainedProvider {
-            name: &'static str,
-            model: &'static str,
+        fn model(&self) -> &str {
+            self.model
         }
-        #[async_trait]
-        impl Provider for ChainedProvider {
-            fn name(&self) -> &str {
-                self.name
-            }
-            fn model(&self) -> &str {
-                self.model
-            }
-            async fn stream(
-                &self,
-                _request: Request,
-                _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
-            {
-                let (tx, rx) = tokio::sync::mpsc::channel(4);
-                let _ = tx.send(Ok(Chunk::TextDelta("hi".into()))).await;
-                let _ = tx
-                    .send(Ok(Chunk::Usage {
-                        prompt_tokens: 100,
-                        completion_tokens: 50,
-                        cached_tokens: 0,
-                    }))
-                    .await;
-                // Drop sender so the agent loop's `while let Some(chunk)` exits.
-                drop(tx);
-                Ok(rx)
-            }
-        }
-
-        let dir = tempfile::TempDir::new().unwrap();
-        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
-        let provider: Arc<dyn Provider> = Arc::new(ChainedProvider {
-            name: "test-prov",
-            model: "test-model",
-        });
-        let registry = Arc::new(Registry::new());
-        let mut agent = Agent::new(
-            provider,
-            registry,
-            AgentConfig {
-                max_steps: 1,
-                ..Default::default()
-            },
-        )
-        .with_quota_log(Arc::clone(&log));
-
-        // Sanity: getter exposes the attached log.
-        assert!(agent.quota_log().is_some(), "with_quota_log must attach");
-
-        // Run a turn that ends with the Usage chunk; ignore the RunOutcome — we
-        // only care that the side-effect (JSONL append) happened.
-        let _ = agent.run("hello").await;
-
-        let entries = log.read_all().unwrap();
-        assert!(
-            !entries.is_empty(),
-            "expected usage.jsonl to be non-empty after a Chunk::Usage"
-        );
-        let e = &entries[0];
-        assert_eq!(e.provider, "test-prov");
-        assert_eq!(e.model, "test-model");
-        assert_eq!(e.prompt, 100);
-        assert_eq!(e.completion, 50);
-    }
-
-    #[tokio::test]
-    async fn enforcement_blocks_after_configured_limit_reached() {
-        use crate::provider::{Chunk, Provider, Request};
-        use crate::quota_log::UsageLog;
-        use crate::tool::Registry;
-        use async_trait::async_trait;
-        use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
-        use std::collections::HashMap;
-        use std::sync::Arc;
-
-        struct QuotaProvider;
-        #[async_trait]
-        impl Provider for QuotaProvider {
-            fn name(&self) -> &str {
-                "test"
-            }
-            fn model(&self) -> &str {
-                "quota-model"
-            }
-            async fn stream(
-                &self,
-                _request: Request,
-                _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
-            {
-                let (tx, rx) = tokio::sync::mpsc::channel(2);
-                // C2 regression: realistic values — prompt=50 + completion=200 = 250
-                // used tokens after this round. Pre-fix the enforcer would also
-                // add prompt_tokens (50), pushing the sum to 300 against the
-                // 300-token limit. With `>` that's a false-positive block; with
-                // `>=` it's a false-positive too. Removing the double-count keeps
-                // it at 250 ≤ 300 (no block on this round); see
-                // `enforcement_blocks_when_logged_total_exceeds_limit` for the
-                // matching positive case.
-                tx.send(Ok(Chunk::Usage {
-                    prompt_tokens: 50,
-                    completion_tokens: 200,
-                    cached_tokens: 0,
-                }))
-                .await
-                .unwrap();
-                drop(tx);
-                Ok(rx)
-            }
-        }
-
-        let mut models = HashMap::new();
-        models.insert(
-            "quota-model".to_string(),
-            ModelQuota {
-                window: WindowType::Rolling,
-                window_hours: 1,
-                tokens_per_window: 300,
-                weekly_tokens: None,
-            },
-        );
-        let quota = QuotaConfig {
-            quota_enforcement: true,
-            models,
-        };
-        let dir = tempfile::TempDir::new().unwrap();
-        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
-        let mut agent = Agent::new(
-            Arc::new(QuotaProvider),
-            Arc::new(Registry::new()),
-            AgentConfig {
-                quota,
-                ..Default::default()
-            },
-        )
-        .with_quota_log(log);
-
-        // After drain_stream, the log has 250 used. 250 ≤ 300 → NOT over
-        // → agent returns Ok. Pre-fix this wrongly returned QuotaExceeded
-        // because the enforcer added the 50 prompt_tokens again.
-        let outcome = agent.run("hello").await;
-        assert!(
-            !matches!(outcome, Err(CoreError::QuotaExceeded)),
-            "C2 fix: 50+200=250 ≤ 300 must NOT trip enforcement"
-        );
-    }
-
-    /// C2 regression: when the log total ALREADY exceeds the limit (this round's
-    /// entry pushes it past the boundary), the enforcer fires exactly once on
-    /// the next drain — not before. Pre-fix the bogus `prompt_tokens` add made
-    /// this fire too early; the fix lands the boundary at the real `log` total.
-    #[tokio::test]
-    async fn enforcement_blocks_when_logged_total_exceeds_limit() {
-        use crate::provider::{Chunk, Provider, Request};
-        use crate::quota_log::UsageLog;
-        use crate::tool::Registry;
-        use async_trait::async_trait;
-        use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
-        use std::collections::HashMap;
-        use std::sync::Arc;
-
-        struct OneShotProvider;
-        #[async_trait]
-        impl Provider for OneShotProvider {
-            fn name(&self) -> &str {
-                "test"
-            }
-            fn model(&self) -> &str {
-                "quota-model"
-            }
-            async fn stream(
-                &self,
-                _request: Request,
-                _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
-            {
-                let (tx, rx) = tokio::sync::mpsc::channel(2);
-                // 400 tokens logged → 400 > 300 limit → enforcer fires AFTER
-                // drain_stream returns (the log append happens inside the
-                // Chunk::Usage arm of drain_stream).
-                tx.send(Ok(Chunk::Usage {
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            let _ = tx.send(Ok(Chunk::TextDelta("hi".into()))).await;
+            let _ = tx
+                .send(Ok(Chunk::Usage {
                     prompt_tokens: 100,
-                    completion_tokens: 300,
+                    completion_tokens: 50,
                     cached_tokens: 0,
                 }))
-                .await
-                .unwrap();
-                drop(tx);
-                Ok(rx)
-            }
+                .await;
+            // Drop sender so the agent loop's `while let Some(chunk)` exits.
+            drop(tx);
+            Ok(rx)
         }
-
-        let mut models = HashMap::new();
-        models.insert(
-            "quota-model".to_string(),
-            ModelQuota {
-                window: WindowType::Rolling,
-                window_hours: 1,
-                tokens_per_window: 300,
-                weekly_tokens: None,
-            },
-        );
-        let quota = QuotaConfig {
-            quota_enforcement: true,
-            models,
-        };
-        let dir = tempfile::TempDir::new().unwrap();
-        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
-        let mut agent = Agent::new(
-            Arc::new(OneShotProvider),
-            Arc::new(Registry::new()),
-            AgentConfig {
-                quota,
-                ..Default::default()
-            },
-        )
-        .with_quota_log(Arc::clone(&log));
-
-        let error = agent.run("hello").await.unwrap_err();
-        assert!(matches!(error, CoreError::QuotaExceeded));
-        assert!(agent
-            .session
-            .messages()
-            .iter()
-            .any(|message| { message.content.contains("quota exceeded for this window") }));
-        // The log must hold exactly one entry — the one we just appended.
-        let entries = log.read_all().unwrap();
-        assert_eq!(entries.len(), 1, "must count each round exactly once");
-        assert_eq!(entries[0].prompt, 100);
-        assert_eq!(entries[0].completion, 300);
     }
 
-    /// C2 regression: across N rounds, the cumulative count matches log entries
-    /// 1:1 — no double-counting (pre-fix each round re-added prompt_tokens
-    /// into the comparison, hiding the fact that the log itself already grew
-    /// by that much). This test runs 3 turns (one round each, since empty
-    /// tool_calls exits the run) with increasing usage and verifies the log
-    /// holds exactly 3 entries and the limit trips on the third turn.
-    #[tokio::test]
-    async fn enforcement_counts_each_round_once() {
-        use crate::provider::{Chunk, Provider, Request};
-        use crate::quota_log::UsageLog;
-        use crate::tool::Registry;
-        use async_trait::async_trait;
-        use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
-        use std::collections::HashMap;
-        use std::sync::Arc;
+    let dir = tempfile::TempDir::new().unwrap();
+    let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+    let provider: Arc<dyn Provider> = Arc::new(ChainedProvider {
+        name: "test-prov",
+        model: "test-model",
+    });
+    let registry = Arc::new(Registry::new());
+    let mut agent = Agent::new(
+        provider,
+        registry,
+        AgentConfig {
+            max_steps: 1,
+            ..Default::default()
+        },
+    )
+    .with_quota_log(Arc::clone(&log));
 
-        struct TurnProvider {
-            // (prompt, completion) per turn.
-            rounds: Vec<(u32, u32)>,
-            idx: std::sync::atomic::AtomicUsize,
+    // Sanity: getter exposes the attached log.
+    assert!(agent.quota_log().is_some(), "with_quota_log must attach");
+
+    // Run a turn that ends with the Usage chunk; ignore the RunOutcome — we
+    // only care that the side-effect (JSONL append) happened.
+    let _ = agent.run("hello").await;
+
+    let entries = log.read_all().unwrap();
+    assert!(
+        !entries.is_empty(),
+        "expected usage.jsonl to be non-empty after a Chunk::Usage"
+    );
+    let e = &entries[0];
+    assert_eq!(e.provider, "test-prov");
+    assert_eq!(e.model, "test-model");
+    assert_eq!(e.prompt, 100);
+    assert_eq!(e.completion, 50);
+}
+
+#[tokio::test]
+async fn enforcement_blocks_after_configured_limit_reached() {
+    use crate::provider::{Chunk, Provider, Request};
+    use crate::quota_log::UsageLog;
+    use crate::tool::Registry;
+    use async_trait::async_trait;
+    use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    struct QuotaProvider;
+    #[async_trait]
+    impl Provider for QuotaProvider {
+        fn name(&self) -> &str {
+            "test"
         }
-        #[async_trait]
-        impl Provider for TurnProvider {
-            fn name(&self) -> &str {
-                "test"
-            }
-            fn model(&self) -> &str {
-                "quota-model"
-            }
-            async fn stream(
-                &self,
-                _request: Request,
-                _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
-            {
-                let (tx, rx) = tokio::sync::mpsc::channel(2);
-                let i = self.idx.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let (p, c) = self.rounds.get(i).copied().unwrap_or((0, 0));
-                tx.send(Ok(Chunk::TextDelta("ok".into()))).await.unwrap();
-                tx.send(Ok(Chunk::Usage {
-                    prompt_tokens: p,
-                    completion_tokens: c,
+        fn model(&self) -> &str {
+            "quota-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            // C2 regression: realistic values — prompt=50 + completion=200 = 250
+            // used tokens after this round. Pre-fix the enforcer would also
+            // add prompt_tokens (50), pushing the sum to 300 against the
+            // 300-token limit. With `>` that's a false-positive block; with
+            // `>=` it's a false-positive too. Removing the double-count keeps
+            // it at 250 ≤ 300 (no block on this round); see
+            // `enforcement_blocks_when_logged_total_exceeds_limit` for the
+            // matching positive case.
+            tx.send(Ok(Chunk::Usage {
+                prompt_tokens: 50,
+                completion_tokens: 200,
+                cached_tokens: 0,
+            }))
+            .await
+            .unwrap();
+            drop(tx);
+            Ok(rx)
+        }
+    }
+
+    let mut models = HashMap::new();
+    models.insert(
+        "quota-model".to_string(),
+        ModelQuota {
+            window: WindowType::Rolling,
+            window_hours: 1,
+            tokens_per_window: 300,
+            weekly_tokens: None,
+        },
+    );
+    let quota = QuotaConfig {
+        quota_enforcement: true,
+        models,
+    };
+    let dir = tempfile::TempDir::new().unwrap();
+    let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+    let mut agent = Agent::new(
+        Arc::new(QuotaProvider),
+        Arc::new(Registry::new()),
+        AgentConfig {
+            quota,
+            ..Default::default()
+        },
+    )
+    .with_quota_log(log);
+
+    // After drain_stream, the log has 250 used. 250 ≤ 300 → NOT over
+    // → agent returns Ok. Pre-fix this wrongly returned QuotaExceeded
+    // because the enforcer added the 50 prompt_tokens again.
+    let outcome = agent.run("hello").await;
+    assert!(
+        !matches!(outcome, Err(CoreError::QuotaExceeded)),
+        "C2 fix: 50+200=250 ≤ 300 must NOT trip enforcement"
+    );
+}
+
+/// C2 regression: when the log total ALREADY exceeds the limit (this round's
+/// entry pushes it past the boundary), the enforcer fires exactly once on
+/// the next drain — not before. Pre-fix the bogus `prompt_tokens` add made
+/// this fire too early; the fix lands the boundary at the real `log` total.
+#[tokio::test]
+async fn enforcement_blocks_when_logged_total_exceeds_limit() {
+    use crate::provider::{Chunk, Provider, Request};
+    use crate::quota_log::UsageLog;
+    use crate::tool::Registry;
+    use async_trait::async_trait;
+    use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    struct OneShotProvider;
+    #[async_trait]
+    impl Provider for OneShotProvider {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn model(&self) -> &str {
+            "quota-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            // 400 tokens logged → 400 > 300 limit → enforcer fires AFTER
+            // drain_stream returns (the log append happens inside the
+            // Chunk::Usage arm of drain_stream).
+            tx.send(Ok(Chunk::Usage {
+                prompt_tokens: 100,
+                completion_tokens: 300,
+                cached_tokens: 0,
+            }))
+            .await
+            .unwrap();
+            drop(tx);
+            Ok(rx)
+        }
+    }
+
+    let mut models = HashMap::new();
+    models.insert(
+        "quota-model".to_string(),
+        ModelQuota {
+            window: WindowType::Rolling,
+            window_hours: 1,
+            tokens_per_window: 300,
+            weekly_tokens: None,
+        },
+    );
+    let quota = QuotaConfig {
+        quota_enforcement: true,
+        models,
+    };
+    let dir = tempfile::TempDir::new().unwrap();
+    let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+    let mut agent = Agent::new(
+        Arc::new(OneShotProvider),
+        Arc::new(Registry::new()),
+        AgentConfig {
+            quota,
+            ..Default::default()
+        },
+    )
+    .with_quota_log(Arc::clone(&log));
+
+    let error = agent.run("hello").await.unwrap_err();
+    assert!(matches!(error, CoreError::QuotaExceeded));
+    assert!(agent
+        .session
+        .messages()
+        .iter()
+        .any(|message| { message.content.contains("quota exceeded for this window") }));
+    // The log must hold exactly one entry — the one we just appended.
+    let entries = log.read_all().unwrap();
+    assert_eq!(entries.len(), 1, "must count each round exactly once");
+    assert_eq!(entries[0].prompt, 100);
+    assert_eq!(entries[0].completion, 300);
+}
+
+/// C2 regression: across N rounds, the cumulative count matches log entries
+/// 1:1 — no double-counting (pre-fix each round re-added prompt_tokens
+/// into the comparison, hiding the fact that the log itself already grew
+/// by that much). This test runs 3 turns (one round each, since empty
+/// tool_calls exits the run) with increasing usage and verifies the log
+/// holds exactly 3 entries and the limit trips on the third turn.
+#[tokio::test]
+async fn enforcement_counts_each_round_once() {
+    use crate::provider::{Chunk, Provider, Request};
+    use crate::quota_log::UsageLog;
+    use crate::tool::Registry;
+    use async_trait::async_trait;
+    use dtcloud_code_config::quota::{ModelQuota, QuotaConfig, WindowType};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    struct TurnProvider {
+        // (prompt, completion) per turn.
+        rounds: Vec<(u32, u32)>,
+        idx: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait]
+    impl Provider for TurnProvider {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn model(&self) -> &str {
+            "quota-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            let i = self.idx.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (p, c) = self.rounds.get(i).copied().unwrap_or((0, 0));
+            tx.send(Ok(Chunk::TextDelta("ok".into()))).await.unwrap();
+            tx.send(Ok(Chunk::Usage {
+                prompt_tokens: p,
+                completion_tokens: c,
+                cached_tokens: 0,
+            }))
+            .await
+            .unwrap();
+            drop(tx);
+            Ok(rx)
+        }
+    }
+
+    // Turn 1: 30+70=100  → log=100, 100≤500 (continue)
+    // Turn 2: 80+120=200 → log=300, 300≤500 (continue)
+    // Turn 3: 100+200=300 → log=600, 600>500 (block)
+    let rounds = vec![(30u32, 70u32), (80, 120), (100, 200)];
+    let mut models = HashMap::new();
+    models.insert(
+        "quota-model".to_string(),
+        ModelQuota {
+            window: WindowType::Rolling,
+            window_hours: 1,
+            tokens_per_window: 500,
+            weekly_tokens: None,
+        },
+    );
+    let quota = QuotaConfig {
+        quota_enforcement: true,
+        models,
+    };
+    let dir = tempfile::TempDir::new().unwrap();
+    let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
+    let provider = Arc::new(TurnProvider {
+        rounds,
+        idx: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let mut agent = Agent::new(
+        provider,
+        Arc::new(Registry::new()),
+        AgentConfig {
+            max_steps: 5,
+            quota,
+            ..Default::default()
+        },
+    )
+    .with_quota_log(Arc::clone(&log));
+
+    // Turns 1 + 2 return Ok; turn 3 must trip QuotaExceeded.
+    let r1 = agent.run("hello 1").await;
+    assert!(r1.is_ok(), "turn 1 (100/500) must not block: {r1:?}");
+    let r2 = agent.run("hello 2").await;
+    assert!(r2.is_ok(), "turn 2 (300/500) must not block: {r2:?}");
+    let r3 = agent.run("hello 3").await;
+    assert!(
+        matches!(r3, Err(CoreError::QuotaExceeded)),
+        "turn 3 (600/500) must trip enforcement, got {r3:?}"
+    );
+    // Exactly 3 entries — no double counting, no dropped appends.
+    let entries = log.read_all().unwrap();
+    assert_eq!(
+        entries.len(),
+        3,
+        "log must hold exactly one entry per turn, got {} entries",
+        entries.len()
+    );
+    let totals: Vec<u32> = entries.iter().map(|e| e.prompt + e.completion).collect();
+    assert_eq!(totals, vec![100, 200, 300]);
+    // Cumulative log total = 600; limit = 500 → fired.
+    let sum: u64 = totals.iter().map(|&x| u64::from(x)).sum();
+    assert_eq!(sum, 600, "cumulative logged tokens");
+}
+
+/// Without `with_quota_log`, the agent must not create a JSONL on disk.
+/// Asserts the `None` default still leaves the quota logging path inert.
+#[tokio::test]
+async fn usage_chunk_does_not_log_when_unattached() {
+    use crate::agent::Agent;
+    use crate::provider::{Chunk, Provider, Request};
+    use crate::tool::Registry;
+    use async_trait::async_trait;
+    use std::sync::Arc;
+
+    struct OneShotProvider;
+    #[async_trait]
+    impl Provider for OneShotProvider {
+        fn name(&self) -> &str {
+            "noop"
+        }
+        fn model(&self) -> &str {
+            "noop-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            let _ = tx.send(Ok(Chunk::TextDelta("ok".into()))).await;
+            let _ = tx
+                .send(Ok(Chunk::Usage {
+                    prompt_tokens: 7,
+                    completion_tokens: 7,
                     cached_tokens: 0,
                 }))
-                .await
-                .unwrap();
-                drop(tx);
-                Ok(rx)
-            }
+                .await;
+            drop(tx);
+            Ok(rx)
         }
-
-        // Turn 1: 30+70=100  → log=100, 100≤500 (continue)
-        // Turn 2: 80+120=200 → log=300, 300≤500 (continue)
-        // Turn 3: 100+200=300 → log=600, 600>500 (block)
-        let rounds = vec![(30u32, 70u32), (80, 120), (100, 200)];
-        let mut models = HashMap::new();
-        models.insert(
-            "quota-model".to_string(),
-            ModelQuota {
-                window: WindowType::Rolling,
-                window_hours: 1,
-                tokens_per_window: 500,
-                weekly_tokens: None,
-            },
-        );
-        let quota = QuotaConfig {
-            quota_enforcement: true,
-            models,
-        };
-        let dir = tempfile::TempDir::new().unwrap();
-        let log = Arc::new(UsageLog::open(dir.path().join("u.jsonl")));
-        let provider = Arc::new(TurnProvider {
-            rounds,
-            idx: std::sync::atomic::AtomicUsize::new(0),
-        });
-        let mut agent = Agent::new(
-            provider,
-            Arc::new(Registry::new()),
-            AgentConfig {
-                max_steps: 5,
-                quota,
-                ..Default::default()
-            },
-        )
-        .with_quota_log(Arc::clone(&log));
-
-        // Turns 1 + 2 return Ok; turn 3 must trip QuotaExceeded.
-        let r1 = agent.run("hello 1").await;
-        assert!(r1.is_ok(), "turn 1 (100/500) must not block: {r1:?}");
-        let r2 = agent.run("hello 2").await;
-        assert!(r2.is_ok(), "turn 2 (300/500) must not block: {r2:?}");
-        let r3 = agent.run("hello 3").await;
-        assert!(
-            matches!(r3, Err(CoreError::QuotaExceeded)),
-            "turn 3 (600/500) must trip enforcement, got {r3:?}"
-        );
-        // Exactly 3 entries — no double counting, no dropped appends.
-        let entries = log.read_all().unwrap();
-        assert_eq!(
-            entries.len(),
-            3,
-            "log must hold exactly one entry per turn, got {} entries",
-            entries.len()
-        );
-        let totals: Vec<u32> = entries.iter().map(|e| e.prompt + e.completion).collect();
-        assert_eq!(totals, vec![100, 200, 300]);
-        // Cumulative log total = 600; limit = 500 → fired.
-        let sum: u64 = totals.iter().map(|&x| u64::from(x)).sum();
-        assert_eq!(sum, 600, "cumulative logged tokens");
     }
 
-    /// Without `with_quota_log`, the agent must not create a JSONL on disk.
-    /// Asserts the `None` default still leaves the quota logging path inert.
-    #[tokio::test]
-    async fn usage_chunk_does_not_log_when_unattached() {
-        use crate::agent::Agent;
-        use crate::provider::{Chunk, Provider, Request};
-        use crate::tool::Registry;
-        use async_trait::async_trait;
-        use std::sync::Arc;
+    // chdir into a temp dir so that the *default* quota path
+    // (`~/.dtcloud-code/usage.jsonl`) would land somewhere inert if the
+    // agent accidentally opened it. We do NOT touch $HOME so concurrent
+    // tests using the real path are unaffected.
+    let dir = tempfile::TempDir::new().unwrap();
+    let prev_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    let mut agent = Agent::new(
+        Arc::new(OneShotProvider) as Arc<dyn Provider>,
+        Arc::new(Registry::new()),
+        AgentConfig {
+            max_steps: 1,
+            ..Default::default()
+        },
+    );
+    assert!(agent.quota_log().is_none());
+    let _ = agent.run("hello").await;
+    // After the run, no JSONL should have been written *anywhere* under
+    // the temp cwd. Our default quota path would write to
+    // `~/.dtcloud-code/usage.jsonl` which we never set, so the only file
+    // we could possibly see is one accidentally created in the cwd.
+    let leaked: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .filter(|e| e.path().extension().map(|x| x == "jsonl").unwrap_or(false))
+        .collect();
+    std::env::set_current_dir(&prev_cwd).unwrap();
+    assert!(
+        leaked.is_empty(),
+        "no JSONL should exist when quota_log is None, found: {leaked:?}"
+    );
+}
 
-        struct OneShotProvider;
-        #[async_trait]
-        impl Provider for OneShotProvider {
-            fn name(&self) -> &str {
-                "noop"
-            }
-            fn model(&self) -> &str {
-                "noop-model"
-            }
-            async fn stream(
-                &self,
-                _request: Request,
-                _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
-            {
-                let (tx, rx) = tokio::sync::mpsc::channel(4);
-                let _ = tx.send(Ok(Chunk::TextDelta("ok".into()))).await;
-                let _ = tx
-                    .send(Ok(Chunk::Usage {
-                        prompt_tokens: 7,
-                        completion_tokens: 7,
-                        cached_tokens: 0,
-                    }))
-                    .await;
-                drop(tx);
-                Ok(rx)
-            }
+/// Round-2 review fix: when the parent agent has a `quota_log`, the
+/// sub-agent constructed inside `execute_subagent` must share the same
+/// `Arc<UsageLog>` (not a fresh, independent one). The propagation block
+/// is:
+///
+/// ```ignore
+/// if let Some(ref log) = self.quota_log {
+///     sub_agent = sub_agent.with_quota_log(std::sync::Arc::clone(log));
+/// }
+/// ```
+///
+/// This test replicates that block and asserts `Arc::ptr_eq` to lock down
+/// the contract — a future regression that reopens a separate
+/// `UsageLog::open(...)` for the child would silently double-log under a
+/// different file, breaking quota tracking without surfacing in any other
+/// test.
+#[test]
+fn sub_agent_inherits_quota_log_via_ptr_eq() {
+    use crate::agent::Agent;
+    use crate::provider::{Chunk, Provider, Request};
+    use crate::quota_log::UsageLog;
+    use crate::tool::Registry;
+    use async_trait::async_trait;
+    use std::sync::Arc;
+
+    struct StubProvider;
+    #[async_trait]
+    impl Provider for StubProvider {
+        fn name(&self) -> &str {
+            "stub"
         }
-
-        // chdir into a temp dir so that the *default* quota path
-        // (`~/.dtcloud-code/usage.jsonl`) would land somewhere inert if the
-        // agent accidentally opened it. We do NOT touch $HOME so concurrent
-        // tests using the real path are unaffected.
-        let dir = tempfile::TempDir::new().unwrap();
-        let prev_cwd = std::env::current_dir().unwrap();
-        std::env::set_current_dir(dir.path()).unwrap();
-        let mut agent = Agent::new(
-            Arc::new(OneShotProvider) as Arc<dyn Provider>,
-            Arc::new(Registry::new()),
-            AgentConfig {
-                max_steps: 1,
-                ..Default::default()
-            },
-        );
-        assert!(agent.quota_log().is_none());
-        let _ = agent.run("hello").await;
-        // After the run, no JSONL should have been written *anywhere* under
-        // the temp cwd. Our default quota path would write to
-        // `~/.dtcloud-code/usage.jsonl` which we never set, so the only file
-        // we could possibly see is one accidentally created in the cwd.
-        let leaked: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(|r| r.ok())
-            .filter(|e| e.path().extension().map(|x| x == "jsonl").unwrap_or(false))
-            .collect();
-        std::env::set_current_dir(&prev_cwd).unwrap();
-        assert!(
-            leaked.is_empty(),
-            "no JSONL should exist when quota_log is None, found: {leaked:?}"
-        );
+        fn model(&self) -> &str {
+            "stub-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            drop(tx);
+            Ok(rx)
+        }
     }
 
-    /// Round-2 review fix: when the parent agent has a `quota_log`, the
-    /// sub-agent constructed inside `execute_subagent` must share the same
-    /// `Arc<UsageLog>` (not a fresh, independent one). The propagation block
-    /// is:
-    ///
-    /// ```ignore
-    /// if let Some(ref log) = self.quota_log {
-    ///     sub_agent = sub_agent.with_quota_log(std::sync::Arc::clone(log));
-    /// }
-    /// ```
-    ///
-    /// This test replicates that block and asserts `Arc::ptr_eq` to lock down
-    /// the contract — a future regression that reopens a separate
-    /// `UsageLog::open(...)` for the child would silently double-log under a
-    /// different file, breaking quota tracking without surfacing in any other
-    /// test.
-    #[test]
-    fn sub_agent_inherits_quota_log_via_ptr_eq() {
-        use crate::agent::Agent;
-        use crate::provider::{Chunk, Provider, Request};
-        use crate::quota_log::UsageLog;
-        use crate::tool::Registry;
-        use async_trait::async_trait;
-        use std::sync::Arc;
+    let log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
+    let provider: Arc<dyn Provider> = Arc::new(StubProvider);
+    let registry = Arc::new(Registry::new());
 
-        struct StubProvider;
-        #[async_trait]
-        impl Provider for StubProvider {
-            fn name(&self) -> &str {
-                "stub"
-            }
-            fn model(&self) -> &str {
-                "stub-model"
-            }
-            async fn stream(
-                &self,
-                _request: Request,
-                _cancel: tokio_util::sync::CancellationToken,
-            ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
-            {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                drop(tx);
-                Ok(rx)
-            }
-        }
+    // Parent agent with quota_log attached.
+    let parent = Agent::new(
+        Arc::clone(&provider),
+        Arc::clone(&registry),
+        AgentConfig::default(),
+    )
+    .with_quota_log(Arc::clone(&log));
 
-        let log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
-        let provider: Arc<dyn Provider> = Arc::new(StubProvider);
-        let registry = Arc::new(Registry::new());
+    // Replicate the propagation block from `execute_subagent` — this is
+    // the exact snippet wired at agent/mod.rs:1275-1278.
+    let mut sub_agent = Agent::new(provider, registry, AgentConfig::default());
+    if let Some(ref lg) = parent.quota_log {
+        sub_agent = sub_agent.with_quota_log(std::sync::Arc::clone(lg));
+    }
 
-        // Parent agent with quota_log attached.
-        let parent = Agent::new(
-            Arc::clone(&provider),
-            Arc::clone(&registry),
-            AgentConfig::default(),
-        )
-        .with_quota_log(Arc::clone(&log));
-
-        // Replicate the propagation block from `execute_subagent` — this is
-        // the exact snippet wired at agent/mod.rs:1275-1278.
-        let mut sub_agent = Agent::new(provider, registry, AgentConfig::default());
-        if let Some(ref lg) = parent.quota_log {
-            sub_agent = sub_agent.with_quota_log(std::sync::Arc::clone(lg));
-        }
-
-        let parent_arc = parent.quota_log().expect("parent must carry log");
-        let sub_arc = sub_agent
-            .quota_log()
-            .expect("sub-agent must inherit parent's log");
-        assert!(
-            Arc::ptr_eq(parent_arc, sub_arc),
-            "sub-agent must share the same Arc<UsageLog> as its parent \
+    let parent_arc = parent.quota_log().expect("parent must carry log");
+    let sub_arc = sub_agent
+        .quota_log()
+        .expect("sub-agent must inherit parent's log");
+    assert!(
+        Arc::ptr_eq(parent_arc, sub_arc),
+        "sub-agent must share the same Arc<UsageLog> as its parent \
              (sub_agent's Arc is a clone of the parent's, not a fresh one)"
-        );
-    }
+    );
+}

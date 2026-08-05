@@ -16,9 +16,9 @@ mod interaction;
 mod models;
 mod presets;
 
-pub(super) use config_file::{show_config_path, toggle_feature_switches};
 #[cfg(test)]
 pub(super) use config_file::remove_toml_section;
+pub(super) use config_file::{show_config_path, toggle_feature_switches};
 pub(super) use diagnostics::{calibration_report, route_preview};
 pub(super) use interaction::select;
 pub(super) use models::manage_models;

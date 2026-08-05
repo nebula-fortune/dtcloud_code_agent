@@ -3,7 +3,12 @@
 use super::helpers::{py_str, py_text, to_pascal_case, xml_escape};
 use super::types::{FieldDef, ModelDef};
 
-pub(super) fn generate_manifest(name: &str, summary: &str, depends: &[String], models: &[ModelDef]) -> String {
+pub(super) fn generate_manifest(
+    name: &str,
+    summary: &str,
+    depends: &[String],
+    models: &[ModelDef],
+) -> String {
     let display_name = if summary.is_empty() {
         name.to_string()
     } else {

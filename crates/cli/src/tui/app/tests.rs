@@ -135,5 +135,4 @@ mod sidebar_interaction_tests {
         assert!(app.file_explorer_focused);
         assert!(!app.input_focused);
     }
-
 }

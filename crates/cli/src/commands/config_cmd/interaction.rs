@@ -37,4 +37,3 @@ pub(crate) fn confirm(prompt: &str, default_yes: bool) -> bool {
     let input = read_line(if default_yes { "y" } else { "n" }).to_lowercase();
     input.starts_with('y')
 }
-

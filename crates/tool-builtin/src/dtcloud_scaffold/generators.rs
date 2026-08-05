@@ -6,12 +6,12 @@ use std::result::Result as StdResult;
 use dtcloud_code_core::dtcloud;
 use dtcloud_code_core::error::CoreError;
 
+use super::frontend::{generate_dart_api_files, generate_vue_files};
 use super::helpers::{to_pascal_case, write_file};
 use super::templates::{
     generate_access_csv, generate_controller_py, generate_manifest, generate_menus_xml,
     generate_model_py, generate_test_py, generate_views_xml,
 };
-use super::frontend::{generate_dart_api_files, generate_vue_files};
 use super::types::ModelDef;
 
 /// Shared context for a single scaffold run, threaded through every

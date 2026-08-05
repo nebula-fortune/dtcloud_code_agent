@@ -306,7 +306,11 @@ fn opaque_span_length(bytes: &[u8], j: usize) -> Option<usize> {
     while k < n && is_opaque_byte(bytes[k]) {
         k += 1;
     }
-    if k - j >= 12 { Some(k - j) } else { None }
+    if k - j >= 12 {
+        Some(k - j)
+    } else {
+        None
+    }
 }
 
 #[inline]

@@ -349,12 +349,8 @@ fn test_validate_skill_name_rejects_invalid() {
 #[test]
 fn test_parse_skill_with_namespace_applies_prefix() {
     let content = "---\nname: bar\ndescription: ns skill\n---\nbody";
-    let skill = SkillRegistry::parse_skill_content_with_dir(
-        content,
-        "file",
-        Path::new("."),
-        Some("foo"),
-    );
+    let skill =
+        SkillRegistry::parse_skill_content_with_dir(content, "file", Path::new("."), Some("foo"));
     assert_eq!(skill.name, "foo:bar");
     assert_eq!(skill.description, "ns skill");
 }
@@ -599,8 +595,7 @@ fn test_builtin_skill_has_correct_metadata() {
     );
     assert!(skill.user_invocable);
     assert!(
-        skill.argument_hint.as_deref()
-            == Some("模块名 [--models 模型1,模型2] [--vue] [--flutter]")
+        skill.argument_hint.as_deref() == Some("模块名 [--models 模型1,模型2] [--vue] [--flutter]")
     );
     assert!(!skill.disable_model_invocation);
 

@@ -173,8 +173,7 @@ fn serialized_json_keys_are_exactly_seven_fields() {
     // because the field has `#[serde(default)]`, but every entry written
     // after this commit serializes the alias too.
     let e = entry("2026-07-23T10:00:00Z", "m", 10, 20);
-    let v: serde_json::Value =
-        serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
     let obj = v.as_object().unwrap();
     let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     keys.sort();

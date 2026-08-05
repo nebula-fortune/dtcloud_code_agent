@@ -607,4 +607,3 @@ pub(crate) fn expand_template(
 
     result
 }
-

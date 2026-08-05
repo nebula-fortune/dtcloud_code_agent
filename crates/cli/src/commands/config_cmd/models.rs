@@ -360,4 +360,3 @@ async fn save_provider_to_config(
     .map_err(|e| anyhow::anyhow!("write task failed: {e}"))??;
     Ok(())
 }
-

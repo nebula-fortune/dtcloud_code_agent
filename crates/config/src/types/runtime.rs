@@ -1,0 +1,200 @@
+use serde::{Deserialize, Serialize};
+
+/// Tool configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolsConfig {
+    /// Enabled built-in tools (empty = all).
+    #[serde(default)]
+    pub enabled: Vec<String>,
+    /// Bash timeout in seconds.
+    #[serde(default = "default_bash_timeout")]
+    pub bash_timeout_seconds: u64,
+}
+
+fn default_bash_timeout() -> u64 {
+    120
+}
+
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: Vec::new(),
+            bash_timeout_seconds: 120,
+        }
+    }
+}
+
+/// Agent configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentConfig {
+    /// Max tool-call rounds per turn（默认 200 防御性上限；显式配 0 = 不限）。
+    ///
+    /// 默认设上限是为防 `auto_mode` + 模型失控循环无限烧 token——
+    /// 200 轮工具调用对正常任务已绰绰有余，触顶报 `MaxStepsExceeded`
+    /// 比无限挂起更容易诊断。确有长任务需求时显式 `max_steps = 0`。
+    #[serde(default = "default_max_steps")]
+    pub max_steps: u32,
+    /// Planner model (optional, for two-model collaboration).
+    #[serde(default)]
+    pub planner_model: Option<String>,
+    /// Planner max steps.
+    #[serde(default)]
+    pub planner_max_steps: u32,
+    /// Reasoning language: auto|zh|en.
+    #[serde(default = "default_reasoning_language")]
+    pub reasoning_language: String,
+    /// Maximum nesting depth for the `subagent` tool (qwen-style nested
+    /// sub-agents). 0 = subagent tool disabled; 1 = single layer (the
+    /// historical behaviour, a sub-agent cannot spawn its own sub-agent);
+    /// N>=2 = a sub-agent may spawn sub-agents up to N levels deep. The
+    /// top-level agent runs at depth 0, so `max_subagent_depth=2` allows
+    /// `agent → subagent → subagent` but blocks a third spawn.
+    #[serde(default = "default_max_subagent_depth")]
+    pub max_subagent_depth: u32,
+    /// Effective token budget for the active provider (0 = use a 32K defensive
+    /// floor). Drives tool-output truncation in the agent run loop — the
+    /// universal char ceiling is `(ctx/8).min(32K).max(8K)` and the per-turn
+    /// budget is `(ctx/4).min(64K).max(4K)`. 0 falls back to 32K so truncation
+    /// still protects long sessions when the provider hasn't reported a window
+    /// (对标参仓 `DefaultCtx::ctx_window` clamp).
+    #[serde(default)]
+    pub context_window: u32,
+    /// Auto mode: continuously self-evaluate and continue until task is complete.
+    /// Default false preserves the original step-by-step behaviour.
+    #[serde(default)]
+    pub auto_mode: bool,
+}
+
+fn default_reasoning_language() -> String {
+    "auto".to_string()
+}
+
+fn default_max_steps() -> u32 {
+    200
+}
+
+fn default_max_subagent_depth() -> u32 {
+    1
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            max_steps: default_max_steps(),
+            planner_model: None,
+            planner_max_steps: 0,
+            reasoning_language: "auto".to_string(),
+            max_subagent_depth: 1,
+            context_window: 0,
+            auto_mode: false,
+        }
+    }
+}
+
+/// Guardian configuration (Codex `GuardianAssessment`): 执行 bash 前由模型
+/// 评估命令风险等级，达到阈值即阻止自动执行。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuardianConfig {
+    /// 总开关。默认关闭——每个 bash 调用多一次 LLM 往返（成本+延迟）。
+    #[serde(default)]
+    pub enabled: bool,
+    /// 阻止阈值："high"（默认，high+critical 阻止）或 "critical"（仅 critical 阻止）。
+    #[serde(default = "default_guardian_block_at")]
+    pub block_at: String,
+}
+
+fn default_guardian_block_at() -> String {
+    "high".to_string()
+}
+
+impl Default for GuardianConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            block_at: default_guardian_block_at(),
+        }
+    }
+}
+
+/// Goal Mode configuration (MiMo Goal/Stop Condition verification).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GoalConfig {
+    /// Enable the independent judge model that verifies goal completion
+    /// before marking a goal `Done` (guards against "optimistic early
+    /// stop"). `false` (default) = trust the agent's own stop signal, as
+    /// before this field existed.
+    #[serde(default)]
+    pub judge_enabled: bool,
+    /// Provider/model name to use as the judge (empty = reuse the executor's
+    /// provider, which is the cheapest path — a separate lighter model is
+    /// recommended in production to avoid doubling cost on the main model).
+    #[serde(default)]
+    pub judge_model: String,
+}
+
+/// Auto-distill settings (对标 MiMo `auto-dream.ts` 的 `shouldAutoDistill`).
+///
+/// "Auto" here is **not** a cron scheduler — MiMo itself notes "mimocode has
+/// no built-in scheduler" (`distill.txt` Phase 5). The trigger is checked once
+/// at session start: if `auto` is on AND the last auto-distill session is older
+/// than `interval_days` AND the project has enough history to be worth
+/// consolidating, a background distill task is spawned. Otherwise skipped
+/// silently. Manual `/distill` is unaffected by these settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DistillConfig {
+    /// Enable the session-start auto-distill trigger. `false` (default) =
+    /// only manual `/distill` runs, as before this field existed.
+    #[serde(default)]
+    pub auto: bool,
+    /// Minimum days between two auto-distill runs (对标 MiMo
+    /// `DEFAULT_DISTILL_INTERVAL_DAYS = 30`). The first auto-run also
+    /// requires the project to be at least this old, so a fresh checkout
+    /// does not immediately burn a distill pass on near-empty history.
+    #[serde(default = "default_distill_interval_days")]
+    pub interval_days: u32,
+}
+
+fn default_distill_interval_days() -> u32 {
+    30
+}
+
+impl Default for DistillConfig {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            interval_days: default_distill_interval_days(),
+        }
+    }
+}
+
+/// Skills 兼容性配置 — 控制是否扫描外部生态的 skills 目录。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillCompatConfig {
+    /// 是否扫描 .opencode/skills/ 目录
+    #[serde(default = "default_true")]
+    pub opencode: bool,
+    /// 是否扫描 .claude/skills/ 目录
+    #[serde(default = "default_true")]
+    pub claude: bool,
+    /// 是否扫描 .agents/skills/ 目录
+    #[serde(default = "default_true")]
+    pub agents: bool,
+    /// 是否扫描 .atomcode/skills/ 目录
+    #[serde(default = "default_true")]
+    pub atomcode: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for SkillCompatConfig {
+    fn default() -> Self {
+        Self {
+            opencode: true,
+            claude: true,
+            agents: true,
+            atomcode: true,
+        }
+    }
+}

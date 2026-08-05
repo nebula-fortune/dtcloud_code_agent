@@ -89,7 +89,10 @@ pub(crate) fn capture_tool_outputs(agent: &dtcloud_code_core::agent::Agent, app:
 }
 
 /// Find the tool name for a given call_id from messages.
-pub(super) fn find_tool_name(msgs: &[dtcloud_code_core::message::Message], call_id: &str) -> String {
+pub(super) fn find_tool_name(
+    msgs: &[dtcloud_code_core::message::Message],
+    call_id: &str,
+) -> String {
     for msg in msgs {
         for tc in &msg.tool_calls {
             if tc.id == call_id {

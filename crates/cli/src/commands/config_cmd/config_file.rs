@@ -144,4 +144,3 @@ pub(crate) fn show_config_path(config: &dtcloud_code_config::Config) {
     eprint!("\n  按回车返回主菜单...");
     let _ = read_line("");
 }
-

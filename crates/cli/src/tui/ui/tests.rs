@@ -48,5 +48,4 @@ mod sidebar_render_tests {
         assert!(screen.contains("⇧^E 聚"), "{screen}");
         assert!(screen.contains("^B 隐"), "{screen}");
     }
-
 }
