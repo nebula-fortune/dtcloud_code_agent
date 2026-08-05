@@ -4,6 +4,7 @@ import * as monaco from "monaco-editor";
 import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
 import { getLanguage } from "../../lib/utils";
 import { Icon } from "../common/Icons";
+import { EditorEmptyState } from "./EditorEmptyState";
 import type { EditorTab } from "../../types";
 
 interface CodeEditorProps {
@@ -175,20 +176,7 @@ export function CodeEditor({
   }, [activeTabPath, onContentChange]);
 
   if (tabs.length === 0) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-base text-muted text-sm">
-        <div className="text-center space-y-2">
-          <div
-            className="w-12 h-12 rounded mx-auto flex items-center justify-center text-white font-bold text-xl"
-            style={{ background: "var(--color-primary)" }}
-          >
-            D
-          </div>
-          <div>{t("app.name")}</div>
-          <div className="text-xs">{t("codeEditor.openFileToEdit")}</div>
-        </div>
-      </div>
-    );
+    return <EditorEmptyState />;
   }
 
   return (

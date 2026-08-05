@@ -2,17 +2,20 @@ import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react"
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
-import { ToastProvider, useToast } from "./components/common/Toast";
+import { ToastProvider } from "./components/common/Toast";
+import { useToast } from "./components/common/useToast";
 import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
-import { CodeEditor } from "./components/editor/CodeEditor";
 import { ChatPanel } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
+import { EditorEmptyState } from "./components/editor/EditorEmptyState";
 import { CommandPalette, type AppCommand } from "./components/panels/CommandPalette";
 
-// 非默认面板：懒加载，减少首屏包体积（FileExplorer / CodeEditor / ChatPanel 为默认视图，保持同步加载）
+// 非默认面板：懒加载，减少首屏包体积（FileExplorer / ChatPanel 为默认视图，保持同步加载）
+// CodeEditor 携带约 3.2MB 的 Monaco 代码块，首次打开文件时才加载；无打开文件时渲染 EditorEmptyState
+const CodeEditor = lazy(() => import("./components/editor/CodeEditor").then(m => ({ default: m.CodeEditor })));
 const SearchPanel = lazy(() => import("./components/panels/SearchPanel").then(m => ({ default: m.SearchPanel })));
 const GitPanel = lazy(() => import("./components/panels/GitPanel").then(m => ({ default: m.GitPanel })));
 const SkillsPanel = lazy(() => import("./components/panels/SkillsPanel").then(m => ({ default: m.SkillsPanel })));
@@ -195,7 +198,7 @@ function AppContent() {
       }
       return filtered;
     });
-  }, []);
+  }, [t]);
 
   const handleContentChange = useCallback((path: string, content: string) => {
     setTabs((prev) =>
@@ -371,15 +374,21 @@ function AppContent() {
 
           <main className="flex flex-1 min-w-0 flex-col">
             <ErrorBoundary name="CodeEditor">
-              <CodeEditor
-                tabs={tabs}
-                activeTabPath={activeTabPath}
-                onTabSwitch={setActiveTabPath}
-                onTabClose={handleTabClose}
-                onContentChange={handleContentChange}
-                onSave={handleSave}
-                onSaveError={handleSaveError}
-              />
+              {tabs.length === 0 ? (
+                <EditorEmptyState />
+              ) : (
+                <Suspense fallback={<LoadingSkeleton />}>
+                  <CodeEditor
+                    tabs={tabs}
+                    activeTabPath={activeTabPath}
+                    onTabSwitch={setActiveTabPath}
+                    onTabClose={handleTabClose}
+                    onContentChange={handleContentChange}
+                    onSave={handleSave}
+                    onSaveError={handleSaveError}
+                  />
+                </Suspense>
+              )}
             </ErrorBoundary>
 
             {/* 底部面板 */}

@@ -98,12 +98,14 @@ export function TerminalPanel() {
 
   // Single global output listener routes data to the correct terminal by id
   useEffect(() => {
+    // 捕获 Map 引用供 cleanup 使用（ref.current 在 cleanup 时可能已变，lint 要求拷局部变量）
+    const instances = instancesRef.current;
     // cancelled 标志：onTerminalOutput 是 Promise，若组件在 resolve 前卸载，
     // 必须保证后续拿到的 unlisten 立刻被调用，避免监听器永久残留。
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     onTerminalOutput((data) => {
-      const inst = instancesRef.current.get(data.id);
+      const inst = instances.get(data.id);
       if (inst) {
         inst.term.write(data.data);
       }
@@ -125,12 +127,12 @@ export function TerminalPanel() {
     return () => {
       cancelled = true;
       unlisten?.();
-      instancesRef.current.forEach((inst) => {
+      instances.forEach((inst) => {
         inst.term.dispose();
         inst.element.remove();
         tauriTerminalKill(inst.id).catch(() => {});
       });
-      instancesRef.current.clear();
+      instances.clear();
     };
   }, [createTerminal]);
 

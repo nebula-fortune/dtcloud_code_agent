@@ -23,13 +23,16 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
-        manualChunks: {
+        manualChunks(id) {
+          // vite 预加载 helper：必须跟随首屏 chunk（vendor），否则 entry 为取它会静态拉入整个 monaco chunk
+          if (id.includes("vite/preload-helper")) return "vendor";
+          if (!id.includes("node_modules")) return;
           // Monaco 编辑器（最大、首屏延迟加载）
-          monaco: ["monaco-editor"],
+          if (id.includes("node_modules/monaco-editor")) return "monaco";
           // 终端库（首屏不渲染）
-          xterm: ["xterm", "xterm-addon-fit"],
+          if (id.includes("node_modules/xterm")) return "xterm";
           // React 运行时
-          vendor: ["react", "react-dom"],
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor";
         },
       },
     },

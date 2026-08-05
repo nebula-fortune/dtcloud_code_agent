@@ -7,7 +7,8 @@ import {
   tauriDtcloudParseManifest,
 } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
-import { useConfirm, ConfirmDialog } from "../common/ConfirmDialog";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 import { Icon } from "../common/Icons";
 
 interface ModuleInfo {

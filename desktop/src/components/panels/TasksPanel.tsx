@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
-import { useToast } from "../common/Toast";
+import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 
 interface Task {

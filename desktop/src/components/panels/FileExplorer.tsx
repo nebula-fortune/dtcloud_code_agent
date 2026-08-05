@@ -11,8 +11,9 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../common/Icons";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
-import { useToast } from "../common/Toast";
-import { useConfirm, ConfirmDialog } from "../common/ConfirmDialog";
+import { useToast } from "../common/useToast";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 import { getFileIcon } from "../../lib/utils";
 import type { FileNode } from "../../types";
 
