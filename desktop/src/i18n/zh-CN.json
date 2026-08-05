@@ -1,0 +1,457 @@
+{
+  "common": {
+    "loading": "加载中...",
+    "retry": "重试",
+    "reload": "重新加载",
+    "cancel": "取消",
+    "confirm": "确定",
+    "save": "保存",
+    "delete": "删除",
+    "create": "创建",
+    "rename": "重命名",
+    "add": "添加",
+    "close": "关闭",
+    "yes": "是",
+    "no": "否"
+  },
+  "app": {
+    "name": "DTCloud 编程智能体",
+    "resizeHorizontal": "调整面板宽度",
+    "resizeVertical": "调整面板高度",
+    "mode": {
+      "build": "构建",
+      "plan": "规划"
+    },
+    "closeSidebar": "关闭侧边栏",
+    "updateFound": "🎉 发现新版本 {{version}}",
+    "updateNow": "立即更新",
+    "updateLater": "稍后提醒",
+    "fileSaved": "文件已保存",
+    "saveFailed": "保存失败，请检查文件权限",
+    "openFileFailed": "打开失败：{{error}}",
+    "closeTabConfirm": "\"{{name}}\" 有未保存的更改，确定关闭？"
+  },
+  "sidebar": {
+    "explorer": "资源管理器",
+    "search": "搜索",
+    "git": "源代码管理",
+    "skills": "技能",
+    "rules": "规则",
+    "memories": "记忆",
+    "dtcloud": "DTCloud",
+    "mcp": "插件",
+    "tools": "工具",
+    "settings": "设置"
+  },
+  "panel": {
+    "bottom": {
+      "terminal": "终端",
+      "diff": "差异",
+      "review": "审查",
+      "solo": "自动开发",
+      "tasks": "任务",
+      "agent": "智能体",
+      "browser": "浏览器",
+      "figma": "Figma"
+    }
+  },
+  "error": {
+    "boundary": {
+      "title": "出错了",
+      "titled": "{{name}} 出错",
+      "unknown": "发生了未知错误",
+      "reload": "重新加载"
+    },
+    "operationFailed": "操作失败",
+    "openProjectFailed": "无法打开项目目录",
+    "openFileFailed": "无法打开文件：{{name}}",
+    "readDirFailed": "无法读取目录：{{name}}",
+    "createFileFailed": "创建文件失败",
+    "createDirFailed": "创建目录失败",
+    "renameFailed": "重命名失败",
+    "deleteFailed": "删除失败",
+    "deleteConfirm": "确定删除\"{{name}}\"？",
+    "fileCreated": "文件已创建",
+    "dirCreated": "目录已创建",
+    "renamed": "已重命名",
+    "deleted": "已删除"
+  },
+  "explorer": {
+    "title": "文件",
+    "openProject": "打开项目",
+    "empty": "点击打开项目",
+    "newFile": "新建文件",
+    "newFilePrompt": "文件名:",
+    "newDir": "新建目录",
+    "newDirPrompt": "目录名:",
+    "renamePrompt": "新名称:",
+    "tooMany": "（目录条目过多，仅显示前 {{count}} 项）"
+  },
+  "chat": {
+    "title": "AI 对话",
+    "userAvatar": "你",
+    "loadingHistory": "加载历史记录...",
+    "thinking": "思考中 {{time}}",
+    "thinkingProcess": "思考过程 ▸",
+    "empty": "发送消息开始对话（输入 # 引用文件）",
+    "streaming": {
+      "toolCall": "工具调用",
+      "toolResult": "工具结果",
+      "failed": "失败",
+      "done": "完成"
+    },
+    "cancelled": "*[已取消]*",
+    "errorPrefix": "错误: {{error}}",
+    "readFileFailed": "(读取失败)",
+    "input": {
+      "placeholder": "输入消息... (Shift+Enter 换行，输入 / 查看命令)",
+      "attachFile": "引用文件",
+      "send": "发送",
+      "sendAria": "发送消息",
+      "stop": "停止",
+      "stopAria": "停止生成"
+    },
+    "cmd": {
+      "clear": {
+        "done": "对话已清空。"
+      },
+      "help": {
+        "title": "**可用命令：**",
+        "clear": "`/clear` — 清空对话历史",
+        "help": "`/help` — 查看帮助信息",
+        "compact": "`/compact` — 压缩对话历史（桌面端自动管理）",
+        "mode": "`/mode` — 查看/切换执行模式 (plan/build/auto/yolo)",
+        "model": "`/model` — 查看/切换模型（支持 provider/model 格式）",
+        "bg": "`/bg <任务>` — 后台执行任务（CLI 专属）",
+        "distill": "`/distill` — 自动技能提炼（CLI 专属）",
+        "webui": "`/webui` — 在浏览器中打开 WebUI",
+        "createModule": "`/create-module <名称>` — 创建 DTCloud 模块",
+        "deleteModule": "`/delete-module <名称>` — 删除 DTCloud 模块",
+        "listModules": "`/list-modules` — 列出所有 DTCloud 模块"
+      },
+      "webui": {
+        "done": "已在浏览器中打开 WebUI。"
+      },
+      "model": {
+        "current": "**当前模型:** {{model}}",
+        "availableTitle": "**可用提供商及模型：**",
+        "usage": "用法: `/model <提供商/模型>` 切换",
+        "fetchFailed": "获取模型信息失败: {{error}}",
+        "switched": "✓ {{result}}"
+      },
+      "listModules": {
+        "title": "**DTCloud 模块列表：**",
+        "empty": "暂无模块",
+        "noDesc": "无描述",
+        "fetchFailed": "获取模块列表失败: {{error}}"
+      },
+      "createModule": {
+        "usage": "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`",
+        "frameworkMissing": "⚠ DTCloud 框架未安装，无法创建模块。\n\n请先调用 `setup_dtcloud_framework` 命令：\n- 已有框架：`setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- 自动安装：`setup_dtcloud_framework(mode=\"auto\")`\n- 暂时跳过：`setup_dtcloud_framework(mode=\"skip\")`",
+        "created": "✓ {{result}}",
+        "createFailed": "创建模块失败: {{error}}"
+      },
+      "deleteModule": {
+        "usage": "用法: `/delete-module <模块技术名>`",
+        "deleted": "✓ {{result}}",
+        "deleteFailed": "删除模块失败: {{error}}"
+      }
+    }
+  },
+  "commandPalette": {
+    "jumpToFile": "跳转到文件",
+    "commandPalette": "命令面板",
+    "searchFile": "搜索文件",
+    "searchCommand": "搜索命令",
+    "filePlaceholder": "跳转到文件...",
+    "commandPlaceholder": "输入命令...",
+    "loadingFiles": "正在加载文件...",
+    "noMatch": "无匹配项",
+    "save": "保存文件",
+    "globalSearch": "全局搜索",
+    "openTerminal": "打开终端",
+    "gitPanel": "Git 面板"
+  },
+  "codeEditor": {
+    "openFileToEdit": "打开文件开始编辑",
+    "aiCompleting": "AI 补全中...",
+    "closeTab": "关闭 {{name}}"
+  },
+  "titleBar": {
+    "toggleTheme": "切换主题",
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "还原",
+    "close": "关闭"
+  },
+  "activityBar": {
+    "files": "文件",
+    "filesDesc": "文件资源管理器",
+    "search": "搜索",
+    "searchDesc": "全局搜索",
+    "git": "Git",
+    "gitDesc": "源代码管理",
+    "dtcloud": "DTCloud",
+    "dtcloudDesc": "DTCloud 模块",
+    "skills": "技能",
+    "skillsDesc": "技能库",
+    "rules": "规则",
+    "rulesDesc": "规则配置",
+    "memories": "记忆",
+    "memoriesDesc": "持久记忆",
+    "tools": "工具",
+    "toolsDesc": "工具集成",
+    "mcp": "MCP",
+    "mcpDesc": "MCP 服务器",
+    "settings": "设置",
+    "settingsDesc": "应用设置"
+  },
+  "settings": {
+    "title": "设置",
+    "editor": "编辑器",
+    "fontSize": "字体大小",
+    "tabSize": "Tab 大小",
+    "wordWrap": "自动换行",
+    "minimap": "小地图",
+    "aiModel": "AI 模型",
+    "providerList": "Provider 列表",
+    "addProvider": "添加 {{name}}",
+    "addCustom": "+自定义",
+    "emptyProviders": "点击上方按钮添加 Provider",
+    "default": "(默认)",
+    "name": "名称",
+    "kind": "类型",
+    "baseUrl": "Base URL",
+    "apiKey": "API Key",
+    "selectModel": "选择模型：",
+    "customModelPlaceholder": "添加自定义模型...",
+    "setCurrent": "设为默认",
+    "currentDefault": "✓ 当前默认",
+    "saveConfig": "保存配置",
+    "saving": "保存中...",
+    "switchModel": "切换到此模型",
+    "switching": "切换中...",
+    "configSaved": "✓ 配置已保存",
+    "saveFailed": "✗ 保存失败: {{error}}",
+    "switchFailed": "✗ {{error}}",
+    "switched": "✓ {{result}}",
+    "kindOpenai": "OpenAI Compatible",
+    "kindClaude": "Claude (Anthropic)",
+    "deleteProvider": "删除 {{name}}",
+    "interface": "界面",
+    "language": "语言",
+    "langZhCN": "简体中文",
+    "langEnUS": "English"
+  },
+  "terminal": {
+    "title": "DTCloud Terminal",
+    "tabLabel": "终端 {{id}}",
+    "close": "关闭终端",
+    "newTerminal": "新建终端"
+  },
+  "dtcloud": {
+    "title": "DTCloud 模块",
+    "createNew": "创建新模块",
+    "moduleNamePlaceholder": "模块名 (如 library_book)",
+    "created": "✓ 模块已创建: {{path}}",
+    "createFailed": "✗ {{error}}",
+    "deleteFailed": "✗ 删除失败: {{error}}",
+    "deleteConfirm": "确定删除模块 \"{{name}}\"？",
+    "existing": "已有模块 ({{count}})",
+    "noModules": "暂无模块",
+    "deleteBtn": "删除",
+    "moduleDetail": "模块详情",
+    "name": "名称",
+    "path": "路径",
+    "version": "版本",
+    "description": "描述",
+    "depends": "依赖"
+  },
+  "tools": {
+    "title": "工具",
+    "ssh": {
+      "title": "SSH 远程连接",
+      "host": "主机",
+      "user": "用户名",
+      "password": "密码（可选，留空用密钥）",
+      "saveName": "保存名称",
+      "testConn": "测试连接",
+      "testing": "测试中...",
+      "save": "保存",
+      "saved": "已保存的连接：",
+      "success": "✓ {{result}}",
+      "failed": "✗ {{error}}",
+      "saveFailed": "✗ 保存失败: {{error}}",
+      "delete": "删除"
+    },
+    "spec": {
+      "title": "Spec 规格生成器",
+      "placeholder": "描述你的需求，AI 将生成结构化技术规格...",
+      "generate": "生成规格",
+      "generating": "生成中...",
+      "failed": "生成失败: {{error}}"
+    }
+  },
+  "diff": {
+    "noChanges": "无变更",
+    "noChangesDesc": "工作区干净，没有未提交的更改",
+    "selectFile": "选择文件查看 diff"
+  },
+  "search": {
+    "placeholder": "搜索...",
+    "caseSensitive": "区分大小写",
+    "regex": "正则模式",
+    "noResults": "无结果",
+    "results": "{{count}} 个结果",
+    "truncated": "（显示前 500 条）"
+  },
+  "git": {
+    "title": "源代码管理",
+    "changes": "更改 ({{count}})",
+    "commitPlaceholder": "提交信息（Ctrl+Enter 提交）",
+    "commit": "提交",
+    "committing": "提交中...",
+    "committed": "已提交",
+    "commitFailed": "提交失败",
+    "noChanges": "没有更改可提交",
+    "refresh": "刷新",
+    "branch": "分支",
+    "commitHistory": "提交历史",
+    "noCommits": "暂无提交记录"
+  },
+  "review": {
+    "title": "代码审查",
+    "header": "AI 代码审查",
+    "start": "开始审查",
+    "running": "审查中...",
+    "empty": "点击\"开始审查\"对当前更改进行 AI 审查"
+  },
+  "solo": {
+    "title": "自动开发",
+    "header": "SOLO 自动开发",
+    "placeholder": "描述你的开发需求...",
+    "start": "开始",
+    "starting": "启动中...",
+    "confirm": "确认",
+    "cancel": "取消",
+    "stop": "停止",
+    "running": "运行中",
+    "plan": "AI 计划",
+    "steps": "执行步骤",
+    "output": "输出"
+  },
+  "tasks": {
+    "title": "任务",
+    "header": "并行任务",
+    "newTask": "新建任务",
+    "titlePlaceholder": "任务标题",
+    "promptPlaceholder": "任务描述...",
+    "create": "创建",
+    "createTask": "创建任务",
+    "empty": "暂无任务",
+    "delete": "删除"
+  },
+  "agent": {
+    "title": "智能体",
+    "create": "创建智能体",
+    "newAgent": "+ 新建",
+    "namePlaceholder": "Agent 名称",
+    "descPlaceholder": "描述",
+    "promptPlaceholder": "System Prompt",
+    "modelPlaceholder": "模型 (可选)",
+    "builtin": "内置",
+    "custom": "自定义",
+    "delete": "删除",
+    "empty": "暂无自定义智能体",
+    "run": "运行"
+  },
+  "browser": {
+    "title": "浏览器",
+    "urlPlaceholder": "输入 URL...",
+    "navigate": "前往",
+    "back": "后退",
+    "forward": "前进",
+    "reload": "刷新",
+    "sendToChat": "发送到聊天",
+    "empty": "输入 URL 开始浏览",
+    "console": "控制台",
+    "consoleLogs": "控制台日志",
+    "clear": "清空",
+    "noLogs": "暂无日志。页面控制台输出会显示在这里。",
+    "clickToSend": "点击发送到AI分析",
+    "consoleErrorPrefix": "浏览器控制台错误，请帮我分析并修复：",
+    "pageLoaded": "页面已加载: {{url}}",
+    "loadFailed": "加载失败: {{url}}",
+    "quickLink": {
+      "local": "本地开发",
+      "dtcloud": "DTCloud",
+      "baidu": "百度",
+      "mdn": "MDN"
+    }
+  },
+  "figma": {
+    "title": "Figma",
+    "restore": "Figma 还原",
+    "urlPlaceholder": "Figma 设计稿 URL...",
+    "framework": "框架",
+    "componentOnly": "仅组件",
+    "convert": "转换",
+    "converting": "转换中...",
+    "generateCode": "生成代码",
+    "generating": "生成中...",
+    "result": "转换结果",
+    "empty": "输入 Figma URL 生成代码"
+  },
+  "skills": {
+    "title": "技能",
+    "create": "创建技能",
+    "newBtn": "+ 新建",
+    "namePlaceholder": "技能名称",
+    "descPlaceholder": "技能描述",
+    "contentPlaceholder": "技能内容 (Markdown)",
+    "builtin": "内置",
+    "custom": "自定义",
+    "delete": "删除",
+    "empty": "暂无技能"
+  },
+  "rules": {
+    "title": "规则",
+    "newRule": "新建规则",
+    "newBtn": "+ 新建",
+    "namePlaceholder": "规则名称",
+    "contentPlaceholder": "规则内容 (Markdown)...",
+    "selectPrompt": "选择一个规则",
+    "save": "保存",
+    "saved": "已保存",
+    "delete": "删除",
+    "empty": "暂无规则"
+  },
+  "memories": {
+    "title": "记忆",
+    "searchPlaceholder": "搜索记忆...",
+    "keyPlaceholder": "键",
+    "valuePlaceholder": "值",
+    "save": "保存",
+    "saved": "已保存",
+    "delete": "删除",
+    "empty": "暂无记忆"
+  },
+  "mcp": {
+    "title": "MCP 服务器",
+    "installPlaceholder": "Git URL 或 npm 包名",
+    "install": "安装",
+    "installing": "安装中...",
+    "uninstall": "卸载",
+    "empty": "暂无已安装的 MCP 服务器",
+    "source": "来源"
+  },
+  "contextPicker": {
+    "title": "选择上下文文件",
+    "placeholder": "搜索文件...",
+    "empty": "无匹配文件"
+  },
+  "updater": {
+    "checkFailed": "[updater] check failed (non-fatal)",
+    "downloadFailed": "[updater] downloadAndInstall failed"
+  }
+}

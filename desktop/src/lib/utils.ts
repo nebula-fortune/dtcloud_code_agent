@@ -7,7 +7,7 @@
  * @param e 任意 catch 到的值
  * @param fallback 没有可读信息时的兜底文案
  */
-export function formatError(e: unknown, fallback = "操作失败"): string {
+export function formatError(e: unknown, fallback = "Operation failed"): string {
   if (typeof e === "string") return e || fallback;
   if (e instanceof Error) return e.message || fallback;
   if (e && typeof e === "object") {

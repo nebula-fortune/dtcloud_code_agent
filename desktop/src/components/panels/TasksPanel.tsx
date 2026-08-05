@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
@@ -9,6 +10,7 @@ interface Task {
 }
 
 export function TasksPanel() {
+  const { t } = useTranslation();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
@@ -52,7 +54,7 @@ export function TasksPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="tasks" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">并行任务</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("tasks.header")}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3">
@@ -69,17 +71,17 @@ export function TasksPanel() {
             </div>
           </div>
         ))}
-        {tasks.length === 0 && <p className="text-xs text-muted text-center mt-4">暂无任务</p>}
+        {tasks.length === 0 && <p className="text-xs text-muted text-center mt-4">{t("tasks.empty")}</p>}
       </div>
 
       <div className="p-2 border-t border-border space-y-2 shrink-0">
-        <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="任务标题"
+        <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={t("tasks.titlePlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-        <input value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder="任务描述"
+        <input value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("tasks.promptPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
         <button onClick={handleCreate} className="w-full px-3 py-1.5 text-white rounded text-sm"
           style={{ background: "var(--color-primary)" }}>
-          创建任务
+          {t("tasks.createTask")}
         </button>
       </div>
     </div>

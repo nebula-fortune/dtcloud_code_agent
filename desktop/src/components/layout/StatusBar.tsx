@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriGitInfo, tauriGetProjectPath } from "../../lib/tauri";
 import type { AppMode } from "../../types";
 
@@ -7,10 +8,11 @@ interface StatusBarProps {
 }
 
 export function StatusBar({ mode }: StatusBarProps) {
+  const { t } = useTranslation();
   const [branch, setBranch] = useState("");
   const [projectDir, setProjectDir] = useState("");
   const modeColor = mode === "build" ? "var(--color-success)" : "var(--color-warning)";
-  const modeLabel = mode === "build" ? "构建" : "规划";
+  const modeLabel = mode === "build" ? t("app.mode.build") : t("app.mode.plan");
 
   useEffect(() => {
     const refresh = async () => {

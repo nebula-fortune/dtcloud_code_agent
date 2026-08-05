@@ -1,9 +1,10 @@
 import { Component, type ReactNode } from "react";
+import i18n from "../../i18n";
 
 interface Props {
   children: ReactNode;
   /** 自定义渲染 fallback；不传则使用默认错误界面。设为 null 表示仅捕获不渲染（不推荐）。 */
-  fallback?: ((error: Error, reset: () => void) => ReactNode) | null;
+  fallback?: ((error: Error, reset: () => void, t: (key: string, params?: Record<string, unknown>) => string) => ReactNode) | null;
   /** 错误边界名称，用于日志定位（如 "FileExplorer"）。 */
   name?: string;
 }
@@ -20,9 +21,10 @@ interface State {
  *
  * 用法：
  *   <ErrorBoundary name="FileExplorer">{children}</ErrorBoundary>
- *   <ErrorBoundary name="ChatPanel" fallback={(e, reset) => <MyErrorUI .../>}>...</ErrorBoundary>
+ *   <ErrorBoundary name="ChatPanel" fallback={(e, reset, t) => <MyErrorUI .../>}>...</ErrorBoundary>
  *
  * 支持局部隔离：单个面板抛错不会让整个应用白屏丢失其他面板状态。
+ * 文案走 i18n（key 前缀 error.boundary.*）。
  */
 export class ErrorBoundary extends Component<Props, State> {
   override state: State = { hasError: false, resetToken: 0 };
@@ -32,7 +34,6 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   override componentDidCatch(error: Error, info: { componentStack?: string }) {
-    // 统一上报入口：开发期输出到控制台，便于排查；后续可接 Sentry 等。
     const name = this.props.name ?? "unknown";
     console.error(`[ErrorBoundary:${name}]`, error, info?.componentStack ?? "");
   }
@@ -47,10 +48,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
   override render() {
     if (this.state.hasError) {
+      const t = i18n.t.bind(i18n);
       // 自定义 fallback
       if (this.props.fallback) {
-        return this.props.fallback(this.state.error ?? new Error("未知错误"), this.handleReset);
+        return this.props.fallback(this.state.error ?? new Error(t("error.boundary.unknown")), this.handleReset, t);
       }
+      const name = this.props.name;
       return (
         <div className="flex items-center justify-center h-full p-6">
           <div className="text-center space-y-3 max-w-sm">
@@ -65,24 +68,24 @@ export class ErrorBoundary extends Component<Props, State> {
               </svg>
             </div>
             <h3 className="text-base font-bold text-content">
-              {this.props.name ? `${this.props.name} 出错` : "出错了"}
+              {name ? t("error.boundary.titled", { name }) : t("error.boundary.title")}
             </h3>
             <p className="text-xs text-muted break-all">
-              {this.state.error?.message || "发生了未知错误"}
+              {this.state.error?.message || t("error.boundary.unknown")}
             </p>
             <div className="flex items-center justify-center gap-2 pt-1">
               <button
                 onClick={this.handleReset}
                 className="px-3 py-1.5 rounded text-xs font-medium border border-border text-content hover:bg-surface-2"
               >
-                重试
+                {t("common.retry")}
               </button>
               <button
                 onClick={this.handleReload}
                 className="px-3 py-1.5 text-white rounded text-xs font-medium"
                 style={{ background: "var(--color-primary)" }}
               >
-                重新加载
+                {t("error.boundary.reload")}
               </button>
             </div>
           </div>

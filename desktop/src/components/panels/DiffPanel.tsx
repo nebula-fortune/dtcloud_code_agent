@@ -1,9 +1,11 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriGitStatus, tauriGitDiff } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 import type { GitFile } from "../../types";
 
 export function DiffPanel() {
+  const { t } = useTranslation();
   const [changes, setChanges] = useState<GitFile[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diff, setDiff] = useState("");
@@ -59,7 +61,7 @@ export function DiffPanel() {
             </div>
           ))}
           {changes.length === 0 && (
-            <p className="px-3 py-4 text-xs text-muted text-center">无变更</p>
+            <p className="px-3 py-4 text-xs text-muted text-center">{t("diff.noChanges")}</p>
           )}
         </div>
 
@@ -78,7 +80,7 @@ export function DiffPanel() {
               ))}
             </pre>
           ) : (
-            <p className="flex items-center justify-center h-full text-muted text-sm">选择文件查看 diff</p>
+            <p className="flex items-center justify-center h-full text-muted text-sm">{t("diff.selectFile")}</p>
           )}
         </div>
       </div>

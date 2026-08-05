@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
+import { useTranslation } from "react-i18next";
 import { useChat } from "../../hooks/useChat";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
@@ -25,6 +26,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     send,
     stop,
   } = useChat();
+  const { t } = useTranslation();
 
   const chatRef = useRef<HTMLDivElement>(null);
   const shouldFollowOutputRef = useRef(true);
@@ -71,7 +73,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     <div className="flex flex-col flex-1 min-h-0 h-full relative">
       <div className="flex items-center gap-2 px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="chat" size={16} className="text-primary" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">AI 对话</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("chat.title")}</span>
       </div>
 
       {contextFiles.length > 0 && (
@@ -96,7 +98,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
 
       <div ref={chatRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {historyLoading ? (
-          <LoadingSkeleton message="加载历史记录..." />
+          <LoadingSkeleton message={t("chat.loadingHistory")} />
         ) : (
           <>
             {messages.map((msg) => (
@@ -111,13 +113,13 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                     <span className="animate-ping absolute inline-flex w-full h-full rounded-full opacity-75" style={{ background: "var(--color-success)" }} />
                     <span className="relative inline-flex w-2 h-2 rounded-full" style={{ background: "var(--color-success)" }} />
                   </span>
-                  <span>思考中 {formatElapsed(elapsed)}</span>
+                  <span>{t("chat.thinking", { time: formatElapsed(elapsed) })}</span>
                 </div>
 
                 {/* 思考过程（可折叠） */}
                 {reasoning && (
                   <details className="text-xs text-muted px-0.5 mb-1 group">
-                    <summary className="cursor-pointer hover:text-content transition-colors select-none">思考过程 ▸</summary>
+                    <summary className="cursor-pointer hover:text-content transition-colors select-none">{t("chat.thinkingProcess")}</summary>
                     <div className="mt-1.5 px-3 py-2 rounded-lg whitespace-pre-wrap leading-relaxed"
                       style={{ background: "var(--bg-tertiary)", border: "1px solid var(--border-light)" }}
                     >
@@ -152,10 +154,10 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                           </span>
                         )}
                         {a.type === "result" && a.success === false && (
-                          <span className="text-xs ml-auto" style={{ color: "var(--color-danger)" }}>失败</span>
+                          <span className="text-xs ml-auto" style={{ color: "var(--color-danger)" }}>{t("chat.streaming.failed")}</span>
                         )}
                         {a.type === "result" && a.success !== false && (
-                          <span className="text-xs ml-auto" style={{ color: "var(--color-success)" }}>完成</span>
+                          <span className="text-xs ml-auto" style={{ color: "var(--color-success)" }}>{t("chat.streaming.done")}</span>
                         )}
                       </div>
                     ))}
@@ -193,7 +195,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                   >
                     D
                   </div>
-                  <div>发送消息开始对话（输入 # 引用文件）</div>
+                  <div>{t("chat.empty")}</div>
                 </div>
               </div>
             )}

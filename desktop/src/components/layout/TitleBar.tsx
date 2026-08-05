@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { Icon } from "../common/Icons";
 import { useTheme } from "../../hooks/useTheme";
 import {
@@ -18,6 +19,7 @@ interface TitleBarProps {
 }
 
 export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
+  const { t } = useTranslation();
   const { theme, toggleTheme } = useTheme();
   const [projectName, setProjectName] = useState("");
   const [currentModel, setCurrentModel] = useState(model || "");
@@ -67,7 +69,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           }}
         />
         <span className="text-sm font-bold text-content" data-tauri-drag-region>
-          DTCloud 编程智能体
+          {t("app.name")}
         </span>
         {projectName && (
           <span className="text-xs text-muted" data-tauri-drag-region>
@@ -85,7 +87,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           }`}
           style={mode === "build" ? { background: "var(--color-success)" } : undefined}
         >
-          构建
+          {t("app.mode.build")}
         </button>
         <button
           onClick={() => onModeChange("plan")}
@@ -94,7 +96,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           }`}
           style={mode === "plan" ? { background: "var(--color-warning)" } : undefined}
         >
-          规划
+          {t("app.mode.plan")}
         </button>
       </div>
 
@@ -109,8 +111,8 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
         <button
           onClick={toggleTheme}
           className="p-1.5 rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
-          title="切换主题"
-          aria-label="切换主题"
+          title={t("titleBar.toggleTheme")}
+          aria-label={t("titleBar.toggleTheme")}
         >
           <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
         </button>
@@ -119,8 +121,8 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           <button
             onClick={windowMinimize}
             className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface-3 transition-colors"
-            title="最小化"
-            aria-label="最小化"
+            title={t("titleBar.minimize")}
+            aria-label={t("titleBar.minimize")}
           >
             <svg width="12" height="12" viewBox="0 0 12 12">
               <rect y="5" width="12" height="2" fill="currentColor" />
@@ -129,8 +131,8 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           <button
             onClick={windowToggleMaximize}
             className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface-3 transition-colors"
-            title="最大化"
-            aria-label="最大化"
+            title={t("titleBar.maximize")}
+            aria-label={t("titleBar.maximize")}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
               <rect x="1" y="1" width="10" height="10" />
@@ -139,8 +141,8 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           <button
             onClick={windowClose}
             className="w-8 h-8 flex items-center justify-center text-muted hover:bg-danger hover:text-white transition-colors"
-            title="关闭"
-            aria-label="关闭"
+            title={t("titleBar.close")}
+            aria-label={t("titleBar.close")}
           >
             <svg width="12" height="12" viewBox="0 0 12 12">
               <line x1="1" y1="1" x2="11" y2="11" stroke="currentColor" strokeWidth="1.5" />

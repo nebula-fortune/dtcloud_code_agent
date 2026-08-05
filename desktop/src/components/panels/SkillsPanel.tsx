@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriListSkills, tauriCreateSkill, tauriDeleteSkill } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
 export function SkillsPanel() {
+  const { t } = useTranslation();
   const [skills, setSkills] = useState<Array<{ name: string; description: string; source: string }>>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -30,25 +32,25 @@ export function SkillsPanel() {
       <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <div className="flex items-center">
           <Icon name="skills" size={16} className="text-primary" />
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">技能</span>
+          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("skills.title")}</span>
         </div>
         <button onClick={() => setShowCreate(!showCreate)} className="text-xs text-muted hover:text-content">
-          {showCreate ? "取消" : "+ 新建"}
+          {showCreate ? t("common.cancel") : t("skills.newBtn")}
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3">
         {showCreate && (
           <div className="mb-4 p-3 bg-surface-2 rounded space-y-2">
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="技能名称"
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("skills.namePlaceholder")}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="描述"
+            <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder={t("skills.descPlaceholder")}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <textarea value={newContent} onChange={(e) => setNewContent(e.target.value)} placeholder="技能内容 (Markdown)" rows={4}
+            <textarea value={newContent} onChange={(e) => setNewContent(e.target.value)} placeholder={t("skills.contentPlaceholder")} rows={4}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary resize-none" />
             <button onClick={handleCreate} className="w-full px-3 py-1.5 text-white rounded text-sm"
               style={{ background: "var(--color-primary)" }}>
-              创建
+              {t("common.create")}
             </button>
           </div>
         )}
@@ -72,7 +74,7 @@ export function SkillsPanel() {
         ))}
 
         {skills.length === 0 && !showCreate && (
-          <p className="text-xs text-muted text-center mt-4">暂无技能</p>
+          <p className="text-xs text-muted text-center mt-4">{t("skills.empty")}</p>
         )}
       </div>
     </div>

@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { Icon } from "../common/Icons";
 
 interface ConsoleMessage {
@@ -12,13 +13,18 @@ interface BrowserPanelProps {
 }
 
 const QUICK_LINKS = [
-  { name: "本地开发", url: "http://localhost:1420" },
-  { name: "DTCloud", url: "http://www.dtcloud360.com" },
-  { name: "百度", url: "https://www.baidu.com" },
-  { name: "MDN", url: "https://developer.mozilla.org" },
+  { labelKey: "browser.quickLink.local", url: "http://localhost:1420" },
+  { labelKey: "browser.quickLink.dtcloud", url: "http://www.dtcloud360.com" },
+  { labelKey: "browser.quickLink.baidu", url: "https://www.baidu.com" },
+  { labelKey: "browser.quickLink.mdn", url: "https://developer.mozilla.org" },
 ];
 
 export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
+  const { t } = useTranslation();
+  const quickLinks = useMemo(
+    () => QUICK_LINKS.map((l) => ({ ...l, name: t(l.labelKey) })),
+    [t]
+  );
   const [url, setUrl] = useState("http://localhost:1420");
   const [inputUrl, setInputUrl] = useState("http://localhost:1420");
   const [logs, setLogs] = useState<ConsoleMessage[]>([]);
@@ -48,9 +54,9 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
 
   const sendErrorToChat = useCallback((msg: ConsoleMessage) => {
     if (onSendToChat) {
-      onSendToChat(`浏览器控制台错误，请帮我分析并修复：\n\n[${msg.time}] ${msg.text}`);
+      onSendToChat(`${t("browser.consoleErrorPrefix")}\n\n[${msg.time}] ${msg.text}`);
     }
-  }, [onSendToChat]);
+  }, [onSendToChat, t]);
 
   const refresh = useCallback(() => {
     const iframe = iframeRef.current;
@@ -83,24 +89,24 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
     <div className="flex flex-col h-full">
       {/* Toolbar */}
       <div className="flex items-center gap-1 px-2 h-9 bg-surface-2 border-b border-border shrink-0">
-        <button onClick={goBack} className="p-1 text-muted hover:text-content" title="后退">
+        <button onClick={goBack} className="p-1 text-muted hover:text-content" title={t("browser.back")}>
           <Icon name="chevronRight" size={16} className="rotate-180" />
         </button>
-        <button onClick={goForward} className="p-1 text-muted hover:text-content" title="前进">
+        <button onClick={goForward} className="p-1 text-muted hover:text-content" title={t("browser.forward")}>
           <Icon name="chevronRight" size={16} />
         </button>
-        <button onClick={refresh} className="p-1 text-muted hover:text-content" title="刷新">
+        <button onClick={refresh} className="p-1 text-muted hover:text-content" title={t("browser.reload")}>
           <Icon name="refresh" size={14} />
         </button>
         <input
           value={inputUrl}
           onChange={(e) => setInputUrl(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && navigate(inputUrl)}
-          placeholder="输入 URL..."
+          placeholder={t("browser.urlPlaceholder")}
           className="flex-1 px-2 py-1 bg-base border border-border rounded text-xs text-content outline-none focus:border-primary"
         />
         <div className="flex items-center gap-1">
-          {QUICK_LINKS.map((link) => (
+          {quickLinks.map((link) => (
             <button key={link.url} onClick={() => navigate(link.url)} title={link.name}
               className="px-1.5 py-0.5 text-xs text-muted hover:text-content rounded hover:bg-surface-3">
               {link.name}
@@ -110,7 +116,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
         <button
           onClick={() => setShowLogs(!showLogs)}
           className={`px-1.5 py-0.5 text-xs rounded flex items-center gap-1 ${errorCount > 0 ? "text-red-400 bg-red-400/10" : "text-muted hover:text-content"}`}
-          title="控制台日志"
+          title={t("browser.consoleLogs")}
         >
           <Icon name="terminal" size={12} />
           {errorCount > 0 && <span>{errorCount}</span>}
@@ -125,34 +131,34 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
           src={url}
           className="flex-1 w-full bg-white"
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-          onLoad={() => addLog("info", `页面已加载: ${url}`)}
-          onError={() => addLog("error", `加载失败: ${url}`)}
+          onLoad={() => addLog("info", t("browser.pageLoaded", { url }))}
+          onError={() => addLog("error", t("browser.loadFailed", { url }))}
         />
 
         {/* Console panel */}
         {showLogs && (
           <div className="w-80 border-l border-border bg-surface flex flex-col">
             <div className="flex items-center justify-between px-2 h-7 bg-surface-2 border-b border-border shrink-0">
-              <span className="text-xs font-medium text-muted">控制台</span>
+              <span className="text-xs font-medium text-muted">{t("browser.console")}</span>
               <div className="flex items-center gap-1">
-                <button onClick={() => setLogs([])} className="text-xs text-muted hover:text-content">清空</button>
+                <button onClick={() => setLogs([])} className="text-xs text-muted hover:text-content">{t("browser.clear")}</button>
                 {onSendToChat && errorCount > 0 && (
                   <button
                     onClick={() => {
                       const errors = logs.filter((l) => l.type === "error");
                       const text = errors.map((e) => `[${e.time}] ${e.text}`).join("\n");
-                      onSendToChat(`浏览器控制台错误，请帮我分析并修复：\n\n${text}`);
+                      onSendToChat(`${t("browser.consoleErrorPrefix")}\n\n${text}`);
                     }}
                     className="text-xs text-blue-400 hover:text-blue-300"
                   >
-                    发送到AI
+                    {t("browser.sendToChat")}
                   </button>
                 )}
               </div>
             </div>
             <div className="flex-1 overflow-y-auto font-mono text-xs p-1">
               {logs.length === 0 && (
-                <div className="text-muted p-2">暂无日志。页面控制台输出会显示在这里。</div>
+                <div className="text-muted p-2">{t("browser.noLogs")}</div>
               )}
               {logs.map((msg, i) => (
                 <div
@@ -161,7 +167,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
                     msg.type === "error" ? "text-red-400" : msg.type === "warn" ? "text-yellow-400" : "text-muted"
                   }`}
                   onClick={() => msg.type === "error" && sendErrorToChat(msg)}
-                  title={msg.type === "error" ? "点击发送到AI分析" : undefined}
+                  title={msg.type === "error" ? t("browser.clickToSend") : undefined}
                 >
                   <span className="text-muted/60">{msg.time}</span> {msg.text}
                 </div>

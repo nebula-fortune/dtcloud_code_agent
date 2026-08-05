@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriListRules, tauriSaveRule, tauriCreateRule, tauriDeleteRule } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
 export function RulesPanel() {
+  const { t } = useTranslation();
   const [rules, setRules] = useState<Array<{ path: string; name: string; content: string }>>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [editContent, setEditContent] = useState("");
@@ -54,10 +56,10 @@ export function RulesPanel() {
       <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <div className="flex items-center">
           <Icon name="rules" size={16} className="text-primary" />
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">规则</span>
+          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("rules.title")}</span>
         </div>
         <button onClick={() => setShowCreate(!showCreate)} className="text-xs text-muted hover:text-content">
-          {showCreate ? "取消" : "+ 新建"}
+          {showCreate ? t("common.cancel") : t("rules.newBtn")}
         </button>
       </div>
 
@@ -66,7 +68,7 @@ export function RulesPanel() {
         <div className="w-48 border-r border-border overflow-y-auto">
           {showCreate && (
             <div className="p-2 border-b border-border">
-              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="规则名称"
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("rules.namePlaceholder")}
                 onKeyDown={(e) => e.key === "Enter" && handleCreate()}
                 className="w-full px-2 py-1 bg-base border border-border rounded text-sm text-content outline-none" />
             </div>
@@ -91,18 +93,18 @@ export function RulesPanel() {
               <div className="flex items-center justify-between px-3 py-1.5 border-b border-border">
                 <span className="text-xs text-muted">{selectedRule.name}</span>
                 <button onClick={handleSave} className="text-xs text-muted hover:text-content flex items-center gap-1">
-                  <Icon name="save" size={14} /> 保存
+                  <Icon name="save" size={14} /> {t("rules.save")}
                 </button>
               </div>
               <textarea
                 value={editContent}
                 onChange={(e) => setEditContent(e.target.value)}
                 className="flex-1 px-3 py-2 bg-base text-content text-sm font-mono outline-none resize-none"
-                placeholder="规则内容 (Markdown)..."
+                placeholder={t("rules.contentPlaceholder")}
               />
             </>
           ) : (
-            <div className="flex-1 flex items-center justify-center text-muted text-sm">选择一个规则</div>
+            <div className="flex-1 flex items-center justify-center text-muted text-sm">{t("rules.selectPrompt")}</div>
           )}
         </div>
       </div>

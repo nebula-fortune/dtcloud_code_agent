@@ -75,8 +75,8 @@ describe("utils", () => {
       expect(formatError(undefined, "默认")).toBe("默认");
     });
 
-    it("不传 fallback 默认为 操作失败", () => {
-      expect(formatError(null)).toBe("操作失败");
+    it("不传 fallback 默认为 Operation failed", () => {
+      expect(formatError(null)).toBe("Operation failed");
     });
   });
 });

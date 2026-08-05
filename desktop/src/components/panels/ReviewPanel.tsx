@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriCodeReview, onReviewEvent } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 import { renderMarkdown } from "../../lib/markdown";
 
 export function ReviewPanel() {
+  const { t } = useTranslation();
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState("");
   const unlistenRef = useRef<(() => void) | null>(null);
@@ -38,11 +40,11 @@ export function ReviewPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="review" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">AI 代码审查</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("review.header")}</span>
         <button onClick={handleReview} disabled={running}
           className="ml-auto px-3 py-1 text-white rounded text-xs disabled:opacity-50"
           style={{ background: "var(--color-primary)" }}>
-          {running ? "审查中..." : "开始审查"}
+          {running ? t("review.running") : t("review.start")}
         </button>
       </div>
 
@@ -53,7 +55,7 @@ export function ReviewPanel() {
           <div className="flex items-center justify-center h-full text-muted text-sm">
             <div className="text-center">
               <Icon name="review" size={32} className="mx-auto mb-2 opacity-50" />
-              <p>点击"开始审查"进行 AI 代码审查</p>
+              <p>{t("review.empty")}</p>
             </div>
           </div>
         )}

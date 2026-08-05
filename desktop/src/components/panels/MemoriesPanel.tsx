@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriListMemories, tauriSetMemory, tauriDeleteMemory } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
 export function MemoriesPanel() {
+  const { t } = useTranslation();
   const [memories, setMemories] = useState<Array<{ key: string; value: string }>>([]);
   const [query, setQuery] = useState("");
   const [newKey, setNewKey] = useState("");
@@ -29,11 +31,11 @@ export function MemoriesPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="memories" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">记忆</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("memories.title")}</span>
       </div>
 
       <div className="p-2 border-b border-border">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索记忆..."
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("memories.searchPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
       </div>
 
@@ -52,17 +54,17 @@ export function MemoriesPanel() {
             </div>
           </div>
         ))}
-        {filtered.length === 0 && <p className="text-xs text-muted text-center mt-4">暂无记忆</p>}
+        {filtered.length === 0 && <p className="text-xs text-muted text-center mt-4">{t("memories.empty")}</p>}
       </div>
 
       <div className="p-2 border-t border-border space-y-2 shrink-0">
-        <input value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder="键"
+        <input value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder={t("memories.keyPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-        <input value={newValue} onChange={(e) => setNewValue(e.target.value)} placeholder="值"
+        <input value={newValue} onChange={(e) => setNewValue(e.target.value)} placeholder={t("memories.valuePlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
         <button onClick={handleAdd} className="w-full px-3 py-1.5 text-white rounded text-sm"
           style={{ background: "var(--color-primary)" }}>
-          添加
+          {t("common.add")}
         </button>
       </div>
     </div>

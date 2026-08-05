@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { Terminal } from "xterm";
 import { FitAddon } from "xterm-addon-fit";
 import "xterm/css/xterm.css";
@@ -18,6 +19,7 @@ interface TerminalInstance {
 }
 
 export function TerminalPanel() {
+  const { t } = useTranslation();
   const [tabIds, setTabIds] = useState<number[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
 
@@ -183,14 +185,14 @@ export function TerminalPanel() {
                 : "text-muted hover:bg-surface-3 hover:text-content"
             }`}
           >
-            <span>终端 {id}</span>
+            <span>{t("terminal.tabLabel", { id })}</span>
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 closeTerminal(id);
               }}
               className="text-muted hover:text-danger leading-none"
-              title="关闭终端"
+              title={t("terminal.close")}
             >
               ×
             </button>
@@ -199,7 +201,7 @@ export function TerminalPanel() {
         <button
           onClick={() => createTerminal()}
           className="flex items-center justify-center w-7 h-7 rounded text-muted hover:bg-surface-3 hover:text-content text-base"
-          title="新建终端"
+          title={t("terminal.newTerminal")}
         >
           +
         </button>

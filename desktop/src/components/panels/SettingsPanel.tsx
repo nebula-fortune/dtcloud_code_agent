@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import i18n, { changeLanguage } from "../../i18n";
 import { Icon } from "../common/Icons";
 import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
@@ -30,7 +32,8 @@ const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: 
 };
 
 export function SettingsPanel() {
-  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const { t } = useTranslation();
+  const [settings, setSettings] = useState<Settings>({ ...DEFAULT_SETTINGS, language: i18n.language });
   const [modelConfig, setModelConfig] = useState<ModelConfig>({ defaultModel: "", activeModel: "", providers: [] });
   const [selectedProviderIdx, setSelectedProviderIdx] = useState(0);
   const [testing, setTesting] = useState(false);
@@ -128,9 +131,9 @@ export function SettingsPanel() {
         activeModel: currentProvider ? `${currentProvider.name}/${currentProvider.model}` : "",
         providers,
       });
-      setTestResult("✓ 配置已保存");
+      setTestResult(t("settings.configSaved"));
     } catch (e) {
-      setTestResult(`✗ 保存失败: ${formatError(e)}`);
+      setTestResult(t("settings.saveFailed", { error: formatError(e) }));
     } finally {
       setSaving(false);
     }
@@ -142,9 +145,9 @@ export function SettingsPanel() {
     setTestResult("");
     try {
       const result = await tauriSwitchModel(`${currentProvider.name}/${currentProvider.model}`);
-      setTestResult(`✓ ${result}`);
+      setTestResult(t("settings.switched", { result }));
     } catch (e) {
-      setTestResult(`✗ ${formatError(e)}`);
+      setTestResult(t("settings.switchFailed", { error: formatError(e) }));
     } finally {
       setTesting(false);
     }
@@ -159,33 +162,33 @@ export function SettingsPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="settings" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">设置</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.title")}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-6">
         {/* Editor settings */}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">编辑器</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("settings.editor")}</h3>
           <div className="space-y-2">
             <label className="flex items-center gap-3 text-sm">
-              <span className="w-24 text-content-2">字体大小</span>
+              <span className="w-24 text-content-2">{t("settings.fontSize")}</span>
               <input type="number" value={settings.fontSize}
                 onChange={(e) => updateSettings("fontSize", parseInt(e.target.value) || 14)}
                 className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
             </label>
             <label className="flex items-center gap-3 text-sm">
-              <span className="w-24 text-content-2">Tab 大小</span>
+              <span className="w-24 text-content-2">{t("settings.tabSize")}</span>
               <input type="number" value={settings.tabSize}
                 onChange={(e) => updateSettings("tabSize", parseInt(e.target.value) || 4)}
                 className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
             </label>
             <label className="flex items-center gap-3 text-sm">
-              <span className="w-24 text-content-2">自动换行</span>
+              <span className="w-24 text-content-2">{t("settings.wordWrap")}</span>
               <input type="checkbox" checked={settings.wordWrap}
                 onChange={(e) => updateSettings("wordWrap", e.target.checked)} />
             </label>
             <label className="flex items-center gap-3 text-sm">
-              <span className="w-24 text-content-2">小地图</span>
+              <span className="w-24 text-content-2">{t("settings.minimap")}</span>
               <input type="checkbox" checked={settings.minimap}
                 onChange={(e) => updateSettings("minimap", e.target.checked)} />
             </label>
@@ -194,23 +197,23 @@ export function SettingsPanel() {
 
         {/* AI Provider/Model settings */}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">AI 模型</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("settings.aiModel")}</h3>
 
           {/* Provider list */}
           <div className="mb-3">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs text-muted">Provider 列表</span>
+              <span className="text-xs text-muted">{t("settings.providerList")}</span>
               <div className="flex gap-1">
                 {Object.keys(PROVIDER_PRESETS).map((name) => (
                   <button key={name} onClick={() => handleAddProvider(name)}
                     className="px-1.5 py-0.5 text-xs rounded border border-border text-muted hover:text-content hover:border-primary transition-colors"
-                    title={`添加 ${name}`}>
+                    title={t("settings.addProvider", { name })}>
                     +{name}
                   </button>
                 ))}
                 <button onClick={() => handleAddProvider()}
                   className="px-1.5 py-0.5 text-xs rounded border border-border text-muted hover:text-content hover:border-primary transition-colors">
-                  +自定义
+                  {t("settings.addCustom")}
                 </button>
               </div>
             </div>
@@ -230,21 +233,21 @@ export function SettingsPanel() {
                   style={idx === selectedProviderIdx ? { background: "var(--color-primary)" } : undefined}>
                   {p.name}
                   {modelConfig.defaultModel === p.name && (
-                    <span className="text-[10px] opacity-70">(默认)</span>
+                    <span className="text-[10px] opacity-70">{t("settings.default")}</span>
                   )}
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); handleDeleteProvider(idx); }}
                     onKeyDown={(e) => e.stopPropagation()}
                     className="ml-1 opacity-50 hover:opacity-100"
-                    aria-label={`删除 ${p.name}`}
-                    title={`删除 ${p.name}`}>
+                    aria-label={t("settings.deleteProvider", { name: p.name })}
+                    title={t("settings.deleteProvider", { name: p.name })}>
                     <Icon name="close" size={10} />
                   </button>
                 </div>
               ))}
               {modelConfig.providers.length === 0 && (
-                <span className="text-xs text-muted">点击上方按钮添加 Provider</span>
+                <span className="text-xs text-muted">{t("settings.emptyProviders")}</span>
               )}
             </div>
           </div>
@@ -253,25 +256,25 @@ export function SettingsPanel() {
           {currentProvider && (
             <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">名称</span>
+                <span className="w-20 text-content-2">{t("settings.name")}</span>
                 <input value={currentProvider.name} onChange={(e) => handleProviderChange("name", e.target.value)}
                   className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
               </label>
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">类型</span>
+                <span className="w-20 text-content-2">{t("settings.kind")}</span>
                 <select value={currentProvider.kind} onChange={(e) => handleProviderChange("kind", e.target.value)}
                   className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm">
-                  <option value="openai">OpenAI Compatible</option>
-                  <option value="claude">Claude (Anthropic)</option>
+                  <option value="openai">{t("settings.kindOpenai")}</option>
+                  <option value="claude">{t("settings.kindClaude")}</option>
                 </select>
               </label>
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">Base URL</span>
+                <span className="w-20 text-content-2">{t("settings.baseUrl")}</span>
                 <input value={currentProvider.baseUrl} onChange={(e) => handleProviderChange("baseUrl", e.target.value)}
                   className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
               </label>
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">API Key</span>
+                <span className="w-20 text-content-2">{t("settings.apiKey")}</span>
                 <input type="password" value={currentProvider.apiKey}
                   onChange={(e) => handleProviderChange("apiKey", e.target.value)}
                   placeholder="sk-..."
@@ -280,7 +283,7 @@ export function SettingsPanel() {
 
               {/* Model selection */}
               <div className="mt-3">
-                <span className="text-xs text-muted mb-2 block">选择模型：</span>
+                <span className="text-xs text-muted mb-2 block">{t("settings.selectModel")}</span>
                 <div className="flex flex-wrap gap-1.5 mb-2">
                   {currentProvider.models.map((m) => (
                     <button key={m} onClick={() => handleModelSelect(m)}
@@ -304,13 +307,13 @@ export function SettingsPanel() {
                         setCustomModel("");
                       }
                     }}
-                    placeholder="添加自定义模型..."
+                    placeholder={t("settings.customModelPlaceholder")}
                     className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
                   <button onClick={() => {
                     if (customModel.trim()) { handleAddCustomModel(customModel); setCustomModel(""); }
                   }}
-                    className="px-2 py-1 text-xs rounded border border-border text-muted hover:text-content">
-                    添加
+                    className="px-3 py-1 text-xs rounded border border-border text-muted hover:text-content">
+                    {t("common.add")}
                   </button>
                 </div>
               </div>
@@ -323,17 +326,17 @@ export function SettingsPanel() {
                       ? "border-primary text-primary bg-primary/10"
                       : "border-border text-muted hover:text-content"
                   }`}>
-                  {modelConfig.defaultModel === currentProvider.name ? "✓ 当前默认" : "设为默认"}
+                  {modelConfig.defaultModel === currentProvider.name ? t("settings.currentDefault") : t("settings.setCurrent")}
                 </button>
                 <button onClick={saveConfig} disabled={saving}
                   className="px-3 py-1 text-white rounded text-xs disabled:opacity-50"
                   style={{ background: "var(--color-primary)" }}>
-                  {saving ? "保存中..." : "保存配置"}
+                  {saving ? t("settings.saving") : t("settings.saveConfig")}
                 </button>
                 <button onClick={handleSwitchModel} disabled={testing}
                   className="px-3 py-1 text-white rounded text-xs disabled:opacity-50"
                   style={{ background: "var(--color-success, #10b981)" }}>
-                  {testing ? "切换中..." : "切换到此模型"}
+                  {testing ? t("settings.switching") : t("settings.switchModel")}
                 </button>
                 {testResult && (
                   <span className={`text-xs ${testResult.startsWith("✓") ? "text-success" : ""}`}
@@ -348,13 +351,17 @@ export function SettingsPanel() {
 
         {/* Interface */}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">界面</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("settings.interface")}</h3>
           <label className="flex items-center gap-3 text-sm">
-            <span className="w-24 text-content-2">语言</span>
-            <select value={settings.language} onChange={(e) => updateSettings("language", e.target.value)}
+            <span className="w-24 text-content-2">{t("settings.language")}</span>
+            <select value={settings.language} onChange={(e) => {
+                const lang = e.target.value as "zh-CN" | "en-US";
+                updateSettings("language", lang);
+                void changeLanguage(lang);
+              }}
               className="px-2 py-1 bg-base border border-border rounded text-content text-sm">
-              <option value="zh-CN">简体中文</option>
-              <option value="en-US">English</option>
+              <option value="zh-CN">{t("settings.langZhCN")}</option>
+              <option value="en-US">{t("settings.langEnUS")}</option>
             </select>
           </label>
         </section>

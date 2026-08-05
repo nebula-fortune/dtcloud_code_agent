@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriSoloStart, tauriSoloConfirm, tauriSoloCancel, onSoloEvent } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 import { renderMarkdown } from "../../lib/markdown";
@@ -9,6 +10,7 @@ interface SoloStep {
 }
 
 export function SoloPanel() {
+  const { t } = useTranslation();
   const [prompt, setPrompt] = useState("");
   const [plan, setPlan] = useState("");
   const [steps, setSteps] = useState<SoloStep[]>([]);
@@ -88,29 +90,29 @@ export function SoloPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="solo" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">SOLO 自动开发</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("solo.header")}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {/* Input */}
         <div className="flex gap-2">
           <input value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={running}
-            placeholder="描述你的开发需求..."
+            placeholder={t("solo.placeholder")}
             className="flex-1 px-3 py-2 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary disabled:opacity-50" />
           {!running ? (
             <button onClick={handleStart} className="px-4 py-2 text-white rounded text-sm flex items-center gap-1"
               style={{ background: "var(--color-primary)" }}>
-              <Icon name="play" size={16} /> 开始
+              <Icon name="play" size={16} /> {t("solo.start")}
             </button>
           ) : (
             <>
               <button onClick={handleConfirm} className="px-4 py-2 text-white rounded text-sm"
                 style={{ background: "var(--color-success)" }}>
-                确认
+                {t("solo.confirm")}
               </button>
               <button onClick={handleCancel} className="px-4 py-2 text-white rounded text-sm"
                 style={{ background: "var(--color-danger)" }}>
-                停止
+                {t("solo.stop")}
               </button>
             </>
           )}
@@ -119,7 +121,7 @@ export function SoloPanel() {
         {/* Plan */}
         {plan && (
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">AI 计划</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("solo.plan")}</h3>
             <div className="md-content p-3 bg-surface-2 rounded text-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(plan) }} />
           </div>
         )}
@@ -127,7 +129,7 @@ export function SoloPanel() {
         {/* Steps */}
         {steps.length > 0 && (
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">执行步骤</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("solo.steps")}</h3>
             <div className="space-y-1">
               {steps.map((step, i) => (
                 <div key={i} className="flex items-center gap-2 px-3 py-1.5 bg-surface-2 rounded">
@@ -153,7 +155,7 @@ export function SoloPanel() {
         {/* Output */}
         {output && (
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">输出</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("solo.output")}</h3>
             <pre className="p-3 bg-base rounded text-xs text-content-2 font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">{output}</pre>
           </div>
         )}

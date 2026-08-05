@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import {
   tauriListDirectory,
   tauriReadFile,
@@ -22,6 +23,7 @@ interface FileExplorerProps {
 const MAX_DIR_CHILDREN = 200;
 
 export function FileExplorer({ onFileOpen }: FileExplorerProps) {
+  const { t } = useTranslation();
   const [rootPath, setRootPath] = useState("");
   const [tree, setTree] = useState<FileNode[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -51,7 +53,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         setExpanded(new Set([selected]));
       }
     } catch {
-      toast("无法打开项目目录", "error");
+      toast(t("error.openProjectFailed"), "error");
     }
   };
 
@@ -82,7 +84,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         const content = await tauriReadFile(node.path);
         onFileOpen(node.path, node.name, content);
       } catch {
-        toast(`无法打开文件：${node.name}`, "error");
+        toast(t("error.openFileFailed", { name: node.name }), "error");
       }
     }
   };
@@ -108,7 +110,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         );
         setTree((prev) => updateChildren(prev));
       } catch {
-        toast(`无法读取目录：${node.name}`, "error");
+        toast(t("error.readDirFailed", { name: node.name }), "error");
         return;
       } finally {
         setLoadingPaths((prev) => {
@@ -186,7 +188,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
                   className="px-2 py-1 text-xs text-muted italic"
                   style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
                 >
-                  （目录条目过多，仅显示前 {MAX_DIR_CHILDREN} 项）
+                  {t("explorer.tooMany", { count: MAX_DIR_CHILDREN })}
                 </div>
               )}
             </div>
@@ -199,12 +201,12 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">文件</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("explorer.title")}</span>
         <button
           onClick={openProject}
           className="text-xs text-muted hover:text-content"
-          title="打开项目"
-          aria-label="打开项目"
+          title={t("explorer.openProject")}
+          aria-label={t("explorer.openProject")}
         >
           <Icon name="folder" size={16} />
         </button>
@@ -219,7 +221,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         ) : (
           <div className="px-3 py-4 text-center text-xs text-muted">
             <button onClick={openProject} className="hover:text-content">
-              点击打开项目
+              {t("explorer.empty")}
             </button>
           </div>
         )}
@@ -234,72 +236,73 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         >
           <button
             onClick={async () => {
-              const name = prompt("文件名:");
+              const name = prompt(t("explorer.newFilePrompt"));
               if (name) {
                 try {
                   const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
                   await tauriWriteFile(`${base}/${name}`, "");
                   await refreshRoot();
-                  toast("文件已创建", "success");
-                } catch { toast("创建文件失败", "error"); }
+                  toast(t("error.fileCreated"), "success");
+                } catch { toast(t("error.createFileFailed"), "error"); }
               }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
           >
-            新建文件
+            {t("explorer.newFile")}
           </button>
           <button
             onClick={async () => {
-              const name = prompt("目录名:");
+              const name = prompt(t("explorer.newDirPrompt"));
               if (name) {
                 try {
                   const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
                   await tauriWriteFile(`${base}/${name}/.gitkeep`, "");
                   await refreshRoot();
-                  toast("目录已创建", "success");
-                } catch { toast("创建目录失败", "error"); }
+                  toast(t("error.dirCreated"), "success");
+                } catch { toast(t("error.createDirFailed"), "error"); }
               }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
           >
-            新建目录
+            {t("explorer.newDir")}
           </button>
           <button
             onClick={async () => {
-              const newName = prompt("新名称:", contextMenu.path.split("/").pop());
+              const newName = prompt(t("explorer.renamePrompt"), contextMenu.path.split("/").pop());
               if (newName) {
                 try {
                   const parent = contextMenu.path.split("/").slice(0, -1).join("/");
                   await tauriRenameFile(contextMenu.path, `${parent}/${newName}`);
                   await refreshRoot();
-                  toast("已重命名", "success");
-                } catch { toast("重命名失败", "error"); }
+                  toast(t("error.renamed"), "success");
+                } catch { toast(t("error.renameFailed"), "error"); }
               }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
           >
-            重命名
+            {t("common.rename")}
           </button>
           <button
             onClick={async () => {
-              if (!confirm(`确定删除“${contextMenu.path.split("/").pop() || contextMenu.path}”？`)) {
+              const targetName = contextMenu.path.split("/").pop() || contextMenu.path;
+              if (!confirm(t("error.deleteConfirm", { name: targetName }))) {
                 setContextMenu(null);
                 return;
               }
               try {
                 await tauriDeleteFile(contextMenu.path);
                 await refreshRoot();
-                toast("已删除", "success");
-              } catch { toast("删除失败", "error"); }
+                toast(t("error.deleted"), "success");
+              } catch { toast(t("error.deleteFailed"), "error"); }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2"
             style={{ color: "var(--color-danger)" }}
           >
-            删除
+            {t("common.delete")}
           </button>
         </div>
       )}

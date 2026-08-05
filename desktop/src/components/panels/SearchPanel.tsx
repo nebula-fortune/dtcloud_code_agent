@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
@@ -26,6 +27,7 @@ function highlightMatch(text: string, query: string, caseSensitive: boolean): Re
 }
 
 export function SearchPanel() {
+  const { t } = useTranslation();
   const MAX_RESULTS = 500;
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -70,7 +72,7 @@ export function SearchPanel() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索..."
+            placeholder={t("search.placeholder")}
             className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary"
           />
           {loading && <Icon name="loading" size={16} className="animate-spin text-muted" />}
@@ -90,7 +92,7 @@ export function SearchPanel() {
           </button>
           {results.length > 0 && (
             <span className="text-muted ml-auto">
-              {results.length} 个结果{truncated && "（显示前 500 条）"}
+              {t("search.results", { count: results.length })}{truncated && t("search.truncated")}
             </span>
           )}
         </div>
@@ -107,7 +109,7 @@ export function SearchPanel() {
           </div>
         ))}
         {results.length === 0 && query && (
-          <p className="text-xs text-muted text-center mt-4">无结果</p>
+          <p className="text-xs text-muted text-center mt-4">{t("search.noResults")}</p>
         )}
       </div>
     </div>

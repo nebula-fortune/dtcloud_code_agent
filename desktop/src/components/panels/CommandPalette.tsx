@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriSearchFiles, tauriGetProjectPath } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 import type { FileNode } from "../../types";
@@ -14,13 +15,14 @@ interface CommandPaletteProps {
 export type AppCommand = "save" | "search" | "terminal" | "git";
 
 const COMMANDS = [
-  { id: "save", label: "保存文件", icon: "save" as const },
-  { id: "search", label: "全局搜索", icon: "search" as const },
-  { id: "terminal", label: "打开终端", icon: "terminal" as const },
-  { id: "git", label: "Git 面板", icon: "git" as const },
+  { id: "save", labelKey: "commandPalette.save", icon: "save" as const },
+  { id: "search", labelKey: "commandPalette.globalSearch", icon: "search" as const },
+  { id: "terminal", labelKey: "commandPalette.openTerminal", icon: "terminal" as const },
+  { id: "git", labelKey: "commandPalette.gitPanel", icon: "git" as const },
 ] as const;
 
 export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }: CommandPaletteProps) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<FileNode[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
@@ -48,7 +50,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
     : files.slice(0, 30);
 
   const filteredCommands = query
-    ? COMMANDS.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()))
+    ? COMMANDS.filter((c) => t(c.labelKey).toLowerCase().includes(query.toLowerCase()))
     : COMMANDS;
 
   const items = mode === "file" ? filteredFiles : filteredCommands;
@@ -92,7 +94,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={mode === "file" ? "跳转到文件" : "命令面板"}
+        aria-label={mode === "file" ? t("commandPalette.jumpToFile") : t("commandPalette.commandPalette")}
       >
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
           <Icon name={mode === "file" ? "file" : "settings"} size={18} className="text-muted" />
@@ -105,14 +107,14 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             }}
             onKeyDown={handleKeyDown}
             aria-activedescendant={items[selectedIdx] ? `palette-item-${selectedIdx}` : undefined}
-            placeholder={mode === "file" ? "跳转到文件..." : "输入命令..."}
-            aria-label={mode === "file" ? "搜索文件" : "搜索命令"}
+            placeholder={mode === "file" ? t("commandPalette.filePlaceholder") : t("commandPalette.commandPlaceholder")}
+            aria-label={mode === "file" ? t("commandPalette.searchFile") : t("commandPalette.searchCommand")}
             className="flex-1 bg-transparent text-sm text-content outline-none"
           />
         </div>
         <div className="max-h-80 overflow-y-auto py-1">
           {loadingFiles && mode === "file" ? (
-            <p className="px-4 py-4 text-center text-xs text-muted">正在加载文件...</p>
+            <p className="px-4 py-4 text-center text-xs text-muted">{t("commandPalette.loadingFiles")}</p>
           ) : mode === "file"
             ? filteredFiles.map((file, i) => (
                 <button
@@ -144,11 +146,11 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   }`}
                 >
                   <Icon name={cmd.icon} size={16} className="text-muted" />
-                  {cmd.label}
+                  {t(cmd.labelKey)}
                 </button>
               ))}
           {!loadingFiles && items.length === 0 && (
-            <p className="px-4 py-4 text-center text-xs text-muted">无匹配项</p>
+            <p className="px-4 py-4 text-center text-xs text-muted">{t("commandPalette.noMatch")}</p>
           )}
         </div>
       </div>

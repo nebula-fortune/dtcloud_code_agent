@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import type { Message } from "../../types";
 import { renderMarkdown } from "../../lib/markdown";
 
@@ -6,6 +7,7 @@ interface Props {
 }
 
 export function MessageBubble({ message }: Props) {
+  const { t } = useTranslation();
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
 
@@ -60,7 +62,7 @@ export function MessageBubble({ message }: Props) {
         <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold text-white"
           style={{ background: "var(--color-primary)" }}
         >
-          你
+          {t("chat.userAvatar")}
         </div>
       )}
     </div>

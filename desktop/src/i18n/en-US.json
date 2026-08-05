@@ -1,0 +1,457 @@
+{
+  "common": {
+    "loading": "Loading...",
+    "retry": "Retry",
+    "reload": "Reload",
+    "cancel": "Cancel",
+    "confirm": "OK",
+    "save": "Save",
+    "delete": "Delete",
+    "create": "Create",
+    "rename": "Rename",
+    "add": "Add",
+    "close": "Close",
+    "yes": "Yes",
+    "no": "No"
+  },
+  "app": {
+    "name": "DTCloud Coding Agent",
+    "resizeHorizontal": "Resize panel width",
+    "resizeVertical": "Resize panel height",
+    "mode": {
+      "build": "Build",
+      "plan": "Plan"
+    },
+    "closeSidebar": "Close sidebar",
+    "updateFound": "🎉 New version {{version}} available",
+    "updateNow": "Update now",
+    "updateLater": "Remind me later",
+    "fileSaved": "File saved",
+    "saveFailed": "Save failed, please check file permissions",
+    "openFileFailed": "Failed to open: {{error}}",
+    "closeTabConfirm": "\"{{name}}\" has unsaved changes, close anyway?"
+  },
+  "sidebar": {
+    "explorer": "Explorer",
+    "search": "Search",
+    "git": "Source Control",
+    "skills": "Skills",
+    "rules": "Rules",
+    "memories": "Memories",
+    "dtcloud": "DTCloud",
+    "mcp": "Plugins",
+    "tools": "Tools",
+    "settings": "Settings"
+  },
+  "panel": {
+    "bottom": {
+      "terminal": "Terminal",
+      "diff": "Diff",
+      "review": "Review",
+      "solo": "Auto Dev",
+      "tasks": "Tasks",
+      "agent": "Agents",
+      "browser": "Browser",
+      "figma": "Figma"
+    }
+  },
+  "error": {
+    "boundary": {
+      "title": "Something went wrong",
+      "titled": "{{name}} error",
+      "unknown": "An unknown error occurred",
+      "reload": "Reload"
+    },
+    "operationFailed": "Operation failed",
+    "openProjectFailed": "Failed to open project directory",
+    "openFileFailed": "Failed to open file: {{name}}",
+    "readDirFailed": "Failed to read directory: {{name}}",
+    "createFileFailed": "Failed to create file",
+    "createDirFailed": "Failed to create directory",
+    "renameFailed": "Rename failed",
+    "deleteFailed": "Delete failed",
+    "deleteConfirm": "Delete \"{{name}}\"?",
+    "fileCreated": "File created",
+    "dirCreated": "Directory created",
+    "renamed": "Renamed",
+    "deleted": "Deleted"
+  },
+  "explorer": {
+    "title": "Files",
+    "openProject": "Open project",
+    "empty": "Click to open a project",
+    "newFile": "New File",
+    "newFilePrompt": "File name:",
+    "newDir": "New Folder",
+    "newDirPrompt": "Folder name:",
+    "renamePrompt": "New name:",
+    "tooMany": "(Too many entries, showing first {{count}})"
+  },
+  "chat": {
+    "title": "AI Chat",
+    "userAvatar": "Me",
+    "loadingHistory": "Loading history...",
+    "thinking": "Thinking {{time}}",
+    "thinkingProcess": "Thinking process ▸",
+    "empty": "Send a message to start (type # to reference a file)",
+    "streaming": {
+      "toolCall": "Tool call",
+      "toolResult": "Tool result",
+      "failed": "failed",
+      "done": "done"
+    },
+    "cancelled": "*[cancelled]*",
+    "errorPrefix": "Error: {{error}}",
+    "readFileFailed": "(read failed)",
+    "input": {
+      "placeholder": "Type a message... (Shift+Enter for newline, type / for commands)",
+      "attachFile": "Reference file",
+      "send": "Send",
+      "sendAria": "Send message",
+      "stop": "Stop",
+      "stopAria": "Stop generation"
+    },
+    "cmd": {
+      "clear": {
+        "done": "Conversation cleared."
+      },
+      "help": {
+        "title": "**Available commands:**",
+        "clear": "`/clear` — Clear conversation history",
+        "help": "`/help` — Show help",
+        "compact": "`/compact` — Compact conversation history (managed automatically on desktop)",
+        "mode": "`/mode` — View/switch execution mode (plan/build/auto/yolo)",
+        "model": "`/model` — View/switch model (supports provider/model format)",
+        "bg": "`/bg <task>` — Run task in background (CLI only)",
+        "distill": "`/distill` — Auto skill distillation (CLI only)",
+        "webui": "`/webui` — Open WebUI in browser",
+        "createModule": "`/create-module <name>` — Create a DTCloud module",
+        "deleteModule": "`/delete-module <name>` — Delete a DTCloud module",
+        "listModules": "`/list-modules` — List all DTCloud modules"
+      },
+      "webui": {
+        "done": "WebUI opened in browser."
+      },
+      "model": {
+        "current": "**Current model:** {{model}}",
+        "availableTitle": "**Available providers and models:**",
+        "usage": "Usage: `/model <provider/model>` to switch",
+        "fetchFailed": "Failed to get model info: {{error}}",
+        "switched": "✓ {{result}}"
+      },
+      "listModules": {
+        "title": "**DTCloud module list:**",
+        "empty": "No modules",
+        "noDesc": "No description",
+        "fetchFailed": "Failed to get module list: {{error}}"
+      },
+      "createModule": {
+        "usage": "Usage: `/create-module <technical_name>`\nExample: `/create-module library_book`",
+        "frameworkMissing": "⚠ DTCloud framework not installed, cannot create module.\n\nPlease run `setup_dtcloud_framework` first:\n- Existing framework: `setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- Auto install: `setup_dtcloud_framework(mode=\"auto\")`\n- Skip for now: `setup_dtcloud_framework(mode=\"skip\")`",
+        "created": "✓ {{result}}",
+        "createFailed": "Failed to create module: {{error}}"
+      },
+      "deleteModule": {
+        "usage": "Usage: `/delete-module <technical_name>`",
+        "deleted": "✓ {{result}}",
+        "deleteFailed": "Failed to delete module: {{error}}"
+      }
+    }
+  },
+  "commandPalette": {
+    "jumpToFile": "Go to file",
+    "commandPalette": "Command palette",
+    "searchFile": "Search files",
+    "searchCommand": "Search commands",
+    "filePlaceholder": "Go to file...",
+    "commandPlaceholder": "Type a command...",
+    "loadingFiles": "Loading files...",
+    "noMatch": "No matches",
+    "save": "Save file",
+    "globalSearch": "Global search",
+    "openTerminal": "Open terminal",
+    "gitPanel": "Git panel"
+  },
+  "codeEditor": {
+    "openFileToEdit": "Open a file to start editing",
+    "aiCompleting": "AI completing...",
+    "closeTab": "Close {{name}}"
+  },
+  "titleBar": {
+    "toggleTheme": "Toggle theme",
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "close": "Close"
+  },
+  "activityBar": {
+    "files": "Files",
+    "filesDesc": "File explorer",
+    "search": "Search",
+    "searchDesc": "Global search",
+    "git": "Git",
+    "gitDesc": "Source control",
+    "dtcloud": "DTCloud",
+    "dtcloudDesc": "DTCloud modules",
+    "skills": "Skills",
+    "skillsDesc": "Skill library",
+    "rules": "Rules",
+    "rulesDesc": "Rule configuration",
+    "memories": "Memories",
+    "memoriesDesc": "Persistent memory",
+    "tools": "Tools",
+    "toolsDesc": "Tool integrations",
+    "mcp": "MCP",
+    "mcpDesc": "MCP servers",
+    "settings": "Settings",
+    "settingsDesc": "App settings"
+  },
+  "settings": {
+    "title": "Settings",
+    "editor": "Editor",
+    "fontSize": "Font size",
+    "tabSize": "Tab size",
+    "wordWrap": "Word wrap",
+    "minimap": "Minimap",
+    "aiModel": "AI Model",
+    "providerList": "Provider list",
+    "addProvider": "Add {{name}}",
+    "addCustom": "+Custom",
+    "emptyProviders": "Click above to add a Provider",
+    "default": "(default)",
+    "name": "Name",
+    "kind": "Kind",
+    "baseUrl": "Base URL",
+    "apiKey": "API Key",
+    "selectModel": "Select model:",
+    "customModelPlaceholder": "Add custom model...",
+    "setCurrent": "Set as default",
+    "currentDefault": "✓ Current default",
+    "saveConfig": "Save config",
+    "saving": "Saving...",
+    "switchModel": "Switch to this model",
+    "switching": "Switching...",
+    "configSaved": "✓ Config saved",
+    "saveFailed": "✗ Save failed: {{error}}",
+    "switchFailed": "✗ {{error}}",
+    "switched": "✓ {{result}}",
+    "kindOpenai": "OpenAI Compatible",
+    "kindClaude": "Claude (Anthropic)",
+    "deleteProvider": "Delete {{name}}",
+    "interface": "Interface",
+    "language": "Language",
+    "langZhCN": "简体中文",
+    "langEnUS": "English"
+  },
+  "terminal": {
+    "title": "DTCloud Terminal",
+    "tabLabel": "Terminal {{id}}",
+    "close": "Close terminal",
+    "newTerminal": "New terminal"
+  },
+  "dtcloud": {
+    "title": "DTCloud modules",
+    "createNew": "Create new module",
+    "moduleNamePlaceholder": "Module name (e.g. library_book)",
+    "created": "✓ Module created: {{path}}",
+    "createFailed": "✗ {{error}}",
+    "deleteFailed": "✗ Delete failed: {{error}}",
+    "deleteConfirm": "Delete module \"{{name}}\"?",
+    "existing": "Existing modules ({{count}})",
+    "noModules": "No modules",
+    "deleteBtn": "Delete",
+    "moduleDetail": "Module detail",
+    "name": "Name",
+    "path": "Path",
+    "version": "Version",
+    "description": "Description",
+    "depends": "Dependencies"
+  },
+  "tools": {
+    "title": "Tools",
+    "ssh": {
+      "title": "SSH remote connection",
+      "host": "Host",
+      "user": "Username",
+      "password": "Password (optional, empty for key)",
+      "saveName": "Save name",
+      "testConn": "Test connection",
+      "testing": "Testing...",
+      "save": "Save",
+      "saved": "Saved connections:",
+      "success": "✓ {{result}}",
+      "failed": "✗ {{error}}",
+      "saveFailed": "✗ Save failed: {{error}}",
+      "delete": "Delete"
+    },
+    "spec": {
+      "title": "Spec generator",
+      "placeholder": "Describe your requirement, AI will generate a structured technical spec...",
+      "generate": "Generate spec",
+      "generating": "Generating...",
+      "failed": "Generation failed: {{error}}"
+    }
+  },
+  "diff": {
+    "noChanges": "No changes",
+    "noChangesDesc": "Working tree is clean, no uncommitted changes",
+    "selectFile": "Select a file to view diff"
+  },
+  "search": {
+    "placeholder": "Search...",
+    "caseSensitive": "Case sensitive",
+    "regex": "Regex mode",
+    "noResults": "No results",
+    "results": "{{count}} results",
+    "truncated": " (showing first 500)"
+  },
+  "git": {
+    "title": "Source control",
+    "changes": "Changes ({{count}})",
+    "commitPlaceholder": "Commit message (Ctrl+Enter to commit)",
+    "commit": "Commit",
+    "committing": "Committing...",
+    "committed": "Committed",
+    "commitFailed": "Commit failed",
+    "noChanges": "No changes to commit",
+    "refresh": "Refresh",
+    "branch": "Branch",
+    "commitHistory": "Commit history",
+    "noCommits": "No commits yet"
+  },
+  "review": {
+    "title": "Code review",
+    "header": "AI Code Review",
+    "start": "Start review",
+    "running": "Reviewing...",
+    "empty": "Click \"Start review\" to AI-review current changes"
+  },
+  "solo": {
+    "title": "Auto dev",
+    "header": "SOLO Auto Dev",
+    "placeholder": "Describe what you want to build...",
+    "start": "Start",
+    "starting": "Starting...",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "stop": "Stop",
+    "running": "Running",
+    "plan": "AI Plan",
+    "steps": "Steps",
+    "output": "Output"
+  },
+  "tasks": {
+    "title": "Tasks",
+    "header": "Parallel tasks",
+    "newTask": "New task",
+    "titlePlaceholder": "Task title",
+    "promptPlaceholder": "Task description...",
+    "create": "Create",
+    "createTask": "Create task",
+    "empty": "No tasks",
+    "delete": "Delete"
+  },
+  "agent": {
+    "title": "Agents",
+    "create": "Create agent",
+    "newAgent": "+ New",
+    "namePlaceholder": "Agent name",
+    "descPlaceholder": "Description",
+    "promptPlaceholder": "System prompt",
+    "modelPlaceholder": "Model (optional)",
+    "builtin": "Built-in",
+    "custom": "Custom",
+    "delete": "Delete",
+    "empty": "No custom agents",
+    "run": "Run"
+  },
+  "browser": {
+    "title": "Browser",
+    "urlPlaceholder": "Enter URL...",
+    "navigate": "Go",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "sendToChat": "Send to chat",
+    "empty": "Enter a URL to start browsing",
+    "console": "Console",
+    "consoleLogs": "Console logs",
+    "clear": "Clear",
+    "noLogs": "No logs. Page console output will appear here.",
+    "clickToSend": "Click to send to AI for analysis",
+    "consoleErrorPrefix": "Browser console error, please help me analyze and fix:",
+    "pageLoaded": "Page loaded: {{url}}",
+    "loadFailed": "Failed to load: {{url}}",
+    "quickLink": {
+      "local": "Local dev",
+      "dtcloud": "DTCloud",
+      "baidu": "Baidu",
+      "mdn": "MDN"
+    }
+  },
+  "figma": {
+    "title": "Figma",
+    "restore": "Figma restore",
+    "urlPlaceholder": "Figma design URL...",
+    "framework": "Framework",
+    "componentOnly": "Component only",
+    "convert": "Convert",
+    "converting": "Converting...",
+    "generateCode": "Generate code",
+    "generating": "Generating...",
+    "result": "Result",
+    "empty": "Enter a Figma URL to generate code"
+  },
+  "skills": {
+    "title": "Skills",
+    "create": "Create skill",
+    "newBtn": "+ New",
+    "namePlaceholder": "Skill name",
+    "descPlaceholder": "Skill description",
+    "contentPlaceholder": "Skill content (Markdown)",
+    "builtin": "Built-in",
+    "custom": "Custom",
+    "delete": "Delete",
+    "empty": "No skills"
+  },
+  "rules": {
+    "title": "Rules",
+    "newRule": "New rule",
+    "newBtn": "+ New",
+    "namePlaceholder": "Rule name",
+    "contentPlaceholder": "Rule content (Markdown)...",
+    "selectPrompt": "Select a rule",
+    "save": "Save",
+    "saved": "Saved",
+    "delete": "Delete",
+    "empty": "No rules"
+  },
+  "memories": {
+    "title": "Memories",
+    "searchPlaceholder": "Search memories...",
+    "keyPlaceholder": "Key",
+    "valuePlaceholder": "Value",
+    "save": "Save",
+    "saved": "Saved",
+    "delete": "Delete",
+    "empty": "No memories"
+  },
+  "mcp": {
+    "title": "MCP servers",
+    "installPlaceholder": "Git URL or npm package name",
+    "install": "Install",
+    "installing": "Installing...",
+    "uninstall": "Uninstall",
+    "empty": "No MCP servers installed",
+    "source": "Source"
+  },
+  "contextPicker": {
+    "title": "Select context files",
+    "placeholder": "Search files...",
+    "empty": "No matching files"
+  },
+  "updater": {
+    "checkFailed": "[updater] check failed (non-fatal)",
+    "downloadFailed": "[updater] downloadAndInstall failed"
+  }
+}

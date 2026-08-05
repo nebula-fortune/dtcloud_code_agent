@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import * as monaco from "monaco-editor";
 import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
 import { getLanguage } from "../../lib/utils";
@@ -28,6 +29,7 @@ export function CodeEditor({
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoModels = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const [completionLoading, setCompletionLoading] = useState(false);
+  const { t } = useTranslation();
 
   // 用 ref 持有最新回调，避免回调引用变化触发 Monaco 重建（重建代价极大）。
   const onSaveRef = useRef(onSave);
@@ -182,8 +184,8 @@ export function CodeEditor({
           >
             D
           </div>
-           <div>DTCloud 编程智能体</div>
-          <div className="text-xs">打开文件开始编辑</div>
+          <div>{t("app.name")}</div>
+          <div className="text-xs">{t("codeEditor.openFileToEdit")}</div>
         </div>
       </div>
     );
@@ -227,8 +229,8 @@ export function CodeEditor({
                 onTabClose(tab.path);
               }}
               className="w-5 h-5 inline-flex items-center justify-center rounded hover:text-content hover:bg-surface-3"
-              title={`关闭 ${tab.name}`}
-              aria-label={`关闭 ${tab.name}`}
+              title={t("codeEditor.closeTab", { name: tab.name })}
+              aria-label={t("codeEditor.closeTab", { name: tab.name })}
             >
               <Icon name="close" size={14} />
             </button>
@@ -237,7 +239,7 @@ export function CodeEditor({
         {completionLoading && (
           <div className="ml-auto px-3 text-xs text-muted flex items-center gap-1">
             <Icon name="loading" size={12} className="animate-spin" />
-            AI 补全中...
+            {t("codeEditor.aiCompleting")}
           </div>
         )}
       </div>

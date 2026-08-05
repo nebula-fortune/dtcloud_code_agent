@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   tauriSshTest, tauriSshSave, tauriSshList, tauriSshDelete,
@@ -8,6 +9,7 @@ import { formatError } from "../../lib/utils";
 import { Icon } from "../common/Icons";
 
 export function ToolsPanel() {
+  const { t } = useTranslation();
   // SSH
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState(22);
@@ -30,8 +32,8 @@ export function ToolsPanel() {
     setSshTesting(true); setSshResult("");
     try {
       const result = await tauriSshTest(sshHost, sshPort, sshUser, sshPassword || undefined);
-      setSshResult(`✓ ${result}`);
-    } catch (e) { setSshResult(`✗ ${formatError(e)}`); } finally { setSshTesting(false); }
+      setSshResult(t("tools.ssh.success", { result }));
+    } catch (e) { setSshResult(t("tools.ssh.failed", { error: formatError(e) })); } finally { setSshTesting(false); }
   };
 
   const handleSshSave = async () => {
@@ -41,7 +43,7 @@ export function ToolsPanel() {
       setSshName(""); loadSsh();
     } catch (e) {
       console.warn("[ToolsPanel] ssh save failed", e);
-      setSshResult(`✗ 保存失败: ${formatError(e)}`);
+      setSshResult(t("tools.ssh.saveFailed", { error: formatError(e) }));
     }
   };
 
@@ -75,7 +77,7 @@ export function ToolsPanel() {
       });
       await tauriSpecGenerate(specReq);
     } catch (e) {
-      setSpecResult(`生成失败: ${formatError(e)}`);
+      setSpecResult(t("tools.spec.failed", { error: formatError(e) }));
     } finally {
       setSpecRunning(false);
       unlisten?.();
@@ -86,41 +88,41 @@ export function ToolsPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="tools" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">工具</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("tools.title")}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-6">
         {/* SSH */}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">SSH 远程连接</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("tools.ssh.title")}</h3>
           <div className="space-y-2">
             <div className="flex gap-2">
-              <input value={sshHost} onChange={(e) => setSshHost(e.target.value)} placeholder="主机" className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+              <input value={sshHost} onChange={(e) => setSshHost(e.target.value)} placeholder={t("tools.ssh.host")} className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
               <input type="number" value={sshPort} onChange={(e) => setSshPort(parseInt(e.target.value) || 22)} className="w-20 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-              <input value={sshUser} onChange={(e) => setSshUser(e.target.value)} placeholder="用户名" className="w-28 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+              <input value={sshUser} onChange={(e) => setSshUser(e.target.value)} placeholder={t("tools.ssh.user")} className="w-28 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
             </div>
             <div className="flex gap-2">
-              <input type="password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder="密码（可选，留空用密钥）" className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+              <input type="password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder={t("tools.ssh.password")} className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
             </div>
             <div className="flex gap-2 items-center">
               <button onClick={handleSshTest} disabled={sshTesting}
                 className="px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
                 style={{ background: "var(--color-primary)" }}>
-                {sshTesting ? "测试中..." : "测试连接"}
+                {sshTesting ? t("tools.ssh.testing") : t("tools.ssh.testConn")}
               </button>
-              <input value={sshName} onChange={(e) => setSshName(e.target.value)} placeholder="保存名称" className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-              <button onClick={handleSshSave} className="px-3 py-1.5 rounded text-xs border border-border text-muted hover:text-content">保存</button>
+              <input value={sshName} onChange={(e) => setSshName(e.target.value)} placeholder={t("tools.ssh.saveName")} className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+              <button onClick={handleSshSave} className="px-3 py-1.5 rounded text-xs border border-border text-muted hover:text-content">{t("tools.ssh.save")}</button>
             </div>
             {sshResult && <p className="text-xs" style={{ color: sshResult.startsWith("✓") ? "var(--color-success)" : "var(--color-danger)" }}>{sshResult}</p>}
             {sshList.length > 0 && (
               <div className="mt-2">
-                <p className="text-xs text-muted mb-1">已保存的连接：</p>
+                <p className="text-xs text-muted mb-1">{t("tools.ssh.saved")}</p>
                 {sshList.map((s) => (
                   <div key={s.name} className="flex items-center justify-between text-xs px-2 py-1.5 bg-surface-2 rounded mb-1">
                     <button onClick={() => handleSshSelect(s)} className="flex-1 text-left hover:text-primary">
                       {s.name}: {s.user}@{s.host}:{s.port}
                     </button>
-                    <button onClick={() => handleSshDelete(s.name)} className="ml-2 text-danger hover:text-danger/80">删除</button>
+                    <button onClick={() => handleSshDelete(s.name)} className="ml-2 text-danger hover:text-danger/80">{t("tools.ssh.delete")}</button>
                   </div>
                 ))}
               </div>
@@ -130,16 +132,16 @@ export function ToolsPanel() {
 
         {/* Spec Generator */}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">Spec 规格生成器</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("tools.spec.title")}</h3>
           <div className="space-y-2">
             <textarea value={specReq} onChange={(e) => setSpecReq(e.target.value)}
-              placeholder="描述你的需求，AI 将生成结构化技术规格..."
+              placeholder={t("tools.spec.placeholder")}
               rows={3}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none resize-y" />
             <button onClick={handleSpec} disabled={specRunning}
               className="px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
               style={{ background: "var(--color-primary)" }}>
-              {specRunning ? "生成中..." : "生成规格"}
+              {specRunning ? t("tools.spec.generating") : t("tools.spec.generate")}
             </button>
             {specResult && (
               <pre className="mt-2 p-2 bg-base rounded text-xs text-content-2 font-mono whitespace-pre-wrap max-h-40 overflow-y-auto">{specResult}</pre>

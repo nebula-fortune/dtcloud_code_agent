@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriListMcpServers, tauriInstallMcpServer, tauriUninstallMcpServer, type McpServer } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
 export function McpPanel() {
+  const { t } = useTranslation();
   const [servers, setServers] = useState<McpServer[]>([]);
   const [url, setUrl] = useState("");
   const [installing, setInstalling] = useState(false);
@@ -31,11 +33,11 @@ export function McpPanel() {
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="mcp" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">MCP 服务器</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("mcp.title")}</span>
       </div>
       <div className="flex-1 overflow-y-auto p-2">
         {servers.length === 0 ? (
-          <div className="flex items-center justify-center h-full text-muted text-xs">暂无 MCP 服务器</div>
+          <div className="flex items-center justify-center h-full text-muted text-xs">{t("mcp.empty")}</div>
         ) : (
           servers.map((s) => (
             <div key={s.name} className="group flex items-center gap-2 px-2 py-1.5 rounded hover:bg-surface-2 text-xs">
@@ -53,13 +55,13 @@ export function McpPanel() {
       </div>
       <div className="flex items-center gap-1 px-2 py-1.5 border-t border-border bg-surface-2">
         <input value={url} onChange={(e) => setUrl(e.target.value)}
-          placeholder="Git 仓库 URL..."
+          placeholder={t("mcp.installPlaceholder")}
           className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-xs outline-none focus:border-primary"
           onKeyDown={(e) => e.key === "Enter" && handleInstall()} />
         <button onClick={handleInstall} disabled={installing}
           className="px-2 py-1 text-white rounded text-xs disabled:opacity-50"
           style={{ background: "var(--color-primary)" }}>
-          {installing ? "..." : "安装"}
+          {installing ? "..." : t("mcp.install")}
         </button>
       </div>
     </div>

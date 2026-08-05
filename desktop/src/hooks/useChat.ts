@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import {
   tauriChatSend,
   tauriChatCancel,
@@ -16,6 +17,7 @@ import { formatError } from "../lib/utils";
 import type { Message, ToolAnnotation, ChatEvent } from "../types";
 
 export function useChat() {
+  const { t } = useTranslation();
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -135,31 +137,31 @@ export function useChat() {
         assistantTextRef.current = "";
         setReasoning("");
         setToolAnnotations([]);
-        setMessages([{ role: "assistant", content: "对话已清空。", id: `sys-${++msgId.current}` }]);
+        setMessages([{ role: "assistant", content: t("chat.cmd.clear.done"), id: `sys-${++msgId.current}` }]);
         sendingRef.current = false;
         return;
       }
       if (cmd === "/help") {
-        const helpText = `**可用命令：**
+        const helpText = `${t("chat.cmd.help.title")}
 
-- \`/clear\` — 清空对话历史
-- \`/help\` — 查看帮助信息
-- \`/compact\` — 压缩对话历史（桌面端自动管理）
-- \`/mode\` — 查看/切换执行模式 (plan/build/auto/yolo)
-- \`/model\` — 查看/切换模型（支持 provider/model 格式）
-- \`/bg <任务>\` — 后台执行任务（CLI 专属）
-- \`/distill\` — 自动技能提炼（CLI 专属）
-- \`/webui\` — 在浏览器中打开 WebUI
-- \`/create-module <名称>\` — 创建 DTCloud 模块
-- \`/delete-module <名称>\` — 删除 DTCloud 模块
-- \`/list-modules\` — 列出所有 DTCloud 模块`;
+- ${t("chat.cmd.help.clear")}
+- ${t("chat.cmd.help.help")}
+- ${t("chat.cmd.help.compact")}
+- ${t("chat.cmd.help.mode")}
+- ${t("chat.cmd.help.model")}
+- ${t("chat.cmd.help.bg")}
+- ${t("chat.cmd.help.distill")}
+- ${t("chat.cmd.help.webui")}
+- ${t("chat.cmd.help.createModule")}
+- ${t("chat.cmd.help.deleteModule")}
+- ${t("chat.cmd.help.listModules")}`;
         setMessages((prev) => [...prev, { role: "assistant", content: helpText, id: `sys-${++msgId.current}` }]);
         sendingRef.current = false;
         return;
       }
       if (cmd === "/webui") {
         window.open("http://localhost:1420", "_blank");
-        setMessages((prev) => [...prev, { role: "assistant", content: "已在浏览器中打开 WebUI。", id: `sys-${++msgId.current}` }]);
+        setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.webui.done"), id: `sys-${++msgId.current}` }]);
         sendingRef.current = false;
         return;
       }
@@ -174,18 +176,18 @@ export function useChat() {
             }).join("\n");
             setMessages((prev) => [...prev, {
               role: "assistant",
-              content: `**当前模型:** ${config.defaultModel}\n\n**可用提供商及模型：**\n\n${lines}\n\n用法: \`/model <提供商/模型>\` 切换`,
+              content: `${t("chat.cmd.model.current", { model: config.defaultModel })}\n\n${t("chat.cmd.model.availableTitle")}\n\n${lines}\n\n${t("chat.cmd.model.usage")}`,
               id: `sys-${++msgId.current}`,
             }]);
           } catch (e) {
-            setMessages((prev) => [...prev, { role: "assistant", content: `获取模型信息失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
+            setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.model.fetchFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
           }
           sendingRef.current = false;
           return;
         }
         try {
           const result = await tauriSwitchModel(arg);
-          setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.model.switched", { result }), id: `sys-${++msgId.current}` }]);
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: formatError(e), id: `sys-${++msgId.current}` }]);
         }
@@ -195,10 +197,10 @@ export function useChat() {
       if (cmd === "/list-modules") {
         try {
           const modules = await tauriDtcloudListModules();
-          const list = modules.map((m) => `- ${m.name} (${m.description || "无描述"})`).join("\n") || "暂无模块";
-          setMessages((prev) => [...prev, { role: "assistant", content: `**DTCloud 模块列表：**\n\n${list}`, id: `sys-${++msgId.current}` }]);
+          const list = modules.map((m) => `- ${m.name} (${m.description || t("chat.cmd.listModules.noDesc")})`).join("\n") || t("chat.cmd.listModules.empty");
+          setMessages((prev) => [...prev, { role: "assistant", content: `${t("chat.cmd.listModules.title")}\n\n${list}`, id: `sys-${++msgId.current}` }]);
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: `获取模块列表失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.listModules.fetchFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
         }
         sendingRef.current = false;
         return;
@@ -206,7 +208,7 @@ export function useChat() {
       if (cmd === "/create-module") {
         const name = arg;
         if (!name) {
-          setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`", id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.usage"), id: `sys-${++msgId.current}` }]);
           sendingRef.current = false;
           return;
         }
@@ -214,7 +216,7 @@ export function useChat() {
         try {
           const env = await tauriCheckDtcloudEnvironment();
           if (!env.dtcloud_installed) {
-            setMessages((prev) => [...prev, { role: "assistant", content: "⚠ DTCloud 框架未安装，无法创建模块。\n\n请先调用 `setup_dtcloud_framework` 命令：\n- 已有框架：`setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- 自动安装：`setup_dtcloud_framework(mode=\"auto\")`\n- 暂时跳过：`setup_dtcloud_framework(mode=\"skip\")`", id: `sys-${++msgId.current}` }]);
+            setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.frameworkMissing"), id: `sys-${++msgId.current}` }]);
             sendingRef.current = false;
             return;
           }
@@ -223,9 +225,9 @@ export function useChat() {
         }
         try {
           const result = await tauriDtcloudCreateModule(name);
-          setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.created", { result }), id: `sys-${++msgId.current}` }]);
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: `创建模块失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.createFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
         }
         sendingRef.current = false;
         return;
@@ -233,15 +235,15 @@ export function useChat() {
       if (cmd === "/delete-module") {
         const name = arg;
         if (!name) {
-          setMessages((prev) => [...prev, { role: "assistant", content: "用法: `/delete-module <模块技术名>`", id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.usage"), id: `sys-${++msgId.current}` }]);
           sendingRef.current = false;
           return;
         }
         try {
           const result = await tauriDtcloudDeleteModule(name);
-          setMessages((prev) => [...prev, { role: "assistant", content: `✓ ${result}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.deleted", { result }), id: `sys-${++msgId.current}` }]);
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: `删除模块失败: ${formatError(e)}`, id: `sys-${++msgId.current}` }]);
+          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.deleteFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
         }
         sendingRef.current = false;
         return;
@@ -257,7 +259,7 @@ export function useChat() {
           } catch (e) {
             // 上下文文件读取失败：在消息里附提示，让用户知道附带失败
             console.warn("[useChat] read context file failed", filePath, e);
-            fullMessage += `\n\n--- ${filePath} (读取失败) ---\n`;
+            fullMessage += `\n\n--- ${filePath} ${t("chat.readFileFailed")} ---\n`;
           }
         }
       }
@@ -291,7 +293,7 @@ export function useChat() {
             case "tool_call": {
               try {
                 const toolData = JSON.parse(event.data) as { name?: string };
-                annotations.push({ label: toolData.name || "工具调用", type: "call" });
+                annotations.push({ label: toolData.name || t("chat.streaming.toolCall"), type: "call" });
                 setToolAnnotations([...annotations]);
               } catch {
                 // 后端异常数据不应中断整个流式会话。
@@ -302,7 +304,7 @@ export function useChat() {
               try {
                 const toolData = JSON.parse(event.data) as { name?: string; success?: boolean };
                 annotations.push({
-                  label: toolData.name || "工具结果",
+                  label: toolData.name || t("chat.streaming.toolResult"),
                   type: "result",
                   success: toolData.success,
                 });
@@ -318,7 +320,7 @@ export function useChat() {
             case "error":
               setMessages((prev) => [
                 ...prev,
-                { role: "assistant", content: `错误: ${event.data}`, id: `e-${++msgId.current}` },
+                { role: "assistant", content: t("chat.errorPrefix", { error: event.data }), id: `e-${++msgId.current}` },
               ]);
               cleanupStream();
               break;
@@ -330,20 +332,20 @@ export function useChat() {
       } catch (e) {
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: `错误: ${formatError(e)}`, id: `e-${++msgId.current}` },
+          { role: "assistant", content: t("chat.errorPrefix", { error: formatError(e) }), id: `e-${++msgId.current}` },
         ]);
         cleanupStream();
       }
     },
-    [startTimer, cleanupStream]
+    [startTimer, cleanupStream, t]
   );
 
   // stop：从 assistantTextRef 读取最新流式文本（不依赖 currentAssistant 闭包）。
   const stop = useCallback(async () => {
     await tauriChatCancel().catch(() => {});
     const partial = assistantTextRef.current;
-    cleanupStream(() => (partial.trim() ? `${partial}\n\n*[已取消]*` : null));
-  }, [cleanupStream]);
+    cleanupStream(() => (partial.trim() ? `${partial}\n\n${t("chat.cancelled")}` : null));
+  }, [cleanupStream, t]);
 
   return {
     messages,

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider, useToast } from "./components/common/Toast";
 import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
@@ -40,36 +41,37 @@ const UPDATE_CHECK_STORAGE_KEY = "dtcloud-last-update-check";
 // 启动后延迟自动检查（毫秒），避免阻塞首屏渲染
 const UPDATE_CHECK_DELAY_MS = 3000;
 
-const SAVE_ERR_MSG = "保存失败，请检查文件权限";
+const SAVE_ERR_MSG_KEY = "app.saveFailed";
 
-// 底部面板 tab 配置（模块级常量，避免每次渲染重建）
-const BOTTOM_PANEL_TABS: ReadonlyArray<{ id: BottomPanelTab; label: string }> = [
-  { id: "terminal", label: "终端" },
-  { id: "diff", label: "差异" },
-  { id: "review", label: "审查" },
-  { id: "solo", label: "自动开发" },
-  { id: "tasks", label: "任务" },
-  { id: "agent", label: "智能体" },
-  { id: "browser", label: "浏览器" },
-  { id: "figma", label: "Figma" },
+// 底部面板 tab 配置（模块级仅保留 id + labelKey，文案在组件内用 t() 渲染）
+const BOTTOM_PANEL_TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string }> = [
+  { id: "terminal", labelKey: "panel.bottom.terminal" },
+  { id: "diff", labelKey: "panel.bottom.diff" },
+  { id: "review", labelKey: "panel.bottom.review" },
+  { id: "solo", labelKey: "panel.bottom.solo" },
+  { id: "tasks", labelKey: "panel.bottom.tasks" },
+  { id: "agent", labelKey: "panel.bottom.agent" },
+  { id: "browser", labelKey: "panel.bottom.browser" },
+  { id: "figma", labelKey: "panel.bottom.figma" },
 ];
 
-// 侧边栏标题文案（模块级常量）
-const SIDEBAR_TITLES: Record<SidebarPanel, string> = {
-  explorer: "资源管理器",
-  search: "搜索",
-  git: "源代码管理",
-  skills: "技能",
-  rules: "规则",
-  memories: "记忆",
-  dtcloud: "DTCloud",
-  mcp: "插件",
-  tools: "工具",
-  settings: "设置",
+// 侧边栏标题 i18n key（模块级）
+const SIDEBAR_TITLE_KEYS: Record<SidebarPanel, string> = {
+  explorer: "sidebar.explorer",
+  search: "sidebar.search",
+  git: "sidebar.git",
+  skills: "sidebar.skills",
+  rules: "sidebar.rules",
+  memories: "sidebar.memories",
+  dtcloud: "sidebar.dtcloud",
+  mcp: "sidebar.mcp",
+  tools: "sidebar.tools",
+  settings: "sidebar.settings",
 };
 
 // 面板拖拽调整大小的手柄：horizontal = 左右拖（列宽），vertical = 上下拖（行高）
 function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => void; direction: "horizontal" | "vertical" }) {
+  const { t } = useTranslation();
   const startRef = useRef(0);
 
   const handleMouseDown = useCallback((e: ReactMouseEvent) => {
@@ -107,7 +109,7 @@ function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => vo
         onResize(negative ? -12 : 12);
       }}
       role="separator"
-      aria-label={direction === "horizontal" ? "调整面板宽度" : "调整面板高度"}
+      aria-label={direction === "horizontal" ? t("app.resizeHorizontal") : t("app.resizeVertical")}
       aria-orientation={direction === "horizontal" ? "vertical" : "horizontal"}
       tabIndex={0}
       className={`shrink-0 bg-border transition-colors hover:bg-primary focus-visible:bg-primary ${
@@ -118,6 +120,7 @@ function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => vo
 }
 
 function AppContent() {
+  const { t } = useTranslation();
   const { toast } = useToast();
   const [mode, setMode] = useState<AppMode>("build");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>("explorer");
@@ -177,14 +180,14 @@ function AppContent() {
       await handleFileOpen(path, name, content);
     } catch (e) {
       // 文件读失败给用户反馈，避免"点了没反应"
-      toast(`打开失败：${formatError(e)}`, "error");
+      toast(t("app.openFileFailed", { error: formatError(e) }), "error");
     }
-  }, [handleFileOpen, toast]);
+  }, [handleFileOpen, toast, t]);
 
   // 通过 setTabs 函数式更新读取最新 tabs 和 active，依赖稳定。
   const handleTabClose = useCallback((path: string) => {
-    const tab = tabsRef.current.find((t) => t.path === path);
-    if (tab?.dirty && !window.confirm(`"${tab.name}" 有未保存的更改，确定关闭？`)) return;
+    const tab = tabsRef.current.find((tt) => tt.path === path);
+    if (tab?.dirty && !window.confirm(t("app.closeTabConfirm", { name: tab.name }))) return;
     setTabs((prev) => {
       const filtered = prev.filter((t) => t.path !== path);
       if (activeTabPathRef.current === path) {
@@ -205,8 +208,8 @@ function AppContent() {
   }, []);
 
   const handleSaveError = useCallback(() => {
-    toast(SAVE_ERR_MSG, "error");
-  }, [toast]);
+    toast(t(SAVE_ERR_MSG_KEY), "error");
+  }, [toast, t]);
 
   const handleCommand = useCallback(async (command: AppCommand) => {
     if (command === "save") {
@@ -215,10 +218,10 @@ function AppContent() {
       try {
         await tauriWriteFile(tab.path, tab.content);
         setTabs((prev) => prev.map((item) => (item.path === tab.path ? { ...item, dirty: false } : item)));
-        toast("文件已保存", "success");
+        toast(t("app.fileSaved"), "success");
       } catch (e) {
         // 编辑器自身会继续保留 dirty 状态，避免保存失败后误报已保存。
-        toast(formatError(e, SAVE_ERR_MSG), "error");
+        toast(formatError(e, t(SAVE_ERR_MSG_KEY)), "error");
       }
       return;
     }
@@ -229,7 +232,7 @@ function AppContent() {
     if (command === "terminal") {
       setActiveBottomPanel("terminal");
     }
-  }, [toast]);
+  }, [toast, t]);
 
   // 键盘快捷键
   useEffect(() => {
@@ -332,12 +335,12 @@ function AppContent() {
               >
                 <div className="flex items-center justify-between px-3 h-9 border-b border-border shrink-0">
                   <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-                    {SIDEBAR_TITLES[activeSidebar]}
+                    {t(SIDEBAR_TITLE_KEYS[activeSidebar])}
                   </span>
                   <button
                     onClick={() => setActiveSidebar(null)}
                     className="w-6 h-6 flex items-center justify-center rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
-                    title="关闭侧边栏"
+                    title={t("app.closeSidebar")}
                   >
                     ✕
                   </button>
@@ -396,7 +399,7 @@ function AppContent() {
                         }`}
                         style={activeBottomPanel === tab.id ? { borderColor: "var(--color-primary)" } : undefined}
                       >
-                        {tab.label}
+                        {t(tab.labelKey)}
                       </button>
                     ))}
                   </div>
@@ -451,7 +454,7 @@ function AppContent() {
             }}
           >
             <span className="text-sm">
-              🎉 发现新版本 <strong>{updateInfo.version}</strong>
+              {t("app.updateFound", { version: updateInfo.version })}
             </span>
             {downloadProgress ? (
               <div className="flex items-center gap-2 min-w-[140px]">
@@ -470,13 +473,13 @@ function AppContent() {
                 onClick={handleApplyUpdate}
                 className="px-3 py-1 text-xs rounded bg-primary text-white hover:opacity-90"
               >
-                立即更新
+                {t("app.updateNow")}
               </button>
             )}
             <button
               onClick={() => setUpdateDismissed(true)}
               className="text-muted hover:text-content text-xs"
-              title="稍后提醒"
+              title={t("app.updateLater")}
             >
               ✕
             </button>

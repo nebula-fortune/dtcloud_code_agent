@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriSearchFiles, tauriGetProjectPath } from "../../lib/tauri";
 import type { FileNode } from "../../types";
 
@@ -8,6 +9,7 @@ interface Props {
 }
 
 export function ContextPicker({ onSelect, onClose }: Props) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<FileNode[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -59,7 +61,7 @@ export function ContextPicker({ onSelect, onClose }: Props) {
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="搜索文件..."
+        placeholder={t("contextPicker.placeholder")}
         className="px-3 py-2 bg-base border-b border-border text-sm text-content outline-none"
       />
       <div className="flex-1 overflow-y-auto">
@@ -78,7 +80,7 @@ export function ContextPicker({ onSelect, onClose }: Props) {
           </div>
         ))}
         {results.length === 0 && (
-          <div className="px-3 py-4 text-center text-xs text-muted">无匹配文件</div>
+          <div className="px-3 py-4 text-center text-xs text-muted">{t("contextPicker.empty")}</div>
         )}
       </div>
     </div>

@@ -57,9 +57,9 @@ describe("useChat - 斜杠命令精确解析", () => {
 
     // 不应触发 chatSend（命令拦截后直接返回）
     expect(chatSendMock).not.toHaveBeenCalled();
-    // 最后一条消息包含切换成功
+    // 最后一条消息应是切换成功的 i18n key（测试环境 t() 返回 key 本身）
     const last = result.current.messages.at(-1);
-    expect(last?.content).toContain("已切换到 deepseek/deepseek-chat");
+    expect(last?.content).toContain("chat.cmd.model.switched");
   });
 
   it("/clear 清空对话", async () => {
@@ -71,9 +71,9 @@ describe("useChat - 斜杠命令精确解析", () => {
     });
 
     expect(chatSendMock).not.toHaveBeenCalled();
-    // 清空后只剩一条系统消息
+    // 清空后只剩一条系统消息，内容为 i18n key
     expect(result.current.messages).toHaveLength(1);
-    expect(result.current.messages[0]!.content).toBe("对话已清空。");
+    expect(result.current.messages[0]!.content).toBe("chat.cmd.clear.done");
   });
 
   it("/help 显示帮助", async () => {
@@ -85,7 +85,7 @@ describe("useChat - 斜杠命令精确解析", () => {
     });
 
     expect(chatSendMock).not.toHaveBeenCalled();
-    expect(result.current.messages.at(-1)?.content).toContain("可用命令");
+    expect(result.current.messages.at(-1)?.content).toContain("chat.cmd.help.title");
   });
 });
 
@@ -133,7 +133,7 @@ describe("useChat - 流式消息合并", () => {
     });
     expect(result.current.streaming).toBe(false);
     const last = result.current.messages.at(-1);
-    expect(last?.content).toContain("boom");
+    expect(last?.content).toContain("chat.errorPrefix");
   });
 });
 
@@ -157,7 +157,7 @@ describe("useChat - stop 保存部分输出", () => {
     expect(result.current.streaming).toBe(false);
     const cancelled = result.current.messages.at(-1);
     expect(cancelled?.content).toContain("部分代码");
-    expect(cancelled?.content).toContain("[已取消]");
+    expect(cancelled?.content).toContain("chat.cancelled");
   });
 
   it("stop 时若无任何片段，不添加空 assistant 消息", async () => {

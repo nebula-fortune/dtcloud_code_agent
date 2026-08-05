@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { tauriListAgents, tauriCreateAgent, tauriDeleteAgent, tauriListSubagents } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 
 export function AgentPanel() {
+  const { t } = useTranslation();
   const [agents, setAgents] = useState<Array<{ name: string; description: string; model?: string; builtin: boolean }>>([]);
   const [, setSubagents] = useState<Array<Record<string, unknown>>>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -38,24 +40,24 @@ export function AgentPanel() {
           <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">Agent</span>
         </div>
         <button onClick={() => setShowCreate(!showCreate)} className="text-xs text-muted hover:text-content">
-          {showCreate ? "取消" : "+ 新建"}
+          {showCreate ? t("common.cancel") : t("agent.newAgent")}
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3">
         {showCreate && (
           <div className="mb-4 p-3 bg-surface-2 rounded space-y-2">
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Agent 名称"
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("agent.namePlaceholder")}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-            <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="描述"
+            <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder={t("agent.descPlaceholder")}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-            <input value={newModel} onChange={(e) => setNewModel(e.target.value)} placeholder="模型 (可选)"
+            <input value={newModel} onChange={(e) => setNewModel(e.target.value)} placeholder={t("agent.modelPlaceholder")}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
-            <textarea value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder="System Prompt" rows={4}
+            <textarea value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("agent.promptPlaceholder")} rows={4}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none resize-none" />
             <button onClick={handleCreate} className="w-full px-3 py-1.5 text-white rounded text-sm"
               style={{ background: "var(--color-primary)" }}>
-              创建
+              {t("common.create")}
             </button>
           </div>
         )}
@@ -68,7 +70,7 @@ export function AgentPanel() {
               <div className="text-xs text-muted truncate">{agent.description}</div>
             </div>
             {agent.builtin ? (
-              <span className="text-xs px-1.5 py-0.5 rounded shrink-0" style={{ background: "var(--bg-tertiary)", color: "var(--text-muted)" }}>内置</span>
+              <span className="text-xs px-1.5 py-0.5 rounded shrink-0" style={{ background: "var(--bg-tertiary)", color: "var(--text-muted)" }}>{t("agent.builtin")}</span>
             ) : (
               <button onClick={async () => { await tauriDeleteAgent(agent.name); load(); }}
                 className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
