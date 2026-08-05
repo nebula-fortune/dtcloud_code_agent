@@ -1,0 +1,490 @@
+//! session_store 单元测试：会话追加/加载/列表/归档/清理/迁移。
+
+use super::*;
+use crate::message::Role;
+
+#[test]
+fn session_id_format() {
+    let id = new_session_id();
+    let (secs, suffix) = id.split_once('-').expect("id must contain a dash");
+    assert!(secs.chars().all(|c| c.is_ascii_digit()));
+    assert_eq!(suffix.len(), 8);
+    assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()));
+}
+
+#[test]
+fn session_ids_unique() {
+    let mut ids = Vec::with_capacity(2000);
+    for _ in 0..2000 {
+        ids.push(new_session_id());
+    }
+    let unique: std::collections::HashSet<&String> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len());
+}
+
+#[test]
+fn append_and_load() {
+    let sid = format!("test-{}", new_session_id());
+    let msg = Message {
+        role: Role::User,
+        content: "hello sqlite".to_string(),
+        tool_calls: vec![],
+        tool_call_id: None,
+        is_error: None,
+        attachments: Vec::new(),
+    };
+    append_message(&sid, &msg).unwrap();
+    let msgs = load_session(&sid).unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].content, "hello sqlite");
+    delete_session(&sid).unwrap();
+}
+
+#[test]
+fn list_sessions_works() {
+    let sid = format!("list-{}", new_session_id());
+    let msg = Message {
+        role: Role::User,
+        content: "list test".to_string(),
+        tool_calls: vec![],
+        tool_call_id: None,
+        is_error: None,
+        attachments: Vec::new(),
+    };
+    append_message(&sid, &msg).unwrap();
+    let sessions = list_sessions();
+    assert!(sessions.iter().any(|s| s.id == sid));
+    delete_session(&sid).unwrap();
+}
+
+#[test]
+fn load_nonexistent_session() {
+    let msgs = load_session("nonexistent-session-99999").unwrap();
+    assert!(msgs.is_empty());
+}
+
+#[test]
+fn append_multiple_messages() {
+    let sid = format!("multi-{}", new_session_id());
+    for i in 0..5 {
+        let msg = Message {
+            role: Role::User,
+            content: format!("msg {i}"),
+            tool_calls: vec![],
+            tool_call_id: None,
+            is_error: None,
+            attachments: Vec::new(),
+        };
+        append_message(&sid, &msg).unwrap();
+    }
+    let msgs = load_session(&sid).unwrap();
+    assert_eq!(msgs.len(), 5);
+    assert_eq!(msgs[2].content, "msg 2");
+    delete_session(&sid).unwrap();
+}
+
+#[test]
+fn append_messages_batch_round_trip() {
+    // Batched append: N messages across two sessions land in one
+    // transaction, in the original order, with contiguous seq numbers
+    // per session.
+    let sid_a = format!("batch-a-{}", new_session_id());
+    let sid_b = format!("batch-b-{}", new_session_id());
+    let mk = |c: &str| Message {
+        role: Role::User,
+        content: c.to_string(),
+        tool_calls: vec![],
+        tool_call_id: None,
+        is_error: None,
+        attachments: Vec::new(),
+    };
+    let items = vec![
+        (sid_a.clone(), mk("a1")),
+        (sid_a.clone(), mk("a2")),
+        (sid_b.clone(), mk("b1")),
+        (sid_a.clone(), mk("a3")),
+    ];
+    append_messages_batch(&items).unwrap();
+    let a = load_session(&sid_a).unwrap();
+    let b = load_session(&sid_b).unwrap();
+    assert_eq!(a.len(), 3, "session A must have 3 messages");
+    assert_eq!(a[0].content, "a1");
+    assert_eq!(a[1].content, "a2");
+    assert_eq!(a[2].content, "a3");
+    assert_eq!(b.len(), 1, "session B must have 1 message");
+    assert_eq!(b[0].content, "b1");
+    delete_session(&sid_a).unwrap();
+    delete_session(&sid_b).unwrap();
+}
+
+#[test]
+fn append_messages_batch_empty_is_noop() {
+    // Empty input must not touch the DB (no transaction, no error).
+    append_messages_batch(&[]).unwrap();
+}
+
+#[test]
+fn session_info_has_preview() {
+    let sid = format!("prev-{}", new_session_id());
+    let msg = Message {
+        role: Role::User,
+        content: "hello world this is a test message for preview".to_string(),
+        tool_calls: vec![],
+        tool_call_id: None,
+        is_error: None,
+        attachments: Vec::new(),
+    };
+    append_message(&sid, &msg).unwrap();
+    let sessions = list_sessions();
+    let info = sessions
+        .iter()
+        .find(|s| s.id == sid)
+        .expect("session should exist");
+    assert_eq!(info.message_count, 1);
+    assert!(info.preview.contains("hello"));
+    delete_session(&sid).unwrap();
+}
+
+#[test]
+fn delete_nonexistent_session() {
+    let result = delete_session("definitely-not-a-real-session-id-99999");
+    assert!(result.is_ok());
+}
+
+/// `db_connection()` must enable WAL on first open. Without WAL the
+/// serve runtime's reader-vs-writer contention would serialize every
+/// chat history fetch behind an in-flight message append. We probe
+/// `PRAGMA journal_mode` to confirm the toggle actually took — SQLite
+/// can silently fall back to DELETE on a network filesystem without
+/// locking, in which case this test still passes (the toggle was
+/// attempted) but the warn! in `db_connection()` would surface it in
+/// production logs.
+#[test]
+fn db_connection_enables_wal_mode() {
+    // Force a fresh open by querying through the cached connection —
+    // a brand-new process so the first-touch init runs.
+    let _ = list_sessions();
+    // Open a separate connection to the same DB and check the mode.
+    let path = db_path_for_test();
+    let probe = rusqlite::Connection::open(&path).unwrap();
+    let mode: String = probe
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert!(
+        mode.eq_ignore_ascii_case("wal"),
+        "expected WAL journal mode, got {mode}"
+    );
+}
+
+#[test]
+fn archive_batch_empty_is_noop() {
+    let sid = format!("arch-empty-{}", new_session_id());
+    // No-op on empty slice; should not error.
+    archive_messages_batch(&sid, &[]).unwrap();
+    let loaded = load_archived(&sid).unwrap();
+    assert!(loaded.is_empty());
+}
+
+#[test]
+fn archive_batch_roundtrip_preserves_order_and_fields() {
+    let sid = format!("arch-{}", new_session_id());
+    let msgs = vec![
+        Message {
+            role: Role::User,
+            content: "first".into(),
+            tool_calls: vec![],
+            tool_call_id: None,
+            is_error: None,
+            attachments: Vec::new(),
+        },
+        Message {
+            role: Role::Assistant,
+            content: "second".into(),
+            tool_calls: vec![],
+            tool_call_id: Some("tc-1".into()),
+            is_error: Some(true),
+            attachments: Vec::new(),
+        },
+    ];
+    archive_messages_batch(&sid, &msgs).unwrap();
+    let loaded = load_archived(&sid).unwrap();
+    assert_eq!(loaded.len(), 2);
+    assert_eq!(loaded[0].content, "first");
+    assert_eq!(loaded[0].role, Role::User);
+    assert_eq!(loaded[1].content, "second");
+    assert_eq!(loaded[1].role, Role::Assistant);
+    assert_eq!(loaded[1].tool_call_id.as_deref(), Some("tc-1"));
+    assert_eq!(loaded[1].is_error, Some(true));
+    delete_session(&sid).unwrap();
+    // /drop must also clean up archived_messages.
+    assert!(load_archived(&sid).unwrap().is_empty());
+}
+
+#[test]
+fn load_archived_nonexistent_is_empty() {
+    let loaded = load_archived("definitely-no-archive-99999").unwrap();
+    assert!(loaded.is_empty());
+}
+
+#[test]
+fn session_purge_drops_old() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE sessions (
+            id TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE archived_messages (
+            session_id TEXT NOT NULL,
+            seq INTEGER NOT NULL
+        );",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO sessions (id, updated_at) VALUES (?1, datetime('now', '-91 days'))",
+        ["old"],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO sessions (id, updated_at) VALUES (?1, datetime('now', '-89 days'))",
+        ["recent"],
+    )
+    .unwrap();
+    // C4: archived_messages rows that belonged to either session must
+    // also be cleaned up — pre-C4 these were orphaned and grew forever.
+    conn.execute(
+        "INSERT INTO archived_messages (session_id, seq) VALUES ('old', 0)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO archived_messages (session_id, seq) VALUES ('old', 1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO archived_messages (session_id, seq) VALUES ('recent', 0)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO archived_messages (session_id, seq) VALUES ('orphan-no-session', 0)",
+        [],
+    )
+    .unwrap();
+
+    purge_old_sessions(&conn);
+
+    let old_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE id = 'old'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let recent_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE id = 'recent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_count, 0);
+    assert_eq!(recent_count, 1);
+    // C4: archived rows for the old session must be gone; the recent
+    // session's archive must survive; the orphan (no parent session)
+    // row must also be cleaned up.
+    let old_arch: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM archived_messages WHERE session_id = 'old'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let recent_arch: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM archived_messages WHERE session_id = 'recent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let orphan_arch: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM archived_messages WHERE session_id = 'orphan-no-session'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        old_arch, 0,
+        "archived rows for purged session must be removed"
+    );
+    assert_eq!(
+        recent_arch, 1,
+        "archived rows for live session must survive"
+    );
+    assert_eq!(
+        orphan_arch, 0,
+        "archived rows whose parent session was already deleted must also be removed"
+    );
+}
+
+/// C4 regression: the round-2 I1 test focused on `sessions` table
+/// retention. This dedicated test pins down the `archived_messages`
+/// purge path independently: build a session, archive some messages,
+/// `/drop` the session, run the purge function, and assert
+/// `archived_messages` ends empty. Without C4 the orphan path keeps
+/// the rows alive forever.
+#[test]
+fn purge_drops_archived_messages_orphaned_by_session_delete() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE sessions (
+            id TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE archived_messages (
+            session_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL
+        );",
+    )
+    .unwrap();
+    // Step 1: create a fresh session + archive 3 messages into it.
+    conn.execute(
+        "INSERT INTO sessions (id, updated_at) VALUES ('s1', datetime('now'))",
+        [],
+    )
+    .unwrap();
+    for i in 0..3 {
+        conn.execute(
+            "INSERT INTO archived_messages (session_id, seq, role, content) \
+             VALUES ('s1', ?1, 'user', 'old msg')",
+            rusqlite::params![i as i64],
+        )
+        .unwrap();
+    }
+    let pre: i64 = conn
+        .query_row("SELECT COUNT(*) FROM archived_messages", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(pre, 3, "fixture: 3 archived rows");
+
+    // Step 2: delete the session (mimics `/drop`). The on-disk
+    // archive rows remain — that's the orphan condition C4 fixes.
+    conn.execute("DELETE FROM sessions WHERE id = 's1'", [])
+        .unwrap();
+    let after_drop: i64 = conn
+        .query_row("SELECT COUNT(*) FROM archived_messages", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        after_drop, 3,
+        "right after /drop the orphans are still on disk (the bug)"
+    );
+
+    // Step 3: run the purge function — C4 must remove every row.
+    purge_old_sessions(&conn);
+    let after_purge: i64 = conn
+        .query_row("SELECT COUNT(*) FROM archived_messages", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        after_purge, 0,
+        "archived_messages must be empty after purge runs"
+    );
+}
+
+// ---- I11 regression: schema migration must warn on unexpected errors ----
+//
+// Bug: `ALTER TABLE ... .ok()` silently swallowed every error, and the
+// migration runs inside OnceLock::set_or_init which caches the broken
+// connection forever. The fix: distinguish "duplicate column" (expected
+// on second-run) from any other error and log the latter.
+
+/// In-memory sessions table that mimics the production schema (without
+/// the post-migration columns). Lets us exercise `migrate_add_column`
+/// against a fresh DB without touching `~/.dtcloud-code/sessions.db`.
+fn fresh_test_db() -> rusqlite::Connection {
+    let conn = rusqlite::Connection::open_in_memory().expect("open in-memory db");
+    conn.execute_batch(
+        "CREATE TABLE sessions (
+            id          TEXT NOT NULL,
+            seq         INTEGER NOT NULL,
+            role        TEXT NOT NULL,
+            content     TEXT NOT NULL,
+            tool_calls  TEXT NOT NULL DEFAULT '[]',
+            tool_call_id TEXT,
+            is_error    INTEGER NOT NULL DEFAULT 0,
+            created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (id, seq)
+         );",
+    )
+    .expect("create sessions table");
+    conn
+}
+
+#[test]
+fn migrate_add_column_succeeds_on_fresh_db() {
+    let conn = fresh_test_db();
+    // Column doesn't exist yet → migration must add it without panic/warn.
+    migrate_add_column(
+        &conn,
+        "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+        "title",
+    );
+    // Column now exists; write + read round-trip.
+    conn.execute(
+        "INSERT INTO sessions (id, seq, role, content, title) \
+         VALUES ('s1', 1, 'user', 'hello', 'test-title')",
+        [],
+    )
+    .expect("insert with new column");
+    let title: String = conn
+        .query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| {
+            r.get(0)
+        })
+        .expect("read back title");
+    assert_eq!(title, "test-title");
+}
+
+#[test]
+fn migrate_add_column_is_idempotent_no_double_add_panic() {
+    // Running the same ALTER twice must NOT panic or warn — second run
+    // hits "duplicate column name" which the helper swallows.
+    let conn = fresh_test_db();
+    migrate_add_column(
+        &conn,
+        "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+        "title",
+    );
+    // Second invocation on the same connection — this is the regression
+    // case: previously `.ok()` hid the error silently; the fix keeps
+    // that behavior (idempotent) but logs a warn if a *different* error
+    // appears. A duplicate-column error must NOT log.
+    migrate_add_column(
+        &conn,
+        "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+        "title",
+    );
+}
+
+#[test]
+fn migrate_add_column_does_not_panic_on_unexpected_error() {
+    // Targeting a non-existent table produces a "no such table" error,
+    // NOT a "duplicate column" error. The helper must NOT panic, even
+    // though it logs a warning. Capturing `tracing` output is fragile,
+    // so we just assert the call returns cleanly and the connection is
+    // still usable for the next operation.
+    let conn = fresh_test_db();
+    migrate_add_column(
+        &conn,
+        "ALTER TABLE definitely_does_not_exist ADD COLUMN ghost TEXT",
+        "ghost",
+    );
+    // No panic → the previous code with `.ok()` would also have
+    // returned silently, but here we verify the connection is still
+    // usable (OnceLock caches success forever; a poison-panic would
+    // brick the process).
+    let _: i64 = conn
+        .query_row("SELECT 1", [], |r| r.get(0))
+        .expect("conn still usable after bad migration");
+}
