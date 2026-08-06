@@ -33,15 +33,14 @@ export function SearchPanel() {
   const [regexMode, setRegexMode] = useState(false);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
-  const rootPathRef = useRef("");
+  // rootPath 用 state：就绪后会触发搜索 effect 重跑，避免"用户在 rootPath 拿到前输入永远无结果"
+  const [rootPath, setRootPath] = useState("");
 
   const visibleResults = results.slice(0, MAX_RESULTS);
   const truncated = results.length > MAX_RESULTS;
 
   useEffect(() => {
-    tauriGetProjectPath().then((p) => {
-      rootPathRef.current = p;
-    });
+    tauriGetProjectPath().then(setRootPath).catch(() => {});
   }, []);
 
   // debounce 用 ref 持有 timer（之前每次渲染新建 debounce 实例，旧 timer
@@ -52,13 +51,13 @@ export function SearchPanel() {
   useEffect(() => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(() => {
-      if (!query.trim() || !rootPathRef.current) {
+      if (!query.trim() || !rootPath) {
         setResults([]);
         return;
       }
       const seq = ++reqSeq.current;
       setLoading(true);
-      tauriGlobalSearch(rootPathRef.current, query, caseSensitive, regexMode)
+      tauriGlobalSearch(rootPath, query, caseSensitive, regexMode)
         .then((res) => {
           if (seq === reqSeq.current) setResults(res);
         })
@@ -72,7 +71,7 @@ export function SearchPanel() {
     return () => {
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
-  }, [query, caseSensitive, regexMode]);
+  }, [query, caseSensitive, regexMode, rootPath]);
 
   return (
     <div className="flex flex-col h-full">
@@ -108,9 +107,9 @@ export function SearchPanel() {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {visibleResults.map((result, i) => (
+        {visibleResults.map((result) => (
           <div
-            key={i}
+            key={`${result.file}:${result.line}:${result.column}`}
             className="px-3 py-2 hover:bg-surface-2 cursor-pointer border-b border-border/50"
           >
             <div className="text-xs text-muted truncate">{result.file}:{result.line}</div>

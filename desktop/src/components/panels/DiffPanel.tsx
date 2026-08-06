@@ -1,11 +1,14 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitStatus, tauriGitDiff } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 import type { GitFile } from "../../types";
 
 export function DiffPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [changes, setChanges] = useState<GitFile[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diff, setDiff] = useState("");
@@ -14,14 +17,17 @@ export function DiffPanel() {
     try {
       const status = await tauriGitStatus();
       setChanges(status.files);
-      if (status.files.length > 0 && !selectedFile) {
-        const first = status.files[0];
-        if (first) setSelectedFile(first.path);
-      } else if (status.files.length === 0) {
-        setSelectedFile(null);
-        setDiff("");
-      }
-    } catch {}
+      // 首次加载或当前选中文件已不在变更列表里时，选第一个；不再读闭包里的 selectedFile
+      setSelectedFile((cur) => {
+        if (status.files.length === 0) return null;
+        const stillExists = cur && status.files.some((f) => f.path === cur);
+        if (stillExists) return cur;
+        return status.files[0]?.path ?? null;
+      });
+      if (status.files.length === 0) setDiff("");
+    } catch (e) {
+      toast(formatError(e, t("error.loadFailed")), "error");
+    }
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
@@ -81,7 +87,7 @@ export function DiffPanel() {
           {diff ? (
             <pre className="p-2 text-xs font-mono whitespace-pre">
               {diff.split("\n").map((line, i) => (
-                <div key={i} className={
+                <div key={`${i}:${line.slice(0, 16)}`} className={
                   line.startsWith("+") ? "text-success" :
                   line.startsWith("-") ? "" :
                   line.startsWith("@@") ? "text-primary" : "text-content-2"

@@ -35,6 +35,8 @@ export function useChat() {
   // rAF 合帧：text delta 先累积进 pendingTextRef，每帧最多一次 setCurrentAssistant，
   // 避免每个 chunk 都触发 ChatPanel 重渲 + 全量 renderMarkdown（O(N²)）。
   const pendingTextRef = useRef("");
+  // reasoning delta 同理合帧，避免高频思考过程输出每 chunk 都 setState
+  const pendingReasoningRef = useRef("");
   const rafIdRef = useRef<number | null>(null);
   // 卸载标志：rAF 回调在卸载后才触发时直接 no-op，避免对游离实例 setState。
   const isMountedRef = useRef(true);
@@ -73,15 +75,19 @@ export function useChat() {
       rafIdRef.current = null;
     }
     pendingTextRef.current = "";
+    pendingReasoningRef.current = "";
   }, []);
 
-  // text delta 合帧：同一帧内多个 chunk 合并成一次 setState。
+  // text/reasoning delta 合帧：同一帧内多个 chunk 合并成一次 setState。
   const scheduleFlush = useCallback(() => {
     if (rafIdRef.current !== null) return;
     rafIdRef.current = requestAnimationFrame(() => {
       rafIdRef.current = null;
       if (!isMountedRef.current) return;
       setCurrentAssistant(pendingTextRef.current);
+      if (pendingReasoningRef.current) {
+        setReasoning(pendingReasoningRef.current);
+      }
     });
   }, []);
 
@@ -296,7 +302,9 @@ export function useChat() {
               scheduleFlush();
               break;
             case "reasoning":
-              setReasoning((prev) => prev + event.data);
+              // 同 text：先累积进 ref，rAF 合帧统一 setState，避免高频思考输出每 chunk 重渲
+              pendingReasoningRef.current += event.data;
+              scheduleFlush();
               break;
             case "tool_call": {
               try {

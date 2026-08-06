@@ -283,8 +283,11 @@
     "truncated": "（显示前 500 条）"
   },
   "git": {
+    "title": "Git",
     "commitPlaceholder": "提交信息（Ctrl+Enter 提交）",
     "commit": "提交",
+    "committing": "提交中...",
+    "committed": "已提交",
     "refresh": "刷新",
     "branch": "分支",
     "commitHistory": "提交历史",

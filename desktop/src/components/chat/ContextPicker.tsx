@@ -15,21 +15,27 @@ export function ContextPicker({ onSelect, onClose }: Props) {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const rootPathRef = useRef("");
+  // 自增请求序号：丢弃过期请求结果，避免快速输入时慢响应覆盖新结果
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     inputRef.current?.focus();
+    const myId = ++reqSeqRef.current;
     tauriGetProjectPath().then((p) => {
       rootPathRef.current = p;
-      tauriSearchFiles(p, "").then(setResults).catch(() => {});
+      tauriSearchFiles(p, "")
+        .then((r) => { if (reqSeqRef.current === myId) setResults(r); })
+        .catch(() => {});
     });
   }, []);
 
   useEffect(() => {
     if (!query) return;
+    const myId = ++reqSeqRef.current;
     const timer = setTimeout(() => {
       if (rootPathRef.current) {
         tauriSearchFiles(rootPathRef.current, query)
-          .then(setResults)
+          .then((r) => { if (reqSeqRef.current === myId) setResults(r); })
           .catch(() => {});
       }
     }, 200);

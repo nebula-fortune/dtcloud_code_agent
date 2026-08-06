@@ -38,19 +38,20 @@ export function SoloPanel() {
             setSteps((prev) => [...prev, { title: event.data, status: "running" }]);
             break;
           case "step_done":
+            // 不可变更新：返回新数组 + 新对象；乱序事件（无 running 项）时跳过
             setSteps((prev) => {
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last) last.status = "done";
-              return next;
+              if (prev.length === 0) return prev;
+              return prev.map((s, idx) =>
+                idx === prev.length - 1 ? { ...s, status: "done" as const } : s
+              );
             });
             break;
           case "step_error":
             setSteps((prev) => {
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last) last.status = "error";
-              return next;
+              if (prev.length === 0) return prev;
+              return prev.map((s, idx) =>
+                idx === prev.length - 1 ? { ...s, status: "error" as const } : s
+              );
             });
             break;
           case "done":
@@ -131,7 +132,7 @@ export function SoloPanel() {
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("solo.steps")}</h3>
             <div className="space-y-1">
               {steps.map((step, i) => (
-                <div key={i} className="flex items-center gap-2 px-3 py-1.5 bg-surface-2 rounded">
+                <div key={`${i}:${step.title}`} className="flex items-center gap-2 px-3 py-1.5 bg-surface-2 rounded">
                   {step.status === "running" && <Icon name="loading" size={14} className="animate-spin text-primary shrink-0" />}
                   {step.status === "done" && (
                     <span className="shrink-0" style={{ color: "var(--color-success)" }}>

@@ -283,8 +283,11 @@
     "truncated": " (showing first 500)"
   },
   "git": {
+    "title": "Git",
     "commitPlaceholder": "Commit message (Ctrl+Enter to commit)",
     "commit": "Commit",
+    "committing": "Committing...",
+    "committed": "Committed",
     "refresh": "Refresh",
     "branch": "Branch",
     "commitHistory": "Commit history",

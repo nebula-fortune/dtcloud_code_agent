@@ -4,7 +4,15 @@ import { App } from "./App";
 import "./i18n";
 import "./styles.css";
 
-const savedTheme = localStorage.getItem("dtcloud-theme") || "dark";
+// 启动前同步设置主题，避免首帧闪烁。
+// localStorage 在隐私模式/被禁用/配额满时会抛 SecurityError，必须 try/catch 兜底，
+// 否则 createRoot 永不执行 → 白屏。
+let savedTheme = "dark";
+try {
+  savedTheme = localStorage.getItem("dtcloud-theme") || "dark";
+} catch {
+  // localStorage 不可用 — 走默认主题
+}
 document.documentElement.setAttribute("data-theme", savedTheme);
 
 createRoot(document.getElementById("app")!).render(

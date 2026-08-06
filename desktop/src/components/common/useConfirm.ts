@@ -39,7 +39,12 @@ export function useConfirm(): UseConfirmReturn {
 
   const confirm = useCallback((options: ConfirmOptions): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
-      setState({ ...options, open: true, resolve });
+      setState((prev) => {
+        // 关键：覆盖前先把上一次未结算的 confirm 以 false（取消）结算掉，
+        // 否则上一次 await 会永久挂起（promise 永不 settle），调用方逻辑卡死。
+        prev.resolve?.(false);
+        return { ...options, open: true, resolve };
+      });
     });
   }, []);
 

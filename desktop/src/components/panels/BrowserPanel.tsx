@@ -125,14 +125,16 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
 
       {/* Content area: iframe + console */}
       <div className="flex-1 flex min-h-0">
-        {/* Main iframe */}
+        {/* Main iframe.
+            不启用 allow-same-origin：同时开 allow-scripts + allow-same-origin 时，
+            iframe 内脚本可访问 top.document 并主动移除 sandbox，等于沙箱失效。
+            本面板允许导航任意 URL，故只保留 allow-scripts/forms/popups。 */}
         <iframe
           ref={iframeRef}
           src={url}
           className="flex-1 w-full bg-white"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          sandbox="allow-scripts allow-forms allow-popups"
           onLoad={() => addLog("info", t("browser.pageLoaded", { url }))}
-          onError={() => addLog("error", t("browser.loadFailed", { url }))}
         />
 
         {/* Console panel */}
@@ -162,7 +164,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
               )}
               {logs.map((msg, i) => (
                 <div
-                  key={i}
+                  key={`${i}:${msg.type}:${msg.text.slice(0, 20)}`}
                   className={`px-1 py-0.5 border-b border-border/30 cursor-pointer hover:bg-surface-3 ${
                     msg.type === "error" ? "text-red-400" : msg.type === "warn" ? "text-yellow-400" : "text-muted"
                   }`}

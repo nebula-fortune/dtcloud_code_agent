@@ -27,8 +27,13 @@ function resolve(theme: Theme): Resolved {
  */
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY) as Theme | null;
-    return saved || "dark";
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY) as Theme | null;
+      return saved || "dark";
+    } catch {
+      // localStorage 不可用（隐私模式 / 被禁用）— 走默认主题
+      return "dark";
+    }
   });
 
   // 应用到 <html data-theme>；初始也跑一次，避免依赖 effect 的异步闪烁
@@ -39,7 +44,11 @@ export function useTheme() {
   // 初次挂载立即应用（同步）
   useEffect(() => {
     apply(theme);
-    localStorage.setItem(STORAGE_KEY, theme);
+    try {
+      localStorage.setItem(STORAGE_KEY, theme);
+    } catch {
+      // localStorage 不可用，忽略
+    }
   }, [theme, apply]);
 
   // 监听系统主题变化（仅 system 模式下生效）

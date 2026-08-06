@@ -1,39 +1,58 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitInfo, tauriGitCommit } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 import type { GitInfo } from "../../types";
 
 export function GitPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [gitInfo, setGitInfo] = useState<GitInfo | null>(null);
   const [commitMsg, setCommitMsg] = useState("");
+  const [committing, setCommitting] = useState(false);
 
   const loadGit = async () => {
     try {
       const info = await tauriGitInfo();
       setGitInfo(info);
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.loadFailed")), "error");
+    }
   };
 
-  useEffect(() => {
-    loadGit();
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
+  useEffect(() => { loadGit(); }, []);
 
   const handleCommit = async () => {
-    if (!commitMsg.trim()) return;
+    if (!commitMsg.trim() || committing) return;
+    setCommitting(true);
     try {
       await tauriGitCommit(commitMsg);
       setCommitMsg("");
+      toast(t("git.committed"), "success");
       loadGit();
-    } catch {}
+    } catch (e) {
+      toast(formatError(e, t("error.operationFailed")), "error");
+    } finally {
+      setCommitting(false);
+    }
   };
 
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="git" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">Git</span>
+        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("git.title")}</span>
+        <button
+          onClick={loadGit}
+          aria-label={t("git.refresh")}
+          title={t("git.refresh")}
+          className="ml-auto text-muted hover:text-content"
+        >
+          <Icon name="refresh" size={14} />
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3">
@@ -47,8 +66,8 @@ export function GitPanel() {
         {gitInfo?.commits && gitInfo.commits.length > 0 && (
           <div className="space-y-2">
             <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("git.commitHistory")}</span>
-            {gitInfo.commits.slice(0, 20).map((commit, i) => (
-              <div key={i} className="text-xs bg-surface-2 rounded p-2">
+            {gitInfo.commits.slice(0, 20).map((commit) => (
+              <div key={commit.hash} className="text-xs bg-surface-2 rounded p-2">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-primary">{commit.hash.slice(0, 7)}</span>
                   <span className="text-muted">{commit.author}</span>
@@ -81,11 +100,11 @@ export function GitPanel() {
         />
         <button
           onClick={handleCommit}
-          disabled={!commitMsg.trim()}
-          className="mt-2 w-full px-3 py-1.5 text-white rounded text-sm font-medium disabled:opacity-50"
+          disabled={!commitMsg.trim() || committing}
+          className="mt-2 w-full px-3 py-1.5 text-white rounded text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
           style={{ background: "var(--color-primary)" }}
         >
-          {t("git.commit")}
+          {committing ? t("git.committing") : t("git.commit")}
         </button>
       </div>
     </div>

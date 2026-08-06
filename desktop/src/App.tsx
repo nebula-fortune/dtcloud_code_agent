@@ -355,7 +355,7 @@ function AppContent() {
                     ✕
                   </button>
                 </div>
-                <ErrorBoundary name={`Sidebar:${activeSidebar}`}>
+                <ErrorBoundary key={activeSidebar} name={`Sidebar:${activeSidebar}`}>
                   <Suspense fallback={<LoadingSkeleton />}>
                     {(() => {
                       switch (activeSidebar) {
@@ -421,7 +421,7 @@ function AppContent() {
                     ))}
                   </div>
                   <div className="h-[calc(100%-2.25rem)]">
-                    <ErrorBoundary name={`BottomPanel:${activeBottomPanel}`}>
+                    <ErrorBoundary key={activeBottomPanel} name={`BottomPanel:${activeBottomPanel}`}>
                       <Suspense fallback={<LoadingSkeleton />}>
                         {(() => {
                           switch (activeBottomPanel) {

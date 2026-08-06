@@ -15,6 +15,7 @@ export function AgentPanel() {
   const [newDesc, setNewDesc] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
   const [newModel, setNewModel] = useState("");
+  const [creating, setCreating] = useState(false);
 
   const load = async () => {
     try {
@@ -29,7 +30,8 @@ export function AgentPanel() {
   useEffect(() => { load(); }, []);
 
   const handleCreate = async () => {
-    if (!newName.trim()) return;
+    if (!newName.trim() || creating) return;
+    setCreating(true);
     try {
       await tauriCreateAgent(newName, newDesc, newPrompt, newModel || undefined);
       setNewName(""); setNewDesc(""); setNewPrompt(""); setNewModel("");
@@ -37,6 +39,8 @@ export function AgentPanel() {
       load();
     } catch (e) {
       toast(formatError(e, t("error.createFailed")), "error");
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -72,7 +76,8 @@ export function AgentPanel() {
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
             <textarea value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("agent.promptPlaceholder")} rows={4}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none resize-none" />
-            <button onClick={handleCreate} className="w-full px-3 py-1.5 text-white rounded text-sm"
+            <button onClick={handleCreate} disabled={creating || !newName.trim()}
+              className="w-full px-3 py-1.5 text-white rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ background: "var(--color-primary)" }}>
               {t("common.create")}
             </button>
