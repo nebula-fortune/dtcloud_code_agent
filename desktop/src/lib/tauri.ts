@@ -1,7 +1,43 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke as rawInvoke } from "@tauri-apps/api/core";
+import { listen as rawListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FileNode, GitInfo, GitStatus, SearchResult, ChatEvent, ModelConfig } from "../types";
+
+// ── Tauri 运行时检测 ──
+// 纯浏览器（无 Tauri 壳）里 __TAURI_INTERNALS__ 不存在，裸调用 invoke / listen 会抛
+// "Cannot read properties of undefined (reading 'transformCallback')"——
+// 这种内部错误对用户毫无意义。统一在此拦截，抛出带 code 标记的友好错误，
+// formatError() 会识别 code 返回本地化兜底文案，所有调用点自动获益。
+export const RUNTIME_UNAVAILABLE_CODE = "RUNTIME_UNAVAILABLE";
+
+function isTauriAvailable(): boolean {
+  return typeof window !== "undefined"
+    && !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+}
+
+function runtimeUnavailableError(): Error {
+  const err = new Error("Tauri runtime unavailable");
+  // 自定义 code 供 formatError 识别；保留英文 message 供日志/调试
+  (err as Error & { code?: string }).code = RUNTIME_UNAVAILABLE_CODE;
+  return err;
+}
+
+// 包裹后的 invoke：运行时缺失时直接 reject 友好错误，不进 Tauri 内部
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!isTauriAvailable()) {
+    return Promise.reject(runtimeUnavailableError());
+  }
+  return rawInvoke<T>(cmd, args);
+}
+
+// 包裹后的 listen：同上。事件订阅在浏览器里也会触发 transformCallback 注册。
+// 保持与 @tauri-apps/api/event 一致的事件对象透传，各 onXxx 自行解 payload。
+function listen<T>(event: string, handler: (payload: { payload: T }) => void): Promise<UnlistenFn> {
+  if (!isTauriAvailable()) {
+    return Promise.reject(runtimeUnavailableError());
+  }
+  return rawListen<T>(event, handler);
+}
 
 // ── File Operations ──
 export const tauriListDirectory = (path: string) =>

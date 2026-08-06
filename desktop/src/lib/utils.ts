@@ -7,7 +7,16 @@
  * @param e 任意 catch 到的值
  * @param fallback 没有可读信息时的兜底文案
  */
+// Tauri 运行时不可用时（纯浏览器、开发调试）的友好兜底文案。
+// 中英双语并列，因为此层无法访问 i18n（formatError 是纯函数，被 lib 早期加载）。
+const RUNTIME_UNAVAILABLE_TEXT =
+  "桌面运行时不可用，请在 DTCloud Code 桌面应用中打开此页面 / Desktop runtime unavailable — open in the DTCloud Code desktop app";
+
 export function formatError(e: unknown, fallback = "Operation failed"): string {
+  // 优先识别 Tauri 运行时缺失（code 标记），给出统一友好提示而非裸露内部错误
+  if (e && typeof e === "object" && (e as { code?: unknown }).code === "RUNTIME_UNAVAILABLE") {
+    return RUNTIME_UNAVAILABLE_TEXT;
+  }
   if (typeof e === "string") return e || fallback;
   if (e instanceof Error) return e.message || fallback;
   if (e && typeof e === "object") {
