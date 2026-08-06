@@ -588,6 +588,8 @@ mod tests {
             models: vec![],
             extra: Default::default(),
             model_alias: None,
+            context_window: None,
+            thinking: None,
         });
         merge_into(&mut base, overlay);
         assert_eq!(base.providers.len(), 1);
@@ -809,9 +811,15 @@ model = "m1"
         // HOME at an empty dir, so `load_or_auto`'s `apply_to_env()` call
         // cannot re-populate them. No further setup needed.
         let result = load_or_auto(None);
+        // 无 env key 时返回预置 provider 模板（见 default_provider_templates），
+        // 但所有模板都必须是无 key 的——不存在"凭空可用"的 provider。
         assert!(
-            result.providers.is_empty(),
-            "expected no providers when no env vars set"
+            !result.providers.is_empty(),
+            "expected preset provider templates when no env vars set"
+        );
+        assert!(
+            result.providers.iter().all(|p| p.api_key.is_empty()),
+            "preset templates must not carry any api_key"
         );
     }
 
@@ -824,9 +832,10 @@ model = "m1"
         // without the env-var scan picking up any other provider.
         std::env::set_var("DEEPSEEK_API_KEY", "***");
         let result = load_or_auto(None);
+        // 占位符 '***' 不得被当成真 key：最终只能是无 key 的预置模板。
         assert!(
-            result.providers.is_empty(),
-            "placeholder '***' must be skipped"
+            result.providers.iter().all(|p| p.api_key.is_empty()),
+            "placeholder '***' must be skipped, no provider may carry it as key"
         );
         drop(env);
     }
