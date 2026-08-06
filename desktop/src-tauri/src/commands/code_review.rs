@@ -3,12 +3,26 @@
 use tauri::{AppHandle, Emitter};
 
 /// 智能代码审查：获取当前 diff，发送给 AI 审查。
+///
+/// 事件协议（review-event）：`status` 进度 / `chunk` 结果正文 /
+/// `done` 完成 / `error` 失败。所有出口（成功/失败/异常）都有对应事件。
 #[tauri::command]
 pub async fn code_review(app: AppHandle) -> Result<(), String> {
+    if let Err(e) = run_code_review(&app).await {
+        let _ = app.emit(
+            "review-event",
+            serde_json::json!({ "event_type": "error", "data": e }),
+        );
+    }
+    Ok(())
+}
+
+async fn run_code_review(app: &AppHandle) -> Result<(), String> {
     // 获取 diff
-    let diff_output = std::process::Command::new("git")
+    let diff_output = tokio::process::Command::new("git")
         .args(["diff"])
         .output()
+        .await
         .map_err(|e| format!("git diff 失败: {e}"))?;
 
     let diff = if diff_output.status.success() {
@@ -18,9 +32,10 @@ pub async fn code_review(app: AppHandle) -> Result<(), String> {
     };
 
     // 也获取 staged diff
-    let staged_output = std::process::Command::new("git")
+    let staged_output = tokio::process::Command::new("git")
         .args(["diff", "--cached"])
         .output()
+        .await
         .ok();
 
     let staged = if let Some(o) = staged_output {
@@ -37,7 +52,7 @@ pub async fn code_review(app: AppHandle) -> Result<(), String> {
         // 没有未提交的 diff，直接返回提示
         let _ = app.emit(
             "review-event",
-            serde_json::json!({ "event_type": "result", "data": "没有检测到代码变更（git diff 为空）。请先修改代码后再审查。" }),
+            serde_json::json!({ "event_type": "chunk", "data": "没有检测到代码变更（git diff 为空）。请先修改代码后再审查。" }),
         );
         let _ = app.emit(
             "review-event",
@@ -168,7 +183,7 @@ pub async fn code_review(app: AppHandle) -> Result<(), String> {
 
     let _ = app.emit(
         "review-event",
-        serde_json::json!({ "event_type": "result", "data": review }),
+        serde_json::json!({ "event_type": "chunk", "data": review }),
     );
     let _ = app.emit(
         "review-event",

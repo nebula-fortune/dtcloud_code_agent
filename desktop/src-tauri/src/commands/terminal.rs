@@ -47,13 +47,14 @@ pub async fn terminal_create(app: AppHandle, cwd: Option<String>) -> Result<u32,
         id,
         TerminalProcess {
             stdin: Arc::clone(&stdin),
-            child,
+            child: Arc::clone(&child),
         },
     );
 
     // 后台读取 stdout 并发到前端
     let app_clone = app.clone();
     let id_clone = id;
+    let child_clone = Arc::clone(&child);
     tokio::spawn(async move {
         let mut reader = stdout;
         let mut buf = [0u8; 4096];
@@ -69,6 +70,16 @@ pub async fn terminal_create(app: AppHandle, cwd: Option<String>) -> Result<u32,
                 }
                 Err(_) => break,
             }
+        }
+        // stdout EOF 说明 shell 已自行退出（用户敲 exit 等）：从注册表移除
+        // 并回收子进程，否则条目和僵尸进程会永久残留（此前只有
+        // terminal_kill 路径会清理）。此后 terminal_kill 对该 id 是 no-op。
+        if TERMINAL_PROCESSES.write().await.remove(&id_clone).is_some() {
+            let _ = child_clone.lock().await.wait().await;
+            let _ = app_clone.emit(
+                "terminal-exit",
+                serde_json::json!({ "id": id_clone }),
+            );
         }
     });
 

@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { useTranslation } from "react-i18next";
 import * as monaco from "monaco-editor";
 import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
@@ -7,38 +7,51 @@ import { Icon } from "../common/Icons";
 import { EditorEmptyState } from "./EditorEmptyState";
 import type { EditorTab } from "../../types";
 
+export interface CodeEditorHandle {
+  /** 从 Monaco model 读实时内容（model 才是编辑中的真相，tab.content 只是初始快照）。 */
+  getContent: (path: string) => string | null;
+}
+
 interface CodeEditorProps {
   tabs: EditorTab[];
   activeTabPath: string | null;
   onTabSwitch: (path: string) => void;
   onTabClose: (path: string) => void;
-  onContentChange: (path: string, content: string) => void;
+  /** 内容变化时只上报 dirty（内容留在 Monaco model，不再每次按键全量上传）。 */
+  onDirty: (path: string) => void;
   onSave?: (path: string) => void;
   onSaveError?: (path: string) => void;
 }
 
-export function CodeEditor({
+export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor({
   tabs,
   activeTabPath,
   onTabSwitch,
   onTabClose,
-  onContentChange,
+  onDirty,
   onSave,
   onSaveError,
-}: CodeEditorProps) {
+}, ref) {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoModels = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const [completionLoading, setCompletionLoading] = useState(false);
   const { t } = useTranslation();
 
+  useImperativeHandle(ref, () => ({
+    getContent: (path: string) =>
+      monacoModels.current.get(path)?.getValue() ?? null,
+  }), []);
+
   // 用 ref 持有最新回调，避免回调引用变化触发 Monaco 重建（重建代价极大）。
   const onSaveRef = useRef(onSave);
   const onSaveErrorRef = useRef(onSaveError);
+  const onDirtyRef = useRef(onDirty);
   useEffect(() => {
     onSaveRef.current = onSave;
     onSaveErrorRef.current = onSaveError;
-  }, [onSave, onSaveError]);
+    onDirtyRef.current = onDirty;
+  }, [onSave, onSaveError, onDirty]);
 
   // Initialize Monaco（只在挂载时执行一次）
   useEffect(() => {
@@ -129,9 +142,16 @@ export function CodeEditor({
       }
     });
 
+    // 拷贝到局部变量供 cleanup 使用（ref.current 在 cleanup 时已可能变化）。
+    const models = monacoModels.current;
     return () => {
+      // 卸载时连 model 一起释放，否则 monacoModels 里的 model 永久泄漏。
       editorRef.current?.dispose();
       editorRef.current = null;
+      for (const [, model] of models) {
+        model.dispose();
+      }
+      models.clear();
     };
   }, []);
 
@@ -163,17 +183,18 @@ export function CodeEditor({
     }
   }, [activeTabPath]);
 
-  // Content change listener
+  // Content change listener：只标 dirty，不把整个文件字符串塞进 React state
+  // （旧实现每个按键都 getValue() 全量上传 → App 整棵树重渲染）。
   useEffect(() => {
     if (!editorRef.current) return;
     const disposable = editorRef.current.onDidChangeModelContent(() => {
       const model = editorRef.current?.getModel();
       if (model && activeTabPath) {
-        onContentChange(activeTabPath, model.getValue());
+        onDirtyRef.current(activeTabPath);
       }
     });
     return () => disposable.dispose();
-  }, [activeTabPath, onContentChange]);
+  }, [activeTabPath]);
 
   if (tabs.length === 0) {
     return <EditorEmptyState />;
@@ -236,4 +257,4 @@ export function CodeEditor({
       <div ref={containerRef} className="flex-1 min-h-0" />
     </div>
   );
-}
+});

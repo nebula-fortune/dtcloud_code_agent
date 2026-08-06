@@ -10,6 +10,24 @@ pub struct SshConfig {
     pub name: String,
 }
 
+/// SSH 配置存储目录：基于用户主目录的固定路径（`~/.dtcloud-code/ssh`），
+/// 不依赖进程 CWD。与 config crate 的 `dtcloud_data_dir()` 路径保持一致。
+fn ssh_config_dir() -> Result<std::path::PathBuf, String> {
+    let home = crate::commands::config::home_str();
+    if home.is_empty() {
+        return Err("无法确定用户主目录（$HOME / %USERPROFILE% 均未设置）".into());
+    }
+    Ok(std::path::PathBuf::from(home).join(".dtcloud-code").join("ssh"))
+}
+
+/// 校验配置名，防止路径穿越（`../`、绝对路径等）。
+fn validate_config_name(name: &str) -> Result<(), String> {
+    if name.contains('/') || name.contains('\\') || name.contains("..") || name.is_empty() {
+        return Err("无效的配置名称".to_string());
+    }
+    Ok(())
+}
+
 /// 测试 SSH 连接。
 #[tauri::command]
 pub async fn ssh_test(
@@ -26,7 +44,7 @@ pub async fn ssh_test(
 
     let output = if let Some(ref pwd) = password {
         // 密码认证：使用 sshpass
-        std::process::Command::new("sshpass")
+        tokio::process::Command::new("sshpass")
             .args([
                 "-p",
                 pwd,
@@ -42,12 +60,13 @@ pub async fn ssh_test(
                 "ok",
             ])
             .output()
+            .await
             .map_err(|e| {
                 format!("SSH 执行失败: {e}（如需密码认证，请先安装 sshpass: apt install sshpass）")
             })?
     } else {
         // 密钥认证
-        std::process::Command::new("ssh")
+        tokio::process::Command::new("ssh")
             .args([
                 "-p",
                 &port.to_string(),
@@ -60,6 +79,7 @@ pub async fn ssh_test(
                 "ok",
             ])
             .output()
+            .await
             .map_err(|e| format!("SSH 执行失败: {e}（请确保已安装 ssh 客户端）"))?
     };
 
@@ -92,7 +112,7 @@ pub async fn ssh_exec(
     } else {
         format!("{user}@{host}")
     };
-    let output = std::process::Command::new("ssh")
+    let output = tokio::process::Command::new("ssh")
         .args([
             "-p",
             &port.to_string(),
@@ -102,6 +122,7 @@ pub async fn ssh_exec(
             &command,
         ])
         .output()
+        .await
         .map_err(|e| format!("SSH 执行失败: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -117,8 +138,11 @@ pub async fn ssh_exec(
 /// 保存 SSH 配置。
 #[tauri::command]
 pub async fn ssh_save(name: String, host: String, port: u16, user: String) -> Result<(), String> {
-    let dir = ".dtcloud-code/ssh";
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败: {e}"))?;
+    validate_config_name(&name)?;
+    let dir = ssh_config_dir()?;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("创建目录失败: {e}"))?;
     let config = SshConfig {
         host,
         port,
@@ -126,21 +150,21 @@ pub async fn ssh_save(name: String, host: String, port: u16, user: String) -> Re
         name: name.clone(),
     };
     let json = serde_json::to_string_pretty(&config).map_err(|e| format!("序列化失败: {e}"))?;
-    std::fs::write(format!("{dir}/{name}.json"), json).map_err(|e| format!("保存失败: {e}"))?;
+    tokio::fs::write(dir.join(format!("{name}.json")), json)
+        .await
+        .map_err(|e| format!("保存失败: {e}"))?;
     Ok(())
 }
 
 /// 删除 SSH 配置。
 #[tauri::command]
 pub async fn ssh_delete(name: String) -> Result<(), String> {
-    // 防止路径遍历攻击
-    if name.contains('/') || name.contains('\\') || name.contains("..") || name.is_empty() {
-        return Err("无效的配置名称".to_string());
-    }
-    let dir = ".dtcloud-code/ssh";
-    let path = format!("{dir}/{name}.json");
-    if std::path::Path::new(&path).exists() {
-        std::fs::remove_file(&path).map_err(|e| format!("删除失败: {e}"))?;
+    validate_config_name(&name)?;
+    let path = ssh_config_dir()?.join(format!("{name}.json"));
+    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        tokio::fs::remove_file(&path)
+            .await
+            .map_err(|e| format!("删除失败: {e}"))?;
     }
     Ok(())
 }
@@ -148,16 +172,21 @@ pub async fn ssh_delete(name: String) -> Result<(), String> {
 /// 列出已保存的 SSH 配置。
 #[tauri::command]
 pub async fn ssh_list() -> Result<Vec<SshConfig>, String> {
-    let dir = ".dtcloud-code/ssh";
-    let mut configs = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            if let Ok(content) = std::fs::read_to_string(entry.path()) {
-                if let Ok(cfg) = serde_json::from_str::<SshConfig>(&content) {
-                    configs.push(cfg);
+    let dir = ssh_config_dir()?;
+    // 目录遍历 + 文件读取是同步阻塞 IO，移出 tokio worker。
+    tokio::task::spawn_blocking(move || {
+        let mut configs = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if let Ok(content) = std::fs::read_to_string(entry.path()) {
+                    if let Ok(cfg) = serde_json::from_str::<SshConfig>(&content) {
+                        configs.push(cfg);
+                    }
                 }
             }
         }
-    }
-    Ok(configs)
+        Ok::<_, String>(configs)
+    })
+    .await
+    .map_err(|e| format!("读取 SSH 配置失败: {e}"))?
 }

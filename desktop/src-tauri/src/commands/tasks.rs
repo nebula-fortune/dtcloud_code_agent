@@ -45,7 +45,7 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
 
     let _ = app.emit(
         "task-event",
-        serde_json::json!({ "event_type": "created", "id": id, "title": title }),
+        serde_json::json!({ "event_type": "created", "id": id, "title": title, "status": "running" }),
     );
 
     // 后台运行 AI 任务
@@ -63,7 +63,7 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
                 let _ = app_clone.emit(
                     "task-event",
                     serde_json::json!({
-                        "event_type": "error", "id": task_id, "data": e
+                        "event_type": "error", "id": task_id, "status": "error", "data": e
                     }),
                 );
                 return;
@@ -105,7 +105,7 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
                         let _ = app_fwd.emit(
                             "task-event",
                             serde_json::json!({
-                                "event_type": "done", "id": fwd_id, "result": text
+                                "event_type": "done", "id": fwd_id, "status": "done", "result": text
                             }),
                         );
                     }
@@ -113,7 +113,7 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
                         let _ = app_fwd.emit(
                             "task-event",
                             serde_json::json!({
-                                "event_type": "error", "id": fwd_id, "data": e
+                                "event_type": "error", "id": fwd_id, "status": "error", "data": e
                             }),
                         );
                     }
@@ -127,18 +127,25 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
         let _ = app_clone.emit(
             "task-event",
             serde_json::json!({
-                "event_type": "progress", "id": task_id, "progress": 0.3
+                "event_type": "progress", "id": task_id, "status": "running", "progress": 0.3
             }),
         );
 
-        let _ = agent.run(&task_prompt).await;
+        let agent_result = agent.run(&task_prompt).await;
         let _ = forwarder.await;
 
-        update_task_status(&task_id, "done", 1.0).await;
+        // agent 失败时终态为 error，否则 done（StreamEvent::Error 已发过
+        // error 事件，这里对齐内存态与最终 progress 事件）。
+        let (final_status, detail) = match &agent_result {
+            Ok(()) => ("done", None),
+            Err(e) => ("error", Some(format!("{e}"))),
+        };
+        update_task_status(&task_id, final_status, 1.0).await;
         let _ = app_clone.emit(
             "task-event",
             serde_json::json!({
-                "event_type": "progress", "id": task_id, "progress": 1.0
+                "event_type": "progress", "id": task_id, "status": final_status, "progress": 1.0,
+                "data": detail.unwrap_or_default(),
             }),
         );
     });

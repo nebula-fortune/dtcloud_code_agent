@@ -12,13 +12,6 @@ pub struct FileNode {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-pub struct ChatMessage {
-    pub role: String,
-    pub content: String,
-    pub id: String,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
 pub struct ToolEvent {
     pub event_type: String,
     pub data: String,
@@ -34,6 +27,10 @@ pub struct AppState {
     pub session_id: Mutex<String>,
     pub initialized: Mutex<bool>,
     pub mcp_manager: Mutex<dtcloud_code_plugin::process::McpProcessManager>,
+    /// 当前 chat turn 的取消令牌。agent 每次 chat_send 重建，
+    /// 创建后把 `agent.cancel_token()` 存到这里；`chat_cancel` 触发它。
+    /// CancellationToken clone 之间共享状态，无需持有 agent 本体。
+    pub chat_cancel_token: Mutex<tokio_util::sync::CancellationToken>,
 }
 
 impl Default for AppState {
@@ -44,6 +41,7 @@ impl Default for AppState {
             session_id: Mutex::new(String::new()),
             initialized: Mutex::new(false),
             mcp_manager: Mutex::new(dtcloud_code_plugin::process::McpProcessManager::new()),
+            chat_cancel_token: Mutex::new(tokio_util::sync::CancellationToken::new()),
         }
     }
 }

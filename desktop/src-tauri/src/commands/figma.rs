@@ -5,11 +5,29 @@ use tauri::{AppHandle, Emitter};
 /// 将 Figma 设计 URL 发送给 AI，生成代码。
 ///
 /// 接收 Figma 文件/Frame URL，用 AI 解析设计并生成对应的代码。
+///
+/// 事件协议（figma-event）：`status` 进度 / `chunk` 结果正文 /
+/// `done` 完成 / `error` 失败。所有出口（成功/失败/异常）都有对应事件。
 #[tauri::command]
 pub async fn figma_to_code(
     app: AppHandle,
     figma_url: String,
     framework: String,
+    component_only: bool,
+) -> Result<(), String> {
+    if let Err(e) = run_figma_to_code(&app, &figma_url, &framework, component_only).await {
+        let _ = app.emit(
+            "figma-event",
+            serde_json::json!({ "event_type": "error", "data": e }),
+        );
+    }
+    Ok(())
+}
+
+async fn run_figma_to_code(
+    app: &AppHandle,
+    figma_url: &str,
+    framework: &str,
     component_only: bool,
 ) -> Result<(), String> {
     // 验证 URL
@@ -84,7 +102,7 @@ pub async fn figma_to_code(
          ```{fw_ext}\n// 生成的代码\n```\n\n\
          如果无法直接访问 Figma URL，请根据常见的 Figma 设计模式，\n\
          生成一个通用的、美观的 {framework} 组件/页面模板。",
-        fw_ext = match framework.as_str() {
+        fw_ext = match framework {
             "vue" => "vue",
             "react" => "tsx",
             "html" => "html",
@@ -139,7 +157,7 @@ pub async fn figma_to_code(
 
     let _ = app.emit(
         "figma-event",
-        serde_json::json!({ "event_type": "result", "data": code }),
+        serde_json::json!({ "event_type": "chunk", "data": code }),
     );
     let _ = app.emit(
         "figma-event",

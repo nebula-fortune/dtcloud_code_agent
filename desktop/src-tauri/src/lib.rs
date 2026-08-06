@@ -47,7 +47,6 @@ pub fn run() {
             // AI 聊天
             commands::chat_send,
             commands::chat_cancel,
-            commands::chat_history,
             // 模型配置
             commands::get_model_config,
             commands::set_model_config,

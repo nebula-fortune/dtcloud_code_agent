@@ -6,15 +6,25 @@ use std::path::Path;
 #[tauri::command]
 pub async fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
     let path = Path::new(&path);
-    if !path.is_dir() {
+    let is_dir = tokio::fs::metadata(path)
+        .await
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
+    if !is_dir {
         return Err(format!("不是目录: {}", path.display()));
     }
 
     let mut nodes: Vec<FileNode> = Vec::new();
-    let entries = std::fs::read_dir(path).map_err(|e| format!("读取目录失败: {e}"))?;
+    let mut entries = tokio::fs::read_dir(path)
+        .await
+        .map_err(|e| format!("读取目录失败: {e}"))?;
 
-    for entry in entries.flatten() {
-        let file_type = entry.file_type().ok();
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|e| format!("读取目录项失败: {e}"))?
+    {
+        let file_type = entry.file_type().await.ok();
         let name = entry.file_name().to_string_lossy().to_string();
 
         if name.starts_with('.') {
@@ -47,7 +57,9 @@ pub async fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
 
 #[tauri::command]
 pub async fn read_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {e}"))
+    tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("读取文件失败: {e}"))
 }
 
 /// 删除文件或目录。
@@ -55,22 +67,32 @@ pub async fn read_file(path: String) -> Result<String, String> {
 pub async fn delete_file(path: String) -> Result<(), String> {
     let p = Path::new(&path);
     if p.is_dir() {
-        std::fs::remove_dir_all(p).map_err(|e| format!("删除目录失败: {e}"))
+        tokio::fs::remove_dir_all(p)
+            .await
+            .map_err(|e| format!("删除目录失败: {e}"))
     } else {
-        std::fs::remove_file(p).map_err(|e| format!("删除文件失败: {e}"))
+        tokio::fs::remove_file(p)
+            .await
+            .map_err(|e| format!("删除文件失败: {e}"))
     }
 }
 
 /// 重命名/移动文件。
 #[tauri::command]
 pub async fn rename_file(old_path: String, new_path: String) -> Result<(), String> {
-    std::fs::rename(&old_path, &new_path).map_err(|e| format!("重命名失败: {e}"))
+    tokio::fs::rename(&old_path, &new_path)
+        .await
+        .map_err(|e| format!("重命名失败: {e}"))
 }
 
 #[tauri::command]
 pub async fn write_file(path: String, content: String) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("创建目录失败: {e}"))?;
     }
-    std::fs::write(&path, content).map_err(|e| format!("写入文件失败: {e}"))
+    tokio::fs::write(&path, content)
+        .await
+        .map_err(|e| format!("写入文件失败: {e}"))
 }

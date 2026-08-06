@@ -5,8 +5,6 @@ import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
 import { ContextPicker } from "./ContextPicker";
 import { Icon } from "../common/Icons";
-import { LoadingSkeleton } from "../common/LoadingSkeleton";
-import { renderMarkdown } from "../../lib/markdown";
 
 interface ChatPanelProps {
   onSendReady?: (send: (msg: string) => void) => void;
@@ -17,7 +15,6 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   const {
     messages,
     streaming,
-    historyLoading,
     currentAssistant,
     reasoning,
     toolAnnotations,
@@ -100,16 +97,12 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
       )}
 
       <div ref={chatRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-        {historyLoading ? (
-          <LoadingSkeleton message={t("chat.loadingHistory")} />
-        ) : (
-          <>
-            {messages.map((msg) => (
-              <MessageBubble key={msg.id} message={msg} />
-            ))}
+        {messages.map((msg) => (
+          <MessageBubble key={msg.id} message={msg} />
+        ))}
 
-            {streaming && (
-              <div className="flex flex-col gap-2">
+        {streaming && (
+          <div className="flex flex-col gap-2">
                 {/* 思考状态指示器 */}
                 <div className="flex items-center gap-2 text-xs text-muted px-0.5">
                   <span className="relative flex w-2 h-2">
@@ -167,7 +160,8 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                   </div>
                 )}
 
-                {/* 流式输出 */}
+                {/* 流式输出：流式期间渲染纯文本（rAF 合帧后的快照），
+                    流结束后消息落库由 MessageBubble 一次性 renderMarkdown */}
                 {currentAssistant && (
                   <div className="flex items-start gap-2 px-0.5 animate-slideUp">
                     <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold"
@@ -178,10 +172,9 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                     <div className="rounded-xl px-4 py-3 max-w-[80%] text-content"
                       style={{ background: "var(--bg-surface)", border: "1px solid var(--border-light)", boxShadow: "var(--shadow-sm)" }}
                     >
-                      <div
-                        className="md-content max-w-none"
-                        dangerouslySetInnerHTML={{ __html: renderMarkdown(currentAssistant) }}
-                      />
+                      <div className="md-content max-w-none whitespace-pre-wrap break-words">
+                        {currentAssistant}
+                      </div>
                       <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse" style={{ background: "var(--color-primary)" }} />
                     </div>
                   </div>
@@ -202,8 +195,6 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                 </div>
               </div>
             )}
-          </>
-        )}
       </div>
 
       {showContextPicker && (

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import type { Message } from "../../types";
 import { renderMarkdown } from "../../lib/markdown";
@@ -6,7 +7,9 @@ interface Props {
   message: Message;
 }
 
-export function MessageBubble({ message }: Props) {
+// memo + 自定义比较：消息落库后内容不再变化，流式期间 rAF 合帧引发的
+// ChatPanel 重渲染不应让每条历史气泡重跑 renderMarkdown（O(N²) 源头之一）。
+export const MessageBubble = memo(function MessageBubble({ message }: Props) {
   const { t } = useTranslation();
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
@@ -67,4 +70,8 @@ export function MessageBubble({ message }: Props) {
       )}
     </div>
   );
-}
+}, (prev, next) =>
+  prev.message.id === next.message.id &&
+  prev.message.content === next.message.content &&
+  prev.message.role === next.message.role
+);

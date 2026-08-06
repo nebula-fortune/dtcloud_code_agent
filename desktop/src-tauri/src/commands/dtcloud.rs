@@ -58,12 +58,13 @@ pub async fn dtcloud_create_module(
         r#"# -*- coding: utf-8 -*-
 from dtcloud import models, fields
 
+
 class {ClassName}(models.Model):
     _name = '{dot}'
     _description = '{mod}'
 
     name = fields.Char(string='Name', required=True)
-"#, ClassName = module_name, dot = dot_name, mod = module_name
+"#, ClassName = to_pascal_case(&module_name), dot = dot_name, mod = module_name
     );
     std::fs::write(
         base.join("models").join(format!("{module_name}.py")),
@@ -73,18 +74,18 @@ class {ClassName}(models.Model):
 
     let view_xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<odoo>
-    <record id="view_{mod}_tree" model="ir.ui.view">
-        <field name="name">{mod}.tree</field>
+<dtcloud>
+    <record id="view_{mod}_list" model="ir.ui.view">
+        <field name="name">{mod}.list</field>
         <field name="model">{dot}</field>
-        <field name="arch" type="xml"><tree><field name="name"/></tree></field>
+        <field name="arch" type="xml"><list><field name="name"/></list></field>
     </record>
     <record id="view_{mod}_form" model="ir.ui.view">
         <field name="name">{mod}.form</field>
         <field name="model">{dot}</field>
         <field name="arch" type="xml"><form><sheet><group><field name="name"/></group></sheet></form></field>
     </record>
-</odoo>
+</dtcloud>
 "#, mod = module_name, dot = dot_name
     );
     std::fs::write(
@@ -108,6 +109,21 @@ class {ClassName}(models.Model):
     .map_err(|e| format!("{e}"))?;
 
     Ok(base.display().to_string())
+}
+
+/// 模块名转 PascalCase 类名（`library_book` → `LibraryBook`）。
+fn to_pascal_case(snake: &str) -> String {
+    snake
+        .split('_')
+        .filter(|seg| !seg.is_empty())
+        .map(|seg| {
+            let mut chars = seg.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect()
 }
 
 /// 解析 DTCloud 模块的 manifest。

@@ -12,6 +12,7 @@ import { ChatPanel } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
 import { EditorEmptyState } from "./components/editor/EditorEmptyState";
 import { CommandPalette, type AppCommand } from "./components/panels/CommandPalette";
+import type { CodeEditorHandle } from "./components/editor/CodeEditor";
 
 // 非默认面板：懒加载，减少首屏包体积（FileExplorer / ChatPanel 为默认视图，保持同步加载）
 // CodeEditor 携带约 3.2MB 的 Monaco 代码块，首次打开文件时才加载；无打开文件时渲染 EditorEmptyState
@@ -139,6 +140,8 @@ function AppContent() {
   const [bottomPanelHeight, setBottomPanelHeight] = useState(288);
   // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
   const chatSendRef = useRef<((msg: string) => void) | null>(null);
+  // CodeEditor 实例句柄：保存命令从这里取 Monaco model 的实时内容。
+  const codeEditorRef = useRef<CodeEditorHandle | null>(null);
 
   // ── 自更新状态 ──
   // updateInfo: 后台自动检查的发现结果；null=未检查/不支持平台，{available:false}=已是最新
@@ -200,9 +203,11 @@ function AppContent() {
     });
   }, [t]);
 
-  const handleContentChange = useCallback((path: string, content: string) => {
+  // 内容变化只标 dirty：编辑中的内容以 Monaco model 为准（见 CodeEditor），
+  // 不再每次按键把整个文件字符串拷进 React state 触发全 App 重渲染。
+  const handleDirty = useCallback((path: string) => {
     setTabs((prev) =>
-      prev.map((t) => (t.path === path ? { ...t, content, dirty: true } : t))
+      prev.map((t) => (t.path === path && !t.dirty ? { ...t, dirty: true } : t))
     );
   }, []);
 
@@ -219,7 +224,9 @@ function AppContent() {
       const tab = tabsRef.current.find((item) => item.path === activeTabPathRef.current);
       if (!tab) return;
       try {
-        await tauriWriteFile(tab.path, tab.content);
+        // 实时内容在 Monaco model 里；编辑器未挂载（不应发生）时回退 tab 快照。
+        const content = codeEditorRef.current?.getContent(tab.path) ?? tab.content;
+        await tauriWriteFile(tab.path, content);
         setTabs((prev) => prev.map((item) => (item.path === tab.path ? { ...item, dirty: false } : item)));
         toast(t("app.fileSaved"), "success");
       } catch (e) {
@@ -379,11 +386,12 @@ function AppContent() {
               ) : (
                 <Suspense fallback={<LoadingSkeleton />}>
                   <CodeEditor
+                    ref={codeEditorRef}
                     tabs={tabs}
                     activeTabPath={activeTabPath}
                     onTabSwitch={setActiveTabPath}
                     onTabClose={handleTabClose}
-                    onContentChange={handleContentChange}
+                    onDirty={handleDirty}
                     onSave={handleSave}
                     onSaveError={handleSaveError}
                   />

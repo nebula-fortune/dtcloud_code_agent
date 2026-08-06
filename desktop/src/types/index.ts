@@ -71,12 +71,14 @@ export interface GitStatus {
   current_diff: string;
 }
 
+// 与 src-tauri global_search.rs 的 SearchResult 字段一一对应。
 export interface SearchResult {
-  path: string;
+  file: string;
   line: number;
   column: number;
-  match: string;
-  context: string;
+  text: string;
+  before: string;
+  after: string;
 }
 
 export interface ProviderConfig {

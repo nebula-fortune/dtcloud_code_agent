@@ -9,7 +9,14 @@ use std::path::Path;
 /// 递归扫描目录，返回匹配的文件（排除 .git/node_modules/target 等）。
 #[tauri::command]
 pub async fn search_files(root_path: String, query: String) -> Result<Vec<FileNode>, String> {
-    let root = Path::new(&root_path);
+    // 全项目递归扫描在大仓库下可达数百 ms，包 spawn_blocking 避免阻塞 async worker。
+    tokio::task::spawn_blocking(move || search_files_blocking(&root_path, &query))
+        .await
+        .map_err(|e| format!("搜索任务失败: {e}"))?
+}
+
+fn search_files_blocking(root_path: &str, query: &str) -> Result<Vec<FileNode>, String> {
+    let root = Path::new(root_path);
     if !root.is_dir() {
         return Err(format!("不是目录: {root_path}"));
     }

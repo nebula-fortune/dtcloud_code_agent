@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
-import { debounce } from "../../lib/utils";
 import type { SearchResult } from "../../types";
 
 function highlightMatch(text: string, query: string, caseSensitive: boolean): ReactNode {
@@ -45,25 +44,34 @@ export function SearchPanel() {
     });
   }, []);
 
-  const doSearch = debounce(async (q: string) => {
-    if (!q.trim() || !rootPathRef.current) {
-      setResults([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await tauriGlobalSearch(rootPathRef.current, q, caseSensitive, regexMode);
-      setResults(res);
-    } catch {
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
-  }, 300);
+  // debounce 用 ref 持有 timer（之前每次渲染新建 debounce 实例，旧 timer
+  // 永远清不掉，等于没防抖）；reqSeq 防止慢的旧响应覆盖新结果。
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reqSeq = useRef(0);
 
   useEffect(() => {
-    doSearch(query);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- doSearch 为 debounce 包装，故意不列入依赖
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      if (!query.trim() || !rootPathRef.current) {
+        setResults([]);
+        return;
+      }
+      const seq = ++reqSeq.current;
+      setLoading(true);
+      tauriGlobalSearch(rootPathRef.current, query, caseSensitive, regexMode)
+        .then((res) => {
+          if (seq === reqSeq.current) setResults(res);
+        })
+        .catch(() => {
+          if (seq === reqSeq.current) setResults([]);
+        })
+        .finally(() => {
+          if (seq === reqSeq.current) setLoading(false);
+        });
+    }, 300);
+    return () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    };
   }, [query, caseSensitive, regexMode]);
 
   return (
@@ -105,8 +113,8 @@ export function SearchPanel() {
             key={i}
             className="px-3 py-2 hover:bg-surface-2 cursor-pointer border-b border-border/50"
           >
-            <div className="text-xs text-muted truncate">{result.path}:{result.line}</div>
-            <div className="text-sm text-content-2 font-mono truncate mt-0.5">{highlightMatch(result.context.trim(), query, caseSensitive)}</div>
+            <div className="text-xs text-muted truncate">{result.file}:{result.line}</div>
+            <div className="text-sm text-content-2 font-mono truncate mt-0.5">{highlightMatch(result.text.trim(), query, caseSensitive)}</div>
           </div>
         ))}
         {results.length === 0 && query && (

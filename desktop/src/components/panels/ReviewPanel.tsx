@@ -8,6 +8,7 @@ export function ReviewPanel() {
   const { t } = useTranslation();
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState("");
+  const [error, setError] = useState("");
   const unlistenRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -17,16 +18,23 @@ export function ReviewPanel() {
   const handleReview = async () => {
     setRunning(true);
     setResult("");
+    setError("");
     try {
-      const unlisten = await onReviewEvent((data) => {
-        if (data === "__DONE__") {
-          setRunning(false);
-          if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
-        } else if (data === "__ERROR__") {
-          setRunning(false);
-          if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
-        } else {
-          setResult((prev) => prev + data);
+      // 契约：payload = {"event_type": "chunk|done|error", "data": "..."}
+      const unlisten = await onReviewEvent((event) => {
+        switch (event.event_type) {
+          case "chunk":
+            setResult((prev) => prev + event.data);
+            break;
+          case "done":
+            setRunning(false);
+            if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
+            break;
+          case "error":
+            setError(event.data);
+            setRunning(false);
+            if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
+            break;
         }
       });
       unlistenRef.current = unlisten;
@@ -49,15 +57,28 @@ export function ReviewPanel() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
-        {result ? (
-          <div className="md-content text-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(result) }} />
-        ) : (
-          <div className="flex items-center justify-center h-full text-muted text-sm">
-            <div className="text-center">
-              <Icon name="review" size={32} className="mx-auto mb-2 opacity-50" />
-              <p>{t("review.empty")}</p>
-            </div>
+        {error && (
+          <div className="mb-3 px-3 py-2 rounded text-sm"
+            style={{ background: "var(--color-danger-light)", color: "var(--color-danger)" }}>
+            {error}
           </div>
+        )}
+        {result ? (
+          running ? (
+            // 流式期间渲染纯文本，避免每个 chunk 全量 renderMarkdown（O(N²)）
+            <pre className="text-sm text-content whitespace-pre-wrap break-words font-sans">{result}</pre>
+          ) : (
+            <div className="md-content text-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(result) }} />
+          )
+        ) : (
+          !error && (
+            <div className="flex items-center justify-center h-full text-muted text-sm">
+              <div className="text-center">
+                <Icon name="review" size={32} className="mx-auto mb-2 opacity-50" />
+                <p>{t("review.empty")}</p>
+              </div>
+            </div>
+          )
         )}
       </div>
     </div>

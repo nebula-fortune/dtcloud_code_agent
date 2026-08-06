@@ -32,9 +32,6 @@ export const tauriChatSend = (message: string) =>
 export const tauriChatCancel = () =>
   invoke<void>("chat_cancel");
 
-export const tauriChatHistory = () =>
-  invoke<Array<{ role: string; content: string }>>("chat_history");
-
 // ── Terminal ──
 export const tauriTerminalCreate = (cwd?: string) =>
   invoke<number>("terminal_create", { cwd: cwd ?? null });
@@ -230,8 +227,16 @@ export const tauriDtcloudParseManifest = (modulePath: string) =>
   invoke<Record<string, unknown>>("dtcloud_parse_manifest", { modulePath });
 
 // ── Additional Event Listeners ──
-export function onReviewEvent(handler: (data: string) => void): Promise<UnlistenFn> {
-  return listen<string>("review-event", (e) => handler(e.payload));
+// 面板流式事件统一契约：后端 emit JSON 对象 {"event_type": "...", "data": "..."}。
+// Review/Figma：event_type 为 "chunk"（追加文本）/ "done" / "error"。
+// Tasks：扁平对象 {"event_type","id","status":"running|done|error",...}（无 data 包装）。
+export interface PanelStreamEvent {
+  event_type: string;
+  data: string;
+}
+
+export function onReviewEvent(handler: (event: PanelStreamEvent) => void): Promise<UnlistenFn> {
+  return listen<PanelStreamEvent>("review-event", (e) => handler(e.payload));
 }
 
 export function onSpecEvent(handler: (data: string) => void): Promise<UnlistenFn> {
@@ -246,16 +251,16 @@ export function onSoloEvent(handler: (data: { event_type: string; data: string }
   return listen<{ event_type: string; data: string }>("solo-event", (e) => handler(e.payload));
 }
 
-export function onTaskEvent(handler: (data: { id: string; status: string; title: string }) => void): Promise<UnlistenFn> {
-  return listen<{ id: string; status: string; title: string }>("task-event", (e) => handler(e.payload));
+export function onTaskEvent(handler: (event: PanelStreamEvent) => void): Promise<UnlistenFn> {
+  return listen<PanelStreamEvent>("task-event", (e) => handler(e.payload));
 }
 
 export function onSubagentEvent(handler: (data: string) => void): Promise<UnlistenFn> {
   return listen<string>("subagent-event", (e) => handler(e.payload));
 }
 
-export function onFigmaEvent(handler: (data: string) => void): Promise<UnlistenFn> {
-  return listen<string>("figma-event", (e) => handler(e.payload));
+export function onFigmaEvent(handler: (event: PanelStreamEvent) => void): Promise<UnlistenFn> {
+  return listen<PanelStreamEvent>("figma-event", (e) => handler(e.payload));
 }
 
 // ── Window Controls ──

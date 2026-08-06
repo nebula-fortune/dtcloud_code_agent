@@ -15,7 +15,6 @@ export function SoloPanel() {
   const [plan, setPlan] = useState("");
   const [steps, setSteps] = useState<SoloStep[]>([]);
   const [running, setRunning] = useState(false);
-  const [output, setOutput] = useState("");
   const unlistenRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -27,7 +26,6 @@ export function SoloPanel() {
     setRunning(true);
     setPlan("");
     setSteps([]);
-    setOutput("");
 
     try {
       const unlisten = await onSoloEvent((event) => {
@@ -35,11 +33,10 @@ export function SoloPanel() {
           case "plan":
             setPlan((prev) => prev + event.data);
             break;
-          case "step_start": {
-            const step = JSON.parse(event.data);
-            setSteps((prev) => [...prev, { title: step.title, status: "running" }]);
+          case "step_start":
+            // step_start 的 data 是纯文本步骤标题（如 "步骤 1"），不是 JSON
+            setSteps((prev) => [...prev, { title: event.data, status: "running" }]);
             break;
-          }
           case "step_done":
             setSteps((prev) => {
               const next = [...prev];
@@ -55,9 +52,6 @@ export function SoloPanel() {
               if (last) last.status = "error";
               return next;
             });
-            break;
-          case "output":
-            setOutput((prev) => prev + event.data);
             break;
           case "done":
             setRunning(false);
@@ -122,7 +116,12 @@ export function SoloPanel() {
         {plan && (
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("solo.plan")}</h3>
-            <div className="md-content p-3 bg-surface-2 rounded text-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(plan) }} />
+            {running ? (
+              // 流式期间渲染纯文本，结束后才一次性 renderMarkdown
+              <pre className="p-3 bg-surface-2 rounded text-sm text-content whitespace-pre-wrap break-words font-sans">{plan}</pre>
+            ) : (
+              <div className="md-content p-3 bg-surface-2 rounded text-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(plan) }} />
+            )}
           </div>
         )}
 
@@ -149,14 +148,6 @@ export function SoloPanel() {
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        {/* Output */}
-        {output && (
-          <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("solo.output")}</h3>
-            <pre className="p-3 bg-base rounded text-xs text-content-2 font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">{output}</pre>
           </div>
         )}
       </div>

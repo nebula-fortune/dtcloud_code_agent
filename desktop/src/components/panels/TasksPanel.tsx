@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
@@ -17,7 +17,6 @@ export function TasksPanel() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
-  const unlistenRef = useRef<(() => void) | null>(null);
 
   const load = async () => {
     try { setTasks(await tauriListTasks()); }
@@ -26,15 +25,26 @@ export function TasksPanel() {
 
   useEffect(() => {
     load();
-    const setup = async () => {
-      const unlisten = await onTaskEvent((data) => {
-        // 注意：map 回调参数命名避免与 i18n 的 t 同名遮蔽
-        setTasks((prev) => prev.map((task) => (task.id === data.id ? { ...task, status: data.status } : task)));
-      });
-      unlistenRef.current = unlisten;
-    };
-    setup();
-    return () => { if (unlistenRef.current) unlistenRef.current(); };
+    // cancelled 标志：onTaskEvent 是 Promise，若组件在 resolve 前卸载，
+    // 必须保证后续拿到的 unlisten 立刻被调用，避免监听器永久残留。
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    onTaskEvent((event) => {
+      // 契约：后端 emit 扁平对象 {"event_type","id","status":"running|done|error",...}
+      const payload = event as unknown as { id?: string; status?: string };
+      if (!payload.id || !payload.status) return;
+      // 注意：map 回调参数命名避免与 i18n 的 t 同名遮蔽
+      setTasks((prev) => prev.map((task) => (task.id === payload.id ? { ...task, status: payload.status! } : task)));
+    }).then((un) => {
+      if (cancelled) {
+        un();
+      } else {
+        unlisten = un;
+      }
+    }).catch(() => {
+      // 监听注册失败：忽略，任务列表仍可通过手动刷新加载
+    });
+    return () => { cancelled = true; unlisten?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   }, []);
 

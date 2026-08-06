@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act, waitFor } from "@testing-library/react";
+import { renderHook, act } from "@testing-library/react";
 
 // ── Mock tauri 模块（含 invoke 和 listen）──
 // 测试覆盖：斜杠命令精确解析、流式消息合并、stop 保存部分输出、cancel 调用。
@@ -11,7 +11,6 @@ let chatCancelMock: ReturnType<typeof vi.fn>;
 vi.mock("../../lib/tauri", () => ({
   tauriChatSend: (...args: unknown[]) => chatSendMock(...args),
   tauriChatCancel: (...args: unknown[]) => chatCancelMock(...args),
-  tauriChatHistory: async () => [],
   onChatEvent: async (handler: ChatHandler) => {
     capturedChatHandler = handler;
     return () => { capturedChatHandler = null; };
@@ -36,7 +35,6 @@ beforeEach(() => {
 describe("useChat - 斜杠命令精确解析", () => {
   it("/modeling 不应被识别为 /model 命令", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     await act(async () => {
       await result.current.send("/modeling something");
@@ -49,7 +47,6 @@ describe("useChat - 斜杠命令精确解析", () => {
 
   it("/model 精确匹配并切换", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     await act(async () => {
       await result.current.send("/model deepseek/deepseek-chat");
@@ -64,7 +61,6 @@ describe("useChat - 斜杠命令精确解析", () => {
 
   it("/clear 清空对话", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     await act(async () => {
       await result.current.send("/clear");
@@ -78,7 +74,6 @@ describe("useChat - 斜杠命令精确解析", () => {
 
   it("/help 显示帮助", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     await act(async () => {
       await result.current.send("/help");
@@ -92,7 +87,6 @@ describe("useChat - 斜杠命令精确解析", () => {
 describe("useChat - 流式消息合并", () => {
   it("text 事件累加到 currentAssistant，done 落库为消息", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     await act(async () => {
       // send 内部会注册 onChatEvent handler
@@ -105,6 +99,10 @@ describe("useChat - 流式消息合并", () => {
     act(() => {
       capturedChatHandler!({ event_type: "text", data: "Hello " });
       capturedChatHandler!({ event_type: "text", data: "World" });
+    });
+    // text delta 走 rAF 合帧，flush 一帧后 currentAssistant 才更新
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r));
     });
     expect(result.current.currentAssistant).toBe("Hello World");
     expect(result.current.streaming).toBe(true);
@@ -123,7 +121,6 @@ describe("useChat - 流式消息合并", () => {
 
   it("error 事件添加错误消息并结束流式", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     await act(async () => {
       await result.current.send("hi");
@@ -140,7 +137,6 @@ describe("useChat - 流式消息合并", () => {
 describe("useChat - stop 保存部分输出", () => {
   it("调用 stop 时把已收到的片段作为 assistant 消息保存（带 [已取消]）", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     await act(async () => {
       await result.current.send("写一段代码");
@@ -162,7 +158,6 @@ describe("useChat - stop 保存部分输出", () => {
 
   it("stop 时若无任何片段，不添加空 assistant 消息", async () => {
     const { result } = renderHook(() => useChat());
-    await waitFor(() => expect(result.current.historyLoading).toBe(false));
 
     const before = result.current.messages.length;
     await act(async () => {

@@ -1,7 +1,7 @@
 //! AI 聊天命令。
 
 use crate::commands::agent_components::ensure_initialized;
-use crate::commands::state::{AppState, ChatMessage, ToolEvent};
+use crate::commands::state::{AppState, ToolEvent};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
@@ -263,6 +263,10 @@ pub async fn chat_send(
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
         .with_chunk_sender(tx);
 
+    // 存取消令牌：chat_cancel 触发它，core 的 turn 循环 / 流式读取 /
+    // 工具执行路径都会响应该 token（CancellationToken clone 共享状态）。
+    *state.chat_cancel_token.lock().await = agent.cancel_token();
+
     // 设置沙箱
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
@@ -278,22 +282,30 @@ pub async fn chat_send(
             let (event_type, data) = match &event {
                 StreamEvent::TextDelta(t) => ("text", t.clone()),
                 StreamEvent::ReasoningDelta(t) => ("reasoning", t.clone()),
-                StreamEvent::ToolCall { name, .. } => ("tool_call", name.clone()),
+                // 工具事件 data 统一为 JSON 字符串（对齐 webui 的
+                // stream_event_to_sse 格式），前端按 JSON 解析。
+                StreamEvent::ToolCall { name, .. } => (
+                    "tool_call",
+                    serde_json::json!({ "name": name }).to_string(),
+                ),
                 StreamEvent::ToolResult {
                     name,
                     success,
                     result,
                     ..
                 } => {
-                    let s = if *success {
-                        // 按字符(非字节)截断到 80 个字符，避免在多字节 UTF-8
-                        // 字符中间切断导致 panic（中文/emoji 工具结果）。
-                        let r: String = result.chars().take(80).collect();
-                        format!("{name} — {r}")
-                    } else {
-                        format!("{name} 失败")
-                    };
-                    ("tool_result", s)
+                    // 按字符(非字节)截断到 80 个字符，避免在多字节 UTF-8
+                    // 字符中间切断导致 panic（中文/emoji 工具结果）。
+                    let summary: String = result.chars().take(80).collect();
+                    (
+                        "tool_result",
+                        serde_json::json!({
+                            "name": name,
+                            "success": success,
+                            "summary": summary,
+                        })
+                        .to_string(),
+                    )
                 }
                 StreamEvent::Done => ("done", String::new()),
                 StreamEvent::Error(e) => ("error", e.clone()),
@@ -326,7 +338,18 @@ pub async fn chat_send(
 
     match result {
         Ok(()) => Ok(()),
-        Err(dtcloud_code_core::error::CoreError::Cancelled) => Ok(()),
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+            // 取消路径：agent 不会自发 StreamEvent::Done，补一个 done 事件
+            // 让前端退出加载态。
+            let _ = app.emit(
+                "chat-event",
+                ToolEvent {
+                    event_type: "done".into(),
+                    data: String::new(),
+                },
+            );
+            Ok(())
+        }
         Err(e) => {
             let _ = app.emit(
                 "chat-event",
@@ -340,14 +363,10 @@ pub async fn chat_send(
     }
 }
 
-/// 取消当前 AI 对话（占位——agent 每次重建，无法跨调用取消）。
+/// 取消当前 AI 对话：触发 chat_send 存入 AppState 的取消令牌，
+/// core 的 agent 循环 / 流式读取 / 工具执行会响应并中止当前 turn。
 #[tauri::command]
-pub async fn chat_cancel() -> Result<(), String> {
+pub async fn chat_cancel(state: State<'_, AppState>) -> Result<(), String> {
+    state.chat_cancel_token.lock().await.cancel();
     Ok(())
-}
-
-/// 获取聊天历史（占位）。
-#[tauri::command]
-pub async fn chat_history() -> Result<Vec<ChatMessage>, String> {
-    Ok(Vec::new())
 }

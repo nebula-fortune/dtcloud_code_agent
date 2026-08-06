@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SearchResult {
@@ -22,11 +22,26 @@ pub async fn global_search(
     case_sensitive: bool,
     regex_mode: bool,
 ) -> Result<Vec<SearchResult>, String> {
-    let root = Path::new(&root_path);
+    let root = PathBuf::from(&root_path);
     if !root.is_dir() {
         return Err(format!("不是目录: {root_path}"));
     }
 
+    // 目录遍历 + 全文读取是同步阻塞 IO，移出 tokio worker。
+    tokio::task::spawn_blocking(move || {
+        Ok::<_, String>(run_search(&root, &root_path, &query, case_sensitive, regex_mode))
+    })
+    .await
+    .map_err(|e| format!("搜索任务失败: {e}"))?
+}
+
+fn run_search(
+    root: &Path,
+    root_path: &str,
+    query: &str,
+    case_sensitive: bool,
+    regex_mode: bool,
+) -> Vec<SearchResult> {
     let mut results: Vec<SearchResult> = Vec::new();
     let max_results = 200;
     let query_lower = query.to_lowercase();
@@ -36,7 +51,7 @@ pub async fn global_search(
         "yaml", "yml", "toml", "sh", "go", "java", "c", "cpp", "h", "sql", "txt",
     ];
 
-    let mut queue: VecDeque<std::path::PathBuf> = VecDeque::new();
+    let mut queue: VecDeque<PathBuf> = VecDeque::new();
     queue.push_back(root.to_path_buf());
 
     while let Some(dir) = queue.pop_front() {
@@ -83,61 +98,58 @@ pub async fn global_search(
                         if results.len() >= max_results {
                             break;
                         }
-                        let matched = if case_sensitive {
+                        // find 返回字节偏移；命中位置同时用于匹配判定与列计算。
+                        let col_byte = if case_sensitive {
                             if regex_mode {
-                                simple_regex_match(line, &query)
+                                if simple_regex_match(line, query) {
+                                    line.find(query).unwrap_or(0)
+                                } else {
+                                    continue;
+                                }
                             } else {
-                                line.contains(&query)
+                                match line.find(query) {
+                                    Some(pos) => pos,
+                                    None => continue,
+                                }
                             }
                         } else {
+                            let line_lower = line.to_lowercase();
                             if regex_mode {
-                                simple_regex_match(&line.to_lowercase(), &query_lower)
+                                if simple_regex_match(&line_lower, &query_lower) {
+                                    line_lower.find(&query_lower).unwrap_or(0)
+                                } else {
+                                    continue;
+                                }
                             } else {
-                                line.to_lowercase().contains(&query_lower)
+                                match line_lower.find(&query_lower) {
+                                    Some(pos) => pos,
+                                    None => continue,
+                                }
                             }
                         };
-                        if matched {
-                            let col = if case_sensitive {
-                                line.find(&query).unwrap_or(0)
-                            } else {
-                                line.to_lowercase().find(&query_lower).unwrap_or(0)
-                            };
-                            // 提取前后文
-                            let chars: Vec<char> = line.chars().collect();
-                            let col_char = chars
-                                .iter()
-                                .take(col)
-                                .map(|c| *c)
-                                .collect::<String>()
-                                .chars()
-                                .count();
-                            let before: String = chars
-                                .iter()
-                                .rev()
-                                .skip(chars.len().saturating_sub(col_char))
-                                .take(30)
-                                .copied()
-                                .collect::<Vec<_>>()
-                                .iter()
-                                .rev()
-                                .collect();
-                            let after: String = chars.iter().skip(col_char).take(60).collect();
-                            results.push(SearchResult {
-                                file: file_path.replace(&format!("{}/", root_path), ""),
-                                line: (line_num + 1) as u32,
-                                column: col as u32 + 1,
-                                text: line.trim().to_string(),
-                                before,
-                                after,
-                            });
-                        }
+                        // col_byte 是匹配起始的字节偏移（必为 char 边界），
+                        // 列号/前后文都按字符计算，中文行才不会错位。
+                        let col_char = line[..col_byte].chars().count();
+                        let chars: Vec<char> = line.chars().collect();
+                        let before_start = col_char.saturating_sub(30);
+                        let before: String = chars[before_start..col_char].iter().collect();
+                        let after_end = (col_char + 60).min(chars.len());
+                        let after: String = chars[col_char..after_end].iter().collect();
+                        results.push(SearchResult {
+                            file: file_path.replace(&format!("{root_path}/"), ""),
+                            line: (line_num + 1) as u32,
+                            column: col_char as u32 + 1,
+                            text: line.trim().to_string(),
+                            before,
+                            after,
+                        });
                     }
                 }
             }
         }
     }
 
-    Ok(results)
+    results
 }
 
 /// 简单的正则匹配（仅支持 .* 和基础字符）。
@@ -147,4 +159,24 @@ fn simple_regex_match(text: &str, pattern: &str) -> bool {
         return true;
     }
     text.contains(&cleaned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_and_context_use_char_offsets_for_cjk() {
+        // 中文前缀行：字节偏移远大于字符偏移，修复前 column/before/after 全错。
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, "你好世界 target 出现\n").unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        let results = run_search(tmp.path(), &root, "target", true, false);
+        assert_eq!(results.len(), 1);
+        let r = &results[0];
+        assert_eq!(r.column, 6, "列号应为字符偏移+1（4 个汉字 + 空格后）");
+        assert_eq!(r.before, "你好世界 ");
+        assert!(r.after.starts_with("target"), "after 应从匹配处开始: {}", r.after);
+    }
 }

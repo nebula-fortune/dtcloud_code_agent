@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import {
   tauriChatSend,
   tauriChatCancel,
-  tauriChatHistory,
   onChatEvent,
   tauriReadFile,
   tauriGetModelConfig,
@@ -20,7 +19,6 @@ export function useChat() {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(true);
   const [currentAssistant, setCurrentAssistant] = useState("");
   const [reasoning, setReasoning] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
@@ -34,6 +32,12 @@ export function useChat() {
   // streamingRef / assistantTextRef：让 stop() 等回调始终读取最新值，依赖稳定。
   const streamingRef = useRef(false);
   const assistantTextRef = useRef("");
+  // rAF 合帧：text delta 先累积进 pendingTextRef，每帧最多一次 setCurrentAssistant，
+  // 避免每个 chunk 都触发 ChatPanel 重渲 + 全量 renderMarkdown（O(N²)）。
+  const pendingTextRef = useRef("");
+  const rafIdRef = useRef<number | null>(null);
+  // 卸载标志：rAF 回调在卸载后才触发时直接 no-op，避免对游离实例 setState。
+  const isMountedRef = useRef(true);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -61,9 +65,30 @@ export function useChat() {
     streamingRef.current = streaming;
   }, [streaming]);
 
+  // 取消未执行的合帧 flush 并清空缓冲。流结束/取消/卸载时都必须调用，
+  // 否则已排队的 rAF 会用过期文本覆盖清空后的 currentAssistant。
+  const cancelPendingFlush = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingTextRef.current = "";
+  }, []);
+
+  // text delta 合帧：同一帧内多个 chunk 合并成一次 setState。
+  const scheduleFlush = useCallback(() => {
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      if (!isMountedRef.current) return;
+      setCurrentAssistant(pendingTextRef.current);
+    });
+  }, []);
+
   // 统一的流式会话清理：done / error / catch / stop 都调用它，避免重复粘贴且互斥不严的 bug。
   // `assistantFinal`：若提供，则把该文本作为 assistant 消息落库（用于 stop 场景追加 *[已取消]*）。
   const cleanupStream = useCallback((assistantFinal?: () => string | null) => {
+    cancelPendingFlush();
     if (assistantFinal) {
       const finalText = assistantFinal();
       if (finalText && finalText.trim()) {
@@ -85,38 +110,19 @@ export function useChat() {
       unlistenRef.current = null;
     }
     sendingRef.current = false;
-  }, [stopTimer]);
+  }, [stopTimer, cancelPendingFlush]);
 
+  // 卸载清理：停计时器、取消未执行的合帧 flush、注销流式监听。
   useEffect(() => {
-    const loadHistory = async () => {
-      try {
-        const history = await tauriChatHistory();
-        const msgs: Message[] = [];
-        let id = 0;
-        for (const msg of history) {
-          if (msg.content.trim()) {
-            const role = msg.role === "user" || msg.role === "assistant" ? msg.role : "tool";
-            msgs.push({ role, content: msg.content, id: `h-${++id}` });
-          }
-        }
-        if (msgs.length > 0) {
-          // 用累计 id 而非 msgs.length，避免后续过滤导致 id 复用
-          msgId.current = id;
-          setMessages(msgs);
-        }
-      } catch (e) {
-        console.warn("[useChat] loadHistory failed", e);
-      } finally {
-        setHistoryLoading(false);
-      }
-    };
-    loadHistory();
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       stopTimer();
+      cancelPendingFlush();
       unlistenRef.current?.();
       unlistenRef.current = null;
     };
-  }, [stopTimer]);
+  }, [stopTimer, cancelPendingFlush]);
 
   const send = useCallback(
     async (text: string, contextFiles?: string[]) => {
@@ -272,6 +278,7 @@ export function useChat() {
       setMessages((prev) => [...prev, userMsg]);
       setStreaming(true);
       streamingRef.current = true;
+      cancelPendingFlush();
       setCurrentAssistant("");
       assistantTextRef.current = "";
       setReasoning("");
@@ -285,7 +292,8 @@ export function useChat() {
           switch (event.event_type) {
             case "text":
               assistantTextRef.current += event.data;
-              setCurrentAssistant(assistantTextRef.current);
+              pendingTextRef.current = assistantTextRef.current;
+              scheduleFlush();
               break;
             case "reasoning":
               setReasoning((prev) => prev + event.data);
@@ -295,8 +303,9 @@ export function useChat() {
                 const toolData = JSON.parse(event.data) as { name?: string };
                 annotations.push({ label: toolData.name || t("chat.streaming.toolCall"), type: "call" });
                 setToolAnnotations([...annotations]);
-              } catch {
-                // 后端异常数据不应中断整个流式会话。
+              } catch (e) {
+                // 后端异常数据不应中断整个流式会话，但至少要留下日志。
+                console.warn("[useChat] bad tool_call payload:", event.data, e);
               }
               break;
             }
@@ -309,8 +318,9 @@ export function useChat() {
                   success: toolData.success,
                 });
                 setToolAnnotations([...annotations]);
-              } catch {
-                // 后端异常数据不应中断整个流式会话。
+              } catch (e) {
+                // 后端异常数据不应中断整个流式会话，但至少要留下日志。
+                console.warn("[useChat] bad tool_result payload:", event.data, e);
               }
               break;
             }
@@ -337,7 +347,7 @@ export function useChat() {
         cleanupStream();
       }
     },
-    [startTimer, cleanupStream, t]
+    [startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, t]
   );
 
   // stop：从 assistantTextRef 读取最新流式文本（不依赖 currentAssistant 闭包）。
@@ -350,7 +360,6 @@ export function useChat() {
   return {
     messages,
     streaming,
-    historyLoading,
     currentAssistant,
     reasoning,
     toolAnnotations,
