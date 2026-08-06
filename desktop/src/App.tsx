@@ -23,7 +23,8 @@ const SkillsPanel = lazy(() => import("./components/panels/SkillsPanel").then(m 
 const RulesPanel = lazy(() => import("./components/panels/RulesPanel").then(m => ({ default: m.RulesPanel })));
 const MemoriesPanel = lazy(() => import("./components/panels/MemoriesPanel").then(m => ({ default: m.MemoriesPanel })));
 const McpPanel = lazy(() => import("./components/panels/McpPanel").then(m => ({ default: m.McpPanel })));
-const ToolsPanel = lazy(() => import("./components/panels/ToolsPanel").then(m => ({ default: m.ToolsPanel })));
+const SpecPanel = lazy(() => import("./components/panels/SpecPanel").then(m => ({ default: m.SpecPanel })));
+const RemotePanel = lazy(() => import("./components/panels/RemotePanel").then(m => ({ default: m.RemotePanel })));
 const DTCloudPanel = lazy(() => import("./components/panels/DTCloudPanel").then(m => ({ default: m.DTCloudPanel })));
 const SettingsPanel = lazy(() => import("./components/panels/SettingsPanel").then(m => ({ default: m.SettingsPanel })));
 const TerminalPanel = lazy(() => import("./components/panels/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
@@ -69,7 +70,8 @@ const SIDEBAR_TITLE_KEYS: Record<SidebarPanel, string> = {
   memories: "sidebar.memories",
   dtcloud: "sidebar.dtcloud",
   mcp: "sidebar.mcp",
-  tools: "sidebar.tools",
+  spec: "sidebar.spec",
+  remote: "sidebar.remote",
   settings: "sidebar.settings",
 };
 
@@ -367,7 +369,8 @@ function AppContent() {
                         case "rules": return <RulesPanel />;
                         case "memories": return <MemoriesPanel />;
                         case "mcp": return <McpPanel />;
-                        case "tools": return <ToolsPanel />;
+                        case "spec": return <SpecPanel />;
+                        case "remote": return <RemotePanel />;
                         case "dtcloud": return <DTCloudPanel />;
                         case "settings": return <SettingsPanel />;
                         default: return null;

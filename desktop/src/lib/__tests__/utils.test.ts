@@ -91,18 +91,18 @@ describe("utils", () => {
   });
 
   describe("parseCommandError", () => {
-    const NS = "tools.spec.errors";
+    const NS = "spec.errors";
 
     it("纯错误码 → i18nKey 无参数", () => {
       expect(parseCommandError("SPEC_NO_API_KEY", NS)).toEqual({
-        i18nKey: "tools.spec.errors.SPEC_NO_API_KEY",
+        i18nKey: "spec.errors.SPEC_NO_API_KEY",
       });
     });
 
     it("SPEC_API_ERROR|status|detail → 带参数", () => {
       const r = parseCommandError("SPEC_API_ERROR|404|not found", NS);
       expect(r).toEqual({
-        i18nKey: "tools.spec.errors.SPEC_API_ERROR",
+        i18nKey: "spec.errors.SPEC_API_ERROR",
         params: { status: "404", detail: "not found" },
       });
     });
@@ -114,7 +114,7 @@ describe("utils", () => {
 
     it("SPEC_NETWORK|message → { error }", () => {
       expect(parseCommandError("SPEC_NETWORK|timeout", NS)).toEqual({
-        i18nKey: "tools.spec.errors.SPEC_NETWORK",
+        i18nKey: "spec.errors.SPEC_NETWORK",
         params: { error: "timeout" },
       });
     });

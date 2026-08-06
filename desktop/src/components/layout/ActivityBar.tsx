@@ -9,7 +9,9 @@ interface ActivityBarProps {
 }
 
 // 模块级骨架：label/title 改用 i18n key，组件内用 t() 翻译
-// group.label 仅作内部分组标识，不渲染给用户
+// group.label 仅作内部分组标识，不渲染给用户。
+// 四组划分参考 VSCode：浏览（文件/搜索/Git）/ AI 能力（技能/规则/记忆/DTCloud）
+// / 扩展工具（插件 MCP/规格/远程）/ 系统（设置）。组间用分隔线视觉区隔。
 const PANEL_GROUPS: Array<{ label: string; items: Array<{ id: SidebarPanel; icon: IconName; labelKey: string }> }> = [
   {
     label: "browse",
@@ -29,10 +31,16 @@ const PANEL_GROUPS: Array<{ label: string; items: Array<{ id: SidebarPanel; icon
     ],
   },
   {
-    label: "tools",
+    label: "extensions",
     items: [
       { id: "mcp", icon: "mcp", labelKey: "sidebar.mcp" },
-      { id: "tools", icon: "tools", labelKey: "sidebar.tools" },
+      { id: "spec", icon: "files", labelKey: "sidebar.spec" },
+      { id: "remote", icon: "terminal", labelKey: "sidebar.remote" },
+    ],
+  },
+  {
+    label: "system",
+    items: [
       { id: "settings", icon: "settings", labelKey: "sidebar.settings" },
     ],
   },

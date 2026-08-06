@@ -40,7 +40,8 @@
     "memories": "Memories",
     "dtcloud": "DTCloud",
     "mcp": "Plugins",
-    "tools": "Tools",
+    "spec": "Spec",
+    "remote": "Remote",
     "settings": "Settings"
   },
   "panel": {
@@ -229,7 +230,24 @@
     "switchHint": "Apply now",
     "saveHint": "Write to config file",
     "apiKeyEnvLabel": "Key env var",
-    "apiKeyEnvPlaceholder": "e.g. DEEPSEEK_API_KEY (empty = use key above)"
+    "apiKeyEnvPlaceholder": "e.g. DEEPSEEK_API_KEY (empty = use key above)",
+    "tabs": {
+      "appearance": "Appearance",
+      "model": "Model",
+      "about": "About"
+    },
+    "about": {
+      "title": "About",
+      "version": "Version",
+      "checkUpdate": "Check for updates",
+      "checking": "Checking...",
+      "updateAvailable": "New version {{version}} available",
+      "upToDate": "You're up to date",
+      "install": "Download and install {{version}}",
+      "installing": "Installing...",
+      "installed": "✓ Update installed, restart to take effect",
+      "notSupported": "Auto-update is not supported in this environment"
+    }
   },
   "terminal": {
     "tabLabel": "Terminal {{id}}",
@@ -263,37 +281,34 @@
     "envDetailVenv": "venv",
     "envDetailDb": "Database"
   },
-  "tools": {
-    "title": "Tools",
-    "ssh": {
-      "title": "SSH remote connection",
-      "host": "Host",
-      "user": "Username",
-      "password": "Password (optional, empty for key)",
-      "saveName": "Save name",
-      "testConn": "Test connection",
-      "testing": "Testing...",
-      "save": "Save",
-      "saved": "Saved connections:",
-      "success": "✓ {{result}}",
-      "failed": "✗ {{error}}",
-      "saveFailed": "✗ Save failed: {{error}}",
-      "savedNoPassword": "Saved (without password: password is only used for testing this session; re-enter when reconnecting)",
-      "delete": "Delete"
-    },
-    "spec": {
-      "title": "Spec generator",
-      "placeholder": "Describe your requirement, AI will generate a structured technical spec...",
-      "generate": "Generate spec",
-      "generating": "Generating...",
-      "failed": "Generation failed: {{error}}",
-      "errors": {
-        "SPEC_EMPTY_REQUIREMENT": "Requirement description cannot be empty",
-        "SPEC_NO_PROVIDER": "No model provider configured. Add one in Settings first.",
-        "SPEC_NO_API_KEY": "API key for the current provider is not set (and not found in env vars)",
-        "SPEC_NETWORK": "Network request failed: {{error}}",
-        "SPEC_API_ERROR": "Model service error (HTTP {{status}}): {{detail}}"
-      }
+  "remote": {
+    "title": "SSH remote connection",
+    "host": "Host",
+    "user": "Username",
+    "password": "Password (optional, empty for key)",
+    "saveName": "Save name",
+    "testConn": "Test connection",
+    "testing": "Testing...",
+    "save": "Save",
+    "saved": "Saved connections:",
+    "success": "✓ {{result}}",
+    "failed": "✗ {{error}}",
+    "saveFailed": "✗ Save failed: {{error}}",
+    "savedNoPassword": "Saved (without password: password is only used for testing this session; re-enter when reconnecting)",
+    "delete": "Delete"
+  },
+  "spec": {
+    "title": "Spec generator",
+    "placeholder": "Describe your requirement, AI will generate a structured technical spec...",
+    "generate": "Generate spec",
+    "generating": "Generating...",
+    "failed": "Generation failed: {{error}}",
+    "errors": {
+      "SPEC_EMPTY_REQUIREMENT": "Requirement description cannot be empty",
+      "SPEC_NO_PROVIDER": "No model provider configured. Add one in Settings first.",
+      "SPEC_NO_API_KEY": "API key for the current provider is not set (and not found in env vars)",
+      "SPEC_NETWORK": "Network request failed: {{error}}",
+      "SPEC_API_ERROR": "Model service error (HTTP {{status}}): {{detail}}"
     }
   },
   "diff": {

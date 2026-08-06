@@ -37,7 +37,7 @@ export function formatError(e: unknown, fallback = "Operation failed"): string {
  * 再由调用点的 `t()` 翻译，避免 Rust 端硬编码中文/英文错误。
  */
 export interface ParsedCommandError {
-  /** i18n key，如 `tools.spec.errors.SPEC_NO_API_KEY` */
+  /** i18n key，如 `spec.errors.SPEC_NO_API_KEY` */
   i18nKey: string;
   /** i18n 插值参数，如 `{ status: "404", detail: "not found" }` */
   params?: Record<string, string>;
@@ -47,7 +47,7 @@ export interface ParsedCommandError {
  * 把 SPEC_* 错误码解析成 `{ i18nKey, params }`。
  *
  * @param raw catch 到的错误（通常是字符串，Tauri 后端 `Err(String)`）
- * @param i18nNamespace 错误码所在 i18n 命名空间，如 `tools.spec.errors`
+ * @param i18nNamespace 错误码所在 i18n 命名空间，如 `spec.errors`
  * @returns 命中错误码则返回结构化结果；否则返回 null（调用方走 formatError 兜底）
  */
 export function parseCommandError(

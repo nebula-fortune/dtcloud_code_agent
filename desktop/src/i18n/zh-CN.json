@@ -40,7 +40,8 @@
     "memories": "记忆",
     "dtcloud": "DTCloud",
     "mcp": "插件",
-    "tools": "工具",
+    "spec": "规格",
+    "remote": "远程",
     "settings": "设置"
   },
   "panel": {
@@ -229,7 +230,24 @@
     "switchHint": "立即应用",
     "saveHint": "写入配置文件",
     "apiKeyEnvLabel": "Key 环境变量",
-    "apiKeyEnvPlaceholder": "如 DEEPSEEK_API_KEY（留空则用上方填写的 key）"
+    "apiKeyEnvPlaceholder": "如 DEEPSEEK_API_KEY（留空则用上方填写的 key）",
+    "tabs": {
+      "appearance": "外观",
+      "model": "模型",
+      "about": "关于"
+    },
+    "about": {
+      "title": "关于",
+      "version": "版本",
+      "checkUpdate": "检查更新",
+      "checking": "检查中...",
+      "updateAvailable": "发现新版本 {{version}}",
+      "upToDate": "已是最新版本",
+      "install": "下载并安装 {{version}}",
+      "installing": "安装中...",
+      "installed": "✓ 更新已安装，重启后生效",
+      "notSupported": "当前环境不支持自动更新"
+    }
   },
   "terminal": {
     "tabLabel": "终端 {{id}}",
@@ -263,37 +281,34 @@
     "envDetailVenv": "venv",
     "envDetailDb": "数据库"
   },
-  "tools": {
-    "title": "工具",
-    "ssh": {
-      "title": "SSH 远程连接",
-      "host": "主机",
-      "user": "用户名",
-      "password": "密码（可选，留空用密钥）",
-      "saveName": "保存名称",
-      "testConn": "测试连接",
-      "testing": "测试中...",
-      "save": "保存",
-      "saved": "已保存的连接：",
-      "success": "✓ {{result}}",
-      "failed": "✗ {{error}}",
-      "saveFailed": "✗ 保存失败: {{error}}",
-      "savedNoPassword": "已保存（不含密码：密码仅本次会话用于测试，重连需重新输入）",
-      "delete": "删除"
-    },
-    "spec": {
-      "title": "Spec 规格生成器",
-      "placeholder": "描述你的需求，AI 将生成结构化技术规格...",
-      "generate": "生成规格",
-      "generating": "生成中...",
-      "failed": "生成失败: {{error}}",
-      "errors": {
-        "SPEC_EMPTY_REQUIREMENT": "需求描述不能为空",
-        "SPEC_NO_PROVIDER": "未配置任何模型 Provider，请先在设置中添加",
-        "SPEC_NO_API_KEY": "当前 Provider 的 API Key 未配置（也未从环境变量读取到）",
-        "SPEC_NETWORK": "网络请求失败：{{error}}",
-        "SPEC_API_ERROR": "模型服务返回错误（HTTP {{status}}）：{{detail}}"
-      }
+  "remote": {
+    "title": "SSH 远程连接",
+    "host": "主机",
+    "user": "用户名",
+    "password": "密码（可选，留空用密钥）",
+    "saveName": "保存名称",
+    "testConn": "测试连接",
+    "testing": "测试中...",
+    "save": "保存",
+    "saved": "已保存的连接：",
+    "success": "✓ {{result}}",
+    "failed": "✗ {{error}}",
+    "saveFailed": "✗ 保存失败: {{error}}",
+    "savedNoPassword": "已保存（不含密码：密码仅本次会话用于测试，重连需重新输入）",
+    "delete": "删除"
+  },
+  "spec": {
+    "title": "Spec 规格生成器",
+    "placeholder": "描述你的需求，AI 将生成结构化技术规格...",
+    "generate": "生成规格",
+    "generating": "生成中...",
+    "failed": "生成失败: {{error}}",
+    "errors": {
+      "SPEC_EMPTY_REQUIREMENT": "需求描述不能为空",
+      "SPEC_NO_PROVIDER": "未配置任何模型 Provider，请先在设置中添加",
+      "SPEC_NO_API_KEY": "当前 Provider 的 API Key 未配置（也未从环境变量读取到）",
+      "SPEC_NETWORK": "网络请求失败：{{error}}",
+      "SPEC_API_ERROR": "模型服务返回错误（HTTP {{status}}）：{{detail}}"
     }
   },
   "diff": {

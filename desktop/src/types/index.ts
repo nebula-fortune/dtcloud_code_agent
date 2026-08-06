@@ -19,9 +19,10 @@ export type SidebarPanel =
   | "skills"
   | "rules"
   | "memories"
-  | "mcp"
-  | "tools"
   | "dtcloud"
+  | "mcp"
+  | "spec"
+  | "remote"
   | "settings";
 
 export type BottomPanelTab =
