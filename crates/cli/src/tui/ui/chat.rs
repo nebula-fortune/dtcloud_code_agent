@@ -148,8 +148,8 @@ fn cached_entry_lines(
     })
 }
 
-/// Render one chat entry to wrapped display lines (message header + content
-/// + trailing blank separator). Pure w.r.t. the entry, theme, and width —
+/// Render one chat entry to wrapped display lines (message header, content,
+/// trailing blank separator). Pure w.r.t. the entry, theme, and width —
 /// except `Thinking`, which embeds a live elapsed clock.
 fn render_entry(
     entry: &ChatEntry,

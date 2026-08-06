@@ -18,6 +18,8 @@ const ERR_EMPTY: &str = "SPEC_EMPTY_REQUIREMENT";
 const ERR_NO_PROVIDER: &str = "SPEC_NO_PROVIDER";
 /// provider 存在但 API key 既没填也没从环境变量读到。
 const ERR_NO_API_KEY: &str = "SPEC_NO_API_KEY";
+/// provider 的 kind 不是 OpenAI 兼容协议（本命令只实现了 chat/completions 格式）。
+const ERR_UNSUPPORTED_KIND: &str = "SPEC_UNSUPPORTED_KIND";
 /// 网络 / 下游错误，附带状态码与正文。
 fn err_api(status: reqwest::StatusCode, text: &str) -> String {
     format!("SPEC_API_ERROR|{}|{}", status.as_u16(), text)
@@ -36,6 +38,13 @@ fn resolve_provider() -> Result<(String, String, String), String> {
         .find(|p| p.name == config.default_model)
         .or_else(|| config.providers.first())
         .ok_or(ERR_NO_PROVIDER)?;
+
+    // 本命令只拼 OpenAI 兼容的 /chat/completions + Bearer；claude 等 Anthropic
+    // 原生协议（/v1/messages + x-api-key）打过去必 401/404，提前明确拒绝，
+    // 而不是让用户看到一个莫名其妙的下游报错。
+    if provider_entry.kind != "openai" {
+        return Err(ERR_UNSUPPORTED_KIND.into());
+    }
 
     let api_key = if !provider_entry.api_key.is_empty() {
         provider_entry.api_key.clone()
@@ -116,7 +125,12 @@ pub async fn spec_generate(app: AppHandle, requirement: String) -> Result<(), St
         "stream": true,
     });
 
-    let client = reqwest::Client::new();
+    // 总超时 300s：reqwest 默认无超时，下游挂住时前端会永远"生成中"；
+    // 规格文档流式生成耗时较长，给足 5 分钟。
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("SPEC_NETWORK|{e}"))?;
     let url = format!("{base_url}/chat/completions");
 
     let resp = client

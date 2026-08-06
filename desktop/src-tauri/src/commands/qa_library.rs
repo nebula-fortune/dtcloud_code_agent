@@ -11,7 +11,7 @@
 //! - `qa_library_record_pending(query)`：未命中时记录到 pending
 //! - `qa_library_stats()`：返回问答库统计（已审定/待审核数量），供 UI 展示
 
-use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Nonce};
+use aes_gcm::{aead::{rand_core::RngCore, Aead, KeyInit, OsRng}, Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -110,9 +110,7 @@ fn load_library() -> QaLibrary {
     }
     let (nonce_bytes, ciphertext) = bytes.split_at(12);
     let key = derive_key().into();
-    let cipher = match Aes256Gcm::new(&key) {
-        c => c,
-    };
+    let cipher = Aes256Gcm::new(&key);
     let nonce = Nonce::from_slice(nonce_bytes);
     let plaintext = match cipher.decrypt(nonce, ciphertext) {
         Ok(p) => p,
@@ -134,21 +132,11 @@ fn save_library(lib: &QaLibrary) -> Result<(), String> {
     let plaintext = serde_json::to_vec(lib).map_err(|e| format!("序列化失败: {e}"))?;
     let key = derive_key().into();
     let cipher = Aes256Gcm::new(&key);
-    // nonce：每次保存用随机 12 字节（从系统时间 + 计数派生，不追求密码学随机，
-    // 因为 key 已绑定机器；只要不重复即可）
-    let nonce_bytes = {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let mut h = Sha256::new();
-        h.update(nanos.to_le_bytes());
-        h.update(b"nonce");
-        let out = h.finalize();
-        let mut n = [0u8; 12];
-        n.copy_from_slice(&out[..12]);
-        n
-    };
+    // nonce：每次保存用密码学随机 12 字节。AES-GCM 的 (key, nonce) 对绝不可
+    // 重用（重用会泄露明文异或并允许伪造），此前从系统时间哈希派生，时钟
+    // 回拨/同纳秒并发保存就可能撞 nonce。
+    let mut nonce_bytes = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ciphertext = cipher
         .encrypt(nonce, plaintext.as_ref())
@@ -165,6 +153,13 @@ fn save_library(lib: &QaLibrary) -> Result<(), String> {
 /// 匹配优先级：精确等于 > 包含。返回的 answer 让 useChat 直接作为回复。
 #[tauri::command]
 pub async fn qa_library_lookup(query: String) -> Result<Option<serde_json::Value>, String> {
+    // 文件读 + AES 解密是同步 IO，移出 async worker。
+    tokio::task::spawn_blocking(move || lookup_sync(&query))
+        .await
+        .map_err(|e| format!("问答库查询任务失败: {e}"))?
+}
+
+fn lookup_sync(query: &str) -> Result<Option<serde_json::Value>, String> {
     let lib = load_library();
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -195,36 +190,50 @@ pub async fn qa_library_lookup(query: String) -> Result<Option<serde_json::Value
     Ok(None)
 }
 
+/// record_pending 的读-改-写锁：并发两条未命中提问时，没有它会互相覆盖丢数据。
+static PENDING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 记录未命中的提问到 pending（去重 + 最多保留 200 条）
 #[tauri::command]
 pub async fn qa_library_record_pending(query: String) -> Result<(), String> {
-    let q = query.trim();
-    if q.is_empty() || q.starts_with('/') {
-        return Ok(()); // 斜杠命令不收集
-    }
-    let mut lib = load_library();
-    // 去重
-    if lib.pending.iter().any(|p| p.trim() == q) {
-        return Ok(());
-    }
-    lib.pending.push(q.to_string());
-    // 截断保留最近 200 条
-    if lib.pending.len() > 200 {
-        let drop = lib.pending.len() - 200;
-        lib.pending.drain(0..drop);
-    }
-    save_library(&lib)
+    tokio::task::spawn_blocking(move || {
+        let _guard = PENDING_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let q = query.trim();
+        if q.is_empty() || q.starts_with('/') {
+            return Ok(()); // 斜杠命令不收集
+        }
+        let mut lib = load_library();
+        // 去重
+        if lib.pending.iter().any(|p| p.trim() == q) {
+            return Ok(());
+        }
+        lib.pending.push(q.to_string());
+        // 截断保留最近 200 条
+        if lib.pending.len() > 200 {
+            let drop = lib.pending.len() - 200;
+            lib.pending.drain(0..drop);
+        }
+        save_library(&lib)
+    })
+    .await
+    .map_err(|e| format!("问答库记录任务失败: {e}"))?
 }
 
 /// 问答库统计（供 UI 展示）
 #[tauri::command]
 pub async fn qa_library_stats() -> Result<serde_json::Value, String> {
-    let lib = load_library();
-    Ok(serde_json::json!({
-        "qa_count": lib.qa.len(),
-        "pending_count": lib.pending.len(),
-        "pending_preview": lib.pending.iter().take(20).collect::<Vec<_>>(),
-    }))
+    tokio::task::spawn_blocking(|| {
+        let lib = load_library();
+        Ok(serde_json::json!({
+            "qa_count": lib.qa.len(),
+            "pending_count": lib.pending.len(),
+            "pending_preview": lib.pending.iter().take(20).collect::<Vec<_>>(),
+        }))
+    })
+    .await
+    .map_err(|e| format!("问答库统计任务失败: {e}"))?
 }
 
 #[cfg(test)]

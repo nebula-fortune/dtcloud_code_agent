@@ -326,7 +326,8 @@ impl FallbackProvider {
             }
         };
         if tokio::runtime::Handle::try_current().is_ok() {
-            let _ = tokio::task::spawn_blocking(write);
+            // JoinHandle drop = 后台 detach 执行，正是所需语义。
+            drop(tokio::task::spawn_blocking(write));
         } else {
             // 无 tokio 运行时（如单测）时退化为同步写。
             write();

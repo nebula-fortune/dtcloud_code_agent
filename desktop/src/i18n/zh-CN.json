@@ -329,7 +329,8 @@
       "SPEC_NO_PROVIDER": "未配置任何模型 Provider，请先在设置中添加",
       "SPEC_NO_API_KEY": "当前 Provider 的 API Key 未配置（也未从环境变量读取到）",
       "SPEC_NETWORK": "网络请求失败：{{error}}",
-      "SPEC_API_ERROR": "模型服务返回错误（HTTP {{status}}）：{{detail}}"
+      "SPEC_API_ERROR": "模型服务返回错误（HTTP {{status}}）：{{detail}}",
+      "SPEC_UNSUPPORTED_KIND": "当前 Provider 不是 OpenAI 兼容协议（如 Claude 原生 API），Spec 生成暂不支持，请切换默认模型"
     }
   },
   "diff": {

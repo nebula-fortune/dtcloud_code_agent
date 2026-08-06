@@ -329,7 +329,8 @@
       "SPEC_NO_PROVIDER": "No model provider configured. Add one in Settings first.",
       "SPEC_NO_API_KEY": "API key for the current provider is not set (and not found in env vars)",
       "SPEC_NETWORK": "Network request failed: {{error}}",
-      "SPEC_API_ERROR": "Model service error (HTTP {{status}}): {{detail}}"
+      "SPEC_API_ERROR": "Model service error (HTTP {{status}}): {{detail}}",
+      "SPEC_UNSUPPORTED_KIND": "The current provider is not OpenAI-compatible (e.g. native Claude API). Spec generation is not supported for it — switch the default model."
     }
   },
   "diff": {

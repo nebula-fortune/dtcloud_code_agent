@@ -16,7 +16,9 @@ const TASKS_DIR: &str = "tasks";
 const INBOX_DIR: &str = "inbox";
 
 fn get_base_dir() -> PathBuf {
-    std::env::home_dir()
+    // 用 util::home_dir（$HOME 优先，Windows 回退 %USERPROFILE%）——
+    // std::env::home_dir() 已废弃且各平台行为有坑。
+    crate::util::home_dir()
         .map(|h| h.join(".dtcode-task-queue"))
         .unwrap_or_else(|| PathBuf::from("/tmp/dtcode-task-queue"))
 }

@@ -95,15 +95,22 @@ fn legacy_db_path() -> Option<String> {
 /// 列出所有记忆。
 #[tauri::command]
 pub async fn list_memories() -> Result<Vec<MemoryEntry>, String> {
-    let memory = Memory::load();
-    migrate_legacy_memory_table();
-    // 迁移可能改了 entries；重新 list（Memory 内部单例已打开同一 db）
-    let entries = memory
-        .list()
-        .into_iter()
-        .map(|(key, value)| MemoryEntry { key, value })
-        .collect();
-    Ok(entries)
+    // Memory 内含 rusqlite Connection（非 Send）且是同步 SQLite IO，
+    // 与 core 的 memory_tools.rs 同一范式：整段包 spawn_blocking，
+    // 绝不在 async worker 上持同步 DB 连接。
+    tokio::task::spawn_blocking(|| {
+        let memory = Memory::load();
+        migrate_legacy_memory_table();
+        // 迁移可能改了 entries；重新 list（Memory 内部单例已打开同一 db）
+        let entries = memory
+            .list()
+            .into_iter()
+            .map(|(key, value)| MemoryEntry { key, value })
+            .collect();
+        Ok(entries)
+    })
+    .await
+    .map_err(|e| format!("读取记忆任务失败: {e}"))?
 }
 
 /// 添加或更新记忆。
@@ -112,16 +119,24 @@ pub async fn set_memory(key: String, value: String) -> Result<(), String> {
     if key.trim().is_empty() {
         return Err("key 不能为空".to_string());
     }
-    let memory = Memory::load();
-    memory.remember(&key, &value);
+    tokio::task::spawn_blocking(move || {
+        let memory = Memory::load();
+        memory.remember(&key, &value);
+    })
+    .await
+    .map_err(|e| format!("写入记忆任务失败: {e}"))?;
     Ok(())
 }
 
 /// 删除记忆。
 #[tauri::command]
 pub async fn delete_memory(key: String) -> Result<(), String> {
-    let memory = Memory::load();
-    // forget 返回 bool（是否曾存在），但删除不存在的 key 不算错误
-    memory.forget(&key);
+    tokio::task::spawn_blocking(move || {
+        let memory = Memory::load();
+        // forget 返回 bool（是否曾存在），但删除不存在的 key 不算错误
+        memory.forget(&key);
+    })
+    .await
+    .map_err(|e| format!("删除记忆任务失败: {e}"))?;
     Ok(())
 }
