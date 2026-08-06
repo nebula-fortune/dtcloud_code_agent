@@ -11,7 +11,66 @@ use ratatui::{
     widgets::Paragraph,
     Frame,
 };
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use unicode_width::UnicodeWidthStr;
+
+/// 缓存的单条 entry 渲染结果：只有内容（fingerprint）、宽度或主题
+/// 变化时才重渲，避免流式期间每帧对全量历史重跑 Markdown 解析 +
+/// syntect 高亮。
+#[derive(Clone)]
+struct CachedEntryLines {
+    width: usize,
+    dark: bool,
+    fingerprint: u64,
+    lines: Vec<Line<'static>>,
+}
+
+thread_local! {
+    /// 与 `app.entries` 平行的按索引缓存。流式期间唯一变化的 entry 是
+    /// Thinking（永不缓存），其余历史 entry 每帧命中缓存。
+    static CHAT_RENDER_CACHE: RefCell<Vec<Option<CachedEntryLines>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 决定渲染输出的 entry 字段的廉价指纹（内容哈希），用于缓存命中判断。
+fn entry_fingerprint(entry: &ChatEntry) -> u64 {
+    let mut h = DefaultHasher::new();
+    std::mem::discriminant(entry).hash(&mut h);
+    match entry {
+        ChatEntry::User { content, ts } | ChatEntry::Assistant { content, ts } => {
+            content.hash(&mut h);
+            ts.hash(&mut h);
+        }
+        ChatEntry::System(msg) => msg.hash(&mut h),
+        ChatEntry::TaskEvent {
+            task_id,
+            status,
+            message,
+            ts,
+        } => {
+            task_id.hash(&mut h);
+            (*status as u8).hash(&mut h);
+            message.hash(&mut h);
+            ts.hash(&mut h);
+        }
+        ChatEntry::Thinking { .. } => {}
+        ChatEntry::Summary {
+            rounds,
+            tools,
+            duration,
+            tokens,
+            cached_pct,
+        } => {
+            rounds.hash(&mut h);
+            tools.hash(&mut h);
+            duration.hash(&mut h);
+            tokens.hash(&mut h);
+            cached_pct.hash(&mut h);
+        }
+    }
+    h.finish()
+}
 
 pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     // Build the transcript as styled lines, then pre-wrap each line to the
@@ -24,77 +83,19 @@ pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
 
     let mut lines: Vec<Line> = Vec::new();
 
-    for entry in &app.entries {
-        match entry {
-            ChatEntry::User { content, ts } => {
-                lines.push(message_header("你", ts, theme::role_user(), inner_width));
-                for l in content.lines() {
-                    let raw = Line::from(Span::styled(
-                        format!("  {l}"),
-                        Style::default().fg(theme::role_user()),
-                    ));
-                    lines.extend(wrap_line(&raw, inner_width));
-                }
-                lines.push(Line::from(""));
-            }
-            ChatEntry::Assistant { content, ts } => {
-                lines.push(message_header(
-                    "DTCloud 编程智能体小助手",
-                    ts,
-                    theme::role_assistant(),
-                    inner_width,
-                ));
-                // Markdown rendering produces logical lines; wrap each to width.
-                for l in crate::tui::markdown::render(content) {
-                    lines.extend(wrap_line(&l, inner_width));
-                }
-                lines.push(Line::from(""));
-            }
-            ChatEntry::System(msg) => {
-                let raw = Line::from(vec![
-                    Span::styled("▌ ", Style::default().fg(theme::sys_accent())),
-                    Span::styled(msg, Style::default().fg(Color::DarkGray)),
-                ]);
-                lines.extend(wrap_line(&raw, inner_width));
-                lines.push(Line::from(""));
-            }
-            ChatEntry::TaskEvent {
-                task_id,
-                status,
-                message,
-                ts,
-            } => {
-                lines.push(render_task_event(
-                    task_id,
-                    *status,
-                    message,
-                    ts,
-                    inner_width,
-                ));
-                lines.push(Line::from(""));
-            }
-            ChatEntry::Thinking { start_time } => {
-                lines.push(render_thinking_line(start_time, app));
-                lines.push(Line::from(""));
-            }
-            ChatEntry::Summary {
-                rounds,
-                tools,
-                duration,
-                tokens,
-                cached_pct,
-            } => {
-                lines.push(render_summary_line(
-                    *rounds,
-                    *tools,
-                    *duration,
-                    *tokens,
-                    *cached_pct,
-                    inner_width,
-                ));
-                lines.push(Line::from(""));
-            }
-        }
+    let dark = theme::is_dark();
+    CHAT_RENDER_CACHE.with(|cache| {
+        // entries 被 clear()/retain() 收缩时同步截断缓存。
+        cache.borrow_mut().truncate(app.entries.len());
+    });
+    for (i, entry) in app.entries.iter().enumerate() {
+        lines.extend(cached_entry_lines(
+            i,
+            entry,
+            app.active_tool.as_ref(),
+            inner_width,
+            dark,
+        ));
     }
 
     // Tail-anchor with a user-controlled scroll offset: `chat_scroll = 0`
@@ -110,6 +111,123 @@ pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
 
     let chat = Paragraph::new(visible);
     f.render_widget(chat, area);
+}
+
+/// 取第 `i` 条 entry 的渲染结果：命中缓存（宽度/主题/内容指纹一致）直接
+/// 克隆，未命中走 `render_entry` 全量渲染并写回缓存。`Thinking` 含实时
+/// 时钟，永不缓存，每帧重渲。
+fn cached_entry_lines(
+    index: usize,
+    entry: &ChatEntry,
+    active_tool: Option<&(String, std::time::Instant)>,
+    width: usize,
+    dark: bool,
+) -> Vec<Line<'static>> {
+    if matches!(entry, ChatEntry::Thinking { .. }) {
+        return render_entry(entry, active_tool, width);
+    }
+    let fingerprint = entry_fingerprint(entry);
+    CHAT_RENDER_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() <= index {
+            cache.resize_with(index + 1, || None);
+        }
+        if let Some(c) = &cache[index] {
+            if c.width == width && c.dark == dark && c.fingerprint == fingerprint {
+                return c.lines.clone();
+            }
+        }
+        let lines = render_entry(entry, active_tool, width);
+        cache[index] = Some(CachedEntryLines {
+            width,
+            dark,
+            fingerprint,
+            lines: lines.clone(),
+        });
+        lines
+    })
+}
+
+/// Render one chat entry to wrapped display lines (message header + content
+/// + trailing blank separator). Pure w.r.t. the entry, theme, and width —
+/// except `Thinking`, which embeds a live elapsed clock.
+fn render_entry(
+    entry: &ChatEntry,
+    active_tool: Option<&(String, std::time::Instant)>,
+    inner_width: usize,
+) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line> = Vec::new();
+    match entry {
+        ChatEntry::User { content, ts } => {
+            lines.push(message_header("你", ts, theme::role_user(), inner_width));
+            for l in content.lines() {
+                let raw = Line::from(Span::styled(
+                    format!("  {l}"),
+                    Style::default().fg(theme::role_user()),
+                ));
+                lines.extend(wrap_line(&raw, inner_width));
+            }
+            lines.push(Line::from(""));
+        }
+        ChatEntry::Assistant { content, ts } => {
+            lines.push(message_header(
+                "DTCloud 编程智能体小助手",
+                ts,
+                theme::role_assistant(),
+                inner_width,
+            ));
+            // Markdown rendering produces logical lines; wrap each to width.
+            for l in crate::tui::markdown::render(content) {
+                lines.extend(wrap_line(&l, inner_width));
+            }
+            lines.push(Line::from(""));
+        }
+        ChatEntry::System(msg) => {
+            let raw = Line::from(vec![
+                Span::styled("▌ ", Style::default().fg(theme::sys_accent())),
+                Span::styled(msg, Style::default().fg(Color::DarkGray)),
+            ]);
+            lines.extend(wrap_line(&raw, inner_width));
+            lines.push(Line::from(""));
+        }
+        ChatEntry::TaskEvent {
+            task_id,
+            status,
+            message,
+            ts,
+        } => {
+            lines.push(render_task_event(
+                task_id,
+                *status,
+                message,
+                ts,
+                inner_width,
+            ));
+            lines.push(Line::from(""));
+        }
+        ChatEntry::Thinking { start_time } => {
+            lines.push(render_thinking_line(start_time, active_tool));
+            lines.push(Line::from(""));
+        }
+        ChatEntry::Summary {
+            rounds,
+            tools,
+            duration,
+            tokens,
+            cached_pct,
+        } => {
+            lines.push(render_summary_line(
+                *rounds,
+                *tools,
+                *duration,
+                *tokens,
+                *cached_pct,
+                inner_width,
+            ));
+            lines.push(Line::from(""));
+        }
+    }
+    lines
 }
 
 /// Wrap a single styled `Line` into multiple lines no wider than `max_width`
@@ -282,14 +400,17 @@ fn message_header(name: &str, ts: &str, color: Color, width: usize) -> Line<'sta
 /// Thinking indicator: 活动 tool 名 + elapsed,用户实时知道 agent 当前阶段。
 /// - 有 active_tool:"🔧 {name} 0:05"(青色,聚焦当前任务)
 /// - 无 active_tool:"🤔 思考中... 0:05"(黄色,纯推理阶段)
-fn render_thinking_line(start_time: &std::time::Instant, app: &App) -> Line<'static> {
+fn render_thinking_line(
+    start_time: &std::time::Instant,
+    active_tool: Option<&(String, std::time::Instant)>,
+) -> Line<'static> {
     let elapsed = start_time.elapsed();
     let time_str = if elapsed.as_secs() < 60 {
         format!("0:{:02}", elapsed.as_secs())
     } else {
         format!("{}:{:02}", elapsed.as_secs() / 60, elapsed.as_secs() % 60)
     };
-    let (label, label_color) = match &app.active_tool {
+    let (label, label_color) = match active_tool {
         Some((name, tool_started)) => {
             let t = tool_started.elapsed();
             let tool_str = if t.as_secs() < 60 {

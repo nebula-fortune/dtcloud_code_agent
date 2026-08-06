@@ -282,7 +282,8 @@ impl FallbackProvider {
     }
 
     /// 阶段 33：把当前健康状态持久化到文件（best-effort，失败只 warn）。
-    /// 在 record_failure 触发熔断 / record_success 关闭熔断时异步调用。
+    /// 在 record_failure 触发熔断 / record_success 状态真变化时调用。
+    /// 文件 IO 挪到 spawn_blocking，避免同步写盘阻塞 async worker。
     fn save_persisted_health(&self) {
         let Some(path) = Self::persisted_path() else {
             return;
@@ -315,12 +316,20 @@ impl FallbackProvider {
         let Ok(json) = serde_json::to_string_pretty(&persisted) else {
             return;
         };
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_err() {
-            return;
-        }
-        if let Err(e) = std::fs::rename(&tmp, &path) {
-            tracing::warn!(error = %e, "provider_health.json 写入失败（不影响运行时）");
+        let write = move || {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, json).is_err() {
+                return;
+            }
+            if let Err(e) = std::fs::rename(&tmp, &path) {
+                tracing::warn!(error = %e, "provider_health.json 写入失败（不影响运行时）");
+            }
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let _ = tokio::task::spawn_blocking(write);
+        } else {
+            // 无 tokio 运行时（如单测）时退化为同步写。
+            write();
         }
     }
 
@@ -351,14 +360,22 @@ impl FallbackProvider {
     /// 记录一次成功：清零连续失败计数，关闭熔断（HalfOpen → Closed）。
     fn record_success(&self, name: &str) {
         let mut guard = self.health.lock().unwrap();
-        if let Some(h) = guard.get_mut(name) {
+        let state_changed = if let Some(h) = guard.get_mut(name) {
+            // 只有熔断曾打开或此前有连续失败，状态才真正变化；
+            // 稳态下的每次成功不必再写盘。
+            let changed = h.consecutive_failures != 0 || h.circuit_open_until.is_some();
             h.consecutive_failures = 0;
             h.circuit_open_until = None;
             h.success_count += 1;
-        }
+            changed
+        } else {
+            false
+        };
         drop(guard);
-        // 阶段 33：熔断关闭后持久化，让其它进程知道已恢复
-        self.save_persisted_health();
+        // 阶段 33：状态真变化时才持久化，让其它进程知道已恢复
+        if state_changed {
+            self.save_persisted_health();
+        }
     }
 
     /// 记录一次失败：增加连续失败计数，达阈值则熔断。
@@ -411,12 +428,15 @@ impl FallbackProvider {
         }
     }
 
-    /// 当前会话占用的大致 token 数（粗估：messages 总字符数 / 4）。
+    /// 当前会话占用的大致 token 数（粗估：messages 总字节数 / 4）。
     /// 用于降级前的上下文兼容校验。粗估足够——降级是"宁可多试一次"。
+    /// 用 `len()`（字节数）而非 `chars().count()`：ASCII 下二者相等，
+    /// CJK 下 3 字节/字 ÷ 4 ≈ 0.75 token/字，与实际 CJK token 密度接近，
+    /// 且省去每轮对全历史逐字符解码的开销。
     pub fn estimate_session_tokens(messages: &[crate::message::Message]) -> u32 {
         let chars: usize = messages
             .iter()
-            .map(|m| m.content.chars().count() + m.tool_calls.len() * 50)
+            .map(|m| m.content.len() + m.tool_calls.len() * 50)
             .sum();
         (chars / 4) as u32
     }

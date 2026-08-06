@@ -194,7 +194,14 @@ fn handle_task_file(path: &Path) {
                     &parent_task_id,
                     format!("task-runner exited immediately with status {status}"),
                 ),
-                Ok(Some(_)) | Ok(None) => {}
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    // Runner is detached and long-lived; reap it on a helper
+                    // thread so it never becomes a zombie when it exits.
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                }
                 Err(e) => handle_spawn_failure(&task_id, &parent_task_id, e.to_string()),
             }
         }
@@ -249,16 +256,33 @@ impl TaskWatcher {
             .watch(&inbox_path, RecursiveMode::NonRecursive)
             .map_err(|e| format!("Failed to watch inbox dir: {e}"))?;
 
-        let _base_dir = base_dir.clone(); // keep directory alive
+        // The watcher MUST move into the blocking task: dropping it here
+        // unregisters the inotify watch, so `poll_event` would never receive
+        // an event and cross-process subagents would wait out the timeout.
         tokio::task::spawn_blocking(move || {
-            while let Ok(event) = notify_rx.recv() {
-                if !is_new_file_event(&event) {
-                    continue;
-                }
-                for path in event.paths {
-                    if let Some(content) = read_event_file(&path) {
-                        let _ = tx.send(content);
+            let _watcher = watcher; // keep alive for the lifetime of this loop
+            // recv_timeout + is_closed：`TaskWatcher`（即 event_rx）被 drop 后
+            // 本线程必须在有限时间内退出——tokio runtime drop 会等待 blocking
+            // 线程池，死循环会挂死测试进程，且每个用完的 watcher 都泄漏一个
+            // 永久阻塞的线程。
+            loop {
+                match notify_rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                    Ok(event) => {
+                        if !is_new_file_event(&event) {
+                            continue;
+                        }
+                        for path in event.paths {
+                            if let Some(content) = read_event_file(&path) {
+                                let _ = tx.send(content);
+                            }
+                        }
                     }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if tx.is_closed() {
+                            break;
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         });
@@ -272,5 +296,40 @@ impl TaskWatcher {
             .await
             .ok()
             .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: the inotify watcher must stay alive after `TaskWatcher::new`
+    /// returns — dropping it unregisters the watch and `poll_event` would
+    /// never receive an event (cross-process subagents hung until timeout).
+    #[tokio::test]
+    async fn watcher_receives_event_after_new_returns() {
+        let parent_id = format!(
+            "test-watcher-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let mut watcher = TaskWatcher::new(&parent_id).expect("create watcher");
+
+        // Let the watch register, then drop an event file into the inbox.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let inbox = get_base_dir().join(INBOX_DIR).join(&parent_id);
+        let event_path = inbox.join("done-abc.json");
+        std::fs::write(&event_path, r#"{"type":"done","task_id":"abc"}"#).unwrap();
+
+        let event = watcher
+            .poll_event(std::time::Duration::from_secs(5))
+            .await
+            .expect("watcher must receive the file-create event");
+        assert!(event.contains("\"done\""), "unexpected event: {event}");
+
+        let _ = std::fs::remove_dir_all(&inbox);
     }
 }

@@ -496,11 +496,16 @@ impl Bash {
                 child.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
             }
 
-            // spawn() 返回一个脱离的子进程（我们从不 wait 它）；其 id() 即内核 pid。
+            // spawn() 返回一个脱离的子进程；其 id() 即内核 pid。
             // Unix 上 setsid() 已使其脱离会话，Windows 上 DETACHED_PROCESS 同理，
-            // 故子进程在本闭包返回后仍持续运行。
-            let child = child.spawn()?;
-            Ok(child.id())
+            // 故子进程在本闭包返回后仍持续运行。起收割线程 wait 它，
+            // 避免子进程退出后变成僵尸（父进程从不 wait 会留 <defunct>）。
+            let mut child = child.spawn()?;
+            let pid = child.id();
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(pid)
         })
         .await
         .map_err(|e| {

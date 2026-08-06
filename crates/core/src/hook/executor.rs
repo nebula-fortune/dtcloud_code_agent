@@ -223,6 +223,10 @@ pub struct UserPromptSubmitOutput {
     /// Newer CC layout: hook-specific output bag.
     #[serde(rename = "hookSpecificOutput")]
     hook_specific_output: Option<UserPromptHookSpecific>,
+    /// Legacy CC layout: top-level `additionalContext`. Without this field
+    /// serde would silently drop the key and the hook's context was lost.
+    #[serde(rename = "additionalContext")]
+    additional_context: Option<String>,
 }
 
 impl UserPromptSubmitOutput {
@@ -234,7 +238,9 @@ impl UserPromptSubmitOutput {
                 return specific.additional_context.clone();
             }
         }
-        None
+        // Fall back to the legacy top-level key when the new layout is
+        // absent or carries no additionalContext of its own.
+        self.additional_context.clone()
     }
 }
 
@@ -244,4 +250,51 @@ pub struct UserPromptHookSpecific {
     /// Plain text appended to the user prompt as additional context.
     #[serde(rename = "additionalContext")]
     additional_context: Option<String>,
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::UserPromptSubmitOutput;
+
+    #[test]
+    fn additional_context_new_layout() {
+        let out: UserPromptSubmitOutput = serde_json::from_str(
+            r#"{"hookSpecificOutput": {"additionalContext": "new ctx"}}"#,
+        )
+        .unwrap();
+        assert_eq!(out.additional_context().as_deref(), Some("new ctx"));
+    }
+
+    #[test]
+    fn additional_context_legacy_top_level() {
+        let out: UserPromptSubmitOutput =
+            serde_json::from_str(r#"{"additionalContext": "legacy ctx"}"#).unwrap();
+        assert_eq!(out.additional_context().as_deref(), Some("legacy ctx"));
+    }
+
+    #[test]
+    fn additional_context_falls_back_when_specific_empty() {
+        // New layout present but without additionalContext → legacy key wins.
+        let out: UserPromptSubmitOutput = serde_json::from_str(
+            r#"{"hookSpecificOutput": {}, "additionalContext": "legacy ctx"}"#,
+        )
+        .unwrap();
+        assert_eq!(out.additional_context().as_deref(), Some("legacy ctx"));
+    }
+
+    #[test]
+    fn additional_context_new_layout_takes_precedence() {
+        let out: UserPromptSubmitOutput = serde_json::from_str(
+            r#"{"hookSpecificOutput": {"additionalContext": "new ctx"}, "additionalContext": "legacy ctx"}"#,
+        )
+        .unwrap();
+        assert_eq!(out.additional_context().as_deref(), Some("new ctx"));
+    }
+
+    #[test]
+    fn additional_context_absent() {
+        let out: UserPromptSubmitOutput = serde_json::from_str(r#"{"decision": "block"}"#).unwrap();
+        assert_eq!(out.additional_context(), None);
+    }
 }

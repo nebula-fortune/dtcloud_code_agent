@@ -34,7 +34,12 @@ impl Agent {
                     eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
                 }
             }
-            let _ = self.dispatch_tool_call(tc).await;
+            let _ = match self.dispatch_tool_call(tc).await {
+                // Cancellation is not a tool failure: propagate it so the turn
+                // aborts instead of recording a "Tool error: cancelled" message.
+                Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
+                other => other,
+            };
         }
         Ok(())
     }
@@ -202,6 +207,12 @@ impl Agent {
                 self.loop_guard
                     .record(&tc.name, &tc.arguments, &content, true);
                 Ok(content)
+            }
+            Err(CoreError::Cancelled) => {
+                // Cancellation must not be rendered or persisted as a tool
+                // error — propagate it up; the next-round `is_cancelled`
+                // check in `handle_tool_calls` remains as backstop.
+                Err(CoreError::Cancelled)
             }
             Err(e) => {
                 let error = format!("Tool error: {e}");
