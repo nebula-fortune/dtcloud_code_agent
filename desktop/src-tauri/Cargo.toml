@@ -27,6 +27,7 @@ tokio-util = "0.7"
 # DTCloud Code Agent 核心依赖
 dtcloud-code-core = { path = "../../crates/core" }
 dtcloud-code-config = { path = "../../crates/config" }
+dtcloud-code-memory = { path = "../../crates/memory" }
 dtcloud-code-provider-openai = { path = "../../crates/provider-openai" }
 dtcloud-code-provider-claude = { path = "../../crates/provider-claude" }
 dtcloud-code-tool-builtin = { path = "../../crates/tool-builtin" }
