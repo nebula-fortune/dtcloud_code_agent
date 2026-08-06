@@ -104,11 +104,23 @@ export async function* streamChat(
     for (const ev of events) {
       const lines = ev.split("\n");
       let eventType = "";
-      let data = "";
+      // Per SSE spec, an event's data is every `data:` line joined by "\n".
+      // The server (axum `Event::data()`) splits text containing "\n" into
+      // multiple `data:` lines, so overwriting here would drop all but the
+      // last line of multi-line deltas. Strip only the single optional
+      // leading space after "data:" — never trim — so code indentation and
+      // blank lines survive.
+      const dataLines: string[] = [];
       for (const ln of lines) {
-        if (ln.startsWith("event:")) eventType = ln.slice(6).trim();
-        else if (ln.startsWith("data:")) data = ln.slice(5).trim();
+        const line = ln.endsWith("\r") ? ln.slice(0, -1) : ln;
+        if (line.startsWith("event:")) eventType = line.slice(6).trim();
+        else if (line.startsWith("data:")) {
+          let v = line.slice(5);
+          if (v.startsWith(" ")) v = v.slice(1);
+          dataLines.push(v);
+        }
       }
+      const data = dataLines.join("\n");
       if (!eventType) continue;
 
       switch (eventType) {

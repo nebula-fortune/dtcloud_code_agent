@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { StreamEvent } from "../../types";
+import { streamChat } from "../api";
+
+/** Build a fake fetch Response whose body streams the given SSE chunks. */
+function sseResponse(...chunks: string[]): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+  return { ok: true, body } as unknown as Response;
+}
+
+async function collect(gen: AsyncGenerator<StreamEvent>): Promise<StreamEvent[]> {
+  const events: StreamEvent[] = [];
+  for await (const ev of gen) events.push(ev);
+  return events;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("streamChat SSE parsing", () => {
+  it("joins multiple data: lines of one event with newlines", async () => {
+    // axum's Event::data() splits text containing "\n" into separate
+    // data: lines; all of them must be kept, not just the last one.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(sseResponse("event: text\ndata: first line\ndata: second line\n\n"))
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([{ type: "text", data: "first line\nsecond line" }]);
+  });
+
+  it("preserves indentation and blank lines in data", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          sseResponse("event: text\ndata: def f():\ndata:     return 1\ndata:\ndata: done\n\n")
+        )
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([{ type: "text", data: "def f():\n    return 1\n\ndone" }]);
+  });
+
+  it("strips only the single leading space after data:", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(sseResponse("event: text\ndata:  two spaces kept\n\n"))
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([{ type: "text", data: " two spaces kept" }]);
+  });
+
+  it("reassembles lines split across chunks", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(sseResponse("event: text\nda", "ta: hello", "\ndata: world\n\n"))
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([{ type: "text", data: "hello\nworld" }]);
+  });
+
+  it("keeps event dispatch for tool_call, done, and error unchanged", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sseResponse(
+          'event: tool_call\ndata: {"name":"read_file"}\n\n',
+          "event: done\ndata: {}\n\n",
+          "event: error\ndata: boom\n\n"
+        )
+      )
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([
+      { type: "tool_call", data: { name: "read_file" } },
+      { type: "done" },
+      { type: "error", data: "boom" },
+    ]);
+  });
+});
