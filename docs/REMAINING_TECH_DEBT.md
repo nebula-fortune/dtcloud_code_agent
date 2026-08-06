@@ -128,6 +128,44 @@ tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write
 
 ---
 
+## 5. 2026-08-06 审查轮：desktop 协议对齐 + Tauri 阻塞 IO 复发清扫
+
+新一轮三端深度审查（改动见 CHANGELOG 2026-08-06 条目，commits `932a82e2`..`085f82ca`）。
+架构级修复中最值得记录的两条教训：
+
+- **§3 同步阻塞在 desktop/src-tauri 复发**：核心 crates 的 sweep 完成后，desktop
+  Tauri 命令（git/fs/search/ssh/global_search，及上游新加的 memory/qa_library）
+  又在 `async fn` 里直接用 `std::process`/`std::fs`/rusqlite，已于本轮全部改
+  `tokio::process`/`tokio::fs`/`spawn_blocking`。**新增 Tauri 命令时须遵循同一范式**，
+  否则 StatusBar 轮询（git_info）这类高频调用叠加即卡 IPC。
+- **inotify watcher 生命周期**：`notify` 的 watcher drop 即注销监听——`TaskWatcher`
+  曾因 watcher 未保活导致跨进程子代理永远等满超时；且 `spawn_blocking` 死循环
+  会挂住 tokio runtime drop（blocking 线程池被等待），监听线程必须可退出。
+
+### 本轮确认但**刻意保留/未修**的低优先级项
+
+- `chat.rs` 每次 `chat_send` 都 `load_or_auto(None)` 重读配置：小文件 sub-ms 解析，
+  引入缓存失效逻辑（model-changed 事件）的复杂度不值，保留现状。
+- `crates/core/src/sse.rs`：行流每个 poll `provider.clone()`（String 分配）+
+  trim 双分配；`provider-openai/claude streaming.rs` 在接收方 drop 后仍把响应读完
+  （`let _ = tx.send(...)` 吞关闭错误）。边角热路径，量小。
+- `crates/cli/src/commands/serve.rs` WebUI 搜索对每个文件全量 `to_lowercase()`。
+- `crates/plugin/src/transport/stdio.rs` MCP 超时/断连用 `try_lock` 清 pending，
+  失败则 slot 永久泄漏（概率低；改 `lock().await` 即可，无死锁风险）。
+- `crates/tool-builtin/src/auto_fix.rs` 每次调用重新编译静态正则（仓库其他地方
+  已改 `Lazy`，此处漏网）。
+- `crates/tool-codegraph/src/web_search.rs` 用 `url.contains("ddg")` 过滤会误杀
+  URL 含 "ddg" 子串的合法结果（应只匹配 host）。
+- `packages/shared-ui` 已存在但 webui/desktop 零引用，两端组件（markdown/Icons/
+  MessageBubble/Toast）各自拷贝且已漂移（desktop 的 markdown 有 DOMPurify，
+  webui 没有）。要么收敛进 shared-ui，要么删包免误导——属产品决策，未动。
+- desktop `CommandPalette` Ctrl+P 空 query 取 BFS 前 100 文件后纯客户端过滤，
+  大项目多数文件搜不到（应把 query 传后端）。
+- desktop `global_search.rs` 的 `regex_mode` 用 `simple_regex_match`（只删 `.*`/`.`），
+  名不副实，需要真 regex 时重做。
+
+---
+
 ## 验证习惯
 
 - `cargo check --workspace --all-targets` + 受影响 crate 的 `cargo test`

@@ -4,6 +4,37 @@
 
 ## [未发布]
 
+### 深度审查修复：跨进程任务链 / SSE 解析 / desktop 协议对齐与性能（2026-08-06）
+
+一轮覆盖 Rust crates、webui、desktop 三端的深度代码审查与修复（commits `932a82e2`/`41541bf9`/`19d66b6b`/`75adcc90`/`085f82ca`）。
+
+**功能修复（此前实际损坏的路径）**：
+
+- **跨进程子代理永远超时**：`TaskWatcher` 的 inotify watcher 在 `new()` 返回时即被 drop，监听从未生效，`poll_event` 永远收不到事件，跨进程 subagent 无论成败干等 30 分钟超时。修复：watcher 移入 `spawn_blocking` 闭包保活；监听线程改 `recv_timeout + is_closed` 可退出（顺带修复 tokio runtime drop 等待 blocking 线程池导致测试进程挂死 + 每个用完的 watcher 泄漏一个永久阻塞线程）。+1 回归测试
+- **webui SSE 丢行**：同一事件多条 `data:` 行被覆盖赋值只保留最后一行、`.trim()` 吃掉行首缩进——axum `Event::data()` 会把含 `\n` 的文本拆成多行，模型输出的多行/代码 delta 在 webui 端被截断变形且落库消息同样出错。修复：按 SSE 规范收集后以 `\n` 拼接、只剥单个前导空格、处理 `\r\n`。+5 解析单测
+- **desktop 五个面板前后端协议脱节**：Review/Figma（后端 emit 对象、前端比 `__DONE__` 字符串永远不匹配）、工具时间线（后端纯文本、前端 `JSON.parse` 抛错被静默吞）、全局搜索（字段名 `path/context` vs `file/text` 全 undefined）、Tasks（读不存在的 status 字段，永远 running）、符号索引（`regex_extract` 关键字拆分恒为空，索引永远 0 个）。统一 `{event_type, data}` 契约 + 全局搜索字段对齐 + 符号提取改预编译 regex 真匹配
+- **desktop 保存设置不再丢 API Key 的链路确认**：前端掩码 `"****"` 归一为 `""` 上送，后端 `set_model_config` 从磁盘现有配置回填真实 key（`api_key_env` 同样回填），往返不丢数据
+- **`chat_cancel` 空壳**：前端"停止"只清本地状态，后端 agent 继续跑完整个 turn 烧 token。修复：`AppState` 存 `CancellationToken`，cancel 真正中断 core turn 循环；删除从未实现的 `chat_history` 及前端死代码
+- **`dtcloud_create_module` 模板违反项目 DTCloud 规范**：`<odoo>`→`<dtcloud>`、`<tree>`→`<list>`、模块类名转 PascalCase（此前生成的模块开箱即坏）
+- **Hook legacy `additionalContext` 静默丢弃**：`UserPromptSubmitOutput` 补顶层字段 + 新格式缺失时回落。+5 单测
+- **取消时注入垃圾消息**：`CoreError::Cancelled` 不再被当普通工具错误渲染+持久化 `"Tool error: cancelled"` 进会话历史/SQLite，直接向上传播
+- **QA 库 AES-GCM nonce 重用风险**：nonce 从时间戳哈希派生（时钟回拨/同纳秒并发即可能撞，GCM nonce 重用泄露明文异或并允许伪造），改 `OsRng` 密码学随机
+- **spec 生成拒绝非 OpenAI 兼容 provider**：claude 原生 API（`/v1/messages` + `x-api-key`）此前被硬拼 `/chat/completions` + Bearer 必 401/404，改提前返回 `SPEC_UNSUPPORTED_KIND`（中英 i18n）；请求加 300s 总超时（此前下游挂住 UI 永远"生成中"）
+
+**性能**：
+
+- **TUI 流式渲染**：原每帧对全量历史重跑 pulldown-cmark + syntect 高亮（长会话占满一个核），改按 entry 缓存渲染结果（内容指纹 + 宽度 + 主题），仅流式中的末条每帧重渲
+- **desktop 流式 O(N²)**：text/reasoning delta rAF 合帧；ChatPanel/Review/Figma/Solo 流式期间渲染纯文本、结束才一次性 renderMarkdown；MessageBubble 加 `memo` + 自定义比较
+- **CodeEditor 每按键全 App 重渲染**：变更只标 `dirty`（内容留在 Monaco model），保存时经 ref 取 model 实时内容；卸载时 dispose models 防泄漏
+- **SearchPanel debounce 形同虚设**：`debounce(...)` 每次渲染新建实例旧 timer 清不掉，改 ref 固定 + 请求序号防旧响应覆盖新结果
+- **`record_success` 每轮 LLM 成功都全量落盘** `provider_health.json`（同步 IO 在 async worker）：改状态真变化时才持久化 + 写盘挪 `spawn_blocking`
+- **`estimate_session_tokens` 每轮对全历史 `chars().count()` 逐字符解码**：改字节数估算（粗估语义不变）
+- **后台进程僵尸**：`bash` 工具 `run_in_background` 与 `task_dispatcher` fork 的子进程从不 `wait()`，各起收割线程
+- **Tauri 命令阻塞 IO**：git/fs/search/ssh/global_search/memory/qa_library 的 `std::process`/`std::fs`/rusqlite 改 `tokio::process`/`tokio::fs`/`spawn_blocking`（此前 StatusBar 每 5s 一次 `git_info` 叠加易卡 IPC）
+- **terminal**：shell 自行退出（用户敲 `exit`）时回收注册表条目与子进程（此前只有 `terminal_kill` 路径会清理）
+
+**其他**：`load_or_auto` 预置 provider 模板接入后两个过时测试断言更新（守"无 key 模板"不变量）；`ProviderEntry.context_window/thinking` 接线 desktop（自动压缩链 + `ReasoningEffort`）；deprecated `std::env::home_dir()` 清零；`cargo clippy --workspace --all-targets` 归零
+
 ### 工程质量与安全修复（2026-08-02）
 
 - **CI 修复**：`cargo fmt` 全量格式化（master 既有 620 处漂移）+ clippy 清零（与 CI `-D warnings` 门禁一致），删除死代码 `run_inner`；udeps 步骤修 nightly 工具链（原 stable 必挂）并改 `--all-targets`；移除 cargo-semver-checks 步骤（crate 未发布无基线，flag 已失效）；codespell 补 `package-lock.json` 跳过与白名单，修 2 处真实拼写

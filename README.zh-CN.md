@@ -91,14 +91,16 @@ dtcode serve
 Tauri v2 桌面 GUI，提供 VSCode 风格开发体验：
 
 - **TitleBar** — 自定义标题栏，显示当前 Provider/Model，支持切换
-- **ActivityBar** — 左侧活动栏，Chat / Files / Terminal / Git / Skills / Tools / Settings 面板
-- **ChatPanel** — AI 对话面板，支持 11 个斜杠命令（含 `/model`、`/create-module`、`/list-modules`）
+- **ActivityBar** — 左侧活动栏分组面板：Files / Search / Git、Skills / Rules / Memories / DTCloud、MCP / Spec / Remote、Settings
+- **ChatPanel** — AI 对话面板，支持 11 个斜杠命令（含 `/model`、`/create-module`、`/list-modules`）；内置离线 QA 库命中时本地直接回复
 - **CodeEditor** — Monaco Editor（语法高亮 + Diff 视图）
-- **TerminalPanel** — xterm.js 多终端，SSH 集成
+- **TerminalPanel** — xterm.js 多终端
+- **RemotePanel** — SSH 远程连接管理（测试连通性 / 保存配置，不持久化密码）
+- **SpecPanel** — 需求描述流式生成结构化技术规格文档
 - **FileExplorer** — 文件树浏览 + 搜索
 - **SkillsPanel** — 技能管理（内置 + 自定义）
 - **DTCloudPanel** — DTCloud 模块管理（创建/删除/详情）
-- **SettingsPanel** — 多 Provider 配置 + per-provider 模型选择
+- **SettingsPanel** — 分 Tab（外观/模型/关于）；多 Provider 配置 + per-provider 模型选择 + 上下文窗口/思考程度档位；支持环境变量 API Key 识别
 
 ```bash
 # 启动桌面应用

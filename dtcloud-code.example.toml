@@ -6,6 +6,8 @@ kind        = "openai"
 base_url    = "https://api.deepseek.com"
 model       = "deepseek-chat"
 api_key_env = "DEEPSEEK_API_KEY"
+# context_window = 65536      # provider 级上下文窗口（token），接自动压缩链；0/省略 = 不限制
+# thinking    = "high"        # 思考程度：low / high / max（max 复用 high）；仅推理模型生效
 
 # Optional second provider for two-model collaboration (executor + planner).
 # [[providers]]
