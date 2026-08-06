@@ -18,7 +18,7 @@
 - **权限与沙箱。** 每次调用门控：拒绝 > 询问 > 允许 > 回退。文件写入限制、禁止读取、Bash 安全。
 - **桌面 GUI。** Tauri v2 + React + Tailwind CSS，VSCode 风格界面（TitleBar/ActivityBar/面板系统）。
 - **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
-- **内置技能。** 4 个预装技能（DTCloud 模块开发、代码审查、安全审查、最佳实践），Skills 引擎支持自定义扩展。
+- **内置技能。** 5 个预装技能（DTCloud 模块开发、开发服务器管理、环境搭建、代码审查、安全审查），Skills 引擎支持自定义扩展。
 - **MCP 集成。** 自动加载 `opencode.json` / `mcp.json` 插件，MCP 工具注册到 Agent。
 - **SSH 管理。** 密码/密钥双认证，多连接保存/切换/删除，支持 SSH 远程执行。
 - **DTCloud 面板。** 独立模块管理面板，支持创建/删除/详情查看，chat 命令驱动。
@@ -249,14 +249,15 @@ webui/                      # React + Vite Web 前端
 
 ### 内置技能
 
-4 个预装技能，随应用分发，用户目录同名技能可覆盖：
+5 个预装技能，随应用分发，用户目录同名技能可覆盖：
 
 | 技能 | 描述 |
 |------|------|
-| `dtcloud-module-dev` | DTCloud 18 模块开发流程与规范 |
-| `code-review` | 代码审查流程 |
-| `security-reviewer` | 安全审查流程 |
-| `odoo-best-practices` | Odoo/DTCloud 开发最佳实践 |
+| `code-review` | 代码审查 — 检查代码质量、bug 和最佳实践 |
+| `dtcloud-module` | 创建/开发 DTCloud 模块（骨架生成、模型/视图/权限/控制器/测试规范与完整速查表） |
+| `dtcloud-server` | 管理 DTCloud 开发服务器（start/stop/restart/status/logs） |
+| `dtcloud-setup` | 从零搭建 DTCloud 开发环境（自动安装 PostgreSQL） |
+| `security-reviewer` | 安全审查 — 检查代码中的安全漏洞和风险 |
 
 自定义技能放在 `~/.dtcloud-code/skills/` 目录，格式为 `SKILL.md` + YAML frontmatter。
 
