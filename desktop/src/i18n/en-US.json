@@ -223,7 +223,13 @@
     "langZhCN": "简体中文",
     "langEnUS": "English",
     "apiKeyEnvResolved": "API key auto-detected from env var {{var}}, no need to paste manually",
-    "apiKeyEnvMissing": "Env var {{var}} not set; please set it or paste the key above"
+    "apiKeyEnvMissing": "Env var {{var}} not set; please set it or paste the key above",
+    "unsavedChanges": "Unsaved changes",
+    "nameExists": "Name already exists",
+    "switchHint": "Apply now",
+    "saveHint": "Write to config file",
+    "apiKeyEnvLabel": "Key env var",
+    "apiKeyEnvPlaceholder": "e.g. DEEPSEEK_API_KEY (empty = use key above)"
   },
   "terminal": {
     "tabLabel": "Terminal {{id}}",

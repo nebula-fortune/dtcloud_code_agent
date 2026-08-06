@@ -1,9 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import i18n, { changeLanguage } from "../../i18n";
 import { Icon } from "../common/Icons";
 import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
+import { useConfirm } from "../common/useConfirm";
+import { ConfirmDialog } from "../common/ConfirmDialog";
 import type { ProviderConfig, ModelConfig } from "../../types";
 
 interface Settings {
@@ -22,19 +24,21 @@ const DEFAULT_SETTINGS: Settings = {
   language: "zh-CN",
 };
 
-const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: string[] }> = {
-  deepseek: { kind: "openai", baseUrl: "https://api.deepseek.com", models: ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"] },
-  openai: { kind: "openai", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3"] },
-  claude: { kind: "claude", baseUrl: "https://api.anthropic.com/v1", models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"] },
-  qwen: { kind: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-max", "qwen-plus", "qwen-turbo"] },
-  glm: { kind: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4-plus", "glm-4-flash", "glm-4v-plus"] },
-  "sense-nova": { kind: "openai", baseUrl: "https://token.sensenova.cn/v1", models: ["sensenova-6.7-flash-lite"] },
+const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: string[]; apiKeyEnv: string }> = {
+  deepseek: { kind: "openai", baseUrl: "https://api.deepseek.com", models: ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"], apiKeyEnv: "DEEPSEEK_API_KEY" },
+  openai: { kind: "openai", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3"], apiKeyEnv: "OPENAI_API_KEY" },
+  claude: { kind: "claude", baseUrl: "https://api.anthropic.com/v1", models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"], apiKeyEnv: "ANTHROPIC_API_KEY" },
+  glm: { kind: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4-plus", "glm-4-flash", "glm-4v-plus"], apiKeyEnv: "GLM_API_KEY" },
+  qwen: { kind: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-max", "qwen-plus", "qwen-turbo"], apiKeyEnv: "DASHSCOPE_API_KEY" },
 };
 
 export function SettingsPanel() {
   const { t } = useTranslation();
+  const { confirm, state: confirmState, handleResult } = useConfirm();
   const [settings, setSettings] = useState<Settings>({ ...DEFAULT_SETTINGS, language: i18n.language });
   const [modelConfig, setModelConfig] = useState<ModelConfig>({ defaultModel: "", activeModel: "", providers: [] });
+  // 加载完成后的原始配置快照，用于检测 dirty
+  const loadedRef = useRef<string>("");
   const [selectedProviderIdx, setSelectedProviderIdx] = useState(0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState("");
@@ -54,28 +58,46 @@ export function SettingsPanel() {
     try {
       const config = await tauriGetModelConfig();
       setModelConfig(config);
+      loadedRef.current = JSON.stringify(config);
       if (config.providers.length > 0) {
         const idx = config.providers.findIndex((p) => p.name === config.defaultModel);
         setSelectedProviderIdx(idx >= 0 ? idx : 0);
       }
-    } catch {}
+    } catch (e) {
+      console.warn("[SettingsPanel] load config failed", e);
+    }
   };
+
+  // dirty 检测：当前 config 与加载时的快照不同
+  const isDirty = useMemo(() => {
+    if (!loadedRef.current) return false;
+    return JSON.stringify(modelConfig) !== loadedRef.current;
+  }, [modelConfig]);
 
   const updateSettings = (key: keyof Settings, value: unknown) => {
     const next = { ...settings, [key]: value };
     setSettings(next);
-    localStorage.setItem("dtcloud-settings", JSON.stringify(next));
+    try { localStorage.setItem("dtcloud-settings", JSON.stringify(next)); } catch {}
   };
 
   const currentProvider = modelConfig.providers[selectedProviderIdx];
 
   const handleAddProvider = (presetName?: string) => {
     const preset = presetName ? PROVIDER_PRESETS[presetName] : null;
+    // 去重：同名 provider 已存在则不重复添加，直接选中它
+    if (presetName) {
+      const existingIdx = modelConfig.providers.findIndex((p) => p.name === presetName);
+      if (existingIdx >= 0) {
+        setSelectedProviderIdx(existingIdx);
+        return;
+      }
+    }
     const newProvider: ProviderConfig = {
       name: presetName || `provider-${Date.now()}`,
       kind: preset?.kind || "openai",
       baseUrl: preset?.baseUrl || "",
       apiKey: "",
+      apiKeyEnv: preset?.apiKeyEnv || "",
       model: preset?.models[0] || "",
       models: preset?.models || [],
     };
@@ -87,19 +109,38 @@ export function SettingsPanel() {
     setSelectedProviderIdx(next.providers.length - 1);
   };
 
-  const handleDeleteProvider = (idx: number) => {
-    const deleted = modelConfig.providers[idx];
+  const pendingDeleteRef = useRef<number | null>(null);
+  const handleDeleteProvider = async (idx: number) => {
+    const provider = modelConfig.providers[idx];
+    if (!provider) return;
+    pendingDeleteRef.current = idx;
+    const ok = await confirm({
+      message: t("settings.deleteProvider", { name: provider.name }),
+      danger: true,
+    });
+    if (!ok || pendingDeleteRef.current === null) {
+      pendingDeleteRef.current = null;
+      return;
+    }
+    const deleteIdx = pendingDeleteRef.current;
+    pendingDeleteRef.current = null;
+    const deleted = modelConfig.providers[deleteIdx];
     const next = {
       ...modelConfig,
-      providers: modelConfig.providers.filter((_, i) => i !== idx),
+      providers: modelConfig.providers.filter((_, i) => i !== deleteIdx),
     };
-    // 如果删除的是当前默认 provider，重置为第一个剩余 provider
     if (deleted && modelConfig.defaultModel === deleted.name) {
       next.defaultModel = next.providers[0]?.name || "";
     }
     setModelConfig(next);
-    setSelectedProviderIdx(Math.min(selectedProviderIdx, next.providers.length - 1));
+    setSelectedProviderIdx(Math.min(selectedProviderIdx, Math.max(0, next.providers.length - 1)));
   };
+
+  // name 重复校验
+  const nameExists = useMemo(() => {
+    const names = modelConfig.providers.map((p) => p.name);
+    return names.some((n, i) => names.indexOf(n) !== i);
+  }, [modelConfig.providers]);
 
   const handleProviderChange = (field: keyof ProviderConfig, value: string | string[]) => {
     if (!currentProvider) return;
@@ -120,13 +161,11 @@ export function SettingsPanel() {
   };
 
   const saveConfig = async () => {
+    if (nameExists) return; // 名称重复时不允许保存
     setSaving(true);
     setTestResult("");
     setTestStatus("success");
     try {
-      // 后端对已保存的 apiKey 返回掩码 "****"。保存时若仍是掩码则传空串，
-      // 让后端保留旧 key 不覆盖（前后端契约，前端无法单方面改 sentinel）。
-      // 极端情况：用户真实 key 恰为 "****" 会被当掩码清空（概率极低）。
       const MASKED = "****";
       const providers = modelConfig.providers.map((p) => ({
         ...p,
@@ -139,6 +178,8 @@ export function SettingsPanel() {
       });
       setTestResult(t("settings.configSaved"));
       setTestStatus("success");
+      // 保存后刷新快照（清 dirty）
+      loadedRef.current = JSON.stringify(modelConfig);
     } catch (e) {
       setTestResult(t("settings.saveFailed", { error: formatError(e) }));
       setTestStatus("error");
@@ -174,6 +215,11 @@ export function SettingsPanel() {
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <Icon name="settings" size={16} className="text-primary" />
         <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.title")}</span>
+        {isDirty && (
+          <span className="ml-auto text-xs px-2 py-0.5 rounded-full" style={{ background: "var(--color-warning-light, rgba(245,158,11,0.15))", color: "var(--color-warning)" }}>
+            {t("settings.unsavedChanges")}
+          </span>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-6">
@@ -185,13 +231,13 @@ export function SettingsPanel() {
               <span className="w-24 text-content-2">{t("settings.fontSize")}</span>
               <input type="number" value={settings.fontSize}
                 onChange={(e) => updateSettings("fontSize", parseInt(e.target.value) || 14)}
-                className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
+                className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm focus:border-primary outline-none" />
             </label>
             <label className="flex items-center gap-3 text-sm">
               <span className="w-24 text-content-2">{t("settings.tabSize")}</span>
               <input type="number" value={settings.tabSize}
                 onChange={(e) => updateSettings("tabSize", parseInt(e.target.value) || 4)}
-                className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
+                className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm focus:border-primary outline-none" />
             </label>
             <label className="flex items-center gap-3 text-sm">
               <span className="w-24 text-content-2">{t("settings.wordWrap")}</span>
@@ -214,7 +260,7 @@ export function SettingsPanel() {
           <div className="mb-3">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs text-muted">{t("settings.providerList")}</span>
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1 justify-end">
                 {Object.keys(PROVIDER_PRESETS).map((name) => (
                   <button key={name} onClick={() => handleAddProvider(name)}
                     className="px-1.5 py-0.5 text-xs rounded border border-border text-muted hover:text-content hover:border-primary transition-colors"
@@ -231,20 +277,21 @@ export function SettingsPanel() {
             <div className="flex flex-wrap gap-1.5">
               {modelConfig.providers.map((p, idx) => (
                 <div
-                  key={p.name}
+                  key={`${p.name}-${idx}`}
                   role="button"
                   tabIndex={0}
                   onClick={() => setSelectedProviderIdx(idx)}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedProviderIdx(idx); } }}
                   className={`px-2 py-1 text-xs rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
                     idx === selectedProviderIdx
-                      ? "border-primary text-white"
+                      ? "border-primary bg-primary/10 text-primary"
                       : "border-border text-muted hover:text-content hover:border-primary"
                   }`}
-                  style={idx === selectedProviderIdx ? { background: "var(--color-primary)" } : undefined}>
+                  style={idx === selectedProviderIdx ? { borderLeft: "2px solid var(--color-primary)" } : undefined}
+                >
                   {p.name}
                   {modelConfig.defaultModel === p.name && (
-                    <span className="text-[10px] opacity-70">{t("settings.default")}</span>
+                    <span className="text-[10px] opacity-70">★</span>
                   )}
                   <button
                     type="button"
@@ -267,44 +314,55 @@ export function SettingsPanel() {
           {currentProvider && (
             <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">{t("settings.name")}</span>
+                <span className="w-24 text-content-2 shrink-0">{t("settings.name")}</span>
                 <input value={currentProvider.name} onChange={(e) => handleProviderChange("name", e.target.value)}
-                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
+                  className={`flex-1 px-2 py-1 bg-base border rounded text-content text-sm outline-none focus:border-primary ${nameExists ? "border-danger" : "border-border"}`} />
               </label>
+              {nameExists && (
+                <div className="text-xs" style={{ color: "var(--color-danger)", paddingLeft: "0.25rem" }}>
+                  ⚠ {t("settings.nameExists")}
+                </div>
+              )}
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">{t("settings.kind")}</span>
+                <span className="w-24 text-content-2 shrink-0">{t("settings.kind")}</span>
                 <select value={currentProvider.kind} onChange={(e) => handleProviderChange("kind", e.target.value)}
-                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm">
+                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary">
                   <option value="openai">{t("settings.kindOpenai")}</option>
                   <option value="claude">{t("settings.kindClaude")}</option>
                 </select>
               </label>
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">{t("settings.baseUrl")}</span>
+                <span className="w-24 text-content-2 shrink-0">{t("settings.baseUrl")}</span>
                 <input value={currentProvider.baseUrl} onChange={(e) => handleProviderChange("baseUrl", e.target.value)}
-                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
+                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary" />
               </label>
               <label className="flex items-center gap-3 text-sm">
-                <span className="w-20 text-content-2">{t("settings.apiKey")}</span>
+                <span className="w-24 text-content-2 shrink-0">{t("settings.apiKey")}</span>
                 <input type="password" value={currentProvider.apiKey}
                   onChange={(e) => handleProviderChange("apiKey", e.target.value)}
                   placeholder="sk-..."
-                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
+                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary" />
               </label>
-              {/* 环境变量自动识别提示：用户系统里配了 env var 时，明示 key 已就绪，
-                  避免用户以为"必须手动粘贴"才能用。 */}
+              <label className="flex items-center gap-3 text-sm">
+                <span className="w-24 text-content-2 shrink-0">{t("settings.apiKeyEnvLabel")}</span>
+                <input value={currentProvider.apiKeyEnv || ""}
+                  onChange={(e) => handleProviderChange("apiKeyEnv", e.target.value)}
+                  placeholder={t("settings.apiKeyEnvPlaceholder")}
+                  className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary font-mono text-xs" />
+              </label>
+              {/* 环境变量识别提示：用 flex 对齐 label 宽度，不硬编码 padding */}
               {currentProvider.apiKeyEnv && (
-                <div className="ml-23 text-xs flex items-center gap-1.5"
-                  style={{
-                    color: currentProvider.apiKeyResolved ? "var(--color-success)" : "var(--color-warning)",
-                    paddingLeft: "5.5rem",
-                  }}>
-                  <span>{currentProvider.apiKeyResolved ? "✓" : "⚠"}</span>
-                  <span>
-                    {currentProvider.apiKeyResolved
-                      ? t("settings.apiKeyEnvResolved", { var: currentProvider.apiKeyEnv })
-                      : t("settings.apiKeyEnvMissing", { var: currentProvider.apiKeyEnv })}
-                  </span>
+                <div className="flex items-start gap-3">
+                  <span className="w-24 shrink-0" />
+                  <div className="flex items-center gap-1.5 text-xs"
+                    style={{ color: currentProvider.apiKeyResolved ? "var(--color-success)" : "var(--color-warning)" }}>
+                    <span>{currentProvider.apiKeyResolved ? "✓" : "⚠"}</span>
+                    <span>
+                      {currentProvider.apiKeyResolved
+                        ? t("settings.apiKeyEnvResolved", { var: currentProvider.apiKeyEnv })
+                        : t("settings.apiKeyEnvMissing", { var: currentProvider.apiKeyEnv })}
+                    </span>
+                  </div>
                 </div>
               )}
 
@@ -316,10 +374,9 @@ export function SettingsPanel() {
                     <button key={m} onClick={() => handleModelSelect(m)}
                       className={`px-2 py-1 text-xs rounded border transition-colors ${
                         currentProvider.model === m
-                          ? "border-primary text-white"
+                          ? "border-primary text-primary bg-primary/10"
                           : "border-border text-muted hover:text-content hover:border-primary"
-                      }`}
-                      style={currentProvider.model === m ? { background: "var(--color-primary)" } : undefined}>
+                      }`}>
                       {m}
                     </button>
                   ))}
@@ -335,7 +392,7 @@ export function SettingsPanel() {
                       }
                     }}
                     placeholder={t("settings.customModelPlaceholder")}
-                    className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
+                    className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary" />
                   <button onClick={() => {
                     if (customModel.trim()) { handleAddCustomModel(customModel); setCustomModel(""); }
                   }}
@@ -345,33 +402,34 @@ export function SettingsPanel() {
                 </div>
               </div>
 
-              {/* Actions */}
-              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-border">
+              {/* Actions：保存为主按钮，切换为次按钮，语义明确 */}
+              <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-border">
                 <button onClick={handleSetDefault}
-                  className={`px-3 py-1 rounded text-xs border transition-colors ${
+                  className={`px-3 py-1.5 rounded text-xs border transition-colors ${
                     modelConfig.defaultModel === currentProvider.name
-                      ? "border-primary text-primary bg-primary/10"
+                      ? "border-primary text-primary bg-primary/10 cursor-default"
                       : "border-border text-muted hover:text-content"
                   }`}>
                   {modelConfig.defaultModel === currentProvider.name ? t("settings.currentDefault") : t("settings.setCurrent")}
                 </button>
-                <button onClick={saveConfig} disabled={saving}
-                  className="px-3 py-1 text-white rounded text-xs disabled:opacity-50"
+                <button onClick={saveConfig} disabled={saving || nameExists}
+                  title={t("settings.saveHint")}
+                  className="px-4 py-1.5 text-white rounded text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                   style={{ background: "var(--color-primary)" }}>
                   {saving ? t("settings.saving") : t("settings.saveConfig")}
                 </button>
                 <button onClick={handleSwitchModel} disabled={testing}
-                  className="px-3 py-1 text-white rounded text-xs disabled:opacity-50"
-                  style={{ background: "var(--color-success)" }}>
+                  title={t("settings.switchHint")}
+                  className="px-3 py-1.5 rounded text-xs border border-border text-content-2 hover:text-content hover:border-primary transition-colors disabled:opacity-50">
                   {testing ? t("settings.switching") : t("settings.switchModel")}
                 </button>
-                {testResult && (
-                  <span className={`text-xs ${testStatus === "success" ? "text-success" : ""}`}
-                    style={testStatus === "error" ? { color: "var(--color-danger)" } : undefined}>
-                    {testResult}
-                  </span>
-                )}
               </div>
+              {/* 结果反馈独立一行，不会被挤出可视区 */}
+              {testResult && (
+                <div className="text-xs mt-1" style={{ color: testStatus === "success" ? "var(--color-success)" : "var(--color-danger)" }}>
+                  {testResult}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -386,13 +444,14 @@ export function SettingsPanel() {
                 updateSettings("language", lang);
                 void changeLanguage(lang);
               }}
-              className="px-2 py-1 bg-base border border-border rounded text-content text-sm">
+              className="px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary">
               <option value="zh-CN">{t("settings.langZhCN")}</option>
               <option value="en-US">{t("settings.langEnUS")}</option>
             </select>
           </label>
         </section>
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

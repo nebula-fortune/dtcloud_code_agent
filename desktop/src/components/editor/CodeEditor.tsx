@@ -7,6 +7,26 @@ import { Icon } from "../common/Icons";
 import { EditorEmptyState } from "./EditorEmptyState";
 import type { EditorTab } from "../../types";
 
+/** 从 localStorage 读编辑器设置（与 SettingsPanel 写入的 key 一致） */
+function readEditorSettings() {
+  const DEFAULT = { fontSize: 14, tabSize: 4, wordWrap: false, minimap: true };
+  try {
+    const raw = localStorage.getItem("dtcloud-settings");
+    if (raw) {
+      const s = JSON.parse(raw);
+      return {
+        fontSize: Number(s.fontSize) || DEFAULT.fontSize,
+        tabSize: Number(s.tabSize) || DEFAULT.tabSize,
+        wordWrap: Boolean(s.wordWrap),
+        minimap: s.minimap !== false,
+      };
+    }
+  } catch {
+    // localStorage 不可用或解析失败
+  }
+  return DEFAULT;
+}
+
 export interface CodeEditorHandle {
   /** 从 Monaco model 读实时内容（model 才是编辑中的真相，tab.content 只是初始快照）。 */
   getContent: (path: string) => string | null;
@@ -57,14 +77,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   useEffect(() => {
     if (!containerRef.current || editorRef.current) return;
 
+    const es = readEditorSettings();
     editorRef.current = monaco.editor.create(containerRef.current, {
       theme: "vs-dark",
-      fontSize: 14,
+      fontSize: es.fontSize,
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
-      minimap: { enabled: true },
+      minimap: { enabled: es.minimap },
+      wordWrap: es.wordWrap ? "on" : "off",
       automaticLayout: true,
       scrollBeyondLastLine: false,
-      tabSize: 4,
+      tabSize: es.tabSize,
     });
 
     // Define a custom dark theme matching DTCloud brand
@@ -142,9 +164,24 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       }
     });
 
+    // 监听 localStorage 变化（SettingsPanel 改字号/Tab/换行/小地图时实时跟随）
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "dtcloud-settings" && editorRef.current) {
+        const es = readEditorSettings();
+        editorRef.current.updateOptions({
+          fontSize: es.fontSize,
+          tabSize: es.tabSize,
+          wordWrap: es.wordWrap ? "on" : "off",
+          minimap: { enabled: es.minimap },
+        });
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
     // 拷贝到局部变量供 cleanup 使用（ref.current 在 cleanup 时已可能变化）。
     const models = monacoModels.current;
     return () => {
+      window.removeEventListener("storage", onStorage);
       // 卸载时连 model 一起释放，否则 monacoModels 里的 model 永久泄漏。
       editorRef.current?.dispose();
       editorRef.current = null;
