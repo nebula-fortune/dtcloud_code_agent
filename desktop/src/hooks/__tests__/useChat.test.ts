@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 
+// 可控 mock：tauriQaLookup 默认未命中（返回 null），命中测试用 mockResolvedValueOnce
+type QaHit = { question: string; answer: string; matched: "exact" | "contains" };
+const qaLookupMock = vi.fn<(q: string) => Promise<QaHit | null>>(async () => null);
+
 // ── Mock tauri 模块（含 invoke 和 listen）──
 // 测试覆盖：斜杠命令精确解析、流式消息合并、stop 保存部分输出、cancel 调用。
 type ChatHandler = (event: { event_type: string; data: string }) => void;
@@ -22,6 +26,9 @@ vi.mock("../../lib/tauri", () => ({
   tauriDtcloudCreateModule: async (name: string) => `/tmp/${name}`,
   tauriDtcloudDeleteModule: async () => undefined,
   tauriDtcloudListModules: async () => [],
+  // 本地问答库：默认未命中（让消息走 tauriChatSend），命中测试由 qaLookupMock 控制
+  tauriQaLookup: (q: string) => qaLookupMock(q),
+  tauriQaRecordPending: async () => undefined,
 }));
 
 import { useChat } from "../useChat";
@@ -30,6 +37,9 @@ beforeEach(() => {
   capturedChatHandler = null;
   chatSendMock = vi.fn(async () => undefined);
   chatCancelMock = vi.fn(async () => undefined);
+  // 重置问答库 mock：默认未命中
+  qaLookupMock.mockReset();
+  qaLookupMock.mockResolvedValue(null);
 });
 
 describe("useChat - 斜杠命令精确解析", () => {
@@ -131,6 +141,41 @@ describe("useChat - 流式消息合并", () => {
     expect(result.current.streaming).toBe(false);
     const last = result.current.messages.at(-1);
     expect(last?.content).toContain("chat.errorPrefix");
+  });
+});
+
+describe("useChat - 本地问答库拦截", () => {
+  it("命中本地问答库时不调用 tauriChatSend，直接本地回复", async () => {
+    // 让 lookup 返回命中
+    qaLookupMock.mockResolvedValueOnce({
+      question: "你好",
+      answer: "本地回复：你好！",
+      matched: "exact" as const,
+    });
+
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("你好");
+    });
+
+    // 不应走大模型
+    expect(chatSendMock).not.toHaveBeenCalled();
+    // 应有 user + assistant 两条新消息，且 assistant 内容是本地回复
+    const lastMsg = result.current.messages.at(-1);
+    expect(lastMsg?.role).toBe("assistant");
+    expect(lastMsg?.content).toContain("本地回复");
+  });
+
+  it("未命中时不影响正常发送（走 tauriChatSend）", async () => {
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("写一个复杂的排序算法");
+    });
+
+    // 未命中，应正常发送给大模型
+    expect(chatSendMock).toHaveBeenCalledTimes(1);
   });
 });
 

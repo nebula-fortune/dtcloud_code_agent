@@ -1,0 +1,31 @@
+{
+  "_comment": "DTCloud Code Agent 内置问答库。本文件随项目分发，团队可通过 PR 贡献新问答。运行时首次启动会拷贝到 ~/.dtcloud-code/qa-library.json 作为初始版本，之后用户的 pending 收集会写到加密的 qa-library.bin。关键字段：keywords（小写触发词，命中任一即匹配）、question（展示用原问题）、answer（支持简单 markdown）。",
+  "_format_version": 1,
+  "qa": [
+    {
+      "keywords": ["你好", "hello", "hi", "嗨"],
+      "question": "你好",
+      "answer": "你好！我是 DTCloud 编程智能体。我可以帮你写代码、改 bug、解读项目、操作 DTCloud 模块。\n\n直接告诉我你想做什么，或输入 `/help` 查看完整命令列表。"
+    },
+    {
+      "keywords": ["你能干什么", "你能做什么", "功能", "who are you", "你能帮我"],
+      "question": "你能干什么？",
+      "answer": "**我能做的事：**\n\n- 💬 **对话编程**：描述需求，我直接写代码、改 bug\n- 📁 **文件操作**：打开/编辑/搜索项目文件\n- 🐍 **DTCloud 模块**：创建/删除/审查 DTCloud 模块\n- 🔍 **代码搜索**：全局搜索代码\n- 🖥️ **终端**：跑命令、看输出\n- 📦 **Git**：提交、查看历史\n\n**还没接入大模型？** 这些都能用：\n- `/help` 查看所有命令\n- `/model` 查看/切换模型\n- `/create-module` 创建 DTCloud 模块\n- 直接在文件管理器/终端/搜索面板操作"
+    },
+    {
+      "keywords": ["帮助", "help", "怎么用", "有什么命令"],
+      "question": "帮助",
+      "answer": "**快速上手：**\n\n1. **聊天**：直接输入问题或需求\n2. **斜杠命令**：输入 `/` 触发命令菜单\n3. **快捷键**：`Ctrl+P` 跳转文件、`Ctrl+Shift+P` 命令面板、`Ctrl+B` 切换侧边栏、`Ctrl+J` 切换终端\n4. **引用文件**：聊天框输入 `#` 选择上下文文件\n\n**常用命令：**\n- `/clear` 清空对话\n- `/model` 切换模型\n- `/create-module` 创建 DTCloud 模块\n- `/list-modules` 列出已有模块"
+    },
+    {
+      "keywords": ["谢谢", "感谢", "thanks", "多谢"],
+      "question": "谢谢",
+      "answer": "不客气！有其他问题随时找我 😊"
+    },
+    {
+      "keywords": ["你是谁", "你叫什么", "what are you"],
+      "question": "你是谁？",
+      "answer": "我是 **DTCloud 编程智能体**，一个跑在你电脑桌面上的 AI 编程助手，专门帮你处理 DTCloud 相关的开发工作。"
+    }
+  ]
+}

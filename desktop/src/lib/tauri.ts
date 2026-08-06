@@ -202,15 +202,35 @@ export const tauriSshDelete = (name: string) =>
 export const tauriSshList = () =>
   invoke<Array<{ name: string; host: string; port: number; user: string }>>("ssh_list");
 
+// ── 内置离线问答库（不走大模型的高频问答）──
+export interface QaLookupResult {
+  question: string;
+  answer: string;
+  matched: "exact" | "contains";
+}
+
+export const tauriQaLookup = (query: string) =>
+  invoke<QaLookupResult | null>("qa_library_lookup", { query });
+
+export const tauriQaRecordPending = (query: string) =>
+  invoke<void>("qa_library_record_pending", { query });
+
+export const tauriQaStats = () =>
+  invoke<{ qa_count: number; pending_count: number; pending_preview: string[] }>("qa_library_stats");
+
 // ── DTCloud ──
+export interface DtcloudEnvironment {
+  dtcloud_installed: boolean;
+  db_available: boolean;
+  db_running: boolean;
+  db_user_exists: boolean;
+  db_exists: boolean;
+  db_ready: boolean;
+  venv_ok: boolean;
+}
+
 export const tauriCheckDtcloudEnvironment = () =>
-  invoke<{
-    dtcloud_installed: boolean;
-    db_available: boolean;
-    db_running: boolean;
-    db_ready: boolean;
-    venv_ok: boolean;
-  }>("check_dtcloud_environment");
+  invoke<DtcloudEnvironment>("check_dtcloud_environment");
 
 export const tauriSetupDtcloudFramework = (mode: string, path?: string) =>
   invoke<string>("setup_dtcloud_framework", { mode, path: path ?? null });

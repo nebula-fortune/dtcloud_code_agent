@@ -291,6 +291,22 @@ export function SettingsPanel() {
                   placeholder="sk-..."
                   className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm" />
               </label>
+              {/* 环境变量自动识别提示：用户系统里配了 env var 时，明示 key 已就绪，
+                  避免用户以为"必须手动粘贴"才能用。 */}
+              {currentProvider.apiKeyEnv && (
+                <div className="ml-23 text-xs flex items-center gap-1.5"
+                  style={{
+                    color: currentProvider.apiKeyResolved ? "var(--color-success)" : "var(--color-warning)",
+                    paddingLeft: "5.5rem",
+                  }}>
+                  <span>{currentProvider.apiKeyResolved ? "✓" : "⚠"}</span>
+                  <span>
+                    {currentProvider.apiKeyResolved
+                      ? t("settings.apiKeyEnvResolved", { var: currentProvider.apiKeyEnv })
+                      : t("settings.apiKeyEnvMissing", { var: currentProvider.apiKeyEnv })}
+                  </span>
+                </div>
+              )}
 
               {/* Model selection */}
               <div className="mt-3">

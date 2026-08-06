@@ -17,6 +17,12 @@ pub(crate) fn home_str() -> String {
 }
 
 /// 获取模型配置（完整版：包含每个 provider 的 models 列表）。
+///
+/// 返回字段说明：
+/// - `apiKey`：已保存的明文 key 会掩码为 "****"；空则空串
+/// - `apiKeyEnv`：provider 配置的环境变量名（如 `DEEPSEEK_API_KEY`），供前端提示
+/// - `apiKeyResolved`：当 provider 既没存明文 key、但配了 env 时，实际能否从环境读到 key
+///   —— 让前端能显示"已从环境变量自动识别"而不必让用户手动粘贴
 #[tauri::command]
 pub async fn get_model_config() -> Result<serde_json::Value, String> {
     let config = dtcloud_code_config::loader::load_or_auto(None);
@@ -24,10 +30,16 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
         .providers
         .iter()
         .map(|p| {
+            // 实际能否拿到 key：明文 key 优先，否则看环境变量是否非空
+            let has_plain = !p.api_key.is_empty();
+            let env_resolved = !p.api_key_env.is_empty()
+                && std::env::var(&p.api_key_env).map(|v| !v.is_empty()).unwrap_or(false);
             serde_json::json!({
                 "name": p.name,
                 "kind": p.kind,
-                "apiKey": if p.api_key.is_empty() { String::new() } else { "****".to_string() },
+                "apiKey": if has_plain { "****".to_string() } else { String::new() },
+                "apiKeyEnv": p.api_key_env,
+                "apiKeyResolved": has_plain || env_resolved,
                 "baseUrl": p.base_url,
                 "model": p.model,
                 "models": p.models,
@@ -158,6 +170,13 @@ fn build_providers_toml(providers: &[serde_json::Value]) -> String {
         } else {
             format!("api_key  = \"{}\"", escape_toml_string(api_key))
         };
+        // 环境变量名（如 DEEPSEEK_API_KEY）：保留写入，避免下次启动丢配置
+        let api_key_env = p["apiKeyEnv"].as_str().unwrap_or("");
+        let api_key_env_line = if api_key_env.is_empty() {
+            String::new()
+        } else {
+            format!("api_key_env = \"{}\"", escape_toml_string(api_key_env))
+        };
         let models = p["models"]
             .as_array()
             .map(|a| {
@@ -176,6 +195,9 @@ fn build_providers_toml(providers: &[serde_json::Value]) -> String {
         }
         if !api_key_escaped.is_empty() {
             lines.push(api_key_escaped);
+        }
+        if !api_key_env_line.is_empty() {
+            lines.push(api_key_env_line);
         }
         if !models.is_empty() {
             let escaped: Vec<String> = models
@@ -224,6 +246,13 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
         .iter()
         .map(|p| (p.name.clone(), p.api_key.clone()))
         .collect();
+    // 同样保留 api_key_env：前端没编辑这个字段（UI 只显示），保存时从磁盘回填，
+    // 否则 write 会把它丢掉，下次启动就不识别环境变量了。
+    let existing_envs: std::collections::HashMap<String, String> = existing
+        .providers
+        .iter()
+        .map(|p| (p.name.clone(), p.api_key_env.clone()))
+        .collect();
     for p in providers.iter_mut() {
         let masked = p["apiKey"]
             .as_str()
@@ -234,6 +263,16 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
                 if let Some(real_key) = existing_keys.get(name) {
                     if !real_key.is_empty() {
                         p["apiKey"] = serde_json::Value::from(real_key.clone());
+                    }
+                }
+            }
+        }
+        // 前端未传 apiKeyEnv 时，从磁盘配置回填
+        if p["apiKeyEnv"].as_str().map(|s| s.is_empty()).unwrap_or(true) {
+            if let Some(name) = p["name"].as_str() {
+                if let Some(env) = existing_envs.get(name) {
+                    if !env.is_empty() {
+                        p["apiKeyEnv"] = serde_json::Value::from(env.clone());
                     }
                 }
             }

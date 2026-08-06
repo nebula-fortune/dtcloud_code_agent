@@ -221,7 +221,9 @@
     "interface": "界面",
     "language": "语言",
     "langZhCN": "简体中文",
-    "langEnUS": "English"
+    "langEnUS": "English",
+    "apiKeyEnvResolved": "已从环境变量 {{var}} 自动识别 API key，无需手动填写",
+    "apiKeyEnvMissing": "未读取到环境变量 {{var}}，请设置该变量或在上方手动填写 key"
   },
   "terminal": {
     "tabLabel": "终端 {{id}}",
@@ -244,7 +246,16 @@
     "path": "路径",
     "version": "版本",
     "description": "描述",
-    "depends": "依赖"
+    "depends": "依赖",
+    "envStatus": "DTCloud 环境",
+    "envOk": "✓ 框架已就绪",
+    "envNotInstalled": "✗ 框架未安装",
+    "envAutoInstall": "一键安装",
+    "envInstalling": "安装中...",
+    "envInstalledSuccess": "✓ DTCloud 框架已安装就绪",
+    "envInstallFailed": "安装失败：{{error}}",
+    "envDetailVenv": "venv",
+    "envDetailDb": "数据库"
   },
   "tools": {
     "title": "工具",

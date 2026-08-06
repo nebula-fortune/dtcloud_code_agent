@@ -11,6 +11,8 @@ import {
   tauriDtcloudCreateModule,
   tauriDtcloudDeleteModule,
   tauriDtcloudListModules,
+  tauriQaLookup,
+  tauriQaRecordPending,
 } from "../lib/tauri";
 import { formatError } from "../lib/utils";
 import type { Message, ToolAnnotation, ChatEvent } from "../types";
@@ -259,6 +261,30 @@ export function useChat() {
         }
         sendingRef.current = false;
         return;
+      }
+
+      // ── 本地问答库拦截（不走大模型）──
+      // 高频问题（你好/能干什么/帮助等）本地直接回复，未命中则记录到 pending 收集。
+      // 注意：必须在 contextFiles 拼接之前判断，避免有附带文件时绕过本地库
+      if (!contextFiles || contextFiles.length === 0) {
+        try {
+          const hit = await tauriQaLookup(trimmed);
+          if (hit) {
+            // 先把用户消息显示出来，再以 assistant 身份回复（保持对话流自然）
+            setMessages((prev) => [...prev, { role: "user", content: text, id: `u-${++msgId.current}` }]);
+            setMessages((prev) => [...prev, {
+              role: "assistant",
+              content: hit.answer,
+              id: `qa-${++msgId.current}`,
+            }]);
+            sendingRef.current = false;
+            return;
+          }
+          // 未命中：异步记录到 pending（不阻塞发送流程）
+          void tauriQaRecordPending(trimmed).catch(() => {});
+        } catch {
+          // 问答库查询失败不阻断主流程，照常走大模型
+        }
       }
 
       let fullMessage = text;

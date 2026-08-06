@@ -137,7 +137,81 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
         }
     }
 
+    // 仍然没有可用 provider：预置常见 provider 模板（不含 key），让用户首次
+    // 打开设置面板就能看到 deepseek/openai/glm/qwen 等选项，只需补 key 即可，
+    // 不必从零开始手动添加 baseUrl/model。api_key_env 字段同时给出，配合前端
+    // 的"环境变量识别"提示，用户配了系统 env 就能直接用。
+    for tpl in default_provider_templates() {
+        config.providers.push(tpl);
+    }
+
     config
+}
+
+/// 常见 provider 的预置模板（开箱即用）。首次启动且无 config.toml 时填入，
+/// 让 Settings 面板非空。不含真实 api_key；api_key_env 指向该 provider 的
+/// 惯用环境变量名，用户在系统设置后即可被自动识别（见步骤 1）。
+fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
+    let mk = |name: &str,
+              kind: &str,
+              base_url: &str,
+              model: &str,
+              models: &[&str],
+              api_key_env: &str| {
+        crate::types::ProviderEntry {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            base_url: base_url.to_string(),
+            model: model.to_string(),
+            api_key: String::new(),
+            api_key_env: api_key_env.to_string(),
+            models: models.iter().map(|s| s.to_string()).collect(),
+            extra: std::collections::HashMap::new(),
+            model_alias: None,
+        }
+    };
+    vec![
+        mk(
+            "deepseek",
+            "openai",
+            "https://api.deepseek.com",
+            "deepseek-chat",
+            &["deepseek-chat", "deepseek-coder", "deepseek-reasoner"],
+            "DEEPSEEK_API_KEY",
+        ),
+        mk(
+            "openai",
+            "openai",
+            "https://api.openai.com/v1",
+            "gpt-4o",
+            &["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3"],
+            "OPENAI_API_KEY",
+        ),
+        mk(
+            "claude",
+            "claude",
+            "https://api.anthropic.com/v1",
+            "claude-sonnet-4-20250514",
+            &["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"],
+            "ANTHROPIC_API_KEY",
+        ),
+        mk(
+            "glm",
+            "openai",
+            "https://open.bigmodel.cn/api/paas/v4",
+            "glm-4-plus",
+            &["glm-4-plus", "glm-4-flash", "glm-4v-plus"],
+            "GLM_API_KEY",
+        ),
+        mk(
+            "qwen",
+            "openai",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "qwen-max",
+            &["qwen-max", "qwen-plus", "qwen-turbo"],
+            "DASHSCOPE_API_KEY",
+        ),
+    ]
 }
 
 /// Cross-platform home directory resolver.

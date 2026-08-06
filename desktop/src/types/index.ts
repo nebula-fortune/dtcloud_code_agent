@@ -86,6 +86,10 @@ export interface ProviderConfig {
   kind: string;
   baseUrl: string;
   apiKey: string;
+  /** 环境变量名（如 DEEPSEEK_API_KEY），由后端返回，用于 UI 提示"已从环境变量识别" */
+  apiKeyEnv?: string;
+  /** 后端实际能否解析到 key（明文 or 环境变量非空），让前端区分"未配置/已就绪" */
+  apiKeyResolved?: boolean;
   model: string;
   models: string[];
 }

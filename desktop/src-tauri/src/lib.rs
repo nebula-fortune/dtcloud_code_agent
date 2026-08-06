@@ -99,6 +99,10 @@ pub fn run() {
             commands::list_memories,
             commands::set_memory,
             commands::delete_memory,
+            // 内置离线问答库（本地命中高频问题，不走大模型）
+            commands::qa_library_lookup,
+            commands::qa_library_record_pending,
+            commands::qa_library_stats,
             // MCP Server
             commands::list_mcp_servers,
             commands::install_mcp_server,

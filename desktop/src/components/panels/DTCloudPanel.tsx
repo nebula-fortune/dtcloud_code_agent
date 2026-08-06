@@ -5,6 +5,9 @@ import {
   tauriDtcloudDeleteModule,
   tauriDtcloudListModules,
   tauriDtcloudParseManifest,
+  tauriCheckDtcloudEnvironment,
+  tauriSetupDtcloudFramework,
+  type DtcloudEnvironment,
 } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -28,6 +31,33 @@ export function DTCloudPanel() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState("");
   const [resultStatus, setResultStatus] = useState<"success" | "error">("success");
+  // 环境状态：null=检测中，{dtcloud_installed:false}=未安装，{dtcloud_installed:true}=就绪
+  const [env, setEnv] = useState<DtcloudEnvironment | null>(null);
+  const [setupRunning, setSetupRunning] = useState(false);
+
+  const loadEnv = async () => {
+    try {
+      setEnv(await tauriCheckDtcloudEnvironment());
+    } catch {
+      setEnv(null);
+    }
+  };
+
+  const handleAutoSetup = async () => {
+    if (setupRunning) return;
+    setSetupRunning(true);
+    try {
+      await tauriSetupDtcloudFramework("auto");
+      setResult(t("dtcloud.envInstalledSuccess"));
+      setResultStatus("success");
+      await loadEnv(); // 重新检测
+    } catch (e) {
+      setResult(t("dtcloud.envInstallFailed", { error: formatError(e) }));
+      setResultStatus("error");
+    } finally {
+      setSetupRunning(false);
+    }
+  };
 
   const loadModules = async () => {
     setLoading(true);
@@ -40,8 +70,10 @@ export function DTCloudPanel() {
     setLoading(false);
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
   useEffect(() => {
     loadModules();
+    loadEnv();
   }, []);
 
   const handleCreate = async () => {
@@ -97,6 +129,29 @@ export function DTCloudPanel() {
         <Icon name="dtcloud" size={16} className="text-primary" />
         <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("dtcloud.title")}</span>
       </div>
+
+      {/* 环境状态条：未安装时显示一键安装按钮，引导用户而非让他们看错误提示 */}
+      {env && !env.dtcloud_installed && (
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-border text-xs"
+          style={{ background: "var(--color-warning-light, rgba(255,193,7,0.1))" }}>
+          <span style={{ color: "var(--color-warning)" }}>⚠</span>
+          <span className="text-content-2 flex-1">{t("dtcloud.envNotInstalled")}</span>
+          <button
+            onClick={handleAutoSetup}
+            disabled={setupRunning}
+            className="px-2 py-1 text-white rounded text-xs disabled:opacity-50"
+            style={{ background: "var(--color-primary)" }}>
+            {setupRunning ? t("dtcloud.envInstalling") : t("dtcloud.envAutoInstall")}
+          </button>
+        </div>
+      )}
+      {env && env.dtcloud_installed && (
+        <div className="flex items-center gap-3 px-3 py-1.5 border-b border-border text-xs text-muted">
+          <span style={{ color: "var(--color-success)" }}>{t("dtcloud.envOk")}</span>
+          <span>· {t("dtcloud.envDetailVenv")}: {env.venv_ok ? "✓" : "✗"}</span>
+          <span>· {t("dtcloud.envDetailDb")}: {env.db_ready ? "✓" : "✗"}</span>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {/* 创建新模块 */}
