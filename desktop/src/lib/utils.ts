@@ -29,6 +29,52 @@ export function formatError(e: unknown, fallback = "Operation failed"): string {
   return fallback;
 }
 
+/**
+ * Rust 端命令错误码的结构化解析结果。
+ *
+ * 后端约定：错误码形如 `SPEC_NO_API_KEY`（纯码）或 `SPEC_API_ERROR|404|not found`
+ * （码 + `|` 分隔的动态字段）。前端用此函数把错误码转成 i18n key + 插值参数，
+ * 再由调用点的 `t()` 翻译，避免 Rust 端硬编码中文/英文错误。
+ */
+export interface ParsedCommandError {
+  /** i18n key，如 `tools.spec.errors.SPEC_NO_API_KEY` */
+  i18nKey: string;
+  /** i18n 插值参数，如 `{ status: "404", detail: "not found" }` */
+  params?: Record<string, string>;
+}
+
+/**
+ * 把 SPEC_* 错误码解析成 `{ i18nKey, params }`。
+ *
+ * @param raw catch 到的错误（通常是字符串，Tauri 后端 `Err(String)`）
+ * @param i18nNamespace 错误码所在 i18n 命名空间，如 `tools.spec.errors`
+ * @returns 命中错误码则返回结构化结果；否则返回 null（调用方走 formatError 兜底）
+ */
+export function parseCommandError(
+  raw: unknown,
+  i18nNamespace: string,
+): ParsedCommandError | null {
+  const code = typeof raw === "string" ? raw : (raw as { message?: unknown })?.message;
+  if (typeof code !== "string" || !code) return null;
+
+  // 码 | 字段1 | 字段2 ...（字段数量由具体错误码约定）
+  const parts = code.split("|");
+  const errCode = parts[0]?.trim();
+  if (!errCode || !/^[A-Z][A-Z0-9_]*$/.test(errCode)) return null;
+
+  const i18nKey = `${i18nNamespace}.${errCode}`;
+
+  // SPEC_API_ERROR|<status>|<detail> → { status, detail }
+  // SPEC_NETWORK|<message> → { error }
+  if (errCode.endsWith("_API_ERROR") && parts.length >= 3) {
+    return { i18nKey, params: { status: parts[1] ?? "", detail: parts.slice(2).join("|") } };
+  }
+  if (errCode === "SPEC_NETWORK" && parts.length >= 2) {
+    return { i18nKey, params: { error: parts.slice(1).join("|") } };
+  }
+  return { i18nKey };
+}
+
 export function getFileIcon(name: string, isDir: boolean): string {
   if (isDir) return "📁";
   const ext = name.split(".").pop()?.toLowerCase();

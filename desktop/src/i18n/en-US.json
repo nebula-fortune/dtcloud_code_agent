@@ -286,7 +286,14 @@
       "placeholder": "Describe your requirement, AI will generate a structured technical spec...",
       "generate": "Generate spec",
       "generating": "Generating...",
-      "failed": "Generation failed: {{error}}"
+      "failed": "Generation failed: {{error}}",
+      "errors": {
+        "SPEC_EMPTY_REQUIREMENT": "Requirement description cannot be empty",
+        "SPEC_NO_PROVIDER": "No model provider configured. Add one in Settings first.",
+        "SPEC_NO_API_KEY": "API key for the current provider is not set (and not found in env vars)",
+        "SPEC_NETWORK": "Network request failed: {{error}}",
+        "SPEC_API_ERROR": "Model service error (HTTP {{status}}): {{detail}}"
+      }
     }
   },
   "diff": {

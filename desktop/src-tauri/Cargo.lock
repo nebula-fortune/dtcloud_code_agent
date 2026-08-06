@@ -1021,6 +1021,7 @@ dependencies = [
  "dtcloud-code-provider-openai",
  "dtcloud-code-tool-builtin",
  "dtcloud-code-tool-codegraph",
+ "futures",
  "hex",
  "once_cell",
  "regex",

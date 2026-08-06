@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getFileIcon, getLanguage, formatTime, truncate, formatError } from "../utils";
+import { getFileIcon, getLanguage, formatTime, truncate, formatError, parseCommandError } from "../utils";
 
 describe("utils", () => {
   describe("getFileIcon", () => {
@@ -87,6 +87,52 @@ describe("utils", () => {
       // 应返回中英双语友好提示，而非裸露的英文 message
       expect(result).toContain("桌面运行时不可用");
       expect(result).toContain("Desktop runtime unavailable");
+    });
+  });
+
+  describe("parseCommandError", () => {
+    const NS = "tools.spec.errors";
+
+    it("纯错误码 → i18nKey 无参数", () => {
+      expect(parseCommandError("SPEC_NO_API_KEY", NS)).toEqual({
+        i18nKey: "tools.spec.errors.SPEC_NO_API_KEY",
+      });
+    });
+
+    it("SPEC_API_ERROR|status|detail → 带参数", () => {
+      const r = parseCommandError("SPEC_API_ERROR|404|not found", NS);
+      expect(r).toEqual({
+        i18nKey: "tools.spec.errors.SPEC_API_ERROR",
+        params: { status: "404", detail: "not found" },
+      });
+    });
+
+    it("SPEC_API_ERROR detail 含 | 时合并", () => {
+      const r = parseCommandError("SPEC_API_ERROR|500|err|pipe|here", NS);
+      expect(r?.params?.detail).toBe("err|pipe|here");
+    });
+
+    it("SPEC_NETWORK|message → { error }", () => {
+      expect(parseCommandError("SPEC_NETWORK|timeout", NS)).toEqual({
+        i18nKey: "tools.spec.errors.SPEC_NETWORK",
+        params: { error: "timeout" },
+      });
+    });
+
+    it("非错误码字符串 → null（走 formatError 兜底）", () => {
+      expect(parseCommandError("网络错误", NS)).toBeNull();
+      expect(parseCommandError("just some text", NS)).toBeNull();
+    });
+
+    it("空值 → null", () => {
+      expect(parseCommandError(null, NS)).toBeNull();
+      expect(parseCommandError(undefined, NS)).toBeNull();
+      expect(parseCommandError("", NS)).toBeNull();
+    });
+
+    it("小写 / 含特殊字符 → null（必须是全大写下划线码）", () => {
+      expect(parseCommandError("lower_case", NS)).toBeNull();
+      expect(parseCommandError("SPEC-no-dash", NS)).toBeNull();
     });
   });
 });

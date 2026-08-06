@@ -5,7 +5,7 @@ import {
   tauriSshTest, tauriSshSave, tauriSshList, tauriSshDelete,
   tauriSpecGenerate, onSpecEvent,
 } from "../../lib/tauri";
-import { formatError } from "../../lib/utils";
+import { formatError, parseCommandError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 
@@ -90,7 +90,13 @@ export function ToolsPanel() {
       });
       await tauriSpecGenerate(specReq);
     } catch (e) {
-      setSpecResult(t("tools.spec.failed", { error: formatError(e) }));
+      // 后端返回 SPEC_* 错误码时走 i18n 映射，否则用 formatError 兜底
+      const parsed = parseCommandError(e, "tools.spec.errors");
+      if (parsed) {
+        setSpecResult(t(parsed.i18nKey, parsed.params ?? {}));
+      } else {
+        setSpecResult(t("tools.spec.failed", { error: formatError(e) }));
+      }
     } finally {
       setSpecRunning(false);
       unlisten?.();
