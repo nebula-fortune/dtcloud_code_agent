@@ -93,6 +93,10 @@ export interface ProviderConfig {
   apiKeyResolved?: boolean;
   model: string;
   models: string[];
+  /** 上下文窗口大小（token 数），0/undefined = 未知。影响自动压缩历史阈值 */
+  contextWindow?: number;
+  /** 思考程度："" / "low" / "high" / "max"，仅对推理模型生效 */
+  thinking?: string;
 }
 
 export interface ModelConfig {

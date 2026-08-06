@@ -130,6 +130,8 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
                     // No `model_alias` for auto-detected providers: the user
                     // didn't set one, so the provider falls back to `model`.
                     model_alias: None,
+                    context_window: None,
+                    thinking: None,
                 };
                 config.providers.push(provider);
                 return config;
@@ -157,7 +159,8 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
               base_url: &str,
               model: &str,
               models: &[&str],
-              api_key_env: &str| {
+              api_key_env: &str,
+              context_window: u32| {
         crate::types::ProviderEntry {
             name: name.to_string(),
             kind: kind.to_string(),
@@ -168,6 +171,8 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             models: models.iter().map(|s| s.to_string()).collect(),
             extra: std::collections::HashMap::new(),
             model_alias: None,
+            context_window: Some(context_window),
+            thinking: None,
         }
     };
     vec![
@@ -178,6 +183,7 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             "deepseek-chat",
             &["deepseek-chat", "deepseek-coder", "deepseek-reasoner"],
             "DEEPSEEK_API_KEY",
+            65_536,
         ),
         mk(
             "openai",
@@ -186,6 +192,7 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             "gpt-4o",
             &["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3"],
             "OPENAI_API_KEY",
+            128_000,
         ),
         mk(
             "claude",
@@ -194,6 +201,7 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             "claude-sonnet-4-20250514",
             &["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"],
             "ANTHROPIC_API_KEY",
+            200_000,
         ),
         mk(
             "glm",
@@ -202,6 +210,7 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             "glm-4-plus",
             &["glm-4-plus", "glm-4-flash", "glm-4v-plus"],
             "GLM_API_KEY",
+            128_000,
         ),
         mk(
             "qwen",
@@ -210,6 +219,16 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             "qwen-max",
             &["qwen-max", "qwen-plus", "qwen-turbo"],
             "DASHSCOPE_API_KEY",
+            32_768,
+        ),
+        mk(
+            "kimi",
+            "openai",
+            "https://api.moonshot.cn/v1",
+            "moonshot-v1-8k",
+            &["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-k2"],
+            "MOONSHOT_API_KEY",
+            131_072,
         ),
     ]
 }

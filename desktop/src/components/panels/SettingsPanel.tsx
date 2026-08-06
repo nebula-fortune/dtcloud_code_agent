@@ -26,13 +26,33 @@ const DEFAULT_SETTINGS: Settings = {
   language: "zh-CN",
 };
 
-const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: string[]; apiKeyEnv: string }> = {
-  deepseek: { kind: "openai", baseUrl: "https://api.deepseek.com", models: ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"], apiKeyEnv: "DEEPSEEK_API_KEY" },
-  openai: { kind: "openai", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3"], apiKeyEnv: "OPENAI_API_KEY" },
-  claude: { kind: "claude", baseUrl: "https://api.anthropic.com/v1", models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"], apiKeyEnv: "ANTHROPIC_API_KEY" },
-  glm: { kind: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4-plus", "glm-4-flash", "glm-4v-plus"], apiKeyEnv: "GLM_API_KEY" },
-  qwen: { kind: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-max", "qwen-plus", "qwen-turbo"], apiKeyEnv: "DASHSCOPE_API_KEY" },
+const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: string[]; apiKeyEnv: string; contextWindow: number }> = {
+  deepseek: { kind: "openai", baseUrl: "https://api.deepseek.com", models: ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"], apiKeyEnv: "DEEPSEEK_API_KEY", contextWindow: 65536 },
+  openai: { kind: "openai", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3"], apiKeyEnv: "OPENAI_API_KEY", contextWindow: 128000 },
+  claude: { kind: "claude", baseUrl: "https://api.anthropic.com/v1", models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"], apiKeyEnv: "ANTHROPIC_API_KEY", contextWindow: 200000 },
+  glm: { kind: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4-plus", "glm-4-flash", "glm-4v-plus"], apiKeyEnv: "GLM_API_KEY", contextWindow: 128000 },
+  qwen: { kind: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-max", "qwen-plus", "qwen-turbo"], apiKeyEnv: "DASHSCOPE_API_KEY", contextWindow: 32768 },
+  kimi: { kind: "openai", baseUrl: "https://api.moonshot.cn/v1", models: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-k2"], apiKeyEnv: "MOONSHOT_API_KEY", contextWindow: 131072 },
 };
+
+/** 上下文窗口预设档位（token 数）。UI 下拉用，存配置时写实际数值。 */
+const CONTEXT_WINDOW_OPTIONS: Array<{ value: number; labelKey: string }> = [
+  { value: 0, labelKey: "settings.contextWindowUnknown" },
+  { value: 8192, labelKey: "settings.contextWindow8K" },
+  { value: 32768, labelKey: "settings.contextWindow32K" },
+  { value: 131072, labelKey: "settings.contextWindow128K" },
+  { value: 262144, labelKey: "settings.contextWindow256K" },
+  { value: 1048576, labelKey: "settings.contextWindow1M" },
+  { value: 2097152, labelKey: "settings.contextWindow2M" },
+];
+
+/** 思考程度档位。值传给后端，由核心层 ReasoningEffort::parse 解析。 */
+const THINKING_OPTIONS: Array<{ value: string; labelKey: string }> = [
+  { value: "", labelKey: "settings.thinkingDefault" },
+  { value: "low", labelKey: "settings.thinkingLow" },
+  { value: "high", labelKey: "settings.thinkingHigh" },
+  { value: "max", labelKey: "settings.thinkingMax" },
+];
 
 export function SettingsPanel() {
   const { t } = useTranslation();
@@ -103,6 +123,8 @@ export function SettingsPanel() {
       apiKeyEnv: preset?.apiKeyEnv || "",
       model: preset?.models[0] || "",
       models: preset?.models || [],
+      contextWindow: preset?.contextWindow ?? 0,
+      thinking: "",
     };
     const next = {
       ...modelConfig,
@@ -145,7 +167,7 @@ export function SettingsPanel() {
     return names.some((n, i) => names.indexOf(n) !== i);
   }, [modelConfig.providers]);
 
-  const handleProviderChange = (field: keyof ProviderConfig, value: string | string[]) => {
+  const handleProviderChange = (field: keyof ProviderConfig, value: string | string[] | number) => {
     if (!currentProvider) return;
     const updated = { ...currentProvider, [field]: value };
     const providers = [...modelConfig.providers];
@@ -409,6 +431,18 @@ export function SettingsPanel() {
                       <input value={currentProvider.baseUrl} onChange={(e) => handleProviderChange("baseUrl", e.target.value)}
                         className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary font-mono text-xs" />
                     </label>
+                    <label className="flex items-center gap-3 text-sm">
+                      <span className="w-20 text-content-2 shrink-0" title={t("settings.contextWindowHint")}>{t("settings.contextWindow")}</span>
+                      <select
+                        value={currentProvider.contextWindow ?? 0}
+                        onChange={(e) => handleProviderChange("contextWindow", parseInt(e.target.value))}
+                        title={t("settings.contextWindowHint")}
+                        className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary">
+                        {CONTEXT_WINDOW_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
                 </div>
 
@@ -452,8 +486,20 @@ export function SettingsPanel() {
                 <div>
                   <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupModels")}</h4>
                   <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
+                    <label className="flex items-center gap-3 text-sm">
+                      <span className="w-20 text-content-2 shrink-0" title={t("settings.thinkingHint")}>{t("settings.thinking")}</span>
+                      <select
+                        value={currentProvider.thinking ?? ""}
+                        onChange={(e) => handleProviderChange("thinking", e.target.value)}
+                        title={t("settings.thinkingHint")}
+                        className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary">
+                        {THINKING_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
                     {currentProvider.models.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1.5 pt-1">
                         {currentProvider.models.map((m) => (
                           <button key={m} onClick={() => handleModelSelect(m)}
                             className={`px-2 py-1 text-xs rounded border transition-colors ${

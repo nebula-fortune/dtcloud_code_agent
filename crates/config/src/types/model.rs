@@ -195,4 +195,13 @@ pub struct ProviderEntry {
     /// `[quota.X]` short names and the full wire model id.
     #[serde(default)]
     pub model_alias: Option<String>,
+    /// 模型上下文窗口大小（token 数），用于自动压缩历史。0 或 None 表示不限制/未知。
+    /// 例：deepseek=65536, claude=200000, gpt-4o=128000。
+    #[serde(default)]
+    pub context_window: Option<u32>,
+    /// 思考程度提示，运行时映射到核心层 ReasoningEffort。
+    /// 值："low" / "high" / "max"（max 复用 high）；空或 None = 用 provider 默认。
+    /// 仅对推理模型生效（DeepSeek-R1 / o-series / Claude thinking）。
+    #[serde(default)]
+    pub thinking: Option<String>,
 }

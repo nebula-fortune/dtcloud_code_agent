@@ -249,12 +249,28 @@ pub async fn chat_send(
         system_prompt.push_str(&ctx);
     }
 
+    // 读当前 provider 配置：把 context_window（接自动压缩链）和 thinking（接
+    // reasoning_effort）注入 agent。配置层与 provider trait 解耦，这里按
+    // default_model 名字定位 ProviderEntry。
+    let current_cfg = dtcloud_code_config::loader::load_or_auto(None);
+    let current_provider_entry = current_cfg
+        .providers
+        .iter()
+        .find(|p| p.name == current_cfg.default_model)
+        .or_else(|| current_cfg.providers.first());
+    let context_window = current_provider_entry
+        .and_then(|p| p.context_window)
+        .unwrap_or(0);
+    let thinking_str = current_provider_entry
+        .and_then(|p| p.thinking.as_deref())
+        .unwrap_or("");
+
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: 0,
         system_prompt,
         session_id,
         max_subagent_depth: 1,
-        context_window: 0,
+        context_window,
         auto_mode: false,
         quota: Default::default(),
         guardian: Default::default(),
@@ -262,6 +278,13 @@ pub async fn chat_send(
 
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
         .with_chunk_sender(tx);
+
+    // 思考程度：核心层 ReasoningEffort 只有 Low/Medium/High，前端用 "max" 复用 High。
+    if !thinking_str.is_empty() {
+        if let Some(effort) = dtcloud_code_core::provider::ReasoningEffort::parse(thinking_str) {
+            agent.set_reasoning_effort(Some(effort));
+        }
+    }
 
     // 存取消令牌：chat_cancel 触发它，core 的 turn 循环 / 流式读取 /
     // 工具执行路径都会响应该 token（CancellationToken clone 共享状态）。

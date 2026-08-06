@@ -43,6 +43,8 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
                 "baseUrl": p.base_url,
                 "model": p.model,
                 "models": p.models,
+                "contextWindow": p.context_window,
+                "thinking": p.thinking,
             })
         })
         .collect();
@@ -130,6 +132,8 @@ fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Re
                     || trimmed.starts_with("model")
                     || trimmed.starts_with("api_key")
                     || trimmed.starts_with("models")
+                    || trimmed.starts_with("context_window")
+                    || trimmed.starts_with("thinking")
                     || trimmed.is_empty()
                 {
                     continue;
@@ -205,6 +209,16 @@ fn build_providers_toml(providers: &[serde_json::Value]) -> String {
                 .map(|m| format!("\"{}\"", escape_toml_string(m)))
                 .collect();
             lines.push(format!("models   = [{}]", escaped.join(", ")));
+        }
+        if let Some(cw) = p["contextWindow"].as_u64() {
+            if cw > 0 {
+                lines.push(format!("context_window = {cw}"));
+            }
+        }
+        if let Some(thinking) = p["thinking"].as_str() {
+            if !thinking.is_empty() {
+                lines.push(format!("thinking = \"{}\"", escape_toml_string(thinking)));
+            }
         }
         lines.push(String::new());
     }
@@ -376,8 +390,11 @@ pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, 
                 "kind": p.kind,
                 "baseUrl": p.base_url,
                 "apiKey": p.api_key,
+                "apiKeyEnv": p.api_key_env,
                 "model": p.model,
                 "models": p.models,
+                "contextWindow": p.context_window,
+                "thinking": p.thinking,
             })
         })
         .collect();
