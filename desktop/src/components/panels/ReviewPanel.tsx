@@ -16,6 +16,8 @@ export function ReviewPanel() {
   }, []);
 
   const handleReview = async () => {
+    // 进入前先清掉上一次未结算的监听器，避免重试时旧 handler 残留导致结果重复拼接
+    if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
     setRunning(true);
     setResult("");
     setError("");
@@ -40,6 +42,8 @@ export function ReviewPanel() {
       unlistenRef.current = unlisten;
       await tauriCodeReview();
     } catch {
+      // start 调用失败：已注册的监听器必须清理，否则下次重试会叠加
+      if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
       setRunning(false);
     }
   };

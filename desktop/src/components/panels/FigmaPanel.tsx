@@ -20,6 +20,8 @@ export function FigmaPanel() {
 
   const handleGenerate = async () => {
     if (!figmaUrl.trim()) return;
+    // 先清上一次监听，避免重试时旧 handler 残留导致结果重复拼接
+    if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
     setRunning(true);
     setResult("");
     setError("");
@@ -44,6 +46,8 @@ export function FigmaPanel() {
       unlistenRef.current = unlisten;
       await tauriFigmaToCode(figmaUrl, framework, componentOnly);
     } catch {
+      // start 失败：已注册监听必须清理，避免重试叠加
+      if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
       setRunning(false);
     }
   };

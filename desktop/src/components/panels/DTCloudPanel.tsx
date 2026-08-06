@@ -108,7 +108,7 @@ export function DTCloudPanel() {
               onChange={(e) => setModuleName(e.target.value)}
               placeholder={t("dtcloud.moduleNamePlaceholder")}
               className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none"
-              onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
             />
             <button
               onClick={handleCreate}

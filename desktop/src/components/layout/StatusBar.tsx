@@ -15,17 +15,32 @@ export function StatusBar({ mode }: StatusBarProps) {
   const modeLabel = mode === "build" ? t("app.mode.build") : t("app.mode.plan");
 
   useEffect(() => {
-    const refresh = async () => {
+    // projectDir 在会话期间几乎不变，只在挂载时拉一次，避免每 5s 重复 IPC
+    tauriGetProjectPath().catch(() => "").then(setProjectDir);
+
+    // branch 轮询：每 10s 一次（statusbar 只显示分支名，无需高频）
+    const refreshBranch = async () => {
       try {
         const info = await tauriGitInfo().catch(() => ({ branch: "", commits: [] }));
         setBranch(info.branch || "");
-        const cwd = await tauriGetProjectPath().catch(() => "");
-        setProjectDir(cwd);
       } catch {}
     };
-    refresh();
-    const timer = setInterval(refresh, 5000);
-    return () => clearInterval(timer);
+    refreshBranch();
+    let timer: ReturnType<typeof setInterval> | null = setInterval(refreshBranch, 10000);
+    // 窗口失焦时暂停轮询，避免不可见时持续唤起 git 子进程（省电/CPU）
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer) { clearInterval(timer); timer = null; }
+      } else if (!timer) {
+        refreshBranch();
+        timer = setInterval(refreshBranch, 10000);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer) clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   return (

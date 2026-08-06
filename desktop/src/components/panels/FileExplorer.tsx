@@ -24,6 +24,23 @@ interface FileExplorerProps {
 // 单目录渲染上限：超出时仅展示前 N 项并提示，避免大目录卡顿
 const MAX_DIR_CHILDREN = 200;
 
+/**
+ * 清洗用户输入的文件/目录名：trim、拒绝非法字符、拒绝路径穿越。
+ * 返回 null 表示输入无效（调用方应跳过操作并提示）。
+ */
+function sanitizeFileName(raw: string): string | null {
+  const name = raw.trim();
+  if (!name) return null;
+  // 拒绝 Windows/Linux 通用非法字符 + 路径分隔符（不允许在名字里嵌套路径）
+  if (/[\\/:*?"<>|]/.test(name)) return null;
+  // 拒绝路径穿越（不允许 . 或 .. 作为名字，或以 . 开头拼出 ../）
+  if (name === "." || name === "..") return null;
+  if (name.includes("/") || name.includes("\\")) return null;
+  // 长度限制
+  if (name.length > 255) return null;
+  return name;
+}
+
 export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const { t } = useTranslation();
   const [rootPath, setRootPath] = useState("");
@@ -239,15 +256,19 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         >
           <button
             onClick={async () => {
-              const name = prompt(t("explorer.newFilePrompt"));
-              if (name) {
-                try {
-                  const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
-                  await tauriWriteFile(`${base}/${name}`, "");
-                  await refreshRoot();
-                  toast(t("error.fileCreated"), "success");
-                } catch { toast(t("error.createFileFailed"), "error"); }
+              const raw = prompt(t("explorer.newFilePrompt"));
+              const name = sanitizeFileName(raw ?? "");
+              if (!name) {
+                if (raw) toast(t("explorer.invalidName"), "error");
+                setContextMenu(null);
+                return;
               }
+              try {
+                const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
+                await tauriWriteFile(`${base}/${name}`, "");
+                await refreshRoot();
+                toast(t("error.fileCreated"), "success");
+              } catch { toast(t("error.createFileFailed"), "error"); }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
@@ -256,15 +277,19 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           </button>
           <button
             onClick={async () => {
-              const name = prompt(t("explorer.newDirPrompt"));
-              if (name) {
-                try {
-                  const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
-                  await tauriWriteFile(`${base}/${name}/.gitkeep`, "");
-                  await refreshRoot();
-                  toast(t("error.dirCreated"), "success");
-                } catch { toast(t("error.createDirFailed"), "error"); }
+              const raw = prompt(t("explorer.newDirPrompt"));
+              const name = sanitizeFileName(raw ?? "");
+              if (!name) {
+                if (raw) toast(t("explorer.invalidName"), "error");
+                setContextMenu(null);
+                return;
               }
+              try {
+                const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
+                await tauriWriteFile(`${base}/${name}/.gitkeep`, "");
+                await refreshRoot();
+                toast(t("error.dirCreated"), "success");
+              } catch { toast(t("error.createDirFailed"), "error"); }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
@@ -273,15 +298,19 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           </button>
           <button
             onClick={async () => {
-              const newName = prompt(t("explorer.renamePrompt"), contextMenu.path.split("/").pop());
-              if (newName) {
-                try {
-                  const parent = contextMenu.path.split("/").slice(0, -1).join("/");
-                  await tauriRenameFile(contextMenu.path, `${parent}/${newName}`);
-                  await refreshRoot();
-                  toast(t("error.renamed"), "success");
-                } catch { toast(t("error.renameFailed"), "error"); }
+              const raw = prompt(t("explorer.renamePrompt"), contextMenu.path.split("/").pop());
+              const newName = sanitizeFileName(raw ?? "");
+              if (!newName) {
+                if (raw) toast(t("explorer.invalidName"), "error");
+                setContextMenu(null);
+                return;
               }
+              try {
+                const parent = contextMenu.path.split("/").slice(0, -1).join("/");
+                await tauriRenameFile(contextMenu.path, `${parent}/${newName}`);
+                await refreshRoot();
+                toast(t("error.renamed"), "success");
+              } catch { toast(t("error.renameFailed"), "error"); }
               setContextMenu(null);
             }}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"

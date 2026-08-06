@@ -87,7 +87,8 @@
     "newDir": "New Folder",
     "newDirPrompt": "Folder name:",
     "renamePrompt": "New name:",
-    "tooMany": "(Too many entries, showing first {{count}})"
+    "tooMany": "(Too many entries, showing first {{count}})",
+    "invalidName": "Name cannot contain \\ / : * ? \" < > | and cannot be . or .."
   },
   "chat": {
     "title": "AI Chat",

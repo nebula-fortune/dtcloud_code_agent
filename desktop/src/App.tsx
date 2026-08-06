@@ -194,13 +194,14 @@ function AppContent() {
   const handleTabClose = useCallback((path: string) => {
     const tab = tabsRef.current.find((tt) => tt.path === path);
     if (tab?.dirty && !window.confirm(t("app.closeTabConfirm", { name: tab.name }))) return;
-    setTabs((prev) => {
-      const filtered = prev.filter((t) => t.path !== path);
-      if (activeTabPathRef.current === path) {
-        setActiveTabPath(filtered.length > 0 ? filtered[filtered.length - 1]!.path : null);
-      }
-      return filtered;
-    });
+    // 关闭的是当前活动 tab：先基于 tabsRef 算出下一个 active，再 setTabs。
+    // 不在 setTabs 回调里调 setActiveTabPath（setState 回调里调别的 setState 是反模式）。
+    if (activeTabPathRef.current === path) {
+      const remaining = tabsRef.current.filter((t) => t.path !== path);
+      const last = remaining[remaining.length - 1];
+      setActiveTabPath(last ? last.path : null);
+    }
+    setTabs((prev) => prev.filter((t) => t.path !== path));
   }, [t]);
 
   // 内容变化只标 dirty：编辑中的内容以 Monaco model 为准（见 CodeEditor），

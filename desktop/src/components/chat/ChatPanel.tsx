@@ -38,17 +38,20 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     onSendReady?.(send);
   }, [send, onSendReady]);
 
+  // 滚动到底部：用 rAF 而非 setTimeout(10)，与流式 setState 同帧，
+  // 避免 10ms 延迟和 ~16.7ms 的 rAF 不同步导致的滚动抖动。
   const scrollToBottom = () => {
-    setTimeout(() => {
+    requestAnimationFrame(() => {
       if (chatRef.current && shouldFollowOutputRef.current) {
         chatRef.current.scrollTop = chatRef.current.scrollHeight;
       }
-    }, 10);
+    });
   };
 
   const handleChatScroll = () => {
     const el = chatRef.current;
     if (!el) return;
+    // 用户离底部超过 48px 视为"主动上滚查看历史"，停止自动跟随
     shouldFollowOutputRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   };
 

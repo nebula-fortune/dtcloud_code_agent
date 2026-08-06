@@ -49,7 +49,7 @@ export function ContextPicker({ onSelect, onClose }: Props) {
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelectedIdx((prev) => Math.max(prev - 1, 0));
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (results[selectedIdx]) {
         onSelect(results[selectedIdx].path);

@@ -124,9 +124,13 @@ export function SettingsPanel() {
     setTestResult("");
     setTestStatus("success");
     try {
+      // 后端对已保存的 apiKey 返回掩码 "****"。保存时若仍是掩码则传空串，
+      // 让后端保留旧 key 不覆盖（前后端契约，前端无法单方面改 sentinel）。
+      // 极端情况：用户真实 key 恰为 "****" 会被当掩码清空（概率极低）。
+      const MASKED = "****";
       const providers = modelConfig.providers.map((p) => ({
         ...p,
-        apiKey: p.apiKey === "****" ? "" : p.apiKey,
+        apiKey: p.apiKey === MASKED ? "" : p.apiKey,
       }));
       await tauriSetModelConfig({
         defaultModel: modelConfig.defaultModel || (providers[0]?.name ?? ""),
@@ -309,7 +313,7 @@ export function SettingsPanel() {
                     value={customModel}
                     onChange={(e) => setCustomModel(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && customModel.trim()) {
+                      if (e.key === "Enter" && customModel.trim() && !e.nativeEvent.isComposing) {
                         handleAddCustomModel(customModel);
                         setCustomModel("");
                       }

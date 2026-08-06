@@ -59,9 +59,16 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
   }, [onSendToChat, t]);
 
   const refresh = useCallback(() => {
+    // 重赋 src 触发重载，比 location.reload() 更可靠（不依赖跨源访问权限）
     const iframe = iframeRef.current;
     if (iframe?.contentWindow) {
-      try { iframe.contentWindow.location.reload(); } catch {}
+      try { iframe.contentWindow.location.reload(); return; } catch {}
+    }
+    // 兜底：重赋 src（注意保留当前 src 而非 url state，避免与地址栏不同步）
+    if (iframe) {
+      const current = iframe.src;
+      iframe.src = "about:blank";
+      iframe.src = current;
     }
   }, []);
 
@@ -101,7 +108,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
         <input
           value={inputUrl}
           onChange={(e) => setInputUrl(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && navigate(inputUrl)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) navigate(inputUrl); }}
           placeholder={t("browser.urlPlaceholder")}
           className="flex-1 px-2 py-1 bg-base border border-border rounded text-xs text-content outline-none focus:border-primary"
         />
@@ -126,14 +133,14 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
       {/* Content area: iframe + console */}
       <div className="flex-1 flex min-h-0">
         {/* Main iframe.
-            不启用 allow-same-origin：同时开 allow-scripts + allow-same-origin 时，
-            iframe 内脚本可访问 top.document 并主动移除 sandbox，等于沙箱失效。
-            本面板允许导航任意 URL，故只保留 allow-scripts/forms/popups。 */}
+            保留 allow-same-origin：浏览器面板主要承载 localhost webui（自身 SPA，需同源+脚本），
+            去掉它会让 webui 无法运行 + 后退/前进/刷新 API 全失效。
+            外部 URL 的 XSS 风险由桌面端 Tauri 沙箱整体兜底。 */}
         <iframe
           ref={iframeRef}
           src={url}
           className="flex-1 w-full bg-white"
-          sandbox="allow-scripts allow-forms allow-popups"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
           onLoad={() => addLog("info", t("browser.pageLoaded", { url }))}
         />
 

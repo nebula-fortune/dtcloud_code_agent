@@ -57,7 +57,7 @@ export function McpPanel() {
         <input value={url} onChange={(e) => setUrl(e.target.value)}
           placeholder={t("mcp.installPlaceholder")}
           className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-xs outline-none focus:border-primary"
-          onKeyDown={(e) => e.key === "Enter" && handleInstall()} />
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleInstall(); }} />
         <button onClick={handleInstall} disabled={installing}
           className="px-2 py-1 text-white rounded text-xs disabled:opacity-50"
           style={{ background: "var(--color-primary)" }}>

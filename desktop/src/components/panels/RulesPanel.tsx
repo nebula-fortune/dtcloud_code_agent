@@ -89,7 +89,7 @@ export function RulesPanel() {
           {showCreate && (
             <div className="p-2 border-b border-border">
               <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("rules.namePlaceholder")}
-                onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
                 className="w-full px-2 py-1 bg-base border border-border rounded text-sm text-content outline-none" />
             </div>
           )}

@@ -99,7 +99,10 @@ export function InputArea({ onSend, onStop, onContextOpen, streaming }: Props) {
       }
     }
 
-    if (e.key === "Enter" && !e.shiftKey) {
+    // Enter 提交：必须排除 IME 合成态（中文/日文输入法选词的 Enter），
+    // 否则拼音选词会被当成发送消息，输入框被提前清空。
+    // isComposing 为 true 表示用户正在用输入法组词；keyCode 229 是老式浏览器兜底。
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       handleSubmit(e);
     }

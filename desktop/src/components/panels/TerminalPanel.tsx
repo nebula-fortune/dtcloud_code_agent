@@ -40,9 +40,12 @@ export function TerminalPanel() {
       inst.element.style.display = "none";
     });
 
-    // Create a dedicated container element for this terminal
+    // Create a dedicated container element for this terminal.
+    // 初始 display:none —— 在 PTY id 拿到、登记进 instancesRef 并被设为活动前，
+    // 避免用户快速连点 "+" 时多个新终端 DOM 同时可见导致文字叠加。
     const element = document.createElement("div");
     element.className = "absolute inset-0 p-1";
+    element.style.display = "none";
     parent.appendChild(element);
 
     const term = new Terminal({

@@ -69,7 +69,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelectedIdx((p) => Math.max(p - 1, 0));
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (mode === "file" && filteredFiles[selectedIdx]) {
         onFileSelect(filteredFiles[selectedIdx].path);
