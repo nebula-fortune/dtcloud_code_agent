@@ -309,157 +309,187 @@ export function SettingsPanel() {
 
         {/* ── 模型 Tab ── */}
         {activeTab === "model" && (
-          <section>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("settings.aiModel")}</h3>
-
-            {/* Provider list */}
-            <div className="mb-3">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-muted">{t("settings.providerList")}</span>
-                <div className="flex flex-wrap gap-1 justify-end">
-                  {Object.keys(PROVIDER_PRESETS).map((name) => (
-                    <button key={name} onClick={() => handleAddProvider(name)}
-                      className="px-1.5 py-0.5 text-xs rounded border border-border text-muted hover:text-content hover:border-primary transition-colors"
-                      title={t("settings.addProvider", { name })}>
-                      +{name}
-                    </button>
-                  ))}
-                  <button onClick={() => handleAddProvider()}
-                    className="px-1.5 py-0.5 text-xs rounded border border-border text-muted hover:text-content hover:border-primary transition-colors">
-                    {t("settings.addCustom")}
-                  </button>
-                </div>
-              </div>
+          <div className="space-y-5">
+            {/* ── 段 1：添加 Provider（预设按钮，每行排开）── */}
+            <section>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-1">{t("settings.aiModel")}</h3>
+              <p className="text-xs text-muted/70 mb-2.5">{t("settings.addProviderHint")}</p>
               <div className="flex flex-wrap gap-1.5">
-                {modelConfig.providers.map((p, idx) => (
-                  <div
-                    key={`${p.name}-${idx}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setSelectedProviderIdx(idx)}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedProviderIdx(idx); } }}
-                    className={`px-2 py-1 text-xs rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
-                      idx === selectedProviderIdx
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border text-muted hover:text-content hover:border-primary"
-                    }`}
-                    style={idx === selectedProviderIdx ? { borderLeft: "2px solid var(--color-primary)" } : undefined}
-                  >
-                    {p.name}
-                    {modelConfig.defaultModel === p.name && (
-                      <span className="text-[10px] opacity-70">★</span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); handleDeleteProvider(idx); }}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      className="ml-1 opacity-50 hover:opacity-100"
-                      aria-label={t("settings.deleteProvider", { name: p.name })}
-                      title={t("settings.deleteProvider", { name: p.name })}>
-                      <Icon name="close" size={10} />
-                    </button>
-                  </div>
+                {Object.keys(PROVIDER_PRESETS).map((name) => (
+                  <button key={name} onClick={() => handleAddProvider(name)}
+                    className="px-2.5 py-1 text-xs rounded border border-border text-content-2 hover:text-primary hover:border-primary transition-colors bg-surface-2"
+                    title={t("settings.addProvider", { name })}>
+                    + {name}
+                  </button>
                 ))}
-                {modelConfig.providers.length === 0 && (
-                  <span className="text-xs text-muted">{t("settings.emptyProviders")}</span>
-                )}
+                <button onClick={() => handleAddProvider()}
+                  className="px-2.5 py-1 text-xs rounded border border-dashed border-border text-muted hover:text-content hover:border-primary transition-colors">
+                  {t("settings.addCustom")}
+                </button>
               </div>
-            </div>
+            </section>
 
-            {/* Selected provider details */}
+            {/* ── 段 2：已配置列表（垂直列表项，每项一行）── */}
+            {modelConfig.providers.length > 0 && (
+              <section>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">
+                  {t("settings.configuredProviders", { count: modelConfig.providers.length })}
+                </h3>
+                <div className="space-y-1">
+                  {modelConfig.providers.map((p, idx) => {
+                    const isActive = idx === selectedProviderIdx;
+                    const isDefault = modelConfig.defaultModel === p.name;
+                    return (
+                      <div
+                        key={`${p.name}-${idx}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedProviderIdx(idx)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedProviderIdx(idx); } }}
+                        className={`flex items-center gap-2 px-2.5 py-2 rounded border transition-colors cursor-pointer ${
+                          isActive
+                            ? "border-primary bg-primary/10"
+                            : "border-border bg-surface-2 hover:border-primary/50"
+                        }`}
+                        style={isActive ? { borderLeft: "3px solid var(--color-primary)" } : { borderLeft: "3px solid transparent" }}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className={`text-sm truncate ${isActive ? "text-primary font-medium" : "text-content"}`}>{p.name}</div>
+                          <div className="text-[11px] text-muted truncate">{p.model || "—"}</div>
+                        </div>
+                        {isDefault && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                            style={{ background: "var(--color-primary)", color: "#fff", opacity: 0.85 }}>
+                            ★
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); handleDeleteProvider(idx); }}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          className="p-1 text-muted hover:text-danger shrink-0"
+                          aria-label={t("settings.deleteProvider", { name: p.name })}
+                          title={t("settings.deleteProvider", { name: p.name })}>
+                          <Icon name="close" size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* ── 段 3：选中 Provider 详情（分组卡片）── */}
             {currentProvider && (
-              <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2 shrink-0">{t("settings.name")}</span>
-                  <input value={currentProvider.name} onChange={(e) => handleProviderChange("name", e.target.value)}
-                    className={`flex-1 px-2 py-1 bg-base border rounded text-content text-sm outline-none focus:border-primary ${nameExists ? "border-danger" : "border-border"}`} />
-                </label>
-                {nameExists && (
-                  <div className="text-xs" style={{ color: "var(--color-danger)", paddingLeft: "0.25rem" }}>
-                    ⚠ {t("settings.nameExists")}
+              <section className="space-y-3">
+                {/* 组 A：基本信息 */}
+                <div>
+                  <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupBasic")}</h4>
+                  <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
+                    <label className="flex items-center gap-3 text-sm">
+                      <span className="w-20 text-content-2 shrink-0">{t("settings.name")}</span>
+                      <input value={currentProvider.name} onChange={(e) => handleProviderChange("name", e.target.value)}
+                        className={`flex-1 px-2 py-1 bg-base border rounded text-content text-sm outline-none focus:border-primary ${nameExists ? "border-danger" : "border-border"}`} />
+                    </label>
+                    {nameExists && (
+                      <div className="text-xs" style={{ color: "var(--color-danger)", paddingLeft: "0.25rem" }}>
+                        ⚠ {t("settings.nameExists")}
+                      </div>
+                    )}
+                    <label className="flex items-center gap-3 text-sm">
+                      <span className="w-20 text-content-2 shrink-0">{t("settings.kind")}</span>
+                      <select value={currentProvider.kind} onChange={(e) => handleProviderChange("kind", e.target.value)}
+                        className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary">
+                        <option value="openai">{t("settings.kindOpenai")}</option>
+                        <option value="claude">{t("settings.kindClaude")}</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-3 text-sm">
+                      <span className="w-20 text-content-2 shrink-0">{t("settings.baseUrl")}</span>
+                      <input value={currentProvider.baseUrl} onChange={(e) => handleProviderChange("baseUrl", e.target.value)}
+                        className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary font-mono text-xs" />
+                    </label>
                   </div>
-                )}
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2 shrink-0">{t("settings.kind")}</span>
-                  <select value={currentProvider.kind} onChange={(e) => handleProviderChange("kind", e.target.value)}
-                    className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary">
-                    <option value="openai">{t("settings.kindOpenai")}</option>
-                    <option value="claude">{t("settings.kindClaude")}</option>
-                  </select>
-                </label>
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2 shrink-0">{t("settings.baseUrl")}</span>
-                  <input value={currentProvider.baseUrl} onChange={(e) => handleProviderChange("baseUrl", e.target.value)}
-                    className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary" />
-                </label>
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2 shrink-0">{t("settings.apiKey")}</span>
-                  <input type="password" value={currentProvider.apiKey}
-                    onChange={(e) => handleProviderChange("apiKey", e.target.value)}
-                    placeholder="sk-..."
-                    className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary" />
-                </label>
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2 shrink-0">{t("settings.apiKeyEnvLabel")}</span>
-                  <input value={currentProvider.apiKeyEnv || ""}
-                    onChange={(e) => handleProviderChange("apiKeyEnv", e.target.value)}
-                    placeholder={t("settings.apiKeyEnvPlaceholder")}
-                    className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary font-mono text-xs" />
-                </label>
-                {/* 环境变量识别提示：用 flex 对齐 label 宽度，不硬编码 padding */}
-                {currentProvider.apiKeyEnv && (
-                  <div className="flex items-start gap-3">
-                    <span className="w-24 shrink-0" />
-                    <div className="flex items-center gap-1.5 text-xs"
-                      style={{ color: currentProvider.apiKeyResolved ? "var(--color-success)" : "var(--color-warning)" }}>
-                      <span>{currentProvider.apiKeyResolved ? "✓" : "⚠"}</span>
-                      <span>
-                        {currentProvider.apiKeyResolved
-                          ? t("settings.apiKeyEnvResolved", { var: currentProvider.apiKeyEnv })
-                          : t("settings.apiKeyEnvMissing", { var: currentProvider.apiKeyEnv })}
-                      </span>
+                </div>
+
+                {/* 组 B：鉴权 */}
+                <div>
+                  <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupAuth")}</h4>
+                  <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
+                    <label className="flex items-center gap-3 text-sm">
+                      <span className="w-20 text-content-2 shrink-0">{t("settings.apiKey")}</span>
+                      <input type="password" value={currentProvider.apiKey}
+                        onChange={(e) => handleProviderChange("apiKey", e.target.value)}
+                        placeholder="sk-..."
+                        className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary font-mono text-xs" />
+                    </label>
+                    <label className="flex items-center gap-3 text-sm">
+                      <span className="w-20 text-content-2 shrink-0">{t("settings.apiKeyEnvLabel")}</span>
+                      <input value={currentProvider.apiKeyEnv || ""}
+                        onChange={(e) => handleProviderChange("apiKeyEnv", e.target.value)}
+                        placeholder={t("settings.apiKeyEnvPlaceholder")}
+                        className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary font-mono text-xs" />
+                    </label>
+                    {/* 环境变量识别提示：用 flex 对齐 label 宽度，不硬编码 padding */}
+                    {currentProvider.apiKeyEnv && (
+                      <div className="flex items-start gap-3">
+                        <span className="w-20 shrink-0" />
+                        <div className="flex items-center gap-1.5 text-xs"
+                          style={{ color: currentProvider.apiKeyResolved ? "var(--color-success)" : "var(--color-warning)" }}>
+                          <span>{currentProvider.apiKeyResolved ? "✓" : "⚠"}</span>
+                          <span>
+                            {currentProvider.apiKeyResolved
+                              ? t("settings.apiKeyEnvResolved", { var: currentProvider.apiKeyEnv })
+                              : t("settings.apiKeyEnvMissing", { var: currentProvider.apiKeyEnv })}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 组 C：模型选择 */}
+                <div>
+                  <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupModels")}</h4>
+                  <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
+                    {currentProvider.models.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {currentProvider.models.map((m) => (
+                          <button key={m} onClick={() => handleModelSelect(m)}
+                            className={`px-2 py-1 text-xs rounded border transition-colors ${
+                              currentProvider.model === m
+                                ? "border-primary text-primary bg-primary/10"
+                                : "border-border text-muted hover:text-content hover:border-primary"
+                            }`}>
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex gap-2">
+                      <input
+                        value={customModel}
+                        onChange={(e) => setCustomModel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && customModel.trim() && !e.nativeEvent.isComposing) {
+                            handleAddCustomModel(customModel);
+                            setCustomModel("");
+                          }
+                        }}
+                        placeholder={t("settings.customModelPlaceholder")}
+                        className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary" />
+                      <button onClick={() => {
+                        if (customModel.trim()) { handleAddCustomModel(customModel); setCustomModel(""); }
+                      }}
+                        className="px-3 py-1 text-xs rounded border border-border text-muted hover:text-content">
+                        {t("common.add")}
+                      </button>
                     </div>
                   </div>
-                )}
-
-                {/* Model selection */}
-                <div className="mt-3">
-                  <span className="text-xs text-muted mb-2 block">{t("settings.selectModel")}</span>
-                  <div className="flex flex-wrap gap-1.5 mb-2">
-                    {currentProvider.models.map((m) => (
-                      <button key={m} onClick={() => handleModelSelect(m)}
-                        className={`px-2 py-1 text-xs rounded border transition-colors ${
-                          currentProvider.model === m
-                            ? "border-primary text-primary bg-primary/10"
-                            : "border-border text-muted hover:text-content hover:border-primary"
-                        }`}>
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      value={customModel}
-                      onChange={(e) => setCustomModel(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && customModel.trim() && !e.nativeEvent.isComposing) {
-                          handleAddCustomModel(customModel);
-                          setCustomModel("");
-                        }
-                      }}
-                      placeholder={t("settings.customModelPlaceholder")}
-                      className="flex-1 px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary" />
-                    <button onClick={() => {
-                      if (customModel.trim()) { handleAddCustomModel(customModel); setCustomModel(""); }
-                    }}
-                      className="px-3 py-1 text-xs rounded border border-border text-muted hover:text-content">
-                      {t("common.add")}
-                    </button>
-                  </div>
                 </div>
 
-                {/* Actions：保存为主按钮，切换为次按钮，语义明确 */}
-                <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-border">
+                {/* 操作区：独立成段，不裹在卡片里 */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button onClick={handleSetDefault}
                     className={`px-3 py-1.5 rounded text-xs border transition-colors ${
                       modelConfig.defaultModel === currentProvider.name
@@ -480,15 +510,15 @@ export function SettingsPanel() {
                     {testing ? t("settings.switching") : t("settings.switchModel")}
                   </button>
                 </div>
-                {/* 结果反馈独立一行，不会被挤出可视区 */}
+                {/* 结果反馈独立一行 */}
                 {testResult && (
-                  <div className="text-xs mt-1" style={{ color: testStatus === "success" ? "var(--color-success)" : "var(--color-danger)" }}>
+                  <div className="text-xs" style={{ color: testStatus === "success" ? "var(--color-success)" : "var(--color-danger)" }}>
                     {testResult}
                   </div>
                 )}
-              </div>
+              </section>
             )}
-          </section>
+          </div>
         )}
 
         {/* ── 关于 Tab ── */}
