@@ -362,7 +362,7 @@ export function SettingsPanel() {
                 </button>
                 <button onClick={handleSwitchModel} disabled={testing}
                   className="px-3 py-1 text-white rounded text-xs disabled:opacity-50"
-                  style={{ background: "var(--color-success, #10b981)" }}>
+                  style={{ background: "var(--color-success)" }}>
                   {testing ? t("settings.switching") : t("settings.switchModel")}
                 </button>
                 {testResult && (

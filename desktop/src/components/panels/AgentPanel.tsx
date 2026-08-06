@@ -69,11 +69,11 @@ export function AgentPanel() {
         {showCreate && (
           <div className="mb-4 p-3 bg-surface-2 rounded space-y-2">
             <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("agent.namePlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
             <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder={t("agent.descPlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
             <input value={newModel} onChange={(e) => setNewModel(e.target.value)} placeholder={t("agent.modelPlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
             <textarea value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("agent.promptPlaceholder")} rows={4}
               className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none resize-none" />
             <button onClick={handleCreate} disabled={creating || !newName.trim()}

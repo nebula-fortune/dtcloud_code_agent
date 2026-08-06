@@ -48,13 +48,18 @@ export function TerminalPanel() {
     element.style.display = "none";
     parent.appendChild(element);
 
+    // 从 CSS 变量读取主题色，让终端跟随 light/dark 主题切换
+    const cssVar = (name: string, fallback: string) => {
+      const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return v || fallback;
+    };
     const term = new Terminal({
       fontSize: 13,
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
       theme: {
-        background: "#0f0f1a",
-        foreground: "#e8e6f0",
-        cursor: "#71639e",
+        background: cssVar("--bg-base", "#0f0f1a"),
+        foreground: cssVar("--text-primary", "#e8e6f0"),
+        cursor: cssVar("--color-primary", "#71639e"),
       },
       cursorBlink: true,
     });

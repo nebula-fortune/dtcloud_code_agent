@@ -90,7 +90,7 @@ export function RulesPanel() {
             <div className="p-2 border-b border-border">
               <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("rules.namePlaceholder")}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
-                className="w-full px-2 py-1 bg-base border border-border rounded text-sm text-content outline-none" />
+                className="w-full px-2 py-1 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
             </div>
           )}
           {rules.map((rule) => (
@@ -105,7 +105,7 @@ export function RulesPanel() {
                 }
               }}
               aria-pressed={selected === rule.path}
-              className={`flex items-center gap-2 px-3 py-2 cursor-pointer group outline-none focus-visible:bg-surface-2 ${selected === rule.path ? "bg-surface-2" : "hover:bg-surface-2"}`}>
+              className={`flex items-center gap-2 px-3 py-2 cursor-pointer group outline-none focus-visible:bg-surface-3 ${selected === rule.path ? "bg-surface-3 border-l-2 border-primary" : "hover:bg-surface-2"}`}>
               <Icon name="rules" size={14} className="text-muted shrink-0" />
               <span className="text-sm text-content-2 truncate flex-1">{rule.name}</span>
               <button onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}

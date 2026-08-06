@@ -104,9 +104,9 @@ export function TasksPanel() {
 
       <div className="p-2 border-t border-border space-y-2 shrink-0">
         <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={t("tasks.titlePlaceholder")}
-          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <input value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("tasks.promptPlaceholder")}
-          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <button onClick={handleCreate} className="w-full px-3 py-1.5 text-white rounded text-sm"
           style={{ background: "var(--color-primary)" }}>
           {t("tasks.createTask")}

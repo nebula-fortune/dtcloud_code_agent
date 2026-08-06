@@ -166,7 +166,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
               <div className="flex items-center justify-center h-full text-muted text-sm">
                 <div className="text-center space-y-2">
                   <div
-                    className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-white font-bold text-2xl shadow-md"
+                    className="w-14 h-14 rounded-full mx-auto flex items-center justify-center text-white font-bold text-2xl shadow-md"
                     style={{
                       background: "linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 70%, #fff 30%))",
                     }}

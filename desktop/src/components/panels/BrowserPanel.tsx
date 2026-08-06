@@ -122,7 +122,8 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
         </div>
         <button
           onClick={() => setShowLogs(!showLogs)}
-          className={`px-1.5 py-0.5 text-xs rounded flex items-center gap-1 ${errorCount > 0 ? "text-red-400 bg-red-400/10" : "text-muted hover:text-content"}`}
+          className={`px-1.5 py-0.5 text-xs rounded flex items-center gap-1 ${errorCount > 0 ? "" : "text-muted hover:text-content"}`}
+          style={errorCount > 0 ? { color: "var(--color-danger)", background: "var(--color-danger-light)" } : undefined}
           title={t("browser.consoleLogs")}
         >
           <Icon name="terminal" size={12} />
@@ -158,7 +159,8 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
                       const text = errors.map((e) => `[${e.time}] ${e.text}`).join("\n");
                       onSendToChat(`${t("browser.consoleErrorPrefix")}\n\n${text}`);
                     }}
-                    className="text-xs text-blue-400 hover:text-blue-300"
+                    className="text-xs hover:opacity-80"
+                    style={{ color: "var(--color-info)" }}
                   >
                     {t("browser.sendToChat")}
                   </button>
@@ -173,8 +175,9 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
                 <div
                   key={`${i}:${msg.type}:${msg.text.slice(0, 20)}`}
                   className={`px-1 py-0.5 border-b border-border/30 cursor-pointer hover:bg-surface-3 ${
-                    msg.type === "error" ? "text-red-400" : msg.type === "warn" ? "text-yellow-400" : "text-muted"
+                    msg.type === "error" || msg.type === "warn" ? "" : "text-muted"
                   }`}
+                  style={msg.type === "error" ? { color: "var(--color-danger)" } : msg.type === "warn" ? { color: "var(--color-warning)" } : undefined}
                   onClick={() => msg.type === "error" && sendErrorToChat(msg)}
                   title={msg.type === "error" ? t("browser.clickToSend") : undefined}
                 >

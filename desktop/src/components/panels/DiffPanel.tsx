@@ -72,7 +72,7 @@ export function DiffPanel() {
                   setSelectedFile(file.path);
                 }
               }}
-              className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer text-sm outline-none focus-visible:bg-surface-2 ${selectedFile === file.path ? "bg-surface-2" : "hover:bg-surface-2"}`}>
+              className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer text-sm outline-none focus-visible:bg-surface-3 ${selectedFile === file.path ? "bg-surface-3 border-l-2 border-primary" : "hover:bg-surface-2"}`}>
               <span className="font-mono text-xs w-4 shrink-0" style={{ color: getStatusColor(file.status) }}>{file.status}</span>
               <span className="truncate text-content-2">{file.path}</span>
             </div>

@@ -76,9 +76,9 @@ export function MemoriesPanel() {
 
       <div className="p-2 border-t border-border space-y-2 shrink-0">
         <input value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder={t("memories.keyPlaceholder")}
-          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <input value={newValue} onChange={(e) => setNewValue(e.target.value)} placeholder={t("memories.valuePlaceholder")}
-          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none" />
+          className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <button onClick={handleAdd} className="w-full px-3 py-1.5 text-white rounded text-sm"
           style={{ background: "var(--color-primary)" }}>
           {t("common.add")}
