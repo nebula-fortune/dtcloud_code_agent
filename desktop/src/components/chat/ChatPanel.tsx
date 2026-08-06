@@ -1,9 +1,8 @@
-import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
+import { useRef, useEffect, forwardRef, useImperativeHandle } from "react";
 import { useTranslation } from "react-i18next";
 import { useChat } from "../../hooks/useChat";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
-import { ContextPicker } from "./ContextPicker";
 import { Icon } from "../common/Icons";
 
 interface ChatPanelProps {
@@ -27,11 +26,9 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
 
   const chatRef = useRef<HTMLDivElement>(null);
   const shouldFollowOutputRef = useRef(true);
-  const [showContextPicker, setShowContextPicker] = useState(false);
-  const [contextFiles, setContextFiles] = useState<string[]>([]);
 
   // Expose send function to parent
-  useImperativeHandle(ref, () => ({ send: (msg: string) => send(msg, []) }), [send]);
+  useImperativeHandle(ref, () => ({ send: (msg: string) => send(msg) }), [send]);
 
   // Notify parent that send is ready
   useEffect(() => {
@@ -59,14 +56,9 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     scrollToBottom();
   }, [messages, currentAssistant, toolAnnotations]);
 
-  const handleContextSelect = (path: string) => {
-    setContextFiles((prev) => (prev.includes(path) ? prev : [...prev, path]));
-  };
-
   const handleSend = (text: string) => {
     shouldFollowOutputRef.current = true;
-    send(text, contextFiles);
-    setContextFiles([]);
+    send(text);
   };
 
   return (
@@ -75,29 +67,6 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
         <Icon name="chat" size={16} className="text-primary" />
         <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("chat.title")}</span>
       </div>
-
-      {contextFiles.length > 0 && (
-        <div className="flex flex-wrap gap-1 px-3 py-1.5 bg-surface-2 border-b border-border">
-          {contextFiles.map((f) => {
-            const name = f.split("/").pop() || f;
-            return (
-              <span
-                key={f}
-                className="flex items-center gap-1 text-xs px-2 py-0.5 rounded"
-                style={{ background: "var(--color-primary-light)", color: "var(--color-primary)" }}
-              >
-                {name}
-                <button
-                  onClick={() => setContextFiles((prev) => prev.filter((x) => x !== f))}
-                  aria-label={t("common.delete")}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              </span>
-            );
-          })}
-        </div>
-      )}
 
       <div ref={chatRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {messages.map((msg) => (
@@ -166,19 +135,27 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                 {/* 流式输出：流式期间渲染纯文本（rAF 合帧后的快照），
                     流结束后消息落库由 MessageBubble 一次性 renderMarkdown */}
                 {currentAssistant && (
-                  <div className="flex items-start gap-2 px-0.5 animate-slideUp">
-                    <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold"
-                      style={{ background: "var(--color-primary-light)", color: "var(--color-primary)" }}
+                  <div className="flex items-start gap-2.5 px-1 animate-slideUp">
+                    <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold shadow-sm"
+                      style={{
+                        background: "linear-gradient(135deg, var(--color-primary), var(--color-primary-light))",
+                        color: "#fff",
+                        border: "1px solid var(--color-primary)",
+                      }}
                     >
                       AI
                     </div>
-                    <div className="rounded-xl px-4 py-3 max-w-[80%] text-content"
-                      style={{ background: "var(--bg-surface)", border: "1px solid var(--border-light)", boxShadow: "var(--shadow-sm)" }}
+                    <div className="rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[78%] text-content"
+                      style={{
+                        background: "var(--bg-surface)",
+                        border: "1px solid var(--border-light)",
+                        boxShadow: "var(--shadow-sm)",
+                      }}
                     >
-                      <div className="md-content max-w-none whitespace-pre-wrap break-words">
+                      <div className="md-content max-w-none whitespace-pre-wrap break-words text-sm leading-relaxed">
                         {currentAssistant}
+                        <span className="inline-block w-1.5 h-4 ml-0.5 align-middle animate-pulse rounded-sm" style={{ background: "var(--color-primary)" }} />
                       </div>
-                      <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse" style={{ background: "var(--color-primary)" }} />
                     </div>
                   </div>
                 )}
@@ -189,28 +166,22 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
               <div className="flex items-center justify-center h-full text-muted text-sm">
                 <div className="text-center space-y-2">
                   <div
-                    className="w-12 h-12 rounded-full mx-auto flex items-center justify-center text-white font-bold text-xl"
-                    style={{ background: "var(--color-primary)" }}
+                    className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-white font-bold text-2xl shadow-md"
+                    style={{
+                      background: "linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 70%, #fff 30%))",
+                    }}
                   >
                     D
                   </div>
-                  <div>{t("chat.empty")}</div>
+                  <div className="text-content-2">{t("chat.empty")}</div>
                 </div>
               </div>
             )}
       </div>
 
-      {showContextPicker && (
-        <ContextPicker
-          onSelect={handleContextSelect}
-          onClose={() => setShowContextPicker(false)}
-        />
-      )}
-
       <InputArea
         onSend={handleSend}
         onStop={stop}
-        onContextOpen={() => setShowContextPicker(true)}
         streaming={streaming}
       />
     </div>
