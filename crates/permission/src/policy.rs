@@ -164,6 +164,17 @@ impl Policy {
         }
         false
     }
+
+    /// Whether an *exact* (non-prefix) allow rule matches this family+subject.
+    /// Used by the gate to distinguish a prior exact AllowAlways on a compound
+    /// bash command (safe to honor) from a prefix rule (must still downgrade to
+    /// Ask). Prefix rules and globs are intentionally excluded here.
+    #[must_use]
+    pub fn exact_allow_match(&self, tool_name: &str, subject: &str) -> bool {
+        self.allow
+            .iter()
+            .any(|r| !r.is_prefix && r.matches(tool_name, subject))
+    }
 }
 
 impl Rule {
@@ -188,6 +199,13 @@ impl Rule {
         let is_bash = self.tool.eq_ignore_ascii_case("bash");
         let norm_spec = |s: &str| -> String {
             if is_bash {
+                // Compound bash specifiers/subjects (含 `&&`/`|`/`;` 等) 绝对不能
+                // 走 arity 归一化——归一化会把 `a && b` 塌缩成首个 token `a`，
+                // 于是精确规则 `Bash(a && b)` 会错误匹配 `a && evil`，构成
+                // prompt-injection 逃逸。compound 必须逐字符精确比较。
+                if crate::bash_safety::has_command_separator(s) {
+                    return s.to_string();
+                }
                 let n = crate::arity::normalize_bash_command(s);
                 if n.is_empty() {
                     s.to_string()

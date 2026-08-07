@@ -181,24 +181,42 @@ impl Gate {
         let family = canonical_family(tool_name);
 
         // Compound bash commands (with shell separators / command substitution)
-        // must NOT be auto-allowed by a prefix rule or a prior session grant:
-        // prompt-injection could otherwise ride `Bash(npm run:*)` to execute
-        // `npm run && rm -rf /`. Such commands always require an explicit Ask.
-        let is_compound_bash = family == "bash"
-            && args
-                .get("command")
-                .and_then(|v| v.as_str())
-                .map(crate::bash_safety::has_command_separator)
-                .unwrap_or(false);
+        // must NOT be auto-allowed by a prefix rule or a prior *prefix* session
+        // grant: prompt-injection could otherwise ride `Bash(npm run:*)` to
+        // execute `npm run && rm -rf /`. They are matched by *exact* command
+        // string only — see below.
+        let raw_bash_command = if family == "bash" {
+            args.get("command").and_then(|v| v.as_str())
+        } else {
+            None
+        };
+        let is_compound_bash = raw_bash_command
+            .map(crate::bash_safety::has_command_separator)
+            .unwrap_or(false);
+
+        // Effective subject used for policy matching, grants, amendment and the
+        // approval prompt. For compound bash we use the RAW command string:
+        // arity-normalization collapses a pipeline to a single token, which
+        // both breaks exact matching and is unsafe (would let `a` match
+        // `a && evil`). For everything else we use the arity-normalized subject.
+        let match_subject: &str = if is_compound_bash {
+            raw_bash_command.unwrap_or("")
+        } else {
+            subject.as_str()
+        };
 
         // 0. Session-grant short-circuit: if the user already approved this
         //    tool+subject during this session, don't re-prompt / re-deny.
-        //    Skipped for compound bash (see above).
-        if !is_compound_bash {
-            if let Ok(g) = self.grants.lock() {
-                if g.is_granted(&family, &subject) {
+        //    - Simple commands/edits → prefix grant (Codex prefix_rule).
+        //    - Compound bash → exact grant only (完全相同的命令字符串才放行，
+        //      不做任何前缀泛化，堵死 `cmd && evil` 逃逸路径)。
+        if let Ok(g) = self.grants.lock() {
+            if is_compound_bash {
+                if g.is_exact_granted(match_subject) {
                     return Ok(());
                 }
+            } else if g.is_granted(&family, match_subject) {
+                return Ok(());
             }
         }
 
@@ -213,11 +231,18 @@ impl Gate {
         // matches the family `edit` but not the raw name `edit_file`, so the
         // raw decision would fall through to the policy fallback and
         // (`min_decision`) wrongly override a legitimate allow.
-        let mut decision = self.policy.decide(&family, read_only, &subject);
+        let mut decision = self.policy.decide(&family, read_only, match_subject);
 
-        // A prefix-allowed compound bash command downgrades to Ask (it can't be
-        // auto-run safely; the user must approve the specific compound command).
-        if is_compound_bash && matches!(decision, Decision::Allow) {
+        // A *prefix*-allowed compound bash command downgrades to Ask (it can't
+        // be auto-run safely; the user must approve the specific compound
+        // command). Exact rules — e.g. a prior AllowAlways `Bash(a && b)` — are
+        // NOT downgraded: the user already approved that exact string, so it's
+        // safe to honor. We tell them apart by re-matching the raw subject
+        // against the exact (non-prefix) allow rules only.
+        if is_compound_bash
+            && matches!(decision, Decision::Allow)
+            && !self.policy.exact_allow_match(&family, match_subject)
+        {
             decision = Decision::Ask;
         }
 
@@ -244,22 +269,23 @@ impl Gate {
             Decision::Deny => Err(format!("tool '{tool_name}' is denied by permission policy")),
             Decision::Ask => match &self.approver {
                 Some(approver) => {
-                    let approval = approver.prompt(tool_name, &subject, read_only).await;
+                    let approval = approver.prompt(tool_name, match_subject, read_only).await;
                     match approval {
                         Approval::AllowOnce => Ok(()),
                         Approval::AllowSession => {
-                            // 会话级 amendment：有具体 subject 时只授权该前缀
-                            // （如 `npm test` → `npm test --watch` 也放行），
-                            // 而不是放开整个 tool family（Codex prefix_rule 语义）。
-                            self.grant_for(&family, &subject);
+                            // 会话级 amendment。简单命令/编辑走前缀授权（如
+                            // `npm test` → `npm test --watch` 也放行，Codex
+                            // prefix_rule 语义）；compound bash 只授权这条
+                            // 命令的精确字符串，不做任何前缀泛化。
+                            self.grant_for(&family, match_subject, is_compound_bash);
                             Ok(())
                         }
                         Approval::AllowAlways => {
-                            self.grant_for(&family, &subject);
+                            self.grant_for(&family, match_subject, is_compound_bash);
                             // 持久化 amendment：交给 CLI 注入的 hook 写入
                             // `[permissions].allow`；未接 hook 时退化为会话授权。
                             if let Some(hook) = &self.persist_hook {
-                                hook(&amendment_rule(&family, &subject));
+                                hook(&amendment_rule(&family, match_subject));
                             }
                             Ok(())
                         }
@@ -272,12 +298,15 @@ impl Gate {
             },
         }
     }
-    /// Record a session grant for an approved call. With a concrete subject
-    /// (bash command / file path) we grant only that prefix; without one we
-    /// fall back to a whole-family grant.
-    fn grant_for(&self, family: &str, subject: &str) {
+    /// Record a session grant for an approved call.
+    /// - `is_compound` = true → exact-match grant (compound bash)，只放行
+    ///   与之完全相同的命令字符串。
+    /// - 否则 → prefix/family grant（常规命令、编辑走前缀泛化）。
+    fn grant_for(&self, family: &str, subject: &str, is_compound: bool) {
         if let Ok(mut g) = self.grants.lock() {
-            if subject.is_empty() {
+            if is_compound && !subject.is_empty() {
+                g.grant_exact(subject);
+            } else if subject.is_empty() {
                 g.grant_tool(family);
             } else {
                 g.grant_subject(subject);
@@ -288,9 +317,12 @@ impl Gate {
 
 /// Build the persistable rule string for an `AllowAlways` amendment.
 ///
-/// bash subjects are already arity-normalized (`npm run dev`), so a prefix
-/// rule `Bash(npm run dev:*)` reproduces the session semantics in config.
-/// Everything else is an exact specifier against its canonical family.
+/// - Simple bash (`npm run dev`) → prefix rule `Bash(npm run dev:*)`，复现
+///   会话级前缀泛化语义（带 flag 也放行）。
+/// - Compound bash（含 `&&`/`|`/`;`）→ exact rule `Bash(a && b)`，只放行
+///   完全相同的命令字符串。前缀规则会触发 gate 的 compound 降级循环，
+///   所以必须输出精确规则。
+/// - 其它 family（edit/read/…）→ exact specifier。
 #[must_use]
 pub fn amendment_rule(family: &str, subject: &str) -> String {
     if subject.is_empty() {
@@ -302,7 +334,9 @@ pub fn amendment_rule(family: &str, subject: &str) -> String {
         "read" => "Read",
         other => other,
     };
-    if family == "bash" {
+    if family == "bash" && crate::bash_safety::has_command_separator(subject) {
+        format!("{tool}({subject})")
+    } else if family == "bash" {
         format!("{tool}({subject}:*)")
     } else {
         format!("{tool}({subject})")
@@ -494,7 +528,135 @@ mod tests {
         let r: crate::policy::Rule = amendment_rule("bash", "npm test").parse().unwrap();
         assert!(r.matches("bash", "npm test -- --watch"));
         assert!(!r.matches("bash", "rm"));
+        // compound bash 必须输出精确规则（无 :*），否则 gate 会把前缀
+        // allow 降级回 Ask，导致 AllowAlways 永远记不住。
+        assert_eq!(
+            amendment_rule("bash", "npm test && npm run build"),
+            "Bash(npm test && npm run build)"
+        );
+        assert_eq!(amendment_rule("bash", "git diff | grep foo"), "Bash(git diff | grep foo)");
     }
+
+    /// compound bash 选"会话允许"后，本会话内再次执行**完全相同**的命令
+    /// 必须走 exact grant 短路（不再弹窗）；不同的 compound 命令仍要弹窗。
+    #[tokio::test]
+    async fn compound_bash_session_grant_is_exact_not_prefix() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        // CountingApprover 记录弹窗次数；第一次批准 AllowSession。
+        let calls = Arc::new(AtomicU32::new(0));
+        let c = calls.clone();
+        let approver: Arc<dyn Approver> = Arc::new(FirstThenDeny {
+            n: Arc::new(AtomicU32::new(0)),
+            first: Approval::AllowSession,
+            on_prompt: Arc::new(move || {
+                c.fetch_add(1, Ordering::SeqCst);
+            }),
+        });
+        let gate = Gate::with_approver(policy("ask"), Some(approver));
+
+        // 第一次：弹窗并批准（approver 被调一次）。
+        gate.check("bash", false, &serde_json::json!({ "command": "npm test && npm run build" }))
+            .await
+            .expect("first approval ok");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 第二次：完全相同的命令 → exact grant 命中，approver 不应再被调。
+        gate.check("bash", false, &serde_json::json!({ "command": "npm test && npm run build" }))
+            .await
+            .expect("repeated compound cmd must be session-granted");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "完全相同的 compound 命令不该再次弹窗"
+        );
+
+        // 第三次：不同的 compound 命令 → 仍要弹窗（exact grant 不做前缀泛化）。
+        let _ = gate
+            .check("bash", false, &serde_json::json!({ "command": "npm test && echo done" }))
+            .await;
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "不同的 compound 命令必须重新弹窗"
+        );
+    }
+
+    /// compound bash 选"始终"→ 持久化 hook 收到的是精确规则（无 :*）。
+    #[tokio::test]
+    async fn compound_bash_allow_always_emits_exact_rule() {
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let c2 = captured.clone();
+        let gate = Gate::with_approver(
+            policy("ask"),
+            Some(Arc::new(FixedApprover(Approval::AllowAlways))),
+        )
+        .with_persist_hook(Arc::new(move |rule: &str| {
+            c2.lock().unwrap().push(rule.to_string());
+        }));
+        gate.check("bash", false, &serde_json::json!({ "command": "make build && make test" }))
+            .await
+            .expect("approved");
+        let rules = captured.lock().unwrap();
+        assert_eq!(rules.len(), 1);
+        // 精确规则，不能是 `Bash(make build && make test:*)`。
+        assert_eq!(rules[0], "Bash(make build && make test)");
+    }
+
+    /// 已持久化的精确 allow 规则 `Bash(a && b)` 不应被 compound 降级
+    /// 打回 Ask（用户已对这条精确命令授权）。
+    #[tokio::test]
+    async fn exact_allow_rule_for_compound_bash_not_downgraded() {
+        let gate = Gate::with_approver(
+            // allow 模式 + 显式精确 allow 规则。
+            crate::policy::policy_from_config(
+                "allow",
+                &[],
+                &["Bash(make build && make test)".to_string()],
+                &[],
+            ),
+            Some(Arc::new(CountingApprover {
+                count: Arc::new(Mutex::new(0)),
+            })),
+        );
+        // 完全匹配精确规则 → 直接 Allow，approver 不被调。
+        gate.check("bash", false, &serde_json::json!({ "command": "make build && make test" }))
+            .await
+            .expect("exact allow rule must not downgrade to Ask");
+    }
+
+    /// 精确规则 `Bash(a && b)` 绝不能匹配 `a && evil`（prefix/归一化逃逸）。
+    #[tokio::test]
+    async fn exact_compound_rule_does_not_match_injected_tail() {
+        let r: crate::policy::Rule = "Bash(npm test && npm run build)"
+            .parse()
+            .expect("exact compound rule parses");
+        assert!(r.matches("bash", "npm test && npm run build"));
+        // 注入恶意后缀——绝不能匹配。
+        assert!(!r.matches("bash", "npm test && rm -rf /"));
+        assert!(!r.matches("bash", "npm test && npm run build && rm -rf /"));
+        // 归一化也不该让 `npm test && npm run build` 塌缩成 `npm`。
+        assert!(!r.matches("bash", "npm"));
+    }
+
+    /// CountingApprover + 首次返回固定值、之后返回 Deny 的组合 approver，
+    /// 用于验证 grant 短路：首次批准后，重复命令不再触发 approver。
+    struct FirstThenDeny {
+        n: Arc<std::sync::atomic::AtomicU32>,
+        first: Approval,
+        on_prompt: Arc<dyn Fn() + Send + Sync>,
+    }
+    #[async_trait::async_trait]
+    impl Approver for FirstThenDeny {
+        async fn prompt(&self, _tool: &str, _subject: &str, _ro: bool) -> Approval {
+            (self.on_prompt)();
+            if self.n.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.first.clone()
+            } else {
+                Approval::Deny
+            }
+        }
+    }
+    use std::sync::atomic::Ordering;
 
     /// 危险模式降级：用户 policy 是 allow + 用户配了 `Bash(rm:*)` allow 规则，
     /// 仍然要求 `rm -rf ~` 等危险命令必须走 Ask（不能被 prefix allow 自动放行）。

@@ -99,6 +99,12 @@ pub struct SessionGrants {
     allowed_tools: Vec<String>,
     /// Specific subjects (commands/paths) allowed for this session.
     allowed_subjects: Vec<String>,
+    /// Exact-match subjects (原始命令字符串) allowed for this session.
+    /// 专供 compound bash（含 `&&`/`|`/`;`）：这类命令不能走前缀授权
+    /// （prompt-injection 可借 `cmd && evil` 逃逸），但用户对某条具体
+    /// 复合命令明确选了"始终/会话"后，本会话内再次调用**完全相同**的
+    /// 命令时应当自动放行，否则用户会被反复弹窗骚扰。
+    allowed_exact_subjects: Vec<String>,
 }
 
 impl SessionGrants {
@@ -119,6 +125,22 @@ impl SessionGrants {
         if !self.allowed_subjects.contains(&subject.to_string()) {
             self.allowed_subjects.push(subject.to_string());
         }
+    }
+
+    /// Grant an exact-match subject for this session (compound bash only).
+    /// Unlike [`Self::grant_subject`], this only matches the *identical*
+    /// string — no prefix generalization.
+    pub fn grant_exact(&mut self, subject: &str) {
+        if !self.allowed_exact_subjects.contains(&subject.to_string()) {
+            self.allowed_exact_subjects.push(subject.to_string());
+        }
+    }
+
+    /// Check if a subject is exact-granted for this session (compound bash).
+    #[must_use]
+    pub fn is_exact_granted(&self, subject: &str) -> bool {
+        !subject.is_empty()
+            && self.allowed_exact_subjects.iter().any(|g| g == subject)
     }
 
     /// Check if a tool+subject is session-granted.

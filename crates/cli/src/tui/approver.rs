@@ -119,12 +119,24 @@ fn prompt_blocking(tool_name: &str, subject: &str, read_only: bool) -> Approval 
                 use crossterm::event::KeyCode::*;
                 // Enter defaults to "allow once" (matches the original
                 // `read_line` prompt's `[1]` default).
-                return match k.code {
+                let approval = match k.code {
                     Char('1') | Enter => Approval::AllowOnce,
                     Char('2') => Approval::AllowSession,
                     Char('3') => Approval::AllowAlways,
                     _ => Approval::Deny,
                 };
+                // 抹掉刚绘制的授权浮层。agent turn 在返回后还会继续运行
+                //（可能随后又弹出新的授权），若不清屏，残留的"需要授权"
+                // 文字会让用户误以为还需要再次输入。底部状态栏会在 ratatui
+                // 本轮 turn 结束后的下一次 draw 中重绘。
+                let _ = execute!(
+                    stdout(),
+                    SavePosition,
+                    MoveTo(0, top),
+                    Clear(ClearType::FromCursorDown),
+                    RestorePosition,
+                );
+                return approval;
             }
         }
     }
