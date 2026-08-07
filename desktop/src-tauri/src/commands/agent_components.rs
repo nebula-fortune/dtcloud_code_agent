@@ -170,56 +170,26 @@ pub(crate) async fn ensure_initialized(state: &State<'_, AppState>) -> Result<()
     *state.registry.lock().await = Some(registry);
     *state.session_id.lock().await = dtcloud_code_core::session_store::new_session_id();
 
-    // 检查 DTCloud 框架状态
-    if !dtcloud_code_core::dtcloud::detect_dtcloud() {
-        return Err("⚠ DTCloud 框架未安装。\n\n\
-                     请使用 `setup_dtcloud_framework` 命令配置：\n\
-                     - 已有框架：调用 setup_dtcloud_framework(mode=\"config\", path=\"...\") 指定框架路径\n\
-                     - 自动安装：调用 setup_dtcloud_framework(mode=\"auto\")\n\
-                     - 暂时跳过：调用 setup_dtcloud_framework(mode=\"skip\")\n\n\
-                     跳过模式不影响普通代码编辑，但 DTCloud 模块开发功能不可用。".into());
-    }
+    // DTCloud 环境是可选能力，不是全局硬前置：
+    // 框架未安装 / PostgreSQL 未就绪都不阻塞聊天（任何项目都可正常使用），
+    // 只在检测到 DTCloud 时做 best-effort 的环境准备并给出警告；
+    // 真正需要数据库/框架的操作由专属命令（setup_dtcloud_framework /
+    // setup_dtcloud_database / dtcloud_validate 等）执行时按需检查。
+    if dtcloud_code_core::dtcloud::detect_dtcloud() {
+        // 1. 确保 addons_ai 目录存在
+        dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
 
-    // 自动搭建 DTCloud 开发环境
-    // 1. 确保 addons_ai 目录存在
-    dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
-
-    // 2. 确保 venv 就绪（如果缺失则自动搭建）
-    let dtcloud_path = dtcloud_code_core::dtcloud::dtcloud_base_path();
-    let venv_path = dtcloud_path.join(".venv");
-    if !venv_path.join("bin").join("python").exists() {
-        let _ = dtcloud_code_core::dtcloud::setup_dtcloud_environment(&dtcloud_path);
-    }
-
-    // 3. 检查 PostgreSQL 状态（不自动安装，由前端通过 setup_dtcloud_database 处理）
-    let db_status = dtcloud_code_core::dtcloud::detect_database();
-    if !db_status.is_ready() {
-        let mut msg = "⚠ PostgreSQL 数据库未就绪。\n\n".to_string();
-        if !db_status.psql_available {
-            msg.push_str("未检测到 PostgreSQL。\n");
-            msg.push_str("请使用 `setup_dtcloud_database` 命令配置：\n");
-            msg.push_str(
-                "- 已有数据库：调用 setup_dtcloud_database(mode=\"config\", ...) 填写连接信息\n",
-            );
-            msg.push_str("- 自动安装：调用 setup_dtcloud_database(mode=\"auto\")\n");
-            msg.push_str("- 暂时跳过：调用 setup_dtcloud_database(mode=\"skip\")\n\n");
-            msg.push_str("跳过模式不影响代码浏览，但模块安装/更新功能不可用。");
-        } else if !db_status.service_running {
-            msg.push_str("PostgreSQL 已安装但服务未运行，请启动服务后重试。");
-        } else if !db_status.user_exists || !db_status.database_exists {
-            msg.push_str(&format!(
-                "数据库用户 '{}' 或数据库 '{}' 不存在。\n",
-                "dtcloud", "dtcloud_dev"
-            ));
-            msg.push_str("请使用 setup_dtcloud_database(mode=\"auto\") 自动创建，");
-            msg.push_str("或手动执行：\n");
-            msg.push_str("  sudo -u postgres createuser --createdb dtcloud\n");
-            msg.push_str(
-                "  sudo -u postgres psql -c \"ALTER USER dtcloud WITH PASSWORD 'dtcloud';\"\n",
-            );
-            msg.push_str("  sudo -u postgres createdb -O dtcloud dtcloud_dev");
+        // 2. 确保 venv 就绪（如果缺失则自动搭建，best-effort 不报错）
+        let dtcloud_path = dtcloud_code_core::dtcloud::dtcloud_base_path();
+        let venv_path = dtcloud_path.join(".venv");
+        if !venv_path.join("bin").join("python").exists() {
+            let _ = dtcloud_code_core::dtcloud::setup_dtcloud_environment(&dtcloud_path);
         }
-        return Err(msg);
+
+        // 3. 数据库未就绪仅警告（DTCloud 模块安装/更新不可用，普通编码不受影响）
+        if !dtcloud_code_core::dtcloud::detect_database().is_ready() {
+            eprintln!("[dtcloud] PostgreSQL 未就绪：DTCloud 模块安装/更新功能不可用");
+        }
     }
 
     *initialized = true;
