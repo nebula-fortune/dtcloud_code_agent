@@ -352,8 +352,15 @@ fn read_plugin_toml(clone_root: &Path) -> Option<String> {
 
 /// Locate the `git` binary on PATH (no external dep).
 fn which_git() -> Option<PathBuf> {
-    let path_env = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_env) {
+    which_git_in(&std::env::var_os("PATH")?)
+}
+
+/// Pure core of [`which_git`]: search an explicit PATH value. Split out
+/// so tests can cover the miss path without removing the process-global
+/// `PATH` — that mutation raced every other parallel test that spawns a
+/// subprocess (git/sh/ssh...), a recurring source of random CI failures.
+fn which_git_in(path_env: &std::ffi::OsStr) -> Option<PathBuf> {
+    for dir in std::env::split_paths(path_env) {
         let candidate = dir.join("git");
         if candidate.is_file() {
             return Some(candidate);
@@ -395,16 +402,21 @@ mod tests {
     }
 
     #[test]
-    fn install_rejects_when_git_missing() {
-        // Force PATH empty so which_git fails — install must return GitNotFound,
-        // not panic. (Skip if git genuinely is missing on the host, which is
-        // unlikely on CI but possible.)
-        std::env::remove_var("PATH");
-        let res = install("https://example.invalid/x/y.git");
-        std::env::set_var("PATH", "/usr/bin:/bin:/usr/local/bin");
-        match res {
-            Err(InstallError::GitNotFound | InstallError::CloneFailed(_)) => {}
-            other => panic!("expected GitNotFound or CloneFailed, got {other:?}"),
+    fn which_git_misses_on_bogus_path() {
+        // No process-global PATH mutation — the value under test is passed
+        // explicitly. Covers the lookup half of `install`'s fail-fast
+        // guard (`which_git().ok_or(InstallError::GitNotFound)?`); the
+        // error mapping itself is a one-line `ok_or`.
+        let bogus = std::ffi::OsStr::new("/definitely/not/a/real/dir:/also/not/real");
+        assert!(which_git_in(bogus).is_none());
+        // Empty PATH → no candidates → None.
+        assert!(which_git_in(std::ffi::OsStr::new("")).is_none());
+        // Sanity: on a dev/CI host with git installed, the real PATH
+        // resolves to an existing file.
+        if let Some(path) = std::env::var_os("PATH") {
+            if let Some(git) = which_git_in(&path) {
+                assert!(git.is_file());
+            }
         }
     }
 }

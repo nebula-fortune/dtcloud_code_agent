@@ -175,7 +175,8 @@ tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write
   `batcher_buffers_until_threshold_or_tick` 原先用固定 200ms sleep 等全局 batcher
   落盘，并行负载下 `biased` select 会让 tick 饥饿导致偶发失败——已改为
   10s Deadline 轮询。修复后全 workspace 6 连跑零失败。
-  `$HOME` 读写类测试（`util::dtcloud_data_dir_*`）已用 `#[serial_test::serial]` 隔离。
+  ~~`$HOME` 读写类测试（`util::dtcloud_data_dir_*`）已用 `#[serial_test::serial]` 隔离。~~
+  （2026-08-08 起改为纯函数注入，见 §6。）
 - 交叉编译验证：`RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-pc-windows-gnu -p dtcloud-code-cli`
   （产物 `target/x86_64-pc-windows-gnu/release/dtcode.exe`，仅依赖 Windows 系统 DLL）
 
@@ -190,3 +191,34 @@ tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write
 | `RUSTSEC-2024-0320` | `yaml-rust 0.4.5`（via syntect） | 原维护者不可达；存在 `yaml-rust2` 活跃 fork，syntect 暂未切 | syntect 切到 yaml-rust2 后移除 |
 
 syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/代码块语法高亮），无外部输入解析；评估后保留 ignore 比换掉 syntect 的成本低。**评估时机**：季度或 syntect 新版本发布时复查。
+
+---
+
+## 6. 2026-08-08 优化轮剩余项
+
+本轮顺手修复了 core 测试套件的并行 flakiness（batcher 全局 drain 任务随首个
+`#[tokio::test]` runtime 死亡、distill/HOME/cwd/PATH 等进程全局状态突变串扰；
+改为 cfg(test) 长存 runtime + 纯函数/路径注入 + 共享 `util::cwd_lock()`；
+另给 sessions.db 连接加 `PRAGMA busy_timeout = 5000`，修复多进程共享库时
+撞锁即报 "database is locked" 的问题）。加压（CPU 满载）10 连跑全绿。
+以下为确认存在但**刻意留账**的项：
+
+- `run_tui` 1372 行函数与千行文件重构（待下次动 TUI 时顺手拆）。
+- `once_cell` → `std::sync::LazyLock` 统一（标准库已稳定，去一重依赖）。
+- 前端依赖 `xterm` → `@xterm/xterm` 包改名（旧包 deprecated）。
+- tauri 打包图标缺 `.ico`/`.icns` 多尺寸。
+- `docs/superpowers/specs/2026-07-16-serve-multi-session-design.md` 行为描述已过时
+  （`GET /api/mode` 已改 404 语义），需回写文档。
+- serve 的 chat/history/post_mode handler 对未知会话**静默创建**（宽容恢复），
+  是否统一为 404 待设计决策。
+- `SESSION_MODES` 静态 map 条目无清理（上限 32 会话，实际无害）。
+- webui 小改进：命令面板 Ctrl+T 未绑定；SessionList 隐藏时仍轮询；
+  面板标题九层三元应改查表。
+- desktop 小改进：Monaco 补全无防抖/全量拷贝；`terminal_resize` 是空 IPC；
+  `DTCLOUD_DEFAULT_MODEL` 无消费方。
+- `base64_encode` 在 provider-openai / provider-claude 重复实现（可下沉 core）。
+- **session_store 测试跑在真实用户库上**：测试无隔离，直接读写
+  `~/.dtcloud-code/sessions.db`（`db_path()` 无测试注入点），既污染用户数据，
+  也使测试受本机其他 dtcode 进程影响（2026-08-08 曾因此报 "database is locked"，已用
+  `PRAGMA busy_timeout = 5000` 缓解症状）。彻底修需给 `db_path()` 加测试注入
+  （如 `DTCLOUD_CODE_HOME` 覆盖或 per-test 临时库）。

@@ -35,8 +35,13 @@ const WORKSPACE_CANDIDATES: &[&str] = &["AGENTS.md", "CLAUDE.md", ".dtcloud-code
 #[must_use]
 pub fn load_global_instructions() -> Option<String> {
     let home = std::env::var_os("HOME")?;
-    let path = Path::new(&home).join(".dtcloud-code").join("AGENTS.md");
-    read_nonempty(&path)
+    load_global_instructions_from(Path::new(&home))
+}
+
+/// Path-injected core of [`load_global_instructions`] — tests point it at
+/// a `TempDir` instead of mutating the process-global `$HOME`.
+fn load_global_instructions_from(home: &Path) -> Option<String> {
+    read_nonempty(&home.join(".dtcloud-code").join("AGENTS.md"))
 }
 
 /// Load the **workspace** instructions: the first existing non-empty file among
@@ -49,7 +54,14 @@ pub fn load_global_instructions() -> Option<String> {
 /// duplicated guidance.
 #[must_use]
 pub fn load_workspace_instructions() -> Option<String> {
-    let mut dir = std::env::current_dir().ok()?;
+    load_workspace_instructions_from(&std::env::current_dir().ok()?)
+}
+
+/// Path-injected core of [`load_workspace_instructions`]: the upward search
+/// starting from `start` instead of the process-global cwd (which tests
+/// must never mutate — `set_current_dir` races every parallel test).
+fn load_workspace_instructions_from(start: &Path) -> Option<String> {
+    let mut dir = start.to_path_buf();
     loop {
         for name in WORKSPACE_CANDIDATES {
             let path = dir.join(name);
@@ -127,11 +139,28 @@ pub fn load_company_ai_rules() -> Option<String> {
 /// collapsed so a `CLAUDE.md` symlinked to `AGENTS.md` injects once.
 #[must_use]
 pub fn build_system_prompt(base_prompt: &str) -> String {
+    build_system_prompt_from(
+        base_prompt,
+        load_global_instructions(),
+        load_company_ai_rules(),
+        load_workspace_instructions(),
+    )
+}
+
+/// Merge logic of [`build_system_prompt`] with the three layers injected —
+/// tests exercise ordering / de-duplication without touching `$HOME` or
+/// the process-global cwd.
+fn build_system_prompt_from(
+    base_prompt: &str,
+    global: Option<String>,
+    ai_rules: Option<String>,
+    workspace: Option<String>,
+) -> String {
     let mut prompt = base_prompt.to_string();
     let mut seen: Vec<String> = Vec::new();
 
     // Global first (broadest, user-wide conventions).
-    if let Some(global) = load_global_instructions() {
+    if let Some(global) = global {
         if !seen.contains(&global) {
             prompt.push_str("\n\n## Global Instructions (~/");
             prompt.push_str(".dtcloud-code/AGENTS.md)\n\n");
@@ -140,7 +169,7 @@ pub fn build_system_prompt(base_prompt: &str) -> String {
         }
     }
     // Enterprise AI rules second (DTCloud-specific coding conventions).
-    if let Some(ai_rules) = load_company_ai_rules() {
+    if let Some(ai_rules) = ai_rules {
         if !seen.contains(&ai_rules) {
             prompt.push_str("\n\n## Enterprise AI Development Rules\n\n");
             prompt.push_str(&ai_rules);
@@ -148,7 +177,7 @@ pub fn build_system_prompt(base_prompt: &str) -> String {
         }
     }
     // Workspace last (most specific — project/repo conventions).
-    if let Some(workspace) = load_workspace_instructions() {
+    if let Some(workspace) = workspace {
         if !seen.contains(&workspace) {
             prompt.push_str("\n\n## Project Instructions\n\n");
             prompt.push_str(&workspace);
@@ -163,48 +192,13 @@ pub fn build_system_prompt(base_prompt: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::Mutex;
+    use tempfile::TempDir;
 
-    // Serialize tests that mutate cwd/HOME so they don't race each other.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    /// A scoped cwd + HOME override. Restores both on drop. Used because the
-    // instruction loaders read `std::env::current_dir()` and `$HOME`.
-    struct ScopedCwd {
-        prev_cwd: Option<PathBuf>,
-        prev_home: Option<std::ffi::OsString>,
-        // Held until drop so concurrent tests serialize on ENV_LOCK.
-        _env_lock: std::sync::MutexGuard<'static, ()>,
-    }
-    impl ScopedCwd {
-        fn enter(cwd: &Path, home: &Path) -> Self {
-            // SAFETY: ENV_LOCK is a process-lifetime static; we leak a 'static
-            // handle to its guard so it can outlive this fn frame and be stored
-            // on the struct (released in Drop). Tests run single-process.
-            let guard: std::sync::MutexGuard<'static, ()> =
-                ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let prev_cwd = std::env::current_dir().ok();
-            let prev_home = std::env::var_os("HOME");
-            std::env::set_current_dir(cwd).unwrap();
-            std::env::set_var("HOME", home);
-            Self {
-                prev_cwd,
-                prev_home,
-                _env_lock: guard,
-            }
-        }
-    }
-    impl Drop for ScopedCwd {
-        fn drop(&mut self) {
-            if let Some(c) = &self.prev_cwd {
-                let _ = std::env::set_current_dir(c);
-            }
-            match &self.prev_home {
-                Some(h) => std::env::set_var("HOME", h),
-                None => std::env::remove_var("HOME"),
-            }
-        }
-    }
+    // All loaders are exercised through their path-injected `*_from`
+    // variants with per-test `TempDir`s. The previous suite flipped the
+    // process-global cwd and `$HOME` (via `ScopedCwd`), which raced every
+    // other parallel test that resolves paths through cwd/HOME — a
+    // recurring source of random CI failures. No env/cwd mutation here.
 
     fn write(path: &Path, body: &str) {
         if let Some(parent) = path.parent() {
@@ -215,18 +209,12 @@ mod tests {
 
     #[test]
     fn workspace_prefers_agents_md_over_claude_and_legacy() {
-        let tmp = std::env::temp_dir().join("dtcloud_pi_agents");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let home = std::env::temp_dir().join("dtcloud_pi_agents_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        write(&tmp.join("AGENTS.md"), "use AGENTS");
-        write(&tmp.join("CLAUDE.md"), "use CLAUDE");
-        write(&tmp.join(".dtcloud-code.md"), "use LEGACY");
+        let tmp = TempDir::new().unwrap();
+        write(&tmp.path().join("AGENTS.md"), "use AGENTS");
+        write(&tmp.path().join("CLAUDE.md"), "use CLAUDE");
+        write(&tmp.path().join(".dtcloud-code.md"), "use LEGACY");
 
-        let _g = ScopedCwd::enter(&tmp, &home);
-        let got = load_workspace_instructions().expect("should find a file");
+        let got = load_workspace_instructions_from(tmp.path()).expect("should find a file");
         assert!(got.contains("use AGENTS"), "AGENTS.md must win, got: {got}");
         assert!(!got.contains("CLAUDE"));
         assert!(!got.contains("LEGACY"));
@@ -234,17 +222,11 @@ mod tests {
 
     #[test]
     fn workspace_falls_back_to_claude_md() {
-        let tmp = std::env::temp_dir().join("dtcloud_pi_claude");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let home = std::env::temp_dir().join("dtcloud_pi_claude_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        write(&tmp.join("CLAUDE.md"), "use CLAUDE");
-        write(&tmp.join(".dtcloud-code.md"), "use LEGACY");
+        let tmp = TempDir::new().unwrap();
+        write(&tmp.path().join("CLAUDE.md"), "use CLAUDE");
+        write(&tmp.path().join(".dtcloud-code.md"), "use LEGACY");
 
-        let _g = ScopedCwd::enter(&tmp, &home);
-        let got = load_workspace_instructions().expect("should find CLAUDE.md");
+        let got = load_workspace_instructions_from(tmp.path()).expect("should find CLAUDE.md");
         assert!(
             got.contains("use CLAUDE"),
             "CLAUDE.md is next in precedence, got: {got}"
@@ -254,52 +236,36 @@ mod tests {
 
     #[test]
     fn workspace_searches_upward() {
-        let root = std::env::temp_dir().join("dtcloud_pi_up");
-        let _ = fs::remove_dir_all(&root);
-        let home = std::env::temp_dir().join("dtcloud_pi_up_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        // AGENTS.md at the root; cwd is a subdir.
-        write(&root.join("AGENTS.md"), "parent instructions");
-        let nested = root.join("a/b/c");
+        let root = TempDir::new().unwrap();
+        // AGENTS.md at the root; the search starts in a nested subdir.
+        write(&root.path().join("AGENTS.md"), "parent instructions");
+        let nested = root.path().join("a/b/c");
         fs::create_dir_all(&nested).unwrap();
 
-        let _g = ScopedCwd::enter(&nested, &home);
-        let got = load_workspace_instructions().expect("should find parent AGENTS.md");
+        let got = load_workspace_instructions_from(&nested).expect("should find parent AGENTS.md");
         assert!(got.contains("parent instructions"));
     }
 
     #[test]
     fn global_loaded_from_home_dtcloud_code() {
-        let tmp = std::env::temp_dir().join("dtcloud_pi_global");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let home = std::env::temp_dir().join("dtcloud_pi_global_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
+        let home = TempDir::new().unwrap();
         write(
-            &home.join(".dtcloud-code").join("AGENTS.md"),
+            &home.path().join(".dtcloud-code").join("AGENTS.md"),
             "global rules",
         );
 
-        let _g = ScopedCwd::enter(&tmp, &home);
-        let got = load_global_instructions().expect("should load global");
+        let got = load_global_instructions_from(home.path()).expect("should load global");
         assert!(got.contains("global rules"));
     }
 
     #[test]
     fn build_system_prompt_merges_global_then_workspace() {
-        let tmp = std::env::temp_dir().join("dtcloud_pi_merge");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let home = std::env::temp_dir().join("dtcloud_pi_merge_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        write(&home.join(".dtcloud-code").join("AGENTS.md"), "GLOBAL");
-        write(&tmp.join("AGENTS.md"), "WORKSPACE");
-
-        let _g = ScopedCwd::enter(&tmp, &home);
-        let prompt = build_system_prompt("BASE");
+        let prompt = build_system_prompt_from(
+            "BASE",
+            Some("GLOBAL".to_string()),
+            None,
+            Some("WORKSPACE".to_string()),
+        );
         // Order: global section before workspace section.
         let g_pos = prompt.find("GLOBAL").unwrap();
         let w_pos = prompt.find("WORKSPACE").unwrap();
@@ -308,51 +274,49 @@ mod tests {
     }
 
     #[test]
+    fn build_system_prompt_includes_enterprise_rules_between_layers() {
+        let prompt = build_system_prompt_from(
+            "BASE",
+            Some("GLOBAL".to_string()),
+            Some("RULES".to_string()),
+            Some("WORKSPACE".to_string()),
+        );
+        let g_pos = prompt.find("GLOBAL").unwrap();
+        let r_pos = prompt.find("RULES").unwrap();
+        let w_pos = prompt.find("WORKSPACE").unwrap();
+        assert!(
+            g_pos < r_pos && r_pos < w_pos,
+            "order must be global < enterprise rules < workspace"
+        );
+    }
+
+    #[test]
     fn build_system_prompt_dedupes_identical_layers() {
         // If global and workspace have identical content, inject only once.
-        let tmp = std::env::temp_dir().join("dtcloud_pi_dedup");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let home = std::env::temp_dir().join("dtcloud_pi_dedup_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        let body = "same content both places";
-        write(&home.join(".dtcloud-code").join("AGENTS.md"), body);
-        write(&tmp.join("AGENTS.md"), body);
-
-        let _g = ScopedCwd::enter(&tmp, &home);
-        let prompt = build_system_prompt("BASE");
-        let count = prompt.matches(body).count();
+        let body = "same content both places".to_string();
+        let prompt =
+            build_system_prompt_from("BASE", Some(body.clone()), None, Some(body.clone()));
+        let count = prompt.matches(&body).count();
         assert_eq!(count, 1, "duplicate body should inject once, got {count}");
     }
 
     #[test]
     fn empty_files_are_skipped() {
-        let tmp = std::env::temp_dir().join("dtcloud_pi_empty");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let home = std::env::temp_dir().join("dtcloud_pi_empty_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        write(&tmp.join("AGENTS.md"), "   \n\n  "); // whitespace only
+        let tmp = TempDir::new().unwrap();
+        write(&tmp.path().join("AGENTS.md"), "   \n\n  "); // whitespace only
 
-        let _g = ScopedCwd::enter(&tmp, &home);
-        assert!(load_workspace_instructions().is_none());
+        // The whitespace-only file must be skipped. NOTE: the upward
+        // search continues past the TempDir into /tmp and / — on any
+        // normal machine those contain no AGENTS.md; if one ever appears
+        // there this assertion (not the code) needs a hermetic root.
+        assert!(load_workspace_instructions_from(tmp.path()).is_none());
         // build_system_prompt should still produce just the base.
-        let prompt = build_system_prompt("BASE");
+        let prompt = build_system_prompt_from("BASE", None, None, None);
         assert_eq!(prompt, "BASE");
     }
 
     #[test]
     fn no_files_yields_just_base_prompt() {
-        let tmp = std::env::temp_dir().join("dtcloud_pi_none");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let home = std::env::temp_dir().join("dtcloud_pi_none_home");
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-
-        let _g = ScopedCwd::enter(&tmp, &home);
-        assert_eq!(build_system_prompt("BASE"), "BASE");
+        assert_eq!(build_system_prompt_from("BASE", None, None, None), "BASE");
     }
 }

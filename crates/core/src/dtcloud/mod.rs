@@ -417,7 +417,6 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial]
     fn test_pin_dtcloud_at_uses_cwd_for_lock() {
         let tmp = TempDir::new().unwrap();
         let remote = make_fake_remote(tmp.path(), "dtc");
@@ -426,6 +425,9 @@ mod tests {
 
         // pin_dtcloud_at 走 cwd —— 把 cwd 切到临时目录再调用。
         // `CwdGuard` 在 scope 退出时自动恢复（即便 panic），不污染后续测试。
+        // cwd 是进程全局状态，chdir 期间必须用共享锁挡住其他 chdir 测试
+        //（`#[serial]` 只互斥 serial 测试，挡不住非 serial 的 chdir）。
+        let _cwd_guard = crate::util::cwd_lock();
         let _g = CwdGuard(std::env::current_dir().unwrap());
         std::env::set_current_dir(tmp.path()).unwrap();
         let report = pin_dtcloud_at(&local, "test-remote", "HEAD").unwrap();

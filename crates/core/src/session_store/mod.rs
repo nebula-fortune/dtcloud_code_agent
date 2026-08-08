@@ -105,6 +105,13 @@ fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
     // (PRAGMA journal_mode is idempotent).
     conn.execute_batch("PRAGMA journal_mode = WAL;")
         .map_err(|e| format!("PRAGMA journal_mode failed: {e}"))?;
+    // Wait up to 5s for the write lock instead of failing instantly with
+    // "database is locked". Multiple dtcode processes (TUI + serve + CLI)
+    // share this file, and WAL still allows only one writer at a time;
+    // rusqlite's default busy timeout is 0, so any cross-process write
+    // collision used to surface as a hard error.
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")
+        .map_err(|e| format!("PRAGMA busy_timeout failed: {e}"))?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS sessions (
             id          TEXT NOT NULL,

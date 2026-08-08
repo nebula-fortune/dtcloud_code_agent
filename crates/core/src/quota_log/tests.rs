@@ -253,6 +253,8 @@ fn aggregate_from_matches_aggregate_and_filters_other_models() {
 fn append_with_bare_filename_skips_create_dir_all() {
     // Bare filename → path.parent() == Some(Path::new("")).
     // The guard must skip create_dir_all("") and still succeed.
+    // cwd is process-global — serialize against other chdir-ing tests.
+    let _cwd_guard = crate::util::cwd_lock();
     let dir = TempDir::new().unwrap();
     let prev_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(dir.path()).unwrap();

@@ -823,6 +823,13 @@ async fn enforcement_counts_each_round_once() {
 
 /// Without `with_quota_log`, the agent must not create a JSONL on disk.
 /// Asserts the `None` default still leaves the quota logging path inert.
+// The cwd guard is intentionally held across `agent.run().await`: the
+// chdir must stay in effect for the whole run. The guard is a std Mutex
+// on purpose — it must also block *non-async* chdir tests in other
+// threads, which a tokio::Mutex cannot do. On the current-thread test
+// runtime holding it across await cannot deadlock (other holders just
+// park their own OS thread on `lock()`).
+#[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn usage_chunk_does_not_log_when_unattached() {
     use crate::agent::Agent;
@@ -863,7 +870,9 @@ async fn usage_chunk_does_not_log_when_unattached() {
     // chdir into a temp dir so that the *default* quota path
     // (`~/.dtcloud-code/usage.jsonl`) would land somewhere inert if the
     // agent accidentally opened it. We do NOT touch $HOME so concurrent
-    // tests using the real path are unaffected.
+    // tests using the real path are unaffected. The cwd is process-global,
+    // so serialize against every other chdir-ing test.
+    let _cwd_guard = crate::util::cwd_lock();
     let dir = tempfile::TempDir::new().unwrap();
     let prev_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(dir.path()).unwrap();

@@ -18,5 +18,18 @@ pub use env::safe_env_subset;
 pub use paths::{dtcloud_data_dir, dtcloud_data_dir_or_temp, home_dir};
 pub use redact::redact_secrets;
 
+/// Test-only: serialize tests that must mutate the process-global cwd via
+/// `std::env::set_current_dir`. The cwd is shared by every thread in the
+/// process, so two chdir-ing tests running in parallel silently redirect
+/// each other's relative-path file operations — a classic flaky-test
+/// pattern. Tests that merely *read* the cwd should not take this lock;
+/// give them path-injected helper variants instead (see
+/// `project_instructions::load_workspace_instructions_from`).
+#[cfg(test)]
+pub(crate) fn cwd_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests;

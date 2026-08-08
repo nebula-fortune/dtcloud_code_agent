@@ -291,7 +291,14 @@ pub fn load_auto_distill_meta() -> AutoDistillMeta {
     let Some(path) = distill_meta_path() else {
         return AutoDistillMeta::default();
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    load_auto_distill_meta_from(&path)
+}
+
+/// Read the metadata from an explicit path. Split out from
+/// [`load_auto_distill_meta`] so tests can point at a `TempDir` instead of
+/// the process-global `$HOME` (which parallel tests must never mutate).
+fn load_auto_distill_meta_from(path: &std::path::Path) -> AutoDistillMeta {
+    let Ok(text) = std::fs::read_to_string(path) else {
         return AutoDistillMeta::default();
     };
     serde_json::from_str(&text).unwrap_or_default()
@@ -309,13 +316,23 @@ pub fn load_auto_distill_meta() -> AutoDistillMeta {
 /// the assertions deterministic. Production callers pass
 /// `Utc::now().to_rfc3339()`.
 pub fn save_auto_distill_meta(meta: &AutoDistillMeta, _at: &str) -> std::io::Result<()> {
-    use std::io::Write;
     let Some(path) = distill_meta_path() else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "$HOME unset; cannot persist auto-distill metadata",
         ));
     };
+    save_auto_distill_meta_to(&path, meta)
+}
+
+/// Write the metadata to an explicit path. Split out from
+/// [`save_auto_distill_meta`] so tests can point at a `TempDir` instead of
+/// the process-global `$HOME`.
+fn save_auto_distill_meta_to(
+    path: &std::path::Path,
+    meta: &AutoDistillMeta,
+) -> std::io::Result<()> {
+    use std::io::Write;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -332,12 +349,12 @@ pub fn save_auto_distill_meta(meta: &AutoDistillMeta, _at: &str) -> std::io::Res
     // `remove_file` + `rename` (still race-free on NTFS).
     #[cfg(unix)]
     {
-        std::fs::rename(&tmp, &path)?;
+        std::fs::rename(&tmp, path)?;
     }
     #[cfg(not(unix))]
     {
-        let _ = std::fs::remove_file(&path);
-        std::fs::rename(&tmp, &path)?;
+        let _ = std::fs::remove_file(path);
+        std::fs::rename(&tmp, path)?;
     }
     Ok(())
 }
@@ -351,10 +368,22 @@ pub fn save_auto_distill_meta(meta: &AutoDistillMeta, _at: &str) -> std::io::Res
 ///
 /// `now` is an explicit parameter so tests can pin the wall clock.
 pub fn record_auto_distill_spawn(now: &str) -> std::io::Result<()> {
-    let mut meta = load_auto_distill_meta();
+    let Some(path) = distill_meta_path() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "$HOME unset; cannot persist auto-distill metadata",
+        ));
+    };
+    record_auto_distill_spawn_at(&path, now)
+}
+
+/// Same as [`record_auto_distill_spawn`] but against an explicit path —
+/// the testable core, free of any `$HOME` dependence.
+fn record_auto_distill_spawn_at(path: &std::path::Path, now: &str) -> std::io::Result<()> {
+    let mut meta = load_auto_distill_meta_from(path);
     meta.last_auto_distill = Some(now.to_string());
     meta.auto_distill_count = meta.auto_distill_count.saturating_add(1);
-    save_auto_distill_meta(&meta, now)
+    save_auto_distill_meta_to(path, &meta)
 }
 
 /// Look up last-auto-distill age in days, given the metadata snapshot.
@@ -765,27 +794,19 @@ mod tests {
         assert_eq!(d, AutoDistillDecision::Spawn);
     }
 
-    /// `record_auto_distill_spawn` round-trip: write then read. Uses an
-    /// RAII-guarded temp dir so the test never touches the user's real
-    /// `distill_meta.json`. Counter bumps monotonically.
+    /// `record_auto_distill_spawn` round-trip: write then read. Runs
+    /// against a per-test `TempDir` via the path-injected `*_at` /
+    /// `*_from` helpers — never touches the user's real
+    /// `~/.dtcloud-code/distill_meta.json`, so parallel tests (and the
+    /// developer's own data) can't race it. Counter bumps monotonically.
     #[test]
     fn auto_distill_persists_after_run() {
-        use crate::util::dtcloud_data_dir;
-        let Some(real_dir) = dtcloud_data_dir() else {
-            // HOME unset — there's nothing meaningful to test, return early.
-            return;
-        };
-        let backup = real_dir.join("distill_meta.json");
-        let original = if backup.exists() {
-            std::fs::read(&backup).ok()
-        } else {
-            None
-        };
-        let _restore = scopeguard_like(&backup, original.as_deref());
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("distill_meta.json");
 
         // First spawn: count=1, last_auto_distill=now.
-        record_auto_distill_spawn("2026-07-25T12:00:00Z").expect("first record");
-        let m1 = load_auto_distill_meta();
+        record_auto_distill_spawn_at(&path, "2026-07-25T12:00:00Z").expect("first record");
+        let m1 = load_auto_distill_meta_from(&path);
         assert_eq!(
             m1.last_auto_distill.as_deref(),
             Some("2026-07-25T12:00:00Z")
@@ -793,8 +814,8 @@ mod tests {
         assert_eq!(m1.auto_distill_count, 1);
 
         // Second spawn: count=2.
-        record_auto_distill_spawn("2026-07-26T12:00:00Z").expect("second record");
-        let m2 = load_auto_distill_meta();
+        record_auto_distill_spawn_at(&path, "2026-07-26T12:00:00Z").expect("second record");
+        let m2 = load_auto_distill_meta_from(&path);
         assert_eq!(
             m2.last_auto_distill.as_deref(),
             Some("2026-07-26T12:00:00Z")
@@ -803,35 +824,13 @@ mod tests {
 
         // Hand-built JSON (older format, no `count`) is forgiving:
         // missing fields become `Default::default()`.
-        std::fs::write(&backup, r#"{"last_auto_distill":"2026-07-20T00:00:00Z"}"#).unwrap();
-        let m3 = load_auto_distill_meta();
+        std::fs::write(&path, r#"{"last_auto_distill":"2026-07-20T00:00:00Z"}"#).unwrap();
+        let m3 = load_auto_distill_meta_from(&path);
         assert_eq!(m3.auto_distill_count, 0);
         assert_eq!(
             m3.last_auto_distill.as_deref(),
             Some("2026-07-20T00:00:00Z")
         );
-    }
-
-    /// Tiny helper: leave `path` in the state captured at construction;
-    /// restored on Drop. We hand-roll it instead of pulling in
-    /// `tempfile` so the test deps stay small.
-    struct RestoreOnDrop {
-        path: std::path::PathBuf,
-        original: Option<Vec<u8>>,
-    }
-    impl Drop for RestoreOnDrop {
-        fn drop(&mut self) {
-            match &self.original {
-                Some(b) => std::fs::write(&self.path, b).ok(),
-                None => std::fs::remove_file(&self.path).ok(),
-            };
-        }
-    }
-    fn scopeguard_like(path: &std::path::Path, original: Option<&[u8]>) -> RestoreOnDrop {
-        RestoreOnDrop {
-            path: path.to_path_buf(),
-            original: original.map(|b| b.to_vec()),
-        }
     }
 
     /// Date parser covers the shapes we actually emit / read:

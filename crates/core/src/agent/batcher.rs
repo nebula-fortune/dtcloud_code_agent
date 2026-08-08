@@ -75,55 +75,88 @@ pub(crate) fn init() {
         return;
     }
     let _ = BATCHER.get_or_init(|| {
-        let (tx, mut rx) = mpsc::unbounded_channel::<(String, Message)>();
-        tokio::spawn(async move {
-            let mut buffer: Vec<(String, Message)> = Vec::with_capacity(BATCH_THRESHOLD);
-            let mut interval = tokio::time::interval(Duration::from_millis(BATCH_INTERVAL_MS));
-            // Skip catches up if the runtime falls behind — better to
-            // coalesce more than to fire in a tight loop.
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    // Bias: prefer receiving over ticking so a flood of
-                    // sends doesn't starve the timer.
-                    biased;
-                    maybe = rx.recv() => {
-                        match maybe {
-                            Some(item) => {
-                                buffer.push(item);
-                                // Drain anything else already queued before
-                                // bothering to schedule a flush — bounded so
-                                // a long idle period can't drain forever.
-                                while buffer.len() < BATCH_THRESHOLD {
-                                    match rx.try_recv() {
-                                        Ok(item) => buffer.push(item),
-                                        Err(_) => break,
-                                    }
-                                }
-                                if buffer.len() >= BATCH_THRESHOLD {
-                                    flush(&mut buffer).await;
-                                }
-                            }
-                            None => {
-                                // Sender side closed — process is exiting.
-                                // Flush whatever's left and stop.
-                                if !buffer.is_empty() {
-                                    flush(&mut buffer).await;
-                                }
-                                break;
+        let (tx, rx) = mpsc::unbounded_channel::<(String, Message)>();
+        spawn_drain(rx);
+        Batcher { tx }
+    });
+}
+
+/// Spawn the background drain task.
+///
+/// Production: spawned on the caller's runtime (`#[tokio::main]` in
+/// main.rs), which lives for the whole process.
+#[cfg(not(test))]
+fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message)>) {
+    tokio::spawn(drain_loop(rx));
+}
+
+/// Tests: `#[tokio::test]` gives every test its own runtime and tears it
+/// down when that one test ends. A drain task spawned on whichever runtime
+/// happened to call `init()` first would be aborted as soon as that test
+/// finished; every later `send` then hits a closed channel and silently
+/// drops the message (deadline-style persistence tests time out at 10s).
+/// Spawn the drain on a dedicated runtime that lives for the whole test
+/// process instead.
+#[cfg(test)]
+fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message)>) {
+    static TEST_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    let rt = TEST_RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("test batcher runtime must build")
+    });
+    rt.spawn(drain_loop(rx));
+}
+
+/// The drain loop: buffer incoming messages and flush on the 32-message
+/// threshold or the 50 ms tick, whichever fires first.
+async fn drain_loop(mut rx: mpsc::UnboundedReceiver<(String, Message)>) {
+    let mut buffer: Vec<(String, Message)> = Vec::with_capacity(BATCH_THRESHOLD);
+    let mut interval = tokio::time::interval(Duration::from_millis(BATCH_INTERVAL_MS));
+    // Skip catches up if the runtime falls behind — better to
+    // coalesce more than to fire in a tight loop.
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            // Bias: prefer receiving over ticking so a flood of
+            // sends doesn't starve the timer.
+            biased;
+            maybe = rx.recv() => {
+                match maybe {
+                    Some(item) => {
+                        buffer.push(item);
+                        // Drain anything else already queued before
+                        // bothering to schedule a flush — bounded so
+                        // a long idle period can't drain forever.
+                        while buffer.len() < BATCH_THRESHOLD {
+                            match rx.try_recv() {
+                                Ok(item) => buffer.push(item),
+                                Err(_) => break,
                             }
                         }
-                    }
-                    _ = interval.tick() => {
-                        if !buffer.is_empty() {
+                        if buffer.len() >= BATCH_THRESHOLD {
                             flush(&mut buffer).await;
                         }
                     }
+                    None => {
+                        // Sender side closed — process is exiting.
+                        // Flush whatever's left and stop.
+                        if !buffer.is_empty() {
+                            flush(&mut buffer).await;
+                        }
+                        break;
+                    }
                 }
             }
-        });
-        Batcher { tx }
-    });
+            _ = interval.tick() => {
+                if !buffer.is_empty() {
+                    flush(&mut buffer).await;
+                }
+            }
+        }
+    }
 }
 
 /// Flush the buffer to SQLite in a single transaction. Runs on
@@ -208,5 +241,57 @@ mod tests {
                 attachments: Vec::new(),
             },
         );
+    }
+
+    /// Regression: the process-global drain task must outlive the runtime
+    /// of whichever caller happened to `init()` it first. `#[tokio::test]`
+    /// runtimes are per-test and torn down at test end; previously the
+    /// drain task died with that runtime, the channel closed, and every
+    /// later `send` silently dropped its message — persistence tests then
+    /// timed out at their 10s deadline whenever an agent-constructing
+    /// test had initialized the batcher before them.
+    #[test]
+    fn batcher_survives_initializer_runtime_shutdown() {
+        // Initialize on a throwaway runtime, then kill it — mimics an
+        // agent test that constructed an `Agent` and already finished.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async { init() });
+        drop(rt);
+
+        // On a fresh runtime, sends must still reach SQLite.
+        let rt2 = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt2.block_on(async {
+            let sid = unique_sid("orphaned");
+            send(
+                sid.clone(),
+                Message {
+                    role: Role::User,
+                    content: "sent after initializer runtime died".into(),
+                    tool_calls: vec![],
+                    tool_call_id: None,
+                    is_error: None,
+                    attachments: Vec::new(),
+                },
+            );
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let all = session_store::load_session(&sid).unwrap();
+                if !all.is_empty() {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "message sent after the initializer runtime shut down must still persist"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let _ = session_store::delete_session(&sid);
+        });
     }
 }

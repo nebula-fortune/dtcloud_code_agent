@@ -14,18 +14,35 @@ use std::path::PathBuf;
 /// 是跳过（如 quota log）还是硬失败（如 session_store 没 sessions.db 跑不起来）。
 #[must_use]
 pub fn home_dir() -> Option<PathBuf> {
-    if let Some(h) = std::env::var_os("HOME") {
+    let resolved = home_dir_from(
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("USERPROFILE").as_deref(),
+    );
+    if resolved.is_none() {
+        tracing::warn!("neither $HOME nor %USERPROFILE% set; home dir disabled");
+    }
+    resolved
+}
+
+/// Pure core of [`home_dir`]: the same lookup order over explicit
+/// `$HOME` / `%USERPROFILE%` values. Split out so tests can cover the
+/// fallback matrix without mutating process-global env vars — an env
+/// mutation races with every other parallel test that resolves a path
+/// through here (session_store, distill, quota log, ...).
+pub(super) fn home_dir_from(
+    home: Option<&std::ffi::OsStr>,
+    userprofile: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {    if let Some(h) = home {
         if !h.is_empty() {
             return Some(PathBuf::from(h));
         }
     }
     // Windows 原生环境（cmd/PowerShell）下 $HOME 一般不存在，回退 USERPROFILE。
-    if let Some(u) = std::env::var_os("USERPROFILE") {
+    if let Some(u) = userprofile {
         if !u.is_empty() {
             return Some(PathBuf::from(u));
         }
     }
-    tracing::warn!("neither $HOME nor %USERPROFILE% set; home dir disabled");
     None
 }
 
