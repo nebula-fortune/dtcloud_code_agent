@@ -28,6 +28,12 @@ packages/*/node_modules/
 .atomcode/
 desktop/src-tauri/target/
 
+# SDD 评审过程产物（体积大，不入库）
+.superpowers/sdd/review-*.diff
+
+# 本地调试脚本（含机器绝对路径）
+desktop/debug-launch.sh
+
 # Local build logs (build-windows.sh / zigbuild)
 build-*.log
 

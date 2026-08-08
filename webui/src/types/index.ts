@@ -41,13 +41,3 @@ export type SidebarPanel =
   | "tools"
   | "settings"
   | "sessions";
-
-export type BottomPanelTab =
-  | "terminal"
-  | "diff"
-  | "review"
-  | "solo"
-  | "tasks"
-  | "agent"
-  | "browser"
-  | "figma";

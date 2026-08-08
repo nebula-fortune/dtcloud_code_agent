@@ -136,9 +136,6 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     let provider_entry = setup.provider_entry;
     let quota_log = setup.quota_log;
 
-    // Build permission gate.
-    let permission_gate = build_permission_gate(&config, yolo, approval_policy, sandbox_mode);
-
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
     let mut system_prompt =
@@ -177,29 +174,26 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         guardian: config.guardian.clone(),
     };
 
-    // Create agent.
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    if let Some(gate) = permission_gate {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    // Wire the file sandbox from config (None only when no sandbox section is
-    // configured, never in yolo — yolo skips the *permission* gate but the
-    // sandbox still confines writes to the workspace).
-    agent = agent.with_sandbox(build_sandbox(&config, sandbox_mode));
-    // Wire the network egress sandbox (independent axis: web_fetch / web_search
-    // / bash outbound clients). Default = Enabled (no-op pass-through).
-    agent = agent.with_network_sandbox(build_network_sandbox(&config, sandbox_mode));
-    // Wire subagent capability for the `subagent` tool.
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    // Wire webhook notifications for tool execution events.
-    agent = agent.with_webhooks(crate::commands::build_webhooks(&config));
-    // Wire the persistent usage log so `Chunk::Usage` events are appended to
-    // `~/.dtcloud-code/usage.jsonl` and `check_quota` / `/usage` can aggregate
-    // them. The same log handle is shared with the CheckQuota tool; the
-    // `/dev/null` fallback in `setup_provider_and_registry` makes the call
-    // side-effect-free when HOME is unset.
-    agent = agent.with_quota_log(std::sync::Arc::clone(&quota_log));
+    // Create agent via the shared assembly entry. yolo skips the *permission*
+    // gate but the sandbox still confines writes to the workspace. The shared
+    // `Arc<UsageLog>` is attached so `Chunk::Usage` events are appended to
+    // `~/.dtcloud-code/usage.jsonl` (the `/dev/null` fallback in
+    // `setup_provider_and_registry` makes this side-effect-free when HOME is
+    // unset).
+    let mut agent = assemble_agent(
+        provider.clone(),
+        registry.clone(),
+        agent_config,
+        AgentAssembly {
+            yolo,
+            approval_policy,
+            sandbox_mode,
+            subagent_capability: true,
+            webhooks: true,
+            quota_log: Some(std::sync::Arc::clone(&quota_log)),
+            ..AgentAssembly::new(&config)
+        },
+    );
 
     // Wire up Ctrl-C.
     let cancel = agent.cancel_token();

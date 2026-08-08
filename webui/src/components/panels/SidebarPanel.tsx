@@ -4,7 +4,6 @@ import type { SidebarPanel as SP } from "../../types";
 
 interface Props {
   panel: SP;
-  sessionId?: string;
   onInsertContext?: (path: string) => void;
 }
 

@@ -142,3 +142,223 @@ pub fn build_network_sandbox(
     );
     Some(std::sync::Arc::new(policy))
 }
+
+// ── 统一 agent 装配入口 ─────────────────────────────────────────────────────
+
+/// 统一 agent 装配参数：serve/feishu/wecom/chat/run/task-run/TUI 各入口的
+/// builder 链曾各自手写，已发生过配置漂移（wecom 漏挂沙箱）。现在所有入口
+/// 共用 [`assemble_agent`]，只通过本结构体传差异参数。
+///
+/// 用法：`AgentAssembly::new(config)` 给出公共默认（非交互 gate——Ask
+/// fail-closed、默认 policy/mode、可选件全关），调用方用结构体更新语法
+/// 只覆盖自己的差异字段：
+///
+/// ```ignore
+/// assemble_agent(provider, registry, agent_config, AgentAssembly {
+///     yolo: self.yolo,
+///     routing: true,
+///     quota_log: Some(Arc::clone(&self.quota_log)),
+///     ..AgentAssembly::new(&self.config)
+/// });
+/// ```
+pub struct AgentAssembly<'a> {
+    /// 配置来源（permissions / sandbox / network / routing / capabilities / webhooks）。
+    pub config: &'a dtcloud_code_config::Config,
+    /// `--yolo`：跳过权限 gate（文件/网络沙箱仍然挂载）。
+    pub yolo: bool,
+    /// 审批策略。多数入口用 `ApprovalPolicy::default()`；`run` 入口由 CLI 参数指定。
+    pub approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    /// 文件沙箱模式。多数入口用 `SandboxMode::default()`；`run` 入口由 CLI 参数指定。
+    pub sandbox_mode: dtcloud_code_permission::SandboxMode,
+    /// 预构建 gate 覆盖（TUI 的 `TuiApprover` 交互 gate）。`Some(gate_opt)` 时
+    /// 直接使用、跳过内置的非交互 gate 构造；`None` = 走 [`build_permission_gate`]。
+    pub gate_override:
+        Option<Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>>>,
+    /// 预构建文件沙箱覆盖（TUI 从 `TuiConfig` 带入已构建实例）。
+    pub sandbox_override:
+        Option<Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>>,
+    /// 预构建网络沙箱覆盖（同 `sandbox_override`）。
+    pub network_sandbox_override:
+        Option<Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>>,
+    /// 共享 usage log（Bug C1：所有入口必须挂载同一个 `Arc<UsageLog>`，
+    /// 否则该入口的 `Chunk::Usage` 不会进 `~/.dtcloud-code/usage.jsonl`）。
+    pub quota_log: Option<std::sync::Arc<dtcloud_code_core::quota_log::UsageLog>>,
+    /// 挂 webhook 通知（feishu / wecom / run 入口）。
+    pub webhooks: bool,
+    /// 挂 subagent 工具能力。
+    pub subagent_capability: bool,
+    /// 挂 `[routing]` 模型路由配置（serve/feishu/wecom 入口）。
+    pub routing: bool,
+    /// 能力漏斗候选能力卡（阶段 20）。空 Vec = 漏斗退化为默认 provider。
+    pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
+    /// 能力数据采集日志（阶段 20）。None = 不采集。
+    pub capability_log: Option<std::sync::Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
+    /// 挂 `[capabilities]` 能力路由配置（serve/feishu/wecom/chat/task-run 入口）。
+    pub capabilities: bool,
+    /// 挂 git workflow（chat/TUI 入口）。
+    pub git_workflow: bool,
+}
+
+impl<'a> AgentAssembly<'a> {
+    /// 公共默认：非交互 gate（Ask fail-closed）+ 默认 policy/mode +
+    /// 默认沙箱模式，可选件全部关闭。各入口只覆盖差异字段。
+    pub fn new(config: &'a dtcloud_code_config::Config) -> Self {
+        Self {
+            config,
+            yolo: false,
+            approval_policy: dtcloud_code_permission::ApprovalPolicy::default(),
+            sandbox_mode: dtcloud_code_permission::SandboxMode::default(),
+            gate_override: None,
+            sandbox_override: None,
+            network_sandbox_override: None,
+            quota_log: None,
+            webhooks: false,
+            subagent_capability: false,
+            routing: false,
+            capability_candidates: Vec::new(),
+            capability_log: None,
+            capabilities: false,
+            git_workflow: false,
+        }
+    }
+}
+
+/// 统一 agent 装配：按固定顺序挂载 gate → 文件沙箱 → 网络沙箱 → 可选件。
+/// 各 builder 调用设置的是相互独立的字段，顺序不影响最终行为；此处固定为
+/// serve/feishu 入口原有的顺序。
+pub fn assemble_agent(
+    provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider>,
+    registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
+    agent_config: dtcloud_code_core::agent::AgentConfig,
+    assembly: AgentAssembly<'_>,
+) -> dtcloud_code_core::agent::Agent {
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let gate = match assembly.gate_override {
+        Some(gate) => gate,
+        None => build_permission_gate(
+            assembly.config,
+            assembly.yolo,
+            assembly.approval_policy,
+            assembly.sandbox_mode,
+        ),
+    };
+    if let Some(gate) = gate {
+        agent = agent.with_permission_gate_arc(Some(gate));
+    }
+    let sandbox = assembly
+        .sandbox_override
+        .unwrap_or_else(|| build_sandbox(assembly.config, assembly.sandbox_mode));
+    agent = agent.with_sandbox(sandbox);
+    let network_sandbox = assembly
+        .network_sandbox_override
+        .unwrap_or_else(|| build_network_sandbox(assembly.config, assembly.sandbox_mode));
+    agent = agent.with_network_sandbox(network_sandbox);
+    if assembly.subagent_capability {
+        agent = agent.with_subagent_capability(provider.clone(), registry.clone());
+    }
+    if assembly.webhooks {
+        agent = agent.with_webhooks(build_webhooks(assembly.config));
+    }
+    if let Some(log) = assembly.quota_log {
+        agent = agent.with_quota_log(log);
+    }
+    if assembly.routing {
+        agent = agent.with_routing(assembly.config.routing.clone());
+    }
+    // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置。
+    // 空 candidates / None log 与 Agent::new 的默认值相同，是 no-op。
+    agent = agent.with_capability_candidates(assembly.capability_candidates);
+    if let Some(log) = assembly.capability_log {
+        agent = agent.with_capability_log(log);
+    }
+    if assembly.capabilities {
+        agent = agent.with_capabilities(assembly.config.capabilities.clone());
+    }
+    if assembly.git_workflow {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        agent = agent.with_git_workflow(std::sync::Arc::new(
+            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
+        ));
+    }
+    agent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_provider() -> std::sync::Arc<dyn dtcloud_code_core::provider::Provider> {
+        std::sync::Arc::new(dtcloud_code_core::provider::MockProvider::new(
+            "mock",
+            "mock-model",
+        ))
+    }
+
+    fn test_agent_config() -> dtcloud_code_core::agent::AgentConfig {
+        dtcloud_code_core::agent::AgentConfig {
+            max_steps: 1,
+            system_prompt: String::new(),
+            session_id: "test-session".to_string(),
+            max_subagent_depth: 0,
+            context_window: 0,
+            auto_mode: false,
+            quota: dtcloud_code_config::quota::QuotaConfig::default(),
+            guardian: Default::default(),
+        }
+    }
+
+    /// 默认装配（公共路径）：必须带非交互权限 gate + 文件沙箱 + 网络沙箱。
+    /// 这是 wecom 漏挂沙箱事故的根因防线——任何入口走 `assemble_agent`
+    /// 就不可能再漏掉三件套。
+    #[test]
+    fn default_assembly_attaches_gate_and_sandboxes() {
+        let config = dtcloud_code_config::Config::default();
+        let agent = assemble_agent(
+            test_provider(),
+            std::sync::Arc::new(dtcloud_code_core::tool::Registry::new()),
+            test_agent_config(),
+            AgentAssembly::new(&config),
+        );
+        assert!(
+            agent.permission_gate_arc().is_some(),
+            "default assembly must carry a permission gate"
+        );
+        assert!(
+            agent.sandbox_arc().is_some(),
+            "default assembly must carry a file sandbox"
+        );
+        assert!(
+            agent.network_sandbox_arc().is_some(),
+            "default assembly must carry a network sandbox"
+        );
+        // 默认可选件全关：quota log 不挂。
+        assert!(agent.quota_log().is_none());
+    }
+
+    /// yolo 语义：跳过权限 gate 但保留沙箱；共享 quota_log 按 Arc 透传（C1）。
+    #[test]
+    fn yolo_skips_gate_keeps_sandboxes_and_shares_quota_log() {
+        let config = dtcloud_code_config::Config::default();
+        let quota_log = std::sync::Arc::new(dtcloud_code_core::quota_log::UsageLog::open(
+            std::path::PathBuf::from("/dev/null"),
+        ));
+        let agent = assemble_agent(
+            test_provider(),
+            std::sync::Arc::new(dtcloud_code_core::tool::Registry::new()),
+            test_agent_config(),
+            AgentAssembly {
+                yolo: true,
+                quota_log: Some(std::sync::Arc::clone(&quota_log)),
+                ..AgentAssembly::new(&config)
+            },
+        );
+        assert!(agent.permission_gate_arc().is_none());
+        assert!(agent.sandbox_arc().is_some());
+        assert!(agent.network_sandbox_arc().is_some());
+        let attached = agent.quota_log().expect("quota_log must be attached");
+        assert!(
+            std::sync::Arc::ptr_eq(attached, &quota_log),
+            "assemble_agent must share the same Arc<UsageLog> handle"
+        );
+    }
+}

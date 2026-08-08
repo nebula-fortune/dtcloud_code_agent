@@ -216,7 +216,6 @@ export function App() {
                 ) : (
                   <SidebarPanel
                     panel={sidebar.panel}
-                    sessionId={sessionId ?? ""}
                     onInsertContext={insertFileContext}
                   />
                 )}

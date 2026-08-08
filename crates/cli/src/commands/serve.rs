@@ -43,34 +43,26 @@ impl AgentFactory for ServeAgentFactory {
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
         };
-        let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-        let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-        let mut agent = dtcloud_code_core::agent::Agent::new(
+        let agent = super::assemble_agent(
             self.provider.clone(),
             self.registry.clone(),
             agent_config,
+            super::AgentAssembly {
+                yolo: self.yolo,
+                subagent_capability: true,
+                // Attach the shared usage log so `Chunk::Usage` is appended on
+                // every stream. Bug C1: this used to be missing, so serve-side
+                // traffic never reached `~/.dtcloud-code/usage.jsonl` and
+                // `check_quota` returned zero entries.
+                quota_log: Some(Arc::clone(&self.quota_log)),
+                routing: true,
+                // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
+                capability_candidates: self.capability_candidates.clone(),
+                capability_log: self.capability_log.clone(),
+                capabilities: true,
+                ..super::AgentAssembly::new(&self.config)
+            },
         );
-        if let Some(gate) =
-            super::build_permission_gate(&self.config, self.yolo, approval_policy, sandbox_mode)
-        {
-            agent = agent.with_permission_gate_arc(Some(gate));
-        }
-        agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
-        agent =
-            agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
-        agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
-        // Attach the shared usage log so `Chunk::Usage` is appended on every
-        // stream. Bug C1: this used to be missing, so serve-side traffic never
-        // reached `~/.dtcloud-code/usage.jsonl` and `check_quota` returned
-        // zero entries.
-        agent = agent.with_quota_log(Arc::clone(&self.quota_log));
-        agent = agent.with_routing(self.config.routing.clone());
-        // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
-        agent = agent.with_capability_candidates(self.capability_candidates.clone());
-        if let Some(log) = &self.capability_log {
-            agent = agent.with_capability_log(Arc::clone(log));
-        }
-        agent = agent.with_capabilities(self.config.capabilities.clone());
         Ok(agent)
     }
 }

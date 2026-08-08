@@ -41,6 +41,7 @@ pub mod provider;
 pub mod provider_error_classify;
 pub mod provider_fallback;
 pub mod provider_presets;
+pub mod provider_retry;
 pub mod quota_log;
 pub mod remote;
 pub mod runaway;

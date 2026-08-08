@@ -20,12 +20,22 @@ const PANEL_GROUPS: Array<Array<{ id: SidebarPanel; icon: IconName; label: strin
   [
     { id: "mcp", icon: "mcp", label: "插件" },
   ],
+  [
+    { id: "git", icon: "git", label: "源代码管理" },
+    { id: "rules", icon: "rules", label: "规则" },
+    { id: "memories", icon: "memories", label: "记忆" },
+    { id: "settings", icon: "settings", label: "设置" },
+  ],
 ];
 
 const MOBILE_ITEMS: Array<{ id: SidebarPanel | "chat"; icon: IconName; label: string }> = [
   { id: "chat", icon: "chat", label: "对话" },
   { id: "explorer", icon: "files", label: "文件" },
   { id: "sessions", icon: "memories", label: "会话" },
+  { id: "git", icon: "git", label: "代码" },
+  { id: "rules", icon: "rules", label: "规则" },
+  { id: "memories", icon: "memories", label: "记忆" },
+  { id: "settings", icon: "settings", label: "设置" },
   { id: "tools", icon: "tools", label: "更多" },
 ];
 

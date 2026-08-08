@@ -47,37 +47,27 @@ impl AgentFactory for ChatAgentFactory {
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
         };
-        let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-        let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-        let mut agent = dtcloud_code_core::agent::Agent::new(
+        let agent = super::assemble_agent(
             self.provider.clone(),
             self.registry.clone(),
             agent_config,
+            super::AgentAssembly {
+                yolo: self.yolo,
+                subagent_capability: true,
+                // Attach the shared usage log so `Chunk::Usage` is appended on
+                // every stream. `setup_provider_and_registry` builds the same
+                // handle, so `/dev/null` fallback is already applied if HOME
+                // is unset.
+                quota_log: Some(Arc::clone(&self.quota_log)),
+                // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置，
+                // 让 turn 级路由/采集真正生效。
+                capability_candidates: self.capability_candidates.clone(),
+                capability_log: self.capability_log.clone(),
+                capabilities: true,
+                git_workflow: true,
+                ..super::AgentAssembly::new(&self.config)
+            },
         );
-        if let Some(gate) =
-            super::build_permission_gate(&self.config, self.yolo, approval_policy, sandbox_mode)
-        {
-            agent = agent.with_permission_gate_arc(Some(gate));
-        }
-        agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
-        agent =
-            agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
-        agent = agent.with_subagent_capability(self.provider.clone(), self.registry.clone());
-        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        agent = agent.with_git_workflow(std::sync::Arc::new(
-            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
-        ));
-        // Attach the shared usage log so `Chunk::Usage` is appended on every
-        // stream. `setup_provider_and_registry` builds the same handle, so
-        // `/dev/null` fallback is already applied if HOME is unset.
-        agent = agent.with_quota_log(Arc::clone(&self.quota_log));
-        // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置，
-        // 让 turn 级路由/采集真正生效。
-        agent = agent.with_capability_candidates(self.capability_candidates.clone());
-        if let Some(log) = &self.capability_log {
-            agent = agent.with_capability_log(Arc::clone(log));
-        }
-        agent = agent.with_capabilities(self.config.capabilities.clone());
         Ok(agent)
     }
 }

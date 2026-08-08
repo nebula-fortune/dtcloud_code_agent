@@ -26,10 +26,11 @@ mod solo;
 mod spec;
 mod ssh;
 mod state;
+// symbols 模块仅剩正则符号提取逻辑，仅供单元测试使用（无对外命令）。
+#[cfg(test)]
 mod symbols;
 mod tasks;
 mod terminal;
-mod update;
 
 pub use fs::*;
 pub use state::*;
@@ -54,7 +55,5 @@ pub use skills::*;
 pub use solo::*;
 pub use spec::*;
 pub use ssh::*;
-pub use symbols::*;
 pub use tasks::*;
 pub use terminal::*;
-pub use update::*;

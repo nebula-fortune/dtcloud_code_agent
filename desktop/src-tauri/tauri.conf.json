@@ -1,6 +1,6 @@
 {
   "productName": "DTCloud 编程智能体",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "identifier": "com.dtcloud.codeagent",
   "build": {
     "beforeDevCommand": "npm run dev",

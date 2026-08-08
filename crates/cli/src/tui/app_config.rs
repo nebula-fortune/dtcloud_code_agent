@@ -80,27 +80,27 @@ pub(crate) fn build_tui_config(
     // back to `QuotaConfig::default()` and silently bypass enforcement.
     let quota_config = Arc::new(agent_config.quota.clone());
 
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     let initial_preset = if yolo {
         dtcloud_code_permission::ModePreset::by_name("yolo").expect("yolo preset exists")
     } else {
         dtcloud_code_permission::ModePreset::by_name("build").expect("build preset exists")
     };
-    if let Some(gate) = build_gate(&config, yolo, initial_preset, pause.clone()) {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    agent = agent.with_sandbox(sandbox);
-    agent = agent.with_network_sandbox(network_sandbox);
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    agent = agent.with_quota_log(Arc::clone(&quota_log));
-
-    {
-        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        agent = agent.with_git_workflow(std::sync::Arc::new(
-            dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
-        ));
-    }
+    // 统一装配入口；TUI 的差异通过 override 传入：交互式 TuiApprover gate
+    // （build_gate）+ TuiConfig 带入的预构建沙箱。
+    let mut agent = crate::commands::assemble_agent(
+        provider.clone(),
+        registry.clone(),
+        agent_config,
+        crate::commands::AgentAssembly {
+            gate_override: Some(build_gate(&config, yolo, initial_preset, pause.clone())),
+            sandbox_override: Some(sandbox),
+            network_sandbox_override: Some(network_sandbox),
+            subagent_capability: true,
+            quota_log: Some(Arc::clone(&quota_log)),
+            git_workflow: true,
+            ..crate::commands::AgentAssembly::new(&config)
+        },
+    );
 
     let project_key = std::env::current_dir()
         .ok()

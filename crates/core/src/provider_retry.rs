@@ -1,0 +1,232 @@
+//! Provider HTTP 重试/退避——共享实现。
+//!
+//! `provider-openai` / `provider-claude` 原本各自维护一份近乎逐行相同的
+//! 重试逻辑（`MAX_RETRIES` / `parse_retry_after_ms` / 429·408·5xx 判定 /
+//! 指数退避），历史上已出现过"改一处忘一处"的漂移。本模块把这套逻辑
+//! 收敛成一份：
+//!
+//! - [`MAX_RETRIES`] / [`RETRY_BASE_MS`] / [`RETRY_MAX_MS`]：重试参数
+//! - [`parse_retry_after_ms`]：解析 `Retry-After` 头（仅数字秒形式）
+//! - [`is_retryable_status`]：可重试状态码判定（429 / 408 / 5xx）
+//! - [`retry_backoff_ms`]：指数退避时长 `base * 2^(attempt-1)`，封顶 MAX
+//! - [`send_with_retries`]：重试循环骨架——只对"建立请求/拿到响应头"
+//!   阶段重试；拿到 2xx Response 即返回，交给上层流式解析（半截流无法重试）。
+//!
+//! 错误分类复用 [`crate::provider_error_classify`]：重试耗尽 / 不可重试的
+//! 响应产出带 `ProviderErrorKind` 的 typed error，供降级链决策。
+
+use std::future::Future;
+use std::time::Duration;
+
+use crate::error::Result;
+use crate::provider_error_classify::{classify_connect_error, classify_http_error};
+
+/// 最多重试次数（不含首次尝试），即可重试错误最多再重试这么多次。
+pub const MAX_RETRIES: u32 = 3;
+/// 指数退避基准（毫秒），实际退避为 `base_ms * 2^(attempt-1)`。
+pub const RETRY_BASE_MS: u64 = 500;
+/// 指数退避封顶（毫秒）。
+pub const RETRY_MAX_MS: u64 = 8_000;
+
+/// Parse the `Retry-After` header into a millisecond delay. Supports the
+/// numeric form (`<seconds>`; `<http-date>` is also valid per RFC 7231
+/// but we only consume the seconds form — http-date is rare in practice
+/// from LLM providers). Returns `None` if the header is absent, malformed,
+/// or would exceed `RETRY_MAX_MS` (so a misbehaving server can't lock us
+/// out for hours).
+///
+/// 参数取 `HeaderMap` 而非整个 `reqwest::Response`，方便单测构造。
+pub fn parse_retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let raw = headers.get("retry-after")?.to_str().ok()?;
+    let seconds: u64 = raw.trim().parse().ok()?;
+    let ms = seconds.saturating_mul(1000).min(RETRY_MAX_MS);
+    Some(ms)
+}
+
+/// 429（限流）/ 408（超时）/ 5xx（服务端错）才重试；其它 4xx 立即报错。
+/// `is_server_error()` 覆盖 500/502/503/504 及其它 5xx；408 在 LLM
+/// provider 上罕见，但判定代价极低。
+pub fn is_retryable_status(status: reqwest::StatusCode) -> bool {
+    let code = status.as_u16();
+    code == 429 || code == 408 || status.is_server_error()
+}
+
+/// 第 `attempt` 次尝试失败后的退避时长（毫秒），`attempt` 从 1 开始：
+/// 500 → 1000 → 2000 → 4000 → 8000（封顶）。
+pub fn retry_backoff_ms(attempt: u32) -> u64 {
+    // saturating_* 防极大 attempt（理论上不会发生，重试次数有上限）溢出 panic。
+    RETRY_BASE_MS
+        .saturating_mul(2u64.saturating_pow(attempt.saturating_sub(1)))
+        .min(RETRY_MAX_MS)
+}
+
+/// 带重试地发送一个 HTTP 请求，拿到 2xx 响应头即返回。
+///
+/// `send` 闭包每次被调用都会重建并发送一次请求（header/body 的构造差异
+/// 留在各 provider 的闭包里）。重试策略：
+///
+/// - 连接级错误（`reqwest::Error`）：重试，耗尽后走 [`classify_connect_error`]
+/// - 非 2xx 且 [`is_retryable_status`]：尊重 `Retry-After`，否则指数退避
+/// - 非 2xx 且不可重试，或重试耗尽：读 body 后走 [`classify_http_error`]
+///
+/// 重试前显式 `drop(r)` 释放响应体，让底层连接能被下一次尝试复用
+/// （两个 provider 统一此行为）。
+pub async fn send_with_retries<F, Fut>(provider_name: &str, mut send: F) -> Result<reqwest::Response>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = std::result::Result<reqwest::Response, reqwest::Error>>,
+{
+    let mut attempt: u32 = 0;
+    loop {
+        attempt += 1;
+        match send().await {
+            Ok(r) if r.status().is_success() => return Ok(r),
+            Ok(r) => {
+                let status = r.status();
+                if !is_retryable_status(status) || attempt > MAX_RETRIES {
+                    // 重试耗尽——在 drop 响应前先解析 Retry-After，
+                    // 让熔断器能动态冷却（商汤 5h 窗口场景）。
+                    let retry_after_secs = parse_retry_after_ms(r.headers()).map(|ms| ms / 1000);
+                    let text = r.text().await.unwrap_or_default();
+                    // 结构化错误：把状态码 + body + Retry-After 交给
+                    // 共享分类函数，产出带 ProviderErrorKind 的 typed error，
+                    // 供降级链/能力卡校准做"该重试/该降级/该记能力卡"的决策。
+                    // 脱敏 + 截断在 classify_http_error 内部完成。
+                    return Err(classify_http_error(
+                        status.as_u16(),
+                        &text,
+                        provider_name,
+                        retry_after_secs,
+                    ));
+                }
+                // Honor `Retry-After` if the server sent it (typically on
+                // 429). Format is either `<seconds>` or `<http-date>`; we
+                // accept the numeric form and fall back to exponential
+                // backoff otherwise. Capped at RETRY_MAX_MS so a
+                // misbehaving server can't lock us out for hours.
+                let retry_after_ms = parse_retry_after_ms(r.headers());
+                tracing::warn!(
+                    %status,
+                    attempt,
+                    retry_after_ms = ?retry_after_ms,
+                    "可重试的 API 错误，指数退避后重试"
+                );
+                // Drop the response body so the connection
+                // can be reused for the next attempt.
+                drop(r);
+                let backoff_ms = retry_after_ms.unwrap_or_else(|| retry_backoff_ms(attempt));
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+            }
+            Err(e) => {
+                if attempt > MAX_RETRIES {
+                    // 结构化错误：reqwest 连接级错误统一走共享分类，
+                    // 区分 Network / Timeout，供降级链判断。
+                    return Err(classify_connect_error(&e, provider_name));
+                }
+                tracing::warn!(error = %e, attempt, "连接级错误，指数退避后重试");
+                tokio::time::sleep(Duration::from_millis(retry_backoff_ms(attempt))).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::{HeaderMap, HeaderValue};
+
+    fn headers_with_retry_after(value: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("retry-after", HeaderValue::from_str(value).unwrap());
+        h
+    }
+
+    // ── parse_retry_after_ms ──
+
+    #[test]
+    fn retry_after_absent_returns_none() {
+        assert_eq!(parse_retry_after_ms(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn retry_after_numeric_seconds() {
+        let h = headers_with_retry_after("5");
+        assert_eq!(parse_retry_after_ms(&h), Some(5_000));
+    }
+
+    #[test]
+    fn retry_after_trims_whitespace() {
+        let h = headers_with_retry_after(" 3 ");
+        assert_eq!(parse_retry_after_ms(&h), Some(3_000));
+    }
+
+    #[test]
+    fn retry_after_zero_is_zero() {
+        let h = headers_with_retry_after("0");
+        assert_eq!(parse_retry_after_ms(&h), Some(0));
+    }
+
+    #[test]
+    fn retry_after_capped_at_max() {
+        // 100s > RETRY_MAX_MS(8s) → 封顶，防恶意服务器把我们锁死数小时。
+        let h = headers_with_retry_after("100");
+        assert_eq!(parse_retry_after_ms(&h), Some(RETRY_MAX_MS));
+    }
+
+    #[test]
+    fn retry_after_malformed_returns_none() {
+        let h = headers_with_retry_after("abc");
+        assert_eq!(parse_retry_after_ms(&h), None);
+    }
+
+    #[test]
+    fn retry_after_negative_returns_none() {
+        let h = headers_with_retry_after("-1");
+        assert_eq!(parse_retry_after_ms(&h), None);
+    }
+
+    #[test]
+    fn retry_after_http_date_not_supported() {
+        // RFC 7231 的 http-date 形式不消费——实践中 LLM provider 几乎不用。
+        let h = headers_with_retry_after("Wed, 21 Oct 2015 07:28:00 GMT");
+        assert_eq!(parse_retry_after_ms(&h), None);
+    }
+
+    // ── is_retryable_status ──
+
+    #[test]
+    fn retryable_statuses() {
+        for code in [429u16, 408, 500, 502, 503, 504, 599] {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            assert!(
+                is_retryable_status(status),
+                "{code} should be retryable"
+            );
+        }
+    }
+
+    #[test]
+    fn non_retryable_statuses() {
+        for code in [200u16, 400, 401, 402, 403, 404, 413, 418] {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            assert!(
+                !is_retryable_status(status),
+                "{code} should not be retryable"
+            );
+        }
+    }
+
+    // ── retry_backoff_ms ──
+
+    #[test]
+    fn backoff_sequence_doubles_and_caps() {
+        let seq: Vec<u64> = (1..=6).map(retry_backoff_ms).collect();
+        assert_eq!(seq, vec![500, 1_000, 2_000, 4_000, 8_000, 8_000]);
+    }
+
+    #[test]
+    fn backoff_large_attempt_does_not_overflow() {
+        assert_eq!(retry_backoff_ms(100), RETRY_MAX_MS);
+        assert_eq!(retry_backoff_ms(u32::MAX), RETRY_MAX_MS);
+    }
+}

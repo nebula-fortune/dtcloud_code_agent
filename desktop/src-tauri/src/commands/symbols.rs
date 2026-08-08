@@ -1,9 +1,7 @@
-//! 代码索引命令。
+//! 代码符号提取（预编译正则）。原 build_index / search_symbols 命令已删除，
+//! 此模块仅供单元测试使用（`#[cfg(test)]` 编译）。
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SymbolInfo {
@@ -79,122 +77,6 @@ static SYMBOL_PATTERNS: once_cell::sync::Lazy<
         .collect()
 });
 
-/// 构建项目代码索引（提取所有符号）。
-#[tauri::command]
-pub async fn build_index(app: AppHandle, root_path: String) -> Result<(), String> {
-    let root = Path::new(&root_path);
-    if !root.is_dir() {
-        return Err(format!("不是目录: {root_path}"));
-    }
-    let root = root.to_path_buf();
-
-    let _ = app.emit(
-        "index-event",
-        serde_json::json!({ "event_type": "start", "data": "正在扫描项目文件..." }),
-    );
-
-    // 目录遍历 + 文件读取是同步阻塞 IO，移出 tokio worker。
-    let app_bg = app.clone();
-    let (total, all_symbols) = tokio::task::spawn_blocking(move || scan_and_extract(&app_bg, &root))
-        .await
-        .map_err(|e| format!("索引任务失败: {e}"))?;
-
-    let symbol_count = all_symbols.len();
-    let _ = app.emit(
-        "index-event",
-        serde_json::json!({
-            "event_type": "done",
-            "data": format!("索引完成：{total} 个文件，{symbol_count} 个符号"),
-            "symbols": all_symbols,
-        }),
-    );
-
-    Ok(())
-}
-
-/// 收集源代码文件并提取符号（同步，在 spawn_blocking 中运行）。
-fn scan_and_extract(app: &AppHandle, root: &Path) -> (usize, Vec<SymbolInfo>) {
-    // 收集源代码文件
-    let files = collect_code_files(root, 500, &["py", "rs", "js", "ts", "go", "java", "c", "cpp", "h"]);
-
-    let total = files.len();
-    let _ = app.emit(
-        "index-event",
-        serde_json::json!({ "event_type": "progress", "data": format!("找到 {total} 个源代码文件，正在提取符号...") }),
-    );
-
-    let mut all_symbols: Vec<SymbolInfo> = Vec::new();
-
-    for (i, file_path) in files.iter().enumerate() {
-        if i % 20 == 0 {
-            let pct = (i * 100 / total.max(1)) as u32;
-            let _ = app.emit(
-                "index-event",
-                serde_json::json!({ "event_type": "progress", "data": format!("索引中 {i}/{total} ({pct}%)") }),
-            );
-        }
-
-        // 用预编译正则提取符号（轻量，不依赖 codegraph tool 运行时）
-        if let Ok(content) = std::fs::read_to_string(file_path) {
-            let ext = Path::new(file_path)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            let symbols = extract_symbols(&content, ext, file_path);
-            all_symbols.extend(symbols);
-        }
-    }
-
-    (total, all_symbols)
-}
-
-/// 递归收集源代码文件（排除依赖/构建目录），最多 max_files 个。
-fn collect_code_files(root: &Path, max_files: usize, code_exts: &[&str]) -> Vec<String> {
-    let mut files: Vec<String> = Vec::new();
-    let mut queue: VecDeque<PathBuf> = VecDeque::new();
-    queue.push_back(root.to_path_buf());
-
-    while let Some(dir) = queue.pop_front() {
-        if files.len() >= max_files {
-            break;
-        }
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
-                continue;
-            }
-            let path = entry.path();
-            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if is_dir {
-                if matches!(
-                    name.as_str(),
-                    "node_modules"
-                        | "target"
-                        | "__pycache__"
-                        | ".git"
-                        | "dist"
-                        | "build"
-                        | ".venv"
-                        | "venv"
-                ) {
-                    continue;
-                }
-                queue.push_back(path);
-            } else {
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                if code_exts.contains(&ext) {
-                    files.push(path.to_string_lossy().to_string());
-                }
-            }
-        }
-    }
-    files
-}
-
 /// 从源码中提取符号（预编译正则匹配）。
 fn extract_symbols(content: &str, ext: &str, file: &str) -> Vec<SymbolInfo> {
     let mut symbols = Vec::new();
@@ -230,48 +112,6 @@ fn regex_extract(pattern: &regex::Regex, text: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// 搜索符号（在已索引的符号中搜索）。
-#[tauri::command]
-pub async fn search_symbols(root_path: String, query: String) -> Result<Vec<SymbolInfo>, String> {
-    let root = PathBuf::from(&root_path);
-    let query_lower = query.to_lowercase();
-
-    // 目录遍历 + 文件读取是同步阻塞 IO，移出 tokio worker。
-    tokio::task::spawn_blocking(move || {
-        let mut results: Vec<SymbolInfo> = Vec::new();
-        let files = collect_code_files(&root, usize::MAX, &["py", "rs", "js", "ts", "go", "java", "c", "cpp"]);
-
-        for file_path in files {
-            if results.len() >= 50 {
-                break;
-            }
-            let path = Path::new(&file_path);
-            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            let file_name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| file_path.clone());
-            if let Ok(content) = std::fs::read_to_string(path) {
-                let symbols = extract_symbols(&content, ext, &file_path);
-                for sym in symbols {
-                    if sym.name.to_lowercase().contains(&query_lower) {
-                        results.push(SymbolInfo {
-                            name: sym.name,
-                            kind: sym.kind,
-                            file: file_name.clone(),
-                            line: sym.line,
-                        });
-                    }
-                }
-            }
-        }
-
-        Ok::<_, String>(results)
-    })
-    .await
-    .map_err(|e| format!("符号搜索任务失败: {e}"))?
 }
 
 #[cfg(test)]

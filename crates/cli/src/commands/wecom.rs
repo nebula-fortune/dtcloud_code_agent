@@ -37,35 +37,26 @@ impl AgentFactory for WecomAgentFactory {
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
         };
-        // 与 feishu/serve 入口一致的三件套：权限 gate（非交互，ask 一律拒绝）
-        // + 文件沙箱 + 网络沙箱。此前 wecom 漏装，agent 默认 fail-open，
-        // 等于把未受控的工具执行暴露给 webhook 调用方。
-        let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-        let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-        let mut agent = dtcloud_code_core::agent::Agent::new(
+        // 与 feishu/serve 入口一致：权限 gate（非交互，ask 一律拒绝）
+        // + 文件沙箱 + 网络沙箱 + subagent 能力 + webhooks 通知。
+        // 统一装配入口保证这些必然挂载。
+        let agent = super::assemble_agent(
             Arc::clone(&self.provider),
             Arc::clone(&self.registry),
             agent_config,
+            super::AgentAssembly {
+                yolo: self.yolo,
+                subagent_capability: true,
+                webhooks: true,
+                quota_log: Some(Arc::clone(&self.quota_log)),
+                routing: true,
+                // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
+                capability_candidates: self.capability_candidates.clone(),
+                capability_log: self.capability_log.clone(),
+                capabilities: true,
+                ..super::AgentAssembly::new(&self.config)
+            },
         );
-        if let Some(gate) =
-            super::build_permission_gate(&self.config, self.yolo, approval_policy, sandbox_mode)
-        {
-            agent = agent.with_permission_gate_arc(Some(gate));
-        }
-        agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
-        agent =
-            agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
-        let agent = agent
-            .with_quota_log(Arc::clone(&self.quota_log))
-            .with_routing(self.config.routing.clone())
-            // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
-            .with_capability_candidates(self.capability_candidates.clone())
-            .with_capabilities(self.config.capabilities.clone());
-        let agent = if let Some(log) = &self.capability_log {
-            agent.with_capability_log(Arc::clone(log))
-        } else {
-            agent
-        };
         Ok(agent)
     }
 }

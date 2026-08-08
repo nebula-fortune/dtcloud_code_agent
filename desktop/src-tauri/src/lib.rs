@@ -71,9 +71,6 @@ pub fn run() {
             commands::code_review,
             // 需求规格生成
             commands::spec_generate,
-            // 代码索引
-            commands::build_index,
-            commands::search_symbols,
             // 调试器
             commands::debug_start_python,
             commands::debug_run_tests,
@@ -115,7 +112,6 @@ pub fn run() {
             commands::figma_to_code,
             // SSH 远程开发
             commands::ssh_test,
-            commands::ssh_exec,
             commands::ssh_save,
             commands::ssh_delete,
             commands::ssh_list,
@@ -128,9 +124,6 @@ pub fn run() {
             commands::check_dtcloud_environment,
             commands::setup_dtcloud_database,
             commands::setup_dtcloud_framework,
-            // 自更新（跨 Linux/Windows/macOS；mobile 走应用商店通道）
-            commands::manual_check_update,
-            commands::manual_apply_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

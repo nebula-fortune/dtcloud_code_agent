@@ -1,6 +1,6 @@
 [package]
 name = "dtcloud-code-desktop"
-version = "0.3.0"
+version = "0.6.0"
 description = "DTCloud Code Agent — 桌面版 AI 编程智能体"
 authors = ["DTCloud"]
 edition = "2021"

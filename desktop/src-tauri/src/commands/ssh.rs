@@ -102,47 +102,6 @@ pub async fn ssh_test(
     }
 }
 
-/// 在远程主机上执行命令。
-#[tauri::command]
-pub async fn ssh_exec(
-    host: String,
-    port: u16,
-    user: String,
-    command: String,
-) -> Result<String, String> {
-    let target = if user.is_empty() {
-        host.clone()
-    } else {
-        format!("{user}@{host}")
-    };
-    // 30 秒超时：远端挂起时返回错误而不是永久占住。
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        tokio::process::Command::new("ssh")
-            .args([
-                "-p",
-                &port.to_string(),
-                "-o",
-                "BatchMode=yes",
-                &target,
-                &command,
-            ])
-            .output(),
-    )
-    .await
-    .map_err(|_| "SSH 执行超时（30 秒）".to_string())?
-    .map_err(|e| format!("SSH 执行失败: {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    if output.status.success() {
-        Ok(stdout)
-    } else {
-        Err(format!("stderr: {stderr}"))
-    }
-}
-
 /// 保存 SSH 配置。
 #[tauri::command]
 pub async fn ssh_save(name: String, host: String, port: u16, user: String) -> Result<(), String> {

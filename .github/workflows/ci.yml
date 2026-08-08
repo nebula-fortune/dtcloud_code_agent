@@ -108,6 +108,9 @@ jobs:
 
   release:
     name: Release Build (${{ matrix.os }})
+    # release-lto 是 fat LTO 全量构建，成本高：只在 master 分支 push 时运行，
+    # pull_request 事件跳过。
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     strategy:
       fail-fast: false
       matrix:

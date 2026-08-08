@@ -89,33 +89,26 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         guardian: config.guardian.clone(),
     };
 
-    let mut agent =
-        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
-    agent = agent.with_subagent_capability(provider.clone(), registry.clone());
-    // Round-2 review fix: `task_run` was missed by the C1 sweep. Without this
-    // attach, every `Chunk::Usage` from this detached task-queue runner is
-    // silently dropped (no JSONL line, no `check_quota` visibility). Same
-    // pattern as chat/serve/feishu/run — use the `Arc<UsageLog>` returned by
-    // `setup_provider_and_registry`.
-    agent = agent.with_quota_log(std::sync::Arc::clone(&setup.quota_log));
-    // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
-    agent = agent.with_capability_candidates(setup.capability_candidates.clone());
-    if let Some(log) = &setup.capability_log {
-        agent = agent.with_capability_log(std::sync::Arc::clone(log));
-    }
-    agent = agent.with_capabilities(config.capabilities.clone());
-
     // Wire sandbox / permission gate / network sandbox (non-interactive, like
     // feishu.rs). task-run reads arbitrary prompts from the queue dir, so it
     // must NOT run with raw disk + bash access and no approval.
-    let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
-    let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
-    if let Some(gate) = super::build_permission_gate(&config, false, approval_policy, sandbox_mode)
-    {
-        agent = agent.with_permission_gate_arc(Some(gate));
-    }
-    agent = agent.with_sandbox(super::build_sandbox(&config, sandbox_mode));
-    agent = agent.with_network_sandbox(super::build_network_sandbox(&config, sandbox_mode));
+    // Round-2 review fix: `task_run` was missed by the C1 sweep — the shared
+    // `Arc<UsageLog>` from `setup_provider_and_registry` must be attached or
+    // every `Chunk::Usage` from this detached runner is silently dropped.
+    let mut agent = super::assemble_agent(
+        provider.clone(),
+        registry.clone(),
+        agent_config,
+        super::AgentAssembly {
+            subagent_capability: true,
+            quota_log: Some(std::sync::Arc::clone(&setup.quota_log)),
+            // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
+            capability_candidates: setup.capability_candidates.clone(),
+            capability_log: setup.capability_log.clone(),
+            capabilities: true,
+            ..super::AgentAssembly::new(&config)
+        },
+    );
 
     eprintln!("🚀 Task {task_id} starting (parent: {parent_task_id})");
 
