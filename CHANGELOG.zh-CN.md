@@ -4,6 +4,10 @@
 
 ## [未发布]
 
+### 功能：desktop「打开项目」切换真正的项目根（2026-08-09）
+
+此前资源管理器的「打开项目」只改前端文件树的显示根，AI agent 沙箱/工具调用仍锚定在应用启动目录。现新增 `set_project_path` Tauri 命令：校验目录后切换进程工作目录（agent 沙箱 / chat / solo / `#` 上下文引用均惰性读 `current_dir()`，下一条消息起自动锚定新项目），FileExplorer 接线并在切换成功时 toast 提示（中英 i18n）；CommandPalette 每次打开重新取项目根（消除缓存根在切换后过时）。+2 后端单测（错误路径）
+
 ### 修复：TUI 提问后永久卡「思考中」（2026-08-08，第三轮）
 
 - **provider 等响应头无超时（根因）**：reqwest 只有 `connect_timeout(10s)`，TCP 连上但服务器不发响应头（半开连接/挂起的反代/网关）时 `send()` 永久挂起。`send_with_retries` 现给等响应头套 120s 超时（走重试退避，耗尽返回 `Timeout` typed error），错误响应读 body 套 30s 超时。+2 单测

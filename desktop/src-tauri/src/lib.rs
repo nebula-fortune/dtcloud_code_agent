@@ -44,6 +44,7 @@ pub fn run() {
             commands::rename_file,
             commands::search_files,
             commands::get_project_path,
+            commands::set_project_path,
             // AI 聊天
             commands::chat_send,
             commands::chat_cancel,

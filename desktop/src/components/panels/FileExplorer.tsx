@@ -7,6 +7,7 @@ import {
   tauriDeleteFile,
   tauriRenameFile,
   tauriGetProjectPath,
+  tauriSetProjectPath,
 } from "../../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../common/Icons";
@@ -67,10 +68,14 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
     try {
       const selected = await open({ directory: true, multiple: false });
       if (typeof selected === "string") {
-        const nodes = await loadDir(selected);
-        setRootPath(selected);
+        // 先让后端切换进程工作目录（agent 沙箱/工具调用随之下一条消息起
+        // 锚定到新项目），成功后再更新资源管理器的根
+        const root = await tauriSetProjectPath(selected);
+        const nodes = await loadDir(root);
+        setRootPath(root);
         setTree(nodes);
-        setExpanded(new Set([selected]));
+        setExpanded(new Set([root]));
+        toast(t("explorer.projectSwitched", { path: root }), "success");
       }
     } catch {
       toast(t("error.openProjectFailed"), "error");

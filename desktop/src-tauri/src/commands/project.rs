@@ -8,6 +8,24 @@ pub async fn get_project_path() -> Result<String, String> {
         .map_err(|e| format!("无法获取工作目录: {e}"))
 }
 
+/// 切换项目根目录（资源管理器「打开项目」）：校验后把进程工作目录切到所选路径。
+/// agent 沙箱 / chat / solo / # 上下文引用都在构建时惰性读 current_dir()，
+/// 切换后下一条消息起自动锚定到新项目；返回规范化后的新根路径。
+#[tauri::command]
+pub async fn set_project_path(path: String) -> Result<String, String> {
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| format!("无法访问目录 {path}: {e}"))?;
+    if !meta.is_dir() {
+        return Err(format!("{path} 不是目录"));
+    }
+    let canonical = tokio::fs::canonicalize(&path)
+        .await
+        .map_err(|e| format!("解析路径失败 {path}: {e}"))?;
+    std::env::set_current_dir(&canonical).map_err(|e| format!("切换工作目录失败: {e}"))?;
+    Ok(canonical.display().to_string())
+}
+
 /// 检查 DTCloud 环境状态（PostgreSQL + 框架 + venv）。
 #[tauri::command]
 pub async fn check_dtcloud_environment() -> Result<serde_json::Value, String> {
@@ -121,5 +139,27 @@ pub async fn setup_dtcloud_framework(mode: String, path: Option<String>) -> Resu
             "⏸ 已跳过 DTCloud 框架设置。仅支持普通代码编辑，DTCloud 模块开发功能不可用。".into(),
         ),
         _ => Err(format!("未知模式: {mode}，支持: config / auto / skip")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 成功路径会 set_current_dir 改进程全局状态，并行测试下不安全；
+    // 这里只覆盖校验逻辑（都在改 cwd 之前返回）。
+    #[tokio::test]
+    async fn set_project_path_rejects_missing_dir() {
+        let err = set_project_path("/nonexistent/dtcloud-should-not-exist-9x7".into())
+            .await
+            .unwrap_err();
+        assert!(err.contains("无法访问目录"));
+    }
+
+    #[tokio::test]
+    async fn set_project_path_rejects_file() {
+        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").to_string();
+        let err = set_project_path(manifest).await.unwrap_err();
+        assert!(err.contains("不是目录"));
     }
 }

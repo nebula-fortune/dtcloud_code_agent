@@ -61,6 +61,9 @@ export const tauriSearchFiles = (rootPath: string, query: string) =>
 export const tauriGetProjectPath = () =>
   invoke<string>("get_project_path");
 
+export const tauriSetProjectPath = (path: string) =>
+  invoke<string>("set_project_path", { path });
+
 // ── Chat ──
 export const tauriChatSend = (message: string) =>
   invoke<void>("chat_send", { message });

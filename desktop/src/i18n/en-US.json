@@ -82,6 +82,7 @@
   "explorer": {
     "title": "Files",
     "openProject": "Open project",
+    "projectSwitched": "Switched to project: {{path}}",
     "empty": "Click to open a project",
     "newFile": "New File",
     "newFilePrompt": "File name:",
