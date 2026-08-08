@@ -90,9 +90,12 @@ fn fallback_parse_errors(output: &str) -> Vec<String> {
 
 /// Parse error lines from check output.
 fn parse_errors(output: &str) -> Vec<String> {
-    let re = match regex::Regex::new(r"(error|Error|ERROR)[^\n]*") {
-        Ok(r) => r,
-        Err(_) => return fallback_parse_errors(output),
+    // 静态正则只编译一次（LazyLock 懒初始化），避免每次调用重新编译。
+    static ERROR_RE: std::sync::LazyLock<Option<regex::Regex>> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(error|Error|ERROR)[^\n]*").ok());
+    let re = match ERROR_RE.as_ref() {
+        Some(r) => r,
+        None => return fallback_parse_errors(output),
     };
     let mut errors = Vec::new();
     for cap in re.captures_iter(output) {

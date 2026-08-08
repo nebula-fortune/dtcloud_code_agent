@@ -212,8 +212,8 @@ fn handle_task_file(path: &Path) {
 }
 
 // Lazy singleton: first call to ensure_dispatcher_started() creates and starts the dispatcher.
-static DISPATCHER_INIT: once_cell::sync::Lazy<std::sync::Mutex<Option<()>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+static DISPATCHER_INIT: std::sync::LazyLock<std::sync::Mutex<Option<()>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
 
 /// Ensure the TaskDispatcher singleton is started.
 /// Safe to call multiple times — only the first call starts the watcher.

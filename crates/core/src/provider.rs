@@ -3,7 +3,7 @@
 use crate::error::Result;
 use crate::message::{Message, ToolCall};
 use async_trait::async_trait;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -280,8 +280,8 @@ pub struct CompleteResponse {
 /// A factory function that builds a Provider from config.
 pub type Factory = Box<dyn Fn(ProviderConfig) -> Result<Box<dyn Provider>> + Send + Sync>;
 
-static FACTORIES: Lazy<RwLock<HashMap<String, Factory>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static FACTORIES: LazyLock<RwLock<HashMap<String, Factory>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// Register a provider factory under a kind (e.g. "openai").
 pub fn register_factory(kind: &str, factory: Factory) {

@@ -13,7 +13,7 @@
 //! 显式 AllowOnce/AllowSession/AllowAlways（每次都要决定，prompt-injection
 //! 不能借此一次提权永久生效）。
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 
 /// 危险模式命中后返回的简短原因（用于 log + prompt 文案）。
@@ -42,7 +42,7 @@ struct CompiledPattern {
 /// 4. **跟随主流对标**：参考 OpenCode `permission/built-in/bash.ts`、
 ///    Codex `approvals.rs::BUILT_IN_DANGEROUS_PATTERNS`、Claude Code 的
 ///    `dangerouslyDisableSandbox` 提示文案。
-static DANGEROUS_PATTERNS: Lazy<Vec<CompiledPattern>> = Lazy::new(|| {
+static DANGEROUS_PATTERNS: LazyLock<Vec<CompiledPattern>> = LazyLock::new(|| {
     let raw: &[(&str, &str, &[&str])] = &[
         (
             "rm-rf-home",

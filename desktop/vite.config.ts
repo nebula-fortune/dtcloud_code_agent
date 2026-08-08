@@ -30,7 +30,7 @@ export default defineConfig({
           // Monaco 编辑器（最大、首屏延迟加载）
           if (id.includes("node_modules/monaco-editor")) return "monaco";
           // 终端库（首屏不渲染）
-          if (id.includes("node_modules/xterm")) return "xterm";
+          if (id.includes("node_modules/@xterm/")) return "xterm";
           // React 运行时
           if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor";
         },

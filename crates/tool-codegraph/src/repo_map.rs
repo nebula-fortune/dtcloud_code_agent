@@ -144,21 +144,21 @@ fn classify_capture(capture: &str) -> Option<(&'static str, bool)> {
 /// `Query::new` is the expensive step in `extract_tags` (it builds the query's
 /// internal state machine); the grammar-bundled query source is static per
 /// language, so we compile each one at most once per process and reuse the
-/// result across every file. `Query: Send + Sync`, so a plain `once_cell`
+/// result across every file. `Query: Send + Sync`, so a plain `LazyLock`
 /// static gives a safe `&'static Query`.
 fn lang_query(lang: Lang) -> std::result::Result<&'static Query, &'static tree_sitter::QueryError> {
-    use once_cell::sync::Lazy;
+    use std::sync::LazyLock;
     type Q = std::result::Result<Query, tree_sitter::QueryError>;
     fn compile(lang: Lang) -> Q {
         let (language, query_src) = lang.language_and_query();
         Query::new(&language, query_src)
     }
-    static Q_RUST: Lazy<Q> = Lazy::new(|| compile(Lang::Rust));
-    static Q_PYTHON: Lazy<Q> = Lazy::new(|| compile(Lang::Python));
-    static Q_JAVASCRIPT: Lazy<Q> = Lazy::new(|| compile(Lang::Javascript));
-    static Q_TYPESCRIPT: Lazy<Q> = Lazy::new(|| compile(Lang::Typescript));
-    static Q_TSX: Lazy<Q> = Lazy::new(|| compile(Lang::Tsx));
-    static Q_GO: Lazy<Q> = Lazy::new(|| compile(Lang::Go));
+    static Q_RUST: LazyLock<Q> = LazyLock::new(|| compile(Lang::Rust));
+    static Q_PYTHON: LazyLock<Q> = LazyLock::new(|| compile(Lang::Python));
+    static Q_JAVASCRIPT: LazyLock<Q> = LazyLock::new(|| compile(Lang::Javascript));
+    static Q_TYPESCRIPT: LazyLock<Q> = LazyLock::new(|| compile(Lang::Typescript));
+    static Q_TSX: LazyLock<Q> = LazyLock::new(|| compile(Lang::Tsx));
+    static Q_GO: LazyLock<Q> = LazyLock::new(|| compile(Lang::Go));
     let res: &'static Q = match lang {
         Lang::Rust => &Q_RUST,
         Lang::Python => &Q_PYTHON,
@@ -257,8 +257,8 @@ struct CachedFile {
     tags: Vec<Tag>,
 }
 
-static FILE_CACHE: once_cell::sync::Lazy<RwLock<HashMap<PathBuf, CachedFile>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+static FILE_CACHE: std::sync::LazyLock<RwLock<HashMap<PathBuf, CachedFile>>> =
+    std::sync::LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// Extract tags for `abs_path`, hitting the process cache when mtime is unchanged.
 /// `rel_fname` is the display path stored on each tag.

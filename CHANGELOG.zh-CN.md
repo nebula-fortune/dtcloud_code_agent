@@ -4,6 +4,32 @@
 
 ## [未发布]
 
+### 优化轮：依赖清理 / 前端体验 / TUI 重构 / 测试隔离（2026-08-08，第二轮）
+
+清账 `docs/REMAINING_TECH_DEBT.md` §5/§6 中的低风险项与小改进：
+
+**Rust 清理**：
+
+- **`once_cell` → `std::sync::LazyLock`**：全 workspace `Lazy` 用法统一替换，tool-codegraph / tool-builtin / permission 三个 crate 去掉 once_cell 依赖（core 保留 4 处 `OnceCell` 非 Lazy 用法）
+- **`base64_encode` 下沉 core**：provider-openai / provider-claude 的重复实现收敛为 `core::util::base64_encode`（附 RFC 4648 向量单测）
+- **`auto_fix.rs` 静态正则**改 `LazyLock` 懒初始化，不再每次调用重编译
+- **`web_search.rs` 误杀修复**：DuckDuckGo 跳转过滤从 `url.contains("ddg")` 改为只匹配 host（+1 回归测试，URL 路径含 "ddg" 的合法结果不再被过滤）
+- **`plugin/transport/stdio.rs` slot 泄漏**：MCP 超时/断连清 pending 从 `try_lock`（失败即永久泄漏）改 `lock().await`
+
+**TUI 重构**：`run_tui` 1396 行巨型函数拆分——`run.rs` 剩 34 行纯编排，新增 `tui/app/runtime.rs`（`TuiRuntime` 状态 struct + 主事件循环）与 `tui/app/commands.rs`（slash 命令 handler），对外签名与行为不变
+
+**测试隔离（session_store）**：测试不再读写真实用户库 `~/.dtcloud-code/sessions.db`——`with_db` 在 `cfg(test)` 下走 `effective_db_path()` 注入点（线程局部 per-test TempDir + 跨线程共享临时库 fallback，不碰进程全局 env），schema 初始化抽 `init_db()` 生产/测试共用；生产行为逐字节不变
+
+**webui**：Ctrl+T 绑定切换主题（命令面板已标注但漏接）；SessionList 用 Page Visibility API，标签页后台时暂停 10s 轮询；面板标题九层三元改 `PANEL_TITLES` 查表
+
+**desktop**：
+
+- `xterm` / `xterm-addon-fit` 改名 `@xterm/xterm` / `@xterm/addon-fit`（旧包 deprecated），vite manualChunks 同步
+- Monaco 补全 300ms 防抖 + 光标前后范围取值替代 `getValue()` 全量拷贝
+- `terminal_resize` 空 IPC 删除（终端后端是管道非 PTY，resize 无意义，前端转发一并清）
+- `DTCLOUD_DEFAULT_MODEL` 死环境变量删除（只有 `set_var` 无任何读取方；`/model` 分支文案改为指向设置面板真正切换）
+- CommandPalette 文件搜索改 query 传后端 `search_files` 服务端过滤（200ms 防抖 + 请求序号防过期覆盖），大项目不再只能搜到 BFS 前 100
+
 ### 深度审查修复：跨进程任务链 / SSE 解析 / desktop 协议对齐与性能（2026-08-06）
 
 一轮覆盖 Rust crates、webui、desktop 三端的深度代码审查与修复（commits `932a82e2`/`41541bf9`/`19d66b6b`/`75adcc90`/`085f82ca`）。

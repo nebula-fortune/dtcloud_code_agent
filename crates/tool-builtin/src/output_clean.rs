@@ -17,31 +17,31 @@
 //! Disk/TUI keep raw bytes — this function is the only cleaning point.
 
 use dtcloud_code_core::util::redact_secrets;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 
 // ----- L0: ANSI / control-byte stripping -----
 
 /// CSI sequences: `ESC[ ... <final byte>`.
-static ANSI_CSI: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("invalid ANSI_CSI regex"));
+static ANSI_CSI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("invalid ANSI_CSI regex"));
 /// OSC sequences: `ESC] ... BEL` or `ESC] ... ESC\`.
-static ANSI_OSC: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("invalid ANSI_OSC regex"));
+static ANSI_OSC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("invalid ANSI_OSC regex"));
 /// DCS/SOS/PM/APC sequences (span newlines).
-static ANSI_DCS: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\x1b[PX^_][\s\S]*?\x1b\\").expect("invalid ANSI_DCS regex"));
+static ANSI_DCS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b[PX^_][\s\S]*?\x1b\\").expect("invalid ANSI_DCS regex"));
 /// Backspace overstrike: `c\x08` deletes the preceding char. Applied in a loop
 /// until no match remains (e.g. `a\x08b` → `b`).
-static BACKSPACE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"[^\n]\x08").expect("invalid BACKSPACE regex"));
+static BACKSPACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\n]\x08").expect("invalid BACKSPACE regex"));
 /// Other control bytes (NUL..BS, VT, FF, SO..US, DEL). Preserves \t \n \r.
-static CTRL_BYTES: Lazy<Regex> = Lazy::new(|| {
+static CTRL_BYTES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]").expect("invalid CTRL_BYTES regex")
 });
 
 /// PEM block (multi-line). Replaced wholesale with a placeholder.
-static PEM_BLOCK: Lazy<Regex> = Lazy::new(|| {
+static PEM_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----")
         .expect("invalid PEM_BLOCK regex")
 });
@@ -50,7 +50,7 @@ static PEM_BLOCK: Lazy<Regex> = Lazy::new(|| {
 //
 // Each tuple is (regex, replacement). Captures are referenced with `$1`/`$2`.
 
-static REDACT_RULES: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
+static REDACT_RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     vec![
         // Bearer / Token <opaque>
         (

@@ -1,9 +1,11 @@
 //! TUI application: key handling, event loop, and agent integration.
 
+mod commands;
 mod helpers;
 mod keys;
 mod mouse;
 mod run;
+mod runtime;
 
 #[cfg(test)]
 mod tests;

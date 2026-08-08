@@ -3,6 +3,26 @@
 use super::*;
 use crate::message::Role;
 
+/// Per-test 隔离库：把本测试线程的 session_store 调用指到一个新建
+/// TempDir，drop 时还原为进程共享的临时库 fallback。Rust 测试 harness
+/// 每个测试一个线程，线程局部注入让每个测试拿到私有库，并行安全，
+/// 且任何路径都落不到真实 `~/.dtcloud-code/sessions.db`。
+struct TestDb {
+    _dir: tempfile::TempDir,
+}
+
+fn temp_db() -> TestDb {
+    let dir = tempfile::TempDir::new().expect("create per-test temp dir");
+    set_test_db_path(Some(dir.path().join("sessions.db")));
+    TestDb { _dir: dir }
+}
+
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        set_test_db_path(None);
+    }
+}
+
 #[test]
 fn session_id_format() {
     let id = new_session_id();
@@ -24,6 +44,7 @@ fn session_ids_unique() {
 
 #[test]
 fn append_and_load() {
+    let _db = temp_db();
     let sid = format!("test-{}", new_session_id());
     let msg = Message {
         role: Role::User,
@@ -42,6 +63,7 @@ fn append_and_load() {
 
 #[test]
 fn list_sessions_works() {
+    let _db = temp_db();
     let sid = format!("list-{}", new_session_id());
     let msg = Message {
         role: Role::User,
@@ -59,12 +81,14 @@ fn list_sessions_works() {
 
 #[test]
 fn load_nonexistent_session() {
+    let _db = temp_db();
     let msgs = load_session("nonexistent-session-99999").unwrap();
     assert!(msgs.is_empty());
 }
 
 #[test]
 fn append_multiple_messages() {
+    let _db = temp_db();
     let sid = format!("multi-{}", new_session_id());
     for i in 0..5 {
         let msg = Message {
@@ -88,6 +112,7 @@ fn append_messages_batch_round_trip() {
     // Batched append: N messages across two sessions land in one
     // transaction, in the original order, with contiguous seq numbers
     // per session.
+    let _db = temp_db();
     let sid_a = format!("batch-a-{}", new_session_id());
     let sid_b = format!("batch-b-{}", new_session_id());
     let mk = |c: &str| Message {
@@ -120,11 +145,13 @@ fn append_messages_batch_round_trip() {
 #[test]
 fn append_messages_batch_empty_is_noop() {
     // Empty input must not touch the DB (no transaction, no error).
+    let _db = temp_db();
     append_messages_batch(&[]).unwrap();
 }
 
 #[test]
 fn session_info_has_preview() {
+    let _db = temp_db();
     let sid = format!("prev-{}", new_session_id());
     let msg = Message {
         role: Role::User,
@@ -147,25 +174,29 @@ fn session_info_has_preview() {
 
 #[test]
 fn delete_nonexistent_session() {
+    let _db = temp_db();
     let result = delete_session("definitely-not-a-real-session-id-99999");
     assert!(result.is_ok());
 }
 
-/// `db_connection()` must enable WAL on first open. Without WAL the
+/// First open must enable WAL (via `init_db`). Without WAL the
 /// serve runtime's reader-vs-writer contention would serialize every
 /// chat history fetch behind an in-flight message append. We probe
 /// `PRAGMA journal_mode` to confirm the toggle actually took — SQLite
 /// can silently fall back to DELETE on a network filesystem without
 /// locking, in which case this test still passes (the toggle was
-/// attempted) but the warn! in `db_connection()` would surface it in
+/// attempted) but the warn! in `init_db()` would surface it in
 /// production logs.
 #[test]
 fn db_connection_enables_wal_mode() {
-    // Force a fresh open by querying through the cached connection —
-    // a brand-new process so the first-touch init runs.
+    let _db = temp_db();
+    // Force the first open through with_db → init_db runs on the
+    // per-test temp DB.
     let _ = list_sessions();
-    // Open a separate connection to the same DB and check the mode.
-    let path = db_path_for_test();
+    // Open a separate connection to the same DB file and check the mode
+    // (WAL is a persistent property of the DB file, so a fresh probe
+    // connection sees it too).
+    let path = effective_db_path();
     let probe = rusqlite::Connection::open(&path).unwrap();
     let mode: String = probe
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
@@ -178,6 +209,7 @@ fn db_connection_enables_wal_mode() {
 
 #[test]
 fn archive_batch_empty_is_noop() {
+    let _db = temp_db();
     let sid = format!("arch-empty-{}", new_session_id());
     // No-op on empty slice; should not error.
     archive_messages_batch(&sid, &[]).unwrap();
@@ -187,6 +219,7 @@ fn archive_batch_empty_is_noop() {
 
 #[test]
 fn archive_batch_roundtrip_preserves_order_and_fields() {
+    let _db = temp_db();
     let sid = format!("arch-{}", new_session_id());
     let msgs = vec![
         Message {
@@ -222,6 +255,7 @@ fn archive_batch_roundtrip_preserves_order_and_fields() {
 
 #[test]
 fn load_archived_nonexistent_is_empty() {
+    let _db = temp_db();
     let loaded = load_archived("definitely-no-archive-99999").unwrap();
     assert!(loaded.is_empty());
 }

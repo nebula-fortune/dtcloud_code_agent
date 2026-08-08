@@ -28,26 +28,57 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  // 项目根路径缓存（整个会话不变，只取一次）
+  const projectPathRef = useRef<string | null>(null);
+  // 搜索序号：丢弃过期的响应（旧 query 的结果晚到时不能覆盖新结果）
+  const searchSeq = useRef(0);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setSelectedIdx(0);
       const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 10);
-      if (mode === "file") {
-        setLoadingFiles(true);
-        tauriGetProjectPath().then((p) => {
-          tauriSearchFiles(p, "").then(setFiles).catch(() => {}).finally(() => setLoadingFiles(false));
-        });
-      }
       return () => window.clearTimeout(focusTimer);
     }
     return undefined;
-  }, [open, mode]);
+  }, [open]);
 
-  const filteredFiles = query
-    ? files.filter((f) => f.path.toLowerCase().includes(query.toLowerCase())).slice(0, 30)
-    : files.slice(0, 30);
+  // 文件模式下把 query 传给后端搜索（防抖 200ms）。
+  // 旧实现只在打开时取后端 BFS 前 100 个文件然后纯客户端过滤，
+  // 大项目里大多数文件根本搜不到；search_files 本身支持按 query 服务端过滤。
+  useEffect(() => {
+    if (!open || mode !== "file") return undefined;
+    setLoadingFiles(true);
+    const seq = ++searchSeq.current;
+    const timer = window.setTimeout(() => {
+      const run = (root: string) => {
+        tauriSearchFiles(root, query)
+          .then((res) => {
+            if (seq === searchSeq.current) setFiles(res);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (seq === searchSeq.current) setLoadingFiles(false);
+          });
+      };
+      if (projectPathRef.current != null) {
+        run(projectPathRef.current);
+      } else {
+        tauriGetProjectPath()
+          .then((p) => {
+            projectPathRef.current = p;
+            run(p);
+          })
+          .catch(() => {
+            if (seq === searchSeq.current) setLoadingFiles(false);
+          });
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [open, mode, query]);
+
+  // 后端已按 query 过滤，这里只截断展示数量
+  const filteredFiles = files.slice(0, 30);
 
   const filteredCommands = query
     ? COMMANDS.filter((c) => t(c.labelKey).toLowerCase().includes(query.toLowerCase()))

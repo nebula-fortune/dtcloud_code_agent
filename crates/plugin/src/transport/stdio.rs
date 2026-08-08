@@ -241,18 +241,18 @@ impl Transport for StdioTransport {
             Ok(Ok(value)) => value,
             Ok(Err(_)) => {
                 // reader 通道关闭（stdout EOF）：清理 slot。
-                if let Ok(mut pending) = self.inner.pending.try_lock() {
-                    pending.remove(&id);
-                }
+                // 用 lock().await 而非 try_lock——try_lock 失败会让 slot 永久泄漏。
+                let mut pending = self.inner.pending.lock().await;
+                pending.remove(&id);
                 return Err(format!(
                     "MCP connection closed before response for '{method}' (id={id})"
                 ));
             }
             Err(_) => {
                 // 超时：移除 pending slot，避免 reader 派发到已失效的等待者。
-                if let Ok(mut pending) = self.inner.pending.try_lock() {
-                    pending.remove(&id);
-                }
+                // 用 lock().await 而非 try_lock——try_lock 失败会让 slot 永久泄漏。
+                let mut pending = self.inner.pending.lock().await;
+                pending.remove(&id);
                 return Err(format!(
                     "MCP request '{method}' (id={id}) timed out after {}s",
                     timeout.as_secs()

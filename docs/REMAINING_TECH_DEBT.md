@@ -150,17 +150,19 @@ tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write
   trim 双分配；`provider-openai/claude streaming.rs` 在接收方 drop 后仍把响应读完
   （`let _ = tx.send(...)` 吞关闭错误）。边角热路径，量小。
 - `crates/cli/src/commands/serve.rs` WebUI 搜索对每个文件全量 `to_lowercase()`。
-- `crates/plugin/src/transport/stdio.rs` MCP 超时/断连用 `try_lock` 清 pending，
-  失败则 slot 永久泄漏（概率低；改 `lock().await` 即可，无死锁风险）。
-- `crates/tool-builtin/src/auto_fix.rs` 每次调用重新编译静态正则（仓库其他地方
-  已改 `Lazy`，此处漏网）。
-- `crates/tool-codegraph/src/web_search.rs` 用 `url.contains("ddg")` 过滤会误杀
-  URL 含 "ddg" 子串的合法结果（应只匹配 host）。
+- ~~`crates/plugin/src/transport/stdio.rs` MCP 超时/断连用 `try_lock` 清 pending，
+  失败则 slot 永久泄漏~~ — ✅ 已修（2026-08-08）：改 `lock().await` + `remove`。
+- ~~`crates/tool-builtin/src/auto_fix.rs` 每次调用重新编译静态正则~~ — ✅ 已修
+  （2026-08-08）：改 `LazyLock<Option<Regex>>` 懒初始化一次。
+- ~~`crates/tool-codegraph/src/web_search.rs` 用 `url.contains("ddg")` 过滤会误杀
+  URL 含 "ddg" 子串的合法结果~~ — ✅ 已修（2026-08-08）：解析 URL 只匹配 host，
+  附回归测试。
 - `packages/shared-ui` 已存在但 webui/desktop 零引用，两端组件（markdown/Icons/
   MessageBubble/Toast）各自拷贝且已漂移（desktop 的 markdown 有 DOMPurify，
   webui 没有）。要么收敛进 shared-ui，要么删包免误导——属产品决策，未动。
-- desktop `CommandPalette` Ctrl+P 空 query 取 BFS 前 100 文件后纯客户端过滤，
-  大项目多数文件搜不到（应把 query 传后端）。
+- ~~desktop `CommandPalette` Ctrl+P 空 query 取 BFS 前 100 文件后纯客户端过滤，
+  大项目多数文件搜不到~~ — ✅ 已修（2026-08-08）：query 传后端 `search_files`
+  服务端过滤（200ms 防抖 + 请求序号防过期响应覆盖）。
 - desktop `global_search.rs` 的 `regex_mode` 用 `simple_regex_match`（只删 `.*`/`.`），
   名不副实，需要真 regex 时重做。
 
@@ -201,24 +203,43 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
 改为 cfg(test) 长存 runtime + 纯函数/路径注入 + 共享 `util::cwd_lock()`；
 另给 sessions.db 连接加 `PRAGMA busy_timeout = 5000`，修复多进程共享库时
 撞锁即报 "database is locked" 的问题）。加压（CPU 满载）10 连跑全绿。
-以下为确认存在但**刻意留账**的项：
+以下为确认存在但**刻意留账**的项（2026-08-08 第二轮已清掉一批，见各条 ✅）：
 
-- `run_tui` 1372 行函数与千行文件重构（待下次动 TUI 时顺手拆）。
-- `once_cell` → `std::sync::LazyLock` 统一（标准库已稳定，去一重依赖）。
-- 前端依赖 `xterm` → `@xterm/xterm` 包改名（旧包 deprecated）。
+- ~~`run_tui` 1372 行函数与千行文件重构~~ — ✅ 已拆（2026-08-08）：
+  `tui/app/run.rs` 1396 → 34 行纯编排；新增 `runtime.rs`（`TuiRuntime` 状态 struct
+  + 主事件循环 + 事件/按键分发）与 `commands.rs`（各 slash 命令 handler），
+  对外签名不变、行为逐行保持，`cargo test -p dtcloud-code-cli` 全绿。
+- ~~`once_cell` → `std::sync::LazyLock` 统一~~ — ✅ 已清（2026-08-08）：全部
+  `Lazy` 用法替换，tool-codegraph/tool-builtin/permission 三个 crate 的 once_cell
+  依赖已移除。core 保留 4 处 `OnceCell`（非 Lazy）用法，依赖暂留。
+- ~~前端依赖 `xterm` → `@xterm/xterm` 包改名~~ — ✅ 已改（2026-08-08）：
+  `@xterm/xterm ^5.5.0` + `@xterm/addon-fit ^0.10.0`，import 与 vite
+  manualChunks 同步更新。
+- ~~`base64_encode` 在 provider-openai / provider-claude 重复实现~~ — ✅ 已下沉
+  （2026-08-08）：`core::util::base64_encode`（附 RFC 4648 向量单测），两个
+  provider 复用。
+- ~~webui 小改进~~ — ✅ 已清（2026-08-08）：Ctrl+T 绑定切换主题（与命令面板
+  标注一致；注意浏览器保留键限制，仅自定义 webview 环境可触发）；SessionList
+  用 Page Visibility API，标签页后台时暂停轮询；面板标题九层三元改
+  `PANEL_TITLES` 查表。
+- ~~desktop 小改进~~ — ✅ 已清（2026-08-08）：Monaco 补全 300ms 防抖 +
+  prefix/suffix 范围取值替代全量拷贝；`terminal_resize` 空 IPC 删除（终端
+  后端是管道非 PTY，resize 无意义，前端转发一并清）；`DTCLOUD_DEFAULT_MODEL`
+  死环境变量删除（无消费方，`/model` 分支文案改为指向设置面板真正切换）。
 - tauri 打包图标缺 `.ico`/`.icns` 多尺寸。
 - `docs/superpowers/specs/2026-07-16-serve-multi-session-design.md` 行为描述已过时
   （`GET /api/mode` 已改 404 语义），需回写文档。
 - serve 的 chat/history/post_mode handler 对未知会话**静默创建**（宽容恢复），
   是否统一为 404 待设计决策。
 - `SESSION_MODES` 静态 map 条目无清理（上限 32 会话，实际无害）。
-- webui 小改进：命令面板 Ctrl+T 未绑定；SessionList 隐藏时仍轮询；
-  面板标题九层三元应改查表。
-- desktop 小改进：Monaco 补全无防抖/全量拷贝；`terminal_resize` 是空 IPC；
-  `DTCLOUD_DEFAULT_MODEL` 无消费方。
-- `base64_encode` 在 provider-openai / provider-claude 重复实现（可下沉 core）。
-- **session_store 测试跑在真实用户库上**：测试无隔离，直接读写
-  `~/.dtcloud-code/sessions.db`（`db_path()` 无测试注入点），既污染用户数据，
-  也使测试受本机其他 dtcode 进程影响（2026-08-08 曾因此报 "database is locked"，已用
-  `PRAGMA busy_timeout = 5000` 缓解症状）。彻底修需给 `db_path()` 加测试注入
-  （如 `DTCLOUD_CODE_HOME` 覆盖或 per-test 临时库）。
+- ~~**session_store 测试跑在真实用户库上**~~ — **已解决（2026-08-08）**：`with_db`
+  在 `cfg(test)` 下整体改走 `effective_db_path()` 注入点（与 `util::home_dir_from`
+  同一套纯函数/路径注入思路，不碰进程全局 env）：线程局部覆盖 → session_store
+  自己的测试各用一个 per-test TempDir；进程级共享临时库 fallback → 跨线程写者
+  （batcher `spawn_blocking` flush、session_manager revive）落在共享临时库。
+  schema 初始化抽成 `init_db()`，生产 OnceLock 单例与测试 per-path 连接缓存共用，
+  生产行为不变（非测试构建 `db_path()` 结果逐字节一致）。验证：`cargo test
+  -p dtcloud-code-core` 753 全绿；真实 `sessions.db`（含 -wal/-shm）mtime 跑前后
+  不变；`env -u HOME -u USERPROFILE` 下 session_store/batcher/session_manager
+  测试仍全绿（若经真实 home 解析 `data_dir()` 会 panic）——测试路径不再触达
+  真实用户库。

@@ -1,0 +1,575 @@
+//! TUI 运行上下文与主事件循环。
+//!
+//! `TuiRuntime` 把 `TuiSetup` 的各个字段聚合成一个状态结构，
+//! 主循环（`run`）、事件分发（`handle_event`）与按键处理
+//! （`handle_key_event` / `handle_ctrl_key` / `handle_changes_panel_key`）
+//! 都是其方法，避免在拆分出的 handler 之间传递十几个参数。
+//! slash/shell 命令处理在 `commands.rs` 的 `impl TuiRuntime` 中。
+
+use super::{capture_tool_outputs, handle_mouse_event, update_active_tool, TuiSetup};
+use crate::tui::app_config::{
+    build_background_agent, build_gate, build_network_sandbox, discard_selected_file,
+    paste_text_from_clipboard, refresh_changes_view, refresh_git_branch, run_agent_turn,
+    try_paste_clipboard_image,
+};
+use crate::tui::event::Event;
+use crate::tui::state::{ChangesView, ChatEntry};
+use crate::tui::ui;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::VecDeque;
+
+/// 主循环单次迭代后的流向，精确对应原巨型函数中的 `continue` / `break` /
+/// 落尾（fall-through）三种路径，保证重构前后时序一致。
+pub(crate) enum LoopFlow {
+    /// 对应原循环体中的 `continue`：跳过循环体底部的 should_quit 检查。
+    Continue,
+    /// 对应原循环体中的 `break`：退出主循环。
+    Break,
+    /// 落到循环体尾部：执行 `if app.should_quit { break }` 检查。
+    CheckQuit,
+}
+
+/// TUI 主循环的全部可变状态（由 `TuiSetup` 聚合而来）。
+pub(crate) struct TuiRuntime {
+    pub(crate) provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider>,
+    pub(crate) registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
+    pub(crate) config: dtcloud_code_config::Config,
+    pub(crate) yolo: bool,
+    pub(crate) quota_log: std::sync::Arc<dtcloud_code_core::quota_log::UsageLog>,
+    pub(crate) quota_config: std::sync::Arc<dtcloud_code_config::quota::QuotaConfig>,
+    pub(crate) shared_terminal: std::sync::Arc<
+        std::sync::Mutex<ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>>,
+    >,
+    pub(crate) app: crate::tui::state::App,
+    pub(crate) rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
+    pub(crate) pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) base_system_prompt: String,
+    pub(crate) plan_registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
+    pub(crate) webui_max_steps: u32,
+    pub(crate) webui_max_subagent_depth: u32,
+    pub(crate) webui_context_window: u32,
+    pub(crate) agent: dtcloud_code_core::agent::Agent,
+    pub(crate) project_key: String,
+    pub(crate) extra_dirs: Vec<std::path::PathBuf>,
+    pub(crate) current_sandbox_mode: dtcloud_code_permission::SandboxMode,
+    /// Shift+Tab 权限 preset 循环（plan → build → auto → yolo）的当前下标。
+    /// 从初始 sandbox mode 推导；/mode 与 Shift+Tab 都会同步更新它。
+    pub(crate) current_preset_idx: usize,
+}
+
+impl TuiRuntime {
+    pub(crate) fn new(setup: TuiSetup) -> Self {
+        let TuiSetup {
+            provider,
+            registry,
+            config,
+            yolo,
+            quota_log,
+            quota_config,
+            shared_terminal,
+            app,
+            rx,
+            pause,
+            base_system_prompt,
+            plan_registry,
+            webui_max_steps,
+            webui_max_subagent_depth,
+            webui_context_window,
+            agent,
+            project_key,
+            extra_dirs,
+            current_sandbox_mode,
+        } = setup;
+        let current_preset_idx: usize = match current_sandbox_mode {
+            dtcloud_code_permission::SandboxMode::ReadOnly => 0,
+            dtcloud_code_permission::SandboxMode::WorkspaceWrite => 1,
+            dtcloud_code_permission::SandboxMode::DangerFullAccess => 3,
+        };
+        Self {
+            provider,
+            registry,
+            config,
+            yolo,
+            quota_log,
+            quota_config,
+            shared_terminal,
+            app,
+            rx,
+            pause,
+            base_system_prompt,
+            plan_registry,
+            webui_max_steps,
+            webui_max_subagent_depth,
+            webui_context_window,
+            agent,
+            project_key,
+            extra_dirs,
+            current_sandbox_mode,
+            current_preset_idx,
+        }
+    }
+
+    /// Auto-distill trigger (shared with `chat` REPL — see
+    /// `commands::auto_distill::check_and_record_auto_distill`). The TUI
+    /// was previously silent here; round-2 carry #7 brought it online so
+    /// TUI users get the same periodic workflow packaging as REPL users.
+    /// The trigger stamps `distill_meta.json` BEFORE handing the task
+    /// off, so a session crash mid-spawn can't double-fire next launch.
+    pub(crate) async fn trigger_auto_distill(&mut self) {
+        let now_secs: i64 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        match crate::commands::auto_distill::check_and_record_auto_distill(now_secs).await {
+            crate::commands::auto_distill::AutoDistillOutcome::Spawn {
+                interval_days,
+                task,
+                ..
+            } => {
+                // Build a minimal agent for the background distill (same
+                // pattern the `/distill` slash command uses; see
+                // build_background_agent). TUI shares the foreground's
+                // quota log + provider + registry so spawned runs respect
+                // the same gates and quotas.
+                let bg_provider = self.provider.clone();
+                let bg_registry = self.registry.clone();
+                let bg_quota_config = std::sync::Arc::clone(&self.quota_config);
+                let bg_quota_log = std::sync::Arc::clone(&self.quota_log);
+                self.app.entries.push(ChatEntry::System(format!(
+                    "[auto-distill spawned: interval {interval_days}d; 用 /bg list 查进度]"
+                )));
+                tokio::spawn(async move {
+                    let mut da = build_background_agent(
+                        bg_provider,
+                        bg_registry,
+                        bg_quota_config,
+                        bg_quota_log,
+                        task,
+                    );
+                    let _ = da
+                        .run("Auto-distill recent workflows and package high-confidence patterns as skills.")
+                        .await;
+                });
+            }
+            crate::commands::auto_distill::AutoDistillOutcome::Skip(reason) => {
+                // Don't pollute the TUI status line with skip messages when
+                // auto-distill is disabled in config; only surface the
+                // interval-driven skips so users can see why it's silent.
+                if !reason.contains("auto disabled") {
+                    self.app
+                        .entries
+                        .push(ChatEntry::System(format!("[auto-distill skipped: {reason}]")));
+                }
+            }
+        }
+    }
+
+    /// 主事件循环：渲染 → 收事件 → 分发，直到 should_quit。
+    pub(crate) async fn run(&mut self) -> anyhow::Result<()> {
+        loop {
+            self.app.animation_frame = self.app.animation_frame.wrapping_add(1);
+            self.draw();
+
+            if let Some(ev) = self.rx.recv().await {
+                match self.handle_event(ev).await? {
+                    LoopFlow::Continue => continue,
+                    LoopFlow::Break => break,
+                    LoopFlow::CheckQuit => {}
+                }
+            }
+
+            if self.app.should_quit {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// 重绘（忽略绘制错误），对应原循环顶部与流式回调中的 `.ok()` 画法。
+    pub(crate) fn draw(&mut self) {
+        self.shared_terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .draw(|f| ui::render(f, &self.app))
+            .ok();
+    }
+
+    /// 重绘（`?` 传播错误），对应原面板消费后与 agent turn 前的画法。
+    pub(crate) fn draw_strict(&mut self) -> anyhow::Result<()> {
+        self.shared_terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .draw(|f| ui::render(f, &self.app))?;
+        Ok(())
+    }
+
+    async fn handle_event(&mut self, ev: Event) -> anyhow::Result<LoopFlow> {
+        match ev {
+            Event::Key(key) => self.handle_key_event(key).await,
+            Event::Mouse(mouse) => {
+                handle_mouse_event(&mut self.app, mouse);
+                Ok(LoopFlow::CheckQuit)
+            }
+        }
+    }
+
+    async fn handle_key_event(&mut self, key: KeyEvent) -> anyhow::Result<LoopFlow> {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.handle_ctrl_key(key);
+        }
+
+        if self.app.should_quit {
+            return Ok(LoopFlow::Break);
+        }
+
+        // While the changes panel is open, navigation keys drive
+        // the panel (scroll / switch view / close) and are NOT
+        // forwarded to the chat input or the agent turn.
+        if self.app.show_changes && self.handle_changes_panel_key(key) {
+            self.draw_strict()?;
+            return Ok(LoopFlow::Continue);
+        }
+
+        // Shift+Tab — 循环权限 preset（plan → build → auto → yolo），
+        // 与 `/mode <name>` 走同一条 Gate+Sandbox+Network 重建路径
+        // （对标 Codex `EscalationPermissions` 的运行时升级/降级；
+        // crossterm 把 Shift+Tab 报为 BackTab）。
+        if key.code == KeyCode::BackTab {
+            self.cycle_permission_preset();
+            return Ok(LoopFlow::Continue);
+        }
+
+        if let Some(user_input) = self.app.handle_key(key) {
+            // New turn: snap the transcript back to the tail so
+            // fresh output is visible rather than staying parked
+            // at a historical scroll offset.
+            self.app.chat_scroll = 0;
+            if self.app.should_quit {
+                return Ok(LoopFlow::Break);
+            }
+            match self.dispatch_user_input(&user_input).await? {
+                super::commands::InputFlow::Handled => Ok(LoopFlow::Continue),
+                super::commands::InputFlow::AgentTurn => {
+                    self.execute_turn(&user_input).await?;
+                    Ok(LoopFlow::CheckQuit)
+                }
+            }
+        } else {
+            Ok(LoopFlow::CheckQuit)
+        }
+    }
+
+    fn handle_ctrl_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('d') => {
+                self.app.should_quit = true;
+            }
+            KeyCode::Char('o') => {
+                self.toggle_changes_panel();
+            }
+            KeyCode::Char('g') | KeyCode::Char('G') => {
+                // Ctrl+Shift+G — toggle Git changes panel
+                // (only when Shift is also held)
+                if key.modifiers.contains(KeyModifiers::SHIFT) {
+                    self.toggle_changes_panel();
+                }
+            }
+            KeyCode::Char('v') => {
+                self.paste_from_clipboard();
+            }
+            _ => {}
+        }
+    }
+
+    /// 开关 changes 面板；打开时刷新数据并复位滚动，保证面板反映
+    /// 当前工作区而非过期快照。
+    fn toggle_changes_panel(&mut self) {
+        let opening = !self.app.show_changes;
+        self.app.show_changes = opening;
+        if opening {
+            // Refresh whichever view is active so the
+            // panel reflects the current working tree,
+            // not a stale snapshot.
+            self.app.diff_scroll = 0;
+            refresh_changes_view(&mut self.app, &self.agent);
+        }
+    }
+
+    fn paste_from_clipboard(&mut self) {
+        // 先尝试粘贴图片（截屏等二进制内容）
+        if let Some(image_path) = try_paste_clipboard_image() {
+            self.app
+                .entries
+                .push(ChatEntry::System(format!("[image pasted: {image_path}]")));
+            self.app.input = format!("read_image {{\"path\": \"{image_path}\"}}");
+            self.app.cursor_pos = self.app.input.len();
+        } else {
+            // 文本粘贴: 从系统剪贴板读入, 保留所有空格/缩进
+            let text = paste_text_from_clipboard();
+            if let Some(text) = text {
+                let trimmed = text.trim_end_matches('\n');
+                for ch in trimmed.chars() {
+                    self.app.input.insert(self.app.cursor_pos, ch);
+                    self.app.cursor_pos += ch.len_utf8();
+                }
+            }
+        }
+    }
+
+    /// changes 面板打开时的导航按键处理；返回 true 表示按键已被面板消费。
+    fn handle_changes_panel_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Up => {
+                if self.app.changes_view == ChangesView::Files {
+                    self.app.files_selected = self.app.files_selected.saturating_sub(1);
+                } else {
+                    self.app.diff_scroll = self.app.diff_scroll.saturating_sub(1);
+                }
+                true
+            }
+            KeyCode::Down => {
+                if self.app.changes_view == ChangesView::Files {
+                    let max = self.app.files_list.len().saturating_sub(1);
+                    if self.app.files_selected < max {
+                        self.app.files_selected += 1;
+                    }
+                } else {
+                    self.app.diff_scroll = self.app.diff_scroll.saturating_add(1);
+                }
+                true
+            }
+            KeyCode::PageUp => {
+                self.app.diff_scroll = self.app.diff_scroll.saturating_sub(10);
+                true
+            }
+            KeyCode::PageDown => {
+                self.app.diff_scroll = self.app.diff_scroll.saturating_add(10);
+                true
+            }
+            KeyCode::Home => {
+                if self.app.changes_view == ChangesView::Files {
+                    self.app.files_selected = 0;
+                } else {
+                    self.app.diff_scroll = 0;
+                }
+                true
+            }
+            KeyCode::End => {
+                if self.app.changes_view == ChangesView::Files {
+                    self.app.files_selected = self.app.files_list.len().saturating_sub(1);
+                } else {
+                    self.app.diff_scroll = self.app.diff_text.lines().count();
+                }
+                true
+            }
+            KeyCode::Tab => {
+                // Cycle Diff → Files → Log → Diff. Refresh the
+                // incoming view's data so it stays fresh.
+                self.app.changes_view = match self.app.changes_view {
+                    ChangesView::Diff => ChangesView::Files,
+                    ChangesView::Files => ChangesView::Log,
+                    ChangesView::Log => ChangesView::Diff,
+                };
+                self.app.diff_scroll = 0;
+                self.app.files_selected = 0;
+                refresh_changes_view(&mut self.app, &self.agent);
+                true
+            }
+            // `d` discards the highlighted file's changes in the
+            // Files view (Edit History per-file裁决). Tracked files
+            // restore to HEAD; untracked files are deleted. We do
+            // NOT touch the file in Diff/Log views — `d` there is
+            // inert so users don't lose work by mispressing while
+            // scrolling.
+            KeyCode::Char('d') if self.app.changes_view == ChangesView::Files => {
+                discard_selected_file(&mut self.app, &self.agent);
+                true
+            }
+            // `a` accepts the highlighted file (no-op, just clears
+            // the highlight by leaving the list — the file is
+            // kept as-is). Mirrors ZCode's accept/discard pair
+            // so users have a symmetric key binding.
+            KeyCode::Char('a') if self.app.changes_view == ChangesView::Files => {
+                // No-op: accept means "keep". We just move the
+                // selection down so the user can裁决 the next file.
+                let max = self.app.files_list.len().saturating_sub(1);
+                if self.app.files_selected < max {
+                    self.app.files_selected += 1;
+                }
+                true
+            }
+            KeyCode::Esc => {
+                self.app.show_changes = false;
+                true
+            }
+            KeyCode::Char('q') | KeyCode::Char('Q') => {
+                self.app.show_changes = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Shift+Tab：循环到下一个权限 preset 并应用。
+    fn cycle_permission_preset(&mut self) {
+        let presets = dtcloud_code_permission::ModePreset::all();
+        self.current_preset_idx = (self.current_preset_idx + 1) % presets.len();
+        let preset = presets[self.current_preset_idx];
+        self.apply_mode_preset(preset);
+        self.app.entries.push(ChatEntry::System(format!(
+            "模式已切换 → {} (Shift+Tab 循环)",
+            preset.label()
+        )));
+    }
+
+    /// 应用权限 preset：重建 Gate + Sandbox + NetworkSandbox 并挂到 agent。
+    /// Shift+Tab 与 `/mode <name>` 共用这条路径。
+    pub(crate) fn apply_mode_preset(&mut self, preset: dtcloud_code_permission::ModePreset) {
+        self.current_sandbox_mode = preset.sandbox;
+        let gate = build_gate(&self.config, self.yolo, preset, self.pause.clone());
+        let sb = crate::commands::build_sandbox_with_extras(
+            &self.config,
+            preset.sandbox,
+            &self.extra_dirs,
+        );
+        let net = build_network_sandbox(&self.config, preset.sandbox);
+        self.agent.set_permission_gate(gate);
+        self.agent.set_sandbox(sb);
+        self.agent.set_network_sandbox(net);
+    }
+
+    /// 跑一轮 agent turn 并在流式事件里推进活跃工具指示 + 重绘。
+    /// `/skill` 与普通输入共用这条路径。
+    pub(crate) async fn run_turn_with_ui(
+        &mut self,
+        input: &str,
+    ) -> anyhow::Result<Vec<ChatEntry>> {
+        let mut pending_tools = VecDeque::new();
+        let app = &mut self.app;
+        let shared_terminal = &self.shared_terminal;
+        run_agent_turn(&mut self.agent, input, |event| {
+            update_active_tool(app, &mut pending_tools, event);
+            shared_terminal
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .draw(|f| ui::render(f, app))
+                .ok();
+        })
+        .await
+    }
+
+    /// 执行一轮普通用户输入的 agent turn：Plan/Build 模式切换、
+    /// thinking 指示、逐轮统计摘要、状态栏刷新。
+    async fn execute_turn(&mut self, user_input: &str) -> anyhow::Result<()> {
+        self.draw_strict()?;
+
+        // Apply the current mode to the agent before running the turn:
+        // Plan mode hides write tools from the registry and augments the
+        // system prompt with a read-only constraint; Build mode restores
+        // the full registry and the original system prompt.
+        let plan_mode = self.app.mode.denies_writes();
+        if plan_mode {
+            self.agent
+                .set_tool_registry(std::sync::Arc::clone(&self.plan_registry));
+            let base_system_prompt = &self.base_system_prompt;
+            self.agent.set_system_prompt(format!(
+                "{base_system_prompt}\n\n\
+                 NOTE: You are in PLAN mode — read-only. Write-capable tools \
+                 (write_file, edit_file, move_file, bash) are not available. \
+                 Do not attempt to create, modify, or delete files. Investigate \
+                 using the read-only tools and report findings only."
+            ));
+            self.app.entries.push(ChatEntry::System(
+                "Plan mode: write tools hidden from the agent.".to_string(),
+            ));
+        } else {
+            self.agent
+                .set_tool_registry(std::sync::Arc::clone(&self.registry));
+            self.agent
+                .set_system_prompt(self.base_system_prompt.clone());
+        }
+
+        // Snapshot stats before the turn so we can compute
+        // per-turn deltas (rounds / tools / tokens / cache).
+        let (r0, t0, p0, c0, cache0) = self.agent.session_stats();
+        let turn_start = std::time::Instant::now();
+
+        // ── Thinking indicator ──
+        // Push a Thinking entry so the user sees "🤔 思考中..." with
+        // a live elapsed-time clock. The elapsed time is computed
+        // from start_time at render time, so it updates on every
+        // redraw. After run_agent_turn returns, the event loop
+        // will redraw with the correct elapsed time shown.
+        self.app.entries.push(ChatEntry::Thinking {
+            start_time: std::time::Instant::now(),
+        });
+        // Clear any active tool left over from a previous turn.
+        self.app.active_tool = None;
+
+        match self.run_turn_with_ui(user_input).await {
+            Ok(turn_result) => {
+                for entry in turn_result {
+                    self.app.entries.push(entry);
+                }
+                // Pipe tool outputs to bottom panel
+                capture_tool_outputs(&self.agent, &mut self.app);
+            }
+            Err(e) => {
+                self.app
+                    .entries
+                    .push(ChatEntry::System(format!("Error: {e}")));
+            }
+        }
+        self.app.active_tool = None;
+
+        // ── End thinking ──
+        // Remove the now-stale Thinking entry.
+        self.app
+            .entries
+            .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
+
+        // Post-turn summary line: deltas of rounds / tools /
+        // tokens / cache over this turn, plus elapsed time.
+        let (r1, t1, p1, c1, cache1) = self.agent.session_stats();
+        let prompt = r1.saturating_sub(r0);
+        let cache_hit = cache1.saturating_sub(cache0);
+        // Cache percentage = cached prompt tokens ÷ total prompt
+        // tokens billed this turn. DeepSeek bills the uncached
+        // portion at 0.1× but the hit ratio is what users
+        // recognize; report the raw hit share.
+        let cached_pct = prompt
+            .checked_div(prompt)
+            .map_or(0, |_| (cache_hit * 100 / prompt).min(100) as u8);
+        let turn_tokens = p1.saturating_sub(p0) + c1.saturating_sub(c0);
+        let turn_tools = t1.saturating_sub(t0);
+        self.app.entries.push(ChatEntry::Summary {
+            rounds: prompt,
+            tools: turn_tools,
+            duration: turn_start.elapsed(),
+            tokens: turn_tokens,
+            cached_pct,
+        });
+
+        self.app.recent_changes = self
+            .agent
+            .git_workflow
+            .as_ref()
+            .map(|wf| {
+                wf.log(20)
+                    .iter()
+                    .map(|e| format!("{} {}", e.sha, e.subject))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        // Refresh status-bar dynamic fields after the turn:
+        // accumulated token usage + git branch (commits may
+        // change branch via auto-commit workflow).
+        let (p, c) = self.agent.token_usage();
+        self.app.tokens_used = p.saturating_add(c);
+        refresh_git_branch(&mut self.app);
+        // Refresh task chain tree from registry after each turn.
+        self.app.refresh_task_tree();
+        Ok(())
+    }
+}

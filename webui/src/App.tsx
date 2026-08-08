@@ -21,6 +21,20 @@ const ChatPanel = lazy(() =>
   import("./components/chat/ChatPanel").then((m) => ({ default: m.ChatPanel }))
 );
 
+// 侧栏各面板的标题（查表替代嵌套三元）。
+const PANEL_TITLES: Record<SidebarPanelType, string> = {
+  explorer: "文件",
+  sessions: "会话",
+  skills: "技能",
+  search: "搜索",
+  git: "源代码管理",
+  rules: "规则",
+  memories: "记忆",
+  mcp: "插件",
+  tools: "工具",
+  settings: "设置",
+};
+
 // ── 侧边栏三态模式 ──
 // `full`    = ActivityBar + 侧栏内容都显示
 // `compact` = 只显示 ActivityBar(图标列),侧栏折叠
@@ -140,6 +154,11 @@ export function App() {
         e.preventDefault();
         setShowCommandPalette(true);
       }
+      // Ctrl+T 切换明暗主题（与命令面板里标注的快捷键一致）。
+      if (mod && e.key === "t") {
+        e.preventDefault();
+        toggleTheme();
+      }
       if (e.key === "Escape") {
         // Esc 优先级:先关命令面板,否则收起侧栏。
         if (showCommandPalette) {
@@ -151,7 +170,7 @@ export function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [handleNewSession, cycleSidebarMode, collapseSidebar, showCommandPalette]);
+  }, [handleNewSession, cycleSidebarMode, collapseSidebar, showCommandPalette, toggleTheme]);
 
   return (
     <ErrorBoundary>
@@ -187,15 +206,7 @@ export function App() {
             >
               <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
                 <span className="text-xs font-semibold uppercase tracking-wide text-content-3">
-                  {sidebar.panel === "explorer" ? "文件" :
-                   sidebar.panel === "sessions" ? "会话" :
-                   sidebar.panel === "skills" ? "技能" :
-                   sidebar.panel === "search" ? "搜索" :
-                   sidebar.panel === "git" ? "源代码管理" :
-                   sidebar.panel === "rules" ? "规则" :
-                   sidebar.panel === "memories" ? "记忆" :
-                   sidebar.panel === "mcp" ? "插件" :
-                   sidebar.panel === "tools" ? "工具" : "设置"}
+                  {PANEL_TITLES[sidebar.panel]}
                 </span>
                 <button
                   onClick={collapseSidebar}

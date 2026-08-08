@@ -14,7 +14,7 @@
 
 use crate::modes::SandboxMode;
 use dtcloud_code_core::network::NetworkSandbox;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use std::str::FromStr;
 
@@ -351,19 +351,19 @@ fn contains_bare_network_client(cmd: &str) -> bool {
 /// host became `example.com | sh`, swallowing the shell-injection tail into
 /// the matched token (the host compare then over-rejects because no allowlist
 /// entry matches, but the intent of "the URL stops here" is violated).
-static URL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'`";|&(){}]+"#).expect("URL_RE"));
+static URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\b[a-z][a-z0-9+.\-]*://[^\s<>'`";|&(){}]+"#).expect("URL_RE"));
 
 /// Matches a known ssh-style client keyword anywhere in the command (word
 /// boundary on both sides so `scp` doesn't match inside `myscript.sh`).
-static SSH_CLIENT_RE: Lazy<Regex> = Lazy::new(|| {
+static SSH_CLIENT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[\s;|&(/])(?:ssh|scp|rsync|sftp)\b").expect("SSH_CLIENT_RE")
 });
 
 /// Matches a git subcommand that commonly implies network transport
 /// (`git clone|pull|push|fetch|remote|archive|ls-remote`) — used as a gate before scanning for
 /// `user@host` shorthand (the `git@github.com:repo` ssh-transport form).
-static GIT_SSH_RE: Lazy<Regex> = Lazy::new(|| {
+static GIT_SSH_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[\s;|&])git\s+(?:clone|pull|push|fetch|remote|archive|ls-remote)\b")
         .expect("GIT_SSH_RE")
 });
@@ -371,8 +371,8 @@ static GIT_SSH_RE: Lazy<Regex> = Lazy::new(|| {
 /// `user@host` — captures (1) user, (2) host. Applied only when a network
 /// client keyword is present, so email addresses in unrelated commands don't
 /// false-positive.
-static USER_HOST_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"([A-Za-z0-9_][\w.-]*)@([A-Za-z0-9][\w.-]+)").expect("USER_HOST_RE"));
+static USER_HOST_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([A-Za-z0-9_][\w.-]*)@([A-Za-z0-9][\w.-]+)").expect("USER_HOST_RE"));
 
 /// Network clients whose presence in a command, even without a parseable URL,
 /// indicates egress intent. Used only by the `Disabled` backstop.

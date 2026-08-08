@@ -130,12 +130,6 @@ pub async fn terminal_write(id: u32, data: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 调整终端大小（占位——tokio::process 不支持 PTY resize）。
-#[tauri::command]
-pub async fn terminal_resize(_id: u32, _cols: u16, _rows: u16) -> Result<(), String> {
-    Ok(())
-}
-
 /// 关闭终端。
 #[tauri::command]
 pub async fn terminal_kill(id: u32) -> Result<(), String> {

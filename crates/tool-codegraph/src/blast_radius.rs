@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -276,8 +276,8 @@ fn extract_local_imports(line: &str, ext: &str) -> Vec<String> {
     deps
 }
 
-static JS_IMPORT_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).expect("valid static regex literal"));
+static JS_IMPORT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"['"](\.{1,2}/.+?)['"]"#).expect("valid static regex literal"));
 
 #[cfg(test)]
 mod tests {

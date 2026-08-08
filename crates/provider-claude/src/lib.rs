@@ -13,6 +13,7 @@
 use std::time::Duration;
 
 use dtcloud_code_core::error::{CoreError, Result};
+use dtcloud_code_core::util::base64_encode;
 use dtcloud_code_core::message::{Message, Role};
 use dtcloud_code_core::provider::{
     strip_model_date_suffix, Chunk, Provider, ProviderConfig, Request,
@@ -325,31 +326,6 @@ fn resolve_image_for_claude(path: &str) -> Option<(String, String)> {
         }
     };
     Some((media_type, base64_encode(&bytes)))
-}
-
-/// 最小 base64 编码（与 provider-openai 共享逻辑；Claude crate 独立一份避免跨 crate 依赖）。
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
 }
 
 impl Provider for ClaudeProvider {

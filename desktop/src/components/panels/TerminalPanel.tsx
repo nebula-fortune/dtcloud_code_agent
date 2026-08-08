@@ -1,12 +1,11 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Terminal } from "xterm";
-import { FitAddon } from "xterm-addon-fit";
-import "xterm/css/xterm.css";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
 import {
   tauriTerminalCreate,
   tauriTerminalWrite,
-  tauriTerminalResize,
   tauriTerminalKill,
   onTerminalOutput,
 } from "../../lib/tauri";
@@ -75,9 +74,6 @@ export function TerminalPanel() {
       .then((ptyId) => {
         term.onData((data) => {
           tauriTerminalWrite(ptyId, data).catch(() => {});
-        });
-        term.onResize(({ cols, rows }) => {
-          tauriTerminalResize(ptyId, cols, rows).catch(() => {});
         });
         instancesRef.current.set(ptyId, { id: ptyId, term, fitAddon, element });
         setTabIds((prev) => [...prev, ptyId]);

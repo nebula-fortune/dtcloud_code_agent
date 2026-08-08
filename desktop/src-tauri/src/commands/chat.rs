@@ -118,9 +118,13 @@ pub async fn chat_send(
                 .find(|p| p.name.to_lowercase().contains(&args.to_lowercase()));
             match found {
                 Some(p) => {
-                    // 更新环境变量
-                    std::env::set_var("DTCLOUD_DEFAULT_MODEL", &p.name);
-                    let text = format!("✅ 已切换到模型: **{}** ({})", p.name, p.kind);
+                    // 此前这里只 set_var("DTCLOUD_DEFAULT_MODEL")，但全仓无任何消费方，
+                    // 属于死代码已删除。桌面端真正持久化切换走设置面板的 switch_model，
+                    // 这里只提示用户去设置面板操作，不再假装切换成功。
+                    let text = format!(
+                        "模型 `{}` ({}) 可用。请在设置面板中选择它以完成切换。",
+                        p.name, p.kind
+                    );
                     let _ = app.emit(
                         "chat-event",
                         ToolEvent {

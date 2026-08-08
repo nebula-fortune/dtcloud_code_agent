@@ -47,8 +47,19 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
 
   useEffect(() => {
     reload();
-    const t = setInterval(reload, 10_000);
-    return () => clearInterval(t);
+    // Pause polling while the tab is hidden (background/minimized) and
+    // re-fetch immediately when it becomes visible again.
+    const t = setInterval(() => {
+      if (!document.hidden) void reload();
+    }, 10_000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) void reload();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [reload, refreshKey]);
 
   return (

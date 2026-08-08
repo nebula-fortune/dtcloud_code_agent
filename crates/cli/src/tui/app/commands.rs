@@ -1,0 +1,966 @@
+//! TUI slash 命令与本地 shell 命令处理（`impl TuiRuntime`）。
+//!
+//! 每个 handler 对应原 `run_tui` 巨型函数中的一个 `continue` 分支；
+//! `dispatch_user_input` 保持原有的守卫顺序与语义，未命中的输入
+//! 返回 `InputFlow::AgentTurn` 交给 agent turn 执行。
+
+use super::runtime::TuiRuntime;
+use crate::tui::app_config::{build_background_agent, refresh_git_branch, WEBUI_HANDLE};
+use crate::tui::state::ChatEntry;
+use crate::webui;
+use std::sync::Arc;
+
+/// `dispatch_user_input` 的结果：输入已被命令 handler 消费，
+/// 或应当作为普通 prompt 进入 agent turn。
+pub(crate) enum InputFlow {
+    Handled,
+    AgentTurn,
+}
+
+/// git 工作流命令（/undo /diff /changes /discard）的守卫条件，
+/// 与原巨型函数中的 `if` 完全一致（注意 `&&` 优先于 `||`）。
+fn is_git_command(user_input: &str) -> bool {
+    user_input.starts_with('/')
+        && matches!(user_input, "/undo" | "/diff" | "/changes" | "/discard")
+        || user_input.starts_with("/discard ")
+}
+
+/// 通用 slash 命令块的守卫条件，与原巨型函数中的排除列表完全一致。
+fn is_generic_slash_command(user_input: &str) -> bool {
+    user_input.starts_with('/')
+        && user_input != "/new"
+        && !user_input.starts_with("/sidebar ")
+        && user_input != "/sidebar"
+        && !user_input.starts_with("/mode ")
+        && user_input != "/mode"
+        && !user_input.starts_with("/add-dir ")
+        && user_input != "/add-dir"
+        && !user_input.starts_with("/skill ")
+        && user_input != "/skill"
+        && !user_input.starts_with("/webui ")
+        && user_input != "/webui"
+        && !user_input.starts_with("/discard ")
+        && user_input != "/discard"
+        && !user_input.starts_with("/resume ")
+        && user_input != "/resume"
+        && user_input != "/sessions"
+        && !user_input.starts_with("/loop")
+        && !user_input.starts_with("/app")
+        && !user_input.starts_with("/usage")
+        && !user_input.starts_with("/route")
+        && !user_input.starts_with("/model")
+        && !matches!(user_input, "/undo" | "/diff" | "/changes")
+}
+
+impl TuiRuntime {
+    /// 分发一次提交的用户输入。守卫顺序与原 `run_tui` 的 if 链一致。
+    pub(crate) async fn dispatch_user_input(
+        &mut self,
+        user_input: &str,
+    ) -> anyhow::Result<InputFlow> {
+        // `/new` — abandon the current session and start a
+        // fresh one. Mints a new session id, resets the
+        // agent's in-memory + system prompt, clears the
+        // transcript, and rewrites the project pointer so the
+        // next launch resumes THIS new conversation instead
+        // of the old one.
+        if user_input == "/new" {
+            self.cmd_new_session();
+            return Ok(InputFlow::Handled);
+        }
+
+        // `!cmd` — local shell (对标参仓 `services.rs` `handle_local_shell`).
+        // Execute the command directly, WITHOUT going through the agent.
+        if let Some(cmd) = user_input.strip_prefix('!') {
+            self.cmd_local_shell(cmd).await;
+            return Ok(InputFlow::Handled);
+        }
+
+        // `/sidebar [full|compact|hidden|toggle]` — 设置或切换侧边栏状态。
+        // 空参数或 toggle/cycle 等价于 Ctrl+B 三态循环。
+        // 立即落盘 `~/.dtcloud-code/ui-state.json`,与 Ctrl+B / 鼠标点击同一路径。
+        if user_input == "/sidebar" || user_input.starts_with("/sidebar ") {
+            self.cmd_sidebar(user_input);
+            return Ok(InputFlow::Handled);
+        }
+
+        // `/mode` — runtime hot-switch of sandbox+approval.
+        // Handled before the generic slash block because (a) it
+        // takes an argument and (b) it rebuilds Gate+Sandbox via
+        // the permission crate directly (the build_* helpers in
+        // commands/mod.rs are private).
+        if user_input == "/mode" || user_input.starts_with("/mode ") {
+            self.cmd_mode(user_input);
+            return Ok(InputFlow::Handled);
+        }
+
+        // `/add-dir <path>` — runtime add of a writable dir.
+        // Mirrors the chat REPL handler; canonicalise + dedupe
+        // + rebuild sandbox with current preset preserved.
+        if user_input == "/add-dir" || user_input.starts_with("/add-dir ") {
+            self.cmd_add_dir(user_input);
+            return Ok(InputFlow::Handled);
+        }
+
+        // Handle `/skill` — list and invoke skills (对标参仓 skill 菜单 UI).
+        if user_input == "/skill" || user_input.starts_with("/skill ") {
+            self.cmd_skill(user_input).await;
+            return Ok(InputFlow::Handled);
+        }
+
+        // Handle `/webui` — start/stop the in-process webui
+        // server (对标参仓 AtomCode `/webui`)。Starts a
+        // background axum task sharing the same provider and
+        // registry as the TUI agent, with a one-time auth token.
+        if user_input == "/webui" || user_input.starts_with("/webui ") {
+            self.cmd_webui(user_input).await;
+            return Ok(InputFlow::Handled);
+        }
+
+        if is_git_command(user_input) {
+            self.cmd_git(user_input).await;
+            return Ok(InputFlow::Handled);
+        }
+
+        // Generic slash commands not yet handled above.
+        if is_generic_slash_command(user_input) {
+            self.cmd_generic_slash(user_input).await;
+            return Ok(InputFlow::Handled);
+        }
+
+        Ok(InputFlow::AgentTurn)
+    }
+
+    fn cmd_new_session(&mut self) {
+        let new_id = dtcloud_code_core::session_store::new_session_id();
+        self.agent.set_session_id(new_id.clone());
+        self.agent.clear_session();
+        self.app.entries.clear();
+        let _ = dtcloud_code_core::session_store::save_last_session(&self.project_key, &new_id);
+        self.app
+            .entries
+            .push(ChatEntry::System("已开启新会话".to_string()));
+    }
+
+    async fn cmd_local_shell(&mut self, cmd: &str) {
+        let cmd = cmd.trim();
+        if !cmd.is_empty() {
+            self.app
+                .entries
+                .push(ChatEntry::System(format!("$ {cmd}")));
+            match tokio::process::Command::new("sh")
+                .arg("-c")
+                .arg(cmd)
+                .output()
+                .await
+            {
+                Ok(output) => {
+                    if !output.stdout.is_empty() {
+                        let s = String::from_utf8_lossy(&output.stdout);
+                        self.app
+                            .entries
+                            .push(ChatEntry::System(s.trim_end().to_string()));
+                    }
+                    if !output.stderr.is_empty() {
+                        let s = String::from_utf8_lossy(&output.stderr);
+                        self.app.entries.push(ChatEntry::System(format!(
+                            "\x1b[31m{}\x1b[0m",
+                            s.trim_end()
+                        )));
+                    }
+                    if !output.status.success() {
+                        self.app.entries.push(ChatEntry::System(format!(
+                            "\x1b[31mexit code: {}\x1b[0m",
+                            output.status
+                        )));
+                    }
+                }
+                Err(e) => {
+                    self.app
+                        .entries
+                        .push(ChatEntry::System(format!("\x1b[31m命令错误: {e}\x1b[0m")));
+                }
+            }
+        }
+    }
+
+    fn cmd_sidebar(&mut self, user_input: &str) {
+        let args = user_input.strip_prefix("/sidebar").unwrap_or("").trim();
+        let new_mode = match args {
+            "" | "toggle" => self.app.sidebar_mode.toggle(),
+            "cycle" => self.app.sidebar_mode.cycle(),
+            "full" | "show" | "on" => crate::tui::state::SidebarMode::Full,
+            "compact" | "icon" => crate::tui::state::SidebarMode::Compact,
+            "hidden" | "hide" | "off" => crate::tui::state::SidebarMode::Hidden,
+            "status" => self.app.sidebar_mode, // 不切换,只显示当前状态
+            _ => {
+                self.app.entries.push(ChatEntry::System(
+                    "\x1b[33m用法: /sidebar [full|compact|hidden|toggle|status]\x1b[0m"
+                        .to_string(),
+                ));
+                return;
+            }
+        };
+        if args != "status" {
+            self.app.set_sidebar_mode(new_mode);
+        }
+        self.app
+            .entries
+            .push(ChatEntry::System(format!("侧边栏:{}", new_mode.label())));
+    }
+
+    fn cmd_mode(&mut self, user_input: &str) {
+        let args = user_input.strip_prefix("/mode").unwrap_or("").trim();
+        match dtcloud_code_permission::parse_mode_command(args) {
+            Ok(Some(preset)) => {
+                self.current_preset_idx = dtcloud_code_permission::ModePreset::all()
+                    .iter()
+                    .position(|p| p.name == preset.name)
+                    .unwrap_or(self.current_preset_idx);
+                self.apply_mode_preset(preset);
+                self.app.entries.push(ChatEntry::System(format!(
+                    "模式已切换 → {}",
+                    preset.label()
+                )));
+            }
+            Ok(None) => {
+                self.app.entries.push(ChatEntry::System(
+                    dtcloud_code_permission::ModePreset::help_text(),
+                ));
+            }
+            Err(msg) => {
+                self.app.entries.push(ChatEntry::System(msg));
+            }
+        }
+    }
+
+    fn cmd_add_dir(&mut self, user_input: &str) {
+        let args = user_input.strip_prefix("/add-dir").unwrap_or("").trim();
+        if args.is_empty() {
+            let mut msg = String::from("额外可写目录:");
+            if self.extra_dirs.is_empty() {
+                msg.push_str("\n  (无)");
+            } else {
+                for p in &self.extra_dirs {
+                    msg.push_str(&format!("\n  - {}", p.display()));
+                }
+            }
+            msg.push_str("\n用法: /add-dir <path>");
+            self.app.entries.push(ChatEntry::System(msg));
+        } else {
+            let candidate = std::path::PathBuf::from(args);
+            if !candidate.exists() {
+                self.app
+                    .entries
+                    .push(ChatEntry::System(format!("路径不存在: {args}")));
+            } else if !candidate.is_dir() {
+                self.app
+                    .entries
+                    .push(ChatEntry::System(format!("不是目录: {args}")));
+            } else {
+                match candidate.canonicalize() {
+                    Ok(canonical) => {
+                        if self.extra_dirs.contains(&canonical) {
+                            self.app.entries.push(ChatEntry::System(format!(
+                                "已在额外目录列表中: {}",
+                                canonical.display()
+                            )));
+                        } else {
+                            self.extra_dirs.push(canonical.clone());
+                            let sb = crate::commands::build_sandbox_with_extras(
+                                &self.config,
+                                self.current_sandbox_mode,
+                                &self.extra_dirs,
+                            );
+                            self.agent.set_sandbox(sb);
+                            self.app.entries.push(ChatEntry::System(format!(
+                                "已添加额外可写目录 → {} ({} 个额外目录)",
+                                canonical.display(),
+                                self.extra_dirs.len()
+                            )));
+                        }
+                    }
+                    Err(e) => {
+                        self.app
+                            .entries
+                            .push(ChatEntry::System(format!("canonicalize 失败: {e}")));
+                    }
+                }
+            }
+        }
+    }
+
+    async fn cmd_skill(&mut self, user_input: &str) {
+        let args = user_input.strip_prefix("/skill").unwrap_or("").trim();
+        let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+        registry.load_all();
+        if args.is_empty() {
+            let skills = registry.user_invocable();
+            if skills.is_empty() {
+                self.app
+                    .entries
+                    .push(ChatEntry::System("No skills installed.".to_string()));
+            } else {
+                let mut msg = String::from("\x1b[1;36mAvailable skills:\x1b[0m");
+                for s in &skills {
+                    let hint = s.argument_hint.as_deref().unwrap_or("");
+                    let hint_fmt = if hint.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" \x1b[33m[{hint}]\x1b[0m")
+                    };
+                    msg.push_str(&format!(
+                        "\n  \x1b[1;33m/skill {}\x1b[0m{}  —  {}",
+                        s.name, hint_fmt, s.description
+                    ));
+                }
+                msg.push_str("\n\x1b[90m  Usage: /skill <name> [arguments]\x1b[0m");
+                self.app.entries.push(ChatEntry::System(msg));
+            }
+            return;
+        }
+        // Parse name and optional arguments.
+        let (name, skill_args) = match args.find(' ') {
+            Some(pos) => (&args[..pos], args[pos + 1..].trim()),
+            None => (args, ""),
+        };
+        // /skill 在 run() 之外执行，需手动纳入 SESSION_ID
+        // task_local 作用域，使 `${CLAUDE_SESSION_ID}` 读到当前会话。
+        let skill_sid = self.agent.session_id().to_string();
+        match dtcloud_code_core::SESSION_ID
+            .scope(skill_sid, registry.resolve_async(name, skill_args))
+            .await
+        {
+            Some(resolved) => {
+                let desc = registry
+                    .get(name)
+                    .map(|s| s.description.as_str())
+                    .unwrap_or("");
+                self.app.entries.push(ChatEntry::System(format!(
+                    "\x1b[1;36mRunning skill: {}\x1b[0m  {}",
+                    name, desc
+                )));
+                // Thinking indicator for skill execution
+                self.app.entries.push(ChatEntry::Thinking {
+                    start_time: std::time::Instant::now(),
+                });
+                // Run the resolved template through the agent.
+                match self.run_turn_with_ui(&resolved).await {
+                    Ok(turn_result) => {
+                        for entry in turn_result {
+                            self.app.entries.push(entry);
+                        }
+                    }
+                    Err(e) => {
+                        self.app
+                            .entries
+                            .push(ChatEntry::System(format!("Error: {e}")));
+                    }
+                }
+                // End thinking for skill
+                self.app
+                    .entries
+                    .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
+                // Refresh git branch after the turn.
+                refresh_git_branch(&mut self.app);
+            }
+            None => {
+                let available: Vec<String> = registry
+                    .list()
+                    .iter()
+                    .map(|s| format!("  {} — {}", s.name, s.description))
+                    .collect();
+                if available.is_empty() {
+                    self.app.entries.push(ChatEntry::System(format!(
+                        "skill '{}' not found. No skills loaded.",
+                        name
+                    )));
+                } else {
+                    self.app.entries.push(ChatEntry::System(format!(
+                        "skill '{}' not found. Available:\n{}",
+                        name,
+                        available.join("\n")
+                    )));
+                }
+            }
+        }
+    }
+
+    async fn cmd_webui(&mut self, user_input: &str) {
+        let args = user_input.strip_prefix("/webui").unwrap_or("").trim();
+        if args.eq_ignore_ascii_case("stop") || args.eq_ignore_ascii_case("off") {
+            // Stop the running webui server.
+            let mut handle = WEBUI_HANDLE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(h) = handle.take() {
+                h.abort();
+                webui::clear_token();
+                self.app
+                    .entries
+                    .push(ChatEntry::System("webui server stopped.".to_string()));
+            } else {
+                self.app
+                    .entries
+                    .push(ChatEntry::System("No webui server running.".to_string()));
+            }
+            return;
+        }
+
+        // Check if already running.
+        {
+            let handle = WEBUI_HANDLE.lock().unwrap_or_else(|e| e.into_inner());
+            if handle.is_some() {
+                self.app.entries.push(ChatEntry::System(
+                    "\x1b[33mwebui server is already running. Use /webui stop to stop it first.\x1b[0m".to_string(),
+                ));
+                return;
+            }
+        }
+
+        // Start the webui server.
+        let token = webui::generate_token();
+        let state = {
+            // Build a per-session agent factory + pool
+            // (multi-session: each X-Session-Id gets its
+            // own agent). Mirrors `serve()`.
+            // NOTE: web-served turns use a non-interactive gate (ask ⇒ deny),
+            // consistent with `serve()`. Interactive TUI approvals do not apply
+            // to the HTTP surface. The TUI's own chat agent is unaffected.
+            let factory = Arc::new(crate::commands::serve::ServeAgentFactory {
+                provider: self.provider.clone(),
+                registry: self.registry.clone(),
+                config: Arc::new(self.config.clone()),
+                system_prompt: self.base_system_prompt.clone(),
+                yolo: self.yolo,
+                max_steps: self.webui_max_steps,
+                max_subagent_depth: self.webui_max_subagent_depth,
+                context_window: self.webui_context_window,
+                auto_mode: false,
+                quota_log: Arc::clone(&self.quota_log),
+                capability_candidates: Vec::new(),
+                capability_log: None,
+            });
+            let manager = Arc::new(
+                dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),
+            );
+            crate::commands::serve::AppState {
+                manager,
+                registry: self.registry.clone(),
+                config: Arc::new(self.config.clone()),
+            }
+        };
+
+        let router = crate::commands::serve::build_app(state);
+        // Use a default webui port (different from serve's 8787).
+        let bind_addr: std::net::SocketAddr = "127.0.0.1:18787".parse().expect("static addr");
+        let listener = match tokio::net::TcpListener::bind(bind_addr).await {
+            Ok(l) => l,
+            Err(e) => {
+                webui::clear_token();
+                self.app.entries.push(ChatEntry::System(format!(
+                    "\x1b[31mFailed to start webui server: {e}\x1b[0m"
+                )));
+                return;
+            }
+        };
+        let actual_port = match listener.local_addr() {
+            Ok(a) => a.port(),
+            Err(e) => {
+                webui::clear_token();
+                self.app.entries.push(ChatEntry::System(format!(
+                    "\x1b[31mFailed to start webui server: {e}\x1b[0m"
+                )));
+                return;
+            }
+        };
+        let handle = tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, router).await {
+                eprintln!("webui server error: {e}");
+            }
+        });
+        *WEBUI_HANDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        let url = format!("http://127.0.0.1:{actual_port}/?token={token}");
+        // Open the browser (best-effort; fails silently in
+        // headless / SSH environments).
+        webui::open_browser(&url);
+        self.app.entries.push(ChatEntry::System(format!(
+            "\x1b[1;36mwebui server started\x1b[0m  \x1b[33m{url}\x1b[0m"
+        )));
+        self.app.entries.push(ChatEntry::System(
+            "Use /webui stop to stop the server.".to_string(),
+        ));
+    }
+
+    async fn cmd_git(&mut self, user_input: &str) {
+        let handled = match user_input {
+            "/undo" => match self.agent.git_workflow.clone() {
+                Some(wf) => tokio::task::spawn_blocking(move || wf.undo())
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "无可回退（已在仓库根节点）".to_string()),
+                None => "无可回退（已在仓库根节点）".to_string(),
+            },
+            "/diff" => {
+                let d = match self.agent.git_workflow.clone() {
+                    Some(wf) => tokio::task::spawn_blocking(move || wf.diff())
+                        .await
+                        .unwrap_or_default(),
+                    None => String::new(),
+                };
+                if d.trim().is_empty() {
+                    "Working tree clean — no diff vs HEAD.".to_string()
+                } else {
+                    d
+                }
+            }
+            "/changes" => {
+                let log = match self.agent.git_workflow.clone() {
+                    Some(wf) => tokio::task::spawn_blocking(move || wf.log(20))
+                        .await
+                        .unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                if log.is_empty() {
+                    "No auto-commits yet.".to_string()
+                } else {
+                    log.iter()
+                        .map(|e| format!("{} {}", e.sha, e.subject))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+            }
+            // `/discard` (no arg): list changed files so the
+            // user can pick one. `/discard <path>`: per-file
+            // revert to HEAD (Edit History 档A).
+            s if s == "/discard" || s.starts_with("/discard ") => {
+                let arg = s.strip_prefix("/discard").unwrap_or("").trim();
+                let wf_opt = self.agent.git_workflow.clone();
+                if arg.is_empty() {
+                    let list = match wf_opt {
+                        Some(wf) => tokio::task::spawn_blocking(move || wf.changed_files())
+                            .await
+                            .unwrap_or_default(),
+                        None => Vec::new(),
+                    };
+                    if list.is_empty() {
+                        "工作区与 HEAD 一致（无文件可 discard）。".to_string()
+                    } else {
+                        let mut out =
+                            String::from("当前与 HEAD 有差异的文件（/discard <path> 回滚单文件）:");
+                        for p in &list {
+                            out.push_str("\n  ");
+                            out.push_str(p);
+                        }
+                        out
+                    }
+                } else {
+                    let path = std::path::PathBuf::from(arg);
+                    match wf_opt {
+                        Some(wf) => {
+                            let res =
+                                tokio::task::spawn_blocking(move || wf.discard_file(&path))
+                                    .await
+                                    .unwrap_or_else(|e| Err(e.to_string()));
+                            match res {
+                                Ok(msg) => msg,
+                                Err(e) => format!("[discard failed: {e}]"),
+                            }
+                        }
+                        None => "git workflow 未配置.".to_string(),
+                    }
+                }
+            }
+            // All commands entering this block are guarded
+            // by the `if` above — this is a defensive
+            // fallback in case the two lists drift.
+            _ => format!("[未知命令: {user_input}]"),
+        };
+        self.app.entries.push(ChatEntry::System(handled));
+    }
+
+    async fn cmd_generic_slash(&mut self, user_input: &str) {
+        let result = match user_input {
+            "/help" | "/h" => Self::help_text(),
+            "/clear" => {
+                self.agent.clear_session();
+                self.app.entries.clear();
+                "对话已清除。".to_string()
+            }
+            "/cost" => {
+                let (p, c) = self.agent.token_usage();
+                let total = p + c;
+                format!("Token 使用: {} prompt + {} completion = {} 总计", p, c, total)
+            }
+            s if s == "/context" || s == "/compact" => {
+                if s == "/compact" {
+                    let result = self.agent.compact_session().await;
+                    match result {
+                        Ok(folded) => {
+                            if folded == 0 {
+                                "没有可压缩的消息（消息太少或已是摘要）。".to_string()
+                            } else {
+                                let (msgs, tokens) = self.agent.context_stats();
+                                format!(
+                                    "已压缩 {folded} 条消息。当前: {msgs} 消息 / ~{tokens} tokens"
+                                )
+                            }
+                        }
+                        Err(e) => format!("\x1b[31m压缩失败: {e}\x1b[0m"),
+                    }
+                } else {
+                    let count = self.agent.session().messages().len();
+                    format!("当前会话: {} 条消息", count)
+                }
+            }
+            "/sessions" => {
+                let sessions =
+                    tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
+                        .await
+                        .unwrap_or_default();
+                if sessions.is_empty() {
+                    "没有保存的会话。".to_string()
+                } else {
+                    let mut msg =
+                        format!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
+                    for s in &sessions {
+                        let title = if s.title.is_empty() {
+                            &s.preview
+                        } else {
+                            &s.title
+                        };
+                        msg.push_str(&format!(
+                            "\n  \x1b[36m{}\x1b[0m  [{} msg]  {}",
+                            s.id.chars().take(16).collect::<String>(),
+                            s.message_count,
+                            title.chars().take(60).collect::<String>(),
+                        ));
+                    }
+                    msg
+                }
+            }
+            s if s == "/loop" || s.starts_with("/loop ") => self.cmd_loop(s),
+            s if s == "/route" || s.starts_with("/route ") => self.cmd_route(s),
+            s if s == "/model" || s.starts_with("/model ") => self.cmd_model(s),
+            "/app" => {
+                let port = 18787u16;
+                let ip = super::detect_local_ip();
+                let url = format!("http://{ip}:{port}");
+                format!(
+                    "\x1b[1;36m♻ 移动端访问\x1b[0m\n  {url}\n  确保手机和电脑在同一局域网，在手机浏览器中打开。\n  如果 serve 未启动，请运行 /webui。"
+                )
+            }
+            s if s == "/usage" || s.starts_with("/usage ") => self.cmd_usage(),
+            s if s.starts_with("/resume ") => self.cmd_resume(s).await,
+            s if s.starts_with("/distill") => self.cmd_distill(s),
+            s if s.starts_with("/bg ") => self.cmd_bg(s),
+            s if s.starts_with("/plugin") => Self::cmd_plugin(s),
+            s if s.starts_with("/image") => Self::cmd_image(s),
+            "/" => Self::slash_menu_text(),
+            _ => {
+                format!(
+                    "\x1b[33m未知命令: {}\x1b[0m\n输入 /help 查看可用命令",
+                    user_input
+                )
+            }
+        };
+        self.app.entries.push(ChatEntry::System(result));
+    }
+
+    fn help_text() -> String {
+        let mut msg = String::from("\x1b[1m斜杠命令:\x1b[0m\n");
+        msg.push_str("  /help, /h        — 显示帮助\n");
+        msg.push_str("  /new              — 新会话\n");
+        msg.push_str("  /clear            — 清空对话历史\n");
+        msg.push_str("  /undo             — 撤销上一次自动提交\n");
+        msg.push_str("  /diff             — 查看工作区差异\n");
+        msg.push_str("  /changes          — 查看自动提交历史\n");
+        msg.push_str("  /discard [path]   — 逐文件回滚\n");
+        msg.push_str("  /mode [name]      — 切换执行模式 (plan/build/auto/yolo，Shift+Tab 循环)\n");
+        msg.push_str("  /agent [name]     — 切换 agent identity\n");
+        msg.push_str("  /plan [task]      — Plan/Build 双主代理\n");
+        msg.push_str("  /model [name|auto] — 切换模型 (/model auto 自动路由)\n");
+        msg.push_str("  /route [auto|off]   — 模型自动路由开关\n");
+        msg.push_str("  /effort [level]   — 切换 reasoning 强度\n");
+        msg.push_str("  /add-dir [path]   — 添加额外可写目录\n");
+        msg.push_str("  /cost             — 显示 token 统计\n");
+        msg.push_str("  /usage            — 显示 quota 使用量\n");
+        msg.push_str("  /compact          — 手动上下文压缩\n");
+        msg.push_str("  /distill [focus]  — 后台打包 skill\n");
+        msg.push_str("  /skill [name] [args] — 调用 skill 模板\n");
+        msg.push_str("  /webui            — 启动 web UI\n");
+        msg.push_str("  /app              — 显示移动端同步地址\n");
+        msg.push_str("  /sessions         — 列出已保存的会话\n");
+        msg.push_str("  /resume <id>      — 恢复指定会话\n");
+        msg.push_str("  /loop <prompt>    — 循环执行任务\n");
+        msg.push_str("  /bg <prompt>     — 后台执行任务\n");
+        msg.push_str("  /plugin <action>  — 管理插件\n");
+        msg.push_str("  /quit, /q         — 退出");
+        msg
+    }
+
+    fn slash_menu_text() -> String {
+        let mut msg = String::from("\x1b[1;36m可用斜杠命令:\x1b[0m\n");
+        msg.push_str("  /help           — 显示完整帮助\n");
+        msg.push_str("  /new            — 新会话\n");
+        msg.push_str("  /clear          — 清空对话历史\n");
+        msg.push_str("  /undo           — 撤销上一次自动提交\n");
+        msg.push_str("  /diff           — 查看工作区差异\n");
+        msg.push_str("  /changes        — 查看自动提交历史\n");
+        msg.push_str("  /discard [path] — 逐文件回滚\n");
+        msg.push_str("  /mode [name]    — 切换执行模式\n");
+        msg.push_str("  /agent [name]   — 切换 agent 身份\n");
+        msg.push_str("  /plan [task]    — Plan/Build 双主代理\n");
+        msg.push_str("  /model [name]   — 切换模型\n");
+        msg.push_str("  /effort [level] — 调整 reasoning 强度\n");
+        msg.push_str("  /add-dir [path] — 添加可写目录\n");
+        msg.push_str("  /skill [name]   — 列出/调用 skill\n");
+        msg.push_str("  /sessions       — 列出会话\n");
+        msg.push_str("  /resume <id>    — 恢复会话\n");
+        msg.push_str("  /loop <prompt>  — 循环执行任务\n");
+        msg.push_str("  /distill [focus]— 提炼 skill\n");
+        msg.push_str("  /compact        — 压缩上下文\n");
+        msg.push_str("  /cost           — token 统计\n");
+        msg.push_str("  /usage          — 配额使用量\n");
+        msg.push_str("  /app            — 移动端访问\n");
+        msg.push_str("  /bg <prompt>    — 后台执行任务\n");
+        msg.push_str("  /plugin <action>— 管理插件\n");
+        msg.push_str("  /image <path>   — 读取图片\n");
+        msg.push_str("  /webui          — 在浏览器中打开 DTCloud 编程智能体\n");
+        msg.push_str("\n  输入 !<cmd> 直接执行 shell 命令");
+        msg
+    }
+
+    fn cmd_loop(&mut self, s: &str) -> String {
+        let args = s.strip_prefix("/loop").unwrap_or("").trim();
+        if args.is_empty() || args == "help" {
+            "\x1b[1m/loop — 重复执行任务\x1b[0m\n  /loop <prompt>      启动循环（最大100轮）\n  /loop stop          停止\n  /loop status        查看状态\n  /loop max <N> <p>   指定迭代次数".to_string()
+        } else if args == "stop" {
+            "循环已停止。".to_string()
+        } else if args == "status" || args == "s" {
+            "循环状态: 空闲（TUI中后台循环需通过REPL触发）".to_string()
+        } else {
+            let (max, prompt) = if let Some(rest) = args.strip_prefix("max ") {
+                let mut parts = rest.splitn(2, ' ');
+                let max_str = parts.next().unwrap_or("10");
+                let p = parts.next().unwrap_or("").to_string();
+                (max_str.parse().unwrap_or(10u32), p)
+            } else {
+                (100u32, args.to_string())
+            };
+            if prompt.is_empty() {
+                "/loop 需要提供任务描述。".to_string()
+            } else {
+                let provider = self.provider.clone();
+                let registry = self.registry.clone();
+                let qc = Arc::clone(&self.quota_config);
+                let ql = Arc::clone(&self.quota_log);
+                let prompt_owned = prompt.clone();
+                tokio::spawn(async move {
+                    let mut agent =
+                        build_background_agent(provider, registry, qc, ql, prompt_owned.clone());
+                    for i in 0..max {
+                        if agent.run(&prompt_owned).await.is_err() {
+                            break;
+                        }
+                        if i > 0 && i % 10 == 0 {
+                            // periodic break for long loops
+                        }
+                    }
+                });
+                format!("\x1b[1;36m♻ 循环启动: \"{prompt}\" (最多{max}轮)\x1b[0m")
+            }
+        }
+    }
+
+    fn cmd_route(&mut self, s: &str) -> String {
+        let args = s.strip_prefix("/route").unwrap_or("").trim();
+        match args {
+            "" | "help" => "\x1b[1m/route — 模型自动路由\x1b[0m\n  /route auto    启用\n  /route off     禁用\n  /route status  状态".to_string(),
+            "auto" | "on" => {
+                self.app.routing_enabled = true;
+                "\x1b[1;36m模型路由已启用\x1b[0m — 任务类型自动选择模型 (配置: config.toml [routing])".to_string()
+            }
+            "off" => { self.app.routing_enabled = false; "\x1b[33m模型路由已禁用\x1b[0m".to_string() }
+            "status" => {
+                if self.app.routing_enabled { "\x1b[1;36m路由: 启用\x1b[0m".to_string() }
+                else { "\x1b[33m路由: 禁用\x1b[0m".to_string() }
+            }
+            _ => "\x1b[33m用法: /route auto|off|status\x1b[0m".to_string(),
+        }
+    }
+
+    fn cmd_model(&mut self, s: &str) -> String {
+        let args = s.strip_prefix("/model").unwrap_or("").trim();
+        if args == "auto" {
+            self.app.routing_enabled = true;
+            "\x1b[1;36m/model auto — 已启用自动路由\x1b[0m".to_string()
+        } else if args.is_empty() {
+            let current = self.agent.model_override().unwrap_or("(default)");
+            format!("当前模型: \x1b[36m{current}\x1b[0m")
+        } else {
+            "\x1b[33m模型切换请在 config.toml [providers] 段配置后使用 /model auto\x1b[0m"
+                .to_string()
+        }
+    }
+
+    fn cmd_usage(&mut self) -> String {
+        let entries = self.quota_log.read_all().unwrap_or_default();
+        if entries.is_empty() {
+            "暂无 token 使用记录。".to_string()
+        } else {
+            let mut by_model: std::collections::HashMap<String, (u64, u64)> =
+                std::collections::HashMap::new();
+            for e in &entries {
+                let key = e.model_alias.clone().unwrap_or_else(|| e.model.clone());
+                let (p, c) = by_model.entry(key).or_insert((0, 0));
+                *p += e.prompt as u64;
+                *c += e.completion as u64;
+            }
+            let mut msg = String::from("\x1b[1mToken 使用统计:\x1b[0m");
+            for (model, (prompt, completion)) in &by_model {
+                let total = prompt + completion;
+                msg.push_str(&format!(
+                    "\n  \x1b[36m{model}\x1b[0m  prompt: {prompt}  completion: {completion}  总计: {total}"
+                ));
+            }
+            msg
+        }
+    }
+
+    async fn cmd_resume(&mut self, s: &str) -> String {
+        let id = s.strip_prefix("/resume").unwrap_or("").trim();
+        if id.is_empty() {
+            "用法: /resume <session-id>  (用 /sessions 列出)".to_string()
+        } else {
+            let id_owned = id.to_string();
+            let msgs = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::session_store::load_session(&id_owned)
+            })
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+            match msgs {
+                Ok(msgs) if msgs.is_empty() => {
+                    format!("会话 {id} 不存在或为空。")
+                }
+                Ok(_msgs) => {
+                    let _ = self.agent.load_session_from(id);
+                    format!(
+                        "\x1b[1;36m已恢复会话 {}\x1b[0m",
+                        id.chars().take(16).collect::<String>()
+                    )
+                }
+                Err(e) => {
+                    format!("恢复会话失败: {e}")
+                }
+            }
+        }
+    }
+
+    fn cmd_distill(&mut self, s: &str) -> String {
+        let focus = s.strip_prefix("/distill").unwrap_or("").trim();
+        let task = format!(
+            "{}\n\n---\n\n{}",
+            dtcloud_code_core::distill::distill_prompt(),
+            dtcloud_code_core::distill::distill_task(focus),
+        );
+        // Round-2 review fix: share the TUI's
+        // quota_log with the spawned agent so its
+        // `Chunk::Usage` events append to the same
+        // JSONL that `check_quota` reads.
+        // C3 fix: propagate the parent's
+        // `QuotaConfig` so background tasks respect
+        // the user's `[quota.*]` enforcement gate.
+        let provider = self.provider.clone();
+        let registry = self.registry.clone();
+        let qc = Arc::clone(&self.quota_config);
+        let ql = Arc::clone(&self.quota_log);
+        tokio::spawn(async move {
+            let mut da = build_background_agent(provider, registry, qc, ql, task);
+            let _ = da.run("Distill recent workflows and package high-confidence patterns as skills.").await;
+        });
+        "已启动 distill (后台运行)".to_string()
+    }
+
+    fn cmd_bg(&mut self, s: &str) -> String {
+        let prompt = s.strip_prefix("/bg").unwrap_or("").trim();
+        if prompt.is_empty() {
+            "用法: /bg <prompt>  在后台执行任务".to_string()
+        } else {
+            // Round-2 review fix: share the TUI's
+            // quota_log with the spawned agent so its
+            // `Chunk::Usage` events append to the same
+            // JSONL that `check_quota` reads.
+            // C3 fix: propagate the parent's
+            // `QuotaConfig` so background tasks respect
+            // the user's `[quota.*]` enforcement gate.
+            let provider = self.provider.clone();
+            let registry = self.registry.clone();
+            let qc = Arc::clone(&self.quota_config);
+            let ql = Arc::clone(&self.quota_log);
+            let prompt_owned = prompt.to_string();
+            let prompt_display = prompt_owned.clone();
+            tokio::spawn(async move {
+                let mut ba =
+                    build_background_agent(provider, registry, qc, ql, String::new());
+                let _ = ba.run(&prompt_owned).await;
+            });
+            format!("已启动后台任务: {prompt_display}")
+        }
+    }
+
+    fn cmd_plugin(s: &str) -> String {
+        let rest = s.strip_prefix("/plugin").unwrap_or("").trim();
+        let mut parts = rest.split_whitespace();
+        match parts.next().unwrap_or("") {
+            "" => "用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string(),
+            "install" => {
+                let url = parts.next().unwrap_or("");
+                if url.is_empty() {
+                    "用法: /plugin install <git-url>".to_string()
+                } else {
+                    match dtcloud_code_core::plugin_install::install(url) {
+                        Ok(_) => format!("插件 {url} 安装成功"),
+                        Err(e) => format!("安装失败: {e}"),
+                    }
+                }
+            }
+            "list" => {
+                match dtcloud_code_core::plugin_install::list_installed() {
+                    Ok(list) if list.is_empty() =>
+                        "没有已安装的插件。".to_string(),
+                    Ok(list) =>
+                        format!("已安装插件:\n{}", list.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join("\n")),
+                    Err(e) => format!("列出插件失败: {e}"),
+                }
+            }
+            "remove" => {
+                let name = parts.next().unwrap_or("");
+                if name.is_empty() {
+                    "用法: /plugin remove <名称>".to_string()
+                } else {
+                    match dtcloud_code_core::plugin_install::remove(name) {
+                        Ok(true) => format!("已移除插件: {name}"),
+                        Ok(false) => format!("插件 '{name}' 未找到"),
+                        Err(e) => format!("移除失败: {e}"),
+                    }
+                }
+            }
+            _ => "未知子命令。用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string(),
+        }
+    }
+
+    fn cmd_image(s: &str) -> String {
+        let path = s.strip_prefix("/image").unwrap_or("").trim();
+        if path.is_empty() {
+            "用法: /image <路径>  读取图片文件".to_string()
+        } else {
+            let p = std::path::Path::new(path);
+            match std::fs::read(p) {
+                Ok(data) => {
+                    format!("Image file: {} ({} bytes)", p.display(), data.len())
+                }
+                Err(e) => format!("读取图片失败: {e}"),
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 //! Bash safety: detect shell operator injection in prefix-approved commands.
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 
 /// Shell operators that should not appear in a prefix-approved command.
@@ -65,7 +65,7 @@ pub fn check_bash_prefix_safety(prefix: &str, command: &str) -> Result<(), Strin
 /// (`|`, `;`, `&&`, `||`, `$(`, backtick, newline) so we can scan each segment
 /// independently — otherwise `find . | xargs rm -rf /home` hides the `rm` in
 /// the 2nd pipeline stage behind the 1st command (`find`).
-static RE_SEGMENT_SPLIT: Lazy<Regex> = Lazy::new(|| {
+static RE_SEGMENT_SPLIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"&&|\|\||;|\||\$\(|\x60|\n|\r").expect("static segment-split regex must compile")
 });
 
@@ -175,7 +175,7 @@ const WRAPPER_VALUE_OPTS: &[&str] = &[
 
 /// Regex: an output redirect straight onto a block device (`> /dev/sda`, …).
 /// `/dev/null` is intentionally NOT matched (it is the safe sink).
-static RE_DEVICE_REDIRECT: Lazy<Regex> = Lazy::new(|| {
+static RE_DEVICE_REDIRECT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r">\s*/dev/(?:sd|nvme|disk|mmcblk|vd|xvd|hd)")
         .expect("static device-redirect regex must compile")
 });
@@ -183,18 +183,18 @@ static RE_DEVICE_REDIRECT: Lazy<Regex> = Lazy::new(|| {
 /// Regex: a pipeline feeding a shell interpreter. The leading `(^|[^|])`
 /// excludes `||` (logical-or) so `a || sh` is not confused with `a | sh`; the
 /// trailing `\b` stops `sh` from matching inside `shred` / `shadow`.
-static RE_PIPE_TO_SHELL: Lazy<Regex> = Lazy::new(|| {
+static RE_PIPE_TO_SHELL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(^|[^|])\|\s*(?:(?:sudo|doas)\s+)?(?:sh|bash|zsh|fish|dash|ksh|ash|csh|tcsh)\b"#)
         .expect("static pipe-to-shell regex must compile")
 });
 
 /// Regex: the `:()` fork-bomb function definition (with optional spacing).
-static RE_FORK_BOMB_FUNC: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r":\s*\(\s*\)").expect("static fork-bomb-func regex must compile"));
+static RE_FORK_BOMB_FUNC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r":\s*\(\s*\)").expect("static fork-bomb-func regex must compile"));
 
 /// Regex: the `:|:` self-piping recursion inside a fork bomb.
-static RE_FORK_BOMB_PIPE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r":\s*\|\s*:").expect("static fork-bomb-pipe regex must compile"));
+static RE_FORK_BOMB_PIPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r":\s*\|\s*:").expect("static fork-bomb-pipe regex must compile"));
 
 /// Tokenize a command on whitespace, then normalize each token: drop one
 /// leading backslash (`\rm` → `rm`, the common alias-bypass) and strip a single

@@ -13,7 +13,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use dtcloud_code_core::error::{CoreError, Result};
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 
 /// 单个 URL 最多跟随的重定向次数（每次都会重新做 SSRF 校验）。
 const MAX_REDIRECTS: usize = 5;
@@ -23,7 +23,7 @@ const MAX_REDIRECTS: usize = 5;
 pub const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 
 /// 共享 reqwest 客户端：禁用自动重定向，设置连接超时（10s）与请求总超时（30s）。
-static HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
+static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))

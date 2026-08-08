@@ -54,7 +54,6 @@ pub fn run() {
             // 集成终端
             commands::terminal_create,
             commands::terminal_write,
-            commands::terminal_resize,
             commands::terminal_kill,
             // Git
             commands::git_info,

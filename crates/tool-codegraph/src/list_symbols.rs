@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -50,7 +50,7 @@ fn detect_lang(path: &str) -> &'static str {
 /// is invoked once per `list_symbols` invocation, and the patterns are static.
 fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
     // Each entry is constructed once and stored for the lifetime of the process.
-    static RUST: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
+    static RUST: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         vec![
             (
                 "fn",
@@ -91,7 +91,7 @@ fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
             ),
         ]
     });
-    static PYTHON: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
+    static PYTHON: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         vec![
             (
                 "def",
@@ -103,7 +103,7 @@ fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
             ),
         ]
     });
-    static JS: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
+    static JS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         vec![
             (
                 "function",
@@ -129,7 +129,7 @@ fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
             ),
         ]
     });
-    static GO: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
+    static GO: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         vec![
             (
                 "func",
@@ -149,7 +149,7 @@ fn symbol_patterns(lang: &str) -> Option<&'static [(&'static str, Regex)]> {
             ),
         ]
     });
-    static JVM: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
+    static JVM: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         vec![
             (
                 "fn",

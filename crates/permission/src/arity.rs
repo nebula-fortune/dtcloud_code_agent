@@ -18,7 +18,7 @@
 //! - `python script.py`         → `python`        (not in table → first token fallback)
 //! - `cargo build --release`    → `cargo build`   (cargo has arity 2)
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 
 /// The arity table. Maps a command-prefix string to the number of **real
@@ -30,7 +30,7 @@ use std::collections::HashMap;
 ///
 /// Sourced from OpenCode's `permission/arity.ts` (~140 entries), with a few
 /// additions common in Rust/JS projects.
-static ARITY: Lazy<HashMap<&'static str, usize>> = Lazy::new(|| {
+static ARITY: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| {
     let mut m = HashMap::new();
     // ---- arity 1 ----
     for k in [

@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -12,31 +12,31 @@ use std::path::{Path, PathBuf};
 /// Cached per-language import patterns, keyed by extension. Previously
 /// `parse_imports` rebuilt the Vec<Regex> on every file scanned.
 fn import_patterns(ext: &str) -> Option<&'static [Regex]> {
-    static RS: Lazy<Vec<Regex>> = Lazy::new(|| {
+    static RS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         vec![
             Regex::new(r"use\s+([^;]+)").expect("valid static regex literal"),
             Regex::new(r"mod\s+(\w+)").expect("valid static regex literal"),
         ]
     });
-    static PY: Lazy<Vec<Regex>> = Lazy::new(|| {
+    static PY: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         vec![Regex::new(r"^(?:from|import)\s+(.+?)(?:\s+import|\s*$)")
             .expect("valid static regex literal")]
     });
-    static JS: Lazy<Vec<Regex>> = Lazy::new(|| {
+    static JS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         vec![
             Regex::new(r#"import\s+.+\s+from\s+['"](.+?)['"]"#)
                 .expect("valid static regex literal"),
             Regex::new(r#"require\s*\(\s*['"](.+?)['"]\s*\)"#).expect("valid static regex literal"),
         ]
     });
-    static GO: Lazy<Vec<Regex>> = Lazy::new(|| {
+    static GO: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         vec![
             Regex::new(r#"import\s+"(.+?)""#).expect("valid static regex literal"),
             Regex::new(r#""(.+?)""#).expect("valid static regex literal"), // multi-line import block
         ]
     });
-    static JAVA: Lazy<Vec<Regex>> =
-        Lazy::new(|| vec![Regex::new(r"import\s+(.+?);").expect("valid static regex literal")]);
+    static JAVA: LazyLock<Vec<Regex>> =
+        LazyLock::new(|| vec![Regex::new(r"import\s+(.+?);").expect("valid static regex literal")]);
 
     match ext {
         "rs" => Some(&RS),

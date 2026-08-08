@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -102,8 +102,15 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
                 break;
             }
             let url = cap[1].to_string();
-            // Skip DDG internal URLs.
-            if url.contains("duckduckgo.com") || url.contains("ddg") {
+            // Skip DDG internal URLs — 只比较 host，避免误杀路径/参数里含
+            // "ddg" 子串的合法结果（如 example.com/ddg-guide）。
+            let host = reqwest::Url::parse(&url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+            if host
+                .as_deref()
+                .is_some_and(|h| h.ends_with("duckduckgo.com") || h.contains("ddg"))
+            {
                 continue;
             }
             results.push(format!("{}. {}", results.len() + 1, url));
@@ -116,12 +123,12 @@ fn parse_ddg_results(html: &str, max: usize) -> Vec<String> {
     results
 }
 
-static RESULT_RE: Lazy<Regex> = Lazy::new(|| {
+static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#)
         .expect("valid static regex literal")
 });
-static LINK_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"href="(https?://[^"]*)""#).expect("valid static regex literal"));
+static LINK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"href="(https?://[^"]*)""#).expect("valid static regex literal"));
 
 mod urlencoding {
     pub fn encode(s: &str) -> String {
@@ -220,6 +227,18 @@ mod tests {
         // Only the external URL should survive (DDG-internal is filtered).
         assert_eq!(results.len(), 1, "got: {results:?}");
         assert!(results[0].contains("external.com"));
+    }
+
+    #[test]
+    fn parse_ddg_results_keeps_legit_url_with_ddg_in_path() {
+        // host 不含 ddg、只有路径含 "ddg" 子串的合法结果不应被过滤。
+        let html = r#"
+            <a href="https://duckduckgo.com/l/?uddg=abc">Internal</a>
+            <a href="https://example.com/ddg-guide">DDG Guide</a>
+        "#;
+        let results = parse_ddg_results(html, 10);
+        assert_eq!(results.len(), 1, "got: {results:?}");
+        assert!(results[0].contains("example.com/ddg-guide"));
     }
 
     #[test]

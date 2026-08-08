@@ -309,9 +309,12 @@ mod tests {
 
     #[tokio::test]
     async fn get_or_create_revives_persisted_history() {
-        // Use a unique id against the real session_store (no HOME mutation —
-        // mutating process-global HOME races with session_store's own tests).
-        // Clean up the seeded row afterward.
+        // Unique id against session_store. 测试构建下 session_store 的
+        // `with_db` 被重定向到测试进程共享的临时库（见
+        // `session_store::effective_db_path`），seed/revive/cleanup 都落在
+        // 那里——本测试在 tokio 线程、revive 在 `spawn_blocking` 线程，
+        // 线程局部注入覆盖不到跨线程写者，所以这里依赖进程级 fallback，
+        // 用唯一 id 避免与并行测试串扰。
         let sid = format!("sm-revive-{}", crate::session_store::new_session_id());
         crate::session_store::append_message(&sid, &Message::user("hello-from-store"))
             .expect("seed append");

@@ -9,11 +9,13 @@
 //! single, well-tested primitive.
 
 mod atomic;
+mod base64;
 mod env;
 mod paths;
 mod redact;
 
 pub use atomic::{atomic_write, atomic_write_with_mode};
+pub use base64::base64_encode;
 pub use env::safe_env_subset;
 pub use paths::{dtcloud_data_dir, dtcloud_data_dir_or_temp, home_dir};
 pub use redact::redact_secrets;

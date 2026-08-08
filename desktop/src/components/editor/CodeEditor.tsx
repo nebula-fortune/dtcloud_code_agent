@@ -104,25 +104,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     monaco.editor.setTheme("dtcloud-dark");
 
     // Register AI inline completion provider
+    // 防抖定时器：连续触发（连续打字）时取消上一次等待，减少补全请求次数
+    let completionTimer: number | null = null;
     monaco.languages.registerInlineCompletionsProvider(["python", "typescript", "javascript", "rust", "json"], {
-      provideInlineCompletions: async (model, position) => {
-        const textUntilPosition = model.getValueInRange({
-          startLineNumber: 1,
-          startColumn: 1,
-          endLineNumber: position.lineNumber,
-          endColumn: position.column,
+      provideInlineCompletions: async (model, position, _context, token) => {
+        if (completionTimer !== null) window.clearTimeout(completionTimer);
+        await new Promise<void>((resolve) => {
+          completionTimer = window.setTimeout(() => {
+            completionTimer = null;
+            resolve();
+          }, 300);
         });
-        const fullText = model.getValue();
-        const offset = textUntilPosition.length;
-        const suffix = fullText.slice(offset);
+        if (token.isCancellationRequested) return { items: [] };
+
+        // 只读取光标前后各约 3000 字符，避免每次触发都 getValue() 全量拷贝文档
+        const offset = model.getOffsetAt(position);
+        const prefixStart = model.getPositionAt(Math.max(0, offset - 3000));
+        const suffixEnd = model.getPositionAt(Math.min(model.getValueLength(), offset + 3000));
+        const prefix = model.getValueInRange(monaco.Range.fromPositions(prefixStart, position));
+        const suffix = model.getValueInRange(monaco.Range.fromPositions(position, suffixEnd));
         const language = model.getLanguageId();
 
         try {
           setCompletionLoading(true);
           const result = await tauriCodeCompletion(
             model.uri.path,
-            textUntilPosition.slice(-3000),
-            suffix.slice(0, 3000),
+            prefix,
+            suffix,
             language
           );
           if (!result.trim()) return { items: [] };
@@ -182,6 +190,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const models = monacoModels.current;
     return () => {
       window.removeEventListener("storage", onStorage);
+      // 卸载时清掉未决的补全防抖定时器
+      if (completionTimer !== null) window.clearTimeout(completionTimer);
       // 卸载时连 model 一起释放，否则 monacoModels 里的 model 永久泄漏。
       editorRef.current?.dispose();
       editorRef.current = null;

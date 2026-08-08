@@ -75,9 +75,6 @@ export const tauriTerminalCreate = (cwd?: string) =>
 export const tauriTerminalWrite = (id: number, data: string) =>
   invoke<void>("terminal_write", { id, data });
 
-export const tauriTerminalResize = (id: number, cols: number, rows: number) =>
-  invoke<void>("terminal_resize", { id, cols, rows });
-
 export const tauriTerminalKill = (id: number) =>
   invoke<void>("terminal_kill", { id });
 

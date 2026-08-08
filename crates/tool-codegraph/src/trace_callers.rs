@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -12,8 +12,8 @@ use std::path::Path;
 /// Cached call-extraction regex. Previously recompiled on every line via
 /// `Regex::new(...)` inside `extract_calls`; in a BFS over a large codebase
 /// this compiled the same pattern thousands of times.
-static CALL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").expect("valid static regex literal"));
+static CALL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b([a-z_][a-z0-9_]*)\s*\(").expect("valid static regex literal"));
 
 pub struct TraceCallers;
 
