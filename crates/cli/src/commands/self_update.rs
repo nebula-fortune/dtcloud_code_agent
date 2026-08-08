@@ -20,10 +20,19 @@ const REPO_NAME: &str = "dtcloud_code_agent";
 const DEFAULT_BACKEND: Backend = Backend::Gitee;
 
 /// Asset 命名规范（必须与 CI release workflow 一致）：
-/// `dtcode-{OS}-{ARCH}.{tar.gz | zip}`
-/// OS / ARCH 取 `self_update` 的命名助手，保证三个平台（linux、darwin、
-/// windows-msvc）的资产能匹配上。
+/// `dtcode-{TARGET_TRIPLE}.{tar.gz | zip}`
+/// TARGET_TRIPLE 取 `self_update` 的编译期 target（linux、darwin、windows）。
 const BIN_NAME: &str = "dtcode";
+
+/// Gitee 侧 Windows 资产的 target triple。
+///
+/// 双仓发布的 Windows CLI 由两条流水线产出，工具链不同，资产名必须如实区分：
+/// - Gitee 流水线（`.gitee/pipeline.yml` build_cli_windows_gnu）在 Linux 上用
+///   mingw 交叉编译，产出 `dtcode-x86_64-pc-windows-gnu.zip`；
+/// - GitHub release workflow 在 windows-latest 上原生编译，产出 msvc 资产。
+/// Gitee 是自更新默认后端，Windows 用户走 Gitee 时必须按 gnu 名查询，
+/// 否则资产匹配失败（不能用 gnu 产物冒充 msvc 命名）。
+const GITEE_WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Backend {
@@ -129,6 +138,38 @@ struct ReleaseInfo {
     date: Option<String>,
 }
 
+/// 仅 Windows + Gitee 后端需要覆盖资产 target（见 GITEE_WINDOWS_TARGET 注释）。
+/// GitHub 后端及其它平台保持 `self_update` 编译期默认 target 不变。
+fn asset_target_override(backend: Backend) -> Option<&'static str> {
+    if cfg!(target_os = "windows") && backend == Backend::Gitee {
+        Some(GITEE_WINDOWS_TARGET)
+    } else {
+        None
+    }
+}
+
+/// 构造两个后端共用的 updater 配置（仅 target 覆盖策略不同，见上）。
+fn configure_updater(
+    backend: Backend,
+    current: &str,
+    show_progress: bool,
+) -> Result<Box<dyn self_update::update::ReleaseUpdate>> {
+    let mut builder = GithubUpdate::configure();
+    builder
+        .repo_owner(REPO_OWNER)
+        .repo_name(REPO_NAME)
+        .bin_name(BIN_NAME)
+        .show_download_progress(show_progress)
+        .show_output(show_progress)
+        .current_version(current);
+    if let Some(target) = asset_target_override(backend) {
+        builder.target(target);
+    }
+    builder
+        .build()
+        .with_context(|| format!("{} updater 构建失败", backend_label(backend)))
+}
+
 /// 仅查询最新 release 版本（不下载）。返回 None 表示「已是最新」或「无 release」。
 ///
 /// self_update 0.44 的 `get_latest_release()` 直接返回 `Result<Release>`：
@@ -136,67 +177,21 @@ struct ReleaseInfo {
 ///   - `Ok(release)` 且 `release.version == current`：已是最新（无需更新）
 ///   - `Err(_)`：API 调用失败（网络/认证/解析）— 上层决定是否升级为错误
 fn fetch_latest_release(backend: Backend, current: &str) -> Result<Option<ReleaseInfo>> {
-    match backend {
-        Backend::Gitee => {
-            // Gitee API 与 GitHub v3 兼容；直接复用 github backend（自 update 0.44 起
-            // backends 目录只有 github/gitea/gitlab/s3，gitee 已合并到 github 兼容层）。
-            let release = GithubUpdate::configure()
-                .repo_owner(REPO_OWNER)
-                .repo_name(REPO_NAME)
-                .bin_name(BIN_NAME)
-                .current_version(current)
-                .build()
-                .context("Gitee updater 构建失败")?
-                .get_latest_release()
-                .context("Gitee API 请求失败")?;
-            Ok(Some(ReleaseInfo {
-                version: release.version,
-                date: Some(release.date),
-            }))
-        }
-        Backend::Github => {
-            let release = GithubUpdate::configure()
-                .repo_owner(REPO_OWNER)
-                .repo_name(REPO_NAME)
-                .bin_name(BIN_NAME)
-                .current_version(current)
-                .build()
-                .context("GitHub updater 构建失败")?
-                .get_latest_release()
-                .context("GitHub API 请求失败")?;
-            Ok(Some(ReleaseInfo {
-                version: release.version,
-                date: Some(release.date),
-            }))
-        }
-    }
+    // Gitee API 与 GitHub v3 兼容；直接复用 github backend（自 update 0.44 起
+    // backends 目录只有 github/gitea/gitlab/s3，gitee 已合并到 github 兼容层）。
+    let release = configure_updater(backend, current, false)?
+        .get_latest_release()
+        .with_context(|| format!("{} API 请求失败", backend_label(backend)))?;
+    Ok(Some(ReleaseInfo {
+        version: release.version,
+        date: Some(release.date),
+    }))
 }
 
 fn run_update(backend: Backend, current: &str, show_progress: bool) -> Result<Status> {
-    match backend {
-        Backend::Gitee => Ok(GithubUpdate::configure()
-            .repo_owner(REPO_OWNER)
-            .repo_name(REPO_NAME)
-            .bin_name(BIN_NAME)
-            .show_download_progress(show_progress)
-            .show_output(show_progress)
-            .current_version(current)
-            .build()
-            .context("Gitee updater 构建失败")?
-            .update()
-            .context("Gitee 更新失败")?),
-        Backend::Github => Ok(GithubUpdate::configure()
-            .repo_owner(REPO_OWNER)
-            .repo_name(REPO_NAME)
-            .bin_name(BIN_NAME)
-            .show_download_progress(show_progress)
-            .show_output(show_progress)
-            .current_version(current)
-            .build()
-            .context("GitHub updater 构建失败")?
-            .update()
-            .context("GitHub 更新失败")?),
-    }
+    Ok(configure_updater(backend, current, show_progress)?
+        .update()
+        .with_context(|| format!("{} 更新失败", backend_label(backend)))?)
 }
 
 /// 在后台自动检查更新（启动 hook 调用，非阻塞）。
@@ -229,5 +224,29 @@ pub fn print_exe_path() {
     if let Ok(p) = std::env::current_exe() {
         eprintln!("exe path: {}", p.display());
         eprintln!("exe exists: {}", Path::new(&p).exists());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gitee_windows_target_matches_pipeline() {
+        // 与 .gitee/pipeline.yml build_cli_windows_gnu 产出的
+        // dtcode-x86_64-pc-windows-gnu.zip 保持一致
+        assert_eq!(GITEE_WINDOWS_TARGET, "x86_64-pc-windows-gnu");
+    }
+
+    #[test]
+    fn asset_target_override_only_for_gitee_on_windows() {
+        let gitee = if cfg!(target_os = "windows") {
+            Some(GITEE_WINDOWS_TARGET)
+        } else {
+            None
+        };
+        assert_eq!(asset_target_override(Backend::Gitee), gitee);
+        // GitHub 侧永远不覆盖，保持编译期 target（GitHub release 产物为 msvc）
+        assert_eq!(asset_target_override(Backend::Github), None);
     }
 }

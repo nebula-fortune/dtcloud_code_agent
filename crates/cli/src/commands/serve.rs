@@ -301,12 +301,25 @@ async fn tools_handler(
 }
 
 /// Get current mode.
+///
+/// Unknown session ids (not in the SessionManager pool) return 404. The
+/// webui relies on this to distinguish "session truly gone" (drop the
+/// cached id and create a new one) from "server temporarily unreachable"
+/// (keep the id and back off). New sessions created via
+/// `POST /api/session/new` are pooled immediately, so their first
+/// `GET /api/mode` returns 200 with the default "build" mode.
 async fn get_mode_handler(
-    _state: axum::extract::State<AppState>,
+    axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
+    if !state.manager.contains(&session_id).await {
+        return Err((
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": format!("unknown session: {session_id}") })),
+        ));
+    }
     let modes = SESSION_MODES.lock().await;
     let mode = modes
         .get(&session_id)

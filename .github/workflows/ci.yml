@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [master]
 
+# 同一分支连续 push 时取消进行中的旧 run，节省 CI 资源
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
@@ -36,7 +41,12 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Unused dependencies
-        run: cargo install cargo-udeps --locked && cargo +nightly udeps --workspace --all-targets
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-udeps
+
+      - name: Run cargo-udeps
+        run: cargo +nightly udeps --workspace --all-targets
 
       # 注：cargo-semver-checks 需要 crate 已发布到 crates.io 才能取基线版本，
       # 本 workspace 未发布（内部二进制），该检查不适用，已从流水线移除。
@@ -85,7 +95,9 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install cargo-deny
-        run: cargo install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
       - name: cargo-deny
         run: cargo deny check advisories licenses bans sources
 

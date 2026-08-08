@@ -216,16 +216,11 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
     // 写入 config.toml
     write_config_toml(&default_model, &providers)?;
 
-    // 同时设置环境变量供当前进程使用
+    // 不再把 API key 写入进程环境变量：集成终端 spawn 的 shell 会继承进程
+    // 环境，子进程可直接读到 key。agent 构建路径（build_agent_components 等）
+    // 每次都从 config.toml 重新加载并把 api_key 直接传入 ProviderConfig，
+    // 无需环境变量兜底；`api_key_env` 引用用户自有环境变量的机制不受影响。
     std::env::set_var("DTCLOUD_DEFAULT_MODEL", &default_model);
-    for p in &providers {
-        if let (Some(name), Some(api_key)) = (p["name"].as_str(), p["apiKey"].as_str()) {
-            if !api_key.is_empty() && api_key != "****" {
-                let env_key = format!("{}_API_KEY", name.to_uppercase().replace('-', "_"));
-                std::env::set_var(&env_key, api_key);
-            }
-        }
-    }
     let _ = app.emit("model-changed", ());
     Ok(())
 }

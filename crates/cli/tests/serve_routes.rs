@@ -194,6 +194,87 @@ mod tests {
         }
     }
 
+    /// `GET /api/mode` with a session id the SessionManager pool doesn't
+    /// know must return 404 (with a JSON error body naming the id). The
+    /// webui's useSession hook keys off exactly this status: 404 = drop the
+    /// cached id and create a fresh session; any other failure = retry.
+    #[tokio::test]
+    async fn get_mode_unknown_session_returns_404() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot({
+                let mut req = authed("GET", "/api/mode", Body::empty());
+                req.headers_mut()
+                    .insert("x-session-id", "no-such-session".parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let json = body_json(resp.into_body()).await;
+        let err = json["error"].as_str().unwrap_or_default();
+        assert!(
+            err.contains("no-such-session"),
+            "404 body must name the unknown session, got: {json}"
+        );
+    }
+
+    /// A session created via `POST /api/session/new` is pooled immediately,
+    /// so its first `GET /api/mode` returns 200 with the default "build"
+    /// mode — the new-session flow must never be mistaken for a stale one.
+    /// After `POST /api/mode` switches it, GET must read back the real mode.
+    #[tokio::test]
+    async fn get_mode_known_session_returns_real_mode() {
+        let app = build_app(make_state());
+
+        let resp = app
+            .clone()
+            .oneshot(authed("POST", "/api/session/new", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        let sid = json["session_id"]
+            .as_str()
+            .expect("session/new must return session_id")
+            .to_string();
+
+        async fn mode_of(app: axum::Router, sid: String) -> String {
+            let resp = app
+                .oneshot({
+                    let mut req = authed("GET", "/api/mode", Body::empty());
+                    req.headers_mut()
+                        .insert("x-session-id", sid.parse().unwrap());
+                    req
+                })
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            body_json(resp.into_body()).await["mode"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        }
+
+        assert_eq!(mode_of(app.clone(), sid.clone()).await, "build");
+
+        let resp = app
+            .clone()
+            .oneshot({
+                let mut req = authed("POST", "/api/mode", Body::from(r#"{"mode":"plan"}"#));
+                req.headers_mut()
+                    .insert("content-type", "application/json".parse().unwrap());
+                req.headers_mut()
+                    .insert("x-session-id", sid.parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        assert_eq!(mode_of(app, sid).await, "plan");
+    }
+
     #[tokio::test]
     async fn chat_empty_message_returns_error_json() {
         let app = build_app(make_state());

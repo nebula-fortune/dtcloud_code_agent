@@ -14,7 +14,7 @@ import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { useToast } from "../common/useToast";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
-import { getFileIcon } from "../../lib/utils";
+import { getFileIcon, formatError } from "../../lib/utils";
 import type { FileNode } from "../../types";
 
 interface FileExplorerProps {
@@ -103,8 +103,9 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       try {
         const content = await tauriReadFile(node.path);
         onFileOpen(node.path, node.name, content);
-      } catch {
-        toast(t("error.openFileFailed", { name: node.name }), "error");
+      } catch (e) {
+        // 后端会返回具体原因（如文件过大 / 二进制内容），直接展示给用户
+        toast(formatError(e, t("error.openFileFailed", { name: node.name })), "error");
       }
     }
   };

@@ -29,7 +29,7 @@ pub async fn global_search(
 
     // 目录遍历 + 全文读取是同步阻塞 IO，移出 tokio worker。
     tokio::task::spawn_blocking(move || {
-        Ok::<_, String>(run_search(&root, &root_path, &query, case_sensitive, regex_mode))
+        run_search(&root, &root_path, &query, case_sensitive, regex_mode)
     })
     .await
     .map_err(|e| format!("搜索任务失败: {e}"))?
@@ -41,10 +41,22 @@ fn run_search(
     query: &str,
     case_sensitive: bool,
     regex_mode: bool,
-) -> Vec<SearchResult> {
+) -> Result<Vec<SearchResult>, String> {
+    // 正则模式直接编译用户输入，非法正则返回明确错误；
+    // 字面量模式转义后复用同一引擎，大小写不敏感用 flag 一次解决，
+    // 避免逐行 to_lowercase() 重复分配。
+    let pattern = if regex_mode {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let re = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|e| format!("正则表达式无效: {e}"))?;
+
     let mut results: Vec<SearchResult> = Vec::new();
     let max_results = 200;
-    let query_lower = query.to_lowercase();
 
     let code_exts = [
         "py", "rs", "js", "ts", "tsx", "jsx", "vue", "html", "css", "scss", "json", "md", "xml",
@@ -99,34 +111,10 @@ fn run_search(
                             break;
                         }
                         // find 返回字节偏移；命中位置同时用于匹配判定与列计算。
-                        let col_byte = if case_sensitive {
-                            if regex_mode {
-                                if simple_regex_match(line, query) {
-                                    line.find(query).unwrap_or(0)
-                                } else {
-                                    continue;
-                                }
-                            } else {
-                                match line.find(query) {
-                                    Some(pos) => pos,
-                                    None => continue,
-                                }
-                            }
-                        } else {
-                            let line_lower = line.to_lowercase();
-                            if regex_mode {
-                                if simple_regex_match(&line_lower, &query_lower) {
-                                    line_lower.find(&query_lower).unwrap_or(0)
-                                } else {
-                                    continue;
-                                }
-                            } else {
-                                match line_lower.find(&query_lower) {
-                                    Some(pos) => pos,
-                                    None => continue,
-                                }
-                            }
+                        let Some(m) = re.find(line) else {
+                            continue;
                         };
+                        let col_byte = m.start();
                         // col_byte 是匹配起始的字节偏移（必为 char 边界），
                         // 列号/前后文都按字符计算，中文行才不会错位。
                         let col_char = line[..col_byte].chars().count();
@@ -149,16 +137,7 @@ fn run_search(
         }
     }
 
-    results
-}
-
-/// 简单的正则匹配（仅支持 .* 和基础字符）。
-fn simple_regex_match(text: &str, pattern: &str) -> bool {
-    let cleaned = pattern.replace(".*", "").replace(".", "");
-    if cleaned.is_empty() {
-        return true;
-    }
-    text.contains(&cleaned)
+    Ok(results)
 }
 
 #[cfg(test)]
@@ -172,11 +151,70 @@ mod tests {
         let file = tmp.path().join("a.txt");
         std::fs::write(&file, "你好世界 target 出现\n").unwrap();
         let root = tmp.path().to_string_lossy().to_string();
-        let results = run_search(tmp.path(), &root, "target", true, false);
+        let results = run_search(tmp.path(), &root, "target", true, false).unwrap();
         assert_eq!(results.len(), 1);
         let r = &results[0];
         assert_eq!(r.column, 6, "列号应为字符偏移+1（4 个汉字 + 空格后）");
         assert_eq!(r.before, "你好世界 ");
         assert!(r.after.starts_with("target"), "after 应从匹配处开始: {}", r.after);
+    }
+
+    #[test]
+    fn regex_mode_uses_real_regex() {
+        // `foo.*bar` 应作为真正的正则匹配，而非退化为 contains("foobar")。
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("a.rs");
+        std::fs::write(&file, "foo123bar\nfoobar\nfoo baz qux\n").unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        let results = run_search(tmp.path(), &root, "foo.*bar", true, true).unwrap();
+        let lines: Vec<u32> = results.iter().map(|r| r.line).collect();
+        assert_eq!(lines, vec![1, 2], "应匹配 1、2 两行: {lines:?}");
+    }
+
+    #[test]
+    fn regex_mode_invalid_pattern_returns_error() {
+        // 非法正则必须报错，不能悄悄退化为字面量匹配。
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "anything\n").unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        let err = run_search(tmp.path(), &root, "([", true, true).err().unwrap();
+        assert!(err.contains("正则表达式无效"), "错误信息不符: {err}");
+    }
+
+    #[test]
+    fn regex_mode_case_insensitive_flag() {
+        // 大小写不敏感正则搜索用 case_insensitive flag，无需逐行 to_lowercase。
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, "Hello World\nhello again\n").unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        let results = run_search(tmp.path(), &root, "hello", false, true).unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].column, 1);
+    }
+
+    #[test]
+    fn literal_mode_escapes_regex_metacharacters() {
+        // 字面量模式下 `a.c` 只匹配字面 "a.c"，不匹配 "abc"。
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, "abc\na.c\n").unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        let results = run_search(tmp.path(), &root, "a.c", true, false).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].line, 2);
+    }
+
+    #[test]
+    fn literal_mode_case_insensitive_cjk_offsets() {
+        // 大小写不敏感 + CJK：列号仍按字符偏移计算。
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, "你好 TARGET 出现\n").unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        let results = run_search(tmp.path(), &root, "target", false, false).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].column, 4, "2 个汉字 + 空格后为第 4 列");
+        assert_eq!(results[0].before, "你好 ");
     }
 }

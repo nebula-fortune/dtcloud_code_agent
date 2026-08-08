@@ -102,6 +102,144 @@ describe("useChat streaming throttle", () => {
   });
 });
 
+describe("useChat reasoning coalescing", () => {
+  // Same manual-rAF harness as the streaming throttle suite: the test
+  // decides exactly when a "frame" fires.
+  let rafCallbacks: FrameRequestCallback[] = [];
+  let rafIdCounter = 0;
+  let originalRaf: typeof globalThis.requestAnimationFrame;
+  let originalCancelRaf: typeof globalThis.cancelAnimationFrame;
+
+  const firePendingFrames = async () => {
+    await act(async () => {
+      const cbs = rafCallbacks;
+      rafCallbacks = [];
+      for (const cb of cbs) cb(performance.now());
+    });
+  };
+
+  beforeEach(() => {
+    rafCallbacks = [];
+    rafIdCounter = 0;
+    originalRaf = globalThis.requestAnimationFrame;
+    originalCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return ++rafIdCounter;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((_id: number) => {
+      // No-op: tests flush callbacks explicitly.
+    }) as typeof globalThis.cancelAnimationFrame;
+  });
+
+  afterEach(() => {
+    globalThis.requestAnimationFrame = originalRaf;
+    globalThis.cancelAnimationFrame = originalCancelRaf;
+  });
+
+  it("coalesces many reasoning chunks into a single frame commit", async () => {
+    // Stream parks after the reasoning bursts so we can inspect the
+    // intermediate `reasoning` state before `done` resets it.
+    let release: () => void = () => {};
+    const released = new Promise<void>((r) => { release = r; });
+    let parked = false;
+    async function* mockStream() {
+      for (let i = 0; i < 100; i++) {
+        yield { type: "reasoning" as const, data: `r-${i} ` };
+      }
+      parked = true;
+      await released;
+      yield { type: "done" as const };
+    }
+    (streamChat as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => mockStream());
+
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("hello"); });
+    // Wait until all 100 chunks were consumed and the generator parked.
+    await waitFor(() => expect(parked).toBe(true));
+    expect(result.current.streaming).toBe(true);
+
+    // No frame has fired yet: nothing committed despite 100 chunks.
+    expect(result.current.reasoning).toBe("");
+    // All 100 chunks collapsed into one scheduled rAF.
+    expect(rafCallbacks.length).toBeLessThanOrEqual(1);
+
+    await firePendingFrames();
+
+    // One frame later the full, ordered reasoning is visible.
+    const expected = Array.from({ length: 100 }, (_, i) => `r-${i} `).join("");
+    expect(result.current.reasoning).toBe(expected);
+
+    // Finish the turn: `done` clears the reasoning bubble and resets the
+    // buffers. Firing any stale frame afterwards must NOT resurrect
+    // content (no residual buffer).
+    await act(async () => {
+      release();
+      await turn;
+    });
+    expect(result.current.streaming).toBe(false);
+    expect(result.current.reasoning).toBe("");
+    await firePendingFrames();
+    expect(result.current.reasoning).toBe("");
+  });
+
+  it("flushes buffered reasoning synchronously on error events", async () => {
+    async function* mockStream() {
+      yield { type: "reasoning" as const, data: "think-a " };
+      yield { type: "reasoning" as const, data: "think-b " };
+      yield { type: "error" as const, data: "boom" };
+    }
+    (streamChat as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => mockStream());
+
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    await act(async () => {
+      await result.current.send("hello");
+    });
+
+    // The rAF never fired (our mock doesn't auto-fire), yet no reasoning
+    // chunk was stranded in the coalescing buffer.
+    expect(result.current.reasoning).toBe("think-a think-b ");
+    expect(result.current.streaming).toBe(false);
+    expect(result.current.messages.some((m) => m.content.includes("boom"))).toBe(true);
+  });
+
+  it("stop() commits buffered reasoning before resetting buffers", async () => {
+    let release: () => void = () => {};
+    const released = new Promise<void>((r) => { release = r; });
+    let parked = false;
+    async function* mockStream() {
+      yield { type: "reasoning" as const, data: "cancel-thought" };
+      parked = true;
+      await released;
+      yield { type: "done" as const };
+    }
+    (streamChat as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => mockStream());
+
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("hello"); });
+    await waitFor(() => expect(parked).toBe(true));
+    expect(result.current.reasoning).toBe("");
+
+    // Cancel mid-stream without any frame having fired.
+    await act(async () => {
+      await result.current.stop();
+    });
+    expect(result.current.reasoning).toBe("cancel-thought");
+    expect(result.current.streaming).toBe(false);
+
+    // Cleanup: let the parked generator drain so nothing dangles.
+    await act(async () => {
+      release();
+      await turn;
+    });
+  });
+});
+
 describe("useChat message queue", () => {
   // Build a `streamChat` mock where each call returns a controllable
   // async iterator: it yields a single text chunk and then parks on a

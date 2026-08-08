@@ -16,6 +16,10 @@ import type { Message, ToolAnnotation } from "../types";
  * *escaped plain text* during streaming (no markdown parsing) and only
  * applies `renderMarkdown` once the stream is finalized.
  *
+ * The same contract covers `reasoning` deltas: they accumulate into a ref
+ * and share the text path's animation frame, so a long reasoning stream
+ * also costs ≤1 `setReasoning` per frame instead of one per SSE chunk.
+ *
  * Net: stream updates are bounded by the display refresh rate, and the
  * streaming bubble re-renders are O(N) instead of O(N²).
  */
@@ -42,6 +46,11 @@ export function useChat(sessionId: string) {
   // The committed (latest flushed) streaming text — used to dedupe
   // setState calls when no new chunk arrived in a given frame.
   const committedTextRef = useRef("");
+  // Reasoning deltas share the same coalescing frame as text: accumulated
+  // into `pendingReasoningRef` at provider speed, committed to `reasoning`
+  // state at most once per rAF tick.
+  const pendingReasoningRef = useRef("");
+  const committedReasoningRef = useRef("");
   const rafIdRef = useRef<number | null>(null);
   // Tool annotations: mutable ref holds the canonical list (pushed-to during
   // the SSE loop), state mirrors a snapshot of it at most once per rAF tick.
@@ -158,6 +167,43 @@ export function useChat(sessionId: string) {
   }, []);
 
   /**
+   * Single shared frame flush for text + reasoning. Both accumulate into
+   * refs at provider speed; this commits each to state at most once per
+   * animation frame, skipping the setState when nothing changed.
+   */
+  const flushFrame = useCallback(() => {
+    rafIdRef.current = null;
+    // Race fix: if the component unmounted between scheduling and firing
+    // (e.g. user clicked New Session mid-stream), the cleanup cancelled
+    // our rAF but the browser may have already begun executing the
+    // callback. Bail before any setState.
+    if (!isMountedRef.current) return;
+    const pending = pendingTextRef.current;
+    // Skip setState if nothing actually changed since the last frame —
+    // `setStreamingContent` would still bail out via React's Object.is,
+    // but we save the function-call overhead.
+    if (pending !== committedTextRef.current) {
+      committedTextRef.current = pending;
+      setStreamingContent(pending);
+    }
+    const pendingReasoning = pendingReasoningRef.current;
+    if (pendingReasoning !== committedReasoningRef.current) {
+      committedReasoningRef.current = pendingReasoning;
+      setReasoning(pendingReasoning);
+    }
+  }, []);
+
+  const scheduleFrame = useCallback(() => {
+    if (rafIdRef.current !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+      rafIdRef.current = requestAnimationFrame(flushFrame);
+    } else {
+      // SSR / test environments without rAF — fall back to microtask.
+      rafIdRef.current = setTimeout(flushFrame, 16) as unknown as number;
+    }
+  }, [flushFrame]);
+
+  /**
    * Coalesce a string delta into the next animation frame. Multiple calls
    * within the same frame collapse into a single `setStreamingContent`.
    * Returns nothing — the caller is the SSE loop, which already pushes
@@ -165,27 +211,29 @@ export function useChat(sessionId: string) {
    */
   const scheduleFlush = useCallback((next: string) => {
     pendingTextRef.current = next;
-    if (rafIdRef.current !== null) return;
-    const flush = () => {
-      rafIdRef.current = null;
-      // Race fix: if the component unmounted between scheduling and firing
-      // (e.g. user clicked New Session mid-stream), the cleanup cancelled
-      // our rAF but the browser may have already begun executing the
-      // callback. Bail before any setState.
-      if (!isMountedRef.current) return;
-      const pending = pendingTextRef.current;
-      // Skip setState if nothing actually changed since the last frame —
-      // `setStreamingContent` would still bail out via React's Object.is,
-      // but we save the function-call overhead.
-      if (pending === committedTextRef.current) return;
-      committedTextRef.current = pending;
-      setStreamingContent(pending);
-    };
-    if (typeof requestAnimationFrame === "function") {
-      rafIdRef.current = requestAnimationFrame(flush);
-    } else {
-      // SSR / test environments without rAF — fall back to microtask.
-      rafIdRef.current = setTimeout(flush, 16) as unknown as number;
+    scheduleFrame();
+  }, [scheduleFrame]);
+
+  /**
+   * Coalesce a reasoning delta into the same animation frame as text.
+   * Multiple calls within the same frame collapse into a single
+   * `setReasoning` commit.
+   */
+  const scheduleReasoningFlush = useCallback((next: string) => {
+    pendingReasoningRef.current = next;
+    scheduleFrame();
+  }, [scheduleFrame]);
+
+  /**
+   * Synchronously commit any buffered reasoning to state. Used on stream
+   * end paths (error / abort / stop) where no further frame is guaranteed
+   * but the reasoning accumulated so far must not be stranded in the ref.
+   */
+  const flushReasoningSync = useCallback(() => {
+    const pending = pendingReasoningRef.current;
+    if (pending !== committedReasoningRef.current) {
+      committedReasoningRef.current = pending;
+      setReasoning(pending);
     }
   }, []);
 
@@ -228,6 +276,8 @@ export function useChat(sessionId: string) {
   const resetStreamingBuffers = useCallback(() => {
     pendingTextRef.current = "";
     committedTextRef.current = "";
+    pendingReasoningRef.current = "";
+    committedReasoningRef.current = "";
     if (rafIdRef.current !== null) {
       if (typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(rafIdRef.current);
@@ -267,6 +317,7 @@ export function useChat(sessionId: string) {
       startTimer();
 
       let assistantText = "";
+      let reasoningText = "";
       const assistantId = `a-${++msgId.current}`;
       const abortController = new AbortController();
       abortRef.current = abortController;
@@ -318,7 +369,8 @@ export function useChat(sessionId: string) {
               break;
             }
             case "reasoning":
-              setReasoning((prev) => prev + event.data);
+              reasoningText += event.data;
+              scheduleReasoningFlush(reasoningText);
               break;
             case "done":
               // Force-flush any in-flight annotation commit before the
@@ -344,6 +396,10 @@ export function useChat(sessionId: string) {
               break;
             case "error":
               cancelAnnotationsCommit();
+              // Commit any reasoning still sitting in the coalescing
+              // buffer — the frame that would have flushed it may never
+              // fire now that the stream is over.
+              flushReasoningSync();
               setMessages((prev) => [
                 ...prev,
                 { role: "assistant", content: `错误: ${event.data}`, id: `e-${++msgId.current}` },
@@ -357,6 +413,7 @@ export function useChat(sessionId: string) {
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
         cancelAnnotationsCommit();
+        flushReasoningSync();
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: `错误: ${e}`, id: `e-${++msgId.current}` },
@@ -374,7 +431,7 @@ export function useChat(sessionId: string) {
         stopTimer();
       }
     },
-    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleAnnotationsCommit, cancelAnnotationsCommit, scheduleActiveToolCommit, resetStreamingBuffers]
+    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleReasoningFlush, flushReasoningSync, scheduleAnnotationsCommit, cancelAnnotationsCommit, scheduleActiveToolCommit, resetStreamingBuffers]
   );
 
   // Mirror the latest `send` binding into `sendRef` so the drain effect can
@@ -422,12 +479,16 @@ export function useChat(sessionId: string) {
         },
       ]);
     }
+    // Commit any buffered reasoning before the buffer reset below clears
+    // the refs — matches the pre-coalescing behavior where every chunk
+    // had already landed in `reasoning` state by the time stop ran.
+    flushReasoningSync();
     resetStreamingBuffers();
     setStreamingContent("");
     cancelAnnotationsCommit();
     annotationsRef.current = [];
     setToolAnnotations([]);
-  }, [sessionId, stopTimer, resetStreamingBuffers, cancelAnnotationsCommit]);
+  }, [sessionId, stopTimer, flushReasoningSync, resetStreamingBuffers, cancelAnnotationsCommit]);
 
   // Remove a single queued message at `index`. Exposed to the panel so the
   // user can prune an item they regret before it gets dispatched.

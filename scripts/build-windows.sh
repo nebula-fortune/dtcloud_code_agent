@@ -24,6 +24,9 @@ if [[ "${1:-}" == "--no-pack" ]]; then PACK=false; else PACK=true; fi
 # zig 官方源（实测最可靠；单线程较慢，脚本会优先用 aria2c 多线程加速）
 ZIG_URL_BASE="https://ziglang.org/download/${ZIG_VERSION}"
 ZIG_TAR="zig-linux-x86_64-${ZIG_VERSION}.tar.xz"
+# zig 0.13.0 linux-x86_64 tarball 官方 sha256
+# （来源：https://ziglang.org/download/index.json → "0.13.0" → "x86_64-linux" → shasum）
+ZIG_SHA256="d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea"
 
 LOCAL_BIN="${HOME}/.local/bin"
 LOCAL_SHARE="${HOME}/.local/share"
@@ -57,7 +60,8 @@ ensure_zig() {
         ok "使用 aria2c 多线程下载"
         aria2c -x16 -s16 -k1M --max-tries=5 --retry-wait=3 \
             --console-log-level=warn -d "${work}" -o "${ZIG_TAR}" "${url}"
-    elif command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    # 回退一：Python 多线程 Range 分块下载（仅用 python3 标准库，不依赖 curl）
+    elif command -v python3 >/dev/null 2>&1; then
         warn "未找到 aria2c，回退到 Python 多线程 Range 分块下载（实测 ~0.28 MB/s vs curl ~14 KB/s）"
         python3 - "${url}" "${work}/${ZIG_TAR}" <<'PYEOF'
 import os, sys, threading, urllib.request, time
@@ -65,23 +69,45 @@ url, dst = sys.argv[1], sys.argv[2]
 TOTAL = int(urllib.request.urlopen(url, timeout=15).headers["Content-Length"])
 PARTS = 16
 PART = TOTAL // PARTS
-done = [0]; lock = threading.Lock()
+errors = []
 def fetch(i):
     s = i * PART
     e = s + PART - 1
     if i == PARTS - 1: e = TOTAL - 1
-    req = urllib.request.Request(url, headers={"Range": f"bytes={s}-{e}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        data = r.read()
+    expected = e - s + 1
+    try:
+        req = urllib.request.Request(url, headers={"Range": f"bytes={s}-{e}"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+    except Exception as ex:
+        errors.append(f"分块 {i} 下载异常: {ex}")
+        return
+    if len(data) != expected:
+        errors.append(f"分块 {i} 长度不符: 期望 {expected} 字节, 实收 {len(data)} 字节")
+        return
     with open(f"{dst}.part-{i:03d}", "wb") as f: f.write(data)
-    with lock: done[0] += len(data)
-threads = [threading.Thread(target=fetch, args=(i,), daemon=True) for i in range(PARTS)]
+threads = [threading.Thread(target=fetch, args=(i,)) for i in range(PARTS)]
 t0 = time.time()
 for t in threads: t.start()
 for t in threads: t.join()
+# 线程内异常不会自动传播：join 后显式检查，任一失败即整体失败，
+# 避免静默拼出损坏的 tar 直到解压才报错
+if errors:
+    sys.exit("zig 分块下载失败:\n" + "\n".join(errors))
+parts = []
+total_len = 0
+for i in range(PARTS):
+    p = f"{dst}.part-{i:03d}"
+    if not os.path.exists(p):
+        sys.exit(f"缺少分块文件: {p}")
+    total_len += os.path.getsize(p)
+    parts.append(p)
+if total_len != TOTAL:
+    sys.exit(f"分块总长度 {total_len} 与 Content-Length {TOTAL} 不符，下载不完整")
 with open(dst, "wb") as out:
-    for i in range(PARTS): out.write(open(f"{dst}.part-{i:03d}", "rb").read())
-    os.remove(f"{dst}.part-{i:03d}")
+    for p in parts:
+        with open(p, "rb") as f: out.write(f.read())
+        os.remove(p)
 print(f"zig 下载完成 {TOTAL} bytes in {time.time()-t0:.1f}s", file=sys.stderr)
 PYEOF
     elif command -v curl >/dev/null 2>&1; then
@@ -90,6 +116,11 @@ PYEOF
     else
         die "需要 aria2c / python3 / curl 中至少一个来下载 zig"
     fi
+
+    # 完整性校验：官方 sha256（值见文件头 ZIG_SHA256 注释），损坏/篡改立即中止
+    echo "${ZIG_SHA256}  ${work}/${ZIG_TAR}" | sha256sum -c - \
+        || die "zig tarball sha256 校验失败（下载损坏或被篡改）"
+    ok "zig tarball sha256 校验通过"
 
     tar -xf "${work}/${ZIG_TAR}" -C "${work}"
     rm -rf "${ZIG_DIR}"

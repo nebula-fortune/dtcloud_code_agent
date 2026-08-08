@@ -65,6 +65,13 @@ impl SessionManager {
         self.state.lock().await.agents.keys().cloned().collect()
     }
 
+    /// Whether the pool currently holds an agent for `session_id`.
+    /// Read-only membership check — unlike `get_or_create` it never builds
+    /// an agent, so read endpoints can report 404 for unknown sessions.
+    pub async fn contains(&self, session_id: &str) -> bool {
+        self.state.lock().await.agents.contains_key(session_id)
+    }
+
     /// Aggregate health snapshot for the `/api/admin/stats` endpoint and
     /// any future ops monitoring. Read-only — locks the pool briefly to
     /// count live agents and report the configured cap, then returns
@@ -248,6 +255,16 @@ mod tests {
             };
             Ok(Agent::new(provider, registry, config))
         }
+    }
+
+    #[tokio::test]
+    async fn contains_reflects_pool_membership() {
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        assert!(!mgr.contains("s1").await, "absent before creation");
+        let _ = mgr.get_or_create("s1").await.unwrap();
+        assert!(mgr.contains("s1").await, "present after get_or_create");
+        assert!(mgr.evict("s1").await);
+        assert!(!mgr.contains("s1").await, "absent again after evict");
     }
 
     #[tokio::test]
