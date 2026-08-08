@@ -252,11 +252,11 @@ fn branch_exists(repo: &Path, branch: &str) -> Result<bool, WorktreeError> {
     Ok(out.status.success())
 }
 
-/// `~/.dtcloud-code/worktrees/`. Falls back to `.dtcloud-code/worktrees/`
-/// under cwd if `$HOME` is unset (matches the rest of the codebase).
+/// `~/.dtcloud-code/worktrees/`。HOME 无法解析时退到带用户名隔离的临时
+/// 目录（`$TMPDIR/dtcloud-code-<user>/worktrees/`），不回退 cwd——把
+/// worktree 建进 agent 启动时的任意项目目录比报错更糟。
 fn worktree_root_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".dtcloud-code").join("worktrees")
+    crate::util::dtcloud_data_dir_or_temp().join("worktrees")
 }
 
 /// Mint a unique branch name `dtcloud/<secs>-<counter>`, mirroring

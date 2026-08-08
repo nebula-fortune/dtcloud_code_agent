@@ -81,8 +81,9 @@ fn data_dir() -> PathBuf {
         std::fs::create_dir_all(&p).ok();
         return p;
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let dir = PathBuf::from(home).join(".dtcloud-code");
+    // HOME 无法解析时不回退 `.`（会把 goals.db 写进用户项目目录，C2 回归），
+    // 退到带用户名隔离的临时目录。
+    let dir = crate::util::dtcloud_data_dir_or_temp();
     std::fs::create_dir_all(&dir).ok();
     dir
 }

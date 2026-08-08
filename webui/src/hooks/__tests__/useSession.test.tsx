@@ -1,9 +1,16 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSession } from "../useSession";
-import { newSession } from "../../lib/api";
+import { fetchMode, newSession } from "../../lib/api";
 
 vi.mock("../../lib/api", () => ({ newSession: vi.fn(), fetchMode: vi.fn().mockResolvedValue("build") }));
+
+/** Flush the effect's setTimeout(0) probe plus the promise microtasks behind it. */
+async function flushProbe() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 10));
+  });
+}
 
 describe("useSession", () => {
   beforeEach(() => {
@@ -27,6 +34,7 @@ describe("useSession", () => {
   it("returns false and exposes a retryable offline state on failure", async () => {
     vi.mocked(newSession).mockRejectedValue(new Error("server unavailable"));
     const { result } = renderHook(() => useSession());
+    await flushProbe(); // let the mount probe settle before calling startNew
 
     let success = true;
     await act(async () => { success = await result.current.startNew(); });
@@ -37,5 +45,40 @@ describe("useSession", () => {
     act(() => result.current.retryNow());
     expect(result.current.error).toBeNull();
     expect(result.current.connectionState).toBe("connecting");
+  });
+
+  it("drops the persisted session and creates a new one when the probe returns 404", async () => {
+    const notFound = Object.assign(new Error("mode: HTTP 404"), { status: 404 });
+    vi.mocked(fetchMode).mockImplementation(async (id?: string) => {
+      if (id === "existing") throw notFound;
+      return "build";
+    });
+    vi.mocked(newSession).mockResolvedValue("fresh-session");
+    const { result } = renderHook(() => useSession());
+
+    await flushProbe(); // probe fails with 404 → session dropped
+    expect(localStorage.getItem("dtcode_session_id")).toBeNull();
+
+    await flushProbe(); // effect re-runs and creates a fresh session
+    expect(newSession).toHaveBeenCalledTimes(1);
+    expect(result.current.sessionId).toBe("fresh-session");
+    expect(localStorage.getItem("dtcode_session_id")).toBe("fresh-session");
+
+    await flushProbe(); // probe of the fresh session succeeds
+    expect(result.current.connectionState).toBe("connected");
+  });
+
+  it("keeps the persisted session on a network error and retries instead of creating a new one", async () => {
+    vi.mocked(fetchMode).mockRejectedValue(new Error("connection refused"));
+    const { result } = renderHook(() => useSession());
+
+    await flushProbe();
+
+    // Session is retained — never dropped, never replaced.
+    expect(result.current.sessionId).toBe("existing");
+    expect(localStorage.getItem("dtcode_session_id")).toBe("existing");
+    expect(newSession).not.toHaveBeenCalled();
+    expect(result.current.error).toBe("无法连接本地服务");
+    expect(result.current.connectionState).toBe("offline");
   });
 });

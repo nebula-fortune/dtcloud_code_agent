@@ -2,12 +2,21 @@
 
 use std::path::Path;
 
+/// 校验模块名，防止路径穿越（`../`、绝对路径、路径分隔符等）。
+fn validate_module_name(name: &str) -> Result<(), String> {
+    if name.contains('/') || name.contains('\\') || name.contains("..") || name.is_empty() {
+        return Err("无效的模块名称".to_string());
+    }
+    Ok(())
+}
+
 /// 创建 DTCloud 模块骨架。
 #[tauri::command]
 pub async fn dtcloud_create_module(
     module_name: String,
     target_dir: Option<String>,
 ) -> Result<String, String> {
+    validate_module_name(&module_name)?;
     // 默认放到 DTCloud 框架的 addons_ai/ 目录，与官方 addons/ 区分。
     let target = target_dir.unwrap_or_else(|| {
         dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir()
@@ -96,8 +105,8 @@ class {ClassName}(models.Model):
 
     let csv = format!(
         "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n\
-         access_{mod}_user,{mod}.user,model_{dot},base.group_user,1,1,1,1\n",
-        mod = module_name, dot = dot_name
+         access_{mod}_user,{mod}.user,model_{mod},base.group_user,1,1,1,1\n",
+        mod = module_name
     );
     std::fs::write(base.join("security").join("ir.model.access.csv"), csv)
         .map_err(|e| format!("{e}"))?;
@@ -163,13 +172,7 @@ pub async fn dtcloud_parse_manifest(module_path: String) -> Result<serde_json::V
 #[tauri::command]
 pub async fn dtcloud_delete_module(module_name: String) -> Result<(), String> {
     // 防止路径遍历攻击
-    if module_name.contains('/')
-        || module_name.contains('\\')
-        || module_name.contains("..")
-        || module_name.is_empty()
-    {
-        return Err("无效的模块名称".to_string());
-    }
+    validate_module_name(&module_name)?;
     let base = dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir().join(&module_name);
     if !base.exists() {
         return Err(format!("模块 '{}' 不存在", module_name));

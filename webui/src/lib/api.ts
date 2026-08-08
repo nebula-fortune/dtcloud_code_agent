@@ -9,7 +9,14 @@ const SESSION_HEADER = "X-Session-Id";
 export async function fetchMode(sessionId?: string): Promise<"build" | "plan"> {
   const headers = sessionId ? { [SESSION_HEADER]: sessionId } : undefined;
   const res = await fetch("/api/mode", { headers });
-  if (!res.ok) throw new Error(`mode: HTTP ${res.status}`);
+  if (!res.ok) {
+    // Attach the HTTP status so callers (useSession) can distinguish a
+    // genuinely invalid session (404 → drop it) from a transient
+    // network/5xx failure (keep it and retry).
+    const err = new Error(`mode: HTTP ${res.status}`) as Error & { status: number };
+    err.status = res.status;
+    throw err;
+  }
   const data = (await res.json()) as { mode?: string };
   return data.mode === "plan" ? "plan" : "build";
 }
@@ -72,6 +79,52 @@ export async function fetchHistory(sessionId: string): Promise<Message[]> {
   }
 }
 
+/**
+ * Parse one SSE event block (lines of a single `...\n\n` frame) into a
+ * StreamEvent. Returns null when the frame has no `event:` line, and when a
+ * tool_call/tool_result payload is malformed JSON — one bad event is skipped
+ * (with a console.warn) instead of aborting the whole stream.
+ */
+function parseSseEvent(ev: string): StreamEvent | null {
+  const lines = ev.split("\n");
+  let eventType = "";
+  // Per SSE spec, an event's data is every `data:` line joined by "\n".
+  // The server (axum `Event::data()`) splits text containing "\n" into
+  // multiple `data:` lines, so overwriting here would drop all but the
+  // last line of multi-line deltas. Strip only the single optional
+  // leading space after "data:" — never trim — so code indentation and
+  // blank lines survive.
+  const dataLines: string[] = [];
+  for (const ln of lines) {
+    const line = ln.endsWith("\r") ? ln.slice(0, -1) : ln;
+    if (line.startsWith("event:")) eventType = line.slice(6).trim();
+    else if (line.startsWith("data:")) {
+      let v = line.slice(5);
+      if (v.startsWith(" ")) v = v.slice(1);
+      dataLines.push(v);
+    }
+  }
+  const data = dataLines.join("\n");
+  if (!eventType) return null;
+
+  switch (eventType) {
+    case "text": return { type: "text", data };
+    case "reasoning": return { type: "reasoning", data };
+    case "tool_call":
+    case "tool_result": {
+      try {
+        return { type: eventType, data: JSON.parse(data) } as StreamEvent;
+      } catch (e) {
+        console.warn(`streamChat: skipping malformed ${eventType} event`, e);
+        return null;
+      }
+    }
+    case "done": return { type: "done" };
+    case "error": return { type: "error", data };
+    default: return null;
+  }
+}
+
 export async function* streamChat(
   sessionId: string,
   message: string,
@@ -89,7 +142,12 @@ export async function* streamChat(
     return;
   }
 
-  const reader = response.body!.getReader();
+  // fetch Response.body is nullable (e.g. bodyless 204); fail loudly instead
+  // of crashing on a non-null assertion.
+  if (!response.body) {
+    throw new Error("chat/stream: response has no body");
+  }
+  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
 
@@ -102,36 +160,16 @@ export async function* streamChat(
     buf = events.pop() || "";
 
     for (const ev of events) {
-      const lines = ev.split("\n");
-      let eventType = "";
-      // Per SSE spec, an event's data is every `data:` line joined by "\n".
-      // The server (axum `Event::data()`) splits text containing "\n" into
-      // multiple `data:` lines, so overwriting here would drop all but the
-      // last line of multi-line deltas. Strip only the single optional
-      // leading space after "data:" — never trim — so code indentation and
-      // blank lines survive.
-      const dataLines: string[] = [];
-      for (const ln of lines) {
-        const line = ln.endsWith("\r") ? ln.slice(0, -1) : ln;
-        if (line.startsWith("event:")) eventType = line.slice(6).trim();
-        else if (line.startsWith("data:")) {
-          let v = line.slice(5);
-          if (v.startsWith(" ")) v = v.slice(1);
-          dataLines.push(v);
-        }
-      }
-      const data = dataLines.join("\n");
-      if (!eventType) continue;
-
-      switch (eventType) {
-        case "text": yield { type: "text", data }; break;
-        case "reasoning": yield { type: "reasoning", data }; break;
-        case "tool_call": yield { type: "tool_call", data: JSON.parse(data) }; break;
-        case "tool_result": yield { type: "tool_result", data: JSON.parse(data) }; break;
-        case "done": yield { type: "done" }; break;
-        case "error": yield { type: "error", data }; break;
-      }
+      const parsed = parseSseEvent(ev);
+      if (parsed) yield parsed;
     }
+  }
+
+  // The server's last event may not end with the blank-line delimiter;
+  // flush whatever is left in the buffer so it isn't silently dropped.
+  if (buf.trim()) {
+    const parsed = parseSseEvent(buf);
+    if (parsed) yield parsed;
   }
 }
 

@@ -271,7 +271,7 @@ stages:
 
             **Linux**:
             ```bash
-            curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${GIT_TAG}/dtcode-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin
+            curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${GIT_TAG}/dtcode-x86_64-unknown-linux-gnu.tar.gz | tar -xz --strip-components=1 -C /usr/local/bin
             ```
 
             **macOS** (Homebrew):

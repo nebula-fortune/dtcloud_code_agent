@@ -1040,6 +1040,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "toml_edit 0.20.2",
 ]
 
 [[package]]

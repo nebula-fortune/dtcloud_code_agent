@@ -132,8 +132,12 @@ impl Memory {
 
     /// Migrate legacy .md files into SQLite.
     fn migrate_legacy(db: &Connection) {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        let legacy_dir = PathBuf::from(home).join(".dtcloud-code").join("memory");
+        // HOME 无法解析时跳过迁移（不回退 `.`——legacy 目录本就在 home 下，
+        // 拿 cwd 冒充会误读用户项目里的 ./.dtcloud-code/memory）。
+        let Some(data_dir) = dtcloud_data_dir() else {
+            return;
+        };
+        let legacy_dir = data_dir.join("memory");
         if !legacy_dir.exists() {
             return;
         }

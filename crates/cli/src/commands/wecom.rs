@@ -16,6 +16,8 @@ pub struct WecomAgentFactory {
     pub max_subagent_depth: u32,
     pub context_window: u32,
     pub auto_mode: bool,
+    /// --yolo：跳过权限 gate（与 feishu/serve 入口语义一致）。
+    pub yolo: bool,
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
     /// 能力漏斗候选能力卡（阶段 20）。
     pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
@@ -35,16 +37,30 @@ impl AgentFactory for WecomAgentFactory {
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
         };
-        let agent = dtcloud_code_core::agent::Agent::new(
+        // 与 feishu/serve 入口一致的三件套：权限 gate（非交互，ask 一律拒绝）
+        // + 文件沙箱 + 网络沙箱。此前 wecom 漏装，agent 默认 fail-open，
+        // 等于把未受控的工具执行暴露给 webhook 调用方。
+        let sandbox_mode = dtcloud_code_permission::SandboxMode::default();
+        let approval_policy = dtcloud_code_permission::ApprovalPolicy::default();
+        let mut agent = dtcloud_code_core::agent::Agent::new(
             Arc::clone(&self.provider),
             Arc::clone(&self.registry),
             agent_config,
-        )
-        .with_quota_log(Arc::clone(&self.quota_log))
-        .with_routing(self.config.routing.clone())
-        // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
-        .with_capability_candidates(self.capability_candidates.clone())
-        .with_capabilities(self.config.capabilities.clone());
+        );
+        if let Some(gate) =
+            super::build_permission_gate(&self.config, self.yolo, approval_policy, sandbox_mode)
+        {
+            agent = agent.with_permission_gate_arc(Some(gate));
+        }
+        agent = agent.with_sandbox(super::build_sandbox(&self.config, sandbox_mode));
+        agent =
+            agent.with_network_sandbox(super::build_network_sandbox(&self.config, sandbox_mode));
+        let agent = agent
+            .with_quota_log(Arc::clone(&self.quota_log))
+            .with_routing(self.config.routing.clone())
+            // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
+            .with_capability_candidates(self.capability_candidates.clone())
+            .with_capabilities(self.config.capabilities.clone());
         let agent = if let Some(log) = &self.capability_log {
             agent.with_capability_log(Arc::clone(log))
         } else {
@@ -57,18 +73,20 @@ impl AgentFactory for WecomAgentFactory {
 struct WecomAppState {
     manager: Arc<SessionManager>,
     webhook_url: String,
-    /// 回调共享 token（`WECOM_CALLBACK_TOKEN`）。Some 时要求每个请求带
+    /// 回调共享 token（`WECOM_CALLBACK_TOKEN`）。每个请求必须带
     /// `?token=<相同值>`，否则 401——企微群机器人没有官方回调验签机制，
     /// 该端点默认绑 0.0.0.0，无 token 等于对全网开放 agent 执行入口。
-    callback_token: Option<String>,
+    /// 启动时未配置 token 会直接拒绝启动（fail-closed），因此这里必然非空。
+    callback_token: String,
 }
 
 /// 校验回调 token：配置了 `expected` 时 `presented` 必须与之精确相等；
-/// 未配置时放行（fail-open，启动时已打印警告）。
+/// 未配置时拒绝（fail-closed——启动路径已保证 token 必然配置，运行期出现
+/// None 属于异常状态，宁可全部拒绝也不放行）。
 fn callback_token_matches(expected: Option<&str>, presented: Option<&str>) -> bool {
     match expected {
         Some(expected) => presented == Some(expected),
-        None => true,
+        None => false,
     }
 }
 
@@ -79,6 +97,7 @@ pub async fn wecom(
     model_override: Option<&str>,
     max_steps_override: Option<u32>,
     auto_mode: bool,
+    yolo: bool,
 ) -> anyhow::Result<()> {
     let webhook_url =
         match webhook_url_override.or_else(|| std::env::var("WECOM_WEBHOOK_URL").ok()) {
@@ -88,16 +107,20 @@ pub async fn wecom(
             ),
         };
 
-    let callback_token = std::env::var("WECOM_CALLBACK_TOKEN")
+    // fail-closed：未配置 token 直接拒绝启动。端点默认绑 0.0.0.0 且企微群
+    // 机器人没有官方回调验签机制，无 token 等于把 agent 执行入口对全网开放，
+    // 仅打印警告放行（此前的行为）不可接受。
+    let callback_token = match std::env::var("WECOM_CALLBACK_TOKEN")
         .ok()
-        .filter(|s| !s.is_empty());
-    if callback_token.is_none() {
-        eprintln!(
-            "\x1b[33m警告: 未设置 WECOM_CALLBACK_TOKEN，webhook 将不校验请求来源，\
-             任何可达该端口的主机都能伪造消息驱动 agent。建议设置一个随机 token，\
-             并让消息中转方在回调 URL 上携带 ?token=<相同值>。\x1b[0m"
-        );
-    }
+        .filter(|s| !s.is_empty())
+    {
+        Some(token) => token,
+        None => anyhow::bail!(
+            "缺少 WECOM_CALLBACK_TOKEN。该端点默认监听 0.0.0.0，未配置回调 token 会\
+             把 agent 执行入口暴露给任何可达主机，因此拒绝启动。请设置一个随机 token，\
+             并让消息中转方在回调 URL 上携带 ?token=<相同值>。"
+        ),
+    };
 
     let addr: SocketAddr = addr_str.parse()?;
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
@@ -112,6 +135,7 @@ pub async fn wecom(
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode,
+        yolo,
         quota_log: setup.quota_log.clone(),
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
@@ -156,7 +180,7 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
     }
 
     let verify = |State(state): State<Arc<WecomAppState>>, Query(q): Query<WecomQuery>| async move {
-        if !callback_token_matches(state.callback_token.as_deref(), q.token.as_deref()) {
+        if !callback_token_matches(Some(&state.callback_token), q.token.as_deref()) {
             return (StatusCode::UNAUTHORIZED, "token mismatch".to_string());
         }
         match q.echostr {
@@ -168,7 +192,7 @@ async fn run_server(addr: SocketAddr, state: Arc<WecomAppState>) -> anyhow::Resu
     let handler = |State(state): State<Arc<WecomAppState>>,
                    Query(q): Query<WecomQuery>,
                    Json(body): Json<WecomBody>| async move {
-        if !callback_token_matches(state.callback_token.as_deref(), q.token.as_deref()) {
+        if !callback_token_matches(Some(&state.callback_token), q.token.as_deref()) {
             tracing::warn!("wecom request rejected: callback token mismatch");
             return (
                 StatusCode::UNAUTHORIZED,
@@ -279,13 +303,70 @@ mod tests {
 
     #[test]
     fn callback_token_matches_rules() {
-        // 未配置 token：放行（fail-open，启动时已警告）。
-        assert!(callback_token_matches(None, None));
-        assert!(callback_token_matches(None, Some("anything")));
+        // 未配置 token：拒绝（fail-closed；启动路径已保证不会走到这里）。
+        assert!(!callback_token_matches(None, None));
+        assert!(!callback_token_matches(None, Some("anything")));
         // 已配置：必须精确匹配。
         assert!(callback_token_matches(Some("tok"), Some("tok")));
         assert!(!callback_token_matches(Some("tok"), Some("other")));
         assert!(!callback_token_matches(Some("tok"), None));
+    }
+}
+
+#[cfg(test)]
+mod assembly_tests {
+    use super::WecomAgentFactory;
+    use dtcloud_code_core::provider::MockProvider;
+    use dtcloud_code_core::session_manager::AgentFactory;
+    use std::sync::Arc;
+
+    fn test_factory(yolo: bool) -> WecomAgentFactory {
+        let provider: Arc<dyn dtcloud_code_core::provider::Provider> =
+            Arc::new(MockProvider::new("mock", "mock-model"));
+        WecomAgentFactory {
+            provider,
+            registry: Arc::new(dtcloud_code_core::tool::Registry::new()),
+            config: Arc::new(dtcloud_code_config::Config::default()),
+            max_steps: 1,
+            max_subagent_depth: 0,
+            context_window: 0,
+            auto_mode: false,
+            yolo,
+            quota_log: Arc::new(dtcloud_code_core::quota_log::UsageLog::open(
+                std::env::temp_dir().join("dtcloud-wecom-test-usage.jsonl"),
+            )),
+            capability_candidates: Vec::new(),
+            capability_log: None,
+        }
+    }
+
+    /// 回归：wecom 入口构造的 agent 必须带权限 gate + 文件沙箱 + 网络沙箱。
+    /// 此前 build() 漏装三件套，agent 默认 fail-open，webhook 调用方的任意
+    /// 写操作/网络出站都不受控。
+    #[test]
+    fn build_attaches_permission_gate_and_sandboxes() {
+        let agent = test_factory(false).build("test-session").unwrap();
+        assert!(
+            agent.permission_gate_arc().is_some(),
+            "wecom agent must carry a permission gate"
+        );
+        assert!(
+            agent.sandbox_arc().is_some(),
+            "wecom agent must carry a file sandbox"
+        );
+        assert!(
+            agent.network_sandbox_arc().is_some(),
+            "wecom agent must carry a network sandbox"
+        );
+    }
+
+    /// --yolo 语义与 feishu/serve 一致：跳过权限 gate（沙箱仍在）。
+    #[test]
+    fn yolo_skips_permission_gate_but_keeps_sandboxes() {
+        let agent = test_factory(true).build("test-session").unwrap();
+        assert!(agent.permission_gate_arc().is_none());
+        assert!(agent.sandbox_arc().is_some());
+        assert!(agent.network_sandbox_arc().is_some());
     }
 }
 

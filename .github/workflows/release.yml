@@ -265,15 +265,21 @@ jobs:
             echo ""
             echo "### 安装"
             echo ""
-            echo "**Linux / macOS**："
+            echo "**Linux (x86_64)**："
             echo '```bash'
-            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-\$(uname -m | sed 's/x86_64/x86_64-unknown-linux-gnu/;s/aarch64/aarch64-unknown-linux-gnu/')-installer.sh | bash"
+            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-x86_64-unknown-linux-gnu.tar.gz | sudo tar -xz --strip-components=1 -C /usr/local/bin"
+            echo '```'
+            echo ""
+            echo "**macOS**："
+            echo '```bash'
+            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-\$(uname -m | sed 's/x86_64/x86_64-apple-darwin/;s/arm64/aarch64-apple-darwin/').tar.gz | sudo tar -xz --strip-components=1 -C /usr/local/bin"
             echo '```'
             echo ""
             echo "**Windows (PowerShell)**："
             echo '```powershell'
-            echo "iwr https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-x86_64-pc-windows-msvc-installer.exe -OutFile dtcode-installer.exe"
-            echo ".\dtcode-installer.exe"
+            echo "iwr https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-x86_64-pc-windows-msvc.zip -OutFile dtcode.zip"
+            echo "Expand-Archive dtcode.zip -DestinationPath ."
+            echo ".\dtcode\dtcode.exe --version"
             echo '```'
             echo ""
             echo "**桌面端**：下载对应平台的 .AppImage / .dmg / .msi / -setup.exe。"
@@ -294,6 +300,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # bash 默认不开 globstar，`artifacts/**/*` 会退化为 `*` 只匹配一级；
+          # download-artifact 的 merge-multiple 又把资产平铺在 artifacts/ 下，必须显式开启
+          shopt -s globstar
           VERSION="${{ needs.resolve-version.outputs.version }}"
           TAG_EXISTS=$(gh release view "$VERSION" --json tagName -q '.tagName' 2>/dev/null || echo "")
           if [ -n "$TAG_EXISTS" ]; then
@@ -369,20 +378,32 @@ jobs:
           echo "上传 assets 到 release ${REL_ID}…"
           UPLOADED=0
           FAILED=0
-          find artifacts -type f \( \
-              -name 'dtcode-*' -o -name '*.AppImage' -o -name '*.dmg' \
-              -o -name '*.msi' -o -name '*.exe' -o -name '*.sig' -o -name '*.deb' \
-            \) -print0 | sort -z | while IFS= read -r -d '' f; do
+          # 用进程替换而非管道喂 while，确保循环内计数器递增对当前 shell 生效
+          while IFS= read -r -d '' f; do
             bn=$(basename "$f")
-            HTTP=$(curl -fsS -o /dev/null -w '%{http_code}' \
+            # 不加 -f：-f 失败时 -w 仍输出真实状态码，再拼 echo "000" 会得到 404000；
+            # 传输级失败时 HTTP 为空，统一兜底为 000
+            HTTP=$(curl -sS -o /dev/null -w '%{http_code}' \
               -H "Authorization: token ${GITEE_TOKEN}" \
               -F "file=@${f}" \
-              "${BASE}/repos/${OWNER}/${REPO}/releases/${REL_ID}/attach_files" || echo "000")
+              "${BASE}/repos/${OWNER}/${REPO}/releases/${REL_ID}/attach_files" || true)
+            HTTP=${HTTP:-000}
             if [ "$HTTP" = "201" ]; then
               echo "  ✔ ${bn}"
+              UPLOADED=$((UPLOADED+1))
             else
               echo "  ✖ ${bn} (HTTP ${HTTP})"
+              FAILED=$((FAILED+1))
             fi
-          done
+          done < <(find artifacts -type f \( \
+              -name 'dtcode-*' -o -name '*.AppImage' -o -name '*.dmg' \
+              -o -name '*.msi' -o -name '*.exe' -o -name '*.sig' -o -name '*.deb' \
+            \) -print0 | sort -z)
+
+          echo "上传结果：成功 ${UPLOADED} 个，失败 ${FAILED} 个"
+          if [ "$FAILED" -gt 0 ]; then
+            echo "::error::${FAILED} 个资产上传到 Gitee 失败，Release 不完整，请将本步骤视为失败"
+            exit 1
+          fi
 
           echo "✅ Gitee Release: https://gitee.com/${OWNER}/${REPO}/releases/tag/${VERSION}"

@@ -15,7 +15,7 @@ mod redact;
 
 pub use atomic::{atomic_write, atomic_write_with_mode};
 pub use env::safe_env_subset;
-pub use paths::{dtcloud_data_dir, home_dir};
+pub use paths::{dtcloud_data_dir, dtcloud_data_dir_or_temp, home_dir};
 pub use redact::redact_secrets;
 
 #[cfg(test)]

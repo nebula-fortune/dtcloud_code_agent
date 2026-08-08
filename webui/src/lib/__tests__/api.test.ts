@@ -85,4 +85,59 @@ describe("streamChat SSE parsing", () => {
       { type: "error", data: "boom" },
     ]);
   });
+
+  it("skips a malformed tool_call payload without aborting the stream", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sseResponse(
+          "event: tool_call\ndata: {not json\n\n",
+          "event: text\ndata: still alive\n\n"
+        )
+      )
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([{ type: "text", data: "still alive" }]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it("skips a malformed tool_result payload without aborting the stream", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sseResponse("event: tool_result\ndata: [broken\n\n", "event: done\ndata: {}\n\n")
+      )
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([{ type: "done" }]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it("flushes a trailing event that has no blank-line terminator", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sseResponse("event: text\ndata: first\n\n", "event: text\ndata: trailing")
+      )
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([
+      { type: "text", data: "first" },
+      { type: "text", data: "trailing" },
+    ]);
+  });
+
+  it("throws a meaningful error when the response has no body", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, body: null } as unknown as Response)
+    );
+    await expect(collect(streamChat("s1", "hi"))).rejects.toThrow(
+      "chat/stream: response has no body"
+    );
+  });
 });

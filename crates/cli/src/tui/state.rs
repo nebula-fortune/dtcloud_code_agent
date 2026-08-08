@@ -254,13 +254,10 @@ impl SidebarMode {
     }
 }
 
-/// 侧边栏持久化文件路径。`$HOME` 未设置时返回 None,调用方走默认 Full。
+/// 侧边栏持久化文件路径。home 无法解析（`$HOME`/`%USERPROFILE%` 均未设置）
+/// 时返回 None,调用方走默认 Full。
 fn ui_state_path() -> Option<std::path::PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    let mut path = std::path::PathBuf::from(home);
-    path.push(".dtcloud-code");
-    path.push("ui-state.json");
-    Some(path)
+    Some(dtcloud_code_core::util::dtcloud_data_dir()?.join("ui-state.json"))
 }
 
 /// 从 `~/.dtcloud-code/ui-state.json` 读取侧边栏模式。

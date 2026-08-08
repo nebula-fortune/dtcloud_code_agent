@@ -43,18 +43,21 @@ pub async fn ssh_test(
     };
 
     let output = if let Some(ref pwd) = password {
-        // 密码认证：使用 sshpass
+        // 密码认证：使用 sshpass。密码通过 SSHPASS 环境变量传递（-e），
+        // 不出现在命令行参数中，避免被 `ps` 窥探。
+        // StrictHostKeyChecking=accept-new：首次连接接受新主机密钥，之后校验，
+        // 避免 MITM 同时不至于连不上新主机。
         tokio::process::Command::new("sshpass")
+            .env("SSHPASS", pwd)
             .args([
-                "-p",
-                pwd,
+                "-e",
                 "ssh",
                 "-p",
                 &port.to_string(),
                 "-o",
                 "ConnectTimeout=5",
                 "-o",
-                "StrictHostKeyChecking=no",
+                "StrictHostKeyChecking=accept-new",
                 &target,
                 "echo",
                 "ok",
@@ -112,18 +115,23 @@ pub async fn ssh_exec(
     } else {
         format!("{user}@{host}")
     };
-    let output = tokio::process::Command::new("ssh")
-        .args([
-            "-p",
-            &port.to_string(),
-            "-o",
-            "BatchMode=yes",
-            &target,
-            &command,
-        ])
-        .output()
-        .await
-        .map_err(|e| format!("SSH 执行失败: {e}"))?;
+    // 30 秒超时：远端挂起时返回错误而不是永久占住。
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        tokio::process::Command::new("ssh")
+            .args([
+                "-p",
+                &port.to_string(),
+                "-o",
+                "BatchMode=yes",
+                &target,
+                &command,
+            ])
+            .output(),
+    )
+    .await
+    .map_err(|_| "SSH 执行超时（30 秒）".to_string())?
+    .map_err(|e| format!("SSH 执行失败: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();

@@ -467,12 +467,13 @@ fn search_project_files(cwd: &std::path::Path, needle: &str) -> Vec<String> {
 /// List loaded skills for the WebUI skills sidebar panel.
 async fn skills_handler(_state: axum::extract::State<AppState>) -> axum::Json<serde_json::Value> {
     let mut skills = Vec::new();
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    // Standard skill directories
-    let dirs = vec![
-        format!("{home}/.dtcloud-code/skills"),
-        format!(".dtcloud-code/skills"),
-    ];
+    // Standard skill directories。HOME 无法解析时只保留 cwd 相对目录，
+    // 不再回退 `./.dtcloud-code/skills` 冒充 home 下的目录。
+    let mut dirs = Vec::new();
+    if let Some(data_dir) = dtcloud_code_core::util::dtcloud_data_dir() {
+        dirs.push(data_dir.join("skills").display().to_string());
+    }
+    dirs.push(".dtcloud-code/skills".to_string());
     for dir in dirs {
         let p = std::path::Path::new(&dir);
         if let Ok(entries) = std::fs::read_dir(p) {

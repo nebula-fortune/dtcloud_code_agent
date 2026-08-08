@@ -331,13 +331,10 @@ fn resolve_managed_output_base(relative: &std::path::Path) -> std::path::PathBuf
     if relative.is_absolute() {
         return relative.to_path_buf();
     }
-    if let Ok(home) = std::env::var("HOME") {
-        std::path::PathBuf::from(home)
-            .join(".dtcloud-code")
-            .join(relative)
-    } else {
-        std::path::PathBuf::from("/tmp/dtcloud-code").join(relative)
-    }
+    // 优先落 `~/.dtcloud-code`；HOME 不可解析时退到带用户名隔离的临时目录
+    // （`$TMPDIR/dtcloud-code-<user>`）——此前回退到可预测的共享路径
+    // `/tmp/dtcloud-code`，多用户主机上其他用户可预先创建/符号链接抢占。
+    crate::util::dtcloud_data_dir_or_temp().join(relative)
 }
 
 #[cfg(test)]

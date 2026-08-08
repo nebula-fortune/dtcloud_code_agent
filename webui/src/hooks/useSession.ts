@@ -22,29 +22,35 @@ export function useSession() {
 
   useEffect(() => {
     let cancelled = false;
-    if (sessionId) {
-      setConnectionState("connecting");
-      void fetchMode(sessionId)
-        .then(() => {
-          if (!cancelled) {
-            setError(null);
-            setConnectionState("connected");
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            localStorage.removeItem(STORAGE_KEY);
-            setSessionId(null);
-            setError("无法连接本地服务");
-            setConnectionState("offline");
-          }
-        });
-      return () => { cancelled = true; };
-    }
     // 首次立即连接，失败后逐步退避，避免错误提示反复闪烁。
+    // 两条路径（探测已有会话 / 创建新会话）共用同一套退避重试。
     setConnectionState(retry === 0 ? "connecting" : "offline");
     const delay = retry === 0 ? 0 : Math.min(3000 * 2 ** Math.min(retry - 1, 3), 30000);
     const t = setTimeout(async () => {
+      if (sessionId) {
+        // 复用持久化的会话 id：先探测服务端是否仍然可达/认可该 id。
+        try {
+          await fetchMode(sessionId);
+          if (cancelled) return;
+          setError(null);
+          setConnectionState("connected");
+          setRetry(0);
+        } catch (e) {
+          if (cancelled) return;
+          if ((e as { status?: number }).status === 404) {
+            // 404：会话在服务端确实已失效 → 清掉缓存，走下方新会话流程。
+            localStorage.removeItem(STORAGE_KEY);
+            setSessionId(null);
+          } else {
+            // 网络错误/5xx/超时：多半只是服务暂未就绪 → 保留 sessionId
+            // 退避重试；绝不能新建会话，否则旧会话在 UI 上"丢失"。
+            setError("无法连接本地服务");
+            setConnectionState("offline");
+            setRetry((r) => r + 1);
+          }
+        }
+        return;
+      }
       try {
         const id = await newSession();
         if (cancelled) return;
@@ -52,6 +58,7 @@ export function useSession() {
         setSessionId(id);
         setError(null);
         setConnectionState("connected");
+        setRetry(0);
       } catch {
         if (!cancelled) {
           setError("无法连接本地服务");
@@ -73,6 +80,7 @@ export function useSession() {
       setSessionId(id);
       setError(null);
       setConnectionState("connected");
+      setRetry(0);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "新建会话失败");

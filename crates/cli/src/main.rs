@@ -725,6 +725,7 @@ async fn main() -> anyhow::Result<()> {
                 model.as_deref().or(cli.model.as_deref()),
                 max_steps.or(cli.max_steps),
                 cli.auto,
+                cli.yolo,
             )
             .await?
         }

@@ -56,6 +56,10 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
 }
 
 /// 将 provider 配置写入 config.toml。
+///
+/// 用 toml_edit 结构化读写：解析现有 TOML → 更新对应键 → 序列化写回。
+/// 保留用户文件里的注释和未知字段（[tools]/[permissions] 等其他段落），
+/// 替代旧的字符串拼接/行首前缀匹配（会误匹配注释、误吞其他段落的行）。
 fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Result<(), String> {
     // 用 home_str()（$HOME 优先，Windows 回退 %USERPROFILE%），与
     // load_or_auto() 的读取路径保持一致。见 home_str() 文档。
@@ -68,119 +72,58 @@ fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Re
     let config_path = config_dir.join("config.toml");
 
     // 读取现有配置（保留 tools/permissions 等其他字段）
-    let mut content = if config_path.exists() {
+    let existing = if config_path.exists() {
         std::fs::read_to_string(&config_path).unwrap_or_default()
     } else {
         String::new()
     };
 
-    // 替换或追加 default_model
-    if content.contains("default_model") {
-        // 简单字符串替换：找到 default_model = "..." 并替换
-        let mut new_content = String::with_capacity(content.len());
-        let mut remaining = content.as_str();
-        while let Some(idx) = remaining.find("default_model") {
-            // 复制 default_model 之前的部分
-            new_content.push_str(&remaining[..idx]);
-            // 跳过 default_model
-            let after_key = &remaining[idx + "default_model".len()..];
-            // 跳过 = "..." 部分
-            if let Some(eq_pos) = after_key.find('=') {
-                let after_eq = &after_key[eq_pos + 1..];
-                if let Some(quote_start) = after_eq.find('"') {
-                    let after_quote = &after_eq[quote_start + 1..];
-                    if let Some(quote_end) = after_quote.find('"') {
-                        // 跳过到引号后
-                        remaining = &after_quote[quote_end + 1..];
-                        new_content.push_str(&format!("default_model = \"{default_model}\""));
-                        continue;
-                    }
-                }
-            }
-            // 解析失败，直接保留原内容
-            new_content.push_str("default_model");
-            remaining = after_key;
-        }
-        new_content.push_str(remaining);
-        content = new_content;
-    } else {
-        content.insert_str(0, &format!("default_model = \"{default_model}\"\n\n"));
-    }
-
-    // 替换 providers 块
-    let providers_block = build_providers_toml(providers);
-    if content.contains("[[providers]]") {
-        // 找到 providers 块的边界：保留 providers 之后的其他 TOML 段（如 [tools], [permissions]）
-        let before_providers = content
-            .split("[[providers]]")
-            .next()
-            .unwrap_or("")
-            .trim_end();
-        // 从第一个 [[providers]] 之后开始，找到不属于 provider 字段的内容
-        let after_first = content.splitn(2, "[[providers]]").nth(1).unwrap_or("");
-        // 跳过所有 provider 条目（以 name/kind/base_url/model/api_key/models 开头的行）
-        let mut after_providers = String::new();
-        let mut in_providers = true;
-        for line in after_first.lines() {
-            let trimmed = line.trim();
-            if in_providers {
-                // provider 字段行或空行或 [[providers]] 开头的行
-                if trimmed.starts_with("[[providers]]")
-                    || trimmed.starts_with("name")
-                    || trimmed.starts_with("kind")
-                    || trimmed.starts_with("base_url")
-                    || trimmed.starts_with("model")
-                    || trimmed.starts_with("api_key")
-                    || trimmed.starts_with("models")
-                    || trimmed.starts_with("context_window")
-                    || trimmed.starts_with("thinking")
-                    || trimmed.is_empty()
-                {
-                    continue;
-                }
-                // 遇到其他 TOML 段（如 [tools]），停止跳过
-                in_providers = false;
-                after_providers.push_str(line);
-                after_providers.push('\n');
-            } else {
-                after_providers.push_str(line);
-                after_providers.push('\n');
-            }
-        }
-        let after_trimmed = after_providers.trim();
-        if after_trimmed.is_empty() {
-            content = format!("{before_providers}\n\n{providers_block}");
-        } else {
-            content = format!("{before_providers}\n\n{providers_block}\n{after_trimmed}");
-        }
-    } else {
-        content.push_str(&format!("\n\n{providers_block}"));
-    }
-
+    let content = render_config_toml(&existing, default_model, providers)?;
     std::fs::write(&config_path, content).map_err(|e| format!("写入配置失败: {e}"))?;
     Ok(())
 }
 
-fn build_providers_toml(providers: &[serde_json::Value]) -> String {
-    let mut lines = Vec::new();
+/// 在现有 TOML 文本上更新 `default_model` 与 `[[providers]]`，返回完整新文本。
+/// toml_edit 往返保留注释、格式与未知字段；现有文件损坏时返回错误，
+/// 不再像旧的字符串拼接那样静默改坏配置。
+fn render_config_toml(
+    existing: &str,
+    default_model: &str,
+    providers: &[serde_json::Value],
+) -> Result<String, String> {
+    let mut doc = existing
+        .parse::<toml_edit::Document>()
+        .map_err(|e| format!("解析现有配置失败: {e}"))?;
+
+    doc["default_model"] = toml_edit::value(default_model);
+    doc["providers"] = build_providers_item(providers);
+
+    Ok(doc.to_string())
+}
+
+/// 由前端传来的 provider JSON 列表构建 TOML `[[providers]]` 数组。
+/// 跳过空 / 掩码（"****"）的 api_key，避免把掩码当真 key 落盘。
+fn build_providers_item(providers: &[serde_json::Value]) -> toml_edit::Item {
+    let mut aot = toml_edit::ArrayOfTables::new();
     for p in providers {
-        let name = escape_toml_string(p["name"].as_str().unwrap_or(""));
-        let kind = escape_toml_string(p["kind"].as_str().unwrap_or("openai"));
-        let base_url = escape_toml_string(p["baseUrl"].as_str().unwrap_or(""));
-        let model = escape_toml_string(p["model"].as_str().unwrap_or(""));
+        let mut t = toml_edit::Table::new();
+        t["name"] = toml_edit::value(p["name"].as_str().unwrap_or(""));
+        t["kind"] = toml_edit::value(p["kind"].as_str().unwrap_or("openai"));
+        t["base_url"] = toml_edit::value(p["baseUrl"].as_str().unwrap_or(""));
+
+        let model = p["model"].as_str().unwrap_or("");
+        if !model.is_empty() {
+            t["model"] = toml_edit::value(model);
+        }
         let api_key = p["apiKey"].as_str().unwrap_or("");
-        let api_key_escaped = if api_key.is_empty() || api_key == "****" {
-            String::new()
-        } else {
-            format!("api_key  = \"{}\"", escape_toml_string(api_key))
-        };
+        if !api_key.is_empty() && api_key != "****" {
+            t["api_key"] = toml_edit::value(api_key);
+        }
         // 环境变量名（如 DEEPSEEK_API_KEY）：保留写入，避免下次启动丢配置
         let api_key_env = p["apiKeyEnv"].as_str().unwrap_or("");
-        let api_key_env_line = if api_key_env.is_empty() {
-            String::new()
-        } else {
-            format!("api_key_env = \"{}\"", escape_toml_string(api_key_env))
-        };
+        if !api_key_env.is_empty() {
+            t["api_key_env"] = toml_edit::value(api_key_env);
+        }
         let models = p["models"]
             .as_array()
             .map(|a| {
@@ -189,49 +132,26 @@ fn build_providers_toml(providers: &[serde_json::Value]) -> String {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-
-        lines.push(String::from("[[providers]]"));
-        lines.push(format!("name     = \"{name}\""));
-        lines.push(format!("kind     = \"{kind}\""));
-        lines.push(format!("base_url = \"{base_url}\""));
-        if !model.is_empty() {
-            lines.push(format!("model    = \"{model}\""));
-        }
-        if !api_key_escaped.is_empty() {
-            lines.push(api_key_escaped);
-        }
-        if !api_key_env_line.is_empty() {
-            lines.push(api_key_env_line);
-        }
         if !models.is_empty() {
-            let escaped: Vec<String> = models
-                .iter()
-                .map(|m| format!("\"{}\"", escape_toml_string(m)))
-                .collect();
-            lines.push(format!("models   = [{}]", escaped.join(", ")));
+            let mut arr = toml_edit::Array::new();
+            for m in models {
+                arr.push(m.as_str());
+            }
+            t["models"] = toml_edit::value(arr);
         }
         if let Some(cw) = p["contextWindow"].as_u64() {
             if cw > 0 {
-                lines.push(format!("context_window = {cw}"));
+                t["context_window"] = toml_edit::value(cw as i64);
             }
         }
         if let Some(thinking) = p["thinking"].as_str() {
             if !thinking.is_empty() {
-                lines.push(format!("thinking = \"{}\"", escape_toml_string(thinking)));
+                t["thinking"] = toml_edit::value(thinking);
             }
         }
-        lines.push(String::new());
+        aot.push(t);
     }
-    lines.join("\n")
-}
-
-/// 转义 TOML 字符串中的特殊字符
-fn escape_toml_string(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
+    toml_edit::Item::ArrayOfTables(aot)
 }
 
 /// 保存模型配置（支持多个 provider）。
@@ -252,7 +172,7 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
 
     // 保留未在 UI 中重新输入的 API key：get_model_config 会把 key 掩码成 "****"，
     // 用户若未重新输入，前端会回传 "****"（或空串）。若直接写回会导致真实 key 永久
-    // 丢失（build_providers_toml 会跳过空/"****" 的 key）。这里从磁盘现有配置读回
+    // 丢失（build_providers_item 会跳过空/"****" 的 key）。这里从磁盘现有配置读回
     // 真实 key 填补，确保往返不丢数据。
     let existing = dtcloud_code_config::loader::load_or_auto(None);
     let existing_keys: std::collections::HashMap<String, String> = existing
@@ -417,7 +337,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_providers_toml_renders_full_block() {
+    fn build_providers_item_renders_full_block() {
         // 模拟前端 set_model_config 传来的 provider 结构。
         let providers = vec![serde_json::json!({
             "name": "deepseek",
@@ -427,16 +347,16 @@ mod tests {
             "apiKey": "sk-test-123",
             "models": ["deepseek-chat", "deepseek-reasoner"],
         })];
-        let out = build_providers_toml(&providers);
-        assert!(out.contains("[[providers]]"), "缺 [[providers]] 头");
-        assert!(out.contains("name     = \"deepseek\""), "name 行错误");
+        let out = render_config_toml("", "deepseek", &providers).unwrap();
+        assert!(out.contains("[[providers]]"), "缺 [[providers]] 头: {out}");
+        assert!(out.contains("name = \"deepseek\""), "name 行错误: {out}");
         assert!(out.contains("base_url = \"https://api.deepseek.com\""));
-        assert!(out.contains("api_key  = \"sk-test-123\""), "api_key 未写入");
-        assert!(out.contains("\"deepseek-chat\", \"deepseek-reasoner\""), "models 列表错误");
+        assert!(out.contains("api_key = \"sk-test-123\""), "api_key 未写入: {out}");
+        assert!(out.contains("\"deepseek-chat\", \"deepseek-reasoner\""), "models 列表错误: {out}");
     }
 
     #[test]
-    fn build_providers_toml_skips_masked_key() {
+    fn build_providers_item_skips_masked_key() {
         // 前端回传 "****" 时不应写 api_key（避免把掩码当真 key 落盘）。
         let providers = vec![serde_json::json!({
             "name": "deepseek",
@@ -445,8 +365,74 @@ mod tests {
             "model": "deepseek-chat",
             "apiKey": "****",
         })];
-        let out = build_providers_toml(&providers);
+        let out = render_config_toml("", "deepseek", &providers).unwrap();
         assert!(!out.contains("api_key"), "掩码 key 不应写入: {out}");
+    }
+
+    #[test]
+    fn render_config_toml_preserves_comments_and_other_sections() {
+        // 含注释、注释掉的 default_model、以及 [tools]/[permissions] 段落的配置，
+        // 写入后注释与无关段落必须保留，目标键被正确更新（旧实现会误匹配注释、
+        // 误吞其他段落的行）。
+        let existing = r#"# 顶部用户注释
+default_model = "old"
+
+[[providers]]
+name = "old"
+kind = "openai"
+base_url = "https://old.example.com"
+
+# tools 段注释（下方注释行含 default_model 字样，旧实现会误改）
+[tools]
+# default_model = "commented-out"
+shell = true
+
+[permissions]
+allow_all = false
+"#;
+        let providers = vec![serde_json::json!({
+            "name": "deepseek",
+            "kind": "openai",
+            "baseUrl": "https://api.deepseek.com",
+            "model": "deepseek-chat",
+            "apiKey": "sk-new-key",
+            "apiKeyEnv": "DEEPSEEK_API_KEY",
+            "models": ["deepseek-chat"],
+            "contextWindow": 64000,
+            "thinking": "low",
+        })];
+        let out = render_config_toml(existing, "deepseek", &providers).unwrap();
+
+        // 注释与无关段落保留
+        assert!(out.contains("# 顶部用户注释"), "顶部注释丢失: {out}");
+        assert!(out.contains("# tools 段注释"), "tools 注释丢失: {out}");
+        assert!(out.contains("# default_model = \"commented-out\""), "注释行被误改: {out}");
+        assert!(out.contains("[tools]"), "tools 段丢失: {out}");
+        assert!(out.contains("shell = true"), "tools 段内容丢失: {out}");
+        assert!(out.contains("[permissions]"), "permissions 段丢失: {out}");
+        // 旧 provider 被整体替换
+        assert!(!out.contains("old.example.com"), "旧 provider 未替换: {out}");
+
+        // 结构化解析回读：键值落在正确位置（行为兼容 load_or_auto 的读取路径）
+        let doc = out.parse::<toml_edit::Document>().unwrap();
+        assert_eq!(doc["default_model"].as_str(), Some("deepseek"));
+        assert_eq!(doc["tools"]["shell"].as_bool(), Some(true));
+        assert_eq!(doc["permissions"]["allow_all"].as_bool(), Some(false));
+        let arr = doc["providers"].as_array_of_tables().expect("providers 应为表数组");
+        assert_eq!(arr.len(), 1);
+        let p = arr.get(0).unwrap();
+        assert_eq!(p["name"].as_str(), Some("deepseek"));
+        assert_eq!(p["api_key"].as_str(), Some("sk-new-key"));
+        assert_eq!(p["api_key_env"].as_str(), Some("DEEPSEEK_API_KEY"));
+        assert_eq!(p["context_window"].as_integer(), Some(64000));
+        assert_eq!(p["thinking"].as_str(), Some("low"));
+    }
+
+    #[test]
+    fn render_config_toml_rejects_broken_toml() {
+        // 现有文件损坏时返回错误，而不是静默改坏配置。
+        let err = render_config_toml("default_model = [unclosed", "x", &[]).unwrap_err();
+        assert!(err.contains("解析现有配置失败"), "错误信息不符: {err}");
     }
 
     #[test]
@@ -479,6 +465,6 @@ mod tests {
         let written = std::fs::read_to_string(tmp.path().join(".dtcloud-code/config.toml")).unwrap();
         assert!(written.contains("default_model = \"deepseek\""), "缺 default_model: {written}");
         assert!(written.contains("[[providers]]"), "缺 providers 块: {written}");
-        assert!(written.contains("api_key  = \"sk-real-key\""), "缺 api_key: {written}");
+        assert!(written.contains("api_key = \"sk-real-key\""), "缺 api_key: {written}");
     }
 }

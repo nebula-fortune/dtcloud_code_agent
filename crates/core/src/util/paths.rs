@@ -39,3 +39,22 @@ pub fn home_dir() -> Option<PathBuf> {
 pub fn dtcloud_data_dir() -> Option<PathBuf> {
     home_dir().map(|h| h.join(".dtcloud-code"))
 }
+
+/// Like [`dtcloud_data_dir()`], but when the home directory cannot be
+/// resolved falls back to a **per-user** directory under the system temp dir
+/// (`$TMPDIR/dtcloud-code-<user>`) instead of returning `None`.
+///
+/// 用于"必须有个可写目录才能跑"的调用方（managed output、goals.db、
+/// worktrees）。刻意**不**回退到进程 cwd（会把用户数据写进 agent 启动时的
+/// 任意项目目录），也**不**用可预测的共享路径 `/tmp/dtcloud-code`——多用户
+/// 主机上其他用户可预先创建/符号链接抢占该路径。追加用户名子目录做隔离。
+#[must_use]
+pub fn dtcloud_data_dir_or_temp() -> PathBuf {
+    if let Some(d) = dtcloud_data_dir() {
+        return d;
+    }
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "unknown".to_string());
+    std::env::temp_dir().join(format!("dtcloud-code-{user}"))
+}

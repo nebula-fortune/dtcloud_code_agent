@@ -129,18 +129,18 @@ pub async fn git_diff(path: String) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-/// Git 提交。
+/// Git 提交（只提交已暂存的内容，不替用户 `git add`）。
 #[tauri::command]
 pub async fn git_commit(message: String) -> Result<(), String> {
-    // 先 stage all
-    let add = tokio::process::Command::new("git")
-        .args(["add", "-A"])
+    // 检查暂存区：`git diff --cached --quiet` 无 staged 改动时退出码为 0。
+    let staged = tokio::process::Command::new("git")
+        .args(["diff", "--cached", "--quiet"])
         .status()
         .await
-        .map_err(|e| format!("git add 失败: {e}"))?;
+        .map_err(|e| format!("git 检查暂存区失败: {e}"))?;
 
-    if !add.success() {
-        return Err("git add 失败".into());
+    if staged.success() {
+        return Err("没有已暂存的改动，请先用 git add 暂存要提交的文件".into());
     }
 
     let commit = tokio::process::Command::new("git")
@@ -150,7 +150,7 @@ pub async fn git_commit(message: String) -> Result<(), String> {
         .map_err(|e| format!("git commit 失败: {e}"))?;
 
     if !commit.success() {
-        return Err("git commit 失败（可能没有变更）".into());
+        return Err("git commit 失败".into());
     }
 
     Ok(())

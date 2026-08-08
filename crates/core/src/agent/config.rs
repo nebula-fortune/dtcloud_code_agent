@@ -140,6 +140,20 @@ impl Agent {
         self.permission_gate.clone()
     }
 
+    /// Get the current file sandbox (if any). Symmetric with
+    /// [`Self::permission_gate_arc`]; primarily used by assembly tests to
+    /// assert an entry point wired the sandbox.
+    #[must_use]
+    pub fn sandbox_arc(&self) -> Option<Arc<dyn FileSandbox>> {
+        self.sandbox.clone()
+    }
+
+    /// Get the current network sandbox (if any). See [`Self::sandbox_arc`].
+    #[must_use]
+    pub fn network_sandbox_arc(&self) -> Option<Arc<dyn NetworkSandbox>> {
+        self.network_sandbox.clone()
+    }
+
     /// Set or clear the permission gate in-place (no ownership transfer).
     pub fn set_permission_gate(&mut self, gate: Option<Arc<dyn PermissionGate>>) {
         self.permission_gate = gate;

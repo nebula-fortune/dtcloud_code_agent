@@ -24,10 +24,11 @@ pub(super) async fn handle_plugin_install(url: &str) {
     match dtcloud_code_core::plugin_install::install(url) {
         Ok(_) => {
             eprintln!("技能和命令已加载到 ~/.dtcloud-code/，下次会话生效。");
-            let _ = tokio::fs::read_to_string(
-                std::env::var("HOME").unwrap_or_default() + "/.dtcloud-code/plugins",
-            )
-            .await;
+            // HOME 无法解析时不拼路径（`unwrap_or_default` 会得到根路径
+            // `/.dtcloud-code/plugins`），跳过这次探测即可——读取结果本就被丢弃。
+            if let Some(data_dir) = dtcloud_code_core::util::dtcloud_data_dir() {
+                let _ = tokio::fs::read_to_string(data_dir.join("plugins")).await;
+            }
             eprintln!(
                 "\x1b[90mNote: restart `dtcode chat` for new MCP servers to register.\x1b[0m"
             );
