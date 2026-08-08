@@ -11,6 +11,9 @@
 //! - [`retry_backoff_ms`]：指数退避时长 `base * 2^(attempt-1)`，封顶 MAX
 //! - [`send_with_retries`]：重试循环骨架——只对"建立请求/拿到响应头"
 //!   阶段重试；拿到 2xx Response 即返回，交给上层流式解析（半截流无法重试）。
+//!   `send()` 另套 [`RESPONSE_HEADER_TIMEOUT`]（等响应头，120s，与 SSE
+//!   idle 超时对齐），错误响应读 body 套 [`ERROR_BODY_TIMEOUT`]（30s）——
+//!   reqwest 的 connect_timeout 救不了"连上后不发数据"的半开连接。
 //!
 //! 错误分类复用 [`crate::provider_error_classify`]：重试耗尽 / 不可重试的
 //! 响应产出带 `ProviderErrorKind` 的 typed error，供降级链决策。
@@ -18,7 +21,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use crate::error::Result;
+use crate::error::{CoreError, ProviderErrorKind, Result};
 use crate::provider_error_classify::{classify_connect_error, classify_http_error};
 
 /// 最多重试次数（不含首次尝试），即可重试错误最多再重试这么多次。
@@ -27,6 +30,15 @@ pub const MAX_RETRIES: u32 = 3;
 pub const RETRY_BASE_MS: u64 = 500;
 /// 指数退避封顶（毫秒）。
 pub const RETRY_MAX_MS: u64 = 8_000;
+
+/// 等待响应头的超时：reqwest 的 `connect_timeout` 只管 TCP/TLS 建立，
+/// 连上之后服务器迟迟不发响应头（半开连接、provider 挂起）时 `send()`
+/// 会永久挂起。与 SSE idle 超时（`crate::sse::DEFAULT_SSE_IDLE_TIMEOUT`
+/// = 120s）对齐。
+const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(120);
+/// 读取错误响应 body 的超时：非 2xx 时读 body 组装错误信息，body 流
+/// 挂住不能再等——超时后只靠状态码分类。
+const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Parse the `Retry-After` header into a millisecond delay. Supports the
 /// numeric form (`<seconds>`; `<http-date>` is also valid per RFC 7231
@@ -79,15 +91,26 @@ where
     let mut attempt: u32 = 0;
     loop {
         attempt += 1;
-        match send().await {
-            Ok(r) if r.status().is_success() => return Ok(r),
-            Ok(r) => {
+        // `send()` 只受 reqwest connect_timeout 保护——TCP 连上后服务器
+        // 不发响应头会永久挂起（TUI「思考中」卡死的根因）。套一层等响应头
+        // 超时，超时按可重试网络错误走退避。
+        match tokio::time::timeout(RESPONSE_HEADER_TIMEOUT, send()).await {
+            Ok(Ok(r)) if r.status().is_success() => return Ok(r),
+            Ok(Ok(r)) => {
                 let status = r.status();
                 if !is_retryable_status(status) || attempt > MAX_RETRIES {
                     // 重试耗尽——在 drop 响应前先解析 Retry-After，
                     // 让熔断器能动态冷却（商汤 5h 窗口场景）。
                     let retry_after_secs = parse_retry_after_ms(r.headers()).map(|ms| ms / 1000);
-                    let text = r.text().await.unwrap_or_default();
+                    // body 读取也可能挂住（服务器发了头不发体）——超时后
+                    // 只靠状态码组装错误，不能再等。
+                    let text = match tokio::time::timeout(ERROR_BODY_TIMEOUT, r.text()).await {
+                        Ok(t) => t.unwrap_or_default(),
+                        Err(_) => format!(
+                            "<error body read timed out after {}s>",
+                            ERROR_BODY_TIMEOUT.as_secs()
+                        ),
+                    };
                     // 结构化错误：把状态码 + body + Retry-After 交给
                     // 共享分类函数，产出带 ProviderErrorKind 的 typed error，
                     // 供降级链/能力卡校准做"该重试/该降级/该记能力卡"的决策。
@@ -117,13 +140,37 @@ where
                 let backoff_ms = retry_after_ms.unwrap_or_else(|| retry_backoff_ms(attempt));
                 tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 if attempt > MAX_RETRIES {
                     // 结构化错误：reqwest 连接级错误统一走共享分类，
                     // 区分 Network / Timeout，供降级链判断。
                     return Err(classify_connect_error(&e, provider_name));
                 }
                 tracing::warn!(error = %e, attempt, "连接级错误，指数退避后重试");
+                tokio::time::sleep(Duration::from_millis(retry_backoff_ms(attempt))).await;
+            }
+            Err(_elapsed) => {
+                if attempt > MAX_RETRIES {
+                    // 等响应头超时：连接级错误里没有对应的 reqwest::Error
+                    // 可借（tokio 的 Elapsed 不是 reqwest 错误），直接产出
+                    // Timeout typed error，语义与 classify_connect_error 的
+                    // is_timeout 分支一致（瞬态、不写能力卡、可降级）。
+                    return Err(CoreError::ProviderErrorTyped {
+                        kind: ProviderErrorKind::Timeout,
+                        status: None,
+                        message: format!(
+                            "timed out waiting for response headers after {}s",
+                            RESPONSE_HEADER_TIMEOUT.as_secs()
+                        ),
+                        provider: provider_name.to_string(),
+                        retry_after_secs: None,
+                    });
+                }
+                tracing::warn!(
+                    attempt,
+                    timeout_secs = RESPONSE_HEADER_TIMEOUT.as_secs(),
+                    "等待响应头超时，指数退避后重试"
+                );
                 tokio::time::sleep(Duration::from_millis(retry_backoff_ms(attempt))).await;
             }
         }
@@ -228,5 +275,56 @@ mod tests {
     fn backoff_large_attempt_does_not_overflow() {
         assert_eq!(retry_backoff_ms(100), RETRY_MAX_MS);
         assert_eq!(retry_backoff_ms(u32::MAX), RETRY_MAX_MS);
+    }
+
+    // ── send_with_retries 超时路径 ──
+    // start_paused 冻结 tokio 虚拟时钟：120s/30s 超时与退避 sleep 都立即
+    // 到期，测试不需要真的等。
+
+    #[tokio::test(start_paused = true)]
+    async fn header_timeout_retries_then_fails_with_timeout_kind() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+
+        let calls = Arc::new(AtomicU32::new(0));
+        let calls_in_send = calls.clone();
+        let err = send_with_retries("test-provider", move || {
+            calls_in_send.fetch_add(1, Ordering::SeqCst);
+            // 服务器连上后永不发响应头——修复前这里会永久挂起。
+            std::future::pending::<std::result::Result<reqwest::Response, reqwest::Error>>()
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.provider_kind(), Some(ProviderErrorKind::Timeout));
+        assert!(
+            err.to_string().contains("timed out"),
+            "错误信息必须含 timeout 语义: {err}"
+        );
+        // 首次尝试 + MAX_RETRIES 次重试，每次都触发头超时。
+        assert_eq!(calls.load(Ordering::SeqCst), MAX_RETRIES + 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn error_body_read_timeout_falls_back_to_status_classification() {
+        // 服务器发了 400 响应头但 body 流永不产出——`r.text()` 会挂住，
+        // 超时后只靠状态码分类（400 无关键词 → BadRequest）。
+        let err = send_with_retries("test-provider", move || {
+            let body = reqwest::Body::wrap_stream(
+                futures::stream::pending::<std::result::Result<Vec<u8>, reqwest::Error>>(),
+            );
+            let resp = reqwest::Response::from(
+                http::Response::builder().status(400).body(body).unwrap(),
+            );
+            std::future::ready(Ok(resp))
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.provider_kind(), Some(ProviderErrorKind::BadRequest));
+        assert!(
+            err.to_string().contains("timed out"),
+            "应标注 body 读取超时: {err}"
+        );
     }
 }

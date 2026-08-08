@@ -1124,6 +1124,7 @@ dependencies = [
  "chrono",
  "dtcloud-code-config",
  "futures",
+ "http",
  "notify",
  "once_cell",
  "reqwest 0.12.28",

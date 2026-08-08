@@ -243,3 +243,37 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   不变；`env -u HOME -u USERPROFILE` 下 session_store/batcher/session_manager
   测试仍全绿（若经真实 home 解析 `data_dir()` 会 panic）——测试路径不再触达
   真实用户库。
+
+---
+
+## 7. 2026-08-08 TUI「思考中」永久卡死修复轮
+
+用户报告：TUI 里提问后永远卡「思考中」。只读调查定位三处叠加缺陷，均已修复：
+
+- **根因：provider 等响应头无超时** — ✅ 已修。reqwest Client 只有
+  `connect_timeout(10s)`；TCP 连上但服务器不发响应头（半开连接/挂起的反代）
+  时 `send().await` 永久挂起。`provider_retry.rs::send_with_retries` 现给
+  `send()` 套 `RESPONSE_HEADER_TIMEOUT = 120s`（按可重试网络错误走退避，
+  耗尽后返回 `Timeout` typed error），错误响应读 body 套 30s 超时。+2 单测。
+- **bash `timeout_seconds` 无上限** — ✅ 已修。钳制到 `MAX_TIMEOUT_SECONDS
+  = 600`，被钳时结果尾部注记 `[note: timeout_seconds clamped to 600s]`，
+  schema/description 同步。+3 单测。
+- **放大器：TUI 取消链路断裂** — ✅ 已修。raw mode 下 Ctrl-C 是普通按键且
+  被 `_ => {}` 丢弃，TUI 无任何 cancel 触发者，卡住只能 kill 进程。现
+  `execute_turn` 用 `select!` 监听事件通道，turn 期间 **Esc / Ctrl-C** 取消
+  当前 turn（changes 面板打开时 Esc 保留关面板语义；审批模态活跃时不抢事件）；
+  `Agent` 新增 `reset_cancel_token()` 解决粘性 token 跨 turn 复用问题。
+
+**遗留（确认存在、本轮未修）**：
+
+- SSE keepalive 注释行会重置 chunk 间 idle 超时（`sse.rs:142-160`），
+  服务器周期性发心跳时流可无限拖。修法：keepalive 不重置计时器，或加整条流
+  的总时长上限（需设计决策：长生成场景合法）。
+- 卡在「等响应头」阶段时取消非即时：`send_with_retries` 不接收 cancel token
+  （改签名波及两个 provider crate），Esc 后最坏等一次 120s 头超时。
+- TUI turn 外（主循环空闲时）Ctrl-C 仍无行为（`handle_ctrl_key` 的 `'c'` 落
+  `_ => {}`）；是否 turn 外 Ctrl-C 退出程序属产品决策。
+- `/skill` 路径（commands.rs::cmd_skill）仍走无 select 的 `run_turn_with_ui`，
+  取消键暂不支持。
+- turn 期间输入的文字按键会被丢弃（改动前是堆在通道里 turn 后回放成新输入，
+  该行为本就未定义；如需保留输入需另做输入缓冲设计）。

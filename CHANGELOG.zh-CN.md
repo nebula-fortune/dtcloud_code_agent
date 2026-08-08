@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+### 修复：TUI 提问后永久卡「思考中」（2026-08-08，第三轮）
+
+- **provider 等响应头无超时（根因）**：reqwest 只有 `connect_timeout(10s)`，TCP 连上但服务器不发响应头（半开连接/挂起的反代/网关）时 `send()` 永久挂起。`send_with_retries` 现给等响应头套 120s 超时（走重试退避，耗尽返回 `Timeout` typed error），错误响应读 body 套 30s 超时。+2 单测
+- **bash `timeout_seconds` 无上限**：模型可传任意大值把工具挂住，现钳制 max 600s 并在结果注记生效值。+3 单测
+- **TUI turn 期间无法取消（放大器）**：raw mode 下 Ctrl-C 变普通按键被丢弃、无任何 cancel 触发者，卡住只能杀进程。现 turn 期间 **Esc / Ctrl-C 取消当前 turn**（changes 面板打开时 Esc 保留关面板语义；审批模态不抢事件）；`Agent::reset_cancel_token` 解决粘性 token 跨 turn 复用。遗留见 `docs/REMAINING_TECH_DEBT.md` §7（SSE keepalive 重置 idle 超时、等响应头阶段取消非即时等）
+
 ### 优化轮：依赖清理 / 前端体验 / TUI 重构 / 测试隔离（2026-08-08，第二轮）
 
 清账 `docs/REMAINING_TECH_DEBT.md` §5/§6 中的低风险项与小改进：

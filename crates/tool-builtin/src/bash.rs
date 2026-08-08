@@ -110,7 +110,19 @@ struct Args {
 }
 
 fn default_timeout() -> u64 {
-    120
+    DEFAULT_TIMEOUT_SECONDS
+}
+
+/// 默认超时（秒）。
+const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
+/// `timeout_seconds` 上限（秒）：模型可传任意大的超时，把 agent turn
+/// 卡在一次 bash 调用上（「思考中」卡死事故的放大器之一）。超过即钳到
+/// 该值并在结果里注记。
+const MAX_TIMEOUT_SECONDS: u64 = 600;
+
+/// 钳制模型传入的 timeout：返回 `(生效值, 是否被钳)`。
+fn clamp_timeout(requested: u64) -> (u64, bool) {
+    (requested.min(MAX_TIMEOUT_SECONDS), requested > MAX_TIMEOUT_SECONDS)
 }
 
 /// Resolve and validate the optional `workdir`: canonicalize (collapses
@@ -257,7 +269,7 @@ impl Tool for Bash {
     }
 
     fn description(&self) -> &'static str {
-        "Run a shell command and return its stdout and stderr. Use timeout_seconds to limit execution time (default 120s). Set run_in_background=true to spawn a detached command and return immediately with the OS pid + log path (use Bash `tail -f ~/.dtcloud-code/bg/<handle>.log` to follow)."
+        "Run a shell command and return its stdout and stderr. Use timeout_seconds to limit execution time (default 120s, max 600s). Set run_in_background=true to spawn a detached command and return immediately with the OS pid + log path (use Bash `tail -f ~/.dtcloud-code/bg/<handle>.log` to follow)."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -265,7 +277,7 @@ impl Tool for Bash {
             "type": "object",
             "properties": {
                 "command": { "type": "string", "description": "Shell command to run" },
-                "timeout_seconds": { "type": "integer", "description": "Timeout in seconds (default 120). Ignored when run_in_background=true." },
+                "timeout_seconds": { "type": "integer", "description": "Timeout in seconds (default 120, max 600). Ignored when run_in_background=true." },
                 "run_in_background": { "type": "boolean", "description": "If true, spawn detached and return the OS pid + log path immediately instead of waiting for output.", "default": false },
                 "workdir": { "type": "string", "description": "Optional working directory for the command (must exist). Defaults to the process cwd." }
             },
@@ -281,6 +293,10 @@ impl Tool for Bash {
         let args: Args = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
+
+        // 钳制 timeout 上限：模型可传任意大的 timeout_seconds 把 agent
+        // turn 卡在一次 bash 调用上。被钳时在结果里注记生效值。
+        let (timeout_seconds, timeout_clamped) = clamp_timeout(args.timeout_seconds);
 
         // Normalize the natural-language "&" trap. The LLM often emits
         // "git commit & push" meaning "commit then push"; bash -c would
@@ -340,7 +356,7 @@ impl Tool for Bash {
             };
             ssh.arg(format!("'{}'", remote_cmd.replace('\'', r"'\''")));
             let output = tokio::time::timeout(
-                std::time::Duration::from_secs(args.timeout_seconds),
+                std::time::Duration::from_secs(timeout_seconds),
                 ssh.output(),
             )
             .await
@@ -354,14 +370,20 @@ impl Tool for Bash {
                     "failed to run remote command: {e}"
                 ))
             })?;
-            return Ok(render_output(&output.stdout, &output.stderr, output.status));
+            let mut out = render_output(&output.stdout, &output.stderr, output.status);
+            if timeout_clamped {
+                out.push_str(&format!(
+                    "\n[note: timeout_seconds clamped to {MAX_TIMEOUT_SECONDS}s]"
+                ));
+            }
+            return Ok(out);
         }
 
         if args.run_in_background {
             return self.spawn_background(&command, workdir).await;
         }
 
-        let output = tokio::time::timeout(std::time::Duration::from_secs(args.timeout_seconds), {
+        let output = tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), {
             let mut cmd = tokio::process::Command::new("bash");
             cmd.kill_on_drop(true).arg("-c").arg(&command);
             apply_safe_env_tokio(&mut cmd, self.safe_env);
@@ -378,7 +400,13 @@ impl Tool for Bash {
             dtcloud_code_core::error::CoreError::ToolError(format!("failed to run command: {e}"))
         })?;
 
-        Ok(render_output(&output.stdout, &output.stderr, output.status))
+        let mut out = render_output(&output.stdout, &output.stderr, output.status);
+        if timeout_clamped {
+            out.push_str(&format!(
+                "\n[note: timeout_seconds clamped to {MAX_TIMEOUT_SECONDS}s]"
+            ));
+        }
+        Ok(out)
     }
 }
 
@@ -591,6 +619,47 @@ mod tests {
             "echo hello world"
         );
         assert_eq!(normalize_bare_ampersand(""), "");
+    }
+
+    // ── timeout_seconds 上限钳制 ─────────────────────────────────────
+    // 模型可传任意大的 timeout_seconds 把 agent turn 卡死（「思考中」
+    // 卡死事故的放大器）。超过 600s 必须钳到 600 并在结果里注记。
+
+    #[test]
+    fn clamp_timeout_caps_at_max() {
+        assert_eq!(clamp_timeout(120), (120, false));
+        assert_eq!(clamp_timeout(600), (600, false));
+        assert_eq!(clamp_timeout(601), (600, true));
+        assert_eq!(clamp_timeout(u64::MAX), (600, true));
+    }
+
+    #[tokio::test]
+    async fn bash_over_max_timeout_is_clamped_and_noted() {
+        let out = Bash::new()
+            .execute(serde_json::json!({
+                "command": "echo clamp-ok",
+                "timeout_seconds": 999999
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("clamp-ok"), "missing stdout: {out}");
+        assert!(
+            out.contains("timeout_seconds clamped to 600"),
+            "missing clamp note: {out}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bash_within_max_timeout_has_no_clamp_note() {
+        let out = Bash::new()
+            .execute(serde_json::json!({
+                "command": "echo no-clamp",
+                "timeout_seconds": 600
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("no-clamp"), "missing stdout: {out}");
+        assert!(!out.contains("clamped"), "unexpected clamp note: {out}");
     }
 
     #[tokio::test]

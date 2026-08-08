@@ -458,6 +458,18 @@ impl TuiRuntime {
         .await
     }
 
+    /// turn 运行期间的取消键判定：Ctrl-C，或 changes 面板未打开时的 Esc。
+    /// raw mode 下 ISIG 关闭，Ctrl-C 不产生 SIGINT，只是普通按键事件。
+    /// 面板打开时 Esc 保留「关面板」语义（面板键在 turn 结束后由主循环
+    /// 消费），此时只有 Ctrl-C 取消，避免误杀 turn。
+    fn is_cancel_key(key: &KeyEvent, esc_closes_panel: bool) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c'))
+        {
+            return true;
+        }
+        matches!(key.code, KeyCode::Esc) && !esc_closes_panel
+    }
+
     /// 执行一轮普通用户输入的 agent turn：Plan/Build 模式切换、
     /// thinking 指示、逐轮统计摘要、状态栏刷新。
     async fn execute_turn(&mut self, user_input: &str) -> anyhow::Result<()> {
@@ -506,7 +518,65 @@ impl TuiRuntime {
         // Clear any active tool left over from a previous turn.
         self.app.active_tool = None;
 
-        match self.run_turn_with_ui(user_input).await {
+        // ── Esc / Ctrl-C 取消接线 ──
+        // 主循环在 turn 的 .await 上停驻时不消费 rx（approver.rs 模块注释
+        // 有说明），所以这里把 turn future 与事件通道 select：读到
+        // Esc / Ctrl-C 就取消 agent 的 cancel token——core 侧每轮
+        // is_cancelled 检查、drain_stream 的 select、工具执行的 select
+        // 都会接住它并把 CoreError::Cancelled 传播上来，
+        // run_agent_turn 将其渲染为 "Cancelled." 条目。turn 期间的其它
+        // 按键丢弃（现状是堆在通道里等 turn 结束才处理，行为本就未定义）。
+        let cancel_token = self.agent.cancel_token();
+        let esc_closes_panel = self.app.show_changes;
+        let turn_result = {
+            // 字段级拆分借用：turn future 占 agent/app/shared_terminal，
+            // select 的另一分支要同时读 rx / pause，不能走 &mut self 方法。
+            let mut pending_tools = VecDeque::new();
+            let app = &mut self.app;
+            let shared_terminal = &self.shared_terminal;
+            let agent = &mut self.agent;
+            let rx = &mut self.rx;
+            let pause = &self.pause;
+            let turn = run_agent_turn(agent, user_input, move |event| {
+                update_active_tool(app, &mut pending_tools, event);
+                shared_terminal
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .draw(|f| ui::render(f, app))
+                    .ok();
+            });
+            tokio::pin!(turn);
+            let mut rx_open = true;
+            loop {
+                tokio::select! {
+                    r = &mut turn => break r,
+                    maybe_ev = rx.recv(), if rx_open => {
+                        match maybe_ev {
+                            Some(Event::Key(key))
+                                if Self::is_cancel_key(&key, esc_closes_panel) =>
+                            {
+                                // 审批模态活跃时 crossterm 事件源归模态
+                                // 所有——不从这里偷事件触发取消。
+                                if !pause.load(std::sync::atomic::Ordering::SeqCst) {
+                                    cancel_token.cancel();
+                                }
+                            }
+                            Some(_) => {}
+                            // 通道关闭（事件线程退出）：关掉这个分支，
+                            // 否则 recv 立即返回 None 造成忙等。
+                            None => rx_open = false,
+                        }
+                    }
+                }
+            }
+        };
+        // cancel token 是粘性的：取消过必须换新，否则下一轮 turn 会在
+        // turn.rs 首个 is_cancelled 检查处立即返回 Cancelled。
+        if cancel_token.is_cancelled() {
+            self.agent.reset_cancel_token();
+        }
+
+        match turn_result {
             Ok(turn_result) => {
                 for entry in turn_result {
                     self.app.entries.push(entry);

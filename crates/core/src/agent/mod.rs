@@ -74,6 +74,17 @@ impl Agent {
         self.cancel.cancel();
     }
 
+    /// Reset the cancellation token to a fresh (un-cancelled) one.
+    ///
+    /// The token is sticky: once cancelled it stays cancelled, so an agent
+    /// reused across turns (the TUI foreground agent) would abort every
+    /// later turn at the first `is_cancelled` check in `turn.rs`. Callers
+    /// that cancel mid-turn (Esc / Ctrl-C in the TUI) must reset before the
+    /// next turn starts.
+    pub fn reset_cancel_token(&mut self) {
+        self.cancel = CancellationToken::new();
+    }
+
     /// Get token usage stats.
     #[must_use]
     pub fn token_usage(&self) -> (u32, u32) {
