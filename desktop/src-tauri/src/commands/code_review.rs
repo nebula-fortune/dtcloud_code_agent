@@ -18,8 +18,8 @@ pub async fn code_review(app: AppHandle) -> Result<(), String> {
 }
 
 async fn run_code_review(app: &AppHandle) -> Result<(), String> {
-    // 获取 diff
-    let diff_output = tokio::process::Command::new("git")
+    // 获取 diff（只读路径走 git_readonly：GIT_OPTIONAL_LOCKS=0，不抢 index.lock）
+    let diff_output = super::git::git_readonly()
         .args(["diff"])
         .output()
         .await
@@ -32,7 +32,7 @@ async fn run_code_review(app: &AppHandle) -> Result<(), String> {
     };
 
     // 也获取 staged diff
-    let staged_output = tokio::process::Command::new("git")
+    let staged_output = super::git::git_readonly()
         .args(["diff", "--cached"])
         .output()
         .await

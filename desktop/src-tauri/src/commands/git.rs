@@ -24,10 +24,19 @@ pub struct GitStatus {
     pub current_diff: String,
 }
 
+/// 构造只读 git 命令：设 GIT_OPTIONAL_LOCKS=0，让 status/log/diff 等
+/// 只读操作不抢 index.lock（git 2.15+），避免每 5 秒轮询与交互式
+/// git add/commit 并发时撞锁、或进程被打断留下残留锁。
+pub(crate) fn git_readonly() -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    cmd
+}
+
 /// 跑 git 子进程并返回 stdout（失败/非零退出返回 None）。
 /// 用 tokio::process 避免阻塞 async worker（git_info 每 5 秒轮询一次）。
 async fn git_output(args: &[&str]) -> Option<String> {
-    let o = tokio::process::Command::new("git")
+    let o = git_readonly()
         .args(args)
         .output()
         .await
@@ -74,7 +83,7 @@ pub async fn git_info() -> Result<serde_json::Value, String> {
 /// 获取 Git 变更状态。
 #[tauri::command]
 pub async fn git_status() -> Result<GitStatus, String> {
-    let output = tokio::process::Command::new("git")
+    let output = git_readonly()
         .args(["status", "--porcelain"])
         .output()
         .await
@@ -116,7 +125,7 @@ pub async fn git_status() -> Result<GitStatus, String> {
 /// 获取指定文件的 diff。
 #[tauri::command]
 pub async fn git_diff(path: String) -> Result<String, String> {
-    let output = tokio::process::Command::new("git")
+    let output = git_readonly()
         .args(["diff", "--", &path])
         .output()
         .await
