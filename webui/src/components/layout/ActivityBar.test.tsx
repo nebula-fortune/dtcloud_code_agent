@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ActivityBar } from "./ActivityBar";
 
@@ -13,6 +13,7 @@ describe("ActivityBar", () => {
     expect(mobileNav).toHaveTextContent("文件");
     expect(mobileNav).toHaveTextContent("会话");
     expect(mobileNav).toHaveTextContent("更多");
+    expect(mobileNav.querySelectorAll("button")).toHaveLength(4);
 
     const chatButtons = screen.getAllByRole("button", { name: "对话" });
     const fileButtons = screen.getAllByRole("button", { name: "文件" });
@@ -20,6 +21,20 @@ describe("ActivityBar", () => {
     fireEvent.click(fileButtons[fileButtons.length - 1]);
     expect(onChatClick).toHaveBeenCalledOnce();
     expect(onPanelClick).toHaveBeenCalledWith("explorer");
+  });
+
+  it("opens infrequent mobile destinations from the more sheet", () => {
+    const onPanelClick = vi.fn();
+    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const sheet = screen.getByRole("dialog", { name: "更多功能" });
+    expect(sheet).toHaveTextContent("源代码管理");
+    expect(sheet).toHaveTextContent("设置");
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "源代码管理" }));
+    expect(onPanelClick).toHaveBeenCalledWith("git");
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
   });
 
   it("clears the active vertical indicator when the sidebar enters compact mode", () => {

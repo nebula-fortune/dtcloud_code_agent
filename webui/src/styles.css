@@ -13,6 +13,7 @@ body {
 }
 .mobile-sidebar-backdrop { display: none; }
 .mobile-activity-bar { display: none; }
+.mobile-more-backdrop, .mobile-more-sheet { display: none; }
 
 .connection-banner {
   display: flex;
@@ -88,6 +89,17 @@ body {
 .attachment-button:disabled { opacity: 0.45; cursor: not-allowed; }
 .input-inline-error { display: flex; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--color-danger) 45%, transparent); border-radius: 4px; color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 8%, transparent); font-size: 12px; }
 .input-inline-error span { flex: 1; }
+.queue-count {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 10px;
+  line-height: 1;
+}
 .input-hint { min-height: 14px; color: var(--content-4); font-size: 10px; text-align: right; }
 
 /* ── Queued-message preview (above InputArea) ── */
@@ -296,6 +308,33 @@ button {
   }
   .mobile-activity-bar button { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--content-4); font-size: 10px; }
   .mobile-activity-bar button.active { color: var(--color-brand); background: var(--color-brand-subtle); }
+  .mobile-more-backdrop {
+    position: fixed;
+    z-index: calc(var(--z-overlay) + 1);
+    inset: 0 0 56px;
+    display: block;
+    border: 0;
+    background: rgba(0, 0, 0, 0.48);
+  }
+  .mobile-more-sheet {
+    position: fixed;
+    z-index: calc(var(--z-overlay) + 2);
+    right: 0;
+    bottom: 56px;
+    left: 0;
+    display: block;
+    padding: 12px 12px calc(14px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border-1);
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-lg);
+  }
+  .mobile-more-header { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin-bottom: 8px; }
+  .mobile-more-header h2 { color: var(--content-1); font-size: 14px; font-weight: 600; }
+  .mobile-more-header button { display: grid; width: 36px; height: 36px; place-items: center; color: var(--content-3); }
+  .mobile-more-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .mobile-more-grid button { display: flex; min-height: 68px; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 6px 3px; border-radius: 4px; color: var(--content-3); font-size: 11px; }
+  .mobile-more-grid button span { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-more-grid button.active { color: var(--color-brand); background: var(--color-brand-subtle); }
   body { padding-bottom: 56px; }
   .mobile-sidebar-backdrop {
     display: block;

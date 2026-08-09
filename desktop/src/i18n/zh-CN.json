@@ -29,7 +29,13 @@
     "fileSaved": "文件已保存",
     "saveFailed": "保存失败，请检查文件权限",
     "openFileFailed": "打开失败：{{error}}",
-    "closeTabConfirm": "\"{{name}}\" 有未保存的更改，确定关闭？"
+    "closeTabConfirm": "\"{{name}}\" 有未保存的更改，确定关闭？",
+    "unsaved": {
+      "title": "保存更改？",
+      "description": "\"{{name}}\" 包含未保存的更改。关闭前是否保存？",
+      "discard": "不保存",
+      "saving": "保存中..."
+    }
   },
   "sidebar": {
     "explorer": "资源管理器",

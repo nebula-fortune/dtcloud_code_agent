@@ -7,6 +7,7 @@ interface Props {
   streaming: boolean;
   draftRequest?: { id: number; text: string } | null;
   connected?: boolean;
+  queuedCount?: number;
 }
 
 /// Maximum file size for drag-and-drop attachments: 4 MiB. Past this the
@@ -30,7 +31,7 @@ interface Attachment {
   dataUrl: string;
 }
 
-export function InputArea({ onSend, onStop, streaming, draftRequest, connected = true }: Props) {
+export function InputArea({ onSend, onStop, streaming, draftRequest, connected = true, queuedCount = 0 }: Props) {
   const [text, setText] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -211,11 +212,11 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           <button
             type="button"
             onClick={onStop}
-            className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors shrink-0 flex items-center gap-1.5"
-            style={{ background: "var(--color-danger)" }}
+            className="w-10 h-10 text-danger border border-danger/50 rounded transition-colors shrink-0 grid place-items-center hover:bg-danger/10"
+            title="停止生成"
+            aria-label="停止生成"
           >
             <Icon name="stop" size={16} />
-            停止
           </button>
         )}
         <button
@@ -224,12 +225,19 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
           style={{ background: "var(--color-primary)" }}
         >
-          <Icon name="send" size={16} />
-          发送
+          <Icon name={streaming ? "clock" : "send"} size={16} />
+          {streaming ? "加入队列" : "发送"}
+          {streaming && queuedCount > 0 && (
+            <span className="queue-count" aria-hidden="true">{queuedCount}</span>
+          )}
         </button>
       </div>
       <div className="input-hint">
-        <span>{connected ? "Shift+Enter 换行 · 支持拖入图片" : "服务恢复后会自动启用输入"}</span>
+        <span>{connected
+          ? streaming
+            ? `当前回答完成后按顺序发送${queuedCount > 0 ? ` · 已排队 ${queuedCount} 条` : ""}`
+            : "Shift+Enter 换行 · 支持拖入图片"
+          : "服务恢复后会自动启用输入"}</span>
       </div>
     </form>
   );

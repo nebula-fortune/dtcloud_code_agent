@@ -32,23 +32,23 @@ describe("InputArea file context", () => {
   });
 
   it("keeps the textarea enabled while streaming and shows the queue placeholder", () => {
-    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={true} connected={true} />);
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={true} connected={true} queuedCount={2} />);
 
     const textarea = screen.getByRole("textbox");
     expect(textarea).not.toBeDisabled();
     expect(textarea).toHaveAttribute("placeholder", "回答生成中，Enter 将消息加入队列");
-    // Both buttons stay visible during streaming — 停止 aborts the turn,
-    // 发送 submits to the queue path.
-    expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "发送" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "停止生成" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "加入队列" })).toBeInTheDocument();
+    expect(screen.getByText("2", { selector: ".queue-count" })).toBeInTheDocument();
+    expect(screen.getByText(/已排队 2 条/)).toBeInTheDocument();
   });
 
-  it("submits through onSend when 发送 is clicked while streaming", () => {
+  it("submits through onSend when 加入队列 is clicked while streaming", () => {
     const onSend = vi.fn();
     render(<InputArea onSend={onSend} onStop={vi.fn()} streaming={true} connected={true} />);
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "follow up" } });
-    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    fireEvent.click(screen.getByRole("button", { name: "加入队列" }));
 
     expect(onSend).toHaveBeenCalledWith("follow up");
   });

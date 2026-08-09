@@ -190,7 +190,14 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
         </button>
       )}
 
-      <InputArea onSend={send} onStop={stop} streaming={streaming} draftRequest={draftRequest} connected={connected} />
+      <InputArea
+        onSend={send}
+        onStop={stop}
+        streaming={streaming}
+        draftRequest={draftRequest}
+        connected={connected}
+        queuedCount={pendingQueue.length}
+      />
 
       {/* Queued messages preview. Each pill is the user's submission
           captured while a turn was streaming; they drain FIFO into `send`

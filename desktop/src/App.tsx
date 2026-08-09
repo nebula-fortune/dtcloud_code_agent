@@ -5,6 +5,7 @@ import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
 import { useToast } from "./components/common/useToast";
 import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
+import { UnsavedChangesDialog, type UnsavedChangesResult } from "./components/common/UnsavedChangesDialog";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
@@ -135,6 +136,8 @@ function AppContent() {
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<"file" | "command">("file");
+  const [pendingClosePath, setPendingClosePath] = useState<string | null>(null);
+  const [savingBeforeClose, setSavingBeforeClose] = useState(false);
 
   // 可拖拽调整的面板尺寸
   const [sidebarWidth, setSidebarWidth] = useState(240);
@@ -192,10 +195,7 @@ function AppContent() {
     }
   }, [handleFileOpen, toast, t]);
 
-  // 通过 setTabs 函数式更新读取最新 tabs 和 active，依赖稳定。
-  const handleTabClose = useCallback((path: string) => {
-    const tab = tabsRef.current.find((tt) => tt.path === path);
-    if (tab?.dirty && !window.confirm(t("app.closeTabConfirm", { name: tab.name }))) return;
+  const closeTabImmediately = useCallback((path: string) => {
     // 关闭的是当前活动 tab：先基于 tabsRef 算出下一个 active，再 setTabs。
     // 不在 setTabs 回调里调 setActiveTabPath（setState 回调里调别的 setState 是反模式）。
     if (activeTabPathRef.current === path) {
@@ -204,7 +204,48 @@ function AppContent() {
       setActiveTabPath(last ? last.path : null);
     }
     setTabs((prev) => prev.filter((t) => t.path !== path));
-  }, [t]);
+  }, []);
+
+  const handleTabClose = useCallback((path: string) => {
+    const tab = tabsRef.current.find((item) => item.path === path);
+    if (tab?.dirty) {
+      setPendingClosePath(path);
+      return;
+    }
+    closeTabImmediately(path);
+  }, [closeTabImmediately]);
+
+  const handleUnsavedResult = useCallback(async (result: UnsavedChangesResult) => {
+    const path = pendingClosePath;
+    if (!path || savingBeforeClose) return;
+    if (result === "cancel") {
+      setPendingClosePath(null);
+      return;
+    }
+    if (result === "discard") {
+      setPendingClosePath(null);
+      closeTabImmediately(path);
+      return;
+    }
+
+    const tab = tabsRef.current.find((item) => item.path === path);
+    if (!tab) {
+      setPendingClosePath(null);
+      return;
+    }
+    setSavingBeforeClose(true);
+    try {
+      const content = codeEditorRef.current?.getContent(path) ?? tab.content;
+      await tauriWriteFile(path, content);
+      setPendingClosePath(null);
+      closeTabImmediately(path);
+      toast(t("app.fileSaved"), "success");
+    } catch (error) {
+      toast(formatError(error, t(SAVE_ERR_MSG_KEY)), "error");
+    } finally {
+      setSavingBeforeClose(false);
+    }
+  }, [closeTabImmediately, pendingClosePath, savingBeforeClose, t, toast]);
 
   // 内容变化只标 dirty：编辑中的内容以 Monaco model 为准（见 CodeEditor），
   // 不再每次按键把整个文件字符串拷进 React state 触发全 App 重渲染。
@@ -514,6 +555,13 @@ function AppContent() {
           onFileSelect={handleFileSelect}
           onCommand={handleCommand}
         />
+        {pendingClosePath && (
+          <UnsavedChangesDialog
+            fileName={tabsRef.current.find((tab) => tab.path === pendingClosePath)?.name ?? pendingClosePath}
+            saving={savingBeforeClose}
+            onResult={handleUnsavedResult}
+          />
+        )}
       </div>
     </ErrorBoundary>
   );

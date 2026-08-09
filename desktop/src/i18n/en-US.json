@@ -29,7 +29,13 @@
     "fileSaved": "File saved",
     "saveFailed": "Save failed, please check file permissions",
     "openFileFailed": "Failed to open: {{error}}",
-    "closeTabConfirm": "\"{{name}}\" has unsaved changes, close anyway?"
+    "closeTabConfirm": "\"{{name}}\" has unsaved changes, close anyway?",
+    "unsaved": {
+      "title": "Save changes?",
+      "description": "\"{{name}}\" has unsaved changes. Save before closing?",
+      "discard": "Don't Save",
+      "saving": "Saving..."
+    }
   },
   "sidebar": {
     "explorer": "Explorer",
