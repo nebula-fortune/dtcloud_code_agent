@@ -25,6 +25,8 @@ export function useChat() {
   const [reasoning, setReasoning] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
   const [elapsed, setElapsed] = useState(0);
+  const [pendingQueue, setPendingQueue] = useState<string[]>([]);
+  const [idleVersion, setIdleVersion] = useState(0);
   const msgId = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef(0);
@@ -42,6 +44,12 @@ export function useChat() {
   const rafIdRef = useRef<number | null>(null);
   // 卸载标志：rAF 回调在卸载后才触发时直接 no-op，避免对游离实例 setState。
   const isMountedRef = useRef(true);
+  const pendingQueueRef = useRef<string[]>([]);
+  const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    pendingQueueRef.current = pendingQueue;
+  }, [pendingQueue]);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -93,6 +101,11 @@ export function useChat() {
     });
   }, []);
 
+  const markIdle = useCallback(() => {
+    sendingRef.current = false;
+    setIdleVersion((version) => version + 1);
+  }, []);
+
   // 统一的流式会话清理：done / error / catch / stop 都调用它，避免重复粘贴且互斥不严的 bug。
   // `assistantFinal`：若提供，则把该文本作为 assistant 消息落库（用于 stop 场景追加 *[已取消]*）。
   const cleanupStream = useCallback((assistantFinal?: () => string | null) => {
@@ -117,8 +130,8 @@ export function useChat() {
       unlistenRef.current();
       unlistenRef.current = null;
     }
-    sendingRef.current = false;
-  }, [stopTimer, cancelPendingFlush]);
+    markIdle();
+  }, [stopTimer, cancelPendingFlush, markIdle]);
 
   // 卸载清理：停计时器、取消未执行的合帧 flush、注销流式监听。
   useEffect(() => {
@@ -134,11 +147,19 @@ export function useChat() {
 
   const send = useCallback(
     async (text: string, contextFiles?: string[]) => {
-      if (sendingRef.current || streamingRef.current || !text.trim()) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      if (streamingRef.current) {
+        setPendingQueue((prev) => {
+          const next = [...prev, trimmed];
+          pendingQueueRef.current = next;
+          return next;
+        });
+        return;
+      }
+      if (sendingRef.current) return;
 
       sendingRef.current = true;
-
-      const trimmed = text.trim();
 
       // ── 斜杠命令拦截（用 split 精确匹配命令名，避免 /modeling 等被 /model 误伤）──
       const parts = trimmed.split(/\s+/);
@@ -152,7 +173,7 @@ export function useChat() {
         setReasoning("");
         setToolAnnotations([]);
         setMessages([{ role: "assistant", content: t("chat.cmd.clear.done"), id: `sys-${++msgId.current}` }]);
-        sendingRef.current = false;
+        markIdle();
         return;
       }
       if (cmd === "/help") {
@@ -170,13 +191,13 @@ export function useChat() {
 - ${t("chat.cmd.help.deleteModule")}
 - ${t("chat.cmd.help.listModules")}`;
         setMessages((prev) => [...prev, { role: "assistant", content: helpText, id: `sys-${++msgId.current}` }]);
-        sendingRef.current = false;
+        markIdle();
         return;
       }
       if (cmd === "/webui") {
         window.open("http://localhost:1420", "_blank");
         setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.webui.done"), id: `sys-${++msgId.current}` }]);
-        sendingRef.current = false;
+        markIdle();
         return;
       }
       if (cmd === "/model") {
@@ -196,7 +217,7 @@ export function useChat() {
           } catch (e) {
             setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.model.fetchFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
           }
-          sendingRef.current = false;
+          markIdle();
           return;
         }
         try {
@@ -205,7 +226,7 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: formatError(e), id: `sys-${++msgId.current}` }]);
         }
-        sendingRef.current = false;
+        markIdle();
         return;
       }
       if (cmd === "/list-modules") {
@@ -216,14 +237,14 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.listModules.fetchFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
         }
-        sendingRef.current = false;
+        markIdle();
         return;
       }
       if (cmd === "/create-module") {
         const name = arg;
         if (!name) {
           setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.usage"), id: `sys-${++msgId.current}` }]);
-          sendingRef.current = false;
+          markIdle();
           return;
         }
         // 先检查 DTCloud 环境
@@ -231,7 +252,7 @@ export function useChat() {
           const env = await tauriCheckDtcloudEnvironment();
           if (!env.dtcloud_installed) {
             setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.frameworkMissing"), id: `sys-${++msgId.current}` }]);
-            sendingRef.current = false;
+            markIdle();
             return;
           }
         } catch (e) {
@@ -243,14 +264,14 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.createFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
         }
-        sendingRef.current = false;
+        markIdle();
         return;
       }
       if (cmd === "/delete-module") {
         const name = arg;
         if (!name) {
           setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.usage"), id: `sys-${++msgId.current}` }]);
-          sendingRef.current = false;
+          markIdle();
           return;
         }
         try {
@@ -259,7 +280,7 @@ export function useChat() {
         } catch (e) {
           setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.deleteFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
         }
-        sendingRef.current = false;
+        markIdle();
         return;
       }
 
@@ -301,7 +322,7 @@ export function useChat() {
               content: hit.answer,
               id: `qa-${++msgId.current}`,
             }]);
-            sendingRef.current = false;
+            markIdle();
             return;
           }
           // 未命中：异步记录到 pending（不阻塞发送流程）
@@ -384,8 +405,32 @@ export function useChat() {
         cleanupStream();
       }
     },
-    [startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, t]
+    [startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, markIdle, t]
   );
+
+  useEffect(() => {
+    sendRef.current = send;
+  }, [send]);
+
+  useEffect(() => {
+    if (streaming || sendingRef.current) return;
+    const queue = pendingQueueRef.current;
+    if (queue.length === 0) return;
+    const next = queue[0];
+    if (!next) return;
+    const rest = queue.slice(1);
+    pendingQueueRef.current = rest;
+    setPendingQueue(rest);
+    void sendRef.current(next);
+  }, [streaming, idleVersion]);
+
+  const removeFromQueue = useCallback((index: number) => {
+    setPendingQueue((prev) => {
+      const next = prev.filter((_, itemIndex) => itemIndex !== index);
+      pendingQueueRef.current = next;
+      return next;
+    });
+  }, []);
 
   // stop：从 assistantTextRef 读取最新流式文本（不依赖 currentAssistant 闭包）。
   const stop = useCallback(async () => {
@@ -402,6 +447,8 @@ export function useChat() {
     toolAnnotations,
     elapsed,
     formatElapsed,
+    pendingQueue,
+    removeFromQueue,
     send,
     stop,
   };

@@ -6,6 +6,7 @@ interface Props {
   onSend: (text: string) => void;
   onStop: () => void;
   streaming: boolean;
+  queuedCount?: number;
 }
 
 // 模块级骨架：name/icon 不含文案，descKey 在组件内用 t() 翻译
@@ -23,7 +24,7 @@ const COMMANDS = [
   { name: "/list-modules", descKey: "chat.cmd.help.listModules", icon: "dtcloud" as const },
 ];
 
-export function InputArea({ onSend, onStop, streaming }: Props) {
+export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [showCommands, setShowCommands] = useState(false);
@@ -61,7 +62,7 @@ export function InputArea({ onSend, onStop, streaming }: Props) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (text.trim() && !streaming) {
+    if (text.trim()) {
       onSend(text.trim());
       setText("");
       setShowCommands(false);
@@ -144,35 +145,42 @@ export function InputArea({ onSend, onStop, streaming }: Props) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={t("chat.input.placeholder")}
-          disabled={streaming}
+          placeholder={streaming ? t("chat.input.streamingPlaceholder") : t("chat.input.placeholder")}
           rows={1}
           className="flex-1 px-4 py-2.5 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary transition-colors disabled:opacity-50 resize-none min-h-[40px] max-h-[200px]"
         />
-        {streaming ? (
+        {streaming && (
           <button
             type="button"
             onClick={onStop}
             aria-label={t("chat.input.stopAria")}
-            className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors shrink-0 flex items-center gap-1.5"
-            style={{ background: "var(--color-danger)" }}
+            title={t("chat.input.stopAria")}
+            className="w-10 h-10 text-danger border border-danger/50 rounded transition-colors shrink-0 grid place-items-center hover:bg-danger/10"
           >
             <Icon name="stop" size={16} />
-            {t("chat.input.stop")}
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!text.trim()}
-            aria-label={t("chat.input.sendAria")}
-            className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
-            style={{ background: "var(--color-primary)" }}
-          >
-            <Icon name="send" size={16} />
-            {t("chat.input.send")}
           </button>
         )}
+        <button
+          type="submit"
+          disabled={!text.trim()}
+          aria-label={streaming ? t("chat.input.enqueueAria") : t("chat.input.sendAria")}
+          className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
+          style={{ background: "var(--color-primary)" }}
+        >
+          <Icon name={streaming ? "clock" : "send"} size={16} />
+          {streaming ? t("chat.input.enqueue") : t("chat.input.send")}
+          {streaming && queuedCount > 0 && (
+            <span className="inline-grid min-w-[18px] h-[18px] place-items-center rounded-full bg-white/20 px-1 text-[10px]" aria-hidden="true">
+              {queuedCount}
+            </span>
+          )}
+        </button>
       </form>
+      {streaming && (
+        <div className="px-3 pb-2 text-right text-[10px] text-muted" role="status">
+          {t("chat.input.queueHint", { count: queuedCount })}
+        </div>
+      )}
     </div>
   );
 }

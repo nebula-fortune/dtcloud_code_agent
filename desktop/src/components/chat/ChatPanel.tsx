@@ -19,6 +19,8 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     toolAnnotations,
     elapsed,
     formatElapsed,
+    pendingQueue,
+    removeFromQueue,
     send,
     stop,
   } = useChat();
@@ -179,10 +181,35 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
             )}
       </div>
 
+      {pendingQueue.length > 0 && (
+        <section className="max-h-32 overflow-y-auto border-t border-border bg-surface-2 px-3 py-2" aria-label={t("chat.queue.ariaLabel")}>
+          <div className="mb-1.5 flex items-center justify-between text-[10px] text-muted">
+            <span>{t("chat.queue.count", { count: pendingQueue.length })}</span>
+            <span>{t("chat.queue.afterCurrent")}</span>
+          </div>
+          {pendingQueue.map((message, index) => (
+            <div key={`${index}:${message.slice(0, 16)}`} className="flex min-h-8 items-center gap-2 border-t border-border/60 py-1 text-xs first:border-t-0">
+              <Icon name="clock" size={13} className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate text-content-2">{message}</span>
+              <button
+                type="button"
+                onClick={() => removeFromQueue(index)}
+                className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-danger"
+                aria-label={t("chat.queue.remove", { index: index + 1 })}
+                title={t("chat.queue.removeTitle")}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+
       <InputArea
         onSend={handleSend}
         onStop={stop}
         streaming={streaming}
+        queuedCount={pendingQueue.length}
       />
     </div>
   );

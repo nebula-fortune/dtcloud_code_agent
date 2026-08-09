@@ -114,11 +114,22 @@
     "cancelled": "*[cancelled]*",
     "errorPrefix": "Error: {{error}}",
     "readFileFailed": "(read failed)",
+    "queue": {
+      "ariaLabel": "Messages waiting to send",
+      "count": "{{count}} queued",
+      "afterCurrent": "Sends after the current response",
+      "remove": "Remove queued message {{index}}",
+      "removeTitle": "Remove"
+    },
     "input": {
       "placeholder": "Type a message... (Shift+Enter for newline, type / for commands)",
+      "streamingPlaceholder": "Response in progress; Enter adds this message to the queue",
       "attachFile": "Reference file",
       "send": "Send",
       "sendAria": "Send message",
+      "enqueue": "Queue",
+      "enqueueAria": "Add message to queue",
+      "queueHint": "Sends after the current response · {{count}} queued",
       "stop": "Stop",
       "stopAria": "Stop generation"
     },

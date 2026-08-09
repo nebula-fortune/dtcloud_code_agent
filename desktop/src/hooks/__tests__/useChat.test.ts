@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 
 // 可控 mock：tauriQaLookup 默认未命中（返回 null），命中测试用 mockResolvedValueOnce
 type QaHit = { question: string; answer: string; matched: "exact" | "contains" };
@@ -213,5 +213,60 @@ describe("useChat - stop 保存部分输出", () => {
     });
     // 仅新增 user 消息，不应增加空的 assistant 消息
     expect(result.current.messages.length).toBe(before + 1);
+  });
+});
+
+describe("useChat - 连续消息队列", () => {
+  it("当前回复结束后按 FIFO 自动发送下一条", async () => {
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("第一条");
+    });
+    await act(async () => {
+      await result.current.send("第二条");
+      await result.current.send("第三条");
+    });
+
+    expect(chatSendMock).toHaveBeenCalledTimes(1);
+    expect(result.current.pendingQueue).toEqual(["第二条", "第三条"]);
+
+    act(() => {
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+
+    await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "第二条");
+    expect(result.current.pendingQueue).toEqual(["第三条"]);
+  });
+
+  it("可以移除尚未执行的消息", async () => {
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("当前任务");
+      await result.current.send("保留");
+      await result.current.send("移除");
+    });
+    act(() => result.current.removeFromQueue(1));
+
+    expect(result.current.pendingQueue).toEqual(["保留"]);
+  });
+
+  it("本地命令完成后继续排空后续消息", async () => {
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("当前任务");
+      await result.current.send("/help");
+      await result.current.send("命令后的任务");
+    });
+    act(() => {
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+
+    await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "命令后的任务");
+    expect(result.current.pendingQueue).toEqual([]);
   });
 });

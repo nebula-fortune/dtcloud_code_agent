@@ -114,11 +114,22 @@
     "cancelled": "*[已取消]*",
     "errorPrefix": "错误: {{error}}",
     "readFileFailed": "(读取失败)",
+    "queue": {
+      "ariaLabel": "等待发送的消息",
+      "count": "已排队 {{count}} 条",
+      "afterCurrent": "当前回答结束后自动发送",
+      "remove": "移除第 {{index}} 条排队消息",
+      "removeTitle": "移除"
+    },
     "input": {
       "placeholder": "输入消息... (Shift+Enter 换行，输入 / 查看命令)",
+      "streamingPlaceholder": "回答生成中，Enter 将消息加入队列",
       "attachFile": "引用文件",
       "send": "发送",
       "sendAria": "发送消息",
+      "enqueue": "加入队列",
+      "enqueueAria": "加入消息队列",
+      "queueHint": "当前回答结束后顺序发送 · 已排队 {{count}} 条",
       "stop": "停止",
       "stopAria": "停止生成"
     },

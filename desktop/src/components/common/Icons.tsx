@@ -62,6 +62,7 @@ export type IconName =
   | "alert"
   | "error"
   | "loading"
+  | "clock"
   | "trash"
   | "helpCircle"
   | "compress";
@@ -297,6 +298,12 @@ const icons: Record<IconName, React.ReactNode> = {
       <line x1="18" y1="12" x2="22" y2="12" />
       <line x1="4.93" y1="19.07" x2="7.76" y2="16.24" />
       <line x1="16.24" y1="7.76" x2="19.07" y2="4.93" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
     </>
   ),
   trash: (
