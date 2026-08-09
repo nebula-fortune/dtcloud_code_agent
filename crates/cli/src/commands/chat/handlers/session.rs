@@ -108,10 +108,14 @@ pub(super) async fn handle_sessions() -> SlashCommandResult {
                 &session.title
             };
             eprintln!(
-                "  \x1b[36m{}\x1b[0m  [{} msg]  {}",
+                "  \x1b[36m{}\x1b[0m  [{} turn / {} msg]  {}\n    \x1b[90m{} · {} · 恢复点: {}\x1b[0m",
                 session.id.chars().take(16).collect::<String>(),
+                session.turn_count,
                 session.message_count,
                 title.chars().take(60).collect::<String>(),
+                if session.model.is_empty() { "默认模型" } else { &session.model },
+                session.updated_at,
+                session.recovery_point.chars().take(60).collect::<String>(),
             );
         }
         eprintln!("\x1b[90m用法: /resume <id> 恢复会话\x1b[0m");

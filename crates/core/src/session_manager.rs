@@ -32,6 +32,14 @@ pub struct SessionStats {
     pub max_sessions: Option<usize>,
 }
 
+/// 会话池中的实时状态；持久层元数据由 session_store 提供。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RuntimeSessionInfo {
+    pub id: String,
+    pub status: &'static str,
+    pub model: String,
+}
+
 struct PoolState {
     agents: HashMap<String, Arc<Mutex<Agent>>>,
     last_access: HashMap<String, Instant>,
@@ -63,6 +71,27 @@ impl SessionManager {
 
     pub async fn ids(&self) -> Vec<String> {
         self.state.lock().await.agents.keys().cloned().collect()
+    }
+
+    /// 快照当前池中的运行态，不等待正在执行的 turn。
+    pub async fn runtime_sessions(&self) -> Vec<RuntimeSessionInfo> {
+        let state = self.state.lock().await;
+        state
+            .agents
+            .iter()
+            .map(|(id, agent)| match agent.try_lock() {
+                Ok(agent) => RuntimeSessionInfo {
+                    id: id.clone(),
+                    status: "idle",
+                    model: agent.effective_model().to_string(),
+                },
+                Err(_) => RuntimeSessionInfo {
+                    id: id.clone(),
+                    status: "running",
+                    model: String::new(),
+                },
+            })
+            .collect()
     }
 
     /// Whether the pool currently holds an agent for `session_id`.
@@ -333,6 +362,21 @@ mod tests {
         );
         drop(g);
         let _ = crate::session_store::delete_session(&sid);
+    }
+
+    #[tokio::test]
+    async fn runtime_sessions_reports_busy_and_idle_without_waiting() {
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let agent = mgr.get_or_create("runtime-state").await.unwrap();
+
+        let idle = mgr.runtime_sessions().await;
+        assert_eq!(idle[0].status, "idle");
+        assert_eq!(idle[0].model, "mock-model");
+
+        let guard = agent.lock().await;
+        let running = mgr.runtime_sessions().await;
+        assert_eq!(running[0].status, "running");
+        drop(guard);
     }
 
     #[tokio::test]

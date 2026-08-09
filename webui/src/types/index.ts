@@ -4,6 +4,17 @@ export interface Message {
   id: string;
 }
 
+export interface SessionSummary {
+  id: string;
+  taskSummary: string;
+  status: "running" | "idle" | "saved";
+  model: string;
+  updatedAt: string;
+  messageCount: number;
+  turnCount: number;
+  recoveryPoint: string;
+}
+
 export interface ToolAnnotation {
   id: string;
   label: string;

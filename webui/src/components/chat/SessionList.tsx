@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { fetchSessions } from "../../lib/api";
+import type { SessionSummary } from "../../types";
 
 interface Props {
   currentSessionId: string;
@@ -13,7 +14,7 @@ interface Props {
 /**
  * Live session list for the webui sidebar.
  *
- * Polls `GET /api/sessions` every 10s and re-fetches immediately when
+ * Polls the structured `GET /api/sessions` summaries every 10s and re-fetches immediately when
  * the `refreshKey` prop changes (parent bumps it after a `new_session`
  * call). The polling interval is coarse because the sidebar is
  * informational — a stale-by-10-seconds list is fine, and we don't
@@ -24,13 +25,21 @@ interface Props {
  * useChat state resets cleanly to the new session's history.
  */
 export function SessionList({ currentSessionId, onSelect, onNewSession, refreshKey = 0 }: Props) {
-  const [sessions, setSessions] = useState<string[]>([]);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const sessionLabel = (sid: string, index: number) => {
-    const suffix = sid.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase();
-    return `会话 ${sessions.length - index}${suffix ? ` · ${suffix}` : ""}`;
+  const relativeTime = (value: string) => {
+    if (!value) return "刚刚创建";
+    const timestamp = Date.parse(`${value.replace(" ", "T")}Z`);
+    if (!Number.isFinite(timestamp)) return value;
+    const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+    if (seconds < 60) return "刚刚更新";
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+    return `${Math.floor(seconds / 86400)} 天前`;
   };
+  const statusLabel = (status: SessionSummary["status"]) =>
+    status === "running" ? "运行中" : status === "idle" ? "可继续" : "已保存";
 
   const reload = useCallback(async () => {
     setIsLoading(true);
@@ -85,23 +94,33 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
             {error ? <><span className="text-danger">{error}</span><button className="ml-2 text-content-2 underline" onClick={reload}>重试</button></> : "暂无活跃会话"}
           </div>
         )}
-        {sessions.map((sid, index) => {
-          const isActive = sid === currentSessionId;
+        {sessions.map((session) => {
+          const isActive = session.id === currentSessionId;
           return (
             <button
-              key={sid}
-              onClick={() => onSelect(sid)}
+              key={session.id}
+              onClick={() => onSelect(session.id)}
               className={`session-row ${
                 isActive
                   ? "bg-primary/20 text-content"
                   : "text-muted hover:bg-surface-2 hover:text-content"
               }`}
-              title={sid}
+              title={`恢复点：${session.recoveryPoint || "尚无用户消息"}`}
             >
-              <span className="session-row-dot" />
+              <span className={`session-row-dot is-${session.status}`} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium">{sessionLabel(sid, index)}</span>
-                <span className="block truncate text-[10px] font-mono text-content-4">{isActive ? "当前会话" : "点击切换"}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="block min-w-0 flex-1 truncate text-xs font-medium">{session.taskSummary || "新会话"}</span>
+                  <span className={`session-status is-${session.status}`}>{isActive ? `当前·${statusLabel(session.status)}` : statusLabel(session.status)}</span>
+                </span>
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-content-4">
+                  <span className="truncate font-mono">{session.model || "默认模型"}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="shrink-0">{relativeTime(session.updatedAt)}</span>
+                </span>
+                <span className="mt-1 block truncate text-[10px] text-content-3">
+                  恢复点 {session.turnCount > 0 ? `#${session.turnCount}` : "-"} · {session.recoveryPoint || "尚未发送消息"}
+                </span>
               </span>
             </button>
           );

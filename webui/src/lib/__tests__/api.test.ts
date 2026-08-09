@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamEvent } from "../../types";
-import { streamChat } from "../api";
+import { fetchSessions, streamChat } from "../api";
 
 /** Build a fake fetch Response whose body streams the given SSE chunks. */
 function sseResponse(...chunks: string[]): Response {
@@ -139,5 +139,36 @@ describe("streamChat SSE parsing", () => {
     await expect(collect(streamChat("s1", "hi"))).rejects.toThrow(
       "chat/stream: response has no body"
     );
+  });
+});
+
+describe("fetchSessions", () => {
+  it("maps the structured session contract", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        sessions: [{
+          id: "s1",
+          task_summary: "修复登录",
+          status: "running",
+          model: "gpt-5.6-sol",
+          updated_at: "2026-08-09 12:00:00",
+          message_count: 8,
+          turn_count: 2,
+          recovery_point: "继续运行测试",
+        }],
+      }),
+    }));
+
+    await expect(fetchSessions()).resolves.toEqual([{
+      id: "s1",
+      taskSummary: "修复登录",
+      status: "running",
+      model: "gpt-5.6-sol",
+      updatedAt: "2026-08-09 12:00:00",
+      messageCount: 8,
+      turnCount: 2,
+      recoveryPoint: "继续运行测试",
+    }]);
   });
 });

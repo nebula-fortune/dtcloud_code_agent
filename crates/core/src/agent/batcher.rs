@@ -1,6 +1,6 @@
 //! Process-wide message persistence batcher.
 //!
-//! Background task that owns a `mpsc::UnboundedReceiver<(session_id, Message)>`
+//! Background task that owns a `(session_id, Message, model)` channel
 //! and flushes the accumulated buffer via `session_store::append_messages_batch`
 //! in a single SQLite transaction. Flushes happen on either a 32-message
 //! threshold or a 50 ms time-based tick — whichever fires first. The agent
@@ -28,7 +28,7 @@ const BATCH_THRESHOLD: usize = 32;
 const BATCH_INTERVAL_MS: u64 = 50;
 
 struct Batcher {
-    tx: mpsc::UnboundedSender<(String, Message)>,
+    tx: mpsc::UnboundedSender<(String, Message, String)>,
 }
 
 static BATCHER: OnceLock<Batcher> = OnceLock::new();
@@ -39,18 +39,18 @@ static BATCHER: OnceLock<Batcher> = OnceLock::new();
 /// handle any error.
 ///
 /// If no Tokio runtime is active (synchronous tests), falls back to a
-/// direct `append_message` call so the test fixture still sees the row
+/// direct batched append so the test fixture still sees the row and model
 /// in SQLite. Without this fallback, `Agent::new` (which calls
 /// `init()`) would panic in sync tests.
-pub(crate) fn send(session_id: String, msg: Message) {
+pub(crate) fn send(session_id: String, msg: Message, model: String) {
     let Some(b) = BATCHER.get() else {
         // No runtime yet — write directly so sync tests still observe the
         // row. This is the path taken by the very first `init()` call when
         // called outside a Tokio runtime.
-        let _ = crate::session_store::append_message(&session_id, &msg);
+        let _ = crate::session_store::append_messages_batch(&[(session_id, msg, model)]);
         return;
     };
-    if b.tx.send((session_id, msg)).is_err() {
+    if b.tx.send((session_id, msg, model)).is_err() {
         // Receiver dropped — only happens at process exit. The in-memory
         // session is still authoritative for the live process; loss of the
         // last few messages is the documented best-effort trade-off.
@@ -75,7 +75,7 @@ pub(crate) fn init() {
         return;
     }
     let _ = BATCHER.get_or_init(|| {
-        let (tx, rx) = mpsc::unbounded_channel::<(String, Message)>();
+        let (tx, rx) = mpsc::unbounded_channel::<(String, Message, String)>();
         spawn_drain(rx);
         Batcher { tx }
     });
@@ -86,7 +86,7 @@ pub(crate) fn init() {
 /// Production: spawned on the caller's runtime (`#[tokio::main]` in
 /// main.rs), which lives for the whole process.
 #[cfg(not(test))]
-fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message)>) {
+fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message, String)>) {
     tokio::spawn(drain_loop(rx));
 }
 
@@ -98,7 +98,7 @@ fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message)>) {
 /// Spawn the drain on a dedicated runtime that lives for the whole test
 /// process instead.
 #[cfg(test)]
-fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message)>) {
+fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message, String)>) {
     static TEST_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     let rt = TEST_RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
@@ -112,8 +112,8 @@ fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message)>) {
 
 /// The drain loop: buffer incoming messages and flush on the 32-message
 /// threshold or the 50 ms tick, whichever fires first.
-async fn drain_loop(mut rx: mpsc::UnboundedReceiver<(String, Message)>) {
-    let mut buffer: Vec<(String, Message)> = Vec::with_capacity(BATCH_THRESHOLD);
+async fn drain_loop(mut rx: mpsc::UnboundedReceiver<(String, Message, String)>) {
+    let mut buffer: Vec<(String, Message, String)> = Vec::with_capacity(BATCH_THRESHOLD);
     let mut interval = tokio::time::interval(Duration::from_millis(BATCH_INTERVAL_MS));
     // Skip catches up if the runtime falls behind — better to
     // coalesce more than to fire in a tight loop.
@@ -162,7 +162,7 @@ async fn drain_loop(mut rx: mpsc::UnboundedReceiver<(String, Message)>) {
 /// Flush the buffer to SQLite in a single transaction. Runs on
 /// `spawn_blocking` because `append_messages_batch` is a synchronous SQLite
 /// call (the cached connection is `!Send`).
-async fn flush(buffer: &mut Vec<(String, Message)>) {
+async fn flush(buffer: &mut Vec<(String, Message, String)>) {
     if buffer.is_empty() {
         return;
     }
@@ -202,6 +202,7 @@ mod tests {
                     is_error: None,
                     attachments: Vec::new(),
                 },
+                "test-model".to_string(),
             );
         }
         // Force a flush by waiting for the tick. The batcher is
@@ -240,6 +241,7 @@ mod tests {
                 is_error: None,
                 attachments: Vec::new(),
             },
+            "test-model".to_string(),
         );
     }
 
@@ -278,6 +280,7 @@ mod tests {
                     is_error: None,
                     attachments: Vec::new(),
                 },
+                "test-model".to_string(),
             );
             let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             loop {

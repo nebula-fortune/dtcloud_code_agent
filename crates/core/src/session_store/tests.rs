@@ -87,6 +87,16 @@ fn load_nonexistent_session() {
 }
 
 #[test]
+fn session_exists_distinguishes_saved_and_unknown_ids() {
+    let _db = temp_db();
+    let sid = format!("exists-{}", new_session_id());
+    append_message(&sid, &Message::user("saved")).unwrap();
+
+    assert!(session_exists(&sid));
+    assert!(!session_exists("missing-session"));
+}
+
+#[test]
 fn append_multiple_messages() {
     let _db = temp_db();
     let sid = format!("multi-{}", new_session_id());
@@ -124,10 +134,10 @@ fn append_messages_batch_round_trip() {
         attachments: Vec::new(),
     };
     let items = vec![
-        (sid_a.clone(), mk("a1")),
-        (sid_a.clone(), mk("a2")),
-        (sid_b.clone(), mk("b1")),
-        (sid_a.clone(), mk("a3")),
+        (sid_a.clone(), mk("a1"), "model-a".to_string()),
+        (sid_a.clone(), mk("a2"), "model-a".to_string()),
+        (sid_b.clone(), mk("b1"), "model-b".to_string()),
+        (sid_a.clone(), mk("a3"), "model-a-new".to_string()),
     ];
     append_messages_batch(&items).unwrap();
     let a = load_session(&sid_a).unwrap();
@@ -138,6 +148,12 @@ fn append_messages_batch_round_trip() {
     assert_eq!(a[2].content, "a3");
     assert_eq!(b.len(), 1, "session B must have 1 message");
     assert_eq!(b[0].content, "b1");
+    let sessions = list_sessions();
+    let a_info = sessions.iter().find(|session| session.id == sid_a).unwrap();
+    assert_eq!(a_info.model, "model-a-new");
+    assert_eq!(a_info.turn_count, 3);
+    assert_eq!(a_info.recovery_point, "a3");
+    assert!(!a_info.updated_at.is_empty());
     delete_session(&sid_a).unwrap();
     delete_session(&sid_b).unwrap();
 }

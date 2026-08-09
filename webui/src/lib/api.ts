@@ -1,4 +1,4 @@
-import type { Message, StreamEvent } from "../types";
+import type { Message, SessionSummary, StreamEvent } from "../types";
 
 interface HistoryResponse {
   messages: Array<{ role: string; content: string }>;
@@ -44,20 +44,30 @@ export async function newSession(): Promise<string> {
 }
 
 /**
- * Fetch the list of live sessions the server is currently tracking.
+ * Fetch persisted session summaries merged with live runtime status.
  *
  * The webui sidebar calls this to populate the "Sessions" picker —
- * the server returns the in-memory SessionManager's view (not the
- * persisted history), so newly created sessions appear immediately
- * and dropped ones disappear after eviction. The list is unsorted
- * (the server doesn't promise ordering) and may be empty if no
- * browser tab is currently active.
+ * Newly created sessions appear immediately; saved sessions remain available
+ * after process restart and are ordered by their latest persisted activity.
  */
-export async function fetchSessions(): Promise<string[]> {
+export async function fetchSessions(): Promise<SessionSummary[]> {
   const res = await fetch("/api/sessions", { credentials: "include" });
   if (!res.ok) throw new Error(`sessions: HTTP ${res.status}`);
-  const data = (await res.json()) as { sessions?: string[] };
-  return data.sessions ?? [];
+  const data = (await res.json()) as { sessions?: Array<Record<string, unknown>> };
+  return (data.sessions ?? []).map((session): SessionSummary => {
+    const status: SessionSummary["status"] =
+      session.status === "running" || session.status === "idle" ? session.status : "saved";
+    return {
+      id: String(session.id ?? ""),
+      taskSummary: String(session.task_summary ?? "新会话"),
+      status,
+      model: String(session.model ?? ""),
+      updatedAt: String(session.updated_at ?? ""),
+      messageCount: Number(session.message_count ?? 0),
+      turnCount: Number(session.turn_count ?? 0),
+      recoveryPoint: String(session.recovery_point ?? ""),
+    };
+  }).filter((session) => session.id.length > 0);
 }
 
 export async function fetchHistory(sessionId: string): Promise<Message[]> {

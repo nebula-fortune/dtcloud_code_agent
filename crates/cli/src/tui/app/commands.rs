@@ -632,10 +632,14 @@ impl TuiRuntime {
                             &s.title
                         };
                         msg.push_str(&format!(
-                            "\n  \x1b[36m{}\x1b[0m  [{} msg]  {}",
+                            "\n  \x1b[36m{}\x1b[0m  [{} turn / {} msg]  {}\n    \x1b[90m{} · {} · 恢复点: {}\x1b[0m",
                             s.id.chars().take(16).collect::<String>(),
+                            s.turn_count,
                             s.message_count,
                             title.chars().take(60).collect::<String>(),
+                            if s.model.is_empty() { "默认模型" } else { &s.model },
+                            s.updated_at,
+                            s.recovery_point.chars().take(60).collect::<String>(),
                         ));
                     }
                     msg

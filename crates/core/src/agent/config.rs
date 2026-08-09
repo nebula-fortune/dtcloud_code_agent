@@ -181,6 +181,14 @@ impl Agent {
         self.model_override.as_deref()
     }
 
+    /// 当前请求实际使用的模型标识。
+    #[must_use]
+    pub fn effective_model(&self) -> &str {
+        self.model_override
+            .as_deref()
+            .unwrap_or_else(|| self.provider.model())
+    }
+
     /// Set or clear the per-request model override. Used by the `/model`
     /// slash command to route requests to a different model on the same
     /// provider endpoint WITHOUT rebuilding the provider handle. The model

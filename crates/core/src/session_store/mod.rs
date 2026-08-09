@@ -194,6 +194,11 @@ fn init_db(conn: &rusqlite::Connection) -> Result<(), String> {
         "ALTER TABLE sessions ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''",
         "updated_at",
     );
+    migrate_add_column(
+        conn,
+        "ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+        "model",
+    );
     let _ = conn.execute(
         "UPDATE sessions SET updated_at = created_at WHERE updated_at = ''",
         [],
@@ -399,7 +404,7 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Append a batch of `(session_id, message)` pairs in a single SQLite
+/// Append a batch of `(session_id, message, model)` tuples in a single SQLite
 /// transaction. The caller must pre-group by session id (the batch writer
 /// in `agent/mod.rs` already does this); all rows for one session land in
 /// one transaction so the per-row `SELECT MAX(seq) + INSERT` pair runs once
@@ -409,7 +414,7 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
 /// error returned to the caller; no partial writes. The single-row
 /// `append_message` remains for callers that genuinely need one-at-a-time
 /// semantics (e.g. test fixtures).
-pub fn append_messages_batch(items: &[(String, Message)]) -> std::io::Result<()> {
+pub fn append_messages_batch(items: &[(String, Message, String)]) -> std::io::Result<()> {
     if items.is_empty() {
         return Ok(());
     }
@@ -417,13 +422,13 @@ pub fn append_messages_batch(items: &[(String, Message)]) -> std::io::Result<()>
         let tx = conn.unchecked_transaction()?;
         // Group by session_id so each session gets one MAX(seq) query
         // followed by N inserts in a single transaction.
-        let mut groups: std::collections::HashMap<&str, &Message> =
+        let mut groups: std::collections::HashMap<&str, (&Message, &str)> =
             std::collections::HashMap::new();
-        for (id, msg) in items {
+        for (id, msg, model) in items {
             // HashMap::insert overwrites with the latest — we only need
             // any message per group for the seq lookup, then we insert
             // all of them in pass 2 below.
-            groups.entry(id.as_str()).or_insert(msg);
+            groups.insert(id.as_str(), (msg, model));
         }
         for id in groups.keys() {
             let max: Option<i64> = tx
@@ -435,8 +440,8 @@ pub fn append_messages_batch(items: &[(String, Message)]) -> std::io::Result<()>
                 .ok()
                 .flatten();
             let next_seq_start = max.unwrap_or(1);
-            for (next_seq, (item_id, msg)) in (next_seq_start..)
-                .zip(items.iter().filter(|(i, _)| i.as_str() == *id))
+            for (next_seq, (item_id, msg, _)) in (next_seq_start..)
+                .zip(items.iter().filter(|(i, _, _)| i.as_str() == *id))
             {
                 let tool_calls = serde_json::to_string(&msg.tool_calls).unwrap_or_default();
                 let is_error = i32::from(msg.is_error.unwrap_or(false));
@@ -461,8 +466,8 @@ pub fn append_messages_batch(items: &[(String, Message)]) -> std::io::Result<()>
                 )?;
             }
             tx.execute(
-                "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
-                rusqlite::params![id],
+                "UPDATE sessions SET updated_at = datetime('now'), model = ?2 WHERE id = ?1",
+                rusqlite::params![id, groups[id].1],
             )?;
         }
         tx.commit()?;
@@ -521,6 +526,14 @@ pub struct SessionInfo {
     /// Whether this session has already been AI-named (prevents re-naming
     /// on reconnect/resume).
     pub ai_named: bool,
+    /// 最近一次实际使用的模型。
+    pub model: String,
+    /// SQLite UTC 时间，格式为 YYYY-MM-DD HH:MM:SS。
+    pub updated_at: String,
+    /// 用户 turn 数，可作为恢复点序号。
+    pub turn_count: usize,
+    /// 最近一条用户消息，恢复会话前用于确认上下文位置。
+    pub recovery_point: String,
 }
 
 /// List all saved sessions (newest first).
@@ -537,19 +550,29 @@ pub fn list_sessions() -> Vec<SessionInfo> {
                     a.cnt,
                     COALESCE(p.content, '') AS preview,
                     a.title,
-                    a.ai_named
+                    a.ai_named,
+                    a.model,
+                    a.updated_at,
+                    a.turn_count,
+                    COALESCE(r.content, '') AS recovery_point
              FROM (
                  SELECT id,
                         COUNT(*) AS cnt,
                         MAX(title) AS title,
                         MAX(ai_named) AS ai_named,
-                        MIN(CASE WHEN role = 'user' THEN seq END) AS first_user_seq
+                        MAX(model) AS model,
+                        MAX(updated_at) AS updated_at,
+                        SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS turn_count,
+                        MIN(CASE WHEN role = 'user' THEN seq END) AS first_user_seq,
+                        MAX(CASE WHEN role = 'user' THEN seq END) AS last_user_seq
                  FROM sessions
                  GROUP BY id
              ) a
              LEFT JOIN sessions p
                     ON p.id = a.id AND p.seq = a.first_user_seq
-             ORDER BY a.id DESC",
+             LEFT JOIN sessions r
+                    ON r.id = a.id AND r.seq = a.last_user_seq
+             ORDER BY a.updated_at DESC, a.id DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {
@@ -558,12 +581,20 @@ pub fn list_sessions() -> Vec<SessionInfo> {
                 let preview: String = row.get(2)?;
                 let title: String = row.get(3)?;
                 let ai_named: i32 = row.get(4)?;
+                let model: String = row.get(5)?;
+                let updated_at: String = row.get(6)?;
+                let turn_count: i64 = row.get(7)?;
+                let recovery_point: String = row.get(8)?;
                 Ok(SessionInfo {
                     id,
                     message_count: cnt as usize,
                     preview: preview.chars().take(80).collect(),
                     title,
                     ai_named: ai_named != 0,
+                    model,
+                    updated_at,
+                    turn_count: turn_count as usize,
+                    recovery_point: recovery_point.chars().take(120).collect(),
                 })
             })?
             .collect::<rusqlite::Result<Vec<SessionInfo>>>()
@@ -571,6 +602,20 @@ pub fn list_sessions() -> Vec<SessionInfo> {
         Ok(sessions)
     })
     .unwrap_or_default()
+}
+
+/// 判断持久层是否存在指定会话，不加载完整消息历史。
+#[must_use]
+pub fn session_exists(id: &str) -> bool {
+    with_db(|conn| {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 LIMIT 1)",
+            rusqlite::params![id],
+            |row| row.get::<_, i32>(0),
+        )
+    })
+    .map(|exists| exists != 0)
+    .unwrap_or(false)
 }
 
 /// Set the AI-generated title for a session. Idempotent.

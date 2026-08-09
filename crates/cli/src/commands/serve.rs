@@ -325,11 +325,25 @@ async fn get_mode_handler(
 {
     let session_id = require_session_id(&headers)?;
     if !state.manager.contains(&session_id).await {
-        state.modes.lock().await.remove(&session_id);
-        return Err((
-            axum::http::StatusCode::NOT_FOUND,
-            axum::Json(serde_json::json!({ "error": format!("unknown session: {session_id}") })),
-        ));
+        let lookup_id = session_id.clone();
+        let persisted = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::session_exists(&lookup_id)
+        })
+        .await
+        .unwrap_or(false);
+        if !persisted {
+            state.modes.lock().await.remove(&session_id);
+            return Err((
+                axum::http::StatusCode::NOT_FOUND,
+                axum::Json(serde_json::json!({ "error": format!("unknown session: {session_id}") })),
+            ));
+        }
+        state.manager.get_or_create(&session_id).await.map_err(|error| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({ "error": error.to_string() })),
+            )
+        })?;
     }
     let modes = state.modes.lock().await;
     let mode = modes
@@ -810,22 +824,55 @@ async fn clear_history_handler(
     Ok(axum::Json(serde_json::json!({ "ok": true })))
 }
 
-/// List all sessions the server knows about. Used by the webui sidebar
-/// session picker — the `last_session.json` file the CLI writes on every
-/// turn would only track the most recent per-project, but the live
-/// SessionManager sees every session currently loaded in memory.
-///
-/// On a busy server the list can be long (32 sessions max by default);
-/// the webui just renders the list and lets the user click to switch.
-/// New sessions created via `POST /api/session/new` won't show up here
-/// until the SessionManager has them — that's by design (the manager
-/// is the source of truth for "active" sessions).
+/// 合并持久会话元数据与 SessionManager 实时运行态，供 WebUI 会话侧栏使用。
 async fn list_sessions_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> axum::Json<serde_json::Value> {
-    let ids = state.manager.ids().await;
+    let runtime = state.manager.runtime_sessions().await;
+    let ids: Vec<String> = runtime.iter().map(|session| session.id.clone()).collect();
     prune_session_modes(&state.modes, &ids).await;
-    axum::Json(serde_json::json!({ "sessions": ids }))
+    let persisted = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
+        .await
+        .unwrap_or_default();
+    let runtime_by_id: HashMap<_, _> = runtime
+        .into_iter()
+        .map(|session| (session.id.clone(), session))
+        .collect();
+    let mut sessions: Vec<serde_json::Value> = persisted
+        .into_iter()
+        .map(|session| {
+            let runtime = runtime_by_id.get(&session.id);
+            serde_json::json!({
+                "id": session.id,
+                "task_summary": if session.title.is_empty() { session.preview } else { session.title },
+                "status": runtime.map(|item| item.status).unwrap_or("saved"),
+                "model": if session.model.is_empty() { runtime.map(|item| item.model.as_str()).unwrap_or("") } else { session.model.as_str() },
+                "updated_at": session.updated_at,
+                "message_count": session.message_count,
+                "turn_count": session.turn_count,
+                "recovery_point": session.recovery_point,
+            })
+        })
+        .collect();
+    let persisted_ids: std::collections::HashSet<String> = sessions
+        .iter()
+        .filter_map(|session| session["id"].as_str().map(str::to_string))
+        .collect();
+    for (id, runtime) in runtime_by_id {
+        if !persisted_ids.contains(&id) {
+            sessions.insert(0, serde_json::json!({
+                "id": id,
+                "task_summary": "新会话",
+                "status": runtime.status,
+                "model": runtime.model,
+                "updated_at": "",
+                "message_count": 0,
+                "turn_count": 0,
+                "recovery_point": "尚未发送消息",
+            }));
+        }
+    }
+    axum::Json(serde_json::json!({ "sessions": sessions }))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.
