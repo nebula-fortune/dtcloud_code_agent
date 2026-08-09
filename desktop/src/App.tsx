@@ -9,7 +9,7 @@ import { UnsavedChangesDialog, type UnsavedChangesResult } from "./components/co
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
-import { ChatPanel } from "./components/chat/ChatPanel";
+import { ChatPanel, type ChangeView } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
 import { EditorEmptyState } from "./components/editor/EditorEmptyState";
 import { CommandPalette, type AppCommand } from "./components/panels/CommandPalette";
@@ -132,6 +132,7 @@ function AppContent() {
   const [mode, setMode] = useState<AppMode>("build");
   const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>("explorer");
   const [activeBottomPanel, setActiveBottomPanel] = useState<BottomPanelTab | null>(null);
+  const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -372,6 +373,14 @@ function AppContent() {
   const handleSendReady = useCallback((sendFn: (msg: string) => void) => {
     chatSendRef.current = sendFn;
   }, []);
+  const handleOpenChangeView = useCallback((view: ChangeView, files: string[]) => {
+    setChangeViewFiles(files);
+    if (view === "git") {
+      setActiveSidebar("git");
+      return;
+    }
+    setActiveBottomPanel(view);
+  }, []);
 
   return (
     <ErrorBoundary name="App">
@@ -471,8 +480,8 @@ function AppContent() {
                         {(() => {
                           switch (activeBottomPanel) {
                             case "terminal": return <TerminalPanel />;
-                            case "diff": return <DiffPanel />;
-                            case "review": return <ReviewPanel />;
+                            case "diff": return <DiffPanel preferredPaths={changeViewFiles} />;
+                            case "review": return <ReviewPanel paths={changeViewFiles} />;
                             case "solo": return <SoloPanel />;
                             case "tasks": return <TasksPanel />;
                             case "agent": return <AgentPanel />;
@@ -498,7 +507,10 @@ function AppContent() {
             style={{ width: chatWidth }}
           >
             <ErrorBoundary name="ChatPanel">
-              <ChatPanel onSendReady={handleSendReady} />
+              <ChatPanel
+                onSendReady={handleSendReady}
+                onOpenChangeView={handleOpenChangeView}
+              />
             </ErrorBoundary>
           </aside>
         </div>

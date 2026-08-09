@@ -125,17 +125,91 @@ pub async fn git_status() -> Result<GitStatus, String> {
 /// 获取指定文件的 diff。
 #[tauri::command]
 pub async fn git_diff(path: String) -> Result<String, String> {
-    let output = git_readonly()
+    ensure_repo_path(&path).await?;
+    let unstaged = git_readonly()
         .args(["diff", "--", &path])
         .output()
         .await
         .map_err(|e| format!("git diff 失败: {e}"))?;
-
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    if !unstaged.status.success() {
+        return Err(String::from_utf8_lossy(&unstaged.stderr).to_string());
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    let staged = git_readonly()
+        .args(["diff", "--cached", "--", &path])
+        .output()
+        .await
+        .map_err(|e| format!("git staged diff 失败: {e}"))?;
+    if !staged.status.success() {
+        return Err(String::from_utf8_lossy(&staged.stderr).to_string());
+    }
+
+    let unstaged_text = String::from_utf8_lossy(&unstaged.stdout);
+    let staged_text = String::from_utf8_lossy(&staged.stdout);
+    if !unstaged_text.is_empty() || !staged_text.is_empty() {
+        return Ok(join_file_diffs(&unstaged_text, &staged_text));
+    }
+
+    // `git diff` 不展示未跟踪文件；用 no-index 生成与 /dev/null 的新增文件差异。
+    // no-index 在“存在差异”时退出码为 1，这是成功结果而不是错误。
+    let tracked = git_readonly()
+        .args(["ls-files", "--error-unmatch", "--", &path])
+        .output()
+        .await
+        .map_err(|e| format!("git ls-files 失败: {e}"))?;
+    if !tracked.status.success() && std::path::Path::new(&path).is_file() {
+        let untracked = git_readonly()
+            .args(["diff", "--no-index", "--", "/dev/null", &path])
+            .output()
+            .await
+            .map_err(|e| format!("git untracked diff 失败: {e}"))?;
+        if matches!(untracked.status.code(), Some(0 | 1)) {
+            return Ok(String::from_utf8_lossy(&untracked.stdout).to_string());
+        }
+        return Err(String::from_utf8_lossy(&untracked.stderr).to_string());
+    }
+
+    Ok(String::new())
+}
+
+async fn ensure_repo_path(path: &str) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Err("Git 路径不能为空".into());
+    }
+    let root = git_output(&["rev-parse", "--show-toplevel"])
+        .await
+        .ok_or("当前目录不在 Git 仓库中")?;
+    let root =
+        std::fs::canonicalize(root.trim()).map_err(|e| format!("解析 Git 仓库根目录失败: {e}"))?;
+    let requested = std::path::Path::new(path);
+    let candidate = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("读取当前目录失败: {e}"))?
+            .join(requested)
+    };
+    let resolved = if candidate.exists() {
+        std::fs::canonicalize(&candidate).map_err(|e| format!("解析文件路径失败: {e}"))?
+    } else {
+        let parent = candidate.parent().ok_or("文件路径没有父目录")?;
+        let parent =
+            std::fs::canonicalize(parent).map_err(|e| format!("解析文件父目录失败: {e}"))?;
+        parent.join(candidate.file_name().ok_or("文件路径无效")?)
+    };
+    if !resolved.starts_with(&root) {
+        return Err("拒绝读取 Git 仓库外的文件".into());
+    }
+    Ok(())
+}
+
+fn join_file_diffs(unstaged: &str, staged: &str) -> String {
+    match (unstaged.is_empty(), staged.is_empty()) {
+        (false, false) => format!("## 未暂存变更\n{unstaged}\n## 已暂存变更\n{staged}"),
+        (false, true) => unstaged.to_string(),
+        (true, false) => staged.to_string(),
+        (true, true) => String::new(),
+    }
 }
 
 /// Git 提交（只提交已暂存的内容，不替用户 `git add`）。
@@ -163,4 +237,26 @@ pub async fn git_commit(message: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_repo_path, join_file_diffs};
+
+    #[test]
+    fn file_diff_combines_staged_and_unstaged_sections() {
+        let combined = join_file_diffs("unstaged\n", "staged\n");
+        assert!(combined.contains("## 未暂存变更\nunstaged"));
+        assert!(combined.contains("## 已暂存变更\nstaged"));
+        assert_eq!(join_file_diffs("only\n", ""), "only\n");
+        assert_eq!(join_file_diffs("", "only\n"), "only\n");
+    }
+
+    #[tokio::test]
+    async fn file_diff_rejects_paths_outside_the_repository() {
+        let error = ensure_repo_path("/tmp/dtcloud-code-outside-does-not-exist")
+            .await
+            .unwrap_err();
+        assert!(error.contains("仓库外"));
+    }
 }

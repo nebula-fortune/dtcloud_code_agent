@@ -129,7 +129,10 @@
       "overview": "{{files}} files · {{commands}} commands · {{tests}} tests · {{tokens}} tokens",
       "files": "Changed files",
       "commands": "Commands",
-      "testPrefix": "TEST"
+      "testPrefix": "TEST",
+      "viewChanges": "View changes",
+      "reviewChanges": "Code review",
+      "commitHistory": "Commit history"
     },
     "errorPrefix": "Error: {{error}}",
     "readFileFailed": "(read failed)",
@@ -396,7 +399,8 @@
     "header": "AI Code Review",
     "start": "Start review",
     "running": "Reviewing...",
-    "empty": "Click \"Start review\" to AI-review current changes"
+    "empty": "Click \"Start review\" to AI-review current changes",
+    "scope": "Reviewing only the {{count}} files touched this turn"
   },
   "solo": {
     "header": "SOLO Auto Dev",

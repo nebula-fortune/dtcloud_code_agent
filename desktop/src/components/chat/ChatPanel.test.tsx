@@ -78,6 +78,7 @@ describe("ChatPanel queue preview", () => {
   });
 
   it("shows an auditable turn summary", () => {
+    const onOpenChangeView = vi.fn();
     vi.mocked(useChat).mockReturnValue({
       messages: [],
       turnStatus: "completed",
@@ -104,11 +105,17 @@ describe("ChatPanel queue preview", () => {
       stop: vi.fn(),
     });
 
-    render(<ChatPanel />);
+    render(<ChatPanel onOpenChangeView={onOpenChangeView} />);
     fireEvent.click(screen.getByText("chat.summary.title"));
 
     expect(screen.getByText("src/agent.rs")).toBeInTheDocument();
     expect(screen.getByText(/cargo test -p core/)).toBeInTheDocument();
     expect(screen.getByText("chat.summary.overview")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "chat.summary.viewChanges" }));
+    fireEvent.click(screen.getByRole("button", { name: "chat.summary.reviewChanges" }));
+    fireEvent.click(screen.getByRole("button", { name: "chat.summary.commitHistory" }));
+    expect(onOpenChangeView).toHaveBeenNthCalledWith(1, "diff", ["src/agent.rs"]);
+    expect(onOpenChangeView).toHaveBeenNthCalledWith(2, "review", ["src/agent.rs"]);
+    expect(onOpenChangeView).toHaveBeenNthCalledWith(3, "git", ["src/agent.rs"]);
   });
 });

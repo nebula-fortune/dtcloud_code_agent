@@ -6,7 +6,11 @@ import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 import type { GitFile } from "../../types";
 
-export function DiffPanel() {
+interface DiffPanelProps {
+  preferredPaths?: string[];
+}
+
+export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [changes, setChanges] = useState<GitFile[]>([]);
@@ -22,7 +26,9 @@ export function DiffPanel() {
         if (status.files.length === 0) return null;
         const stillExists = cur && status.files.some((f) => f.path === cur);
         if (stillExists) return cur;
-        return status.files[0]?.path ?? null;
+        return status.files.find((file) => preferredPaths.includes(file.path))?.path
+          ?? status.files[0]?.path
+          ?? null;
       });
       if (status.files.length === 0) setDiff("");
     } catch (e) {

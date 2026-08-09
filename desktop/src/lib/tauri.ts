@@ -127,8 +127,8 @@ export const tauriGitStatus = () =>
   invoke<GitStatus>("git_status");
 
 // ── Review ──
-export const tauriCodeReview = () =>
-  invoke<void>("code_review");
+export const tauriCodeReview = (paths: string[] = []) =>
+  invoke<void>("code_review", { paths });
 
 // ── Spec ──
 export const tauriSpecGenerate = (requirement: string) =>

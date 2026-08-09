@@ -34,4 +34,19 @@ describe("DiffPanel", () => {
     await waitFor(() => expect(tauriGitDiff).toHaveBeenCalledWith("src/main.rs"));
     expect(await screen.findByText("+changed")).toBeInTheDocument();
   });
+
+  it("prioritizes a file from the completed turn", async () => {
+    vi.mocked(tauriGitStatus).mockResolvedValue({
+      files: [
+        { path: "unrelated.ts", status: "M", additions: 0, deletions: 0 },
+        { path: "src/agent.rs", status: "M", additions: 0, deletions: 0 },
+      ],
+      current_diff: "",
+    });
+    vi.mocked(tauriGitDiff).mockResolvedValue("+turn change");
+
+    render(<DiffPanel preferredPaths={["src/agent.rs"]} />);
+
+    await waitFor(() => expect(tauriGitDiff).toHaveBeenCalledWith("src/agent.rs"));
+  });
 });

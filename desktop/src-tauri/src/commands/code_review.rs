@@ -7,8 +7,8 @@ use tauri::{AppHandle, Emitter};
 /// 事件协议（review-event）：`status` 进度 / `chunk` 结果正文 /
 /// `done` 完成 / `error` 失败。所有出口（成功/失败/异常）都有对应事件。
 #[tauri::command]
-pub async fn code_review(app: AppHandle) -> Result<(), String> {
-    if let Err(e) = run_code_review(&app).await {
+pub async fn code_review(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
+    if let Err(e) = run_code_review(&app, &paths).await {
         let _ = app.emit(
             "review-event",
             serde_json::json!({ "event_type": "error", "data": e }),
@@ -17,35 +17,20 @@ pub async fn code_review(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-async fn run_code_review(app: &AppHandle) -> Result<(), String> {
-    // 获取 diff（只读路径走 git_readonly：GIT_OPTIONAL_LOCKS=0，不抢 index.lock）
-    let diff_output = super::git::git_readonly()
-        .args(["diff"])
-        .output()
-        .await
-        .map_err(|e| format!("git diff 失败: {e}"))?;
-
-    let diff = if diff_output.status.success() {
-        String::from_utf8_lossy(&diff_output.stdout).to_string()
+async fn run_code_review(app: &AppHandle, paths: &[String]) -> Result<(), String> {
+    // 本轮审查按文件复用 git_diff，覆盖未暂存、已暂存和未跟踪文件；
+    // 手动打开 Review 面板时 paths 为空，仍审查整个工作区。
+    let (diff, staged) = if paths.is_empty() {
+        load_workspace_diff().await?
     } else {
-        String::new()
-    };
-
-    // 也获取 staged diff
-    let staged_output = super::git::git_readonly()
-        .args(["diff", "--cached"])
-        .output()
-        .await
-        .ok();
-
-    let staged = if let Some(o) = staged_output {
-        if o.status.success() {
-            String::from_utf8_lossy(&o.stdout).to_string()
-        } else {
-            String::new()
+        let mut scoped = Vec::new();
+        for path in paths {
+            let file_diff = super::git::git_diff(path.clone()).await?;
+            if !file_diff.is_empty() {
+                scoped.push(file_diff);
+            }
         }
-    } else {
-        String::new()
+        (scoped.join("\n"), String::new())
     };
 
     let full_diff = if diff.is_empty() && staged.is_empty() {
@@ -181,4 +166,29 @@ async fn run_code_review(app: &AppHandle) -> Result<(), String> {
     );
 
     Ok(())
+}
+
+async fn load_workspace_diff() -> Result<(String, String), String> {
+    let diff_output = super::git::git_readonly()
+        .args(["diff"])
+        .output()
+        .await
+        .map_err(|e| format!("git diff 失败: {e}"))?;
+    let staged_output = super::git::git_readonly()
+        .args(["diff", "--cached"])
+        .output()
+        .await
+        .map_err(|e| format!("git staged diff 失败: {e}"))?;
+
+    let diff = if diff_output.status.success() {
+        String::from_utf8_lossy(&diff_output.stdout).to_string()
+    } else {
+        String::new()
+    };
+    let staged = if staged_output.status.success() {
+        String::from_utf8_lossy(&staged_output.stdout).to_string()
+    } else {
+        String::new()
+    };
+    Ok((diff, staged))
 }

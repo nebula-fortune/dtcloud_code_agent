@@ -7,7 +7,10 @@ import { Icon } from "../common/Icons";
 
 interface ChatPanelProps {
   onSendReady?: (send: (msg: string) => void) => void;
+  onOpenChangeView?: (view: ChangeView, files: string[]) => void;
 }
+
+export type ChangeView = "diff" | "review" | "git";
 
 function formatToolDuration(durationMs: number): string {
   if (durationMs < 1000) return `${durationMs} ms`;
@@ -16,7 +19,7 @@ function formatToolDuration(durationMs: number): string {
 }
 
 export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelProps>(
-  function ChatPanel({ onSendReady }, ref) {
+  function ChatPanel({ onSendReady, onOpenChangeView }, ref) {
   const {
     messages,
     turnStatus,
@@ -109,6 +112,16 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                       {t("chat.retry")}
                     </button>
                   )}
+                  {turnSummary && turnSummary.files_changed.length > 0 && onOpenChangeView && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenChangeView("diff", turnSummary.files_changed)}
+                      className="ml-auto inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-content hover:border-primary hover:text-primary"
+                    >
+                      <Icon name="diff" size={12} />
+                      {t("chat.summary.viewChanges")}
+                    </button>
+                  )}
                 </div>}
 
                 {/* 思考过程（可折叠） */}
@@ -180,6 +193,26 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                       </span>
                     </summary>
                     <div className="space-y-2 border-t border-border py-2 pl-2.5">
+                      {turnSummary.files_changed.length > 0 && onOpenChangeView && (
+                        <div className="flex flex-wrap gap-1.5 pr-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenChangeView("review", turnSummary.files_changed)}
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-content hover:border-primary hover:text-primary"
+                          >
+                            <Icon name="review" size={12} />
+                            {t("chat.summary.reviewChanges")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenChangeView("git", turnSummary.files_changed)}
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-content hover:border-primary hover:text-primary"
+                          >
+                            <Icon name="git" size={12} />
+                            {t("chat.summary.commitHistory")}
+                          </button>
+                        </div>
+                      )}
                       {turnSummary.files_changed.length > 0 && (
                         <div>
                           <div className="mb-1 text-muted">{t("chat.summary.files")}</div>

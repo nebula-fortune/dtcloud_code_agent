@@ -4,7 +4,11 @@ import { tauriCodeReview, onReviewEvent } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 import { renderMarkdown } from "../../lib/markdown";
 
-export function ReviewPanel() {
+interface ReviewPanelProps {
+  paths?: string[];
+}
+
+export function ReviewPanel({ paths = [] }: ReviewPanelProps) {
   const { t } = useTranslation();
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState("");
@@ -40,7 +44,7 @@ export function ReviewPanel() {
         }
       });
       unlistenRef.current = unlisten;
-      await tauriCodeReview();
+      await tauriCodeReview(paths);
     } catch {
       // start 调用失败：已注册的监听器必须清理，否则下次重试会叠加
       if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
@@ -61,6 +65,11 @@ export function ReviewPanel() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
+        {paths.length > 0 && (
+          <div className="mb-3 text-xs text-muted">
+            {t("review.scope", { count: paths.length })}
+          </div>
+        )}
         {error && (
           <div className="mb-3 px-3 py-2 rounded text-sm"
             style={{ background: "var(--color-danger-light)", color: "var(--color-danger)" }}>
