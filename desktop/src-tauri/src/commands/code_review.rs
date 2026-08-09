@@ -108,7 +108,6 @@ async fn run_code_review(app: &AppHandle) -> Result<(), String> {
         return Err("API key 未配置".into());
     }
 
-    let base_url = provider_cfg.base_url.trim_end_matches('/').to_string();
     let model = provider_cfg.model.clone();
 
     let prompt = format!(
@@ -144,28 +143,19 @@ async fn run_code_review(app: &AppHandle) -> Result<(), String> {
         "stream": false,
     });
 
-    let client = reqwest::Client::new();
-    let url = format!("{base_url}/chat/completions");
-
     let _ = app.emit(
         "review-event",
         serde_json::json!({ "event_type": "status", "data": "AI 正在分析代码..." }),
     );
 
-    let resp = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {api_key}"))
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
+    let resp = super::provider_request::post_openai_request(
+        &provider_cfg.name,
+        &provider_cfg.base_url,
+        &api_key,
+        &body,
+    )
         .await
         .map_err(|e| format!("审查请求失败: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format!("API 错误 {status}: {text}"));
-    }
 
     let json: serde_json::Value = resp
         .json()

@@ -19,6 +19,20 @@ pub struct AgentInfo {
     pub is_subagent: bool,
 }
 
+/// 校验自定义 Agent 文件名，限制其位于项目 agents 目录的一层内。
+fn validate_agent_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.contains(['/', '\\'])
+        || name.contains("..")
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err("Agent 名称只能包含字母、数字、下划线、连字符和点".to_string());
+    }
+    Ok(())
+}
+
 /// 列出所有 Agent（内置 + 自定义）。
 #[tauri::command]
 pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
@@ -70,12 +84,12 @@ pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
     ];
 
     for dir in &custom_dirs {
-        let dir_path = Path::new(dir);
-        if !dir_path.is_dir() {
-            continue;
-        }
-        if let Ok(entries) = std::fs::read_dir(dir_path) {
-            for entry in entries.flatten() {
+        let dir = dir.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            let mut found = Vec::new();
+            let dir_path = Path::new(&dir);
+            if let Ok(entries) = std::fs::read_dir(dir_path) {
+                for entry in entries.flatten() {
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().to_string();
                 if !name.ends_with(".md") {
@@ -84,7 +98,7 @@ pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
                 let agent_name = name.trim_end_matches(".md").to_string();
                 let content = std::fs::read_to_string(&path).unwrap_or_default();
                 let (desc, model, provider, prompt) = parse_agent_md(&content);
-                agents.push(AgentInfo {
+                found.push(AgentInfo {
                     name: agent_name,
                     description: desc,
                     model,
@@ -93,8 +107,13 @@ pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
                     is_builtin: false,
                     is_subagent: false,
                 });
+                }
             }
-        }
+            found
+        })
+        .await
+        .map_err(|e| format!("扫描 Agent 失败: {e}"))?;
+        agents.extend(found);
     }
 
     Ok(agents)
@@ -140,8 +159,11 @@ pub async fn create_agent(
     system_prompt: String,
     model: Option<String>,
 ) -> Result<(), String> {
+    validate_agent_name(&name)?;
     let dir = ".dtcloud-code/agents";
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败: {e}"))?;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| format!("创建目录失败: {e}"))?;
 
     let path = format!("{dir}/{name}.md");
     let mut content = String::new();
@@ -153,16 +175,21 @@ pub async fn create_agent(
     content.push_str("---\n\n");
     content.push_str(&system_prompt);
 
-    std::fs::write(&path, content).map_err(|e| format!("写入失败: {e}"))?;
+    tokio::fs::write(&path, content)
+        .await
+        .map_err(|e| format!("写入失败: {e}"))?;
     Ok(())
 }
 
 /// 删除自定义 Agent。
 #[tauri::command]
 pub async fn delete_agent(name: String) -> Result<(), String> {
+    validate_agent_name(&name)?;
     let path = format!(".dtcloud-code/agents/{name}.md");
-    if Path::new(&path).exists() {
-        std::fs::remove_file(&path).map_err(|e| format!("删除失败: {e}"))?;
+    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        tokio::fs::remove_file(&path)
+            .await
+            .map_err(|e| format!("删除失败: {e}"))?;
     }
     Ok(())
 }
@@ -299,4 +326,16 @@ pub async fn list_subagents() -> Result<Vec<serde_json::Value>, String> {
         serde_json::json!({ "name": "docs", "icon": "📖", "desc": "文档生成 — 创建或改进文档" }),
         serde_json::json!({ "name": "security", "icon": "🔐", "desc": "安全审计 — 识别安全漏洞" }),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_agent_name;
+
+    #[test]
+    fn agent_name_rejects_path_traversal() {
+        assert!(validate_agent_name("code-reviewer").is_ok());
+        assert!(validate_agent_name("../outside").is_err());
+        assert!(validate_agent_name("nested/helper").is_err());
+    }
 }

@@ -19,6 +19,7 @@ mod mcp;
 mod memory;
 mod qa_library;
 mod project;
+mod provider_request;
 mod rules;
 mod search;
 mod skills;

@@ -13,6 +13,20 @@ pub struct SkillInfo {
     pub content: String,
 }
 
+/// 校验用户创建或删除的单层技能名称，避免越过项目 skills 目录。
+fn validate_skill_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.contains(['/', '\\'])
+        || name.contains("..")
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err("技能名称只能包含字母、数字、下划线、连字符和点".to_string());
+    }
+    Ok(())
+}
+
 /// 列出所有已加载的 Skills。
 #[tauri::command]
 pub async fn list_skills() -> Result<Vec<SkillInfo>, String> {
@@ -40,11 +54,19 @@ pub async fn list_skills() -> Result<Vec<SkillInfo>, String> {
         (".dtcloud-code/skills".to_string(), "project"),
     ];
     for (dir, source) in &skill_dirs {
-        let dir_path = Path::new(dir);
-        if !dir_path.is_dir() {
-            continue;
-        }
-        scan_skills_dir(dir_path, source, "", &mut skills);
+        let dir = dir.clone();
+        let source = (*source).to_string();
+        let found = tokio::task::spawn_blocking(move || {
+            let mut found = Vec::new();
+            let dir_path = Path::new(&dir);
+            if dir_path.is_dir() {
+                scan_skills_dir(dir_path, &source, "", &mut found);
+            }
+            found
+        })
+        .await
+        .map_err(|e| format!("扫描技能失败: {e}"))?;
+        skills.extend(found);
     }
 
     Ok(skills)
@@ -115,21 +137,41 @@ pub async fn create_skill(
     description: String,
     content: String,
 ) -> Result<(), String> {
+    validate_skill_name(&name)?;
     let dir = ".dtcloud-code/skills";
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败: {e}"))?;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| format!("创建目录失败: {e}"))?;
 
     let path = format!("{dir}/{name}.md");
     let full = format!("---\ndescription: \"{description}\"\n---\n\n{content}");
-    std::fs::write(&path, full).map_err(|e| format!("写入失败: {e}"))?;
+    tokio::fs::write(&path, full)
+        .await
+        .map_err(|e| format!("写入失败: {e}"))?;
     Ok(())
 }
 
 /// 删除 Skill。
 #[tauri::command]
 pub async fn delete_skill(name: String) -> Result<(), String> {
+    validate_skill_name(&name)?;
     let path = format!(".dtcloud-code/skills/{name}.md");
-    if Path::new(&path).exists() {
-        std::fs::remove_file(&path).map_err(|e| format!("删除失败: {e}"))?;
+    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        tokio::fs::remove_file(&path)
+            .await
+            .map_err(|e| format!("删除失败: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_skill_name;
+
+    #[test]
+    fn skill_name_rejects_path_traversal() {
+        assert!(validate_skill_name("review-helper").is_ok());
+        assert!(validate_skill_name("../outside").is_err());
+        assert!(validate_skill_name("nested/helper").is_err());
+    }
 }

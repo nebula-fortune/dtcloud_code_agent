@@ -29,23 +29,27 @@ pub async fn set_project_path(path: String) -> Result<String, String> {
 /// 检查 DTCloud 环境状态（PostgreSQL + 框架 + venv）。
 #[tauri::command]
 pub async fn check_dtcloud_environment() -> Result<serde_json::Value, String> {
-    let dtcloud_installed = dtcloud_code_core::dtcloud::detect_dtcloud();
-    let db_status = dtcloud_code_core::dtcloud::detect_database();
-    let venv_ok = dtcloud_code_core::dtcloud::dtcloud_base_path()
-        .join(".venv")
-        .join("bin")
-        .join("python")
-        .exists();
+    tokio::task::spawn_blocking(|| {
+        let dtcloud_installed = dtcloud_code_core::dtcloud::detect_dtcloud();
+        let db_status = dtcloud_code_core::dtcloud::detect_database();
+        let venv_ok = dtcloud_code_core::dtcloud::dtcloud_base_path()
+            .join(".venv")
+            .join("bin")
+            .join("python")
+            .exists();
 
-    Ok(serde_json::json!({
-        "dtcloud_installed": dtcloud_installed,
-        "db_available": db_status.psql_available,
-        "db_running": db_status.service_running,
-        "db_user_exists": db_status.user_exists,
-        "db_exists": db_status.database_exists,
-        "db_ready": db_status.is_ready(),
-        "venv_ok": venv_ok,
-    }))
+        serde_json::json!({
+            "dtcloud_installed": dtcloud_installed,
+            "db_available": db_status.psql_available,
+            "db_running": db_status.service_running,
+            "db_user_exists": db_status.user_exists,
+            "db_exists": db_status.database_exists,
+            "db_ready": db_status.is_ready(),
+            "venv_ok": venv_ok,
+        })
+    })
+    .await
+    .map_err(|e| format!("检查 DTCloud 环境失败: {e}"))
 }
 
 /// 配置 DTCloud 数据库连接。
@@ -66,7 +70,7 @@ pub async fn setup_dtcloud_database(
         "config" => {
             // 用户提供已有数据库信息 → 写入 dtcloud.conf
             let conf_path = dtcloud_code_core::dtcloud::dtcloud_base_path().join("dtcloud.conf");
-            let existing = std::fs::read_to_string(&conf_path).unwrap_or_default();
+            let existing = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
             let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
 
             // 更新或追加配置
@@ -85,18 +89,23 @@ pub async fn setup_dtcloud_database(
                     lines.push(format!("{} = {}", key, val));
                 }
             }
-            std::fs::write(&conf_path, lines.join("\n"))
+            tokio::fs::write(&conf_path, lines.join("\n"))
+                .await
                 .map_err(|e| format!("写入数据库配置失败: {e}"))?;
             Ok("✅ 数据库连接信息已保存".into())
         }
         "auto" => {
             // 自动安装 PostgreSQL + 创建用户和数据库
-            if dtcloud_code_core::dtcloud::try_install_postgresql() {
-                let _ = dtcloud_code_core::dtcloud::create_database_user();
-                Ok("✅ PostgreSQL 已安装并配置完成".into())
-            } else {
-                Err("❌ 自动安装 PostgreSQL 失败，请手动安装后重试".into())
-            }
+            tokio::task::spawn_blocking(|| {
+                if dtcloud_code_core::dtcloud::try_install_postgresql() {
+                    let _ = dtcloud_code_core::dtcloud::create_database_user();
+                    Ok("✅ PostgreSQL 已安装并配置完成".into())
+                } else {
+                    Err("❌ 自动安装 PostgreSQL 失败，请手动安装后重试".into())
+                }
+            })
+            .await
+            .map_err(|e| format!("安装 PostgreSQL 任务失败: {e}"))?
         }
         "skip" => {
             Ok("⏸ 已跳过数据库设置。部分功能（模块安装/更新）不可用，只读操作不受影响。".into())
@@ -116,24 +125,30 @@ pub async fn setup_dtcloud_framework(mode: String, path: Option<String>) -> Resu
         "config" => {
             let framework_path = path.ok_or("请提供框架路径")?;
             let p = std::path::Path::new(&framework_path);
-            if !p.join("odoo-bin").exists() && !p.join("__manifest__.py").exists() {
+            if !tokio::fs::try_exists(p.join("odoo-bin")).await.unwrap_or(false)
+                && !tokio::fs::try_exists(p.join("__manifest__.py"))
+                    .await
+                    .unwrap_or(false)
+            {
                 return Err(
                     "指定路径下未找到 DTCloud 框架（缺少 odoo-bin 或 __manifest__.py）".into(),
                 );
             }
             // 写入 dtcloud.conf 或创建 symlink 指向框架路径
             let code_dir = dtcloud_code_core::dtcloud::dtcloud_code_dir_required();
-            std::fs::write(
-                code_dir.join("framework_path"),
-                &framework_path,
-            )
+            tokio::fs::write(code_dir.join("framework_path"), &framework_path)
+                .await
             .map_err(|e| format!("写入框架路径失败: {e}"))?;
             Ok(format!("✅ DTCloud 框架路径已配置: {framework_path}"))
         }
         "auto" => {
-            dtcloud_code_core::dtcloud::clone_dtcloud()?;
-            dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
-            Ok("✅ DTCloud 框架已自动安装完成".into())
+            tokio::task::spawn_blocking(|| {
+                dtcloud_code_core::dtcloud::clone_dtcloud()?;
+                dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
+                Ok::<_, String>("✅ DTCloud 框架已自动安装完成".into())
+            })
+            .await
+            .map_err(|e| format!("安装 DTCloud 框架任务失败: {e}"))?
         }
         "skip" => Ok(
             "⏸ 已跳过 DTCloud 框架设置。仅支持普通代码编辑，DTCloud 模块开发功能不可用。".into(),

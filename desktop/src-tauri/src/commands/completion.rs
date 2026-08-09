@@ -46,8 +46,6 @@ pub async fn code_completion(
         return Err("API key 未配置".into());
     }
 
-    let base_url = provider_cfg.base_url.trim_end_matches('/').to_string();
-
     let model = provider_cfg.model.clone();
 
     // 构建补全 prompt
@@ -77,23 +75,14 @@ pub async fn code_completion(
         "stream": false,
     });
 
-    let client = reqwest::Client::new();
-    let url = format!("{base_url}/chat/completions");
-
-    let resp = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {api_key}"))
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
+    let resp = super::provider_request::post_openai_request(
+        &provider_cfg.name,
+        &provider_cfg.base_url,
+        &api_key,
+        &body,
+    )
         .await
         .map_err(|e| format!("补全请求失败: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format!("API 错误 {status}: {text}"));
-    }
 
     let json: serde_json::Value = resp
         .json()

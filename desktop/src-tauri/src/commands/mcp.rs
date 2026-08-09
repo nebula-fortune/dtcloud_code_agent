@@ -13,6 +13,20 @@ pub struct McpServer {
     pub source: String,
 }
 
+/// 插件目录只接受单层安全名称，防止安装或卸载时发生路径穿越。
+fn validate_plugin_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.contains(['/', '\\'])
+        || name.contains("..")
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err("插件名称只能包含字母、数字、下划线、连字符和点".to_string());
+    }
+    Ok(())
+}
+
 /// 列出已安装的 MCP 插件。
 #[tauri::command]
 pub async fn list_mcp_servers() -> Result<Vec<McpServer>, String> {
@@ -26,28 +40,26 @@ pub async fn list_mcp_servers() -> Result<Vec<McpServer>, String> {
 
     for (dir, source) in &plugin_dirs {
         let dir_path = Path::new(dir);
-        if !dir_path.is_dir() {
-            continue;
-        }
-        if let Ok(entries) = std::fs::read_dir(dir_path) {
-            for entry in entries.flatten() {
+        if tokio::fs::try_exists(dir_path).await.unwrap_or(false) {
+            if let Ok(mut entries) = tokio::fs::read_dir(dir_path).await {
+                while let Ok(Some(entry)) = entries.next_entry().await {
                 let path = entry.path();
-                if !path.is_dir() {
+                if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
                     continue;
                 }
                 let name = entry.file_name().to_string_lossy().to_string();
                 // 检查是否有 manifest.json 或 plugin.json
                 let manifest = path.join("manifest.json");
                 let plugin_json = path.join("plugin.json");
-                let config_file = if manifest.exists() {
+                let config_file = if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
                     manifest
-                } else if plugin_json.exists() {
+                } else if tokio::fs::try_exists(&plugin_json).await.unwrap_or(false) {
                     plugin_json
                 } else {
                     continue;
                 };
 
-                if let Ok(content) = std::fs::read_to_string(&config_file) {
+                if let Ok(content) = tokio::fs::read_to_string(&config_file).await {
                     if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
                         let command = json
                             .get("command")
@@ -72,6 +84,7 @@ pub async fn list_mcp_servers() -> Result<Vec<McpServer>, String> {
                         });
                     }
                 }
+                }
             }
         }
     }
@@ -90,18 +103,22 @@ pub async fn install_mcp_server(git_url: String, name: Option<String>) -> Result
             .unwrap_or("plugin")
             .to_string()
     });
+    validate_plugin_name(&plugin_name)?;
 
     let dir = ".dtcloud-code/plugins";
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败: {e}"))?;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| format!("创建目录失败: {e}"))?;
 
     let target = format!("{dir}/{plugin_name}");
-    if Path::new(&target).exists() {
+    if tokio::fs::try_exists(&target).await.unwrap_or(false) {
         return Err(format!("插件已存在: {plugin_name}"));
     }
 
-    let status = std::process::Command::new("git")
+    let status = tokio::process::Command::new("git")
         .args(["clone", "--depth", "1", &git_url, &target])
         .status()
+        .await
         .map_err(|e| format!("git clone 失败: {e}"))?;
 
     if !status.success() {
@@ -114,6 +131,7 @@ pub async fn install_mcp_server(git_url: String, name: Option<String>) -> Result
 /// 卸载 MCP 插件。
 #[tauri::command]
 pub async fn uninstall_mcp_server(name: String) -> Result<(), String> {
+    validate_plugin_name(&name)?;
     let targets = [
         format!(".dtcloud-code/plugins/{name}"),
         format!(
@@ -123,11 +141,25 @@ pub async fn uninstall_mcp_server(name: String) -> Result<(), String> {
     ];
 
     for target in &targets {
-        if Path::new(target).exists() {
-            std::fs::remove_dir_all(target).map_err(|e| format!("删除失败: {e}"))?;
+        if tokio::fs::try_exists(target).await.unwrap_or(false) {
+            tokio::fs::remove_dir_all(target)
+                .await
+                .map_err(|e| format!("删除失败: {e}"))?;
             return Ok(());
         }
     }
 
     Err(format!("插件不存在: {name}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_plugin_name;
+
+    #[test]
+    fn plugin_name_rejects_path_traversal() {
+        assert!(validate_plugin_name("github-mcp").is_ok());
+        assert!(validate_plugin_name("../outside").is_err());
+        assert!(validate_plugin_name("nested/plugin").is_err());
+    }
 }
