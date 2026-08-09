@@ -18,6 +18,7 @@ describe("useChat", () => {
   it("initializes with empty messages", () => {
     const { result } = renderHook(() => useChat("test-sid"));
     expect(result.current.messages).toEqual([]);
+    expect(result.current.turnStatus).toBeNull();
     expect(result.current.streaming).toBe(false);
   });
 
@@ -180,6 +181,7 @@ describe("useChat reasoning coalescing", () => {
       await turn;
     });
     expect(result.current.streaming).toBe(false);
+    expect(result.current.turnStatus).toBe("completed");
     expect(result.current.reasoning).toBe("");
     await firePendingFrames();
     expect(result.current.reasoning).toBe("");
@@ -203,7 +205,24 @@ describe("useChat reasoning coalescing", () => {
     // chunk was stranded in the coalescing buffer.
     expect(result.current.reasoning).toBe("think-a think-b ");
     expect(result.current.streaming).toBe(false);
+    expect(result.current.turnStatus).toBe("failed");
     expect(result.current.messages.some((m) => m.content.includes("boom"))).toBe(true);
+  });
+
+  it("marks an SSE stream that closes without a terminal event as failed", async () => {
+    async function* mockStream() {
+      yield { type: "text" as const, data: "partial" };
+    }
+    (streamChat as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => mockStream());
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    await act(async () => {
+      await result.current.send("hello");
+    });
+
+    expect(result.current.streaming).toBe(false);
+    expect(result.current.turnStatus).toBe("failed");
+    expect(result.current.messages[result.current.messages.length - 1]?.content).toContain("响应流意外中断");
   });
 
   it("stop() commits buffered reasoning before resetting buffers", async () => {
@@ -231,6 +250,7 @@ describe("useChat reasoning coalescing", () => {
     });
     expect(result.current.reasoning).toBe("cancel-thought");
     expect(result.current.streaming).toBe(false);
+    expect(result.current.turnStatus).toBe("cancelled");
 
     // Cleanup: let the parked generator drain so nothing dangles.
     await act(async () => {

@@ -12,6 +12,7 @@ describe("ChatPanel queue preview", () => {
     removeFromQueue.mockReset();
     vi.mocked(useChat).mockReturnValue({
       messages: [],
+      turnStatus: "running",
       streaming: true,
       currentAssistant: "",
       reasoning: "",
@@ -40,6 +41,7 @@ describe("ChatPanel queue preview", () => {
   it("shows one completed timeline row with duration and failure summary", () => {
     vi.mocked(useChat).mockReturnValue({
       messages: [],
+      turnStatus: "failed",
       streaming: false,
       currentAssistant: "",
       reasoning: "",

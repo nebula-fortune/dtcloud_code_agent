@@ -104,6 +104,14 @@
     "loadingHistory": "Loading history...",
     "thinking": "Thinking {{time}}",
     "thinkingProcess": "Thinking process ▸",
+    "turnStatus": {
+      "queued": "Queued",
+      "running": "Running {{time}}",
+      "waiting": "Waiting {{time}}",
+      "failed": "Failed · {{time}}",
+      "cancelled": "Cancelled · {{time}}",
+      "completed": "Completed · {{time}}"
+    },
     "empty": "Send a message to start (type # to reference a file)",
     "streaming": {
       "toolCall": "Tool call",

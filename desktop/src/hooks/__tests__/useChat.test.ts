@@ -115,6 +115,7 @@ describe("useChat - 流式消息合并", () => {
       await new Promise((r) => requestAnimationFrame(r));
     });
     expect(result.current.currentAssistant).toBe("Hello World");
+    expect(result.current.turnStatus).toBe("running");
     expect(result.current.streaming).toBe(true);
 
     // 推送 done
@@ -122,6 +123,7 @@ describe("useChat - 流式消息合并", () => {
       capturedChatHandler!({ event_type: "done", data: "" });
     });
     expect(result.current.streaming).toBe(false);
+    expect(result.current.turnStatus).toBe("completed");
     expect(result.current.currentAssistant).toBe("");
     // 应有 user 消息 + assistant 消息
     const assistantMsgs = result.current.messages.filter((m) => m.role === "assistant");
@@ -139,6 +141,7 @@ describe("useChat - 流式消息合并", () => {
       capturedChatHandler!({ event_type: "error", data: "boom" });
     });
     expect(result.current.streaming).toBe(false);
+    expect(result.current.turnStatus).toBe("failed");
     const last = result.current.messages.at(-1);
     expect(last?.content).toContain("chat.errorPrefix");
   });
@@ -257,6 +260,7 @@ describe("useChat - stop 保存部分输出", () => {
 
     expect(chatCancelMock).toHaveBeenCalled();
     expect(result.current.streaming).toBe(false);
+    expect(result.current.turnStatus).toBe("cancelled");
     const cancelled = result.current.messages.at(-1);
     expect(cancelled?.content).toContain("部分代码");
     expect(cancelled?.content).toContain("chat.cancelled");

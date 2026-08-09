@@ -164,12 +164,18 @@ impl Drop for TerminalGuard {
     }
 }
 
+/// 一轮 Agent 执行的结构化结果，避免调用方解析 System 文本判断终态。
+pub(crate) struct TurnRunResult {
+    pub entries: Vec<ChatEntry>,
+    pub status: dtcloud_code_core::agent::TurnStatus,
+}
+
 /// Run a single agent turn and capture transcript entries.
 pub(crate) async fn run_agent_turn<F>(
     agent: &mut dtcloud_code_core::agent::Agent,
     input: &str,
     mut on_event: F,
-) -> anyhow::Result<Vec<ChatEntry>>
+) -> anyhow::Result<TurnRunResult>
 where
     F: FnMut(&dtcloud_code_core::agent::StreamEvent),
 {
@@ -198,7 +204,7 @@ where
     agent.swap_chunk_sender(prev_sender);
     let mut entries = Vec::new();
 
-    match result {
+    let status = match result {
         Ok(()) => {
             if let Some(msg) = agent
                 .session()
@@ -209,16 +215,19 @@ where
             {
                 entries.push(ChatEntry::assistant(msg.content.clone()));
             }
+            dtcloud_code_core::agent::TurnStatus::Completed
         }
         Err(dtcloud_code_core::error::CoreError::Cancelled) => {
             entries.push(ChatEntry::System("Cancelled.".to_string()));
+            dtcloud_code_core::agent::TurnStatus::Cancelled
         }
         Err(e) => {
             entries.push(ChatEntry::System(format!("Error: {e}")));
+            dtcloud_code_core::agent::TurnStatus::Failed
         }
-    }
+    };
 
-    Ok(entries)
+    Ok(TurnRunResult { entries, status })
 }
 
 /// Try to read an image from the system clipboard and save it.

@@ -443,7 +443,8 @@ impl TuiRuntime {
     pub(crate) async fn run_turn_with_ui(
         &mut self,
         input: &str,
-    ) -> anyhow::Result<Vec<ChatEntry>> {
+    ) -> anyhow::Result<crate::tui::app_config::TurnRunResult> {
+        self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Running);
         let mut pending_tools = VecDeque::new();
         let app = &mut self.app;
         let shared_terminal = &self.shared_terminal;
@@ -515,6 +516,7 @@ impl TuiRuntime {
         self.app.entries.push(ChatEntry::Thinking {
             start_time: std::time::Instant::now(),
         });
+        self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Running);
         // Clear any active tool left over from a previous turn.
         self.app.active_tool = None;
 
@@ -578,13 +580,15 @@ impl TuiRuntime {
 
         match turn_result {
             Ok(turn_result) => {
-                for entry in turn_result {
+                self.app.turn_status = Some(turn_result.status);
+                for entry in turn_result.entries {
                     self.app.entries.push(entry);
                 }
                 // Pipe tool outputs to bottom panel
                 capture_tool_outputs(&self.agent, &mut self.app);
             }
             Err(e) => {
+                self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Failed);
                 self.app
                     .entries
                     .push(ChatEntry::System(format!("Error: {e}")));

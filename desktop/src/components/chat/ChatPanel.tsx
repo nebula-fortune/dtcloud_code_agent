@@ -19,6 +19,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   function ChatPanel({ onSendReady }, ref) {
   const {
     messages,
+    turnStatus,
     streaming,
     currentAssistant,
     reasoning,
@@ -81,15 +82,19 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
           <MessageBubble key={msg.id} message={msg} />
         ))}
 
-        {(streaming || toolAnnotations.length > 0) && (
+        {(turnStatus !== null || toolAnnotations.length > 0) && (
           <div className="flex flex-col gap-2">
-                {/* 思考状态指示器 */}
-                {streaming && <div className="flex items-center gap-2 text-xs text-muted px-0.5">
+                {/* 当前 turn 的统一状态；终态保留到下一轮开始。 */}
+                {turnStatus && <div className="flex items-center gap-2 text-xs text-muted px-0.5">
                   <span className="relative flex w-2 h-2">
-                    <span className="animate-ping absolute inline-flex w-full h-full rounded-full opacity-75" style={{ background: "var(--color-success)" }} />
-                    <span className="relative inline-flex w-2 h-2 rounded-full" style={{ background: "var(--color-success)" }} />
+                    {streaming && <span className="animate-ping absolute inline-flex w-full h-full rounded-full opacity-75" style={{ background: "var(--color-success)" }} />}
+                    <span className="relative inline-flex w-2 h-2 rounded-full" style={{
+                      background: turnStatus === "failed" ? "var(--color-danger)" : turnStatus === "cancelled" ? "var(--text-muted)" : "var(--color-success)",
+                    }} />
                   </span>
-                  <span>{t("chat.thinking", { time: formatElapsed(elapsed) })}</span>
+                  <span>{streaming
+                    ? t("chat.thinking", { time: formatElapsed(elapsed) })
+                    : t(`chat.turnStatus.${turnStatus}`, { time: formatElapsed(elapsed) })}</span>
                 </div>}
 
                 {/* 思考过程（可折叠） */}

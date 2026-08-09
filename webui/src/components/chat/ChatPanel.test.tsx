@@ -12,6 +12,7 @@ describe("ChatPanel", () => {
   beforeEach(() => {
     vi.mocked(useChat).mockReturnValue({
       messages: [{ id: "m1", role: "assistant", content: "历史消息" }],
+      turnStatus: "running",
       streaming: true,
       streamingContent: "新消息",
       toolAnnotations: [],
@@ -48,6 +49,7 @@ describe("ChatPanel", () => {
     const removeFromQueue = vi.fn();
     vi.mocked(useChat).mockReturnValue({
       messages: [],
+      turnStatus: "running",
       streaming: true,
       streamingContent: "",
       toolAnnotations: [],

@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
+import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
 import { fetchHistory, streamChat, cancelChat } from "../lib/api";
 import type { Message, ToolAnnotation } from "../types";
 
@@ -26,7 +27,8 @@ import type { Message, ToolAnnotation } from "../types";
 
 export function useChat(sessionId: string) {
   const [messages, setMessages] = useState<Message[]>([]);
-  const [streaming, setStreaming] = useState(false);
+  const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
+  const streaming = isTurnActive(turnStatus);
   // `streamingContent` is the latest flushed plain-text snapshot, bounded
   // to ≤1 update per rAF tick. Kept as a separate state from `messages` so
   // committing a final message at stream-end doesn't replay the entire
@@ -307,7 +309,7 @@ export function useChat(sessionId: string) {
         id: `u-${++msgId.current}`,
       };
       setMessages((prev) => [...prev, userMsg]);
-      setStreaming(true);
+      setTurnStatus("running");
       setStreamingContent("");
       setToolAnnotations([]);
       annotationsRef.current = [];
@@ -321,6 +323,7 @@ export function useChat(sessionId: string) {
       const assistantId = `a-${++msgId.current}`;
       const abortController = new AbortController();
       abortRef.current = abortController;
+      let reachedTerminalEvent = false;
 
       try {
         for await (const event of streamChat(sessionId, text, abortController.signal)) {
@@ -373,6 +376,7 @@ export function useChat(sessionId: string) {
               scheduleReasoningFlush(reasoningText);
               break;
             case "done":
+              reachedTerminalEvent = true;
               // Force-flush any in-flight annotation commit before the
               // reset below clears the array, so the panel sees the
               // final list and doesn't visually "lose" the last tool
@@ -390,11 +394,12 @@ export function useChat(sessionId: string) {
               setToolAnnotations([]);
               annotationsRef.current = [];
               setReasoning("");
-              setStreaming(false);
+              setTurnStatus("completed");
               abortRef.current = null;
               stopTimer();
               break;
             case "error":
+              reachedTerminalEvent = true;
               cancelAnnotationsCommit();
               // Commit any reasoning still sitting in the coalescing
               // buffer — the frame that would have flushed it may never
@@ -404,11 +409,19 @@ export function useChat(sessionId: string) {
                 ...prev,
                 { role: "assistant", content: `错误: ${event.data}`, id: `e-${++msgId.current}` },
               ]);
-              setStreaming(false);
+              setTurnStatus("failed");
               abortRef.current = null;
               stopTimer();
               break;
           }
+        }
+        if (!reachedTerminalEvent) {
+          flushReasoningSync();
+          setMessages((prev) => [
+            ...prev,
+            { role: "assistant", content: "错误: 响应流意外中断", id: `e-${++msgId.current}` },
+          ]);
+          setTurnStatus("failed");
         }
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
@@ -418,7 +431,7 @@ export function useChat(sessionId: string) {
           ...prev,
           { role: "assistant", content: `错误: ${e}`, id: `e-${++msgId.current}` },
         ]);
-        setStreaming(false);
+        setTurnStatus("failed");
         abortRef.current = null;
         stopTimer();
       } finally {
@@ -465,7 +478,7 @@ export function useChat(sessionId: string) {
       abortRef.current = null;
     }
     stopTimer();
-    setStreaming(false);
+    setTurnStatus("cancelled");
     // Capture whatever was last committed (not pending — that's been
     // flushed by the time stop runs synchronously after `abort`).
     const finalText = committedTextRef.current;
@@ -498,6 +511,7 @@ export function useChat(sessionId: string) {
 
   return {
     messages,
+    turnStatus,
     streaming,
     streamingContent,
     toolAnnotations,

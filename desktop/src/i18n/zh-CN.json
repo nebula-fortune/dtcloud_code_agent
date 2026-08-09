@@ -104,6 +104,14 @@
     "loadingHistory": "加载历史记录...",
     "thinking": "思考中 {{time}}",
     "thinkingProcess": "思考过程 ▸",
+    "turnStatus": {
+      "queued": "已排队",
+      "running": "运行中 {{time}}",
+      "waiting": "等待中 {{time}}",
+      "failed": "执行失败 · {{time}}",
+      "cancelled": "已取消 · {{time}}",
+      "completed": "已完成 · {{time}}"
+    },
     "empty": "发送消息开始对话（输入 # 引用文件）",
     "streaming": {
       "toolCall": "工具调用",

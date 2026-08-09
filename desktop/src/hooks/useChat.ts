@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
 import {
   tauriChatSend,
   tauriChatCancel,
@@ -20,7 +21,8 @@ import type { Message, ToolAnnotation, ChatEvent } from "../types";
 export function useChat() {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<Message[]>([]);
-  const [streaming, setStreaming] = useState(false);
+  const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
+  const streaming = isTurnActive(turnStatus);
   const [currentAssistant, setCurrentAssistant] = useState("");
   const [reasoning, setReasoning] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
@@ -123,7 +125,7 @@ export function useChat() {
 
   // 统一的流式会话清理：done / error / catch / stop 都调用它，避免重复粘贴且互斥不严的 bug。
   // `assistantFinal`：若提供，则把该文本作为 assistant 消息落库（用于 stop 场景追加 *[已取消]*）。
-  const cleanupStream = useCallback((assistantFinal?: () => string | null) => {
+  const cleanupStream = useCallback((status: TurnStatus, assistantFinal?: () => string | null) => {
     cancelPendingFlush();
     if (assistantFinal) {
       const finalText = assistantFinal();
@@ -137,7 +139,7 @@ export function useChat() {
     setCurrentAssistant("");
     assistantTextRef.current = "";
     setReasoning("");
-    setStreaming(false);
+    setTurnStatus(status);
     streamingRef.current = false;
     stopTimer();
     if (unlistenRef.current) {
@@ -346,7 +348,7 @@ export function useChat() {
         }
       }
 
-      setStreaming(true);
+      setTurnStatus("running");
       streamingRef.current = true;
       cancelPendingFlush();
       setCurrentAssistant("");
@@ -431,7 +433,7 @@ export function useChat() {
               break;
             }
             case "done":
-              cleanupStream(() => assistantTextRef.current || null);
+              cleanupStream("completed", () => assistantTextRef.current || null);
               break;
             case "error":
               failRunningTools(event.data);
@@ -439,7 +441,7 @@ export function useChat() {
                 ...prev,
                 { role: "assistant", content: t("chat.errorPrefix", { error: event.data }), id: `e-${++msgId.current}` },
               ]);
-              cleanupStream();
+              cleanupStream("failed");
               break;
           }
         });
@@ -452,7 +454,7 @@ export function useChat() {
           ...prev,
           { role: "assistant", content: t("chat.errorPrefix", { error: formatError(e) }), id: `e-${++msgId.current}` },
         ]);
-        cleanupStream();
+        cleanupStream("failed");
       }
     },
     [startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, failRunningTools, markIdle, t]
@@ -487,11 +489,12 @@ export function useChat() {
     await tauriChatCancel().catch(() => {});
     const partial = assistantTextRef.current;
     setToolAnnotations((current) => current.filter((annotation) => annotation.type === "result"));
-    cleanupStream(() => (partial.trim() ? `${partial}\n\n${t("chat.cancelled")}` : null));
+    cleanupStream("cancelled", () => (partial.trim() ? `${partial}\n\n${t("chat.cancelled")}` : null));
   }, [cleanupStream, t]);
 
   return {
     messages,
+    turnStatus,
     streaming,
     currentAssistant,
     reasoning,

@@ -21,6 +21,7 @@ const EXAMPLE_PROMPTS = [
 export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: Props) {
   const {
     messages,
+    turnStatus,
     streaming,
     streamingContent,
     toolAnnotations,
@@ -79,17 +80,25 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
           <MessageBubble key={msg.id} message={msg} />
         ))}
 
-        {streaming && (
+        {turnStatus !== null && (
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 text-xs text-content-4 px-1">
               <span
-                className="inline-block w-2 h-2 rounded-full animate-pulse"
-                style={{ background: activeTool ? "var(--color-warning, #f59e0b)" : "var(--color-success)" }}
+                className={`inline-block w-2 h-2 rounded-full ${streaming ? "animate-pulse" : ""}`}
+                style={{
+                  background: turnStatus === "failed"
+                    ? "var(--color-danger)"
+                    : turnStatus === "cancelled"
+                      ? "var(--content-4)"
+                      : activeTool ? "var(--color-warning, #f59e0b)" : "var(--color-success)",
+                }}
               />
               <span className={activeTool ? "text-content-2" : ""}>
-                {activeTool
+                {streaming && activeTool
                   ? `🔧 ${activeTool.name} · ${formatElapsed(Math.max(0, Math.floor((Date.now() - activeTool.startedAt) / 1000)))}`
-                  : `思考中 · ${formatElapsed(elapsed)}`}
+                  : streaming
+                    ? `思考中 · ${formatElapsed(elapsed)}`
+                    : `${turnStatus === "completed" ? "已完成" : turnStatus === "cancelled" ? "已取消" : "执行失败"} · ${formatElapsed(elapsed)}`}
               </span>
             </div>
             {toolAnnotations.length > 0 && (

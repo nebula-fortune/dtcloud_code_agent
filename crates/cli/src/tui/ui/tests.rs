@@ -48,4 +48,16 @@ mod sidebar_render_tests {
         assert!(screen.contains("⇧^E 聚"), "{screen}");
         assert!(screen.contains("^B 隐"), "{screen}");
     }
+
+    #[test]
+    fn bottom_bar_renders_structured_turn_status() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Cancelled);
+
+        let screen = render_text(100, 24, &app);
+
+        assert!(screen.contains("CANCELLED"), "{screen}");
+        assert!(!screen.contains("READY"), "{screen}");
+    }
 }

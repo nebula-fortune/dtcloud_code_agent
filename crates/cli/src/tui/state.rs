@@ -736,6 +736,8 @@ pub struct App {
     pub theme: Theme,
     /// Application status state.
     pub status_state: StatusState,
+    /// 当前或最近一轮 Agent 的统一状态；尚未执行任何 turn 时为 None。
+    pub turn_status: Option<dtcloud_code_core::agent::TurnStatus>,
     /// Animation frame counter for visual effects (e.g. thinking dots).
     pub animation_frame: u8,
     /// Project name extracted from cwd.
@@ -813,6 +815,7 @@ impl App {
             bottom_panel_tab: BottomPanelTab::Terminal,
             theme: Theme::Dark,
             status_state: StatusState::Ready,
+            turn_status: None,
             animation_frame: 0,
             project_name: String::new(),
             file_search_query: String::new(),

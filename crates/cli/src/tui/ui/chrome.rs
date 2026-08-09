@@ -285,9 +285,22 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
     left.push(Span::raw(" "));
 
     // 状态指示器
-    let (status_color, status_dot) = app.status_state.color();
+    let (status_color, status_dot, turn_label) = match app.turn_status {
+        Some(dtcloud_code_core::agent::TurnStatus::Queued) => (Color::Cyan, "●", "QUEUED"),
+        Some(dtcloud_code_core::agent::TurnStatus::Running) => (Color::Yellow, "●", "RUNNING"),
+        Some(dtcloud_code_core::agent::TurnStatus::Waiting) => (Color::Magenta, "●", "WAITING"),
+        Some(dtcloud_code_core::agent::TurnStatus::Failed) => (Color::Red, "●", "FAILED"),
+        Some(dtcloud_code_core::agent::TurnStatus::Cancelled) => {
+            (Color::DarkGray, "●", "CANCELLED")
+        }
+        Some(dtcloud_code_core::agent::TurnStatus::Completed) => (Color::Green, "●", "COMPLETED"),
+        None => {
+            let (color, dot) = app.status_state.color();
+            (color, dot, "READY")
+        }
+    };
     left.push(Span::styled(
-        format!(" {} ", status_dot),
+        format!(" {} {} ", status_dot, turn_label),
         Style::default()
             .fg(status_color)
             .add_modifier(Modifier::BOLD),

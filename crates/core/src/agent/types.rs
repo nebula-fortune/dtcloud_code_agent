@@ -12,6 +12,31 @@ use dtcloud_code_config::RoutingConfig;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
+/// 跨客户端统一的单轮任务状态。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStatus {
+    Queued,
+    #[default]
+    Running,
+    Waiting,
+    Failed,
+    Cancelled,
+    Completed,
+}
+
+impl TurnStatus {
+    #[must_use]
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Running | Self::Waiting)
+    }
+
+    #[must_use]
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Failed | Self::Cancelled | Self::Completed)
+    }
+}
+
 /// Events emitted by the agent during a streaming run.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", content = "data")]
@@ -76,6 +101,45 @@ pub enum StreamEvent {
         #[serde(default)]
         gate: bool,
     },
+}
+
+#[cfg(test)]
+mod turn_status_tests {
+    use super::TurnStatus;
+
+    #[test]
+    fn turn_status_serialization_matches_client_contract() {
+        let cases = [
+            (TurnStatus::Queued, "\"queued\""),
+            (TurnStatus::Running, "\"running\""),
+            (TurnStatus::Waiting, "\"waiting\""),
+            (TurnStatus::Failed, "\"failed\""),
+            (TurnStatus::Cancelled, "\"cancelled\""),
+            (TurnStatus::Completed, "\"completed\""),
+        ];
+        for (status, expected) in cases {
+            assert_eq!(serde_json::to_string(&status).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn active_and_terminal_sets_do_not_overlap() {
+        for status in [
+            TurnStatus::Queued,
+            TurnStatus::Running,
+            TurnStatus::Waiting,
+            TurnStatus::Failed,
+            TurnStatus::Cancelled,
+            TurnStatus::Completed,
+        ] {
+            assert!(!(status.is_active() && status.is_terminal()));
+        }
+        assert!(TurnStatus::Running.is_active());
+        assert!(TurnStatus::Waiting.is_active());
+        assert!(TurnStatus::Failed.is_terminal());
+        assert!(TurnStatus::Cancelled.is_terminal());
+        assert!(TurnStatus::Completed.is_terminal());
+    }
 }
 
 /// Async permission gate: invoked before every tool call. Returns `Ok(())`

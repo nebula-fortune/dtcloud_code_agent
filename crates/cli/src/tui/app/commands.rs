@@ -347,11 +347,13 @@ impl TuiRuntime {
                 // Run the resolved template through the agent.
                 match self.run_turn_with_ui(&resolved).await {
                     Ok(turn_result) => {
-                        for entry in turn_result {
+                        self.app.turn_status = Some(turn_result.status);
+                        for entry in turn_result.entries {
                             self.app.entries.push(entry);
                         }
                     }
                     Err(e) => {
+                        self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Failed);
                         self.app
                             .entries
                             .push(ChatEntry::System(format!("Error: {e}")));
