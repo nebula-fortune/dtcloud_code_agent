@@ -1,7 +1,17 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { slashCommandDescription, slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
+import {
+  activeFileReference,
+  fileReferencesIn,
+  insertFileReference,
+  loadRecentFileReferences,
+  rankFilePaths,
+  rememberFileReference,
+  removeFileReference,
+} from "@dtcloud/shared-ui/lib/fileReferences";
 import { Icon, type IconName } from "../common/Icons";
+import { tauriGetProjectPath, tauriSearchFiles } from "../../lib/tauri";
 
 interface Props {
   onSend: (text: string) => void;
@@ -25,8 +35,14 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
   const [text, setText] = useState("");
   const [showCommands, setShowCommands] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const [fileCandidates, setFileCandidates] = useState<string[]>([]);
+  const [selectedFile, setSelectedFile] = useState(0);
+  const [recentFiles, setRecentFiles] = useState<string[]>(loadRecentFileReferences);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const commandListRef = useRef<HTMLDivElement>(null);
+  const activeReference = useMemo(() => activeFileReference(text, cursor), [cursor, text]);
+  const referencedFiles = useMemo(() => fileReferencesIn(text), [text]);
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -47,9 +63,35 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
   }, [i18n.language, text]);
 
   useEffect(() => {
-    setShowCommands(text.startsWith("/") && filteredCommands.length > 0);
+    setShowCommands(!activeReference && text.startsWith("/") && filteredCommands.length > 0);
     setSelectedIdx(0);
-  }, [text, filteredCommands.length]);
+  }, [activeReference, text, filteredCommands.length]);
+
+  useEffect(() => {
+    if (!activeReference) {
+      setFileCandidates([]);
+      return;
+    }
+    setSelectedFile(0);
+    if (!activeReference.query) {
+      setFileCandidates(recentFiles);
+      return;
+    }
+    let cancelled = false;
+    tauriGetProjectPath()
+      .then(async (root) => ({ root, nodes: await tauriSearchFiles(root, activeReference.query) }))
+      .then(({ root, nodes }) => {
+        if (cancelled) return;
+        const prefix = root.replaceAll("\\", "/").replace(/\/$/, "") + "/";
+        const paths = nodes.map((node) => {
+          const path = node.path.replaceAll("\\", "/");
+          return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+        });
+        setFileCandidates(rankFilePaths(paths, activeReference.query));
+      })
+      .catch(() => { if (!cancelled) setFileCandidates([]); });
+    return () => { cancelled = true; };
+  }, [activeReference, recentFiles]);
 
   // Scroll selected command into view
   useEffect(() => {
@@ -63,8 +105,22 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
     if (text.trim()) {
       onSend(text.trim());
       setText("");
+      setCursor(0);
       setShowCommands(false);
     }
+  };
+
+  const handleFileSelect = (path: string) => {
+    if (!activeReference) return;
+    const next = insertFileReference(text, activeReference, path);
+    setText(next.text);
+    setCursor(next.cursor);
+    setRecentFiles(rememberFileReference(path));
+    setFileCandidates([]);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(next.cursor, next.cursor);
+    });
   };
 
   const handleCommandSelect = (cmd: (typeof COMMANDS)[number]) => {
@@ -80,6 +136,24 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (activeReference && fileCandidates.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const direction = e.key === "ArrowDown" ? 1 : -1;
+        setSelectedFile((current) => (current + direction + fileCandidates.length) % fileCandidates.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        const path = fileCandidates[selectedFile];
+        if (path) handleFileSelect(path);
+        return;
+      }
+      if (e.key === "Escape") {
+        setFileCandidates([]);
+        return;
+      }
+    }
     if (showCommands) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -141,15 +215,50 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
           ))}
         </div>
       )}
+      {activeReference && fileCandidates.length > 0 && (
+        <div className="absolute bottom-full left-3 right-3 mb-1 bg-surface-2 border border-border rounded shadow-lg overflow-hidden z-50 max-h-60 overflow-y-auto" role="listbox" aria-label="可引用文件">
+          {fileCandidates.map((path, index) => (
+            <button
+              key={path}
+              type="button"
+              role="option"
+              aria-selected={index === selectedFile}
+              onClick={() => handleFileSelect(path)}
+              className={`w-full px-3 py-2 flex items-center gap-3 text-left transition-colors ${index === selectedFile ? "bg-surface-3 text-content" : "text-muted hover:bg-surface-3 hover:text-content"}`}
+            >
+              <Icon name="file" size={14} className="shrink-0 text-primary" />
+              <span className="truncate text-sm" title={path}>{path}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <form
         onSubmit={handleSubmit}
-        className="flex gap-2 p-3 bg-surface border-t border-border shrink-0"
+        className="flex flex-wrap gap-2 p-3 bg-surface border-t border-border shrink-0"
       >
+        {referencedFiles.length > 0 && (
+          <div className="flex w-full flex-wrap gap-1.5" aria-label="已引用文件">
+            {referencedFiles.map((path) => (
+              <span key={path} className="inline-flex max-w-80 items-center gap-1.5 rounded border border-border bg-base px-2 py-1 text-xs text-muted" title={path}>
+                <Icon name="file" size={13} className="shrink-0" />
+                <span className="truncate">{path}</span>
+                <button type="button" className="shrink-0 hover:text-danger" aria-label={`移除 ${path}`} onClick={() => setText((current) => removeFileReference(current, path))}>
+                  <Icon name="close" size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCursor(e.target.selectionStart ?? e.target.value.length);
+          }}
+          onClick={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
+          onKeyUp={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
           onKeyDown={handleKeyDown}
           placeholder={streaming ? t("chat.input.streamingPlaceholder") : t("chat.input.placeholder")}
           rows={1}

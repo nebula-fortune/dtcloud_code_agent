@@ -868,9 +868,18 @@ pub(super) async fn run_repl(
             // 构造带 Attachment 的 user 消息 push 进 session，改用 run_with_attachments。
             let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
             let (clean_input, image_paths) = extract_image_paths(&input, &image_exts);
+            let text_input = if image_paths.is_empty() {
+                input.as_str()
+            } else {
+                clean_input.as_str()
+            };
+            let workspace =
+                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let expanded_input =
+                dtcloud_code_core::file_context::expand_file_references(text_input, &workspace);
             let result = if image_paths.is_empty() {
                 // 无图片附件——走原有 run 路径（零开销透传）
-                agent.run(&input).await
+                agent.run(&expanded_input).await
             } else {
                 // 有图片附件——push 带附件消息后走 run_with_attachments
                 eprintln!(
@@ -878,11 +887,11 @@ pub(super) async fn run_repl(
                     image_paths.len()
                 );
                 let msg = dtcloud_code_core::message::Message::user_with_images(
-                    &clean_input,
+                    &expanded_input,
                     image_paths,
                 );
                 agent.push_user_message(msg);
-                agent.run_with_attachments(&clean_input).await
+                agent.run_with_attachments(&expanded_input).await
             };
             spinner.abort();
             let _ = spinner.await;

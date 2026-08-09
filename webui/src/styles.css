@@ -105,6 +105,12 @@ body {
 .command-suggestions button { display: grid; width: 100%; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; padding: 9px 12px; border: 0; color: var(--content-3); background: transparent; text-align: left; cursor: pointer; }
 .command-suggestions button:hover, .command-suggestions button.is-selected { color: var(--content-1); background: var(--bg-surface-2); }
 .command-suggestions .command-name { color: var(--brand); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
+.file-suggestions button { grid-template-columns: 24px minmax(0, 1fr); }
+.context-file-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.context-file-chip { display: inline-flex; max-width: min(100%, 320px); align-items: center; gap: 5px; padding: 4px 7px; border: 1px solid var(--border-1); border-radius: 4px; color: var(--content-2); background: var(--bg-base); font-size: 11px; }
+.context-file-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-file-chip button { display: grid; flex: 0 0 auto; place-items: center; color: var(--content-3); }
+.context-file-chip button:hover { color: var(--color-danger); }
 
 /* ── Queued-message preview (above InputArea) ── */
 .queued-messages {

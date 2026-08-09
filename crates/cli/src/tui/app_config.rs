@@ -190,7 +190,9 @@ where
     let (event_tx, mut event_rx) =
         tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
     let prev_sender = agent.swap_chunk_sender(Some(event_tx));
-    let mut run = Box::pin(agent.run(input));
+    let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let expanded_input = dtcloud_code_core::file_context::expand_file_references(input, &workspace);
+    let mut run = Box::pin(agent.run(&expanded_input));
     let result = loop {
         tokio::select! {
             result = &mut run => break result,

@@ -247,6 +247,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/admin/stats", get(admin_stats_handler))
         // WebUI sidebar panel endpoints
         .route("/api/files", get(files_handler))
+        .route("/api/files/search", get(file_name_search_handler))
         .route("/api/search", get(search_handler))
         .route("/api/skills", get(skills_handler))
         .route("/api/plugins", get(plugins_handler))
@@ -421,6 +422,97 @@ async fn search_handler(
         .await
         .unwrap_or_default();
     axum::Json(serde_json::json!({ "results": results }))
+}
+
+/// 按文件名/路径模糊搜索，供聊天输入框的 @/# 引用选择器使用。
+async fn file_name_search_handler(
+    _state: axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::Json<serde_json::Value> {
+    let needle = query
+        .get("q")
+        .map(String::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if needle.is_empty() {
+        return axum::Json(serde_json::json!({ "results": [] }));
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let results = tokio::task::spawn_blocking(move || fuzzy_project_file_paths(&cwd, &needle))
+        .await
+        .unwrap_or_default();
+    axum::Json(serde_json::json!({ "results": results }))
+}
+
+fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
+    const MAX_SCANNED_FILES: usize = 20_000;
+    const MAX_RESULTS: usize = 50;
+    let query = query.to_lowercase();
+    let mut scored = Vec::new();
+    let mut scanned = 0usize;
+    let mut stack = vec![cwd.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "target" | "node_modules" | "dist" | "build" | "__pycache__" | ".venv" | "venv"
+                )
+            {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            scanned += 1;
+            if scanned > MAX_SCANNED_FILES {
+                break;
+            }
+            let relative = path
+                .strip_prefix(cwd)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            if let Some(score) = fuzzy_path_score(&relative.to_lowercase(), &query) {
+                scored.push((score, relative));
+            }
+        }
+        if scanned > MAX_SCANNED_FILES {
+            break;
+        }
+    }
+    scored.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.len().cmp(&b.1.len()))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    scored
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|(_, path)| path)
+        .collect()
+}
+
+fn fuzzy_path_score(path: &str, query: &str) -> Option<usize> {
+    if let Some(index) = path.find(query) {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        return Some(index + if basename.contains(query) { 0 } else { 100 });
+    }
+    let mut cursor = 0usize;
+    let mut gaps = 0usize;
+    for needle in query.chars() {
+        let offset = path[cursor..].find(needle)?;
+        gaps += offset;
+        cursor += offset + needle.len_utf8();
+    }
+    Some(200 + gaps)
 }
 
 /// 同步文件扫描放在阻塞线程池执行，避免占用处理聊天流的 Tokio worker。
@@ -612,12 +704,21 @@ async fn chat_handler(
     // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
     let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
     let (clean_input, image_paths) = extract_image_paths_from(message, &image_exts);
-    let result = if image_paths.is_empty() {
-        agent.run(message).await
+    let text_input = if image_paths.is_empty() {
+        message
     } else {
-        let msg = dtcloud_code_core::message::Message::user_with_images(&clean_input, image_paths);
+        clean_input.as_str()
+    };
+    let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let expanded_input =
+        dtcloud_code_core::file_context::expand_file_references(text_input, &workspace);
+    let result = if image_paths.is_empty() {
+        agent.run(&expanded_input).await
+    } else {
+        let msg =
+            dtcloud_code_core::message::Message::user_with_images(&expanded_input, image_paths);
         agent.push_user_message(msg);
-        agent.run_with_attachments(&clean_input).await
+        agent.run_with_attachments(&expanded_input).await
     };
     match result {
         Ok(()) => {
@@ -785,13 +886,21 @@ async fn chat_stream_handler(
         // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
         let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
         let (clean_input, image_paths) = extract_image_paths_from(&message, &image_exts);
+        let text_input = if image_paths.is_empty() {
+            message.as_str()
+        } else {
+            clean_input.as_str()
+        };
+        let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let expanded_input =
+            dtcloud_code_core::file_context::expand_file_references(text_input, &workspace);
         let result = if image_paths.is_empty() {
-            agent.run(&message).await
+            agent.run(&expanded_input).await
         } else {
             let msg =
-                dtcloud_code_core::message::Message::user_with_images(&clean_input, image_paths);
+                dtcloud_code_core::message::Message::user_with_images(&expanded_input, image_paths);
             agent.push_user_message(msg);
-            agent.run_with_attachments(&clean_input).await
+            agent.run_with_attachments(&expanded_input).await
         };
         agent.swap_chunk_sender(None);
         crate::webui::clear_turn(&sid);
@@ -1071,6 +1180,20 @@ mod tests {
         let results = search_project_files(temp.path(), "needle");
 
         assert_eq!(results, vec!["src/main.rs"]);
+    }
+
+    #[test]
+    fn file_name_search_supports_subsequence_and_ranks_basename_first() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("src/nested")).unwrap();
+        std::fs::write(temp.path().join("src/file_context.rs"), "").unwrap();
+        std::fs::write(temp.path().join("src/nested/fancy_component.rs"), "").unwrap();
+        std::fs::write(temp.path().join("src/unrelated.rs"), "").unwrap();
+
+        let results = fuzzy_project_file_paths(temp.path(), "fctx");
+
+        assert_eq!(results, vec!["src/file_context.rs"]);
+        assert_eq!(fuzzy_path_score("src/main.rs", "main"), Some(4));
     }
 
     #[tokio::test]

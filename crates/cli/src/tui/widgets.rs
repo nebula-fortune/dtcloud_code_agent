@@ -204,7 +204,7 @@ pub fn render_skill_picker(f: &mut Frame, app: &App) {
     f.render_widget(list, popup);
 }
 
-/// Render the file picker overlay (triggered by `@` in the input). Two
+/// Render the file picker overlay (triggered by `@` or `#` in the input). Two
 /// branches: empty query (placeholder) and non-empty (matches list with
 /// the current selection highlighted). Centering is computed from the
 /// frame area so the popup adapts to any terminal size.
@@ -255,7 +255,7 @@ pub fn render_file_picker(f: &mut Frame, app: &App) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(theme::brand()))
             .title(Span::styled(
-                format!(" @ 文件查找 · {} ", app.file_picker.query),
+                format!(" @/# 文件查找 · {} ", app.file_picker.query),
                 Style::default()
                     .fg(theme::brand())
                     .add_modifier(Modifier::BOLD),

@@ -1,8 +1,20 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { InputArea } from "./InputArea";
+import { activeFileReference, fileReferencesIn, insertFileReference, rankFilePaths } from "@dtcloud/shared-ui/lib/fileReferences";
 
 describe("InputArea file context", () => {
+  it("parses aliases, inserts spaced paths and ranks fuzzy matches", () => {
+    const active = activeFileReference("检查 #fc", 6);
+    expect(active).not.toBeNull();
+    expect(insertFileReference("检查 #fc", active!, "src/file context.rs").text)
+      .toBe("检查 #{src/file context.rs} ");
+    expect(fileReferencesIn("@src/a.rs #{src/file context.rs} @src/a.rs"))
+      .toEqual(["src/a.rs", "src/file context.rs"]);
+    expect(rankFilePaths(["src/main.rs", "src/file_context.rs"], "fctx"))
+      .toEqual(["src/file_context.rs"]);
+  });
+
   it("inserts a selected file path into the draft", () => {
     const props = { onSend: vi.fn(), onStop: vi.fn(), streaming: false };
     const { rerender } = render(<InputArea {...props} />);

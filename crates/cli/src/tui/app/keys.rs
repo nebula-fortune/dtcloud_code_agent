@@ -207,7 +207,7 @@ impl App {
                 None
             }
             KeyCode::Char(c) => {
-                if c == '@' {
+                if matches!(c, '@' | '#') {
                     self.input.insert(self.cursor_pos, c);
                     self.cursor_pos += c.len_utf8();
                     self.file_picker.active = true;
@@ -316,15 +316,20 @@ impl App {
             return;
         }
 
-        let context = format!("@{} ", path);
+        let context = if path.contains(' ') {
+            format!("@{{{path}}} ")
+        } else {
+            format!("@{path} ")
+        };
         self.input.insert_str(self.cursor_pos, &context);
         self.cursor_pos += context.len();
+        self.file_picker.remember(path);
         self.input_focused = true;
         self.file_explorer_focused = false;
         self.file_search_query.clear();
     }
 
-    /// Handle keys while the @ file picker is active.
+    /// Handle keys while the @/# file picker is active.
     fn handle_picker_key(&mut self, key: KeyEvent) -> Option<String> {
         match key.code {
             KeyCode::Char(c) => {
@@ -372,7 +377,17 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Tab => {
                 if let Some(path) = self.file_picker.selected_path() {
-                    let ref_text = format!("{{{path}}}");
+                    let marker = self
+                        .picker_anchor
+                        .and_then(|anchor| self.input[anchor..].chars().next())
+                        .filter(|c| matches!(c, '@' | '#'))
+                        .unwrap_or('@');
+                    let ref_text = if path.contains(' ') {
+                        format!("{marker}{{{path}}} ")
+                    } else {
+                        format!("{marker}{path} ")
+                    };
+                    self.file_picker.remember(&path);
                     self.splice_picker_with_replacement(&ref_text);
                 } else {
                     self.exit_picker_strip_query();

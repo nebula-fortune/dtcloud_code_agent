@@ -139,6 +139,23 @@ mod sidebar_interaction_tests {
     }
 
     #[test]
+    fn hash_picker_uses_fuzzy_match_and_remembers_selection() {
+        let mut app = App::new();
+        app.all_files = vec!["src/main.rs".to_string(), "src/file_context.rs".to_string()];
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('#'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(app.input, "#src/file_context.rs ");
+        assert_eq!(app.file_picker.recent, vec!["src/file_context.rs"]);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
+        assert_eq!(app.file_picker.matches, vec!["src/file_context.rs"]);
+    }
+
+    #[test]
     fn clicking_sidebar_file_inserts_context() {
         let mut app = App::new();
         app.sidebar_mode = SidebarMode::Full;

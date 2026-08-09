@@ -518,13 +518,15 @@ pub enum ChangesView {
     Log,
 }
 
-/// File picker state for @ file references.
+/// File picker state for @/# file references.
 #[derive(Debug, Clone)]
 pub struct FilePicker {
     pub query: String,
     pub matches: Vec<String>,
     pub selected: usize,
     pub active: bool,
+    /// 当前会话最近引用的文件，最新在前。
+    pub recent: Vec<String>,
 }
 
 impl FilePicker {
@@ -534,23 +536,27 @@ impl FilePicker {
             matches: Vec::new(),
             selected: 0,
             active: false,
+            recent: Vec::new(),
         }
     }
 
-    /// Filter `all_files` by substring match on the query, update matches.
+    /// 按路径模糊匹配；空查询优先展示当前会话最近文件。
     pub fn refresh(&mut self, all_files: &[String]) {
         if self.query.is_empty() {
-            self.matches.clear();
+            self.matches = self.recent.clone();
             return;
         }
         let q = self.query.to_lowercase();
-        let matched: Vec<String> = all_files
+        let mut matched: Vec<(usize, String)> = all_files
             .iter()
-            .filter(|f| f.to_lowercase().contains(&q))
-            .take(20)
-            .cloned()
+            .filter_map(|f| fuzzy_file_score(&f.to_lowercase(), &q).map(|score| (score, f.clone())))
             .collect();
-        self.matches = matched;
+        matched.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.len().cmp(&b.1.len()))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        self.matches = matched.into_iter().take(20).map(|(_, path)| path).collect();
         if self.selected >= self.matches.len() {
             self.selected = self.matches.len().saturating_sub(1);
         }
@@ -560,6 +566,27 @@ impl FilePicker {
     pub fn selected_path(&self) -> Option<String> {
         self.matches.get(self.selected).cloned()
     }
+
+    pub fn remember(&mut self, path: &str) {
+        self.recent.retain(|item| item != path);
+        self.recent.insert(0, path.to_string());
+        self.recent.truncate(8);
+    }
+}
+
+fn fuzzy_file_score(path: &str, query: &str) -> Option<usize> {
+    if let Some(index) = path.find(query) {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        return Some(index + if basename.contains(query) { 0 } else { 100 });
+    }
+    let mut cursor = 0usize;
+    let mut gaps = 0usize;
+    for needle in query.chars() {
+        let offset = path[cursor..].find(needle)?;
+        gaps += offset;
+        cursor += offset + needle.len_utf8();
+    }
+    Some(200 + gaps)
 }
 
 impl Default for FilePicker {
@@ -668,7 +695,7 @@ pub struct App {
     /// strip the trailing `@<query>` on cancel). `None` when picker is
     /// inactive.
     pub picker_anchor: Option<usize>,
-    /// All project file paths (for @ file picker), populated once at startup.
+    /// All project file paths (for @/# file picker), populated once at startup.
     pub all_files: Vec<String>,
     /// Toggle for the changes panel (Ctrl+O).
     pub show_changes: bool,

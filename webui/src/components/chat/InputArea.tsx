@@ -1,5 +1,14 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { slashCommandDescription, slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
+import {
+  activeFileReference,
+  fileReferencesIn,
+  insertFileReference,
+  loadRecentFileReferences,
+  rankFilePaths,
+  rememberFileReference,
+  removeFileReference,
+} from "@dtcloud/shared-ui/lib/fileReferences";
 import { Icon } from "../common/Icons";
 
 interface Props {
@@ -40,9 +49,15 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [showCommands, setShowCommands] = useState(false);
   const [selectedCommand, setSelectedCommand] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const [fileCandidates, setFileCandidates] = useState<string[]>([]);
+  const [selectedFile, setSelectedFile] = useState(0);
+  const [recentFiles, setRecentFiles] = useState<string[]>(loadRecentFileReferences);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const commandListRef = useRef<HTMLDivElement>(null);
+  const activeReference = useMemo(() => activeFileReference(text, cursor), [cursor, text]);
+  const referencedFiles = useMemo(() => fileReferencesIn(text), [text]);
 
   const filteredCommands = useMemo(() => {
     if (!text.startsWith("/")) return [];
@@ -53,9 +68,34 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
   }, [text]);
 
   useEffect(() => {
-    setShowCommands(text.startsWith("/") && filteredCommands.length > 0);
+    setShowCommands(!activeReference && text.startsWith("/") && filteredCommands.length > 0);
     setSelectedCommand(0);
-  }, [filteredCommands.length, text]);
+  }, [activeReference, filteredCommands.length, text]);
+
+  useEffect(() => {
+    if (!activeReference) {
+      setFileCandidates([]);
+      return;
+    }
+    setSelectedFile(0);
+    if (!activeReference.query) {
+      setFileCandidates(recentFiles);
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`/api/files/search?q=${encodeURIComponent(activeReference.query)}`, {
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error("文件搜索失败")))
+      .then((data: { results?: string[] }) => {
+        setFileCandidates(rankFilePaths(data.results ?? [], activeReference.query));
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof DOMException && error.name === "AbortError")) setFileCandidates([]);
+      });
+    return () => controller.abort();
+  }, [activeReference, recentFiles]);
 
   useEffect(() => {
     if (!showCommands || !commandListRef.current) return;
@@ -72,9 +112,26 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
 
   useEffect(() => {
     if (!draftRequest) return;
-    setText((current) => current ? `${current.trimEnd()}\n${draftRequest.text}` : draftRequest.text);
+    setText((current) => {
+      const next = current ? `${current.trimEnd()}\n${draftRequest.text}` : draftRequest.text;
+      setCursor(next.length);
+      return next;
+    });
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [draftRequest]);
+
+  const chooseFile = (path: string) => {
+    if (!activeReference) return;
+    const next = insertFileReference(text, activeReference, path);
+    setText(next.text);
+    setCursor(next.cursor);
+    setRecentFiles(rememberFileReference(path));
+    setFileCandidates([]);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(next.cursor, next.cursor);
+    });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,11 +154,30 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
     if (payload) {
       onSend(payload);
       setText("");
+      setCursor(0);
       setShowCommands(false);
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (activeReference && fileCandidates.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const direction = e.key === "ArrowDown" ? 1 : -1;
+        setSelectedFile((current) => (current + direction + fileCandidates.length) % fileCandidates.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        const path = fileCandidates[selectedFile];
+        if (path) chooseFile(path);
+        return;
+      }
+      if (e.key === "Escape") {
+        setFileCandidates([]);
+        return;
+      }
+    }
     if (showCommands) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -211,6 +287,23 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           ))}
         </div>
       )}
+      {activeReference && fileCandidates.length > 0 && (
+        <div className="command-suggestions file-suggestions" role="listbox" aria-label="可引用文件">
+          {fileCandidates.map((path, index) => (
+            <button
+              key={path}
+              type="button"
+              role="option"
+              aria-selected={index === selectedFile}
+              className={index === selectedFile ? "is-selected" : ""}
+              onClick={() => chooseFile(path)}
+            >
+              <span className="command-name">{activeReference.marker}</span>
+              <span className="truncate" title={path}>{path}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {attachmentError && (
         <div className="input-inline-error" role="alert">
           <Icon name="alert" size={14} />
@@ -235,6 +328,19 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           >
             ✕
           </button>
+        </div>
+      )}
+      {referencedFiles.length > 0 && (
+        <div className="context-file-chips" aria-label="已引用文件">
+          {referencedFiles.map((path) => (
+            <span key={path} className="context-file-chip" title={path}>
+              <Icon name="file" size={13} />
+              <span>{path}</span>
+              <button type="button" aria-label={`移除 ${path}`} onClick={() => setText((current) => removeFileReference(current, path))}>
+                <Icon name="close" size={12} />
+              </button>
+            </span>
+          ))}
         </div>
       )}
       <div className="flex gap-2">
@@ -263,7 +369,12 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
         <textarea
           ref={textareaRef}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCursor(e.target.selectionStart ?? e.target.value.length);
+          }}
+          onClick={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
+          onKeyUp={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
           onKeyDown={handleKeyDown}
           placeholder={
             connected
@@ -304,7 +415,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
         <span>{connected
           ? streaming
             ? `当前回答完成后按顺序发送${queuedCount > 0 ? ` · 已排队 ${queuedCount} 条` : ""}`
-            : "Shift+Enter 换行 · 支持拖入图片"
+            : "Shift+Enter 换行 · @ 或 # 引用文件 · 支持拖入图片"
           : "服务恢复后会自动启用输入"}</span>
       </div>
     </form>

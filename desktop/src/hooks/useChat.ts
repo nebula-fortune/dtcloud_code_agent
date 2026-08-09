@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
+import { fileReferencesIn } from "@dtcloud/shared-ui/lib/fileReferences";
 import {
   tauriChatSend,
   tauriChatCancel,
@@ -333,7 +334,9 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
       //   命中 → 直接追加 AI 回复并结束（不进 streaming，零延迟零成本）
       //   未命中 → 记录到 pending 收集，继续走下面的大模型流程
       // 仅当无附带文件时拦截（带 contextFiles 的是代码问答，应走大模型）
-      if (requestMode === "build" && (!contextFiles || contextFiles.length === 0)) {
+      if (requestMode === "build"
+        && (!contextFiles || contextFiles.length === 0)
+        && fileReferencesIn(trimmed).length === 0) {
         try {
           const hit = await tauriQaLookup(trimmed);
           if (hit) {

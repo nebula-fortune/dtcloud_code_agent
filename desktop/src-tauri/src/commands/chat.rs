@@ -403,7 +403,10 @@ pub async fn chat_send(
 
     // 运行 agent
     eprintln!("[chat_send] 开始运行 agent...");
-    let result = agent.run(&message).await;
+    let workspace = std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
+    let expanded_message =
+        dtcloud_code_core::file_context::expand_file_references(&message, &workspace);
+    let result = agent.run(&expanded_message).await;
     eprintln!("[chat_send] agent 运行结束: {:?}", result.is_ok());
 
     // 等转发结束

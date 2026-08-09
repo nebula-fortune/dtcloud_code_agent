@@ -10,6 +10,7 @@
     "./components/*": "./src/components/*",
     "./hooks/*": "./src/hooks/*",
     "./lib/*": "./src/lib/*",
+    "./lib/fileReferences": "./src/lib/fileReferences.ts",
     "./lib/slashCommands": "./src/lib/slashCommands.ts",
     "./types/turn": "./src/types/turn.ts"
   },
