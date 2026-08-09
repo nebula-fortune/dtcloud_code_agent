@@ -25,34 +25,37 @@ pub(crate) fn home_str() -> String {
 ///   —— 让前端能显示"已从环境变量自动识别"而不必让用户手动粘贴
 #[tauri::command]
 pub async fn get_model_config() -> Result<serde_json::Value, String> {
-    let config = dtcloud_code_config::loader::load_or_auto(None);
-    let providers: Vec<serde_json::Value> = config
-        .providers
-        .iter()
-        .map(|p| {
-            // 实际能否拿到 key：明文 key 优先，否则看环境变量是否非空
-            let has_plain = !p.api_key.is_empty();
-            let env_resolved = !p.api_key_env.is_empty()
-                && std::env::var(&p.api_key_env).map(|v| !v.is_empty()).unwrap_or(false);
-            serde_json::json!({
-                "name": p.name,
-                "kind": p.kind,
-                "apiKey": if has_plain { "****".to_string() } else { String::new() },
-                "apiKeyEnv": p.api_key_env,
-                "apiKeyResolved": has_plain || env_resolved,
-                "baseUrl": p.base_url,
-                "model": p.model,
-                "models": p.models,
-                "contextWindow": p.context_window,
-                "thinking": p.thinking,
+    tokio::task::spawn_blocking(|| {
+        let config = dtcloud_code_config::loader::load_or_auto(None);
+        let providers: Vec<serde_json::Value> = config
+            .providers
+            .iter()
+            .map(|p| {
+                let has_plain = !p.api_key.is_empty();
+                let env_resolved = !p.api_key_env.is_empty()
+                    && std::env::var(&p.api_key_env).map(|v| !v.is_empty()).unwrap_or(false);
+                serde_json::json!({
+                    "name": p.name,
+                    "kind": p.kind,
+                    "apiKey": if has_plain { "****".to_string() } else { String::new() },
+                    "apiKeyEnv": p.api_key_env,
+                    "apiKeyResolved": has_plain || env_resolved,
+                    "baseUrl": p.base_url,
+                    "model": p.model,
+                    "models": p.models,
+                    "contextWindow": p.context_window,
+                    "thinking": p.thinking,
+                })
             })
-        })
-        .collect();
-    Ok(serde_json::json!({
-        "defaultModel": config.default_model,
-        "activeModel": config.default_model,
-        "providers": providers,
-    }))
+            .collect();
+        Ok::<_, String>(serde_json::json!({
+            "defaultModel": config.default_model,
+            "activeModel": config.default_model,
+            "providers": providers,
+        }))
+    })
+    .await
+    .map_err(|e| format!("读取模型配置失败: {e}"))?
 }
 
 /// 将 provider 配置写入 config.toml。
@@ -157,64 +160,59 @@ fn build_providers_item(providers: &[serde_json::Value]) -> toml_edit::Item {
 /// 保存模型配置（支持多个 provider）。
 #[tauri::command]
 pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Result<(), String> {
-    let mut providers = config["providers"].as_array().cloned().unwrap_or_default();
-    // 缺省 defaultModel 时回退到第一个 provider 名（而非硬编码 "deepseek"）
-    let default_model = config["defaultModel"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| {
-            providers
-                .first()
-                .and_then(|p| p["name"].as_str().map(String::from))
-        })
-        .unwrap_or_default();
-
-    // 保留未在 UI 中重新输入的 API key：get_model_config 会把 key 掩码成 "****"，
-    // 用户若未重新输入，前端会回传 "****"（或空串）。若直接写回会导致真实 key 永久
-    // 丢失（build_providers_item 会跳过空/"****" 的 key）。这里从磁盘现有配置读回
-    // 真实 key 填补，确保往返不丢数据。
-    let existing = dtcloud_code_config::loader::load_or_auto(None);
-    let existing_keys: std::collections::HashMap<String, String> = existing
-        .providers
-        .iter()
-        .map(|p| (p.name.clone(), p.api_key.clone()))
-        .collect();
-    // 同样保留 api_key_env：前端没编辑这个字段（UI 只显示），保存时从磁盘回填，
-    // 否则 write 会把它丢掉，下次启动就不识别环境变量了。
-    let existing_envs: std::collections::HashMap<String, String> = existing
-        .providers
-        .iter()
-        .map(|p| (p.name.clone(), p.api_key_env.clone()))
-        .collect();
-    for p in providers.iter_mut() {
-        let masked = p["apiKey"]
+    tokio::task::spawn_blocking(move || {
+        let mut providers = config["providers"].as_array().cloned().unwrap_or_default();
+        let default_model = config["defaultModel"]
             .as_str()
-            .map(|s| s.is_empty() || s == "****")
-            .unwrap_or(true);
-        if masked {
-            if let Some(name) = p["name"].as_str() {
-                if let Some(real_key) = existing_keys.get(name) {
-                    if !real_key.is_empty() {
-                        p["apiKey"] = serde_json::Value::from(real_key.clone());
-                    }
-                }
-            }
-        }
-        // 前端未传 apiKeyEnv 时，从磁盘配置回填
-        if p["apiKeyEnv"].as_str().map(|s| s.is_empty()).unwrap_or(true) {
-            if let Some(name) = p["name"].as_str() {
-                if let Some(env) = existing_envs.get(name) {
-                    if !env.is_empty() {
-                        p["apiKeyEnv"] = serde_json::Value::from(env.clone());
-                    }
-                }
-            }
-        }
-    }
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| {
+                providers
+                    .first()
+                    .and_then(|p| p["name"].as_str().map(String::from))
+            })
+            .unwrap_or_default();
 
-    // 写入 config.toml
-    write_config_toml(&default_model, &providers)?;
+        let existing = dtcloud_code_config::loader::load_or_auto(None);
+        let existing_keys: std::collections::HashMap<String, String> = existing
+            .providers
+            .iter()
+            .map(|p| (p.name.clone(), p.api_key.clone()))
+            .collect();
+        let existing_envs: std::collections::HashMap<String, String> = existing
+            .providers
+            .iter()
+            .map(|p| (p.name.clone(), p.api_key_env.clone()))
+            .collect();
+        for p in providers.iter_mut() {
+            let masked = p["apiKey"]
+                .as_str()
+                .map(|s| s.is_empty() || s == "****")
+                .unwrap_or(true);
+            if masked {
+                if let Some(name) = p["name"].as_str() {
+                    if let Some(real_key) = existing_keys.get(name) {
+                        if !real_key.is_empty() {
+                            p["apiKey"] = serde_json::Value::from(real_key.clone());
+                        }
+                    }
+                }
+            }
+            if p["apiKeyEnv"].as_str().map(|s| s.is_empty()).unwrap_or(true) {
+                if let Some(name) = p["name"].as_str() {
+                    if let Some(env) = existing_envs.get(name) {
+                        if !env.is_empty() {
+                            p["apiKeyEnv"] = serde_json::Value::from(env.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        write_config_toml(&default_model, &providers)
+    })
+    .await
+    .map_err(|e| format!("保存模型配置失败: {e}"))??;
 
     // 不再把 API key 写入进程环境变量：集成终端 spawn 的 shell 会继承进程
     // 环境，子进程可直接读到 key。agent 构建路径（build_agent_components 等）
@@ -227,103 +225,98 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
 /// 切换当前使用的模型（持久化到 config.toml）。
 #[tauri::command]
 pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, String> {
-    let mut config = dtcloud_code_config::loader::load_or_auto(None);
+    let message = tokio::task::spawn_blocking(move || {
+        let mut config = dtcloud_code_config::loader::load_or_auto(None);
 
-    // 支持 "provider/model" 格式（如 "deepseek/deepseek-coder"）
-    let (provider_name, model_id) = if let Some((p, m)) = model_name.split_once('/') {
-        (p.to_string(), Some(m.to_string()))
-    } else {
-        // 纯名称：先按 provider 名匹配，再按 model 名匹配
-        let found_provider = config
-            .providers
-            .iter()
-            .find(|p| p.name.to_lowercase() == model_name.to_lowercase());
-        if let Some(p) = found_provider {
-            (p.name.clone(), None)
+        let (provider_name, model_id) = if let Some((p, m)) = model_name.split_once('/') {
+            (p.to_string(), Some(m.to_string()))
         } else {
-            // 尝试在所有 provider 的 models 中查找
-            let mut found = None;
-            for p in &config.providers {
-                if p.models
-                    .iter()
-                    .any(|m| m.to_lowercase() == model_name.to_lowercase())
-                {
-                    found = Some((p.name.clone(), Some(model_name.clone())));
-                    break;
-                }
-                if p.model.to_lowercase() == model_name.to_lowercase() {
-                    found = Some((p.name.clone(), Some(model_name.clone())));
-                    break;
-                }
-            }
-            match found {
-                Some((name, model)) => (name, model),
-                None => {
-                    let available: Vec<String> = config
-                        .providers
+            let found_provider = config
+                .providers
+                .iter()
+                .find(|p| p.name.to_lowercase() == model_name.to_lowercase());
+            if let Some(p) = found_provider {
+                (p.name.clone(), None)
+            } else {
+                let mut found = None;
+                for p in &config.providers {
+                    if p.models
                         .iter()
-                        .flat_map(|p| {
-                            let mut names = vec![p.name.clone()];
-                            if !p.model.is_empty() {
-                                names.push(p.model.clone());
-                            }
-                            names.extend(p.models.iter().cloned());
-                            names
-                        })
-                        .collect();
-                    return Err(format!(
-                        "未找到模型 '{model_name}'. 可用: {}",
-                        available.join(", ")
-                    ));
+                        .any(|m| m.to_lowercase() == model_name.to_lowercase())
+                    {
+                        found = Some((p.name.clone(), Some(model_name.clone())));
+                        break;
+                    }
+                    if p.model.to_lowercase() == model_name.to_lowercase() {
+                        found = Some((p.name.clone(), Some(model_name.clone())));
+                        break;
+                    }
+                }
+                match found {
+                    Some((name, model)) => (name, model),
+                    None => {
+                        let available: Vec<String> = config
+                            .providers
+                            .iter()
+                            .flat_map(|p| {
+                                let mut names = vec![p.name.clone()];
+                                if !p.model.is_empty() {
+                                    names.push(p.model.clone());
+                                }
+                                names.extend(p.models.iter().cloned());
+                                names
+                            })
+                            .collect();
+                        return Err(format!(
+                            "未找到模型 '{model_name}'. 可用: {}",
+                            available.join(", ")
+                        ));
+                    }
                 }
             }
+        };
+
+        if let Some(model_id) = &model_id {
+            if let Some(provider) = config.providers.iter_mut().find(|p| p.name == provider_name) {
+                provider.model = model_id.clone();
+            }
         }
-    };
 
-    // 如果指定了具体 model，更新 provider 的 model 字段
-    if let Some(model_id) = &model_id {
-        if let Some(provider) = config
-            .providers
-            .iter_mut()
-            .find(|p| p.name == provider_name)
-        {
-            provider.model = model_id.clone();
-        }
-    }
+        config.default_model = provider_name.clone();
 
-    // 更新 default_model 为 provider 名称
-    config.default_model = provider_name.clone();
-
-    // 持久化
-    let providers_json: Vec<serde_json::Value> = config
-        .providers
-        .iter()
-        .map(|p| {
-            serde_json::json!({
-                "name": p.name,
-                "kind": p.kind,
-                "baseUrl": p.base_url,
-                "apiKey": p.api_key,
-                "apiKeyEnv": p.api_key_env,
-                "model": p.model,
-                "models": p.models,
-                "contextWindow": p.context_window,
-                "thinking": p.thinking,
-            })
-        })
-        .collect();
-    write_config_toml(&config.default_model, &providers_json)?;
-    let _ = app.emit("model-changed", ());
-
-    let display_model = model_id.unwrap_or_else(|| {
-        config
+        let providers_json: Vec<serde_json::Value> = config
             .providers
             .iter()
-            .find(|p| p.name == provider_name)
-            .map(|p| p.model.clone())
-            .unwrap_or_default()
-    });
-    Ok(format!("已切换到: {provider_name}/{display_model}"))
+            .map(|p| {
+                serde_json::json!({
+                    "name": p.name,
+                    "kind": p.kind,
+                    "baseUrl": p.base_url,
+                    "apiKey": p.api_key,
+                    "apiKeyEnv": p.api_key_env,
+                    "model": p.model,
+                    "models": p.models,
+                    "contextWindow": p.context_window,
+                    "thinking": p.thinking,
+                })
+            })
+            .collect();
+        write_config_toml(&config.default_model, &providers_json)?;
+
+        let display_model = model_id.unwrap_or_else(|| {
+            config
+                .providers
+                .iter()
+                .find(|p| p.name == provider_name)
+                .map(|p| p.model.clone())
+                .unwrap_or_default()
+        });
+        Ok::<_, String>(format!("已切换到: {provider_name}/{display_model}"))
+    })
+    .await
+    .map_err(|e| format!("切换模型失败: {e}"))??;
+    let _ = app.emit("model-changed", ());
+    Ok(message)
 }
 
 #[cfg(test)]

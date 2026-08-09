@@ -1086,6 +1086,7 @@ dependencies = [
  "pulldown-cmark",
  "qrcode",
  "ratatui",
+ "regex",
  "reqwest 0.12.28",
  "rust-embed",
  "self_update",

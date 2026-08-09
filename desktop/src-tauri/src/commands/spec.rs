@@ -12,6 +12,8 @@ use futures::StreamExt;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter};
 
+const RESPONSE_HEADER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// 需求描述为空。
 const ERR_EMPTY: &str = "SPEC_EMPTY_REQUIREMENT";
 /// 没有配置任何 provider。
@@ -25,8 +27,8 @@ fn err_api(status: reqwest::StatusCode, text: &str) -> String {
     format!("SPEC_API_ERROR|{}|{}", status.as_u16(), text)
 }
 
-/// 根据 provider 配置解析出 (base_url, model, api_key)，或返回对应错误码。
-fn resolve_provider() -> Result<(String, String, String), String> {
+/// 根据 provider 配置解析出 (provider_name, base_url, model, api_key)，或返回对应错误码。
+fn resolve_provider() -> Result<(String, String, String, String), String> {
     let config = dtcloud_code_config::loader::load_or_auto(None);
     if config.providers.is_empty() {
         return Err(ERR_NO_PROVIDER.into());
@@ -59,7 +61,7 @@ fn resolve_provider() -> Result<(String, String, String), String> {
 
     let base_url = provider_entry.base_url.trim_end_matches('/').to_string();
     let model = provider_entry.model.clone();
-    Ok((base_url, model, api_key))
+    Ok((provider_entry.name.clone(), base_url, model, api_key))
 }
 
 /// SSE 单行解析：OpenAI 兼容格式 `data: {"choices":[{"delta":{"content":"..."}}]}`。
@@ -105,7 +107,7 @@ pub async fn spec_generate(app: AppHandle, requirement: String) -> Result<(), St
         return Err(ERR_EMPTY.into());
     }
 
-    let (base_url, model, api_key) = resolve_provider()?;
+    let (provider_name, base_url, model, api_key) = resolve_provider()?;
 
     let system = "你是一位资深软件架构师与需求分析师。根据用户的需求描述，\
 输出一份结构化、可执行的技术规格文档。使用 Markdown，依次包含以下章节：\
@@ -133,20 +135,66 @@ pub async fn spec_generate(app: AppHandle, requirement: String) -> Result<(), St
         .map_err(|e| format!("SPEC_NETWORK|{e}"))?;
     let url = format!("{base_url}/chat/completions");
 
-    let resp = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {api_key}"))
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("SPEC_NETWORK|{e}"))?;
+    let mut attempt: u32 = 0;
+    let resp = loop {
+        attempt += 1;
+        let send = client
+            .post(&url)
+            .header("Authorization", format!("Bearer {api_key}"))
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send();
 
-    if !resp.status().is_success() {
+        let resp = match tokio::time::timeout(RESPONSE_HEADER_TIMEOUT, send).await {
+            Ok(Ok(resp)) => resp,
+            Ok(Err(e)) => {
+                if attempt > dtcloud_code_core::provider_retry::MAX_RETRIES {
+                    return Err(format!("SPEC_NETWORK|{provider_name}: {e}"));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    dtcloud_code_core::provider_retry::retry_backoff_ms(attempt),
+                ))
+                .await;
+                continue;
+            }
+            Err(_) => {
+                if attempt > dtcloud_code_core::provider_retry::MAX_RETRIES {
+                    return Err(format!(
+                        "SPEC_NETWORK|{provider_name}: timed out waiting for response headers after {}s",
+                        RESPONSE_HEADER_TIMEOUT.as_secs()
+                    ));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    dtcloud_code_core::provider_retry::retry_backoff_ms(attempt),
+                ))
+                .await;
+                continue;
+            }
+        };
+
+        if resp.status().is_success() {
+            break resp;
+        }
+
         let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(err_api(status, &text));
-    }
+        let retry_after_ms = dtcloud_code_core::provider_retry::parse_retry_after_ms(resp.headers());
+        let text = tokio::time::timeout(std::time::Duration::from_secs(30), resp.text())
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or_default();
+
+        if !dtcloud_code_core::provider_retry::is_retryable_status(status)
+            || attempt > dtcloud_code_core::provider_retry::MAX_RETRIES
+        {
+            return Err(err_api(status, &text));
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(
+            retry_after_ms.unwrap_or_else(|| dtcloud_code_core::provider_retry::retry_backoff_ms(attempt)),
+        ))
+        .await;
+    };
 
     // 用核心 crate 的 SSE 行解析器：把 reqwest byte stream 转成逐行文本。
     // 每收到一行 `data: {...}` 就解析 delta.content 并 emit 给前端。

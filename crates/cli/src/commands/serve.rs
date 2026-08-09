@@ -2,6 +2,7 @@
 
 use dtcloud_code_core::error::Result as CoreResult;
 use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
+use regex::RegexBuilder;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -402,7 +403,7 @@ async fn search_handler(
         .map(String::as_str)
         .unwrap_or("")
         .trim()
-        .to_lowercase();
+        .to_string();
     if needle.is_empty() {
         return axum::Json(serde_json::json!({ "results": [] }));
     }
@@ -418,6 +419,14 @@ fn search_project_files(cwd: &std::path::Path, needle: &str) -> Vec<String> {
     const MAX_RESULTS: usize = 100;
     const MAX_SCANNED_FILES: usize = 10_000;
     const MAX_FILE_SIZE: u64 = 512 * 1024;
+
+    let matcher = RegexBuilder::new(&regex::escape(needle))
+        .case_insensitive(true)
+        .build()
+        .ok();
+    let Some(matcher) = matcher else {
+        return Vec::new();
+    };
 
     let mut results = Vec::new();
     let mut scanned_files = 0;
@@ -449,7 +458,7 @@ fn search_project_files(cwd: &std::path::Path, needle: &str) -> Vec<String> {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if text.to_lowercase().contains(needle) {
+            if matcher.is_match(&text) {
                 results.push(
                     path.strip_prefix(cwd)
                         .unwrap_or(&path)
