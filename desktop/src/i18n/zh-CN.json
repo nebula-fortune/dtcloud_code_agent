@@ -376,7 +376,18 @@
   "diff": {
     "title": "Git Diff",
     "noChanges": "无变更",
-    "selectFile": "选择文件查看 diff"
+    "selectFile": "选择文件查看 diff",
+    "acceptTurn": "接受本轮",
+    "undoTurn": "撤销本轮",
+    "acceptFile": "接受 {{path}}",
+    "acceptedFile": "{{path}} 已接受",
+    "discardFile": "丢弃 {{path}}",
+    "accepted": "已接受 {{count}} 个文件",
+    "discarded": "已恢复 {{restored}} 个文件，删除 {{deleted}} 个未跟踪文件",
+    "confirmTurnTitle": "撤销本轮更改？",
+    "confirmFileTitle": "丢弃文件更改？",
+    "confirmDescription": "将丢弃 {{count}} 个文件的全部未提交更改，其中 {{untracked}} 个未跟踪文件会从磁盘删除。此操作无法在应用内恢复。",
+    "confirmDiscard": "确认丢弃"
   },
   "search": {
     "placeholder": "搜索...",

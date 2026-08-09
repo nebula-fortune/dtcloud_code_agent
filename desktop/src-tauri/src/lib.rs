@@ -60,6 +60,8 @@ pub fn run() {
             commands::git_info,
             commands::git_status,
             commands::git_diff,
+            commands::git_stage,
+            commands::git_discard,
             commands::git_commit,
             // SOLO 模式
             commands::solo_start,

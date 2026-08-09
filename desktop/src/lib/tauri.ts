@@ -126,6 +126,12 @@ export const tauriGitDiff = (path: string) =>
 export const tauriGitStatus = () =>
   invoke<GitStatus>("git_status");
 
+export const tauriGitStage = (paths: string[]) =>
+  invoke<void>("git_stage", { paths });
+
+export const tauriGitDiscard = (paths: string[]) =>
+  invoke<import("../types").GitDiscardResult>("git_discard", { paths });
+
 // ── Review ──
 export const tauriCodeReview = (paths: string[] = []) =>
   invoke<void>("code_review", { paths });

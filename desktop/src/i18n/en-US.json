@@ -376,7 +376,18 @@
   "diff": {
     "title": "Git Diff",
     "noChanges": "No changes",
-    "selectFile": "Select a file to view diff"
+    "selectFile": "Select a file to view diff",
+    "acceptTurn": "Accept turn",
+    "undoTurn": "Undo turn",
+    "acceptFile": "Accept {{path}}",
+    "acceptedFile": "{{path}} accepted",
+    "discardFile": "Discard {{path}}",
+    "accepted": "Accepted {{count}} files",
+    "discarded": "Restored {{restored}} files and deleted {{deleted}} untracked files",
+    "confirmTurnTitle": "Undo this turn?",
+    "confirmFileTitle": "Discard file changes?",
+    "confirmDescription": "This discards all uncommitted changes in {{count}} files. {{untracked}} untracked files will be deleted from disk. This cannot be recovered in the app.",
+    "confirmDiscard": "Discard changes"
   },
   "search": {
     "placeholder": "Search...",

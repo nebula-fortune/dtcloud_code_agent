@@ -1,6 +1,7 @@
 //! Git 命令。
 
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GitCommit {
@@ -16,6 +17,21 @@ pub struct GitFile {
     pub status: String,
     pub additions: usize,
     pub deletions: usize,
+    pub staged: bool,
+    pub has_unstaged: bool,
+    pub untracked: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct GitDiscardResult {
+    pub restored: Vec<String>,
+    pub deleted_untracked: Vec<String>,
+}
+
+#[derive(Debug)]
+struct RepoPath {
+    relative: String,
+    absolute: PathBuf,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -97,22 +113,7 @@ pub async fn git_status() -> Result<GitStatus, String> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let files: Vec<GitFile> = stdout
-        .lines()
-        .filter_map(|line| {
-            if line.len() < 3 {
-                return None;
-            }
-            let status = line[..2].trim().to_string();
-            let path = line[3..].trim().to_string();
-            Some(GitFile {
-                path,
-                status: status.chars().next().unwrap_or('M').to_string(),
-                additions: 0,
-                deletions: 0,
-            })
-        })
-        .collect();
+    let files: Vec<GitFile> = stdout.lines().filter_map(parse_porcelain_line).collect();
 
     let diff = git_output(&["diff"]).await.unwrap_or_default();
 
@@ -122,10 +123,38 @@ pub async fn git_status() -> Result<GitStatus, String> {
     })
 }
 
+fn parse_porcelain_line(line: &str) -> Option<GitFile> {
+    if line.len() < 3 {
+        return None;
+    }
+    let index_status = line.as_bytes()[0] as char;
+    let worktree_status = line.as_bytes()[1] as char;
+    let untracked = index_status == '?' && worktree_status == '?';
+    let staged = !matches!(index_status, ' ' | '?');
+    let has_unstaged = !matches!(worktree_status, ' ' | '?');
+    let status = if untracked {
+        '?'
+    } else if has_unstaged {
+        worktree_status
+    } else {
+        index_status
+    };
+    Some(GitFile {
+        path: line[3..].trim().to_string(),
+        status: status.to_string(),
+        additions: 0,
+        deletions: 0,
+        staged,
+        has_unstaged,
+        untracked,
+    })
+}
+
 /// 获取指定文件的 diff。
 #[tauri::command]
 pub async fn git_diff(path: String) -> Result<String, String> {
-    ensure_repo_path(&path).await?;
+    let repo_path = resolve_repo_path(&path).await?;
+    let path = repo_path.relative;
     let unstaged = git_readonly()
         .args(["diff", "--", &path])
         .output()
@@ -157,9 +186,10 @@ pub async fn git_diff(path: String) -> Result<String, String> {
         .output()
         .await
         .map_err(|e| format!("git ls-files 失败: {e}"))?;
-    if !tracked.status.success() && std::path::Path::new(&path).is_file() {
+    if !tracked.status.success() && repo_path.absolute.is_file() {
         let untracked = git_readonly()
-            .args(["diff", "--no-index", "--", "/dev/null", &path])
+            .args(["diff", "--no-index", "--", "/dev/null"])
+            .arg(&repo_path.absolute)
             .output()
             .await
             .map_err(|e| format!("git untracked diff 失败: {e}"))?;
@@ -172,7 +202,7 @@ pub async fn git_diff(path: String) -> Result<String, String> {
     Ok(String::new())
 }
 
-async fn ensure_repo_path(path: &str) -> Result<(), String> {
+async fn resolve_repo_path(path: &str) -> Result<RepoPath, String> {
     if path.trim().is_empty() {
         return Err("Git 路径不能为空".into());
     }
@@ -197,10 +227,20 @@ async fn ensure_repo_path(path: &str) -> Result<(), String> {
             std::fs::canonicalize(parent).map_err(|e| format!("解析文件父目录失败: {e}"))?;
         parent.join(candidate.file_name().ok_or("文件路径无效")?)
     };
-    if !resolved.starts_with(&root) {
-        return Err("拒绝读取 Git 仓库外的文件".into());
+    let relative = resolved
+        .strip_prefix(&root)
+        .map_err(|_| "拒绝读取 Git 仓库外的文件".to_string())?;
+    if relative.as_os_str().is_empty() {
+        return Err("Git 路径不能指向仓库根目录".into());
     }
-    Ok(())
+    let relative = relative
+        .to_str()
+        .ok_or("Git 路径不是有效的 UTF-8")?
+        .replace('\\', "/");
+    Ok(RepoPath {
+        relative,
+        absolute: resolved,
+    })
 }
 
 fn join_file_diffs(unstaged: &str, staged: &str) -> String {
@@ -210,6 +250,117 @@ fn join_file_diffs(unstaged: &str, staged: &str) -> String {
         (true, false) => staged.to_string(),
         (true, true) => String::new(),
     }
+}
+
+/// 接受指定文件的当前改动：将新增、修改和删除统一暂存到 Git index。
+#[tauri::command]
+pub async fn git_stage(paths: Vec<String>) -> Result<(), String> {
+    let paths = resolve_git_paths(&paths).await?;
+    let mut command = tokio::process::Command::new("git");
+    command.args(["add", "-A", "--"]);
+    command.args(paths.iter().map(|path| &path.relative));
+    let output = command
+        .output()
+        .await
+        .map_err(|e| format!("git add 失败: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    Ok(())
+}
+
+/// 丢弃指定文件的全部未提交改动。未跟踪/新暂存文件会从磁盘删除。
+#[tauri::command]
+pub async fn git_discard(paths: Vec<String>) -> Result<GitDiscardResult, String> {
+    let paths = resolve_git_paths(&paths).await?;
+    let mut states = Vec::with_capacity(paths.len());
+    for path in paths {
+        let status = file_porcelain_status(&path.relative).await?;
+        states.push((path, status));
+    }
+
+    let mut result = GitDiscardResult {
+        restored: Vec::new(),
+        deleted_untracked: Vec::new(),
+    };
+    for (path, status) in states {
+        let relative = path.relative;
+        if status.starts_with("??") || status.starts_with('A') {
+            if path.absolute.is_dir() {
+                return Err(format!("不支持递归丢弃目录: {relative}"));
+            }
+            if status.starts_with('A') {
+                let output = tokio::process::Command::new("git")
+                    .args(["rm", "--cached", "-f", "--", &relative])
+                    .output()
+                    .await
+                    .map_err(|e| format!("git rm --cached 失败 {relative}: {e}"))?;
+                if !output.status.success() {
+                    return Err(String::from_utf8_lossy(&output.stderr).to_string());
+                }
+            }
+            if path.absolute.is_file() {
+                std::fs::remove_file(&path.absolute)
+                    .map_err(|e| format!("删除未跟踪文件失败 {relative}: {e}"))?;
+            }
+            result.deleted_untracked.push(relative);
+            continue;
+        }
+        if status.trim().is_empty() {
+            continue;
+        }
+        let output = tokio::process::Command::new("git")
+            .args([
+                "restore",
+                "--source=HEAD",
+                "--staged",
+                "--worktree",
+                "--",
+                &relative,
+            ])
+            .output()
+            .await
+            .map_err(|e| format!("git restore 失败 {relative}: {e}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).to_string());
+        }
+        result.restored.push(relative);
+    }
+    Ok(result)
+}
+
+async fn resolve_git_paths(paths: &[String]) -> Result<Vec<RepoPath>, String> {
+    if paths.is_empty() {
+        return Err("至少选择一个文件".into());
+    }
+    let mut resolved = Vec::with_capacity(paths.len());
+    let mut seen = std::collections::HashSet::with_capacity(paths.len());
+    for path in paths {
+        let path = resolve_repo_path(path).await?;
+        if !seen.insert(path.relative.clone()) {
+            return Err(format!("重复的 Git 文件路径: {}", path.relative));
+        }
+        resolved.push(path);
+    }
+    Ok(resolved)
+}
+
+async fn file_porcelain_status(path: &str) -> Result<String, String> {
+    let output = git_readonly()
+        .args([
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--",
+            path,
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("git status 失败 {path}: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 /// Git 提交（只提交已暂存的内容，不替用户 `git add`）。
@@ -241,7 +392,7 @@ pub async fn git_commit(message: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_repo_path, join_file_diffs};
+    use super::{join_file_diffs, parse_porcelain_line, resolve_git_paths, resolve_repo_path};
 
     #[test]
     fn file_diff_combines_staged_and_unstaged_sections() {
@@ -252,11 +403,43 @@ mod tests {
         assert_eq!(join_file_diffs("", "only\n"), "only\n");
     }
 
+    #[test]
+    fn porcelain_status_distinguishes_index_and_worktree_changes() {
+        let staged = parse_porcelain_line("M  staged.rs").unwrap();
+        assert!(staged.staged);
+        assert!(!staged.has_unstaged);
+        assert!(!staged.untracked);
+
+        let mixed = parse_porcelain_line("MM mixed.rs").unwrap();
+        assert!(mixed.staged);
+        assert!(mixed.has_unstaged);
+
+        let untracked = parse_porcelain_line("?? new.rs").unwrap();
+        assert!(!untracked.staged);
+        assert!(untracked.untracked);
+        assert_eq!(untracked.status, "?");
+    }
+
     #[tokio::test]
     async fn file_diff_rejects_paths_outside_the_repository() {
-        let error = ensure_repo_path("/tmp/dtcloud-code-outside-does-not-exist")
+        let error = resolve_repo_path("/tmp/dtcloud-code-outside-does-not-exist")
             .await
             .unwrap_err();
         assert!(error.contains("仓库外"));
+    }
+
+    #[tokio::test]
+    async fn git_paths_normalize_absolute_inputs_and_reject_duplicates() {
+        let absolute = std::env::current_dir().unwrap().join("Cargo.toml");
+        let resolved = resolve_repo_path(absolute.to_str().unwrap()).await.unwrap();
+        assert!(!resolved.relative.starts_with('/'));
+
+        let error = resolve_git_paths(&[
+            "Cargo.toml".to_string(),
+            absolute.to_string_lossy().to_string(),
+        ])
+        .await
+        .unwrap_err();
+        assert!(error.contains("重复"));
     }
 }

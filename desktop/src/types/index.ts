@@ -71,6 +71,14 @@ export interface GitFile {
   status: string;
   additions: number;
   deletions: number;
+  staged: boolean;
+  has_unstaged: boolean;
+  untracked: boolean;
+}
+
+export interface GitDiscardResult {
+  restored: string[];
+  deleted_untracked: string[];
 }
 
 export interface GitStatus {
