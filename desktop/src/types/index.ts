@@ -5,9 +5,13 @@ export interface Message {
 }
 
 export interface ToolAnnotation {
+  id: string;
   label: string;
   type: "call" | "result";
   success?: boolean;
+  startedAt?: number;
+  durationMs?: number;
+  summary?: string;
 }
 
 export type AppMode = "build" | "plan";
@@ -51,7 +55,7 @@ export interface EditorTab {
 }
 
 export interface ChatEvent {
-  event_type: "text" | "reasoning" | "tool_call" | "tool_result" | "done" | "error";
+  event_type: "text" | "reasoning" | "tool_call" | "tool_result" | "done" | "error" | "failover" | "routed";
   data: string;
 }
 

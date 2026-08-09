@@ -108,8 +108,11 @@
     "streaming": {
       "toolCall": "Tool call",
       "toolResult": "Tool result",
+      "timeline": "Tool activity",
+      "running": "running",
       "failed": "failed",
-      "done": "done"
+      "done": "done",
+      "duration": "{{duration}}"
     },
     "cancelled": "*[cancelled]*",
     "errorPrefix": "Error: {{error}}",

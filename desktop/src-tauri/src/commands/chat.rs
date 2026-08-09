@@ -2,8 +2,50 @@
 
 use crate::commands::agent_components::ensure_initialized;
 use crate::commands::state::{AppState, ToolEvent};
+use dtcloud_code_core::agent::StreamEvent;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
+
+/// 将核心流事件转换为 Desktop 稳定的事件协议。
+fn stream_event_payload(event: &StreamEvent) -> (&'static str, String) {
+    match event {
+        StreamEvent::TextDelta(text) => ("text", text.clone()),
+        StreamEvent::ReasoningDelta(text) => ("reasoning", text.clone()),
+        StreamEvent::ToolCall { name, id, .. } => (
+            "tool_call",
+            serde_json::json!({ "id": id, "name": name }).to_string(),
+        ),
+        StreamEvent::ToolResult {
+            name,
+            id,
+            success,
+            result,
+        } => {
+            // 按字符截断，避免在中文或 emoji 的 UTF-8 字节中间切断。
+            let summary: String = result.chars().take(80).collect();
+            (
+                "tool_result",
+                serde_json::json!({
+                    "id": id,
+                    "name": name,
+                    "success": success,
+                    "summary": summary,
+                })
+                .to_string(),
+            )
+        }
+        StreamEvent::Done => ("done", String::new()),
+        StreamEvent::Error(error) => ("error", error.clone()),
+        StreamEvent::Failover { from, to, reason } => (
+            "failover",
+            serde_json::json!({"from": from, "to": to, "reason": reason}).to_string(),
+        ),
+        StreamEvent::Routed { to, tier, gate } => (
+            "routed",
+            serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
+        ),
+    }
+}
 
 /// 发送消息给 AI。
 #[tauri::command]
@@ -304,47 +346,8 @@ pub async fn chat_send(
     // 启动事件转发（并行于 agent.run）
     let app_fwd = app.clone();
     let forwarder = tokio::spawn(async move {
-        use dtcloud_code_core::agent::StreamEvent;
         while let Some(event) = rx.recv().await {
-            let (event_type, data) = match &event {
-                StreamEvent::TextDelta(t) => ("text", t.clone()),
-                StreamEvent::ReasoningDelta(t) => ("reasoning", t.clone()),
-                // 工具事件 data 统一为 JSON 字符串（对齐 webui 的
-                // stream_event_to_sse 格式），前端按 JSON 解析。
-                StreamEvent::ToolCall { name, .. } => (
-                    "tool_call",
-                    serde_json::json!({ "name": name }).to_string(),
-                ),
-                StreamEvent::ToolResult {
-                    name,
-                    success,
-                    result,
-                    ..
-                } => {
-                    // 按字符(非字节)截断到 80 个字符，避免在多字节 UTF-8
-                    // 字符中间切断导致 panic（中文/emoji 工具结果）。
-                    let summary: String = result.chars().take(80).collect();
-                    (
-                        "tool_result",
-                        serde_json::json!({
-                            "name": name,
-                            "success": success,
-                            "summary": summary,
-                        })
-                        .to_string(),
-                    )
-                }
-                StreamEvent::Done => ("done", String::new()),
-                StreamEvent::Error(e) => ("error", e.clone()),
-                StreamEvent::Failover { from, to, reason } => (
-                    "failover",
-                    serde_json::json!({"from": from, "to": to, "reason": reason}).to_string(),
-                ),
-                StreamEvent::Routed { to, tier, gate } => (
-                    "routed",
-                    serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
-                ),
-            };
+            let (event_type, data) = stream_event_payload(&event);
             let _ = app_fwd.emit(
                 "chat-event",
                 ToolEvent {
@@ -396,4 +399,49 @@ pub async fn chat_send(
 pub async fn chat_cancel(state: State<'_, AppState>) -> Result<(), String> {
     state.chat_cancel_token.lock().await.cancel();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_events_preserve_call_id_and_result_summary() {
+        let call = StreamEvent::ToolCall {
+            name: "shell".into(),
+            id: "call-42".into(),
+            arguments: r#"{"cmd":"cargo test"}"#.into(),
+        };
+        let (event_type, data) = stream_event_payload(&call);
+        let payload: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(event_type, "tool_call");
+        assert_eq!(payload["id"], "call-42");
+        assert_eq!(payload["name"], "shell");
+
+        let result = StreamEvent::ToolResult {
+            name: "shell".into(),
+            id: "call-42".into(),
+            result: "测试失败：断言不成立".into(),
+            success: false,
+        };
+        let (event_type, data) = stream_event_payload(&result);
+        let payload: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(event_type, "tool_result");
+        assert_eq!(payload["id"], "call-42");
+        assert_eq!(payload["success"], false);
+        assert_eq!(payload["summary"], "测试失败：断言不成立");
+    }
+
+    #[test]
+    fn result_summary_truncates_by_character() {
+        let result = StreamEvent::ToolResult {
+            name: "read_file".into(),
+            id: "unicode".into(),
+            result: "测".repeat(81),
+            success: true,
+        };
+        let (_, data) = stream_event_payload(&result);
+        let payload: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(payload["summary"].as_str().unwrap().chars().count(), 80);
+    }
 }

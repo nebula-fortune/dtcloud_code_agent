@@ -142,6 +142,67 @@ describe("useChat - 流式消息合并", () => {
     const last = result.current.messages.at(-1);
     expect(last?.content).toContain("chat.errorPrefix");
   });
+
+  it("error 事件会终止仍在运行的工具状态", async () => {
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("run");
+    });
+    act(() => {
+      capturedChatHandler!({ event_type: "tool_call", data: JSON.stringify({ id: "call-error", name: "shell" }) });
+      capturedChatHandler!({ event_type: "error", data: "connection lost" });
+    });
+
+    expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
+      id: "call-error",
+      type: "result",
+      success: false,
+      summary: "connection lost",
+    })]);
+  });
+
+  it("按 call id 原位更新工具结果并保留耗时与错误摘要", async () => {
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValueOnce(1_000);
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("运行测试");
+    });
+    now.mockReturnValueOnce(2_500);
+    act(() => {
+      capturedChatHandler!({ event_type: "tool_call", data: JSON.stringify({ id: "call-1", name: "shell" }) });
+    });
+    expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
+      id: "call-1",
+      label: "shell",
+      type: "call",
+      startedAt: 2_500,
+    })]);
+
+    now.mockReturnValueOnce(4_000);
+    act(() => {
+      capturedChatHandler!({
+        event_type: "tool_result",
+        data: JSON.stringify({ id: "call-1", name: "shell", success: false, summary: "测试失败" }),
+      });
+    });
+    expect(result.current.toolAnnotations).toHaveLength(1);
+    expect(result.current.toolAnnotations[0]).toEqual(expect.objectContaining({
+      id: "call-1",
+      type: "result",
+      success: false,
+      durationMs: 1_500,
+      summary: "测试失败",
+    }));
+
+    act(() => {
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+    expect(result.current.toolAnnotations).toHaveLength(1);
+    now.mockRestore();
+  });
 });
 
 describe("useChat - 本地问答库拦截", () => {

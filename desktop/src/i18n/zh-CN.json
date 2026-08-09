@@ -108,8 +108,11 @@
     "streaming": {
       "toolCall": "工具调用",
       "toolResult": "工具结果",
+      "timeline": "工具执行",
+      "running": "运行中",
       "failed": "失败",
-      "done": "完成"
+      "done": "完成",
+      "duration": "耗时 {{duration}}"
     },
     "cancelled": "*[已取消]*",
     "errorPrefix": "错误: {{error}}",

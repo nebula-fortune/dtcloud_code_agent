@@ -106,6 +106,21 @@ export function useChat() {
     setIdleVersion((version) => version + 1);
   }, []);
 
+  const failRunningTools = useCallback((summary: string) => {
+    const finishedAt = Date.now();
+    setToolAnnotations((current) => current.map((annotation) => (
+      annotation.type === "result" ? annotation : {
+        ...annotation,
+        type: "result",
+        success: false,
+        durationMs: annotation.startedAt === undefined
+          ? undefined
+          : Math.max(0, finishedAt - annotation.startedAt),
+        summary,
+      }
+    )));
+  }, []);
+
   // 统一的流式会话清理：done / error / catch / stop 都调用它，避免重复粘贴且互斥不严的 bug。
   // `assistantFinal`：若提供，则把该文本作为 assistant 消息落库（用于 stop 场景追加 *[已取消]*）。
   const cleanupStream = useCallback((assistantFinal?: () => string | null) => {
@@ -122,7 +137,6 @@ export function useChat() {
     setCurrentAssistant("");
     assistantTextRef.current = "";
     setReasoning("");
-    setToolAnnotations([]);
     setStreaming(false);
     streamingRef.current = false;
     stopTimer();
@@ -358,8 +372,14 @@ export function useChat() {
               break;
             case "tool_call": {
               try {
-                const toolData = JSON.parse(event.data) as { name?: string };
-                annotations.push({ label: toolData.name || t("chat.streaming.toolCall"), type: "call" });
+                const toolData = JSON.parse(event.data) as { id?: string; name?: string };
+                const id = toolData.id || `legacy-call-${annotations.length + 1}`;
+                annotations.push({
+                  id,
+                  label: toolData.name || t("chat.streaming.toolCall"),
+                  type: "call",
+                  startedAt: Date.now(),
+                });
                 setToolAnnotations([...annotations]);
               } catch (e) {
                 // 后端异常数据不应中断整个流式会话，但至少要留下日志。
@@ -369,12 +389,40 @@ export function useChat() {
             }
             case "tool_result": {
               try {
-                const toolData = JSON.parse(event.data) as { name?: string; success?: boolean };
-                annotations.push({
-                  label: toolData.name || t("chat.streaming.toolResult"),
+                const toolData = JSON.parse(event.data) as {
+                  id?: string;
+                  name?: string;
+                  success?: boolean;
+                  summary?: string;
+                };
+                let matchingIndex = toolData.id
+                  ? annotations.findIndex((annotation) => annotation.id === toolData.id)
+                  : -1;
+                // 兼容没有 Array.findLastIndex 的 Desktop JS 运行目标。
+                if (!toolData.id) {
+                  for (let index = annotations.length - 1; index >= 0; index -= 1) {
+                    const annotation = annotations[index];
+                    if (annotation?.type === "call" && annotation.label === toolData.name) {
+                      matchingIndex = index;
+                      break;
+                    }
+                  }
+                }
+                const startedAt = matchingIndex >= 0 ? annotations[matchingIndex]?.startedAt : undefined;
+                const completed: ToolAnnotation = {
+                  id: toolData.id || annotations[matchingIndex]?.id || `legacy-result-${annotations.length + 1}`,
+                  label: toolData.name || annotations[matchingIndex]?.label || t("chat.streaming.toolResult"),
                   type: "result",
                   success: toolData.success,
-                });
+                  startedAt,
+                  durationMs: startedAt === undefined ? undefined : Math.max(0, Date.now() - startedAt),
+                  summary: toolData.summary,
+                };
+                if (matchingIndex >= 0) {
+                  annotations[matchingIndex] = completed;
+                } else {
+                  annotations.push(completed);
+                }
                 setToolAnnotations([...annotations]);
               } catch (e) {
                 // 后端异常数据不应中断整个流式会话，但至少要留下日志。
@@ -386,6 +434,7 @@ export function useChat() {
               cleanupStream(() => assistantTextRef.current || null);
               break;
             case "error":
+              failRunningTools(event.data);
               setMessages((prev) => [
                 ...prev,
                 { role: "assistant", content: t("chat.errorPrefix", { error: event.data }), id: `e-${++msgId.current}` },
@@ -398,6 +447,7 @@ export function useChat() {
 
         await tauriChatSend(fullMessage);
       } catch (e) {
+        failRunningTools(formatError(e));
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: t("chat.errorPrefix", { error: formatError(e) }), id: `e-${++msgId.current}` },
@@ -405,7 +455,7 @@ export function useChat() {
         cleanupStream();
       }
     },
-    [startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, markIdle, t]
+    [startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, failRunningTools, markIdle, t]
   );
 
   useEffect(() => {
@@ -436,6 +486,7 @@ export function useChat() {
   const stop = useCallback(async () => {
     await tauriChatCancel().catch(() => {});
     const partial = assistantTextRef.current;
+    setToolAnnotations((current) => current.filter((annotation) => annotation.type === "result"));
     cleanupStream(() => (partial.trim() ? `${partial}\n\n${t("chat.cancelled")}` : null));
   }, [cleanupStream, t]);
 

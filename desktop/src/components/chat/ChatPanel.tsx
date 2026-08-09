@@ -9,6 +9,12 @@ interface ChatPanelProps {
   onSendReady?: (send: (msg: string) => void) => void;
 }
 
+function formatToolDuration(durationMs: number): string {
+  if (durationMs < 1000) return `${durationMs} ms`;
+  if (durationMs < 10_000) return `${(durationMs / 1000).toFixed(1)} s`;
+  return `${Math.round(durationMs / 1000)} s`;
+}
+
 export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelProps>(
   function ChatPanel({ onSendReady }, ref) {
   const {
@@ -75,16 +81,16 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
           <MessageBubble key={msg.id} message={msg} />
         ))}
 
-        {streaming && (
+        {(streaming || toolAnnotations.length > 0) && (
           <div className="flex flex-col gap-2">
                 {/* 思考状态指示器 */}
-                <div className="flex items-center gap-2 text-xs text-muted px-0.5">
+                {streaming && <div className="flex items-center gap-2 text-xs text-muted px-0.5">
                   <span className="relative flex w-2 h-2">
                     <span className="animate-ping absolute inline-flex w-full h-full rounded-full opacity-75" style={{ background: "var(--color-success)" }} />
                     <span className="relative inline-flex w-2 h-2 rounded-full" style={{ background: "var(--color-success)" }} />
                   </span>
                   <span>{t("chat.thinking", { time: formatElapsed(elapsed) })}</span>
-                </div>
+                </div>}
 
                 {/* 思考过程（可折叠） */}
                 {reasoning && (
@@ -98,40 +104,46 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                   </details>
                 )}
 
-                {/* 工具调用卡片 */}
+                {/* 单次调用按 id 只占一行，结果到达后原位更新。 */}
                 {toolAnnotations.length > 0 && (
-                  <div className="flex flex-col gap-1.5 px-0.5">
-                    {toolAnnotations.map((a, i) => (
-                      <div
-                        key={`${i}:${a.label}`}
-                        className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs"
-                        style={{
-                          background: a.type === "call"
-                            ? "var(--bg-tertiary)"
-                            : a.success === false
-                              ? "var(--color-danger-light)"
-                              : "var(--color-success-light)",
-                          border: "1px solid var(--border-light)",
-                        }}
-                      >
-                        <span className="text-sm shrink-0">
-                          {a.type === "call" ? "▶" : a.success === false ? "✗" : "✓"}
-                        </span>
-                        <span className="font-mono text-content font-medium">{a.label}</span>
-                        {a.type === "call" && (
-                          <span className="text-xs text-muted ml-auto">
-                            <span className="inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                          </span>
-                        )}
-                        {a.type === "result" && a.success === false && (
-                          <span className="text-xs ml-auto" style={{ color: "var(--color-danger)" }}>{t("chat.streaming.failed")}</span>
-                        )}
-                        {a.type === "result" && a.success !== false && (
-                          <span className="text-xs ml-auto" style={{ color: "var(--color-success)" }}>{t("chat.streaming.done")}</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                  <details open className="mx-0.5 border-y border-border text-xs">
+                    <summary className="flex cursor-pointer select-none items-center gap-2 py-1.5 text-muted hover:text-content">
+                      <Icon name="tools" size={13} />
+                      <span>{t("chat.streaming.timeline")}</span>
+                      <span className="ml-auto tabular-nums">{toolAnnotations.length}</span>
+                    </summary>
+                    <div className="pb-1">
+                      {toolAnnotations.map((annotation) => {
+                        const running = annotation.type === "call";
+                        const failed = annotation.type === "result" && annotation.success === false;
+                        const liveDuration = annotation.startedAt === undefined
+                          ? undefined
+                          : Math.max(0, Date.now() - annotation.startedAt);
+                        const duration = annotation.durationMs ?? (running ? liveDuration : undefined);
+                        return (
+                          <div key={annotation.id} className="grid grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2 border-l border-border py-1.5 pl-2.5">
+                            <Icon
+                              name={running ? "loading" : failed ? "error" : "check"}
+                              size={13}
+                              className={running ? "animate-spin text-muted" : failed ? "text-danger" : "text-success"}
+                            />
+                            <span className="truncate font-mono font-medium text-content" title={annotation.label}>{annotation.label}</span>
+                            <span className="flex items-center gap-2 text-muted">
+                              {duration !== undefined && <span className="tabular-nums">{formatToolDuration(duration)}</span>}
+                              <span className={failed ? "text-danger" : running ? "" : "text-success"}>
+                                {t(running ? "chat.streaming.running" : failed ? "chat.streaming.failed" : "chat.streaming.done")}
+                              </span>
+                            </span>
+                            {failed && annotation.summary && (
+                              <div className="col-start-2 col-span-2 mt-0.5 break-words text-danger" role="alert">
+                                {annotation.summary}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
                 )}
 
                 {/* 流式输出：流式期间渲染纯文本（rAF 合帧后的快照），

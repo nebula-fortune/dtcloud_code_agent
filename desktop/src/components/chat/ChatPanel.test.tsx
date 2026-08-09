@@ -36,4 +36,34 @@ describe("ChatPanel queue preview", () => {
     fireEvent.click(removeButtons[1]!);
     expect(removeFromQueue).toHaveBeenCalledWith(1);
   });
+
+  it("shows one completed timeline row with duration and failure summary", () => {
+    vi.mocked(useChat).mockReturnValue({
+      messages: [],
+      streaming: false,
+      currentAssistant: "",
+      reasoning: "",
+      toolAnnotations: [{
+        id: "call-1",
+        label: "cargo test",
+        type: "result",
+        success: false,
+        durationMs: 1_500,
+        summary: "2 tests failed",
+      }],
+      elapsed: 0,
+      formatElapsed: () => "00:00",
+      pendingQueue: [],
+      removeFromQueue,
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel />);
+
+    expect(screen.getByText("cargo test")).toBeInTheDocument();
+    expect(screen.getByText("1.5 s")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("2 tests failed");
+    expect(screen.getAllByText("cargo test")).toHaveLength(1);
+  });
 });
