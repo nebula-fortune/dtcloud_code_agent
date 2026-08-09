@@ -34,6 +34,10 @@ fn stream_event_payload(event: &StreamEvent) -> (&'static str, String) {
                 .to_string(),
             )
         }
+        StreamEvent::TurnSummary(summary) => (
+            "turn_summary",
+            serde_json::to_string(summary).unwrap_or_else(|_| "{}".to_string()),
+        ),
         StreamEvent::Done => ("done", String::new()),
         StreamEvent::Error(error) => ("error", error.clone()),
         StreamEvent::Failover { from, to, reason } => (
@@ -443,5 +447,29 @@ mod tests {
         let (_, data) = stream_event_payload(&result);
         let payload: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(payload["summary"].as_str().unwrap().chars().count(), 80);
+    }
+
+    #[test]
+    fn turn_summary_preserves_audit_fields() {
+        let summary = StreamEvent::TurnSummary(dtcloud_code_core::agent::TurnSummary {
+            duration_ms: 1_200,
+            rounds: 2,
+            tool_calls: 1,
+            prompt_tokens: 800,
+            completion_tokens: 200,
+            cached_tokens: 400,
+            files_changed: vec!["src/agent.rs".into()],
+            commands: vec![dtcloud_code_core::agent::TurnCommand {
+                command: "cargo test -p core".into(),
+                success: true,
+                is_test: true,
+            }],
+        });
+        let (event_type, data) = stream_event_payload(&summary);
+        let payload: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(event_type, "turn_summary");
+        assert_eq!(payload["files_changed"][0], "src/agent.rs");
+        assert_eq!(payload["commands"][0]["is_test"], true);
+        assert_eq!(payload["prompt_tokens"], 800);
     }
 }

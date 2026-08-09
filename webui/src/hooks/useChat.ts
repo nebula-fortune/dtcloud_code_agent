@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
 import { fetchHistory, streamChat, cancelChat } from "../lib/api";
-import type { Message, ToolAnnotation } from "../types";
+import type { Message, ToolAnnotation, TurnSummary } from "../types";
 
 /**
  * Streaming performance contract
@@ -35,6 +35,7 @@ export function useChat(sessionId: string) {
   // stream through React's diffing.
   const [streamingContent, setStreamingContent] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
+  const [turnSummary, setTurnSummary] = useState<TurnSummary | null>(null);
   const [reasoning, setReasoning] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -317,6 +318,7 @@ export function useChat(sessionId: string) {
       setTurnStatus("running");
       setStreamingContent("");
       setToolAnnotations([]);
+      setTurnSummary(null);
       annotationsRef.current = [];
       cancelAnnotationsCommit();
       setReasoning("");
@@ -376,6 +378,9 @@ export function useChat(sessionId: string) {
               scheduleAnnotationsCommit();
               break;
             }
+            case "turn_summary":
+              setTurnSummary(event.data);
+              break;
             case "reasoning":
               reasoningText += event.data;
               scheduleReasoningFlush(reasoningText);
@@ -527,6 +532,7 @@ export function useChat(sessionId: string) {
     streaming,
     streamingContent,
     toolAnnotations,
+    turnSummary,
     activeTool,
     reasoning,
     elapsed,

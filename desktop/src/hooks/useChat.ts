@@ -16,7 +16,7 @@ import {
   tauriQaRecordPending,
 } from "../lib/tauri";
 import { formatError } from "../lib/utils";
-import type { Message, ToolAnnotation, ChatEvent } from "../types";
+import type { Message, ToolAnnotation, ChatEvent, TurnSummary } from "../types";
 
 export function useChat() {
   const { t } = useTranslation();
@@ -26,6 +26,7 @@ export function useChat() {
   const [currentAssistant, setCurrentAssistant] = useState("");
   const [reasoning, setReasoning] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
+  const [turnSummary, setTurnSummary] = useState<TurnSummary | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [pendingQueue, setPendingQueue] = useState<string[]>([]);
   const [idleVersion, setIdleVersion] = useState(0);
@@ -360,6 +361,7 @@ export function useChat() {
       assistantTextRef.current = "";
       setReasoning("");
       setToolAnnotations([]);
+      setTurnSummary(null);
       startTimer();
 
       const annotations: ToolAnnotation[] = [];
@@ -437,6 +439,14 @@ export function useChat() {
               }
               break;
             }
+            case "turn_summary": {
+              try {
+                setTurnSummary(JSON.parse(event.data) as TurnSummary);
+              } catch (e) {
+                console.warn("[useChat] bad turn_summary payload:", event.data, e);
+              }
+              break;
+            }
             case "done":
               cleanupStream("completed", () => assistantTextRef.current || null);
               break;
@@ -510,6 +520,7 @@ export function useChat() {
     currentAssistant,
     reasoning,
     toolAnnotations,
+    turnSummary,
     elapsed,
     formatElapsed,
     pendingQueue,

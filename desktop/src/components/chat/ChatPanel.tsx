@@ -24,6 +24,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     currentAssistant,
     reasoning,
     toolAnnotations,
+    turnSummary,
     elapsed,
     formatElapsed,
     pendingQueue,
@@ -83,7 +84,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
           <MessageBubble key={msg.id} message={msg} />
         ))}
 
-        {(turnStatus !== null || toolAnnotations.length > 0) && (
+        {(turnStatus !== null || toolAnnotations.length > 0 || turnSummary !== null) && (
           <div className="flex flex-col gap-2">
                 {/* 当前 turn 的统一状态；终态保留到下一轮开始。 */}
                 {turnStatus && <div className="flex items-center gap-2 text-xs text-muted px-0.5">
@@ -160,6 +161,46 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                           </div>
                         );
                       })}
+                    </div>
+                  </details>
+                )}
+
+                {turnSummary && (
+                  <details className="mx-0.5 border-y border-border text-xs">
+                    <summary className="flex cursor-pointer select-none items-center gap-2 py-1.5 text-muted hover:text-content">
+                      <Icon name="tasks" size={13} />
+                      <span>{t("chat.summary.title")}</span>
+                      <span className="ml-auto tabular-nums">
+                        {t("chat.summary.overview", {
+                          files: turnSummary.files_changed.length,
+                          commands: turnSummary.commands.length,
+                          tests: turnSummary.commands.filter((command) => command.is_test).length,
+                          tokens: turnSummary.prompt_tokens + turnSummary.completion_tokens,
+                        })}
+                      </span>
+                    </summary>
+                    <div className="space-y-2 border-t border-border py-2 pl-2.5">
+                      {turnSummary.files_changed.length > 0 && (
+                        <div>
+                          <div className="mb-1 text-muted">{t("chat.summary.files")}</div>
+                          {turnSummary.files_changed.map((path) => (
+                            <div key={path} className="truncate font-mono text-content" title={path}>{path}</div>
+                          ))}
+                        </div>
+                      )}
+                      {turnSummary.commands.length > 0 && (
+                        <div>
+                          <div className="mb-1 text-muted">{t("chat.summary.commands")}</div>
+                          {turnSummary.commands.map((command, index) => (
+                            <div key={`${index}:${command.command}`} className="grid grid-cols-[14px_minmax(0,1fr)] items-start gap-1.5 py-0.5">
+                              <Icon name={command.success ? "check" : "error"} size={12} className={command.success ? "text-success" : "text-danger"} />
+                              <span className="truncate font-mono text-content" title={command.command}>
+                                {command.is_test ? t("chat.summary.testPrefix") : "$"} {command.command}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </details>
                 )}

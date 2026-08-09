@@ -58,6 +58,34 @@ mod active_tool_tests {
         assert!(app.active_tool.is_none());
         assert!(pending.is_empty());
     }
+
+    #[test]
+    fn turn_summary_is_retained_for_post_turn_rendering() {
+        let mut app = App::new();
+        let mut pending = VecDeque::new();
+        let summary = dtcloud_code_core::agent::TurnSummary {
+            duration_ms: 1_200,
+            rounds: 2,
+            tool_calls: 1,
+            prompt_tokens: 800,
+            completion_tokens: 200,
+            cached_tokens: 400,
+            files_changed: vec!["src/agent.rs".into()],
+            commands: vec![dtcloud_code_core::agent::TurnCommand {
+                command: "cargo test -p core".into(),
+                success: true,
+                is_test: true,
+            }],
+        };
+
+        update_active_tool(
+            &mut app,
+            &mut pending,
+            &StreamEvent::TurnSummary(summary.clone()),
+        );
+
+        assert_eq!(app.turn_summary, Some(summary));
+    }
 }
 
 #[cfg(test)]

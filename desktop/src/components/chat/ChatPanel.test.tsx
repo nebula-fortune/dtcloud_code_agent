@@ -15,6 +15,7 @@ describe("ChatPanel queue preview", () => {
     vi.mocked(useChat).mockReturnValue({
       messages: [],
       turnStatus: "running",
+      turnSummary: null,
       streaming: true,
       currentAssistant: "",
       reasoning: "",
@@ -45,6 +46,7 @@ describe("ChatPanel queue preview", () => {
     vi.mocked(useChat).mockReturnValue({
       messages: [],
       turnStatus: "failed",
+      turnSummary: null,
       streaming: false,
       currentAssistant: "",
       reasoning: "",
@@ -73,5 +75,40 @@ describe("ChatPanel queue preview", () => {
     expect(screen.getAllByText("cargo test")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "chat.retry" }));
     expect(retryLastTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an auditable turn summary", () => {
+    vi.mocked(useChat).mockReturnValue({
+      messages: [],
+      turnStatus: "completed",
+      turnSummary: {
+        duration_ms: 1_200,
+        rounds: 2,
+        tool_calls: 2,
+        prompt_tokens: 800,
+        completion_tokens: 200,
+        cached_tokens: 400,
+        files_changed: ["src/agent.rs"],
+        commands: [{ command: "cargo test -p core", success: true, is_test: true }],
+      },
+      streaming: false,
+      currentAssistant: "",
+      reasoning: "",
+      toolAnnotations: [],
+      elapsed: 0,
+      formatElapsed: () => "00:00",
+      pendingQueue: [],
+      removeFromQueue,
+      retryLastTurn,
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel />);
+    fireEvent.click(screen.getByText("chat.summary.title"));
+
+    expect(screen.getByText("src/agent.rs")).toBeInTheDocument();
+    expect(screen.getByText(/cargo test -p core/)).toBeInTheDocument();
+    expect(screen.getByText("chat.summary.overview")).toBeInTheDocument();
   });
 });

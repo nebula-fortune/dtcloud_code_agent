@@ -131,6 +131,30 @@ describe("useChat - 流式消息合并", () => {
     expect(assistantMsgs.at(-1)?.content).toBe("Hello World");
   });
 
+  it("保留 done 前收到的本轮摘要", async () => {
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      await result.current.send("运行测试");
+    });
+
+    const summary = {
+      duration_ms: 1_200,
+      rounds: 2,
+      tool_calls: 1,
+      prompt_tokens: 800,
+      completion_tokens: 200,
+      cached_tokens: 400,
+      files_changed: ["src/agent.rs"],
+      commands: [{ command: "cargo test -p core", success: true, is_test: true }],
+    };
+    act(() => {
+      capturedChatHandler!({ event_type: "turn_summary", data: JSON.stringify(summary) });
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+
+    expect(result.current.turnSummary).toEqual(summary);
+  });
+
   it("error 事件添加错误消息并结束流式", async () => {
     const { result } = renderHook(() => useChat());
 

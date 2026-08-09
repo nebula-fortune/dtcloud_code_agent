@@ -64,6 +64,7 @@ pub(crate) fn empty_state(
         // turn guards / policy
         active_skill_acl: None,
         files_edited_this_turn: Vec::new(),
+        commands_executed_this_turn: Vec::new(),
         verify_injected: false,
         hook_executor: crate::hook::load_default_executor(),
         runaway_detector: crate::runaway::RunawayDetector::with_default_threshold(),

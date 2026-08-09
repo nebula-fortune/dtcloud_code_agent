@@ -839,6 +839,10 @@ pub fn stream_event_to_sse(
             serde_json::json!({"name": name, "id": id, "result": result, "success": success})
                 .to_string(),
         ),
+        dtcloud_code_core::agent::StreamEvent::TurnSummary(summary) => (
+            "turn_summary",
+            serde_json::to_string(summary).unwrap_or_else(|_| "{}".to_string()),
+        ),
         dtcloud_code_core::agent::StreamEvent::Done => ("done", String::new()),
         dtcloud_code_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
         // 阶段 45：降级事件——SSE 透传给 WebUI，让前端展示"换了模型 + 为什么换"
@@ -949,6 +953,30 @@ mod tests {
         let (_ty, data) = sse(&e);
         let v: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(v["success"], false);
+    }
+
+    #[test]
+    fn turn_summary_serializes_json() {
+        let e = StreamEvent::TurnSummary(dtcloud_code_core::agent::TurnSummary {
+            duration_ms: 1_200,
+            rounds: 2,
+            tool_calls: 1,
+            prompt_tokens: 800,
+            completion_tokens: 200,
+            cached_tokens: 400,
+            files_changed: vec!["src/agent.rs".into()],
+            commands: vec![dtcloud_code_core::agent::TurnCommand {
+                command: "cargo test -p core".into(),
+                success: true,
+                is_test: true,
+            }],
+        });
+        let (ty, data) = sse(&e);
+        let v: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(ty, "turn_summary");
+        assert_eq!(v["files_changed"][0], "src/agent.rs");
+        assert_eq!(v["commands"][0]["is_test"], true);
+        assert_eq!(v["prompt_tokens"], 800);
     }
 
     #[test]

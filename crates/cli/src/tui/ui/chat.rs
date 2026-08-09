@@ -61,12 +61,20 @@ fn entry_fingerprint(entry: &ChatEntry) -> u64 {
             duration,
             tokens,
             cached_pct,
+            files_changed,
+            commands,
         } => {
             rounds.hash(&mut h);
             tools.hash(&mut h);
             duration.hash(&mut h);
             tokens.hash(&mut h);
             cached_pct.hash(&mut h);
+            files_changed.hash(&mut h);
+            for command in commands {
+                command.command.hash(&mut h);
+                command.success.hash(&mut h);
+                command.is_test.hash(&mut h);
+            }
         }
     }
     h.finish()
@@ -215,6 +223,8 @@ fn render_entry(
             duration,
             tokens,
             cached_pct,
+            files_changed,
+            commands,
         } => {
             lines.push(render_summary_line(
                 *rounds,
@@ -224,6 +234,27 @@ fn render_entry(
                 *cached_pct,
                 inner_width,
             ));
+            if !files_changed.is_empty() {
+                let file_line = Line::from(vec![
+                    Span::styled("  文件  ", Style::default().fg(theme::dim())),
+                    Span::styled(files_changed.join(", "), Style::default().fg(Color::Gray)),
+                ]);
+                lines.extend(wrap_line(&file_line, inner_width));
+            }
+            for command in commands.iter().take(6) {
+                let marker = if command.success { "✓" } else { "✗" };
+                let kind = if command.is_test { "TEST" } else { "$" };
+                let color = if command.success {
+                    Color::Green
+                } else {
+                    Color::Red
+                };
+                let command_line = Line::from(vec![
+                    Span::styled(format!("  {marker} {kind} "), Style::default().fg(color)),
+                    Span::styled(command.command.clone(), Style::default().fg(Color::Gray)),
+                ]);
+                lines.extend(wrap_line(&command_line, inner_width));
+            }
             lines.push(Line::from(""));
         }
     }

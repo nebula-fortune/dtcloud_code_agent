@@ -25,6 +25,7 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
     streaming,
     streamingContent,
     toolAnnotations,
+    turnSummary,
     activeTool,
     reasoning,
     elapsed,
@@ -143,6 +144,40 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
                     </div>
                   );
                 })}
+                </div>
+              </details>
+            )}
+            {turnSummary && (
+              <details className="tool-timeline">
+                <summary>
+                  <Icon name="check" size={14} />
+                  本轮摘要
+                  <span className="ml-auto font-mono text-xs">
+                    {turnSummary.files_changed.length} 文件 · {turnSummary.commands.length} 命令 · {turnSummary.commands.filter((command) => command.is_test).length} 测试 · {turnSummary.prompt_tokens + turnSummary.completion_tokens} tokens
+                  </span>
+                </summary>
+                <div className="tool-timeline-list px-2 py-2 space-y-2">
+                  {turnSummary.files_changed.length > 0 && (
+                    <div>
+                      <div className="mb-1 text-content-4">修改文件</div>
+                      {turnSummary.files_changed.map((path) => (
+                        <div key={path} className="truncate font-mono text-content-2" title={path}>{path}</div>
+                      ))}
+                    </div>
+                  )}
+                  {turnSummary.commands.length > 0 && (
+                    <div>
+                      <div className="mb-1 text-content-4">执行命令</div>
+                      {turnSummary.commands.map((command, index) => (
+                        <div key={`${index}:${command.command}`} className="grid grid-cols-[14px_minmax(0,1fr)] items-start gap-1.5 py-0.5">
+                          <Icon name={command.success ? "check" : "error"} size={12} className={command.success ? "text-success" : "text-danger"} />
+                          <span className="truncate font-mono text-content-2" title={command.command}>
+                            {command.is_test ? "TEST" : "$"} {command.command}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </details>
             )}

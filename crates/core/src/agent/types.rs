@@ -37,6 +37,71 @@ impl TurnStatus {
     }
 }
 
+/// 一轮中执行的命令及其结果。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct TurnCommand {
+    pub command: String,
+    pub success: bool,
+    pub is_test: bool,
+}
+
+impl TurnCommand {
+    pub(crate) fn from_tool_call(name: &str, arguments: &str, success: bool) -> Option<Self> {
+        if !matches!(name, "bash" | "shell") {
+            return None;
+        }
+        let command = serde_json::from_str::<serde_json::Value>(arguments)
+            .ok()?
+            .get("command")?
+            .as_str()?
+            .trim()
+            .to_string();
+        if command.is_empty() {
+            return None;
+        }
+        let normalized = command.to_ascii_lowercase();
+        let is_test = [
+            "cargo test",
+            "npm test",
+            "npm run test",
+            "pnpm test",
+            "yarn test",
+            "pytest",
+            "python -m pytest",
+            "go test",
+            "mvn test",
+            "gradle test",
+            "gradlew test",
+            "dotnet test",
+            "mix test",
+            "phpunit",
+            "rspec",
+            "vitest",
+            "jest",
+        ]
+        .iter()
+        .any(|marker| normalized.contains(marker));
+        Some(Self {
+            command,
+            success,
+            is_test,
+        })
+    }
+}
+
+/// 一轮成功结束时发送给各客户端的可审计摘要。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct TurnSummary {
+    pub duration_ms: u64,
+    pub rounds: u32,
+    pub tool_calls: u32,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub cached_tokens: u32,
+    pub files_changed: Vec<String>,
+    pub commands: Vec<TurnCommand>,
+}
+
 /// Events emitted by the agent during a streaming run.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", content = "data")]
@@ -68,6 +133,9 @@ pub enum StreamEvent {
         result: String,
         success: bool,
     },
+    /// 本轮文件、命令、测试、token 与耗时聚合；紧邻 Done 之前发送。
+    #[serde(rename = "turn_summary")]
+    TurnSummary(TurnSummary),
     /// The turn is complete.
     #[serde(rename = "done")]
     Done,
@@ -105,7 +173,7 @@ pub enum StreamEvent {
 
 #[cfg(test)]
 mod turn_status_tests {
-    use super::TurnStatus;
+    use super::{TurnCommand, TurnStatus};
 
     #[test]
     fn turn_status_serialization_matches_client_contract() {
@@ -139,6 +207,26 @@ mod turn_status_tests {
         assert!(TurnStatus::Failed.is_terminal());
         assert!(TurnStatus::Cancelled.is_terminal());
         assert!(TurnStatus::Completed.is_terminal());
+    }
+
+    #[test]
+    fn command_summary_classifies_test_commands() {
+        let test = TurnCommand::from_tool_call(
+            "bash",
+            r#"{"command":"cargo test -p dtcloud-code-core"}"#,
+            true,
+        )
+        .unwrap();
+        assert!(test.is_test);
+        assert!(test.success);
+
+        let build =
+            TurnCommand::from_tool_call("bash", r#"{"command":"cargo build --release"}"#, false)
+                .unwrap();
+        assert!(!build.is_test);
+        assert!(!build.success);
+        assert!(TurnCommand::from_tool_call("read_file", r#"{"path":"x"}"#, true).is_none());
+        assert!(TurnCommand::from_tool_call("shell", r#"{"command":"npm test"}"#, true).is_some());
     }
 }
 
@@ -304,6 +392,8 @@ pub struct Agent {
     /// Cleared at every user-message boundary so edits from one turn don't
     /// bleed into the next.
     pub(crate) files_edited_this_turn: Vec<String>,
+    /// 当前 turn 已实际执行的 bash 命令；权限拒绝的调用不会进入此列表。
+    pub(crate) commands_executed_this_turn: Vec<TurnCommand>,
     /// Whether a verify prompt has already been injected this turn. Prevents
     /// re-injecting the same nudge on every subsequent LLM round (对标参仓
     /// `discipline_state.verify_injected`). Cleared at every user-message

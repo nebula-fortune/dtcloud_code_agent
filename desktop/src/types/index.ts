@@ -14,6 +14,8 @@ export interface ToolAnnotation {
   summary?: string;
 }
 
+export type { TurnCommand, TurnSummary } from "@dtcloud/shared-ui/types/turn";
+
 export type AppMode = "build" | "plan";
 
 export type SidebarPanel =
@@ -55,7 +57,7 @@ export interface EditorTab {
 }
 
 export interface ChatEvent {
-  event_type: "text" | "reasoning" | "tool_call" | "tool_result" | "done" | "error" | "failover" | "routed";
+  event_type: "text" | "reasoning" | "tool_call" | "tool_result" | "turn_summary" | "done" | "error" | "failover" | "routed";
   data: string;
 }
 

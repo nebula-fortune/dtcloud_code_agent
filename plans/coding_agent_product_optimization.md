@@ -37,7 +37,7 @@
 
 - [x] 定义跨端 `TurnStatus`：queued/running/waiting/failed/cancelled/completed。
 - [x] 工具调用按 call id 原位更新，统一耗时、错误摘要和重试入口。（失败时整轮重试，保留权限与上下文检查）
-- [ ] 聚合本轮修改文件、执行命令、测试结果和 token 使用。
+- [x] 聚合本轮修改文件、执行命令、测试结果和 token 使用。
 - [x] 将 WebUI/Desktop/TUI 映射到同一状态模型。
 
 ### Phase 3：变更审阅与恢复

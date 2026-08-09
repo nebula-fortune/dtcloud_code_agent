@@ -28,6 +28,31 @@ describe("useChat", () => {
     expect(result.current.formatElapsed(65)).toBe("01:05");
     expect(result.current.formatElapsed(3661)).toBe("61:01");
   });
+
+  it("preserves the turn summary after done", async () => {
+    const summary = {
+      duration_ms: 1_200,
+      rounds: 2,
+      tool_calls: 1,
+      prompt_tokens: 800,
+      completion_tokens: 200,
+      cached_tokens: 400,
+      files_changed: ["src/agent.rs"],
+      commands: [{ command: "cargo test -p core", success: true, is_test: true }],
+    };
+    async function* mockStream() {
+      yield { type: "turn_summary" as const, data: summary };
+      yield { type: "done" as const };
+    }
+    (streamChat as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => mockStream());
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    await act(async () => {
+      await result.current.send("运行测试");
+    });
+
+    expect(result.current.turnSummary).toEqual(summary);
+  });
 });
 
 describe("useChat streaming throttle", () => {

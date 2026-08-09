@@ -13,6 +13,7 @@ describe("ChatPanel", () => {
     vi.mocked(useChat).mockReturnValue({
       messages: [{ id: "m1", role: "assistant", content: "历史消息" }],
       turnStatus: "running",
+      turnSummary: null,
       streaming: true,
       streamingContent: "新消息",
       toolAnnotations: [],
@@ -51,6 +52,7 @@ describe("ChatPanel", () => {
     vi.mocked(useChat).mockReturnValue({
       messages: [],
       turnStatus: "running",
+      turnSummary: null,
       streaming: true,
       streamingContent: "",
       toolAnnotations: [],
@@ -88,6 +90,7 @@ describe("ChatPanel", () => {
     vi.mocked(useChat).mockReturnValue({
       messages: [],
       turnStatus: "failed",
+      turnSummary: null,
       streaming: false,
       streamingContent: "",
       toolAnnotations: [],
@@ -106,5 +109,41 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试上一轮" }));
 
     expect(retryLastTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders changed files and test commands in the turn summary", () => {
+    vi.mocked(useChat).mockReturnValue({
+      messages: [],
+      turnStatus: "completed",
+      turnSummary: {
+        duration_ms: 1_200,
+        rounds: 2,
+        tool_calls: 2,
+        prompt_tokens: 800,
+        completion_tokens: 200,
+        cached_tokens: 400,
+        files_changed: ["src/agent.rs"],
+        commands: [{ command: "cargo test -p core", success: true, is_test: true }],
+      },
+      streaming: false,
+      streamingContent: "",
+      toolAnnotations: [],
+      activeTool: null,
+      reasoning: "",
+      elapsed: 0,
+      formatElapsed: () => "00:00",
+      pendingQueue: [],
+      removeFromQueue: vi.fn(),
+      retryLastTurn: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+    fireEvent.click(screen.getByText("本轮摘要"));
+
+    expect(screen.getByText("src/agent.rs")).toBeInTheDocument();
+    expect(screen.getByText("TEST cargo test -p core")).toBeInTheDocument();
+    expect(screen.getByText(/1000 tokens/)).toBeInTheDocument();
   });
 });

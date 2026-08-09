@@ -445,6 +445,7 @@ impl TuiRuntime {
         input: &str,
     ) -> anyhow::Result<crate::tui::app_config::TurnRunResult> {
         self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Running);
+        self.app.turn_summary = None;
         let mut pending_tools = VecDeque::new();
         let app = &mut self.app;
         let shared_terminal = &self.shared_terminal;
@@ -517,6 +518,7 @@ impl TuiRuntime {
             start_time: std::time::Instant::now(),
         });
         self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Running);
+        self.app.turn_summary = None;
         // Clear any active tool left over from a previous turn.
         self.app.active_tool = None;
 
@@ -602,26 +604,42 @@ impl TuiRuntime {
             .entries
             .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
 
-        // Post-turn summary line: deltas of rounds / tools /
-        // tokens / cache over this turn, plus elapsed time.
+        // 优先使用 core 的结构化摘要；异常终止时回退到本地计数差值。
         let (r1, t1, p1, c1, cache1) = self.agent.session_stats();
-        let prompt = r1.saturating_sub(r0);
-        let cache_hit = cache1.saturating_sub(cache0);
-        // Cache percentage = cached prompt tokens ÷ total prompt
-        // tokens billed this turn. DeepSeek bills the uncached
-        // portion at 0.1× but the hit ratio is what users
-        // recognize; report the raw hit share.
-        let cached_pct = prompt
-            .checked_div(prompt)
-            .map_or(0, |_| (cache_hit * 100 / prompt).min(100) as u8);
-        let turn_tokens = p1.saturating_sub(p0) + c1.saturating_sub(c0);
-        let turn_tools = t1.saturating_sub(t0);
+        let streamed = self.app.turn_summary.take();
+        let rounds = streamed
+            .as_ref()
+            .map_or_else(|| r1.saturating_sub(r0), |s| s.rounds);
+        let tools = streamed
+            .as_ref()
+            .map_or_else(|| t1.saturating_sub(t0), |s| s.tool_calls);
+        let prompt_tokens = streamed
+            .as_ref()
+            .map_or_else(|| p1.saturating_sub(p0), |s| s.prompt_tokens);
+        let completion_tokens = streamed
+            .as_ref()
+            .map_or_else(|| c1.saturating_sub(c0), |s| s.completion_tokens);
+        let cached_tokens = streamed
+            .as_ref()
+            .map_or_else(|| cache1.saturating_sub(cache0), |s| s.cached_tokens);
+        let cached_pct = if prompt_tokens == 0 {
+            0
+        } else {
+            (cached_tokens.saturating_mul(100) / prompt_tokens).min(100) as u8
+        };
         self.app.entries.push(ChatEntry::Summary {
-            rounds: prompt,
-            tools: turn_tools,
-            duration: turn_start.elapsed(),
-            tokens: turn_tokens,
+            rounds,
+            tools,
+            duration: streamed.as_ref().map_or_else(
+                || turn_start.elapsed(),
+                |s| std::time::Duration::from_millis(s.duration_ms),
+            ),
+            tokens: prompt_tokens.saturating_add(completion_tokens),
             cached_pct,
+            files_changed: streamed
+                .as_ref()
+                .map_or_else(Vec::new, |s| s.files_changed.clone()),
+            commands: streamed.map_or_else(Vec::new, |s| s.commands),
         });
 
         self.app.recent_changes = self

@@ -24,6 +24,9 @@ impl Agent {
     /// 每轮 agent 循环的实现：`pre_pushed=true` 时跳过 user 消息构造+push
     /// （调用方已 push 了带附件的消息）。
     pub(crate) async fn run_inner_opt(&mut self, input: &str, pre_pushed: bool) -> Result<()> {
+        let (rounds_before, tools_before, prompt_before, completion_before, cached_before) =
+            self.session_stats();
+        let turn_started = std::time::Instant::now();
         if pre_pushed {
             // 调用方（run_with_attachments）已 push 了带附件的 user 消息——
             // 跳过构造+hook gate+push，直接进入 agent loop。
@@ -56,6 +59,7 @@ impl Agent {
             self.loop_guard.clear();
             self.active_skill_acl = None;
             self.files_edited_this_turn.clear();
+            self.commands_executed_this_turn.clear();
             self.verify_injected = false;
             self.auto_eval_injected = false;
             self.runaway_detector.reset();
@@ -102,6 +106,7 @@ impl Agent {
             // (对标参仓 `files_edited_this_turn` / `verify_injected` clear at
             // turn boundary).
             self.files_edited_this_turn.clear();
+            self.commands_executed_this_turn.clear();
             self.verify_injected = false;
             self.auto_eval_injected = false;
             // Per-turn boundary: reset the runaway detector so
@@ -298,8 +303,6 @@ impl Agent {
                 let msg = Message::assistant(&text);
                 self.persist_message(&msg);
                 self.session.push(msg);
-                self.emit(StreamEvent::Done);
-
                 // ── Auto mode: self-evaluate and continue ──
                 // When auto_mode is enabled, the agent asks itself whether the
                 // task is complete. The model replies "YES <summary>" or
@@ -315,6 +318,17 @@ impl Agent {
                         let first_line = text.lines().next().unwrap_or("").trim();
                         if first_line.to_ascii_uppercase().starts_with("YES") {
                             // Model confirmed completion — finish the turn.
+                            self.emit_turn_summary(
+                                turn_started,
+                                (
+                                    rounds_before,
+                                    tools_before,
+                                    prompt_before,
+                                    completion_before,
+                                    cached_before,
+                                ),
+                            );
+                            self.emit(StreamEvent::Done);
                             return Ok(());
                         }
                         // NO (or unparseable): model should keep working. Clear
@@ -338,6 +352,17 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                     self.auto_eval_injected = true;
                     continue;
                 }
+                self.emit_turn_summary(
+                    turn_started,
+                    (
+                        rounds_before,
+                        tools_before,
+                        prompt_before,
+                        completion_before,
+                        cached_before,
+                    ),
+                );
+                self.emit(StreamEvent::Done);
                 return Ok(());
             }
 
@@ -390,5 +415,19 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                 eprintln!();
             }
         }
+    }
+
+    fn emit_turn_summary(&self, started: std::time::Instant, before: (u32, u32, u32, u32, u32)) {
+        let (rounds, tools, prompt, completion, cached) = self.session_stats();
+        self.emit(StreamEvent::TurnSummary(super::TurnSummary {
+            duration_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+            rounds: rounds.saturating_sub(before.0),
+            tool_calls: tools.saturating_sub(before.1),
+            prompt_tokens: prompt.saturating_sub(before.2),
+            completion_tokens: completion.saturating_sub(before.3),
+            cached_tokens: cached.saturating_sub(before.4),
+            files_changed: self.files_edited_this_turn.clone(),
+            commands: self.commands_executed_this_turn.clone(),
+        }));
     }
 }

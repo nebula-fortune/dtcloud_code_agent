@@ -124,6 +124,13 @@
     },
     "cancelled": "*[已取消]*",
     "retry": "重试上一轮",
+    "summary": {
+      "title": "本轮摘要",
+      "overview": "{{files}} 文件 · {{commands}} 命令 · {{tests}} 测试 · {{tokens}} tokens",
+      "files": "修改文件",
+      "commands": "执行命令",
+      "testPrefix": "TEST"
+    },
     "errorPrefix": "错误: {{error}}",
     "readFileFailed": "(读取失败)",
     "queue": {

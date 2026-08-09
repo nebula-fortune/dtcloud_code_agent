@@ -21,6 +21,9 @@ pub(crate) fn update_active_tool(
                 .front()
                 .map(|(_, name)| (name.clone(), std::time::Instant::now()));
         }
+        dtcloud_code_core::agent::StreamEvent::TurnSummary(summary) => {
+            app.turn_summary = Some(summary.clone());
+        }
         dtcloud_code_core::agent::StreamEvent::Done
         | dtcloud_code_core::agent::StreamEvent::Error(_) => {
             pending_tools.clear();

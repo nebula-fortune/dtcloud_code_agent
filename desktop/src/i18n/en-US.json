@@ -124,6 +124,13 @@
     },
     "cancelled": "*[cancelled]*",
     "retry": "Retry last turn",
+    "summary": {
+      "title": "Turn summary",
+      "overview": "{{files}} files · {{commands}} commands · {{tests}} tests · {{tokens}} tokens",
+      "files": "Changed files",
+      "commands": "Commands",
+      "testPrefix": "TEST"
+    },
     "errorPrefix": "Error: {{error}}",
     "readFileFailed": "(read failed)",
     "queue": {

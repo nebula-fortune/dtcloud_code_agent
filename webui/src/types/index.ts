@@ -17,6 +17,8 @@ export interface ToolAnnotation {
   durationMs?: number;
 }
 
+export type { TurnCommand, TurnSummary } from "@dtcloud/shared-ui/types/turn";
+
 export type StreamEvent =
   | { type: "text"; data: string }
   | { type: "reasoning"; data: string }
@@ -25,6 +27,7 @@ export type StreamEvent =
       type: "tool_result";
       data: { name: string; id: string; result: string; success: boolean };
     }
+  | { type: "turn_summary"; data: import("@dtcloud/shared-ui/types/turn").TurnSummary }
   | { type: "done" }
   | { type: "error"; data: string };
 

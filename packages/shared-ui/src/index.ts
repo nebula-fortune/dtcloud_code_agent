@@ -6,5 +6,7 @@ export {
   TURN_STATUSES,
   isTurnActive,
   isTurnTerminal,
+  type TurnCommand,
+  type TurnSummary,
   type TurnStatus,
 } from "./types/turn";

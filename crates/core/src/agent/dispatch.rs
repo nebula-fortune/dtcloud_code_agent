@@ -49,6 +49,7 @@ impl Agent {
         tc: &crate::message::ToolCall,
     ) -> Result<String> {
         let render = self.chunk_tx.is_none();
+        let mut executed_arguments = tc.arguments.clone();
         let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
             crate::loop_guard::LoopGuardDecision::Block(reason) => {
                 self.reject_tool(tc, &reason, render).await;
@@ -91,6 +92,7 @@ impl Agent {
                         crate::hook::PreHookResult::Modify { args } => {
                             let new_args = serde_json::to_string(&args)
                                 .unwrap_or_else(|_| tc.arguments.clone());
+                            executed_arguments.clone_from(&new_args);
                             if render {
                                 eprintln!("  \x1b[36m✏ hook-modify\x1b[0m {} args", tc.name);
                             }
@@ -111,9 +113,14 @@ impl Agent {
 
         match result {
             Ok(content) => {
+                if let Some(command) =
+                    super::TurnCommand::from_tool_call(&tc.name, &executed_arguments, true)
+                {
+                    self.commands_executed_this_turn.push(command);
+                }
                 if let Some(exe) = self.hook_executor.clone() {
-                    let args_value: serde_json::Value =
-                        serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+                    let args_value: serde_json::Value = serde_json::from_str(&executed_arguments)
+                        .unwrap_or(serde_json::Value::Null);
                     let ctx = crate::hook::HookContext::for_tool(
                         "post_tool_use",
                         &tc.name,
@@ -168,10 +175,10 @@ impl Agent {
                     content
                 };
                 // Parse tool args for path extraction and output projection.
-                let args_value: serde_json::Value = if tc.arguments.is_empty() {
+                let args_value: serde_json::Value = if executed_arguments.is_empty() {
                     serde_json::Value::Object(serde_json::Map::new())
                 } else {
-                    serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null)
+                    serde_json::from_str(&executed_arguments).unwrap_or(serde_json::Value::Null)
                 };
                 // Apply managed-output storage and to_model_output projection.
                 let model_content =
@@ -205,7 +212,7 @@ impl Agent {
                 self.persist_message(&msg);
                 self.session.push(msg);
                 self.loop_guard
-                    .record(&tc.name, &tc.arguments, &content, true);
+                    .record(&tc.name, &executed_arguments, &content, true);
                 Ok(content)
             }
             Err(CoreError::Cancelled) => {
@@ -215,6 +222,11 @@ impl Agent {
                 Err(CoreError::Cancelled)
             }
             Err(e) => {
+                if let Some(command) =
+                    super::TurnCommand::from_tool_call(&tc.name, &executed_arguments, false)
+                {
+                    self.commands_executed_this_turn.push(command);
+                }
                 let error = format!("Tool error: {e}");
                 if render {
                     eprintln!("  \x1b[31m✗\x1b[0m {e}");
@@ -236,7 +248,7 @@ impl Agent {
                 self.persist_message(&msg);
                 self.session.push(msg);
                 self.loop_guard
-                    .record(&tc.name, &tc.arguments, &error, false);
+                    .record(&tc.name, &executed_arguments, &error, false);
                 Err(e)
             }
         }

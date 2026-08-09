@@ -95,6 +95,8 @@ pub enum ChatEntry {
         duration: std::time::Duration,
         tokens: u32,
         cached_pct: u8,
+        files_changed: Vec<String>,
+        commands: Vec<dtcloud_code_core::agent::TurnCommand>,
     },
     /// Cross-process task chain event (spawn, done, blocked, error).
     TaskEvent {
@@ -738,6 +740,8 @@ pub struct App {
     pub status_state: StatusState,
     /// 当前或最近一轮 Agent 的统一状态；尚未执行任何 turn 时为 None。
     pub turn_status: Option<dtcloud_code_core::agent::TurnStatus>,
+    /// core 在 Done 前发送的当前轮聚合摘要。
+    pub turn_summary: Option<dtcloud_code_core::agent::TurnSummary>,
     /// Animation frame counter for visual effects (e.g. thinking dots).
     pub animation_frame: u8,
     /// Project name extracted from cwd.
@@ -816,6 +820,7 @@ impl App {
             theme: Theme::Dark,
             status_state: StatusState::Ready,
             turn_status: None,
+            turn_summary: None,
             animation_frame: 0,
             project_name: String::new(),
             file_search_query: String::new(),
