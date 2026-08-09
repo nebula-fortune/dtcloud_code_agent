@@ -670,65 +670,11 @@ impl TuiRuntime {
     }
 
     fn help_text() -> String {
-        let mut msg = String::from("\x1b[1m斜杠命令:\x1b[0m\n");
-        msg.push_str("  /help, /h        — 显示帮助\n");
-        msg.push_str("  /new              — 新会话\n");
-        msg.push_str("  /clear            — 清空对话历史\n");
-        msg.push_str("  /undo             — 撤销上一次自动提交\n");
-        msg.push_str("  /diff             — 查看工作区差异\n");
-        msg.push_str("  /changes          — 查看自动提交历史\n");
-        msg.push_str("  /discard [path]   — 逐文件回滚\n");
-        msg.push_str("  /mode [name]      — 切换执行模式 (plan/build/auto/yolo，Shift+Tab 循环)\n");
-        msg.push_str("  /agent [name]     — 切换 agent identity\n");
-        msg.push_str("  /plan [task]      — Plan/Build 双主代理\n");
-        msg.push_str("  /model [name|auto] — 切换模型 (/model auto 自动路由)\n");
-        msg.push_str("  /route [auto|off]   — 模型自动路由开关\n");
-        msg.push_str("  /effort [level]   — 切换 reasoning 强度\n");
-        msg.push_str("  /add-dir [path]   — 添加额外可写目录\n");
-        msg.push_str("  /cost             — 显示 token 统计\n");
-        msg.push_str("  /usage            — 显示 quota 使用量\n");
-        msg.push_str("  /compact          — 手动上下文压缩\n");
-        msg.push_str("  /distill [focus]  — 后台打包 skill\n");
-        msg.push_str("  /skill [name] [args] — 调用 skill 模板\n");
-        msg.push_str("  /webui            — 启动 web UI\n");
-        msg.push_str("  /app              — 显示移动端同步地址\n");
-        msg.push_str("  /sessions         — 列出已保存的会话\n");
-        msg.push_str("  /resume <id>      — 恢复指定会话\n");
-        msg.push_str("  /loop <prompt>    — 循环执行任务\n");
-        msg.push_str("  /bg <prompt>     — 后台执行任务\n");
-        msg.push_str("  /plugin <action>  — 管理插件\n");
-        msg.push_str("  /quit, /q         — 退出");
-        msg
+        crate::commands::slash_catalog::render_help("tui", false)
     }
 
     fn slash_menu_text() -> String {
-        let mut msg = String::from("\x1b[1;36m可用斜杠命令:\x1b[0m\n");
-        msg.push_str("  /help           — 显示完整帮助\n");
-        msg.push_str("  /new            — 新会话\n");
-        msg.push_str("  /clear          — 清空对话历史\n");
-        msg.push_str("  /undo           — 撤销上一次自动提交\n");
-        msg.push_str("  /diff           — 查看工作区差异\n");
-        msg.push_str("  /changes        — 查看自动提交历史\n");
-        msg.push_str("  /discard [path] — 逐文件回滚\n");
-        msg.push_str("  /mode [name]    — 切换执行模式\n");
-        msg.push_str("  /agent [name]   — 切换 agent 身份\n");
-        msg.push_str("  /plan [task]    — Plan/Build 双主代理\n");
-        msg.push_str("  /model [name]   — 切换模型\n");
-        msg.push_str("  /effort [level] — 调整 reasoning 强度\n");
-        msg.push_str("  /add-dir [path] — 添加可写目录\n");
-        msg.push_str("  /skill [name]   — 列出/调用 skill\n");
-        msg.push_str("  /sessions       — 列出会话\n");
-        msg.push_str("  /resume <id>    — 恢复会话\n");
-        msg.push_str("  /loop <prompt>  — 循环执行任务\n");
-        msg.push_str("  /distill [focus]— 提炼 skill\n");
-        msg.push_str("  /compact        — 压缩上下文\n");
-        msg.push_str("  /cost           — token 统计\n");
-        msg.push_str("  /usage          — 配额使用量\n");
-        msg.push_str("  /app            — 移动端访问\n");
-        msg.push_str("  /bg <prompt>    — 后台执行任务\n");
-        msg.push_str("  /plugin <action>— 管理插件\n");
-        msg.push_str("  /image <path>   — 读取图片\n");
-        msg.push_str("  /webui          — 在浏览器中打开 DTCloud 编程智能体\n");
+        let mut msg = crate::commands::slash_catalog::render_help("tui", true);
         msg.push_str("\n  输入 !<cmd> 直接执行 shell 命令");
         msg
     }

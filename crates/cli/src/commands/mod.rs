@@ -18,6 +18,7 @@ mod prompts;
 mod provider_setup;
 pub mod run;
 pub mod self_update;
+pub(crate) mod slash_catalog;
 pub mod serve;
 pub mod setup;
 pub mod task_run;

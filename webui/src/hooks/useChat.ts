@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
-import { fetchHistory, streamChat, cancelChat } from "../lib/api";
+import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
+import { fetchHistory, streamChat, cancelChat, clearChat } from "../lib/api";
 import type { Message, ToolAnnotation, TurnSummary } from "../types";
 
 /**
@@ -307,6 +308,43 @@ export function useChat(sessionId: string) {
       }
       if (dispatchingRef.current) return;
       dispatchingRef.current = true;
+
+      if (trimmed === "/clear") {
+        try {
+          await clearChat(sessionId);
+          setMessages([]);
+          setTurnStatus(null);
+          setTurnSummary(null);
+          setReasoning("");
+          setStreamingContent("");
+          setToolAnnotations([]);
+          annotationsRef.current = [];
+          cancelAnnotationsCommit();
+          activeToolRef.current = null;
+          _setActiveTool(null);
+          setPendingQueue([]);
+          pendingQueueRef.current = [];
+          resetStreamingBuffers();
+        } catch (error) {
+          setMessages((previous) => [...previous, {
+            role: "assistant",
+            content: `错误: ${error}`,
+            id: `e-${++msgId.current}`,
+          }]);
+        } finally {
+          dispatchingRef.current = false;
+        }
+        return;
+      }
+      if (trimmed === "/help" || trimmed === "/h") {
+        setMessages((previous) => [...previous, {
+          role: "assistant",
+          content: `**可用命令**\n\n${formatSlashCommandHelp("web", "zh-CN")}`,
+          id: `sys-${++msgId.current}`,
+        }]);
+        dispatchingRef.current = false;
+        return;
+      }
       lastRequestRef.current = text;
 
       const userMsg: Message = {

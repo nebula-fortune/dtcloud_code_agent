@@ -237,6 +237,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/chat/cancel", post(cancel_handler))
+        .route("/api/chat/clear", post(clear_history_handler))
         .route("/api/session/new", post(new_session_handler))
         .route("/api/chat/history", get(history_handler))
         .route("/api/sessions", get(list_sessions_handler))
@@ -689,6 +690,23 @@ async fn history_handler(
     Ok(axum::Json(
         serde_json::json!({ "session_id": agent.session_id(), "messages": messages }),
     ))
+}
+
+/// 清空当前 WebUI 会话的服务端上下文，与前端 `/clear` 同步生效。
+async fn clear_history_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
+    let session_id = require_session_id(&headers)?;
+    let agent = state.manager.get_or_create(&session_id).await.map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": format!("{error}") })),
+        )
+    })?;
+    agent.lock().await.clear_session();
+    Ok(axum::Json(serde_json::json!({ "ok": true })))
 }
 
 /// List all sessions the server knows about. Used by the webui sidebar

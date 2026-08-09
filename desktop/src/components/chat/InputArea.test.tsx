@@ -23,4 +23,26 @@ describe("InputArea queue interaction", () => {
     expect(onSend).toHaveBeenCalledWith("继续检查测试");
     expect(screen.getByRole("textbox")).toHaveValue("");
   });
+
+  it("only suggests commands implemented by Desktop", () => {
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "/" } });
+
+    expect(screen.getByText("/clear")).toBeInTheDocument();
+    expect(screen.getByText("/create-module")).toBeInTheDocument();
+    expect(screen.queryByText("/compact")).not.toBeInTheDocument();
+    expect(screen.queryByText("/bg")).not.toBeInTheDocument();
+    expect(screen.queryByText("/distill")).not.toBeInTheDocument();
+  });
+
+  it("keeps required command arguments in the input instead of submitting early", () => {
+    const onSend = vi.fn();
+    render(<InputArea onSend={onSend} onStop={vi.fn()} streaming={false} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "/create" } });
+    fireEvent.click(screen.getByText("/create-module"));
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("/create-module ");
+  });
 });

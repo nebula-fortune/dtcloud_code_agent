@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
+import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import {
   tauriChatSend,
   tauriChatCancel,
@@ -25,7 +26,7 @@ interface SendOptions {
 }
 
 export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) => void) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [messages, setMessages] = useState<Message[]>([]);
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
   const streaming = isTurnActive(turnStatus);
@@ -194,28 +195,21 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
 
       if (cmd === "/clear") {
         setMessages([]);
+        setTurnStatus(null);
         setCurrentAssistant("");
         assistantTextRef.current = "";
         setReasoning("");
         setToolAnnotations([]);
+        setTurnSummary(null);
+        setPlanArtifact(null);
+        setPendingQueue([]);
+        pendingQueueRef.current = [];
         setMessages([{ role: "assistant", content: t("chat.cmd.clear.done"), id: `sys-${++msgId.current}` }]);
         markIdle();
         return;
       }
       if (cmd === "/help") {
-        const helpText = `${t("chat.cmd.help.title")}
-
-- ${t("chat.cmd.help.clear")}
-- ${t("chat.cmd.help.help")}
-- ${t("chat.cmd.help.compact")}
-- ${t("chat.cmd.help.mode")}
-- ${t("chat.cmd.help.model")}
-- ${t("chat.cmd.help.bg")}
-- ${t("chat.cmd.help.distill")}
-- ${t("chat.cmd.help.webui")}
-- ${t("chat.cmd.help.createModule")}
-- ${t("chat.cmd.help.deleteModule")}
-- ${t("chat.cmd.help.listModules")}`;
+        const helpText = `${t("chat.cmd.help.title")}\n\n${formatSlashCommandHelp("desktop", i18n.language)}`;
         setMessages((prev) => [...prev, { role: "assistant", content: helpText, id: `sys-${++msgId.current}` }]);
         markIdle();
         return;
@@ -515,7 +509,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
         cleanupStream("failed");
       }
     },
-    [mode, startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, failRunningTools, markIdle, t]
+    [mode, startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, failRunningTools, markIdle, t, i18n.language]
   );
 
   useEffect(() => {

@@ -2,12 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { useChat } from "../useChat";
-import { streamChat } from "../../lib/api";
+import { clearChat, streamChat } from "../../lib/api";
 
 vi.mock("../../lib/api", () => ({
   fetchHistory: vi.fn().mockResolvedValue([]),
   streamChat: vi.fn(),
   cancelChat: vi.fn().mockResolvedValue(undefined),
+  clearChat: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("useChat", () => {
@@ -52,6 +53,27 @@ describe("useChat", () => {
     });
 
     expect(result.current.turnSummary).toEqual(summary);
+  });
+
+  it("handles help locally without sending it to the model", async () => {
+    const { result } = renderHook(() => useChat("test-sid"));
+    await act(async () => {
+      await result.current.send("/help");
+    });
+
+    expect(streamChat).not.toHaveBeenCalled();
+    expect(result.current.messages[result.current.messages.length - 1]?.content).toContain("/clear");
+  });
+
+  it("clears both server and local conversation state", async () => {
+    const { result } = renderHook(() => useChat("test-sid"));
+    await act(async () => {
+      await result.current.send("/clear");
+    });
+
+    expect(clearChat).toHaveBeenCalledWith("test-sid");
+    expect(streamChat).not.toHaveBeenCalled();
+    expect(result.current.messages).toEqual([]);
   });
 });
 

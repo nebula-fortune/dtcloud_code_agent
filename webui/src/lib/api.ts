@@ -179,3 +179,11 @@ export async function cancelChat(sessionId: string): Promise<void> {
     headers: { [SESSION_HEADER]: sessionId },
   }).catch(() => {});
 }
+
+export async function clearChat(sessionId: string): Promise<void> {
+  const res = await fetch("/api/chat/clear", {
+    method: "POST",
+    headers: { "X-Session-ID": sessionId },
+  });
+  if (!res.ok) throw new Error(`clear chat failed: ${res.status}`);
+}

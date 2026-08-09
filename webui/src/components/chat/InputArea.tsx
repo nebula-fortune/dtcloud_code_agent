@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { slashCommandDescription, slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
 import { Icon } from "../common/Icons";
 
 interface Props {
@@ -18,6 +19,7 @@ interface Props {
 /// gets a clear "too big" message instead of a silent 413 from the
 /// provider.
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+const COMMANDS = slashCommandsFor("web");
 
 /// One dropped file, ready to be inserted into the prompt. The text
 /// representation is the `data:` URL produced by `readAsDataURL` — the
@@ -36,8 +38,30 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [showCommands, setShowCommands] = useState(false);
+  const [selectedCommand, setSelectedCommand] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const commandListRef = useRef<HTMLDivElement>(null);
+
+  const filteredCommands = useMemo(() => {
+    if (!text.startsWith("/")) return [];
+    const query = text.toLowerCase();
+    return COMMANDS.filter((command) => command.name.includes(query)
+      || command.aliases.some((alias) => alias.includes(query))
+      || command.descriptionZh.toLowerCase().includes(query));
+  }, [text]);
+
+  useEffect(() => {
+    setShowCommands(text.startsWith("/") && filteredCommands.length > 0);
+    setSelectedCommand(0);
+  }, [filteredCommands.length, text]);
+
+  useEffect(() => {
+    if (!showCommands || !commandListRef.current) return;
+    const selected = commandListRef.current.children[selectedCommand] as HTMLElement | undefined;
+    selected?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedCommand, showCommands]);
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -73,10 +97,33 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
     if (payload) {
       onSend(payload);
       setText("");
+      setShowCommands(false);
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (showCommands) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const direction = e.key === "ArrowDown" ? 1 : -1;
+        setSelectedCommand((current) => (current + direction + filteredCommands.length) % filteredCommands.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        const command = filteredCommands[selectedCommand];
+        if (command) {
+          onSend(command.name);
+          setText("");
+          setShowCommands(false);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        setShowCommands(false);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSubmit(e);
@@ -139,10 +186,31 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex flex-col gap-2 p-3 bg-surface border-t border-border shrink-0 transition-colors ${
+      className={`relative flex flex-col gap-2 p-3 bg-surface border-t border-border shrink-0 transition-colors ${
         isDragOver ? "ring-2 ring-primary" : ""
       }`}
     >
+      {showCommands && (
+        <div ref={commandListRef} className="command-suggestions" role="listbox" aria-label="可用斜杠命令">
+          {filteredCommands.map((command, index) => (
+            <button
+              key={command.name}
+              type="button"
+              role="option"
+              aria-selected={index === selectedCommand}
+              onClick={() => {
+                onSend(command.name);
+                setText("");
+                setShowCommands(false);
+              }}
+              className={index === selectedCommand ? "is-selected" : ""}
+            >
+              <span className="command-name">{command.name}</span>
+              <span>{slashCommandDescription(command, "zh-CN")}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {attachmentError && (
         <div className="input-inline-error" role="alert">
           <Icon name="alert" size={14} />

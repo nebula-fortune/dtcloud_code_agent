@@ -52,4 +52,15 @@ describe("InputArea file context", () => {
 
     expect(onSend).toHaveBeenCalledWith("follow up");
   });
+
+  it("discovers only WebUI-supported slash commands", () => {
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "/" } });
+
+    expect(screen.getByRole("listbox", { name: "可用斜杠命令" })).toBeInTheDocument();
+    expect(screen.getByText("/clear")).toBeInTheDocument();
+    expect(screen.getByText("/help")).toBeInTheDocument();
+    expect(screen.queryByText("/compact")).not.toBeInTheDocument();
+    expect(screen.queryByText("/model")).not.toBeInTheDocument();
+  });
 });

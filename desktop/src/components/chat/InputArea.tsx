@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "../common/Icons";
+import { slashCommandDescription, slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
+import { Icon, type IconName } from "../common/Icons";
 
 interface Props {
   onSend: (text: string) => void;
@@ -9,23 +10,18 @@ interface Props {
   queuedCount?: number;
 }
 
-// 模块级骨架：name/icon 不含文案，descKey 在组件内用 t() 翻译
-const COMMANDS = [
-  { name: "/clear", descKey: "chat.cmd.help.clear", icon: "trash" as const },
-  { name: "/help", descKey: "chat.cmd.help.help", icon: "helpCircle" as const },
-  { name: "/webui", descKey: "chat.cmd.help.webui", icon: "browser" as const },
-  { name: "/compact", descKey: "chat.cmd.help.compact", icon: "compress" as const },
-  { name: "/mode", descKey: "chat.cmd.help.mode", icon: "settings" as const },
-  { name: "/model", descKey: "chat.cmd.help.model", icon: "settings" as const },
-  { name: "/bg", descKey: "chat.cmd.help.bg", icon: "terminal" as const },
-  { name: "/distill", descKey: "chat.cmd.help.distill", icon: "skills" as const },
-  { name: "/create-module", descKey: "chat.cmd.help.createModule", icon: "dtcloud" as const },
-  { name: "/delete-module", descKey: "chat.cmd.help.deleteModule", icon: "dtcloud" as const },
-  { name: "/list-modules", descKey: "chat.cmd.help.listModules", icon: "dtcloud" as const },
-];
+const COMMANDS = slashCommandsFor("desktop");
+
+function commandIcon(name: string): IconName {
+  if (name === "/clear") return "trash";
+  if (name === "/help") return "helpCircle";
+  if (name === "/webui") return "browser";
+  if (name.includes("module")) return "dtcloud";
+  return "settings";
+}
 
 export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [text, setText] = useState("");
   const [showCommands, setShowCommands] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -44,9 +40,11 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
     if (!text.startsWith("/")) return [];
     const query = text.toLowerCase();
     return COMMANDS.filter(
-      (cmd) => cmd.name.includes(query) || t(cmd.descKey).toLowerCase().includes(query)
+      (cmd) => cmd.name.includes(query)
+        || cmd.aliases.some((alias) => alias.includes(query))
+        || slashCommandDescription(cmd, i18n.language).toLowerCase().includes(query)
     );
-  }, [text, t]);
+  }, [i18n.language, text]);
 
   useEffect(() => {
     setShowCommands(text.startsWith("/") && filteredCommands.length > 0);
@@ -57,7 +55,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
   useEffect(() => {
     if (!showCommands || !commandListRef.current) return;
     const el = commandListRef.current.children[selectedIdx] as HTMLElement;
-    el?.scrollIntoView({ block: "nearest" });
+    el?.scrollIntoView?.({ block: "nearest" });
   }, [selectedIdx, showCommands]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -69,8 +67,14 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
     }
   };
 
-  const handleCommandSelect = (cmd: string) => {
-    onSend(cmd);
+  const handleCommandSelect = (cmd: (typeof COMMANDS)[number]) => {
+    if (cmd.usage.includes("<")) {
+      setText(`${cmd.name} `);
+      setShowCommands(false);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
+    onSend(cmd.name);
     setText("");
     setShowCommands(false);
   };
@@ -90,7 +94,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
         const cmd = filteredCommands[selectedIdx];
-        if (cmd) handleCommandSelect(cmd.name);
+        if (cmd) handleCommandSelect(cmd);
         return;
       }
       if (e.key === "Escape") {
@@ -119,17 +123,19 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
           {filteredCommands.map((cmd, i) => (
             <button
               key={cmd.name}
-              onClick={() => handleCommandSelect(cmd.name)}
+              onClick={() => handleCommandSelect(cmd)}
               className={`w-full px-3 py-2 flex items-center gap-3 text-left transition-colors ${
                 i === selectedIdx
                   ? "bg-surface-3 text-content"
                   : "text-muted hover:bg-surface-3 hover:text-content"
               }`}
             >
-              <Icon name={cmd.icon} size={14} className="shrink-0" />
+              <Icon name={commandIcon(cmd.name)} size={14} className="shrink-0" />
               <div className="min-w-0">
                 <div className="text-sm font-medium">{cmd.name}</div>
-                <div className="text-xs text-muted truncate">{t(cmd.descKey)}</div>
+                <div className="text-xs text-muted truncate">
+                  {slashCommandDescription(cmd, i18n.language)}
+                </div>
               </div>
             </button>
           ))}
