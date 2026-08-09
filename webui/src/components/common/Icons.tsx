@@ -54,6 +54,7 @@ export type IconName =
   | "folder"
   | "file"
   | "copy"
+  | "branch"
   | "check"
   | "alert"
   | "error"
@@ -206,6 +207,15 @@ const icons: Record<IconName, React.ReactNode> = {
     <>
       <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  ),
+  branch: (
+    <>
+      <circle cx="6" cy="4" r="2" />
+      <circle cx="18" cy="8" r="2" />
+      <circle cx="6" cy="20" r="2" />
+      <path d="M6 6v8a4 4 0 0 0 4 4h6" />
+      <path d="M8 8h8" />
     </>
   ),
   check: (

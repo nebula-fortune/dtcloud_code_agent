@@ -119,6 +119,56 @@ async fn new_session_handler(
     }
 }
 
+#[derive(serde::Deserialize)]
+struct BranchSessionRequest {
+    through_seq: i64,
+}
+
+/// 从当前会话的指定历史消息创建独立分支。
+async fn branch_session_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    axum::Json(body): axum::Json<BranchSessionRequest>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
+    let source_id = require_session_id(&headers)?;
+    let branch_source = source_id.clone();
+    let target_id = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::branch_session(&branch_source, body.through_seq)
+    })
+    .await
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?
+    .map_err(|error| {
+        let status = match error.kind() {
+            std::io::ErrorKind::NotFound => axum::http::StatusCode::NOT_FOUND,
+            std::io::ErrorKind::InvalidInput => axum::http::StatusCode::BAD_REQUEST,
+            _ => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, axum::Json(serde_json::json!({ "error": error.to_string() })))
+    })?;
+
+    state.manager.get_or_create(&target_id).await.map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?;
+    let source_mode = state.modes.lock().await.get(&source_id).cloned();
+    if let Some(mode) = source_mode {
+        state.modes.lock().await.insert(target_id.clone(), mode);
+    }
+    Ok(axum::Json(serde_json::json!({
+        "session_id": target_id,
+        "source_session_id": source_id,
+        "through_seq": body.through_seq,
+    })))
+}
+
 /// Run the web server.
 pub async fn serve(
     addr: &str,
@@ -239,6 +289,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat/cancel", post(cancel_handler))
         .route("/api/chat/clear", post(clear_history_handler))
         .route("/api/session/new", post(new_session_handler))
+        .route("/api/session/branch", post(branch_session_handler))
         .route("/api/chat/history", get(history_handler))
         .route("/api/sessions", get(list_sessions_handler))
         .route("/api/tools", get(tools_handler))
@@ -770,40 +821,56 @@ async fn history_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
-    let agent = match state.manager.get_or_create(&session_id).await {
-        Ok(a) => a,
-        Err(e) => {
-            return Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(serde_json::json!({ "error": format!("{e}") })),
-            ))
-        }
-    };
-    let agent = agent.lock().await;
-    let messages: Vec<serde_json::Value> = agent
-        .session()
-        .messages()
-        .iter()
-        .filter(|m| {
+    if let Err(e) = state.manager.get_or_create(&session_id).await {
+        return Err((
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": format!("{e}") })),
+        ));
+    }
+    let persisted_id = session_id.clone();
+    let stored = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::load_session_with_seq(&persisted_id)
+    })
+    .await
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?;
+    let messages: Vec<serde_json::Value> = stored
+        .into_iter()
+        .filter(|stored| {
             matches!(
-                m.role,
+                stored.message.role,
                 dtcloud_code_core::message::Role::User
                     | dtcloud_code_core::message::Role::Assistant
             )
         })
-        .map(|m| {
+        .map(|stored| {
+            let message = stored.message;
+            let branchable = message.role == dtcloud_code_core::message::Role::User
+                || message.tool_calls.is_empty();
             serde_json::json!({
-                "role": match m.role {
+                "seq": stored.seq,
+                "role": match &message.role {
                     dtcloud_code_core::message::Role::User => "user",
                     dtcloud_code_core::message::Role::Assistant => "assistant",
                     _ => "system",
                 },
-                "content": m.content,
+                "content": message.content,
+                "branchable": branchable,
             })
         })
         .collect();
     Ok(axum::Json(
-        serde_json::json!({ "session_id": agent.session_id(), "messages": messages }),
+        serde_json::json!({ "session_id": session_id, "messages": messages }),
     ))
 }
 

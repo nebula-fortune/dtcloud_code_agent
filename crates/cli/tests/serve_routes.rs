@@ -277,6 +277,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn branch_session_route_copies_selected_history_prefix() {
+        let source = format!(
+            "serve-branch-{}",
+            dtcloud_code_core::session_store::new_session_id()
+        );
+        dtcloud_code_core::session_store::append_message(
+            &source,
+            &dtcloud_code_core::message::Message::user("第一轮"),
+        )
+        .unwrap();
+        dtcloud_code_core::session_store::append_message(
+            &source,
+            &dtcloud_code_core::message::Message::assistant("第一轮回复"),
+        )
+        .unwrap();
+        dtcloud_code_core::session_store::append_message(
+            &source,
+            &dtcloud_code_core::message::Message::user("第二轮"),
+        )
+        .unwrap();
+
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot({
+                let mut req = authed(
+                    "POST",
+                    "/api/session/branch",
+                    Body::from(r#"{"through_seq":2}"#),
+                );
+                req.headers_mut()
+                    .insert("content-type", "application/json".parse().unwrap());
+                req.headers_mut()
+                    .insert("x-session-id", source.parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        let target = json["session_id"].as_str().unwrap().to_string();
+
+        assert_eq!(
+            dtcloud_code_core::session_store::load_session(&source)
+                .unwrap()
+                .len(),
+            3
+        );
+        let branched = dtcloud_code_core::session_store::load_session(&target).unwrap();
+        assert_eq!(branched.len(), 2);
+        assert_eq!(branched[1].content, "第一轮回复");
+        dtcloud_code_core::session_store::delete_session(&source).unwrap();
+        dtcloud_code_core::session_store::delete_session(&target).unwrap();
+    }
+
+    #[tokio::test]
     async fn chat_empty_message_returns_error_json() {
         let app = build_app(make_state());
         let resp = app

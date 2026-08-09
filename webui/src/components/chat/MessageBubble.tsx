@@ -5,6 +5,8 @@ import { Icon } from "../common/Icons";
 
 interface Props {
   message: Message;
+  onBranch?: (seq: number) => void;
+  branching?: boolean;
 }
 
 /**
@@ -21,7 +23,7 @@ interface Props {
  * still re-render if any field on `message` changed. Since `id` and
  * `content` are the only fields we render, keying on those is enough.
  */
-function MessageBubbleInner({ message }: Props) {
+function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
   // Ref to the markdown container so we can attach a single delegated
@@ -31,6 +33,7 @@ function MessageBubbleInner({ message }: Props) {
   // code blocks it contains.
   const mdRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
+  const branchSeq = message.seq;
 
   useEffect(() => {
     const el = mdRef.current;
@@ -101,19 +104,32 @@ function MessageBubbleInner({ message }: Props) {
     }
   }, [message.content]);
 
-  // 复制按钮放在气泡内部右上角;通过 .msg-bubble:hover 触发显示,
-  // 不依赖父级 group,这样三种气泡(user/assistant/tool)共用一个规则。
-  const copyBtn = (
-    <button
-      type="button"
-      onClick={handleCopy}
-      aria-label={copied ? "已复制" : "复制消息"}
-      title={copied ? "已复制" : "复制消息"}
-      className={`msg-copy-btn ${copied ? "copied" : ""}`}
-    >
-      <Icon name={copied ? "check" : "copy"} size={12} />
-      <span>{copied ? "已复制" : "复制"}</span>
-    </button>
+  // 操作区放在气泡内部右上角，三种气泡共用复制能力；只有具备稳定
+  // 持久化序号的用户/助手历史消息才显示分支入口。
+  const actions = (
+    <span className="msg-actions">
+      {onBranch && branchSeq !== undefined && message.branchable !== false && (
+        <button
+          type="button"
+          onClick={() => onBranch(branchSeq)}
+          disabled={branching}
+          aria-label={branching ? "正在创建分支" : "从此处分支"}
+          title={branching ? "正在创建分支" : "从此处分支"}
+          className="msg-action-btn"
+        >
+          <Icon name={branching ? "loading" : "branch"} size={12} className={branching ? "animate-spin" : ""} />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-label={copied ? "已复制" : "复制消息"}
+        title={copied ? "已复制" : "复制消息"}
+        className={`msg-action-btn ${copied ? "copied" : ""}`}
+      >
+        <Icon name={copied ? "check" : "copy"} size={12} />
+      </button>
+    </span>
   );
 
   if (isTool) {
@@ -126,7 +142,7 @@ function MessageBubbleInner({ message }: Props) {
             color: "var(--color-success)",
           }}
         >
-          {copyBtn}
+          {actions}
           {message.content}
         </div>
       </div>
@@ -143,7 +159,7 @@ function MessageBubbleInner({ message }: Props) {
           background: isUser ? "var(--color-primary)" : "var(--bg-secondary)",
         }}
       >
-        {copyBtn}
+        {actions}
         {isUser ? (
           <p className="whitespace-pre-wrap">{message.content}</p>
         ) : (
@@ -162,6 +178,10 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   return (
     prev.message.id === next.message.id &&
     prev.message.content === next.message.content &&
-    prev.message.role === next.message.role
+    prev.message.role === next.message.role &&
+    prev.message.seq === next.message.seq &&
+    prev.message.branchable === next.message.branchable &&
+    prev.branching === next.branching &&
+    prev.onBranch === next.onBranch
   );
 });

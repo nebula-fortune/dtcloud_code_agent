@@ -135,6 +135,12 @@ export function App() {
     if (await startNew()) setSessionRefreshKey((k) => k + 1);
   }, [startNew]);
 
+  const handleSessionBranched = useCallback((id: string) => {
+    setSession(id);
+    setSessionRefreshKey((key) => key + 1);
+    setNotice("已创建会话分支，原会话保持不变");
+  }, [setSession]);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -255,6 +261,7 @@ export function App() {
                   key={sessionId ?? "loading"}
                   sessionId={sessionId ?? ""}
                   onNewSession={startNew}
+                  onSessionBranched={handleSessionBranched}
                   draftRequest={draftRequest}
                   connected={connectionState === "connected" && !!sessionId}
                 />

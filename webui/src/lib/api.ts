@@ -1,7 +1,7 @@
 import type { Message, SessionSummary, StreamEvent } from "../types";
 
 interface HistoryResponse {
-  messages: Array<{ role: string; content: string }>;
+  messages: Array<{ seq: number; role: string; content: string; branchable: boolean }>;
 }
 
 const SESSION_HEADER = "X-Session-Id";
@@ -43,6 +43,19 @@ export async function newSession(): Promise<string> {
   return data.session_id as string;
 }
 
+/** 从一条已持久化历史消息创建独立会话分支。 */
+export async function branchSession(sessionId: string, throughSeq: number): Promise<string> {
+  const res = await fetch("/api/session/branch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
+    body: JSON.stringify({ through_seq: throughSeq }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { session_id?: string; error?: string };
+  if (!res.ok) throw new Error(data.error || `创建分支失败: HTTP ${res.status}`);
+  if (!data.session_id) throw new Error("创建分支失败：服务端未返回会话 ID");
+  return data.session_id;
+}
+
 /**
  * Fetch persisted session summaries merged with live runtime status.
  *
@@ -80,7 +93,13 @@ export async function fetchHistory(sessionId: string): Promise<Message[]> {
     for (const msg of data.messages || []) {
       const role = msg.role === "user" || msg.role === "assistant" ? msg.role : "tool";
       if (msg.content.trim()) {
-        messages.push({ role, content: msg.content, id: `h-${++id}` });
+        messages.push({
+          role,
+          content: msg.content,
+          id: `h-${++id}`,
+          seq: msg.seq,
+          branchable: msg.branchable,
+        });
       }
     }
     return messages;

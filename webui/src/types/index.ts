@@ -2,6 +2,9 @@ export interface Message {
   role: "user" | "assistant" | "tool";
   content: string;
   id: string;
+  /** 持久层消息序号；仅已保存的历史消息具备，可作为分支边界。 */
+  seq?: number;
+  branchable?: boolean;
 }
 
 export interface SessionSummary {

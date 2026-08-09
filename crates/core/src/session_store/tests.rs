@@ -97,6 +97,57 @@ fn session_exists_distinguishes_saved_and_unknown_ids() {
 }
 
 #[test]
+fn branch_session_copies_prefix_without_mutating_source() {
+    let _db = temp_db();
+    let source = format!("branch-source-{}", new_session_id());
+    append_message(&source, &Message::user("第一轮")).unwrap();
+    append_message(&source, &Message::assistant("第一轮回复")).unwrap();
+    append_message(&source, &Message::user("第二轮")).unwrap();
+    append_message(&source, &Message::assistant("第二轮回复")).unwrap();
+
+    let stored = load_session_with_seq(&source).unwrap();
+    let target = branch_session(&source, stored[2].seq).unwrap();
+
+    let source_messages = load_session(&source).unwrap();
+    let target_messages = load_session(&target).unwrap();
+    assert_eq!(source_messages.len(), 4);
+    assert_eq!(target_messages.len(), 3);
+    assert_eq!(target_messages[2].content, "第二轮");
+    assert_ne!(source, target);
+    delete_session(&source).unwrap();
+    delete_session(&target).unwrap();
+}
+
+#[test]
+fn branch_session_rejects_unknown_boundary() {
+    let _db = temp_db();
+    let source = format!("branch-missing-{}", new_session_id());
+    append_message(&source, &Message::user("存在的消息")).unwrap();
+
+    let error = branch_session(&source, 999).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(load_session(&source).unwrap().len(), 1);
+    delete_session(&source).unwrap();
+}
+
+#[test]
+fn branch_session_rejects_incomplete_tool_call_boundary() {
+    let _db = temp_db();
+    let source = format!("branch-tool-{}", new_session_id());
+    let mut assistant = Message::assistant("");
+    assistant.tool_calls.push(crate::message::ToolCall {
+        id: "call-1".to_string(),
+        name: "read_file".to_string(),
+        arguments: "{}".to_string(),
+    });
+    append_message(&source, &assistant).unwrap();
+
+    let error = branch_session(&source, 1).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    delete_session(&source).unwrap();
+}
+
+#[test]
 fn append_multiple_messages() {
     let _db = temp_db();
     let sid = format!("multi-{}", new_session_id());

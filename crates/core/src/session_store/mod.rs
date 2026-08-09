@@ -5,6 +5,7 @@
 
 use crate::message::Message;
 use crate::util::{atomic_write, dtcloud_data_dir};
+use rusqlite::OptionalExtension;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -477,20 +478,28 @@ pub fn append_messages_batch(items: &[(String, Message, String)]) -> std::io::Re
     Ok(())
 }
 
-/// Load all messages from a session, in order.
-pub fn load_session(id: &str) -> std::io::Result<Vec<Message>> {
+/// 带持久化序号的会话消息，供历史定位和会话分支使用。
+#[derive(Debug, Clone)]
+pub struct StoredMessage {
+    pub seq: i64,
+    pub message: Message,
+}
+
+/// 加载会话消息及其稳定持久化序号。
+pub fn load_session_with_seq(id: &str) -> std::io::Result<Vec<StoredMessage>> {
     with_db(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT role, content, tool_calls, tool_call_id, is_error
+            "SELECT seq, role, content, tool_calls, tool_call_id, is_error
              FROM sessions WHERE id = ?1 ORDER BY seq ASC",
         )?;
         let messages = stmt
             .query_map(rusqlite::params![id], |row| {
-                let role_str: String = row.get(0)?;
-                let content: String = row.get(1)?;
-                let tc_str: String = row.get(2)?;
-                let tcid: String = row.get::<_, String>(3).unwrap_or_default();
-                let err: i32 = row.get(4)?;
+                let seq: i64 = row.get(0)?;
+                let role_str: String = row.get(1)?;
+                let content: String = row.get(2)?;
+                let tc_str: String = row.get(3)?;
+                let tcid: String = row.get::<_, String>(4).unwrap_or_default();
+                let err: i32 = row.get(5)?;
 
                 let role = match role_str.as_str() {
                     "user" => crate::message::Role::User,
@@ -500,19 +509,93 @@ pub fn load_session(id: &str) -> std::io::Result<Vec<Message>> {
                 let tool_calls = serde_json::from_str(&tc_str).unwrap_or_default();
                 let tool_call_id = if tcid.is_empty() { None } else { Some(tcid) };
 
-                Ok(Message {
-                    role,
-                    content,
-                    tool_calls,
-                    tool_call_id,
-                    is_error: Some(err != 0),
-                    attachments: Vec::new(),
+                Ok(StoredMessage {
+                    seq,
+                    message: Message {
+                        role,
+                        content,
+                        tool_calls,
+                        tool_call_id,
+                        is_error: Some(err != 0),
+                        attachments: Vec::new(),
+                    },
                 })
             })?
-            .collect::<rusqlite::Result<Vec<Message>>>()?;
+            .collect::<rusqlite::Result<Vec<StoredMessage>>>()?;
         Ok(messages)
     })
     .map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+/// 按持久化顺序加载会话中的全部消息。
+pub fn load_session(id: &str) -> std::io::Result<Vec<Message>> {
+    load_session_with_seq(id).map(|messages| {
+        messages
+            .into_iter()
+            .map(|stored| stored.message)
+            .collect()
+    })
+}
+
+/// 从指定持久化消息创建独立会话，原会话保持不变。
+pub fn branch_session(source_id: &str, through_seq: i64) -> std::io::Result<String> {
+    if through_seq < 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "分支消息序号必须大于 0",
+        ));
+    }
+    let target_id = new_session_id();
+    with_db(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let boundary: Option<(String, String)> = tx
+            .query_row(
+                "SELECT role, tool_calls FROM sessions WHERE id = ?1 AND seq = ?2",
+                rusqlite::params![source_id, through_seq],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((role, tool_calls)) = boundary else {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        };
+        if role != "user" && role != "assistant" {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        if role == "assistant" && tool_calls != "[]" {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let copied = tx.execute(
+            "INSERT INTO sessions (
+                 id, seq, role, content, tool_calls, tool_call_id, is_error,
+                 created_at, updated_at, title, ai_named, model
+             )
+             SELECT ?1, seq, role, content, tool_calls, tool_call_id, is_error,
+                    datetime('now'), datetime('now'),
+                    CASE WHEN title = '' THEN '' ELSE title || ' · 分支' END,
+                    ai_named, model
+             FROM sessions
+             WHERE id = ?2 AND seq <= ?3
+             ORDER BY seq",
+            rusqlite::params![target_id, source_id, through_seq],
+        )?;
+        if copied == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        tx.commit()?;
+        Ok(())
+    })
+    .map_err(|error| match error.downcast_ref::<rusqlite::Error>() {
+        Some(rusqlite::Error::QueryReturnedNoRows) => std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "源会话或分支消息不存在",
+        ),
+        Some(rusqlite::Error::InvalidQuery) => std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "只能从完整的用户消息或助手回复创建分支",
+        ),
+        _ => std::io::Error::other(error.to_string()),
+    })?;
+    Ok(target_id)
 }
 
 /// Session metadata.

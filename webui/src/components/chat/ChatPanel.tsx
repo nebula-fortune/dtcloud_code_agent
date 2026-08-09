@@ -1,5 +1,6 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, useCallback } from "react";
 import { useChat } from "../../hooks/useChat";
+import { branchSession } from "../../lib/api";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
 import { Icon } from "../common/Icons";
@@ -7,6 +8,7 @@ import { Icon } from "../common/Icons";
 interface Props {
   sessionId: string;
   onNewSession: () => void;
+  onSessionBranched?: (sessionId: string) => void;
   draftRequest?: { id: number; text: string } | null;
   connected: boolean;
 }
@@ -18,7 +20,7 @@ const EXAMPLE_PROMPTS = [
   { icon: "skills", label: "审查代码", text: "审查最近的代码改动，重点检查缺陷、安全和性能风险。" },
 ] as const;
 
-export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: Props) {
+export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftRequest, connected }: Props) {
   const {
     messages,
     turnStatus,
@@ -39,6 +41,22 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
 
   const chatRef = useRef<HTMLDivElement>(null);
   const [followOutput, setFollowOutput] = useState(true);
+  const [branchingSeq, setBranchingSeq] = useState<number | null>(null);
+  const [branchError, setBranchError] = useState<string | null>(null);
+
+  const handleBranch = useCallback(async (seq: number) => {
+    if (!sessionId || branchingSeq !== null) return;
+    setBranchingSeq(seq);
+    setBranchError(null);
+    try {
+      const branchedSessionId = await branchSession(sessionId, seq);
+      onSessionBranched?.(branchedSessionId);
+    } catch (error) {
+      setBranchError(error instanceof Error ? error.message : "创建会话分支失败");
+    } finally {
+      setBranchingSeq(null);
+    }
+  }, [branchingSeq, onSessionBranched, sessionId]);
 
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   useEffect(() => {
@@ -77,9 +95,23 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
         </button>
       </div>
 
+      {branchError && (
+        <div className="branch-error" role="alert">
+          <span className="min-w-0 flex-1 truncate">{branchError}</span>
+          <button type="button" onClick={() => setBranchError(null)} aria-label="关闭分支错误">
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      )}
+
       <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto px-4 py-3 space-y-3" aria-live="polite" role="log">
         {messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} />
+          <MessageBubble
+            key={msg.id}
+            message={msg}
+            onBranch={msg.seq !== undefined && msg.branchable !== false ? handleBranch : undefined}
+            branching={branchingSeq === msg.seq}
+          />
         ))}
 
         {turnStatus !== null && (

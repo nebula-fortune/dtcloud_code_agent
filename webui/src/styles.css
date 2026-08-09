@@ -219,16 +219,23 @@ body {
 .md-code-copy:focus, .md-code-copy.copied { opacity: 1; }
 .md-code-copy:hover { color: var(--content-1); background: var(--bg-surface-3); }
 
-/* ── Whole-message copy button (user / assistant / tool 气泡) ──
-   悬浮在气泡右上角;hover 整个气泡时才出现,避免抢正文焦点影响文本选中。
-   user 气泡右侧靠边,所以复制按钮放左上角,避免溢出聊天区。 */
-.msg-copy-btn {
+/* ── 消息操作区：复制 / 从此处分支 ── */
+.msg-actions {
   position: absolute;
   top: 6px;
   right: 6px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+.msg-action-btn {
+  display: inline-flex;
+  width: 24px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
   padding: 2px 6px;
   border-radius: 4px;
   border: 1px solid var(--border-1);
@@ -238,27 +245,39 @@ body {
   font-family: var(--font-sans);
   line-height: 1;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-default),
-              color var(--duration-fast) var(--ease-default),
+  transition: color var(--duration-fast) var(--ease-default),
               background var(--duration-fast) var(--ease-default),
               border-color var(--duration-fast) var(--ease-default);
 }
-.msg-bubble:hover .msg-copy-btn,
-.msg-copy-btn:focus,
-.msg-copy-btn:focus-visible,
-.msg-copy-btn.copied { opacity: 1; }
-.msg-copy-btn:hover {
+.msg-bubble:hover .msg-actions,
+.msg-actions:focus-within { opacity: 1; }
+.msg-action-btn:hover:not(:disabled) {
   color: var(--content-1);
   background: var(--bg-surface-3);
   border-color: var(--border-2);
 }
-.msg-copy-btn.copied {
+.msg-action-btn:disabled { cursor: wait; opacity: 0.7; }
+.msg-action-btn.copied {
   color: var(--color-success);
   border-color: var(--color-success);
 }
-/* 用户消息气泡靠右,把按钮放到左上角避免被裁。 */
-.msg-bubble.flex.justify-end > .msg-copy-btn { right: auto; left: 6px; }
+.branch-error {
+  display: flex;
+  min-height: 30px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-danger) 35%, var(--border-1));
+  background: color-mix(in srgb, var(--color-danger) 10%, var(--bg-surface-2));
+  padding: 5px 12px;
+  color: var(--color-danger);
+  font-size: 11px;
+}
+.branch-error button { flex: none; padding: 3px; }
+
+@media (hover: none) {
+  .msg-actions { opacity: 1; }
+}
 
 /* ── Scrollbar ── */
 ::-webkit-scrollbar { width: 8px; height: 8px; }

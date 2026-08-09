@@ -1,12 +1,14 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "./ChatPanel";
 import { useChat } from "../../hooks/useChat";
+import { branchSession } from "../../lib/api";
 
 // Module-level mock; per-test return value is set in `beforeEach` so the
 // shared ChatPanel structure (scrolling) and the new queue preview tests
 // can each pin a different `useChat` snapshot.
 vi.mock("../../hooks/useChat");
+vi.mock("../../lib/api", () => ({ branchSession: vi.fn() }));
 
 describe("ChatPanel", () => {
   beforeEach(() => {
@@ -109,6 +111,41 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试上一轮" }));
 
     expect(retryLastTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("branches from a persisted historical message and switches sessions", async () => {
+    const onSessionBranched = vi.fn();
+    vi.mocked(branchSession).mockResolvedValue("branch-session");
+    vi.mocked(useChat).mockReturnValue({
+      messages: [{ id: "history-1", seq: 4, branchable: true, role: "assistant", content: "可分支回复" }],
+      turnStatus: null,
+      turnSummary: null,
+      streaming: false,
+      streamingContent: "",
+      toolAnnotations: [],
+      activeTool: null,
+      reasoning: "",
+      elapsed: 0,
+      formatElapsed: () => "00:00",
+      pendingQueue: [],
+      removeFromQueue: vi.fn(),
+      retryLastTurn: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(
+      <ChatPanel
+        sessionId="source-session"
+        onNewSession={vi.fn()}
+        onSessionBranched={onSessionBranched}
+        connected
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "从此处分支" }));
+
+    await waitFor(() => expect(branchSession).toHaveBeenCalledWith("source-session", 4));
+    expect(onSessionBranched).toHaveBeenCalledWith("branch-session");
   });
 
   it("renders changed files and test commands in the turn summary", () => {

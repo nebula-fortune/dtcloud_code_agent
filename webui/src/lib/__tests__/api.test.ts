@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamEvent } from "../../types";
-import { fetchSessions, streamChat } from "../api";
+import { branchSession, fetchHistory, fetchSessions, streamChat } from "../api";
 
 /** Build a fake fetch Response whose body streams the given SSE chunks. */
 function sseResponse(...chunks: string[]): Response {
@@ -170,5 +170,39 @@ describe("fetchSessions", () => {
       turnCount: 2,
       recoveryPoint: "继续运行测试",
     }]);
+  });
+});
+
+describe("session branching", () => {
+  it("preserves stable history sequence metadata", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        messages: [{ seq: 7, role: "assistant", content: "已完成", branchable: true }],
+      }),
+    }));
+
+    await expect(fetchHistory("source")).resolves.toEqual([{
+      id: "h-1",
+      seq: 7,
+      role: "assistant",
+      content: "已完成",
+      branchable: true,
+    }]);
+  });
+
+  it("creates a branch through the selected persisted sequence", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ session_id: "branch-1" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(branchSession("source-1", 7)).resolves.toBe("branch-1");
+    expect(fetchMock).toHaveBeenCalledWith("/api/session/branch", expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({ "X-Session-Id": "source-1" }),
+      body: JSON.stringify({ through_seq: 7 }),
+    }));
   });
 });
