@@ -22,6 +22,7 @@ export function UnsavedChangesDialog({ fileName, saving = false, onResult }: Pro
   savingRef.current = saving;
 
   useEffect(() => {
+    const previousFocus = previousFocusRef.current;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !savingRef.current) {
         event.preventDefault();
@@ -44,7 +45,7 @@ export function UnsavedChangesDialog({ fileName, saving = false, onResult }: Pro
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      previousFocusRef.current?.focus();
+      previousFocus?.focus();
     };
   }, []);
 

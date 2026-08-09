@@ -70,7 +70,6 @@ export function DTCloudPanel() {
     setLoading(false);
   };
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
   useEffect(() => {
     loadModules();
     loadEnv();
