@@ -225,6 +225,27 @@ describe("useChat reasoning coalescing", () => {
     expect(result.current.messages[result.current.messages.length - 1]?.content).toContain("响应流意外中断");
   });
 
+  it("retries the previous request after a failed turn", async () => {
+    async function* mockStream() {
+      yield { type: "error" as const, data: "temporary failure" };
+    }
+    const streamChatMock = streamChat as unknown as ReturnType<typeof vi.fn>;
+    streamChatMock.mockClear();
+    streamChatMock.mockImplementation(() => mockStream());
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    await act(async () => {
+      await result.current.send("inspect failure");
+    });
+    act(() => {
+      result.current.retryLastTurn();
+      result.current.retryLastTurn();
+    });
+
+    await waitFor(() => expect(streamChat).toHaveBeenCalledTimes(2));
+    expect(streamChat).toHaveBeenNthCalledWith(2, "test-sid", "inspect failure", expect.any(AbortSignal));
+  });
+
   it("stop() commits buffered reasoning before resetting buffers", async () => {
     let release: () => void = () => {};
     const released = new Promise<void>((r) => { release = r; });

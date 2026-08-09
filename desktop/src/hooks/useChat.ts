@@ -47,7 +47,8 @@ export function useChat() {
   // 卸载标志：rAF 回调在卸载后才触发时直接 no-op，避免对游离实例 setState。
   const isMountedRef = useRef(true);
   const pendingQueueRef = useRef<string[]>([]);
-  const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
+  const sendRef = useRef<(text: string, contextFiles?: string[]) => Promise<void>>(async () => {});
+  const lastRequestRef = useRef<{ text: string; contextFiles?: string[] } | null>(null);
 
   useEffect(() => {
     pendingQueueRef.current = pendingQueue;
@@ -348,6 +349,10 @@ export function useChat() {
         }
       }
 
+      lastRequestRef.current = {
+        text,
+        contextFiles: contextFiles ? [...contextFiles] : undefined,
+      };
       setTurnStatus("running");
       streamingRef.current = true;
       cancelPendingFlush();
@@ -484,6 +489,12 @@ export function useChat() {
     });
   }, []);
 
+  const retryLastTurn = useCallback(() => {
+    const request = lastRequestRef.current;
+    if (turnStatus !== "failed" || !request || streamingRef.current || sendingRef.current) return;
+    void sendRef.current(request.text, request.contextFiles);
+  }, [turnStatus]);
+
   // stop：从 assistantTextRef 读取最新流式文本（不依赖 currentAssistant 闭包）。
   const stop = useCallback(async () => {
     await tauriChatCancel().catch(() => {});
@@ -503,6 +514,7 @@ export function useChat() {
     formatElapsed,
     pendingQueue,
     removeFromQueue,
+    retryLastTurn,
     send,
     stop,
   };

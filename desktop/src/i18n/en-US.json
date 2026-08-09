@@ -123,6 +123,7 @@
       "duration": "{{duration}}"
     },
     "cancelled": "*[cancelled]*",
+    "retry": "Retry last turn",
     "errorPrefix": "Error: {{error}}",
     "readFileFailed": "(read failed)",
     "queue": {

@@ -165,6 +165,25 @@ describe("useChat - 流式消息合并", () => {
     })]);
   });
 
+  it("失败后可以重新提交上一轮原始请求", async () => {
+    const { result } = renderHook(() => useChat());
+
+    await act(async () => {
+      await result.current.send("检查失败原因");
+    });
+    act(() => {
+      capturedChatHandler!({ event_type: "error", data: "temporary failure" });
+    });
+    act(() => {
+      result.current.retryLastTurn();
+      result.current.retryLastTurn();
+    });
+
+    await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "检查失败原因");
+    expect(result.current.turnStatus).toBe("running");
+  });
+
   it("按 call id 原位更新工具结果并保留耗时与错误摘要", async () => {
     const now = vi.spyOn(Date, "now");
     now.mockReturnValueOnce(1_000);

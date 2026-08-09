@@ -123,6 +123,7 @@
       "duration": "耗时 {{duration}}"
     },
     "cancelled": "*[已取消]*",
+    "retry": "重试上一轮",
     "errorPrefix": "错误: {{error}}",
     "readFileFailed": "(读取失败)",
     "queue": {

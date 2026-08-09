@@ -28,6 +28,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     formatElapsed,
     pendingQueue,
     removeFromQueue,
+    retryLastTurn,
     send,
     stop,
   } = useChat();
@@ -95,6 +96,18 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
                   <span>{streaming
                     ? t("chat.thinking", { time: formatElapsed(elapsed) })
                     : t(`chat.turnStatus.${turnStatus}`, { time: formatElapsed(elapsed) })}</span>
+                  {turnStatus === "failed" && (
+                    <button
+                      type="button"
+                      onClick={retryLastTurn}
+                      className="ml-auto inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-content hover:border-primary hover:text-primary"
+                      aria-label={t("chat.retry")}
+                      title={t("chat.retry")}
+                    >
+                      <Icon name="refresh" size={12} />
+                      {t("chat.retry")}
+                    </button>
+                  )}
                 </div>}
 
                 {/* 思考过程（可折叠） */}

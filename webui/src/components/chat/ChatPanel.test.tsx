@@ -22,6 +22,7 @@ describe("ChatPanel", () => {
       formatElapsed: () => "00:01",
       pendingQueue: [],
       removeFromQueue: vi.fn(),
+      retryLastTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -59,6 +60,7 @@ describe("ChatPanel", () => {
       formatElapsed: () => "00:01",
       pendingQueue: ["alpha", "beta"],
       removeFromQueue,
+      retryLastTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -79,5 +81,30 @@ describe("ChatPanel", () => {
   it("does not render the queued-messages preview when the queue is empty", () => {
     render(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
     expect(screen.queryByLabelText(/已排队等待发送的消息/)).toBeNull();
+  });
+
+  it("offers retry for a failed turn", () => {
+    const retryLastTurn = vi.fn();
+    vi.mocked(useChat).mockReturnValue({
+      messages: [],
+      turnStatus: "failed",
+      streaming: false,
+      streamingContent: "",
+      toolAnnotations: [],
+      activeTool: null,
+      reasoning: "",
+      elapsed: 3,
+      formatElapsed: () => "00:03",
+      pendingQueue: [],
+      removeFromQueue: vi.fn(),
+      retryLastTurn,
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+    fireEvent.click(screen.getByRole("button", { name: "重试上一轮" }));
+
+    expect(retryLastTurn).toHaveBeenCalledTimes(1);
   });
 });

@@ -7,9 +7,11 @@ vi.mock("../../hooks/useChat");
 
 describe("ChatPanel queue preview", () => {
   const removeFromQueue = vi.fn();
+  const retryLastTurn = vi.fn();
 
   beforeEach(() => {
     removeFromQueue.mockReset();
+    retryLastTurn.mockReset();
     vi.mocked(useChat).mockReturnValue({
       messages: [],
       turnStatus: "running",
@@ -21,6 +23,7 @@ describe("ChatPanel queue preview", () => {
       formatElapsed: () => "00:02",
       pendingQueue: ["检查 API", "运行测试"],
       removeFromQueue,
+      retryLastTurn,
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -57,6 +60,7 @@ describe("ChatPanel queue preview", () => {
       formatElapsed: () => "00:00",
       pendingQueue: [],
       removeFromQueue,
+      retryLastTurn,
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -67,5 +71,7 @@ describe("ChatPanel queue preview", () => {
     expect(screen.getByText("1.5 s")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("2 tests failed");
     expect(screen.getAllByText("cargo test")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "chat.retry" }));
+    expect(retryLastTurn).toHaveBeenCalledTimes(1);
   });
 });

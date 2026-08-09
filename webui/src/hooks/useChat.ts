@@ -105,6 +105,8 @@ export function useChat(sessionId: string) {
   // the slot) and the binding-update effect sits next to `send` further
   // down — that's the only point where `send` is in scope.
   const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
+  const lastRequestRef = useRef<string | null>(null);
+  const dispatchingRef = useRef(false);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -302,6 +304,9 @@ export function useChat(sessionId: string) {
         setPendingQueue((prev) => [...prev, trimmed]);
         return;
       }
+      if (dispatchingRef.current) return;
+      dispatchingRef.current = true;
+      lastRequestRef.current = text;
 
       const userMsg: Message = {
         role: "user",
@@ -435,6 +440,7 @@ export function useChat(sessionId: string) {
         abortRef.current = null;
         stopTimer();
       } finally {
+        dispatchingRef.current = false;
         resetStreamingBuffers();
         setStreamingContent("");
         annotationsRef.current = [];
@@ -509,6 +515,12 @@ export function useChat(sessionId: string) {
     setPendingQueue((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
+  const retryLastTurn = useCallback(() => {
+    const request = lastRequestRef.current;
+    if (turnStatus !== "failed" || !request || dispatchingRef.current) return;
+    void sendRef.current(request);
+  }, [turnStatus]);
+
   return {
     messages,
     turnStatus,
@@ -521,6 +533,7 @@ export function useChat(sessionId: string) {
     formatElapsed,
     pendingQueue,
     removeFromQueue,
+    retryLastTurn,
     send,
     stop,
   };

@@ -31,6 +31,7 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
     formatElapsed,
     pendingQueue,
     removeFromQueue,
+    retryLastTurn,
     send,
     stop,
   } = useChat(sessionId);
@@ -100,6 +101,18 @@ export function ChatPanel({ sessionId, onNewSession, draftRequest, connected }: 
                     ? `思考中 · ${formatElapsed(elapsed)}`
                     : `${turnStatus === "completed" ? "已完成" : turnStatus === "cancelled" ? "已取消" : "执行失败"} · ${formatElapsed(elapsed)}`}
               </span>
+              {turnStatus === "failed" && (
+                <button
+                  type="button"
+                  onClick={retryLastTurn}
+                  className="ml-auto inline-flex items-center gap-1 rounded border border-border-1 px-2 py-1 text-content-3 hover:border-brand hover:text-content"
+                  aria-label="重试上一轮"
+                  title="重试上一轮"
+                >
+                  <Icon name="refresh" size={12} />
+                  重试
+                </button>
+              )}
             </div>
             {toolAnnotations.length > 0 && (
               <details className="tool-timeline" open={toolAnnotations.some((item) => item.success === false)}>
