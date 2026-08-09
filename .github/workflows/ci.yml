@@ -75,7 +75,7 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Install dependencies (root workspace)
-        run: npm ci || npm install
+        run: npm ci
       - name: Lint
         run: npm run lint --workspace ${{ matrix.app }}
       - name: Typecheck & Build
