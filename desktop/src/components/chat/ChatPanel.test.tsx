@@ -16,6 +16,7 @@ describe("ChatPanel queue preview", () => {
       messages: [],
       turnStatus: "running",
       turnSummary: null,
+      planArtifact: null,
       streaming: true,
       currentAssistant: "",
       reasoning: "",
@@ -25,6 +26,7 @@ describe("ChatPanel queue preview", () => {
       pendingQueue: ["检查 API", "运行测试"],
       removeFromQueue,
       retryLastTurn,
+      applyPlan: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -47,6 +49,7 @@ describe("ChatPanel queue preview", () => {
       messages: [],
       turnStatus: "failed",
       turnSummary: null,
+      planArtifact: null,
       streaming: false,
       currentAssistant: "",
       reasoning: "",
@@ -63,6 +66,7 @@ describe("ChatPanel queue preview", () => {
       pendingQueue: [],
       removeFromQueue,
       retryLastTurn,
+      applyPlan: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -92,6 +96,7 @@ describe("ChatPanel queue preview", () => {
         files_changed: ["src/agent.rs"],
         commands: [{ command: "cargo test -p core", success: true, is_test: true }],
       },
+      planArtifact: null,
       streaming: false,
       currentAssistant: "",
       reasoning: "",
@@ -101,6 +106,7 @@ describe("ChatPanel queue preview", () => {
       pendingQueue: [],
       removeFromQueue,
       retryLastTurn,
+      applyPlan: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -117,5 +123,37 @@ describe("ChatPanel queue preview", () => {
     expect(onOpenChangeView).toHaveBeenNthCalledWith(1, "diff", ["src/agent.rs"]);
     expect(onOpenChangeView).toHaveBeenNthCalledWith(2, "review", ["src/agent.rs"]);
     expect(onOpenChangeView).toHaveBeenNthCalledWith(3, "git", ["src/agent.rs"]);
+  });
+
+  it("reviews and applies a fresh plan handoff", () => {
+    const applyPlan = vi.fn();
+    vi.mocked(useChat).mockReturnValue({
+      messages: [],
+      turnStatus: "completed",
+      turnSummary: null,
+      planArtifact: {
+        content: "## 方案\n修改 src/app.ts 并运行测试",
+        workspaceFingerprint: "baseline",
+        createdAt: 1,
+        status: "ready",
+      },
+      streaming: false,
+      currentAssistant: "",
+      reasoning: "",
+      toolAnnotations: [],
+      elapsed: 0,
+      formatElapsed: () => "00:00",
+      pendingQueue: [],
+      removeFromQueue,
+      retryLastTurn,
+      applyPlan,
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel mode="plan" />);
+    expect(screen.getByRole("region", { name: "chat.plan.handoffAria" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "chat.plan.apply" }));
+    expect(applyPlan).toHaveBeenCalledTimes(1);
   });
 });

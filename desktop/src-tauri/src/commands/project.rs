@@ -1,5 +1,9 @@
 //! 项目环境命令。
 
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::process::Command;
+
 /// 获取当前工作目录（用于 # 上下文引用）。
 #[tauri::command]
 pub async fn get_project_path() -> Result<String, String> {
@@ -24,6 +28,68 @@ pub async fn set_project_path(path: String) -> Result<String, String> {
         .map_err(|e| format!("解析路径失败 {path}: {e}"))?;
     std::env::set_current_dir(&canonical).map_err(|e| format!("切换工作目录失败: {e}"))?;
     Ok(canonical.display().to_string())
+}
+
+/// 生成当前工作区的内容指纹，供 Plan -> Build 交接前检测上下文是否过期。
+///
+/// Git 仓库以 HEAD、完整状态和相对 HEAD 的二进制 diff 为主体；未跟踪文件额外
+/// 哈希内容，避免文件名和大小不变时漏检。非 Git 目录返回明确错误，不让调用方
+/// 在无法证明上下文一致时继续写入。
+#[tauri::command]
+pub async fn workspace_fingerprint() -> Result<String, String> {
+    tokio::task::spawn_blocking(|| {
+        let root = std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
+        workspace_fingerprint_at(&root)
+    })
+    .await
+    .map_err(|e| format!("计算工作区指纹失败: {e}"))?
+}
+
+pub(crate) fn workspace_fingerprint_at(root: &Path) -> Result<String, String> {
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("无法运行 git: {e}"))
+    };
+
+    let inside = git(&["rev-parse", "--is-inside-work-tree"])?;
+    if !inside.status.success() || inside.stdout != b"true\n" {
+        return Err("当前目录不是 Git 工作区，无法安全应用计划".into());
+    }
+
+    let head = git(&["rev-parse", "--verify", "HEAD"])?;
+    let status = git(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let unstaged = git(&["diff", "--binary", "--"])?;
+    let staged = git(&["diff", "--cached", "--binary", "--"])?;
+    if !status.status.success() || !unstaged.status.success() || !staged.status.success() {
+        return Err("读取 Git 工作区状态失败".into());
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"dtcloud-plan-workspace-v1\0");
+    hasher.update(&head.stdout);
+    hasher.update(&status.stdout);
+    hasher.update(&unstaged.stdout);
+    hasher.update(&staged.stdout);
+
+    for entry in status.stdout.split(|byte| *byte == 0) {
+        if !entry.starts_with(b"?? ") {
+            continue;
+        }
+        let relative = String::from_utf8_lossy(&entry[3..]);
+        let path = root.join(relative.as_ref());
+        if path.is_file() {
+            let content = std::fs::read(&path)
+                .map_err(|e| format!("读取未跟踪文件 {} 失败: {e}", path.display()))?;
+            hasher.update(relative.as_bytes());
+            hasher.update([0]);
+            hasher.update(content);
+        }
+    }
+
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// 检查 DTCloud 环境状态（PostgreSQL + 框架 + venv）。
@@ -176,5 +242,24 @@ mod tests {
         let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").to_string();
         let err = set_project_path(manifest).await.unwrap_err();
         assert!(err.contains("不是目录"));
+    }
+
+    #[test]
+    fn workspace_fingerprint_detects_same_size_untracked_content_change() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let init = Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(tmp.path())
+            .status()
+            .unwrap();
+        assert!(init.success());
+
+        let file = tmp.path().join("draft.txt");
+        std::fs::write(&file, "alpha").unwrap();
+        let before = workspace_fingerprint_at(tmp.path()).unwrap();
+        std::fs::write(&file, "bravo").unwrap();
+        let after = workspace_fingerprint_at(tmp.path()).unwrap();
+
+        assert_ne!(before, after);
     }
 }

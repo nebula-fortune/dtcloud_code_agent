@@ -4,10 +4,13 @@ import { useChat } from "../../hooks/useChat";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
 import { Icon } from "../common/Icons";
+import type { AppMode } from "../../types";
 
 interface ChatPanelProps {
   onSendReady?: (send: (msg: string) => void) => void;
   onOpenChangeView?: (view: ChangeView, files: string[]) => void;
+  mode?: AppMode;
+  onModeChange?: (mode: AppMode) => void;
 }
 
 export type ChangeView = "diff" | "review" | "git";
@@ -19,7 +22,7 @@ function formatToolDuration(durationMs: number): string {
 }
 
 export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelProps>(
-  function ChatPanel({ onSendReady, onOpenChangeView }, ref) {
+  function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onModeChange }, ref) {
   const {
     messages,
     turnStatus,
@@ -28,14 +31,16 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     reasoning,
     toolAnnotations,
     turnSummary,
+    planArtifact,
     elapsed,
     formatElapsed,
     pendingQueue,
     removeFromQueue,
     retryLastTurn,
+    applyPlan,
     send,
     stop,
-  } = useChat();
+  } = useChat(mode, onModeChange);
   const { t } = useTranslation();
 
   const chatRef = useRef<HTMLDivElement>(null);
@@ -86,6 +91,41 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
         {messages.map((msg) => (
           <MessageBubble key={msg.id} message={msg} />
         ))}
+
+        {planArtifact && (
+          <section className="mx-0.5 border-y border-border py-2 text-xs" aria-label={t("chat.plan.handoffAria")}>
+            <div className="flex items-start gap-2">
+              <Icon name="tasks" size={14} className="mt-0.5 shrink-0 text-primary" />
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-content">{t("chat.plan.handoffTitle")}</div>
+                <div className="mt-0.5 text-muted">
+                  {planArtifact.status === "stale"
+                    ? t("chat.plan.stale")
+                    : planArtifact.status === "applying"
+                      ? t("chat.plan.applying")
+                      : planArtifact.status === "applied"
+                        ? t("chat.plan.applied")
+                      : t("chat.plan.ready")}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void applyPlan()}
+                disabled={streaming || planArtifact.status !== "ready"}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-primary px-2 py-1 text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Icon name="play" size={12} />
+                {t("chat.plan.apply")}
+              </button>
+            </div>
+            <details className="mt-2 pl-[22px]">
+              <summary className="cursor-pointer select-none text-muted hover:text-content">{t("chat.plan.review")}</summary>
+              <div className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words border-l border-border pl-2 text-content-2">
+                {planArtifact.content}
+              </div>
+            </details>
+          </section>
+        )}
 
         {(turnStatus !== null || toolAnnotations.length > 0 || turnSummary !== null) && (
           <div className="flex flex-col gap-2">

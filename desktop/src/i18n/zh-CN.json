@@ -124,6 +124,18 @@
     },
     "cancelled": "*[已取消]*",
     "retry": "重试上一轮",
+    "plan": {
+      "handoffAria": "计划到构建交接",
+      "handoffTitle": "计划已可审阅",
+      "ready": "工作区基线已锁定，可安全交给构建模式执行",
+      "stale": "工作区已变化，此计划已过期，请在规划模式重新生成",
+      "applying": "正在切换到构建模式并应用计划",
+      "applied": "计划已交给构建模式执行完成",
+      "review": "审阅完整计划",
+      "apply": "应用计划",
+      "snapshotFailed": "无法建立计划基线：{{error}}",
+      "applyPrompt": "按下面已经审阅的计划开始实现。执行前重新核对当前代码，完成后运行相关验证并汇报变更："
+    },
     "summary": {
       "title": "本轮摘要",
       "overview": "{{files}} 文件 · {{commands}} 命令 · {{tests}} 测试 · {{tokens}} tokens",

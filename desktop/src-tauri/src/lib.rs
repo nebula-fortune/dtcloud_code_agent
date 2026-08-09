@@ -45,6 +45,7 @@ pub fn run() {
             commands::search_files,
             commands::get_project_path,
             commands::set_project_path,
+            commands::workspace_fingerprint,
             // AI 聊天
             commands::chat_send,
             commands::chat_cancel,

@@ -65,8 +65,18 @@ export const tauriSetProjectPath = (path: string) =>
   invoke<string>("set_project_path", { path });
 
 // ── Chat ──
-export const tauriChatSend = (message: string) =>
-  invoke<void>("chat_send", { message });
+export const tauriChatSend = (
+  message: string,
+  mode: "build" | "plan" = "build",
+  expectedWorkspaceFingerprint?: string,
+) => invoke<void>("chat_send", {
+  message,
+  mode,
+  expectedWorkspaceFingerprint: expectedWorkspaceFingerprint ?? null,
+});
+
+export const tauriWorkspaceFingerprint = () =>
+  invoke<string>("workspace_fingerprint");
 
 export const tauriChatCancel = () =>
   invoke<void>("chat_cancel");

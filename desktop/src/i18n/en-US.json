@@ -124,6 +124,18 @@
     },
     "cancelled": "*[cancelled]*",
     "retry": "Retry last turn",
+    "plan": {
+      "handoffAria": "Plan to build handoff",
+      "handoffTitle": "Plan ready for review",
+      "ready": "Workspace baseline locked; ready to hand off to Build mode",
+      "stale": "The workspace changed and this plan is stale. Recreate it in Plan mode",
+      "applying": "Switching to Build mode and applying the plan",
+      "applied": "The plan has been completed in Build mode",
+      "review": "Review full plan",
+      "apply": "Apply plan",
+      "snapshotFailed": "Could not create a plan baseline: {{error}}",
+      "applyPrompt": "Implement the reviewed plan below. Recheck the current code before editing, run the relevant verification, and report the changes when finished:"
+    },
     "summary": {
       "title": "Turn summary",
       "overview": "{{files}} files · {{commands}} commands · {{tests}} tests · {{tokens}} tokens",

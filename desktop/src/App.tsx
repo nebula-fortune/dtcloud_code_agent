@@ -510,6 +510,8 @@ function AppContent() {
               <ChatPanel
                 onSendReady={handleSendReady}
                 onOpenChangeView={handleOpenChangeView}
+                mode={mode}
+                onModeChange={setMode}
               />
             </ErrorBoundary>
           </aside>

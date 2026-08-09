@@ -18,6 +18,13 @@ export type { TurnCommand, TurnSummary } from "@dtcloud/shared-ui/types/turn";
 
 export type AppMode = "build" | "plan";
 
+export interface PlanArtifact {
+  content: string;
+  workspaceFingerprint: string;
+  createdAt: number;
+  status: "ready" | "stale" | "applying" | "applied";
+}
+
 export type SidebarPanel =
   | "explorer"
   | "search"

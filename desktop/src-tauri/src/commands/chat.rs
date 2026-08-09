@@ -57,7 +57,21 @@ pub async fn chat_send(
     app: AppHandle,
     state: State<'_, AppState>,
     message: String,
+    mode: Option<String>,
+    expected_workspace_fingerprint: Option<String>,
 ) -> Result<(), String> {
+    let plan_mode = match mode.as_deref().unwrap_or("build") {
+        "build" => false,
+        "plan" => true,
+        other => return Err(format!("不支持的聊天模式: {other}")),
+    };
+    if let Some(expected) = expected_workspace_fingerprint {
+        let root = std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
+        let current = super::project::workspace_fingerprint_at(&root)?;
+        if current != expected {
+            return Err("计划上下文已过期：工作区在规划后发生了变化，请重新规划后再应用".into());
+        }
+    }
     // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
     let preview: String = message.chars().take(50).collect();
     eprintln!("[chat_send] 收到消息: {preview}");
@@ -276,6 +290,17 @@ pub async fn chat_send(
         .await
         .clone()
         .ok_or("registry 未初始化")?;
+    let registry = if plan_mode {
+        let mut read_only = dtcloud_code_core::tool::Registry::new();
+        for tool in registry.list() {
+            if is_plan_read_only_tool(tool.name()) {
+                read_only.register(Arc::clone(tool));
+            }
+        }
+        Arc::new(read_only)
+    } else {
+        registry
+    };
     let session_id = state.session_id.lock().await.clone();
 
     eprintln!("[chat_send] provider/model = {}", provider.model());
@@ -297,6 +322,14 @@ pub async fn chat_send(
     if let Some(ctx) = dtcloud_code_core::dtcloud::build_dtcloud_context() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
+    }
+    if plan_mode {
+        system_prompt.push_str(
+            "\n\n# Desktop Plan Mode\n\
+             当前轮次是严格只读规划。只能探查和分析，不能修改文件、执行命令、调用子代理或外部 MCP。\
+             最终回复必须是一份可直接审阅和执行的 Markdown 计划，包含目标、现状、实施步骤（写明文件路径）和验证方法。\
+             不要尝试落盘计划；Desktop 会把最终回复保存为可审阅的 Plan -> Build 交接产物。",
+        );
     }
 
     // 读当前 provider 配置：把 context_window（接自动压缩链）和 thinking（接
@@ -344,7 +377,13 @@ pub async fn chat_send(
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| ".".into());
-    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
+    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]).with_mode(
+        if plan_mode {
+            dtcloud_code_permission::SandboxMode::ReadOnly
+        } else {
+            dtcloud_code_permission::SandboxMode::WorkspaceWrite
+        },
+    );
     agent = agent.with_sandbox(Some(Arc::new(sandbox)));
 
     // 启动事件转发（并行于 agent.run）
@@ -395,6 +434,29 @@ pub async fn chat_send(
             Ok(())
         }
     }
+}
+
+fn is_plan_read_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "ls"
+            | "glob"
+            | "grep"
+            | "read_image"
+            | "list_symbols"
+            | "read_symbol"
+            | "find_references"
+            | "trace_callers"
+            | "trace_callees"
+            | "trace_chain"
+            | "blast_radius"
+            | "file_deps"
+            | "repo_map"
+            | "lsp_query"
+            | "web_search"
+            | "web_fetch"
+    )
 }
 
 /// 取消当前 AI 对话：触发 chat_send 存入 AppState 的取消令牌，
@@ -471,5 +533,27 @@ mod tests {
         assert_eq!(payload["files_changed"][0], "src/agent.rs");
         assert_eq!(payload["commands"][0]["is_test"], true);
         assert_eq!(payload["prompt_tokens"], 800);
+    }
+
+    #[test]
+    fn plan_registry_allowlist_rejects_every_write_surface() {
+        for name in [
+            "write_file",
+            "edit_file",
+            "move_file",
+            "bash",
+            "apply_patch",
+            "search_replace",
+            "subagent",
+            "memory_remember",
+            "mcp_custom_tool",
+        ] {
+            assert!(
+                !is_plan_read_only_tool(name),
+                "{name} must be hidden in plan mode"
+            );
+        }
+        assert!(is_plan_read_only_tool("read_file"));
+        assert!(is_plan_read_only_tool("find_references"));
     }
 }

@@ -11,6 +11,7 @@ type ChatHandler = (event: { event_type: string; data: string }) => void;
 let capturedChatHandler: ChatHandler | null = null;
 let chatSendMock: ReturnType<typeof vi.fn>;
 let chatCancelMock: ReturnType<typeof vi.fn>;
+let workspaceFingerprintMock: ReturnType<typeof vi.fn>;
 
 vi.mock("../../lib/tauri", () => ({
   tauriChatSend: (...args: unknown[]) => chatSendMock(...args),
@@ -29,6 +30,7 @@ vi.mock("../../lib/tauri", () => ({
   // 本地问答库：默认未命中（让消息走 tauriChatSend），命中测试由 qaLookupMock 控制
   tauriQaLookup: (q: string) => qaLookupMock(q),
   tauriQaRecordPending: async () => undefined,
+  tauriWorkspaceFingerprint: (...args: unknown[]) => workspaceFingerprintMock(...args),
 }));
 
 import { useChat } from "../useChat";
@@ -37,6 +39,7 @@ beforeEach(() => {
   capturedChatHandler = null;
   chatSendMock = vi.fn(async () => undefined);
   chatCancelMock = vi.fn(async () => undefined);
+  workspaceFingerprintMock = vi.fn(async () => "workspace-v1");
   // 重置问答库 mock：默认未命中
   qaLookupMock.mockReset();
   qaLookupMock.mockResolvedValue(null);
@@ -102,7 +105,7 @@ describe("useChat - 流式消息合并", () => {
       // send 内部会注册 onChatEvent handler
       await result.current.send("你好");
     });
-    expect(chatSendMock).toHaveBeenCalledWith("你好");
+    expect(chatSendMock).toHaveBeenCalledWith("你好", "build", undefined);
 
     // 模拟后端推送 text 片段
     expect(capturedChatHandler).not.toBeNull();
@@ -204,7 +207,7 @@ describe("useChat - 流式消息合并", () => {
     });
 
     await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
-    expect(chatSendMock).toHaveBeenNthCalledWith(2, "检查失败原因");
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "检查失败原因", "build", undefined);
     expect(result.current.turnStatus).toBe("running");
   });
 
@@ -344,7 +347,7 @@ describe("useChat - 连续消息队列", () => {
     });
 
     await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
-    expect(chatSendMock).toHaveBeenNthCalledWith(2, "第二条");
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "第二条", "build", undefined);
     expect(result.current.pendingQueue).toEqual(["第三条"]);
   });
 
@@ -374,7 +377,74 @@ describe("useChat - 连续消息队列", () => {
     });
 
     await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
-    expect(chatSendMock).toHaveBeenNthCalledWith(2, "命令后的任务");
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "命令后的任务", "build", undefined);
     expect(result.current.pendingQueue).toEqual([]);
+  });
+});
+
+describe("useChat - Plan 到 Build 交接", () => {
+  it("规划完成后生成带工作区基线的可审阅产物", async () => {
+    const { result } = renderHook(() => useChat("plan"));
+    await act(async () => {
+      await result.current.send("设计登录流程");
+    });
+
+    expect(workspaceFingerprintMock).toHaveBeenCalledTimes(1);
+    expect(chatSendMock).toHaveBeenCalledWith("设计登录流程", "plan", undefined);
+    act(() => {
+      capturedChatHandler!({ event_type: "text", data: "## 方案\n修改登录模块" });
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+
+    expect(result.current.planArtifact).toEqual(expect.objectContaining({
+      content: "## 方案\n修改登录模块",
+      workspaceFingerprint: "workspace-v1",
+      status: "ready",
+    }));
+  });
+
+  it("应用前发现工作区变化时标记过期且不进入构建", async () => {
+    const onModeChange = vi.fn();
+    const { result } = renderHook(() => useChat("plan", onModeChange));
+    await act(async () => {
+      await result.current.send("设计登录流程");
+    });
+    act(() => {
+      capturedChatHandler!({ event_type: "text", data: "计划内容" });
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+    workspaceFingerprintMock.mockResolvedValueOnce("workspace-v2");
+
+    await act(async () => {
+      await result.current.applyPlan();
+    });
+
+    expect(result.current.planArtifact?.status).toBe("stale");
+    expect(onModeChange).not.toHaveBeenCalled();
+    expect(chatSendMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("基线未变化时携带指纹原子切换到构建模式", async () => {
+    const onModeChange = vi.fn();
+    const { result } = renderHook(() => useChat("plan", onModeChange));
+    await act(async () => {
+      await result.current.send("设计登录流程");
+    });
+    act(() => {
+      capturedChatHandler!({ event_type: "text", data: "计划内容" });
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+
+    await act(async () => {
+      await result.current.applyPlan();
+    });
+
+    expect(onModeChange).toHaveBeenCalledWith("build");
+    expect(chatSendMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("计划内容"),
+      "build",
+      "workspace-v1",
+    );
   });
 });

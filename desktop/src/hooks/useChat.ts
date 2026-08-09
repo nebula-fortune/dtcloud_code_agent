@@ -14,11 +14,17 @@ import {
   tauriDtcloudListModules,
   tauriQaLookup,
   tauriQaRecordPending,
+  tauriWorkspaceFingerprint,
 } from "../lib/tauri";
 import { formatError } from "../lib/utils";
-import type { Message, ToolAnnotation, ChatEvent, TurnSummary } from "../types";
+import type { AppMode, Message, PlanArtifact, ToolAnnotation, ChatEvent, TurnSummary } from "../types";
 
-export function useChat() {
+interface SendOptions {
+  mode?: AppMode;
+  expectedWorkspaceFingerprint?: string;
+}
+
+export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) => void) {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<Message[]>([]);
   const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
@@ -27,6 +33,7 @@ export function useChat() {
   const [reasoning, setReasoning] = useState("");
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
   const [turnSummary, setTurnSummary] = useState<TurnSummary | null>(null);
+  const [planArtifact, setPlanArtifact] = useState<PlanArtifact | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [pendingQueue, setPendingQueue] = useState<string[]>([]);
   const [idleVersion, setIdleVersion] = useState(0);
@@ -48,7 +55,7 @@ export function useChat() {
   // 卸载标志：rAF 回调在卸载后才触发时直接 no-op，避免对游离实例 setState。
   const isMountedRef = useRef(true);
   const pendingQueueRef = useRef<string[]>([]);
-  const sendRef = useRef<(text: string, contextFiles?: string[]) => Promise<void>>(async () => {});
+  const sendRef = useRef<(text: string, contextFiles?: string[], options?: SendOptions) => Promise<void>>(async () => {});
   const lastRequestRef = useRef<{ text: string; contextFiles?: string[] } | null>(null);
 
   useEffect(() => {
@@ -164,8 +171,9 @@ export function useChat() {
   }, [stopTimer, cancelPendingFlush]);
 
   const send = useCallback(
-    async (text: string, contextFiles?: string[]) => {
+    async (text: string, contextFiles?: string[], options?: SendOptions) => {
       const trimmed = text.trim();
+      const requestMode = options?.mode ?? mode;
       if (!trimmed) return;
       if (streamingRef.current) {
         setPendingQueue((prev) => {
@@ -331,7 +339,7 @@ export function useChat() {
       //   命中 → 直接追加 AI 回复并结束（不进 streaming，零延迟零成本）
       //   未命中 → 记录到 pending 收集，继续走下面的大模型流程
       // 仅当无附带文件时拦截（带 contextFiles 的是代码问答，应走大模型）
-      if (!contextFiles || contextFiles.length === 0) {
+      if (requestMode === "build" && (!contextFiles || contextFiles.length === 0)) {
         try {
           const hit = await tauriQaLookup(trimmed);
           if (hit) {
@@ -347,6 +355,21 @@ export function useChat() {
           void tauriQaRecordPending(trimmed).catch(() => {});
         } catch {
           // 问答库查询失败不阻断主流程，照常走大模型
+        }
+      }
+
+      let planWorkspaceFingerprint: string | undefined;
+      if (requestMode === "plan") {
+        try {
+          planWorkspaceFingerprint = await tauriWorkspaceFingerprint();
+          setPlanArtifact(null);
+        } catch (e) {
+          setMessages((prev) => [
+            ...prev,
+            { role: "assistant", content: t("chat.plan.snapshotFailed", { error: formatError(e) }), id: `e-${++msgId.current}` },
+          ]);
+          markIdle();
+          return;
         }
       }
 
@@ -448,9 +471,22 @@ export function useChat() {
               break;
             }
             case "done":
+              if (requestMode === "plan" && planWorkspaceFingerprint && assistantTextRef.current.trim()) {
+                setPlanArtifact({
+                  content: assistantTextRef.current,
+                  workspaceFingerprint: planWorkspaceFingerprint,
+                  createdAt: Date.now(),
+                  status: "ready",
+                });
+              } else if (options?.expectedWorkspaceFingerprint) {
+                setPlanArtifact((current) => current ? { ...current, status: "applied" } : current);
+              }
               cleanupStream("completed", () => assistantTextRef.current || null);
               break;
             case "error":
+              if (options?.expectedWorkspaceFingerprint) {
+                setPlanArtifact((current) => current ? { ...current, status: "ready" } : current);
+              }
               failRunningTools(event.data);
               setMessages((prev) => [
                 ...prev,
@@ -462,17 +498,24 @@ export function useChat() {
         });
         unlistenRef.current = unlisten;
 
-        await tauriChatSend(fullMessage);
+        await tauriChatSend(fullMessage, requestMode, options?.expectedWorkspaceFingerprint);
       } catch (e) {
-        failRunningTools(formatError(e));
+        const error = formatError(e);
+        if (options?.expectedWorkspaceFingerprint) {
+          setPlanArtifact((current) => current ? {
+            ...current,
+            status: error.includes("计划上下文已过期") ? "stale" : "ready",
+          } : current);
+        }
+        failRunningTools(error);
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: t("chat.errorPrefix", { error: formatError(e) }), id: `e-${++msgId.current}` },
+          { role: "assistant", content: t("chat.errorPrefix", { error }), id: `e-${++msgId.current}` },
         ]);
         cleanupStream("failed");
       }
     },
-    [startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, failRunningTools, markIdle, t]
+    [mode, startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, failRunningTools, markIdle, t]
   );
 
   useEffect(() => {
@@ -510,8 +553,31 @@ export function useChat() {
     await tauriChatCancel().catch(() => {});
     const partial = assistantTextRef.current;
     setToolAnnotations((current) => current.filter((annotation) => annotation.type === "result"));
+    setPlanArtifact((current) => current?.status === "applying" ? { ...current, status: "ready" } : current);
     cleanupStream("cancelled", () => (partial.trim() ? `${partial}\n\n${t("chat.cancelled")}` : null));
   }, [cleanupStream, t]);
+
+  const applyPlan = useCallback(async () => {
+    if (!planArtifact || planArtifact.status === "applying" || streamingRef.current || sendingRef.current) return;
+    try {
+      const currentFingerprint = await tauriWorkspaceFingerprint();
+      if (currentFingerprint !== planArtifact.workspaceFingerprint) {
+        setPlanArtifact((current) => current ? { ...current, status: "stale" } : current);
+        return;
+      }
+    } catch {
+      setPlanArtifact((current) => current ? { ...current, status: "stale" } : current);
+      return;
+    }
+
+    setPlanArtifact((current) => current ? { ...current, status: "applying" } : current);
+    onModeChange?.("build");
+    await send(
+      `${t("chat.plan.applyPrompt")}\n\n${planArtifact.content}`,
+      undefined,
+      { mode: "build", expectedWorkspaceFingerprint: planArtifact.workspaceFingerprint },
+    );
+  }, [onModeChange, planArtifact, send, t]);
 
   return {
     messages,
@@ -521,11 +587,13 @@ export function useChat() {
     reasoning,
     toolAnnotations,
     turnSummary,
+    planArtifact,
     elapsed,
     formatElapsed,
     pendingQueue,
     removeFromQueue,
     retryLastTurn,
+    applyPlan,
     send,
     stop,
   };
