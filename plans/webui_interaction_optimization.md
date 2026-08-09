@@ -53,4 +53,4 @@
 - [x] `npm run lint`：通过，无错误或警告。
 - [x] `npm run build`、`cargo check -p dtcloud-code-cli -p dtcloud-code-core`、触及文件 `rustfmt --check`、`git diff --check` 通过。
 - [x] `cargo test -p dtcloud-code-core`：729 项单元测试、4 项集成测试通过，2 项文档测试按定义忽略。
-- [ ] `cargo test -p dtcloud-code-cli`：除既有 `task_run_subprocess_exits_after_sigint` 外均通过；该测试单独重跑仍在 1 秒退出期限后失败，与本轮修改无代码交集，需单独修复任务运行的 SIGINT 退出路径。
+- [x] `cargo test -p dtcloud-code-cli`：修复后台自更新在 Tokio worker 内运行同步 HTTP 导致的退出恐慌；`task-run` 不再触发自更新检查，SIGINT 回归测试稳定通过。

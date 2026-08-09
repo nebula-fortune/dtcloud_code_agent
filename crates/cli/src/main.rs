@@ -8,10 +8,10 @@ use clap::{CommandFactory, Parser};
 use std::sync::Once;
 use std::time::Duration;
 
-/// 在后台 tokio 任务中执行 CLI 自更新检查。
+/// 在后台执行 CLI 自更新检查。
 ///
 /// 设计要点（跨 Linux / macOS / Windows）：
-/// - **非阻塞**：`tokio::spawn` + `tokio::time::sleep` 延迟 3 秒，避免与主命令争抢启动资源；
+/// - **非阻塞**：Tokio 延迟 3 秒后交给独立系统线程，避免与主命令争抢启动资源；
 /// - **24 小时节流**：状态写到 `~/.dtcloud-code/.last-self-update-check`，
 ///   节流窗口内直接跳过，不打扰用户；
 /// - **可关闭**：`DTCLOUD_SELF_UPDATE_CHECK=0` 或 `NO_UPDATE_CHECK=1` 完全跳过；
@@ -60,7 +60,11 @@ fn spawn_self_update_check() {
         // 后台执行：3 秒延迟让主命令先启动，再发起网络请求
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
-            commands::self_update::auto_check_in_background(use_github).await;
+            // self_update 使用 reqwest::blocking，必须在 Tokio runtime 之外
+            // 构造和销毁。独立线程也不会阻止短命令或 Ctrl-C 及时退出。
+            std::thread::spawn(move || {
+                commands::self_update::auto_check_in_background(use_github);
+            });
         });
     });
 }
@@ -433,6 +437,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Commands::Update { .. })
             | Some(Commands::CheckSelf { .. })
             | Some(Commands::UpdateSelf { .. })
+            | Some(Commands::TaskRun { .. })
             | Some(Commands::Completions { .. })
             | Some(Commands::Doctor)
     ) {

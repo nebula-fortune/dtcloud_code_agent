@@ -9,6 +9,36 @@ async fn wait_for_cancellation(cancelled: Arc<AtomicBool>) {
     }
 }
 
+/// 在独立线程加载同步配置，使 SIGINT 不必等待磁盘、凭据或终端探测完成。
+async fn load_config_until_cancelled(
+    cancelled: Arc<AtomicBool>,
+) -> anyhow::Result<Option<dtcloud_code_config::Config>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(crate::commands::ensure_providers_or_guide(None));
+    });
+    tokio::select! {
+        result = receiver => Ok(Some(result.map_err(|_| anyhow::anyhow!("配置加载线程异常退出"))??)),
+        _ = wait_for_cancellation(cancelled) => Ok(None),
+    }
+}
+
+/// 在独立线程初始化任务 registry，避免 SQLite 建库/WAL 切换阻塞取消。
+async fn init_registry_until_cancelled(
+    cancelled: Arc<AtomicBool>,
+) -> anyhow::Result<Option<dtcloud_code_core::task_registry::RegistryConn>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = dtcloud_code_core::task_registry::init_registry()
+            .map_err(|error| anyhow::anyhow!("registry init failed: {error}"));
+        let _ = sender.send(result);
+    });
+    tokio::select! {
+        result = receiver => Ok(Some(result.map_err(|_| anyhow::anyhow!("registry 初始化线程异常退出"))??)),
+        _ = wait_for_cancellation(cancelled) => Ok(None),
+    }
+}
+
 /// Execute a task loaded from the shared task queue directory.
 ///
 /// 1. Load task JSON from `~/.dtcode-task-queue/tasks/<task-id>.json`
@@ -21,6 +51,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     let handler_flag = Arc::clone(&cancelled);
     ctrlc::set_handler(move || {
         handler_flag.store(true, Ordering::SeqCst);
+        eprintln!("任务取消信号已接收，正在停止 task-run");
     })?;
 
     let tasks_dir =
@@ -52,18 +83,18 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("Failed to create inbox directory: {e}"))?;
 
     // Update registry status to running
-    let conn = dtcloud_code_core::task_registry::init_registry()
-        .map_err(|e| anyhow::anyhow!("registry init failed: {e}"))?;
+    let Some(conn) = init_registry_until_cancelled(Arc::clone(&cancelled)).await? else {
+        return Ok(());
+    };
     dtcloud_code_core::task_registry::update_status(&conn, task_id, "running")
         .map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
 
     // Load config (non-interactive; fail loud if no API key) + shared agent
     // prelude (see `commands::setup_provider_and_registry`). Detached task
     // runner: pass `None` for remote — no --remote SSH routing in background.
-    let config = crate::commands::ensure_providers_or_guide(None)?;
-    if cancelled.load(Ordering::SeqCst) {
+    let Some(config) = load_config_until_cancelled(Arc::clone(&cancelled)).await? else {
         return Ok(());
-    }
+    };
     // Provider/plugin setup can perform asynchronous work. Keep Ctrl-C
     // responsive during this phase too; previously cancellation was only
     // observed after setup completed, leaving detached runners alive.

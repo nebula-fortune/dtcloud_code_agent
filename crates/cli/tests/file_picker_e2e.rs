@@ -85,19 +85,20 @@ fn picker_enter_inserts_path_and_strips_query() {
     );
     assert!(app.picker_anchor.is_none(), "anchor should be cleared");
 
-    // '@ma' must be GONE; '{src/main.rs}' must be in its place.
+    // '@ma' must be GONE; the shared cross-client '@path ' syntax replaces it.
     assert!(
         !app.input.contains("@ma"),
         "@ma should be stripped, got: {:?}",
         app.input
     );
     assert!(
-        app.input.contains("{src/main.rs}"),
+        app.input.contains("@src/main.rs "),
         "expected chosen path insertion, got: {:?}",
         app.input
     );
     // 'h' before '@' is preserved.
     assert!(app.input.starts_with('h'), "got: {:?}", app.input);
+    assert_eq!(app.input, "h@src/main.rs ");
     assert_eq!(app.cursor_pos, app.input.len());
 }
 

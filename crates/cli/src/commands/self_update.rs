@@ -198,7 +198,7 @@ fn run_update(backend: Backend, current: &str, show_progress: bool) -> Result<St
 ///
 /// 仅做 check，不下载。发现新版本时 eprintln 一行提示并返回 Ok(())，
 /// 让用户自己跑 `dtcode update-self`。
-pub async fn auto_check_in_background(github: bool) {
+pub fn auto_check_in_background(github: bool) {
     let backend = Backend::from_flag(github);
     let current = current_version();
     let result = fetch_latest_release(backend, &current);

@@ -2,6 +2,7 @@
 #[test]
 fn task_run_subprocess_exits_after_sigint() {
     use std::fs;
+    use std::io::Read;
     use std::process::{Command, Stdio};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -40,9 +41,15 @@ api_key_env = ""
         .current_dir(home.path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut child_stderr = child.stderr.take().unwrap();
+    let stderr_reader = thread::spawn(move || {
+        let mut stderr = String::new();
+        child_stderr.read_to_string(&mut stderr).unwrap();
+        stderr
+    });
 
     // registry.db 在 Ctrl-C handler 安装后创建。等待这个就绪信号，避免在
     // 较慢的 CI 主机上过早发送 SIGINT，导致信号在 handler 生效前丢失。
@@ -74,8 +81,22 @@ api_key_env = ""
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("task-run did not exit after Ctrl-C");
+            let stderr = stderr_reader.join().unwrap();
+            panic!(
+                "task-run did not exit after Ctrl-C; stderr: {}",
+                stderr
+            );
         }
         thread::sleep(Duration::from_millis(20));
     }
+    let stderr = stderr_reader.join().unwrap();
+    assert!(
+        stderr.contains("任务取消信号已接收"),
+        "task-run 未确认取消信号: {stderr}"
+    );
+    assert!(!stderr.contains("panicked at"), "task-run panicked: {stderr}");
+    assert!(
+        !config_dir.join(".last-self-update-check").exists(),
+        "task-run 不应触发后台自更新检查"
+    );
 }
