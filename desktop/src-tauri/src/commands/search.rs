@@ -1,6 +1,7 @@
 //! 文件搜索命令。
 
 use crate::commands::state::FileNode;
+use regex::RegexBuilder;
 use std::collections::VecDeque;
 use std::path::Path;
 
@@ -26,7 +27,16 @@ fn search_files_blocking(root_path: &str, query: &str) -> Result<Vec<FileNode>, 
     let mut queue: VecDeque<std::path::PathBuf> = VecDeque::new();
     queue.push_back(root.to_path_buf());
 
-    let query_lower = query.to_lowercase();
+    let matcher = if query.is_empty() {
+        None
+    } else {
+        Some(
+            RegexBuilder::new(&regex::escape(query))
+                .case_insensitive(true)
+                .build()
+                .map_err(|e| format!("搜索表达式无效: {e}"))?,
+        )
+    };
 
     while let Some(dir) = queue.pop_front() {
         if results.len() >= max_results {
@@ -71,9 +81,11 @@ fn search_files_blocking(root_path: &str, query: &str) -> Result<Vec<FileNode>, 
                 queue.push_back(path);
             } else {
                 // 过滤：query 为空时返回所有，否则按名称/路径匹配
-                let matches = query_lower.is_empty()
-                    || name.to_lowercase().contains(&query_lower)
-                    || path.to_string_lossy().to_lowercase().contains(&query_lower);
+                let path_text = path.to_string_lossy();
+                let matches = matcher
+                    .as_ref()
+                    .map(|re| re.is_match(&name) || re.is_match(path_text.as_ref()))
+                    .unwrap_or(true);
 
                 if matches {
                     results.push(FileNode {
@@ -87,7 +99,23 @@ fn search_files_blocking(root_path: &str, query: &str) -> Result<Vec<FileNode>, 
     }
 
     // 按名称排序
-    results.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    results.sort_by_cached_key(|node| node.name.to_lowercase());
 
     Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_files_matches_case_insensitively() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(tmp.path().join("src")).unwrap();
+        std::fs::write(tmp.path().join("src").join("MyFile.ts"), "export {}\n").unwrap();
+
+        let out = search_files_blocking(tmp.path().to_str().unwrap(), "myfile").unwrap();
+        assert_eq!(out.len(), 1);
+        assert!(out[0].path.ends_with("src/MyFile.ts"));
+    }
 }

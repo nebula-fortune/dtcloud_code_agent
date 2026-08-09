@@ -5,7 +5,6 @@ use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
 use regex::RegexBuilder;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::LazyLock;
 use tokio::sync::Mutex as AsyncMutex;
 
 /// Builds a fully-configured agent per session_id, replicating the assembly
@@ -74,10 +73,17 @@ pub struct AppState {
     pub manager: Arc<SessionManager>,
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
     pub config: Arc<dtcloud_code_config::Config>,
+    pub modes: Arc<AsyncMutex<HashMap<String, String>>>,
 }
 
-static SESSION_MODES: LazyLock<AsyncMutex<HashMap<String, String>>> =
-    LazyLock::new(|| AsyncMutex::new(HashMap::new()));
+async fn prune_session_modes(
+    modes: &AsyncMutex<HashMap<String, String>>,
+    active_ids: &[String],
+) {
+    let active: std::collections::HashSet<&str> = active_ids.iter().map(String::as_str).collect();
+    let mut modes = modes.lock().await;
+    modes.retain(|sid, _| active.contains(sid.as_str()));
+}
 
 /// Header name carrying the session id for session-bearing endpoints.
 const SESSION_HEADER: &str = "x-session-id";
@@ -187,6 +193,7 @@ pub async fn serve(
         manager,
         registry,
         config: Arc::new(config),
+        modes: Arc::new(AsyncMutex::new(HashMap::new())),
     };
 
     // Build the HTTP app.
@@ -316,12 +323,13 @@ async fn get_mode_handler(
 {
     let session_id = require_session_id(&headers)?;
     if !state.manager.contains(&session_id).await {
+        state.modes.lock().await.remove(&session_id);
         return Err((
             axum::http::StatusCode::NOT_FOUND,
             axum::Json(serde_json::json!({ "error": format!("unknown session: {session_id}") })),
         ));
     }
-    let modes = SESSION_MODES.lock().await;
+    let modes = state.modes.lock().await;
     let mode = modes
         .get(&session_id)
         .map(String::as_str)
@@ -555,7 +563,8 @@ async fn post_mode_handler(
             }
             agent.set_sandbox(super::build_sandbox(&state.config, preset.sandbox));
             agent.set_network_sandbox(super::build_network_sandbox(&state.config, preset.sandbox));
-            SESSION_MODES
+            state
+                .modes
                 .lock()
                 .await
                 .insert(session_id, preset.name.to_string());
@@ -696,6 +705,7 @@ async fn list_sessions_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> axum::Json<serde_json::Value> {
     let ids = state.manager.ids().await;
+    prune_session_modes(&state.modes, &ids).await;
     axum::Json(serde_json::json!({ "sessions": ids }))
 }
 
@@ -1004,6 +1014,33 @@ mod tests {
         let results = search_project_files(temp.path(), "needle");
 
         assert_eq!(results, vec!["src/main.rs"]);
+    }
+
+    #[test]
+    fn project_search_is_case_insensitive() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("src")).unwrap();
+        std::fs::write(temp.path().join("src/main.rs"), "Needle").unwrap();
+
+        let results = search_project_files(temp.path(), "needle");
+
+        assert_eq!(results, vec!["src/main.rs"]);
+    }
+
+    #[tokio::test]
+    async fn prune_session_modes_removes_stale_entries() {
+        let modes = AsyncMutex::new(HashMap::new());
+        {
+            let mut guard = modes.lock().await;
+            guard.insert("live-1".into(), "build".into());
+            guard.insert("stale-1".into(), "plan".into());
+        }
+
+        prune_session_modes(&modes, &["live-1".to_string()]).await;
+
+        let guard = modes.lock().await;
+        assert_eq!(guard.len(), 1);
+        assert_eq!(guard.get("live-1").map(String::as_str), Some("build"));
     }
 
     /// Bug C1 regression: `ServeAgentFactory::build` must attach the shared

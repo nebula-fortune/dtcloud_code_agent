@@ -88,6 +88,7 @@ mod tests {
             manager,
             registry,
             config,
+            modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
