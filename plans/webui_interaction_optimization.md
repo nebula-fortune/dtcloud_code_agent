@@ -30,7 +30,7 @@
 ## 后续桌面端事项（不纳入本轮完成率）
 
 - [x] 处理 desktop 现有 8 个 React Hook / Fast Refresh lint 警告。（2026-08-05 清零：eslint 无警告；`useToast`/`useConfirm` 拆分为独立 hook 文件）
-- [x] Monaco 编辑器按首次打开文件延迟加载，降低约 3.28 MB 主代码块对首启的影响。（2026-08-05 完成：CodeEditor 改 React.lazy，空态渲染 EditorEmptyState；manualChunks 改函数式并把 vite preload helper 归入 vendor，入口不再静态拉入 monaco chunk）
+- [x] Monaco 编辑器按首次打开文件延迟加载，降低约 3.28 MB 主代码块对首启的影响。（2026-08-05 完成：CodeEditor 改 React.lazy，空态渲染 EditorEmptyState；manualChunks 改函数式并把 vite preload helper 归入 vendor，入口不再静态拉入 monaco chunk；后续改用 `editor.api` 入口并拆分 editor/base，延迟模块约 3.86 MB 降至 1.60 MB）
 - [ ] 桌面端与 Web 端进一步统一连接状态、会话信息和工具执行组件。
 
 ## 核销记录

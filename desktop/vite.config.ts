@@ -28,7 +28,8 @@ export default defineConfig({
           if (id.includes("vite/preload-helper")) return "vendor";
           if (!id.includes("node_modules")) return;
           // Monaco 编辑器（最大、首屏延迟加载）
-          if (id.includes("node_modules/monaco-editor")) return "monaco";
+          if (id.includes("node_modules/monaco-editor/esm/vs/editor/")) return "monaco-editor";
+          if (id.includes("node_modules/monaco-editor/esm/vs/base/")) return "monaco-base";
           // 终端库（首屏不渲染）
           if (id.includes("node_modules/@xterm/")) return "xterm";
           // React 运行时

@@ -1,6 +1,7 @@
 import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { useTranslation } from "react-i18next";
-import * as monaco from "monaco-editor";
+// 只引入 Monaco editor API，避免把未使用的全部语言实现打进延迟 chunk。
+import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
 import { getLanguage } from "../../lib/utils";
 import { Icon } from "../common/Icons";
