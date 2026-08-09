@@ -173,6 +173,11 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                       {durStr && (
                         <span className="ml-auto text-content-4 font-mono text-xs">{durStr}</span>
                       )}
+                      {a.type === "result" && a.success === false && a.summary && (
+                        <div className="col-start-2 col-span-2 break-words text-xs text-danger" role="alert">
+                          {a.summary}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

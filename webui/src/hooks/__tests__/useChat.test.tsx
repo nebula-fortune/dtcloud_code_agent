@@ -55,6 +55,36 @@ describe("useChat", () => {
     expect(result.current.turnSummary).toEqual(summary);
   });
 
+  it("preserves completed tool annotations after done", async () => {
+    async function* mockStream() {
+      yield {
+        type: "tool_call" as const,
+        data: { id: "call-1", name: "read_file", arguments: "{}" },
+      };
+      yield {
+        type: "tool_result" as const,
+        data: { id: "call-1", name: "read_file", result: "ok", success: true },
+      };
+      yield { type: "done" as const };
+    }
+    (streamChat as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => mockStream());
+    const { result } = renderHook(() => useChat("test-sid"));
+
+    await act(async () => {
+      await result.current.send("读取文件");
+    });
+
+    expect(result.current.turnStatus).toBe("completed");
+    expect(result.current.toolAnnotations).toEqual([
+      expect.objectContaining({
+        id: "call-1",
+        label: "read_file",
+        type: "result",
+        success: true,
+      }),
+    ]);
+  });
+
   it("handles help locally without sending it to the model", async () => {
     const { result } = renderHook(() => useChat("test-sid"));
     await act(async () => {

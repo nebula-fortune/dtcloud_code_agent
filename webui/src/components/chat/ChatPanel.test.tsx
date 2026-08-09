@@ -113,6 +113,38 @@ describe("ChatPanel", () => {
     expect(retryLastTurn).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps failed tool details visible after a turn ends", () => {
+    vi.mocked(useChat).mockReturnValue({
+      messages: [],
+      turnStatus: "failed",
+      turnSummary: null,
+      streaming: false,
+      streamingContent: "",
+      toolAnnotations: [{
+        id: "call-1",
+        label: "bash",
+        type: "result",
+        success: false,
+        durationMs: 120,
+        summary: "command not found",
+      }],
+      activeTool: null,
+      reasoning: "",
+      elapsed: 1,
+      formatElapsed: () => "00:01",
+      pendingQueue: [],
+      removeFromQueue: vi.fn(),
+      retryLastTurn: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+
+    expect(screen.getByText("已执行 1 个工具")).toBeInTheDocument();
+    expect(screen.getByText("command not found")).toBeInTheDocument();
+  });
+
   it("branches from a persisted historical message and switches sessions", async () => {
     const onSessionBranched = vi.fn();
     vi.mocked(branchSession).mockResolvedValue("branch-session");

@@ -29,6 +29,8 @@ export interface ToolAnnotation {
   startedAt?: number;
   /** 工具执行耗时(毫秒),result 时由 useChat 填入。 */
   durationMs?: number;
+  /** 工具失败时的简短原因，保留给时间线诊断。 */
+  summary?: string;
 }
 
 export type { TurnCommand, TurnSummary } from "@dtcloud/shared-ui/types/turn";

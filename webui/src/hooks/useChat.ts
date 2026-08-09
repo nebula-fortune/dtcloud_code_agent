@@ -110,6 +110,31 @@ export function useChat(sessionId: string) {
   const lastRequestRef = useRef<string | null>(null);
   const dispatchingRef = useRef(false);
 
+  // 工具输出可能很长；时间线只需要足够定位问题的单行摘要。
+  const summarizeToolFailure = useCallback((result: string) => {
+    const normalized = result.replace(/\s+/g, " ").trim();
+    if (!normalized) return "工具执行失败";
+    return normalized.length > 240 ? `${normalized.slice(0, 239)}…` : normalized;
+  }, []);
+
+  const settleRunningTools = useCallback((summary: string) => {
+    const completedAt = Date.now();
+    annotationsRef.current = annotationsRef.current.map((annotation) => (
+      annotation.type === "result" ? annotation : {
+        ...annotation,
+        type: "result",
+        success: false,
+        durationMs: annotation.startedAt === undefined
+          ? undefined
+          : Math.max(0, completedAt - annotation.startedAt),
+        summary: summarizeToolFailure(summary),
+      }
+    ));
+    activeToolRef.current = null;
+    _setActiveTool(null);
+    setToolAnnotations([...annotationsRef.current]);
+  }, [summarizeToolFailure]);
+
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
@@ -405,6 +430,7 @@ export function useChat(sessionId: string) {
                 success: event.data.success,
                 startedAt,
                 durationMs,
+                summary: event.data.success ? undefined : summarizeToolFailure(event.data.result),
               };
               if (existingIndex >= 0) annotationsRef.current[existingIndex] = result;
               else annotationsRef.current.push(result);
@@ -430,7 +456,7 @@ export function useChat(sessionId: string) {
               // final list and doesn't visually "lose" the last tool
               // tick that arrived < 1 frame before `done`.
               cancelAnnotationsCommit();
-              setToolAnnotations([...annotationsRef.current]);
+              settleRunningTools("工具未返回完成结果");
               if (assistantText.trim()) {
                 setMessages((prev) => [
                   ...prev,
@@ -439,8 +465,6 @@ export function useChat(sessionId: string) {
               }
               resetStreamingBuffers();
               setStreamingContent("");
-              setToolAnnotations([]);
-              annotationsRef.current = [];
               setReasoning("");
               setTurnStatus("completed");
               abortRef.current = null;
@@ -453,6 +477,7 @@ export function useChat(sessionId: string) {
               // buffer — the frame that would have flushed it may never
               // fire now that the stream is over.
               flushReasoningSync();
+              settleRunningTools(event.data);
               setMessages((prev) => [
                 ...prev,
                 { role: "assistant", content: `错误: ${event.data}`, id: `e-${++msgId.current}` },
@@ -465,6 +490,7 @@ export function useChat(sessionId: string) {
         }
         if (!reachedTerminalEvent) {
           flushReasoningSync();
+          settleRunningTools("响应流意外中断");
           setMessages((prev) => [
             ...prev,
             { role: "assistant", content: "错误: 响应流意外中断", id: `e-${++msgId.current}` },
@@ -475,6 +501,7 @@ export function useChat(sessionId: string) {
         if ((e as Error).name === "AbortError") return;
         cancelAnnotationsCommit();
         flushReasoningSync();
+        settleRunningTools(String(e));
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: `错误: ${e}`, id: `e-${++msgId.current}` },
@@ -486,14 +513,12 @@ export function useChat(sessionId: string) {
         dispatchingRef.current = false;
         resetStreamingBuffers();
         setStreamingContent("");
-        annotationsRef.current = [];
         cancelAnnotationsCommit();
-        setToolAnnotations([]);
         abortRef.current = null;
         stopTimer();
       }
     },
-    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleReasoningFlush, flushReasoningSync, scheduleAnnotationsCommit, cancelAnnotationsCommit, scheduleActiveToolCommit, resetStreamingBuffers]
+    [streaming, sessionId, startTimer, stopTimer, scheduleFlush, scheduleReasoningFlush, flushReasoningSync, scheduleAnnotationsCommit, cancelAnnotationsCommit, scheduleActiveToolCommit, resetStreamingBuffers, settleRunningTools, summarizeToolFailure]
   );
 
   // Mirror the latest `send` binding into `sendRef` so the drain effect can
@@ -548,9 +573,8 @@ export function useChat(sessionId: string) {
     resetStreamingBuffers();
     setStreamingContent("");
     cancelAnnotationsCommit();
-    annotationsRef.current = [];
-    setToolAnnotations([]);
-  }, [sessionId, stopTimer, flushReasoningSync, resetStreamingBuffers, cancelAnnotationsCommit]);
+    settleRunningTools("已取消");
+  }, [sessionId, stopTimer, flushReasoningSync, resetStreamingBuffers, cancelAnnotationsCommit, settleRunningTools]);
 
   // Remove a single queued message at `index`. Exposed to the panel so the
   // user can prune an item they regret before it gets dispatched.

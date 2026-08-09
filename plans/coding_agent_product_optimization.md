@@ -37,6 +37,7 @@
 
 - [x] 定义跨端 `TurnStatus`：queued/running/waiting/failed/cancelled/completed。
 - [x] 工具调用按 call id 原位更新，统一耗时、错误摘要和重试入口。（失败时整轮重试，保留权限与上下文检查）
+- [x] WebUI 在 turn 完成、失败或取消后保留工具时间线；未完成调用收束为失败并展示受限错误摘要，与 Desktop 的诊断体验一致。
 - [x] 聚合本轮修改文件、执行命令、测试结果和 token 使用。
 - [x] 将 WebUI/Desktop/TUI 映射到同一状态模型。
 
