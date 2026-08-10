@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriListDirectory,
@@ -54,6 +54,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [focusedPath, setFocusedPath] = useState("");
   const treeRef = useRef<HTMLDivElement>(null);
   const contextTriggerRef = useRef<HTMLElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
 
@@ -193,6 +194,16 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };
+  }, [contextMenu]);
+
+  useLayoutEffect(() => {
+    if (!contextMenu || !contextMenuRef.current) return;
+    const margin = 4;
+    const rect = contextMenuRef.current.getBoundingClientRect();
+    const x = Math.max(margin, Math.min(contextMenu.x, window.innerWidth - rect.width - margin));
+    const y = Math.max(margin, Math.min(contextMenu.y, window.innerHeight - rect.height - margin));
+    if (x === contextMenu.x && y === contextMenu.y) return;
+    setContextMenu((current) => current ? { ...current, x, y } : current);
   }, [contextMenu]);
 
   const renderNode = (node: FileNode, depth: number): React.ReactNode => {
@@ -352,6 +363,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       {/* Context menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           className="fixed bg-surface border border-border rounded shadow-md py-1 z-50 text-sm"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}

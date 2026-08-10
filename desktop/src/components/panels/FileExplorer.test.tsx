@@ -105,4 +105,30 @@ describe("FileExplorer keyboard focus", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(openProject).toHaveFocus();
   });
+
+  it("keeps the context menu inside the viewport", async () => {
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 200,
+      height: 160,
+      top: 0,
+      right: 200,
+      bottom: 160,
+      left: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    render(<FileExplorer onFileOpen={vi.fn()} />);
+    const src = await screen.findByRole("treeitem", { name: "src" });
+
+    fireEvent.contextMenu(src, { clientX: window.innerWidth - 1, clientY: window.innerHeight - 1 });
+
+    await waitFor(() => {
+      expect(screen.getByRole("menu")).toHaveStyle({
+        left: `${window.innerWidth - 204}px`,
+        top: `${window.innerHeight - 164}px`,
+      });
+    });
+    bounds.mockRestore();
+  });
 });
