@@ -127,17 +127,23 @@ export function TasksPanel() {
         {tasks.length === 0 && <p className="text-xs text-muted text-center mt-4">{t("tasks.empty")}</p>}
       </div>
 
-      <div className="p-2 border-t border-border space-y-2 shrink-0">
+      <form
+        className="p-2 border-t border-border space-y-2 shrink-0"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void handleCreate();
+        }}
+      >
         <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={t("tasks.titlePlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <input value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("tasks.promptPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-        <button onClick={handleCreate} disabled={!newTitle.trim() || creating}
+        <button type="submit" disabled={!newTitle.trim() || creating}
           className="w-full px-3 py-1.5 text-white rounded text-sm disabled:cursor-not-allowed disabled:opacity-50"
           style={{ background: "var(--color-primary)" }}>
           {creating ? t("tasks.creating") : t("tasks.createTask")}
         </button>
-      </div>
+      </form>
     </div>
   );
 }

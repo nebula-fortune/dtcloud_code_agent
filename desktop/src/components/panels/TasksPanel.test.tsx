@@ -67,4 +67,20 @@ describe("TasksPanel pending actions", () => {
     expect(screen.getByText("tasks.status.done")).toBeInTheDocument();
     expect(screen.getByText("tasks.status.error")).toBeInTheDocument();
   });
+
+  it("submits task creation as a form", async () => {
+    vi.mocked(tauriTaskCreate).mockResolvedValue("task-1");
+    render(<TasksPanel />);
+    const title = screen.getByPlaceholderText("tasks.titlePlaceholder");
+    const prompt = screen.getByPlaceholderText("tasks.promptPlaceholder");
+
+    fireEvent.change(title, { target: { value: "Keyboard task" } });
+    fireEvent.change(prompt, { target: { value: "Run from Enter" } });
+    fireEvent.submit(title.closest("form")!);
+
+    await waitFor(() => {
+      expect(tauriTaskCreate).toHaveBeenCalledWith("Keyboard task", "Run from Enter");
+      expect(title).toHaveValue("");
+    });
+  });
 });
