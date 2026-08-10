@@ -55,53 +55,53 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
 
   return (
     <header
-      className="flex items-center gap-3 px-4 h-12 bg-surface-2 border-b border-border shrink-0 select-none"
+      className="flex h-11 shrink-0 select-none items-center gap-3 border-b border-border bg-surface px-3"
       data-tauri-drag-region
     >
       {/* Logo */}
-      <div className="flex items-center gap-2 shrink-0" data-tauri-drag-region>
+      <div className="flex min-w-0 shrink-0 items-center gap-2" data-tauri-drag-region>
         <img
           src="/icons/icon.png"
           alt="DTCloud"
-          className="w-7 h-7 rounded"
+          className="h-6 w-6 rounded-md"
           onError={(e) => {
             (e.target as HTMLImageElement).style.display = "none";
           }}
         />
-        <span className="text-sm font-bold text-content" data-tauri-drag-region>
+        <span className="text-sm font-semibold text-content" data-tauri-drag-region>
           {t("app.name")}
         </span>
         {projectName && (
-          <span className="text-xs text-muted" data-tauri-drag-region>
-            — {projectName}
+          <span className="max-w-48 truncate border-l border-border pl-2 text-xs text-muted" data-tauri-drag-region>
+            {projectName}
           </span>
         )}
       </div>
 
       {/* Mode toggle */}
-      <div className="flex items-center gap-0.5 bg-base rounded p-0.5 ml-2">
+      <div className="ml-2 flex items-center gap-0.5 rounded-md border border-border bg-base p-0.5" role="group" aria-label={t("app.modeLabel")}>
         <button
           onClick={() => onModeChange("build")}
-          className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-            mode === "build" ? "text-white" : "text-muted hover:text-content"
+          aria-pressed={mode === "build"}
+          className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+            mode === "build" ? "bg-surface-3 text-content" : "text-muted hover:text-content"
           }`}
-          style={mode === "build" ? { background: "var(--color-success)" } : undefined}
         >
           {t("app.mode.build")}
         </button>
         <button
           onClick={() => onModeChange("plan")}
-          className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-            mode === "plan" ? "text-white" : "text-muted hover:text-content"
+          aria-pressed={mode === "plan"}
+          className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+            mode === "plan" ? "bg-surface-3 text-content" : "text-muted hover:text-content"
           }`}
-          style={mode === "plan" ? { background: "var(--color-warning)" } : undefined}
         >
           {t("app.mode.plan")}
         </button>
       </div>
 
       {currentModel && (
-        <span className="text-xs px-2 py-0.5 rounded bg-surface-3 text-muted shrink-0">
+        <span className="max-w-64 shrink-0 truncate rounded border border-border bg-base px-2 py-0.5 font-mono text-[11px] text-muted" title={currentModel}>
           {currentModel}
         </span>
       )}
@@ -110,17 +110,17 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
       <div className="ml-auto flex items-center gap-1">
         <button
           onClick={toggleTheme}
-          className="p-1.5 rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
+          className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-surface-3 hover:text-content"
           title={t("titleBar.toggleTheme")}
           aria-label={t("titleBar.toggleTheme")}
         >
           <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
         </button>
 
-        <div className="flex items-center ml-2">
+        <div className="ml-1 flex items-center border-l border-border pl-1">
           <button
             onClick={windowMinimize}
-            className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface-3 transition-colors"
+            className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-content"
             title={t("titleBar.minimize")}
             aria-label={t("titleBar.minimize")}
           >
@@ -130,7 +130,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           </button>
           <button
             onClick={windowToggleMaximize}
-            className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface-3 transition-colors"
+            className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-content"
             title={t("titleBar.maximize")}
             aria-label={t("titleBar.maximize")}
           >
@@ -140,7 +140,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
           </button>
           <button
             onClick={windowClose}
-            className="w-8 h-8 flex items-center justify-center text-muted hover:bg-danger hover:text-white transition-colors"
+            className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-danger hover:text-white"
             title={t("titleBar.close")}
             aria-label={t("titleBar.close")}
           >

@@ -62,21 +62,6 @@ const BOTTOM_PANEL_TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string }>
   { id: "figma", labelKey: "panel.bottom.figma" },
 ];
 
-// 侧边栏标题 i18n key（模块级）
-const SIDEBAR_TITLE_KEYS: Record<SidebarPanel, string> = {
-  explorer: "sidebar.explorer",
-  search: "sidebar.search",
-  git: "sidebar.git",
-  skills: "sidebar.skills",
-  rules: "sidebar.rules",
-  memories: "sidebar.memories",
-  dtcloud: "sidebar.dtcloud",
-  mcp: "sidebar.mcp",
-  spec: "sidebar.spec",
-  remote: "sidebar.remote",
-  settings: "sidebar.settings",
-};
-
 // 面板拖拽调整大小的手柄：horizontal = 左右拖（列宽），vertical = 上下拖（行高）
 function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => void; direction: "horizontal" | "vertical" }) {
   const { t } = useTranslation();
@@ -391,7 +376,7 @@ function AppContent() {
 
   return (
     <ErrorBoundary name="App">
-      <div className="flex flex-col h-full">
+      <div className="flex h-full flex-col bg-base">
         <TitleBar mode={mode} onModeChange={setMode} model="DeepSeek" />
 
         <div className="flex flex-1 min-h-0">
@@ -400,21 +385,9 @@ function AppContent() {
           {activeSidebar && (
             <>
               <aside
-                className="bg-surface border-r border-border shrink-0 overflow-y-auto animate-slideInLeft"
+                className="shrink-0 overflow-hidden border-r border-border bg-surface animate-slideInLeft"
                 style={{ width: sidebarWidth }}
               >
-                <div className="flex items-center justify-between px-3 h-9 border-b border-border shrink-0">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-                    {t(SIDEBAR_TITLE_KEYS[activeSidebar])}
-                  </span>
-                  <button
-                    onClick={() => setActiveSidebar(null)}
-                    className="w-6 h-6 flex items-center justify-center rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
-                    title={t("app.closeSidebar")}
-                  >
-                    ✕
-                  </button>
-                </div>
                 <ErrorBoundary key={activeSidebar} name={`Sidebar:${activeSidebar}`}>
                   <Suspense fallback={<LoadingSkeleton />}>
                     {(() => {
@@ -466,18 +439,17 @@ function AppContent() {
             {activeBottomPanel && (
               <>
                 <ResizeHandle direction="vertical" onResize={handleResizeBottom} />
-                <div className="shrink-0 border-t border-border" style={{ height: bottomPanelHeight }}>
-                  <div className="flex items-center bg-surface-2 border-b border-border h-9 shrink-0">
+                <div className="shrink-0 border-t border-border bg-surface" style={{ height: bottomPanelHeight }}>
+                  <div className="flex h-9 shrink-0 items-center border-b border-border bg-surface-2 px-1">
                     {BOTTOM_PANEL_TABS.map((tab) => (
                       <button
                         key={tab.id}
                         onClick={() => handleBottomPanelClick(tab.id)}
-                        className={`px-3 h-full text-xs font-medium ${
+                        className={`relative h-8 rounded px-3 text-xs font-medium ${
                           activeBottomPanel === tab.id
-                            ? "text-content border-b-2"
-                            : "text-muted hover:text-content"
+                            ? "bg-surface-3 text-content"
+                            : "text-muted hover:bg-surface-3 hover:text-content"
                         }`}
-                        style={activeBottomPanel === tab.id ? { borderColor: "var(--color-primary)" } : undefined}
                       >
                         {t(tab.labelKey)}
                       </button>

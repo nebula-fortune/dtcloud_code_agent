@@ -55,10 +55,13 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
   );
 
   return (
-    <nav className="w-11 bg-surface-2 border-r border-border flex flex-col items-center py-1 shrink-0 select-none">
+    <nav
+      className="flex w-12 shrink-0 select-none flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border bg-base py-2"
+      aria-label={t("app.primaryNavigation")}
+    >
       {groups.map((group, gi) => (
-        <div key={gi} className="flex flex-col items-center w-full gap-0.5">
-          {gi > 0 && <div className="w-5 h-px bg-border my-1" />}
+        <div key={gi} className="flex w-full flex-col items-center gap-1">
+          {gi > 0 && <div className="my-1.5 h-px w-6 bg-border" />}
           {group.items.map((panel) => {
             const isActive = activePanel === panel.id;
             return (
@@ -68,19 +71,19 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
                 title={panel.label}
                 aria-label={panel.label}
                 aria-pressed={isActive}
-                className={`relative w-11 h-11 flex items-center justify-center rounded-lg transition-all duration-150 ${
+                className={`relative grid h-10 w-10 place-items-center rounded-md transition-colors ${
                   isActive
-                    ? "text-content bg-surface-3"
-                    : "text-muted hover:text-content hover:bg-surface-3"
+                    ? "bg-primary-light text-primary"
+                    : "text-muted hover:bg-surface-2 hover:text-content"
                 }`}
               >
                 {isActive && (
                   <span
-                    className="absolute left-0.5 top-1.5 bottom-1.5 w-0.5 rounded-full"
+                    className="absolute bottom-2 left-0 top-2 w-0.5 rounded-r-full"
                     style={{ background: "var(--color-primary)" }}
                   />
                 )}
-                <Icon name={panel.icon} size={22} />
+                <Icon name={panel.icon} size={19} />
               </button>
             );
           })}

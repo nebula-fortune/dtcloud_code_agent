@@ -18,6 +18,8 @@
     "name": "DTCloud Coding Agent",
     "resizeHorizontal": "Resize panel width",
     "resizeVertical": "Resize panel height",
+    "primaryNavigation": "Primary navigation",
+    "modeLabel": "Agent mode",
     "mode": {
       "build": "Build",
       "plan": "Plan"
@@ -409,6 +411,7 @@
     "confirmDiscard": "Discard changes"
   },
   "search": {
+    "title": "Global search",
     "placeholder": "Search...",
     "clear": "Clear search",
     "matchCase": "Match case",

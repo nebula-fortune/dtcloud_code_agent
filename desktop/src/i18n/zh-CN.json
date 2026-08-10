@@ -18,6 +18,8 @@
     "name": "DTCloud 编程智能体",
     "resizeHorizontal": "调整面板宽度",
     "resizeVertical": "调整面板高度",
+    "primaryNavigation": "主导航",
+    "modeLabel": "智能体模式",
     "mode": {
       "build": "构建",
       "plan": "规划"
@@ -409,6 +411,7 @@
     "confirmDiscard": "确认丢弃"
   },
   "search": {
+    "title": "全局搜索",
     "placeholder": "搜索...",
     "clear": "清空搜索",
     "matchCase": "区分大小写",

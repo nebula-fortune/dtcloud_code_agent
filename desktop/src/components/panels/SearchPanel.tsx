@@ -109,6 +109,10 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
 
   return (
     <div className="flex flex-col h-full">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-surface-2 px-3">
+        <Icon name="search" size={15} className="text-primary" />
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("search.title")}</span>
+      </div>
       <div className="p-2 border-b border-border shrink-0 space-y-2">
         <div className="flex items-center gap-1">
           <input

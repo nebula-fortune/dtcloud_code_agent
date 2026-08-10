@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitInfo, tauriGetProjectPath } from "../../lib/tauri";
+import { Icon } from "../common/Icons";
 import type { AppMode } from "../../types";
 
 interface StatusBarProps {
@@ -44,21 +45,21 @@ export function StatusBar({ mode }: StatusBarProps) {
   }, []);
 
   return (
-    <footer className="flex items-center gap-4 px-4 h-7 bg-surface-2 border-t border-border text-xs text-muted shrink-0">
+    <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border bg-base px-3 text-[11px] text-muted">
       <span className="flex items-center gap-1.5">
         <span
-          className="inline-block w-2 h-2 rounded-full"
-          style={{ background: modeColor, boxShadow: `0 0 6px ${modeColor}` }}
+          className="inline-block h-1.5 w-1.5 rounded-full"
+          style={{ background: modeColor }}
         />
         <span className="text-content-2">{modeLabel}</span>
       </span>
       {branch && (
-        <span className="flex items-center gap-1">
-          <span>⎇</span>
+        <span className="flex items-center gap-1.5 font-mono">
+          <Icon name="git" size={12} />
           <span>{branch}</span>
         </span>
       )}
-      {projectDir && <span className="truncate hidden sm:inline">{projectDir}</span>}
+      {projectDir && <span className="ml-auto hidden max-w-[45%] truncate font-mono sm:inline" title={projectDir}>{projectDir}</span>}
     </footer>
   );
 }
