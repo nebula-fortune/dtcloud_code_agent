@@ -129,7 +129,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         try {
           setCompletionLoading(true);
           const result = await tauriCodeCompletion(
-            model.uri.path,
+            model.uri.fsPath,
             prefix,
             suffix,
             language
@@ -162,7 +162,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     editorRef.current.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       const activeModel = editorRef.current?.getModel();
       if (activeModel) {
-        const path = activeModel.uri.path;
+        const path = activeModel.uri.fsPath;
         const content = activeModel.getValue();
         tauriWriteFile(path, content).then(() => {
           onSaveRef.current?.(path);
@@ -208,7 +208,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     tabs.forEach((tab) => {
       if (!monacoModels.current.has(tab.path)) {
         const language = getLanguage(tab.path);
-        const model = monaco.editor.createModel(tab.content, language, monaco.Uri.parse(`file://${tab.path}`));
+        const model = monaco.editor.createModel(tab.content, language, monaco.Uri.file(tab.path));
         monacoModels.current.set(tab.path, model);
       }
     });
