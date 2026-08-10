@@ -11,6 +11,7 @@ import {
   onModelChanged,
 } from "../../lib/tauri";
 import type { AppMode } from "../../types";
+import { projectNameFromPath } from "./titleBarUtils";
 
 interface TitleBarProps {
   mode: AppMode;
@@ -41,8 +42,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
   useEffect(() => {
     tauriGetProjectPath()
       .then((p) => {
-        const parts = p.split("/");
-        setProjectName(parts[parts.length - 1] || p);
+        setProjectName(projectNameFromPath(p));
       })
       .catch(() => {});
     fetchModel();
