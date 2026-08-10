@@ -2,6 +2,7 @@ import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import type { Message } from "../../types";
 import { renderMarkdown } from "../../lib/markdown";
+import { Icon } from "../common/Icons";
 
 interface Props {
   message: Message;
@@ -10,10 +11,7 @@ interface Props {
 /**
  * 单条消息气泡。
  *
- * 视觉设计：
- * - user 气泡：主色渐变背景 + 白字 + 右对齐 + 右侧主色头像
- * - assistant 气泡：surface 背景卡片 + 主色左边框 + 左侧渐变 AI 头像
- * - tool 气泡：紧凑的内联卡片
+ * 对话采用全宽工作记录流，保持代码、命令和长文本的可扫描性。
  * 用 React.memo + 自定义比较避免历史消息重渲染（流式时关键性能优化）。
  */
 export const MessageBubble = memo(function MessageBubble({ message }: Props) {
@@ -23,55 +21,28 @@ export const MessageBubble = memo(function MessageBubble({ message }: Props) {
 
   if (isTool) {
     return (
-      <div className="flex justify-start items-start gap-2 px-1 animate-slideUp">
-        <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5 text-xs"
-          style={{ background: "var(--color-success-light)", color: "var(--color-success)" }}
-        >
-          ⚙
-        </div>
-        <div className="text-xs rounded-md px-3 py-2 max-w-[75%] font-mono leading-relaxed"
-          style={{
-            background: "var(--bg-tertiary)",
-            border: "1px solid var(--border-light)",
-            color: "var(--text-secondary)",
-          }}
-        >
+      <div className="chat-message-enter border-b border-border/70 px-3 py-2.5">
+        <div className="flex items-start gap-2 border-l-2 border-success pl-2 text-xs text-muted">
+          <Icon name="tools" size={13} className="mt-0.5 shrink-0 text-success" />
+          <div className="min-w-0 whitespace-pre-wrap break-words font-mono leading-relaxed">
           {message.content}
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"} items-start gap-2.5 px-1 animate-slideUp`}>
-      {/* AI 头像：渐变背景，比纯色更有质感 */}
-      {!isUser && (
-        <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold shadow-sm"
-          style={{
-            background: "linear-gradient(135deg, var(--color-primary), var(--color-primary-light))",
-            color: "#fff",
-            border: "1px solid var(--color-primary)",
-          }}
-        >
-          AI
-        </div>
-      )}
-
-      {/* 气泡本体 */}
-      <div
-        className={`${isUser ? "rounded-2xl rounded-tr-sm" : "rounded-2xl rounded-tl-sm"} px-4 py-2.5 max-w-[78%] ${isUser ? "text-white" : "text-content"}`}
-        style={{
-          background: isUser
-            ? "linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 80%, #000 20%))"
-            : "var(--bg-surface)",
-          border: isUser ? "none" : "1px solid var(--border-light)",
-          boxShadow: isUser
-            ? "0 2px 8px color-mix(in srgb, var(--color-primary) 30%, transparent)"
-            : "var(--shadow-sm)",
-        }}
-      >
+    <article className={`chat-message-enter border-b border-border/70 px-3 py-3 ${isUser ? "bg-surface-2" : "bg-surface"}`}>
+      <header className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-muted">
+        <span className={`grid h-5 min-w-5 place-items-center rounded px-1 text-[10px] ${isUser ? "bg-surface-3 text-content-2" : "bg-primary-light text-primary"}`}>
+          {isUser ? t("chat.userAvatar") : "AI"}
+        </span>
+        <span>{isUser ? t("chat.userAvatar") : t("chat.title")}</span>
+      </header>
+      <div className="min-w-0 pl-7 text-content">
         {isUser ? (
-          <p className="whitespace-pre-wrap text-sm leading-relaxed">{message.content}</p>
+          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.content}</p>
         ) : (
           <div
             className="md-content max-w-none"
@@ -79,19 +50,7 @@ export const MessageBubble = memo(function MessageBubble({ message }: Props) {
           />
         )}
       </div>
-
-      {/* 用户头像 */}
-      {isUser && (
-        <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold text-white shadow-sm"
-          style={{
-            background: "linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 70%, #fff 30%))",
-            border: "1px solid color-mix(in srgb, var(--color-primary) 60%, #fff 40%)",
-          }}
-        >
-          {t("chat.userAvatar")}
-        </div>
-      )}
-    </div>
+    </article>
   );
 }, (prev, next) =>
   prev.message.id === next.message.id &&

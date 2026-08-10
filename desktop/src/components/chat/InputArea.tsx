@@ -192,7 +192,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
       {showCommands && (
         <div
           ref={commandListRef}
-          className="absolute bottom-full left-3 right-3 mb-1 bg-surface-2 border border-border rounded-lg shadow-lg overflow-hidden z-50 max-h-60 overflow-y-auto"
+          className="absolute bottom-full left-2 right-2 z-50 mb-1 max-h-60 overflow-y-auto overflow-x-hidden rounded-md border border-border bg-surface shadow-[var(--shadow-md)]"
         >
           {filteredCommands.map((cmd, i) => (
             <button
@@ -216,7 +216,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
         </div>
       )}
       {activeReference && fileCandidates.length > 0 && (
-        <div className="absolute bottom-full left-3 right-3 mb-1 bg-surface-2 border border-border rounded shadow-lg overflow-hidden z-50 max-h-60 overflow-y-auto" role="listbox" aria-label={t("chat.input.referenceListAria")}>
+        <div className="absolute bottom-full left-2 right-2 z-50 mb-1 max-h-60 overflow-y-auto overflow-x-hidden rounded-md border border-border bg-surface shadow-[var(--shadow-md)]" role="listbox" aria-label={t("chat.input.referenceListAria")}>
           {fileCandidates.map((path, index) => (
             <button
               key={path}
@@ -235,7 +235,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
 
       <form
         onSubmit={handleSubmit}
-        className="flex flex-wrap gap-2 p-3 bg-surface border-t border-border shrink-0"
+        className="flex shrink-0 flex-wrap gap-2 border-t border-border bg-surface-2 p-2"
       >
         {referencedFiles.length > 0 && (
           <div className="flex w-full flex-wrap gap-1.5" role="list" aria-label={t("chat.input.referencedFilesAria")}>
@@ -262,7 +262,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
           onKeyDown={handleKeyDown}
           placeholder={streaming ? t("chat.input.streamingPlaceholder") : t("chat.input.placeholder")}
           rows={1}
-          className="flex-1 px-4 py-2.5 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary transition-colors disabled:opacity-50 resize-none min-h-[40px] max-h-[200px]"
+          className="min-h-[40px] max-h-[200px] flex-1 resize-none rounded-md border border-border bg-base px-3 py-2.5 text-sm text-content outline-none transition-colors focus:border-primary disabled:opacity-50"
         />
         {streaming && (
           <button
@@ -270,7 +270,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
             onClick={onStop}
             aria-label={t("chat.input.stopAria")}
             title={t("chat.input.stopAria")}
-            className="w-10 h-10 text-danger border border-danger/50 rounded transition-colors shrink-0 grid place-items-center hover:bg-danger/10"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-danger/50 text-danger hover:bg-danger/10"
           >
             <Icon name="stop" size={16} />
           </button>
@@ -279,13 +279,12 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
           type="submit"
           disabled={!text.trim()}
           aria-label={streaming ? t("chat.input.enqueueAria") : t("chat.input.sendAria")}
-          className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
-          style={{ background: "var(--color-primary)" }}
+          title={streaming ? t("chat.input.enqueueAria") : t("chat.input.sendAria")}
+          className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md bg-primary text-white hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Icon name={streaming ? "clock" : "send"} size={16} />
-          {streaming ? t("chat.input.enqueue") : t("chat.input.send")}
           {streaming && queuedCount > 0 && (
-            <span className="inline-grid min-w-[18px] h-[18px] place-items-center rounded-full bg-white/20 px-1 text-[10px]" aria-hidden="true">
+            <span className="absolute inline-grid min-w-[18px] h-[18px] translate-x-3 -translate-y-3 place-items-center rounded-full bg-danger px-1 text-[10px]" aria-hidden="true">
               {queuedCount}
             </span>
           )}

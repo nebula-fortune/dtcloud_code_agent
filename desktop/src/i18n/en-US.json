@@ -115,7 +115,7 @@
       "cancelled": "Cancelled · {{time}}",
       "completed": "Completed · {{time}}"
     },
-    "empty": "Send a message to start (type # to reference a file)",
+    "empty": "AI workspace ready",
     "streaming": {
       "toolCall": "Tool call",
       "toolResult": "Tool result",
