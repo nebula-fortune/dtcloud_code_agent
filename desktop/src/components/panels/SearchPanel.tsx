@@ -82,6 +82,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
       setLoading(false);
       return undefined;
     }
+    setResults([]);
     setLoading(true);
     searchTimer.current = setTimeout(() => {
       tauriGlobalSearch(rootPath, query, caseSensitive, regexMode)

@@ -104,4 +104,26 @@ describe("SearchPanel file navigation", () => {
     expect(screen.queryByText("search.noResults")).not.toBeInTheDocument();
     await waitFor(() => expect(tauriGetProjectPath).toHaveBeenCalled());
   });
+
+  it("removes stale results when a new search starts", async () => {
+    vi.mocked(tauriGlobalSearch)
+      .mockResolvedValueOnce([{
+        file: "src/old.ts",
+        line: 4,
+        column: 2,
+        text: "old target",
+        before: "",
+        after: "",
+      }])
+      .mockReturnValueOnce(new Promise(() => {}));
+    render(<SearchPanel onFileOpen={vi.fn()} />);
+    const input = screen.getByPlaceholderText("search.placeholder");
+
+    fireEvent.change(input, { target: { value: "old" } });
+    expect(await screen.findByRole("button", { name: /src\/old\.ts:4/ }, { timeout: 1000 })).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "new" } });
+    expect(screen.queryByRole("button", { name: /src\/old\.ts:4/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("search.noResults")).not.toBeInTheDocument();
+  });
 });
