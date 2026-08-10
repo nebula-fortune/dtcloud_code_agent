@@ -26,6 +26,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<FileNode[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const [fileSearchError, setFileSearchError] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -40,6 +41,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
       previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setSelectedIdx(0);
+      setFileSearchError(false);
       // 项目根可能已被资源管理器的「打开项目」切换，每次打开面板重新取
       projectPathRef.current = null;
       const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 10);
@@ -57,6 +59,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   useEffect(() => {
     if (!open || mode !== "file") return undefined;
     setLoadingFiles(true);
+    setFileSearchError(false);
     const seq = ++searchSeq.current;
     const timer = window.setTimeout(() => {
       const run = (root: string) => {
@@ -64,7 +67,12 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
           .then((res) => {
             if (seq === searchSeq.current) setFiles(res);
           })
-          .catch(() => {})
+          .catch(() => {
+            if (seq === searchSeq.current) {
+              setFiles([]);
+              setFileSearchError(true);
+            }
+          })
           .finally(() => {
             if (seq === searchSeq.current) setLoadingFiles(false);
           });
@@ -78,7 +86,11 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             run(p);
           })
           .catch(() => {
-            if (seq === searchSeq.current) setLoadingFiles(false);
+            if (seq === searchSeq.current) {
+              setFiles([]);
+              setFileSearchError(true);
+              setLoadingFiles(false);
+            }
           });
       }
     }, 200);
@@ -217,7 +229,12 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   {t(cmd.labelKey)}
                 </button>
               ))}
-          {!loadingFiles && items.length === 0 && (
+          {!loadingFiles && fileSearchError && mode === "file" && (
+            <p className="px-4 py-4 text-center text-xs text-danger" role="alert">
+              {t("commandPalette.searchFailed")}
+            </p>
+          )}
+          {!loadingFiles && !fileSearchError && items.length === 0 && (
             <p className="px-4 py-4 text-center text-xs text-muted">{t("commandPalette.noMatch")}</p>
           )}
         </div>

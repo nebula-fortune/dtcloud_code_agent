@@ -225,6 +225,7 @@
     "filePlaceholder": "Go to file...",
     "commandPlaceholder": "Type a command...",
     "loadingFiles": "Loading files...",
+    "searchFailed": "File search failed. Please try again",
     "noMatch": "No matches",
     "save": "Save file",
     "globalSearch": "Global search",

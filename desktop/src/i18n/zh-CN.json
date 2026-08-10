@@ -225,6 +225,7 @@
     "filePlaceholder": "跳转到文件...",
     "commandPlaceholder": "输入命令...",
     "loadingFiles": "正在加载文件...",
+    "searchFailed": "文件搜索失败，请重试",
     "noMatch": "无匹配项",
     "save": "保存文件",
     "globalSearch": "全局搜索",
