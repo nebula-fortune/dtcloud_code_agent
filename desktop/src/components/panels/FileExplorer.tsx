@@ -180,7 +180,17 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       <div key={node.path}>
         <div
           onClick={() => node.is_dir ? toggleDir(node) : handleFileClick(node)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            if (node.is_dir) void toggleDir(node);
+            else void handleFileClick(node);
+          }}
           onContextMenu={(e) => handleContextMenu(e, node)}
+          role="treeitem"
+          tabIndex={0}
+          aria-level={depth + 1}
+          aria-expanded={node.is_dir ? isExpanded : undefined}
           className="flex items-center gap-1 px-2 py-1 text-sm cursor-pointer hover:bg-surface-2 rounded truncate"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
         >
@@ -238,7 +248,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           <Icon name="folder" size={16} />
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto py-1">
+      <div className="flex-1 overflow-y-auto py-1" role="tree" aria-label={t("explorer.title")}>
         {loading ? (
           <LoadingSkeleton />
         ) : tree.length > 0 ? (
