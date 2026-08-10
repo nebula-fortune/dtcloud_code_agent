@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { tauriSearchFiles, tauriGetProjectPath } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
 import type { FileNode } from "../../types";
+import { pathBasename, pathDirname } from "../../lib/path";
 
 interface CommandPaletteProps {
   open: boolean;
@@ -164,21 +165,22 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
 
   return (
     <div
-      className="fixed inset-0 flex items-start justify-center pt-20 z-50 bg-black/20"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-[1px]"
       onClick={onClose}
       role="presentation"
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-lg bg-surface border border-border rounded shadow-md overflow-hidden"
+        className="w-full max-w-xl overflow-hidden rounded-md border border-border-light bg-surface"
+        style={{ boxShadow: "var(--shadow-md)" }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleDialogKeyDown}
         role="dialog"
         aria-modal="true"
         aria-label={mode === "file" ? t("commandPalette.jumpToFile") : t("commandPalette.commandPalette")}
       >
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
-          <Icon name={mode === "file" ? "file" : "settings"} size={18} className="text-muted" />
+        <div className="flex h-12 items-center gap-3 border-b border-border px-3">
+          <Icon name={mode === "file" ? "search" : "settings"} size={17} className="shrink-0 text-primary" />
           <input
             ref={inputRef}
             value={query}
@@ -193,10 +195,37 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             aria-activedescendant={items[selectedIdx] ? `palette-item-${selectedIdx}` : undefined}
             placeholder={mode === "file" ? t("commandPalette.filePlaceholder") : t("commandPalette.commandPlaceholder")}
             aria-label={mode === "file" ? t("commandPalette.searchFile") : t("commandPalette.searchCommand")}
-            className="flex-1 bg-transparent text-sm text-content outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-content outline-none placeholder:text-muted"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setSelectedIdx(0);
+                inputRef.current?.focus();
+              }}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
+              aria-label={t("commandPalette.clearSearch")}
+              title={t("commandPalette.clearSearch")}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
+            aria-label={t("common.close")}
+            title={t("common.close")}
+          >
+            <Icon name="close" size={15} />
+          </button>
         </div>
-        <div ref={resultsRef} id="command-palette-results" role="listbox" className="max-h-80 overflow-y-auto py-1">
+        <div className="flex h-8 items-center border-b border-border bg-base px-3 text-[11px] font-medium uppercase text-muted">
+          {t(mode === "file" ? "commandPalette.filesSection" : "commandPalette.commandsSection")}
+        </div>
+        <div ref={resultsRef} id="command-palette-results" role="listbox" className="max-h-80 min-h-14 overflow-y-auto py-1.5">
           {loadingFiles && mode === "file" ? (
             <p className="px-4 py-4 text-center text-xs text-muted">{t("commandPalette.loadingFiles")}</p>
           ) : mode === "file"
@@ -211,11 +240,16 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                     onFileSelect(file.path);
                     onClose();
                   }}
-                  className={`block w-full text-left px-4 py-2 text-sm cursor-pointer truncate ${
-                    i === selectedIdx ? "bg-surface-3" : "hover:bg-surface-2"
+                  className={`relative flex h-11 w-full cursor-pointer items-center gap-3 px-3 text-left ${
+                    i === selectedIdx ? "bg-primary-light text-content" : "text-content-2 hover:bg-surface-2"
                   }`}
                 >
-                  {file.path}
+                  {i === selectedIdx && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-primary" />}
+                  <Icon name="file" size={15} className={i === selectedIdx ? "shrink-0 text-primary" : "shrink-0 text-muted"} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{pathBasename(file.path)}</span>
+                    <span className="mt-0.5 block truncate font-mono text-[11px] text-muted">{pathDirname(file.path)}</span>
+                  </span>
                 </button>
               ))
             : filteredCommands.map((cmd, i) => (
@@ -229,12 +263,13 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                     onCommand?.(cmd.id);
                     onClose();
                   }}
-                  className={`flex w-full items-center gap-2 px-4 py-2 text-sm text-left cursor-pointer ${
-                    i === selectedIdx ? "bg-surface-3" : "hover:bg-surface-2"
+                  className={`relative flex h-10 w-full cursor-pointer items-center gap-3 px-3 text-left text-sm ${
+                    i === selectedIdx ? "bg-primary-light text-content" : "text-content-2 hover:bg-surface-2"
                   }`}
                 >
-                  <Icon name={cmd.icon} size={16} className="text-muted" />
-                  {t(cmd.labelKey)}
+                  {i === selectedIdx && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-primary" />}
+                  <Icon name={cmd.icon} size={15} className={i === selectedIdx ? "text-primary" : "text-muted"} />
+                  <span className="font-medium">{t(cmd.labelKey)}</span>
                 </button>
               ))}
           {!loadingFiles && fileSearchError && mode === "file" && (
