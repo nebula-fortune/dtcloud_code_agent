@@ -32,6 +32,7 @@ interface SearchPanelProps {
 
 export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const { t } = useTranslation();
+  const searchFailedMessage = t("search.failed");
   const MAX_RESULTS = 500;
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -58,13 +59,13 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
     if (searchTimer.current) clearTimeout(searchTimer.current);
     const seq = ++reqSeq.current;
     setError(null);
+    if (!query.trim() || !rootPath) {
+      setResults([]);
+      setLoading(false);
+      return undefined;
+    }
+    setLoading(true);
     searchTimer.current = setTimeout(() => {
-      if (!query.trim() || !rootPath) {
-        setResults([]);
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
       tauriGlobalSearch(rootPath, query, caseSensitive, regexMode)
         .then((res) => {
           if (seq === reqSeq.current) {
@@ -75,7 +76,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
         .catch((reason: unknown) => {
           if (seq === reqSeq.current) {
             setResults([]);
-            setError(reason instanceof Error ? reason.message : t("search.failed"));
+            setError(reason instanceof Error ? reason.message : searchFailedMessage);
           }
         })
         .finally(() => {
@@ -85,7 +86,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
     return () => {
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
-  }, [query, caseSensitive, regexMode, rootPath, t]);
+  }, [query, caseSensitive, regexMode, rootPath, searchFailedMessage]);
 
   return (
     <div className="flex flex-col h-full">
@@ -146,7 +147,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
             <div className="text-sm text-content-2 font-mono truncate mt-0.5">{highlightMatch(result.text.trim(), query, caseSensitive)}</div>
           </div>
         ))}
-        {results.length === 0 && query && (
+        {!loading && !error && results.length === 0 && query.trim() && rootPath && (
           <p className="text-xs text-muted text-center mt-4">{t("search.noResults")}</p>
         )}
       </div>

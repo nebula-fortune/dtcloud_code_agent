@@ -39,6 +39,19 @@ describe("SearchPanel file navigation", () => {
     fireEvent.change(screen.getByPlaceholderText("search.placeholder"), { target: { value: "[" } });
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("正则表达式无效"), { timeout: 1000 });
+    expect(screen.queryByText("search.noResults")).not.toBeInTheDocument();
+  });
+
+  it("does not show an empty state while search is pending", async () => {
+    vi.mocked(tauriGlobalSearch).mockResolvedValue([]);
+    render(<SearchPanel />);
+
+    fireEvent.change(screen.getByPlaceholderText("search.placeholder"), { target: { value: "missing" } });
+    expect(screen.queryByText("search.noResults")).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText("search.noResults")).toBeInTheDocument();
+    }, { timeout: 1000 });
   });
 
   it("exposes search mode toggle states", () => {
