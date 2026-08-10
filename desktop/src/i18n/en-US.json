@@ -324,6 +324,7 @@
     }
   },
   "terminal": {
+    "openTerminals": "Open terminals",
     "tabLabel": "Terminal {{id}}",
     "close": "Close terminal",
     "newTerminal": "New terminal"

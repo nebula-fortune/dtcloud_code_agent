@@ -26,6 +26,7 @@ export function TerminalPanel() {
   const instancesRef = useRef<Map<number, TerminalInstance>>(new Map());
   const activeIdRef = useRef<number | null>(null);
   const mountedRef = useRef(false);
+  const tabRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -189,16 +190,41 @@ export function TerminalPanel() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center gap-1 px-2 h-9 bg-surface-2 border-b border-border shrink-0">
+      <div
+        className="flex items-center gap-1 px-2 h-9 bg-surface-2 border-b border-border shrink-0"
+        role="tablist"
+        aria-label={t("terminal.openTerminals")}
+      >
         {tabIds.map((id) => (
           <div
             key={id}
+            ref={(element) => {
+              if (element) tabRefs.current.set(id, element);
+              else tabRefs.current.delete(id);
+            }}
             onClick={() => setActiveId(id)}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const index = tabIds.indexOf(id);
+              const nextIndex = event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? tabIds.length - 1
+                  : (index + (event.key === "ArrowLeft" ? -1 : 1) + tabIds.length) % tabIds.length;
+              const nextId = tabIds[nextIndex];
+              if (nextId === undefined) return;
+              setActiveId(nextId);
+              requestAnimationFrame(() => tabRefs.current.get(nextId)?.focus());
+            }}
             className={`flex items-center gap-1.5 px-2 h-7 rounded text-xs cursor-pointer select-none ${
               activeId === id
                 ? "bg-base text-content"
                 : "text-muted hover:bg-surface-3 hover:text-content"
             }`}
+            role="tab"
+            aria-selected={activeId === id}
+            tabIndex={activeId === id ? 0 : -1}
           >
             <span>{t("terminal.tabLabel", { id })}</span>
             <button
@@ -208,6 +234,7 @@ export function TerminalPanel() {
               }}
               className="text-muted hover:text-danger leading-none"
               title={t("terminal.close")}
+              aria-label={t("terminal.close")}
             >
               ×
             </button>
