@@ -60,11 +60,18 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
     return tauriListDirectory(path);
   };
 
-  const refreshRoot = async () => {
-    if (!rootPath) return;
-    const nodes = await loadDir(rootPath);
-    setTree(nodes);
-    setExpanded((prev) => new Set([...prev].filter((path) => path === rootPath)));
+  const refreshDirectory = async (path: string) => {
+    const nodes = await loadDir(path);
+    if (path === rootPath) {
+      setTree(nodes);
+      return;
+    }
+    const replaceChildren = (items: FileNode[]): FileNode[] => items.map((item) =>
+      item.path === path
+        ? { ...item, children: nodes }
+        : item.children ? { ...item, children: replaceChildren(item.children) } : item
+    );
+    setTree((prev) => replaceChildren(prev));
   };
 
   const openProject = async () => {
@@ -348,7 +355,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
               try {
                 const base = contextMenu.isDir ? contextMenu.path : pathDirname(contextMenu.path);
                 await tauriWriteFile(joinPath(base, name), "");
-                await refreshRoot();
+                await refreshDirectory(base);
                 toast(t("error.fileCreated"), "success");
               } catch { toast(t("error.createFileFailed"), "error"); }
               setContextMenu(null);
@@ -369,7 +376,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
               try {
                 const base = contextMenu.isDir ? contextMenu.path : pathDirname(contextMenu.path);
                 await tauriWriteFile(joinPath(joinPath(base, name), ".gitkeep"), "");
-                await refreshRoot();
+                await refreshDirectory(base);
                 toast(t("error.dirCreated"), "success");
               } catch { toast(t("error.createDirFailed"), "error"); }
               setContextMenu(null);
@@ -390,7 +397,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
               try {
                 const parent = pathDirname(contextMenu.path);
                 await tauriRenameFile(contextMenu.path, joinPath(parent, newName));
-                await refreshRoot();
+                await refreshDirectory(parent);
                 toast(t("error.renamed"), "success");
               } catch { toast(t("error.renameFailed"), "error"); }
               setContextMenu(null);
@@ -410,7 +417,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
               if (!ok) return;
               try {
                 await tauriDeleteFile(contextMenu.path);
-                await refreshRoot();
+                await refreshDirectory(pathDirname(contextMenu.path));
                 toast(t("error.deleted"), "success");
               } catch { toast(t("error.deleteFailed"), "error"); }
             }}

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileExplorer } from "./FileExplorer";
-import { tauriGetProjectPath, tauriListDirectory } from "../../lib/tauri";
+import { tauriGetProjectPath, tauriListDirectory, tauriWriteFile } from "../../lib/tauri";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
@@ -17,6 +17,7 @@ vi.mock("../../lib/tauri", () => ({
 
 describe("FileExplorer keyboard focus", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(tauriGetProjectPath).mockResolvedValue("/workspace");
     vi.mocked(tauriListDirectory).mockResolvedValue([
       { path: "/workspace/src", name: "src", is_dir: true },
@@ -40,5 +41,36 @@ describe("FileExplorer keyboard focus", () => {
       expect(items[0]).toHaveAttribute("tabindex", "-1");
       expect(secondItem).toHaveAttribute("tabindex", "0");
     });
+  });
+
+  it("refreshes a changed nested directory without collapsing it", async () => {
+    let srcReads = 0;
+    vi.mocked(tauriListDirectory).mockImplementation(async (path) => {
+      if (path === "/workspace") {
+        return [{ path: "/workspace/src", name: "src", is_dir: true }];
+      }
+      srcReads += 1;
+      return srcReads === 1
+        ? [{ path: "/workspace/src/App.tsx", name: "App.tsx", is_dir: false }]
+        : [
+            { path: "/workspace/src/App.tsx", name: "App.tsx", is_dir: false },
+            { path: "/workspace/src/new.ts", name: "new.ts", is_dir: false },
+          ];
+    });
+    vi.mocked(tauriWriteFile).mockResolvedValue(undefined);
+    const prompt = vi.spyOn(window, "prompt").mockReturnValue("new.ts");
+
+    render(<FileExplorer onFileOpen={vi.fn()} />);
+    const src = await screen.findByRole("treeitem", { name: "src" });
+    fireEvent.click(src);
+    await screen.findByRole("treeitem", { name: /App\.tsx/ });
+
+    fireEvent.contextMenu(src);
+    fireEvent.click(screen.getByRole("button", { name: "explorer.newFile" }));
+
+    expect(await screen.findByRole("treeitem", { name: /new\.ts/ })).toBeInTheDocument();
+    expect(src).toHaveAttribute("aria-expanded", "true");
+    expect(tauriWriteFile).toHaveBeenCalledWith("/workspace/src/new.ts", "");
+    prompt.mockRestore();
   });
 });
