@@ -55,4 +55,21 @@ describe("GitPanel loading state", () => {
     });
     expect(input).toHaveAttribute("aria-keyshortcuts", "Control+Enter Meta+Enter");
   });
+
+  it("preserves a new draft typed while a commit is pending", async () => {
+    let resolveCommit: (() => void) | undefined;
+    vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
+    vi.mocked(tauriGitCommit).mockReturnValue(new Promise((resolve) => { resolveCommit = resolve; }));
+    render(<GitPanel />);
+    const input = screen.getByPlaceholderText("git.commitPlaceholder");
+
+    fireEvent.change(input, { target: { value: "  first commit  " } });
+    fireEvent.click(screen.getByRole("button", { name: "git.commit" }));
+    expect(tauriGitCommit).toHaveBeenCalledWith("first commit");
+
+    fireEvent.change(input, { target: { value: "next commit" } });
+    await act(async () => { resolveCommit?.(); });
+
+    expect(input).toHaveValue("next commit");
+  });
 });

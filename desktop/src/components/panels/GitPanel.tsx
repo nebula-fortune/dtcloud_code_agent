@@ -42,10 +42,11 @@ export function GitPanel() {
 
   const handleCommit = async () => {
     if (!commitMsg.trim() || committing) return;
+    const submittedDraft = commitMsg;
     setCommitting(true);
     try {
-      await tauriGitCommit(commitMsg);
-      setCommitMsg("");
+      await tauriGitCommit(submittedDraft.trim());
+      setCommitMsg((current) => current === submittedDraft ? "" : current);
       toast(t("git.committed"), "success");
       void loadGit();
     } catch (e) {
