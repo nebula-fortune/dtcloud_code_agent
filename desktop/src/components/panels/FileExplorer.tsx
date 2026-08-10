@@ -181,6 +181,16 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         <div
           onClick={() => node.is_dir ? toggleDir(node) : handleFileClick(node)}
           onKeyDown={(event) => {
+            if (event.key === "ArrowRight" && node.is_dir && !isExpanded) {
+              event.preventDefault();
+              void toggleDir(node);
+              return;
+            }
+            if (event.key === "ArrowLeft" && node.is_dir && isExpanded) {
+              event.preventDefault();
+              void toggleDir(node);
+              return;
+            }
             if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();
             if (node.is_dir) void toggleDir(node);
