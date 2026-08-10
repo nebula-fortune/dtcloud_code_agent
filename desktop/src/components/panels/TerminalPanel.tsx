@@ -25,6 +25,7 @@ export function TerminalPanel() {
   const parentRef = useRef<HTMLDivElement>(null);
   const instancesRef = useRef<Map<number, TerminalInstance>>(new Map());
   const activeIdRef = useRef<number | null>(null);
+  const mountedRef = useRef(false);
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -72,6 +73,12 @@ export function TerminalPanel() {
     // Create PTY and wire up I/O once we have its id
     tauriTerminalCreate()
       .then((ptyId) => {
+        if (!mountedRef.current || !parentRef.current) {
+          term.dispose();
+          element.remove();
+          tauriTerminalKill(ptyId).catch(() => {});
+          return;
+        }
         term.onData((data) => {
           tauriTerminalWrite(ptyId, data).catch(() => {});
         });
@@ -102,6 +109,7 @@ export function TerminalPanel() {
 
   // Single global output listener routes data to the correct terminal by id
   useEffect(() => {
+    mountedRef.current = true;
     // 捕获 Map 引用供 cleanup 使用（ref.current 在 cleanup 时可能已变，lint 要求拷局部变量）
     const instances = instancesRef.current;
     // cancelled 标志：onTerminalOutput 是 Promise，若组件在 resolve 前卸载，
@@ -129,6 +137,7 @@ export function TerminalPanel() {
 
     // Clean up all terminals + listener on unmount
     return () => {
+      mountedRef.current = false;
       cancelled = true;
       unlisten?.();
       instances.forEach((inst) => {
