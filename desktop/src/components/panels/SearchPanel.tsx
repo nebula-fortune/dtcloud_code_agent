@@ -41,6 +41,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [focusedResultIndex, setFocusedResultIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   const resultRefs = useRef<Array<HTMLDivElement | null>>([]);
   // rootPath 用 state：就绪后会触发搜索 effect 重跑，避免"用户在 rootPath 拿到前输入永远无结果"
   const [rootPath, setRootPath] = useState("");
@@ -60,6 +61,17 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   // 永远清不掉，等于没防抖）；reqSeq 防止慢的旧响应覆盖新结果。
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqSeq = useRef(0);
+
+  const clearSearch = () => {
+    reqSeq.current += 1;
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    setQuery("");
+    setResults([]);
+    setError(null);
+    setLoading(false);
+    setFocusedResultIndex(0);
+    inputRef.current?.focus();
+  };
 
   useEffect(() => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
@@ -99,6 +111,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
       <div className="p-2 border-b border-border shrink-0 space-y-2">
         <div className="flex items-center gap-1">
           <input
+            ref={inputRef}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -108,6 +121,17 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
             className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary"
           />
           {loading && <Icon name="loading" size={16} className="animate-spin text-muted" />}
+          {query && (
+            <button
+              type="button"
+              onClick={clearSearch}
+              aria-label={t("search.clear")}
+              title={t("search.clear")}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-2 hover:text-content"
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
         </div>
         {error && <p className="text-xs text-danger" role="alert">{error}</p>}
         <div className="flex items-center gap-2 text-xs">

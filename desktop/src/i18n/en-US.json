@@ -410,6 +410,7 @@
   },
   "search": {
     "placeholder": "Search...",
+    "clear": "Clear search",
     "matchCase": "Match case",
     "useRegex": "Use regular expression",
     "failed": "Search failed. Check the query and try again.",

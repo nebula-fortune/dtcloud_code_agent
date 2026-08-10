@@ -410,6 +410,7 @@
   },
   "search": {
     "placeholder": "搜索...",
+    "clear": "清空搜索",
     "matchCase": "区分大小写",
     "useRegex": "使用正则表达式",
     "failed": "搜索失败，请检查查询条件后重试",

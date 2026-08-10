@@ -89,4 +89,19 @@ describe("SearchPanel file navigation", () => {
     fireEvent.keyDown(second, { key: "Enter" });
     expect(onFileOpen).toHaveBeenCalledWith("/workspace/src/second.ts", 2, 3);
   });
+
+  it("clears a pending search and keeps input focus", async () => {
+    vi.mocked(tauriGlobalSearch).mockReturnValue(new Promise(() => {}));
+    render(<SearchPanel />);
+    const input = screen.getByPlaceholderText("search.placeholder");
+
+    fireEvent.change(input, { target: { value: "pending" } });
+    const clear = screen.getByRole("button", { name: "search.clear" });
+    fireEvent.click(clear);
+
+    expect(input).toHaveValue("");
+    expect(input).toHaveFocus();
+    expect(screen.queryByText("search.noResults")).not.toBeInTheDocument();
+    await waitFor(() => expect(tauriGetProjectPath).toHaveBeenCalled());
+  });
 });
