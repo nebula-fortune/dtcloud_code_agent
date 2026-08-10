@@ -230,6 +230,7 @@
   },
   "codeEditor": {
     "openFileToEdit": "Open a file to start editing",
+    "openFiles": "Open files",
     "aiCompleting": "AI completing...",
     "closeTab": "Close {{name}}"
   },

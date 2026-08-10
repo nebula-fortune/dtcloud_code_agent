@@ -60,6 +60,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoModels = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
+  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [completionLoading, setCompletionLoading] = useState(false);
   const { t } = useTranslation();
 
@@ -267,10 +268,18 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   return (
     <div className="flex flex-col flex-1 min-h-0">
       {/* Tab bar */}
-      <div className="flex items-center bg-surface-2 border-b border-border shrink-0 overflow-x-auto">
+      <div
+        className="flex items-center bg-surface-2 border-b border-border shrink-0 overflow-x-auto"
+        role="tablist"
+        aria-label={t("codeEditor.openFiles")}
+      >
         {tabs.map((tab) => (
           <div
             key={tab.path}
+            ref={(element) => {
+              if (element) tabRefs.current.set(tab.path, element);
+              else tabRefs.current.delete(tab.path);
+            }}
             onClick={() => onTabSwitch(tab.path)}
             onMouseDown={(e) => {
               if (e.button === 1) {
@@ -282,7 +291,23 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 onTabSwitch(tab.path);
+                return;
               }
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+              e.preventDefault();
+              const currentIndex = tabs.findIndex((item) => item.path === tab.path);
+              const nextIndex = e.key === "Home"
+                ? 0
+                : e.key === "End"
+                  ? tabs.length - 1
+                  : (currentIndex + (e.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+              const nextPath = tabs[nextIndex]?.path;
+              if (!nextPath) return;
+              onTabSwitch(nextPath);
+              requestAnimationFrame(() => tabRefs.current.get(nextPath)?.focus());
+            }}
+            onFocus={() => {
+              if (activeTabPath !== tab.path) onTabSwitch(tab.path);
             }}
             role="tab"
             aria-selected={activeTabPath === tab.path}

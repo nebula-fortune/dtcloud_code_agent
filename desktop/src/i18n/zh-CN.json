@@ -230,6 +230,7 @@
   },
   "codeEditor": {
     "openFileToEdit": "打开文件开始编辑",
+    "openFiles": "已打开文件",
     "aiCompleting": "AI 补全中...",
     "closeTab": "关闭 {{name}}"
   },
