@@ -17,6 +17,8 @@ export function TasksPanel() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
 
   const load = async () => {
     try { setTasks(await tauriListTasks()); }
@@ -49,22 +51,33 @@ export function TasksPanel() {
   }, []);
 
   const handleCreate = async () => {
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim() || creating) return;
+    setCreating(true);
     try {
       await tauriTaskCreate(newTitle, newPrompt);
       setNewTitle(""); setNewPrompt("");
-      load();
+      await load();
     } catch (e) {
       toast(formatError(e, t("error.createFailed")), "error");
+    } finally {
+      setCreating(false);
     }
   };
 
   const handleDelete = async (id: string) => {
+    if (deletingIds.has(id)) return;
+    setDeletingIds((prev) => new Set(prev).add(id));
     try {
       await tauriDeleteTask(id);
-      load();
+      await load();
     } catch (e) {
       toast(formatError(e, t("error.deleteFailed")), "error");
+    } finally {
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -92,9 +105,10 @@ export function TasksPanel() {
               <span className="text-sm text-content flex-1 truncate">{task.title}</span>
               <span className="text-xs text-muted shrink-0">{task.status}</span>
               <button onClick={() => handleDelete(task.id)}
-                aria-label={t("common.delete")}
-                className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
-                <Icon name="close" size={14} />
+                disabled={deletingIds.has(task.id)}
+                aria-label={t("tasks.delete", { title: task.title })}
+                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 text-muted hover:text-danger disabled:cursor-wait disabled:opacity-100 shrink-0">
+                <Icon name={deletingIds.has(task.id) ? "loading" : "close"} size={14} className={deletingIds.has(task.id) ? "animate-spin" : ""} />
               </button>
             </div>
           </div>
@@ -107,9 +121,10 @@ export function TasksPanel() {
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <input value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("tasks.promptPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-        <button onClick={handleCreate} className="w-full px-3 py-1.5 text-white rounded text-sm"
+        <button onClick={handleCreate} disabled={!newTitle.trim() || creating}
+          className="w-full px-3 py-1.5 text-white rounded text-sm disabled:cursor-not-allowed disabled:opacity-50"
           style={{ background: "var(--color-primary)" }}>
-          {t("tasks.createTask")}
+          {creating ? t("tasks.creating") : t("tasks.createTask")}
         </button>
       </div>
     </div>

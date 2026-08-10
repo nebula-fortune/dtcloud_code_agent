@@ -1,0 +1,54 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TasksPanel } from "./TasksPanel";
+import { onTaskEvent, tauriDeleteTask, tauriListTasks, tauriTaskCreate } from "../../lib/tauri";
+
+vi.mock("../../lib/tauri", () => ({
+  tauriTaskCreate: vi.fn(),
+  tauriListTasks: vi.fn(),
+  tauriDeleteTask: vi.fn(),
+  onTaskEvent: vi.fn(),
+}));
+
+describe("TasksPanel pending actions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(tauriListTasks).mockResolvedValue([]);
+    vi.mocked(onTaskEvent).mockResolvedValue(vi.fn());
+  });
+
+  it("prevents duplicate task creation", async () => {
+    let resolveCreate: ((id: string) => void) | undefined;
+    vi.mocked(tauriTaskCreate).mockReturnValue(new Promise((resolve) => { resolveCreate = resolve; }));
+    render(<TasksPanel />);
+    const title = screen.getByPlaceholderText("tasks.titlePlaceholder");
+
+    fireEvent.change(title, { target: { value: "Run checks" } });
+    const create = screen.getByRole("button", { name: "tasks.createTask" });
+    fireEvent.click(create);
+    fireEvent.click(create);
+
+    expect(tauriTaskCreate).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "tasks.creating" })).toBeDisabled();
+
+    await act(async () => { resolveCreate?.("task-1"); });
+    await waitFor(() => expect(title).toHaveValue(""));
+  });
+
+  it("prevents duplicate deletion of the same task", async () => {
+    let resolveDelete: (() => void) | undefined;
+    vi.mocked(tauriListTasks).mockResolvedValue([{ id: "task-1", title: "Run checks", status: "queued" }]);
+    vi.mocked(tauriDeleteTask).mockReturnValue(new Promise((resolve) => { resolveDelete = resolve; }));
+    render(<TasksPanel />);
+    const remove = await screen.findByRole("button", { name: "tasks.delete" });
+
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+
+    expect(tauriDeleteTask).toHaveBeenCalledTimes(1);
+    expect(remove).toBeDisabled();
+
+    await act(async () => { resolveDelete?.(); });
+    await waitFor(() => expect(remove).toBeEnabled());
+  });
+});
