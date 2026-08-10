@@ -136,6 +136,7 @@ function AppContent() {
   const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const [revealPosition, setRevealPosition] = useState<{ path: string; line: number; column: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<"file" | "command">("file");
   const [pendingClosePath, setPendingClosePath] = useState<string | null>(null);
@@ -196,6 +197,11 @@ function AppContent() {
       toast(t("app.openFileFailed", { error: formatError(e) }), "error");
     }
   }, [handleFileOpen, toast, t]);
+
+  const handleSearchFileOpen = useCallback(async (path: string, line: number, column: number) => {
+    await handleFileSelect(path);
+    setRevealPosition({ path, line, column });
+  }, [handleFileSelect]);
 
   const closeTabImmediately = useCallback((path: string) => {
     // 关闭的是当前活动 tab：先基于 tabsRef 算出下一个 active，再 setTabs。
@@ -414,7 +420,7 @@ function AppContent() {
                     {(() => {
                       switch (activeSidebar) {
                         case "explorer": return <FileExplorer onFileOpen={handleFileOpen} />;
-                        case "search": return <SearchPanel onFileOpen={handleFileSelect} />;
+                        case "search": return <SearchPanel onFileOpen={handleSearchFileOpen} />;
                         case "git": return <GitPanel />;
                         case "skills": return <SkillsPanel />;
                         case "rules": return <RulesPanel />;
@@ -449,6 +455,8 @@ function AppContent() {
                     onDirty={handleDirty}
                     onSave={handleSave}
                     onSaveError={handleSaveError}
+                    revealPosition={revealPosition}
+                    onRevealHandled={() => setRevealPosition(null)}
                   />
                 </Suspense>
               )}

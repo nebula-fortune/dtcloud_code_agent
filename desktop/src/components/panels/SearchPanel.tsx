@@ -27,7 +27,7 @@ function highlightMatch(text: string, query: string, caseSensitive: boolean): Re
 }
 
 interface SearchPanelProps {
-  onFileOpen?: (path: string) => void;
+  onFileOpen?: (path: string, line: number, column: number) => void;
 }
 
 export function SearchPanel({ onFileOpen }: SearchPanelProps) {
@@ -128,11 +128,11 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
             className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
             role={onFileOpen ? "button" : undefined}
             tabIndex={onFileOpen ? 0 : undefined}
-            onClick={() => onFileOpen?.(joinPath(rootPath, result.file))}
+            onClick={() => onFileOpen?.(joinPath(rootPath, result.file), result.line, result.column)}
             onKeyDown={(event) => {
               if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
                 event.preventDefault();
-                onFileOpen(joinPath(rootPath, result.file));
+                onFileOpen(joinPath(rootPath, result.file), result.line, result.column);
               }
             }}
           >

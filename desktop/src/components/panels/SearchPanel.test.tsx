@@ -29,7 +29,7 @@ describe("SearchPanel file navigation", () => {
     await waitFor(() => expect(screen.getByText("src/main.ts:12")).toBeInTheDocument(), { timeout: 1000 });
     fireEvent.click(screen.getByRole("button", { name: /src\/main\.ts:12/ }));
 
-    expect(onFileOpen).toHaveBeenCalledWith("/workspace/src/main.ts");
+    expect(onFileOpen).toHaveBeenCalledWith("/workspace/src/main.ts", 12, 4);
   });
 
   it("shows search failures inline instead of looking like an empty result", async () => {

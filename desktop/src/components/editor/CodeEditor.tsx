@@ -42,6 +42,8 @@ interface CodeEditorProps {
   onDirty: (path: string) => void;
   onSave?: (path: string) => void;
   onSaveError?: (path: string) => void;
+  revealPosition?: { path: string; line: number; column: number } | null;
+  onRevealHandled?: () => void;
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor({
@@ -52,6 +54,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   onDirty,
   onSave,
   onSaveError,
+  revealPosition,
+  onRevealHandled,
 }, ref) {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -230,6 +234,18 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       editorRef.current.setModel(model);
     }
   }, [activeTabPath]);
+
+  // 搜索结果打开文件后定位到命中行列，消费位置后避免重复跳转。
+  useEffect(() => {
+    if (!revealPosition || revealPosition.path !== activeTabPath || !editorRef.current) return;
+    const model = monacoModels.current.get(revealPosition.path);
+    if (!model) return;
+    const line = Math.min(Math.max(revealPosition.line, 1), model.getLineCount());
+    const column = Math.min(Math.max(revealPosition.column, 1), model.getLineMaxColumn(line));
+    editorRef.current.setPosition({ lineNumber: line, column });
+    editorRef.current.revealPositionInCenter({ lineNumber: line, column });
+    onRevealHandled?.();
+  }, [activeTabPath, onRevealHandled, revealPosition, tabs]);
 
   // Content change listener：只标 dirty，不把整个文件字符串塞进 React state
   // （旧实现每个按键都 getValue() 全量上传 → App 整棵树重渲染）。
