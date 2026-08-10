@@ -31,4 +31,13 @@ describe("SearchPanel file navigation", () => {
 
     expect(onFileOpen).toHaveBeenCalledWith("/workspace/src/main.ts");
   });
+
+  it("shows search failures inline instead of looking like an empty result", async () => {
+    vi.mocked(tauriGlobalSearch).mockRejectedValue(new Error("正则表达式无效"));
+    render(<SearchPanel />);
+
+    fireEvent.change(screen.getByPlaceholderText("search.placeholder"), { target: { value: "[" } });
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("正则表达式无效"), { timeout: 1000 });
+  });
 });

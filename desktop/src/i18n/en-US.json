@@ -403,6 +403,7 @@
   },
   "search": {
     "placeholder": "Search...",
+    "failed": "Search failed. Check the query and try again.",
     "noResults": "No results",
     "results": "{{count}} results",
     "truncated": " (showing first 500)"

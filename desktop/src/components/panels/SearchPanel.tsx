@@ -37,6 +37,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regexMode, setRegexMode] = useState(false);
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // rootPath 用 state：就绪后会触发搜索 effect 重跑，避免"用户在 rootPath 拿到前输入永远无结果"
   const [rootPath, setRootPath] = useState("");
@@ -55,19 +56,27 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
 
   useEffect(() => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
+    const seq = ++reqSeq.current;
+    setError(null);
     searchTimer.current = setTimeout(() => {
       if (!query.trim() || !rootPath) {
         setResults([]);
+        setLoading(false);
         return;
       }
-      const seq = ++reqSeq.current;
       setLoading(true);
       tauriGlobalSearch(rootPath, query, caseSensitive, regexMode)
         .then((res) => {
-          if (seq === reqSeq.current) setResults(res);
+          if (seq === reqSeq.current) {
+            setResults(res);
+            setError(null);
+          }
         })
-        .catch(() => {
-          if (seq === reqSeq.current) setResults([]);
+        .catch((reason: unknown) => {
+          if (seq === reqSeq.current) {
+            setResults([]);
+            setError(reason instanceof Error ? reason.message : t("search.failed"));
+          }
         })
         .finally(() => {
           if (seq === reqSeq.current) setLoading(false);
@@ -76,7 +85,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
     return () => {
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
-  }, [query, caseSensitive, regexMode, rootPath]);
+  }, [query, caseSensitive, regexMode, rootPath, t]);
 
   return (
     <div className="flex flex-col h-full">
@@ -90,6 +99,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
           />
           {loading && <Icon name="loading" size={16} className="animate-spin text-muted" />}
         </div>
+        {error && <p className="text-xs text-danger" role="alert">{error}</p>}
         <div className="flex items-center gap-2 text-xs">
           <button
             onClick={() => setCaseSensitive(!caseSensitive)}
