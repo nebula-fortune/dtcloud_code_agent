@@ -30,6 +30,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   // 项目根路径缓存：每次打开面板时重置（「打开项目」可能已切换根），一次打开周期内只取一次
   const projectPathRef = useRef<string | null>(null);
@@ -131,6 +132,13 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
     setSelectedIdx((idx) => Math.min(Math.max(idx, 0), Math.max(maxIdx, 0)));
   }, [maxIdx]);
 
+  useEffect(() => {
+    if (!open || items.length === 0) return;
+    resultsRef.current
+      ?.querySelector<HTMLElement>(`#palette-item-${selectedIdx}`)
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [items.length, mode, open, query, selectedIdx]);
+
   if (!open) return null;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -188,7 +196,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             className="flex-1 bg-transparent text-sm text-content outline-none"
           />
         </div>
-        <div id="command-palette-results" role="listbox" className="max-h-80 overflow-y-auto py-1">
+        <div ref={resultsRef} id="command-palette-results" role="listbox" className="max-h-80 overflow-y-auto py-1">
           {loadingFiles && mode === "file" ? (
             <p className="px-4 py-4 text-center text-xs text-muted">{t("commandPalette.loadingFiles")}</p>
           ) : mode === "file"

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "./CommandPalette";
 import { tauriGetProjectPath, tauriSearchFiles } from "../../lib/tauri";
@@ -8,7 +8,7 @@ vi.mock("../../lib/tauri", () => ({
   tauriSearchFiles: vi.fn(),
 }));
 
-describe("CommandPalette file search", () => {
+describe("CommandPalette interaction", () => {
   it("distinguishes search failures from empty results", async () => {
     vi.mocked(tauriGetProjectPath).mockResolvedValue("/workspace");
     vi.mocked(tauriSearchFiles).mockRejectedValue(new Error("search unavailable"));
@@ -24,5 +24,28 @@ describe("CommandPalette file search", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("commandPalette.searchFailed");
     expect(screen.queryByText("commandPalette.noMatch")).not.toBeInTheDocument();
+  });
+
+  it("keeps the keyboard-selected command visible", () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+
+    render(
+      <CommandPalette
+        open
+        mode="command"
+        onClose={vi.fn()}
+        onFileSelect={vi.fn()}
+      />,
+    );
+    scrollIntoView.mockClear();
+
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+
+    expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 });
