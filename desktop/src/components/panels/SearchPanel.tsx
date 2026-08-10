@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
+import { joinPath } from "../../lib/path";
 import { Icon } from "../common/Icons";
 import type { SearchResult } from "../../types";
 
@@ -25,7 +26,11 @@ function highlightMatch(text: string, query: string, caseSensitive: boolean): Re
   }
 }
 
-export function SearchPanel() {
+interface SearchPanelProps {
+  onFileOpen?: (path: string) => void;
+}
+
+export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const { t } = useTranslation();
   const MAX_RESULTS = 500;
   const [query, setQuery] = useState("");
@@ -110,7 +115,16 @@ export function SearchPanel() {
         {visibleResults.map((result) => (
           <div
             key={`${result.file}:${result.line}:${result.column}`}
-            className="px-3 py-2 hover:bg-surface-2 cursor-pointer border-b border-border/50"
+            className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
+            role={onFileOpen ? "button" : undefined}
+            tabIndex={onFileOpen ? 0 : undefined}
+            onClick={() => onFileOpen?.(joinPath(rootPath, result.file))}
+            onKeyDown={(event) => {
+              if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                onFileOpen(joinPath(rootPath, result.file));
+              }
+            }}
           >
             <div className="text-xs text-muted truncate">{result.file}:{result.line}</div>
             <div className="text-sm text-content-2 font-mono truncate mt-0.5">{highlightMatch(result.text.trim(), query, caseSensitive)}</div>

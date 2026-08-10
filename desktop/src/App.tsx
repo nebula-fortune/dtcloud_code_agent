@@ -414,7 +414,7 @@ function AppContent() {
                     {(() => {
                       switch (activeSidebar) {
                         case "explorer": return <FileExplorer onFileOpen={handleFileOpen} />;
-                        case "search": return <SearchPanel />;
+                        case "search": return <SearchPanel onFileOpen={handleFileSelect} />;
                         case "git": return <GitPanel />;
                         case "skills": return <SkillsPanel />;
                         case "rules": return <RulesPanel />;
