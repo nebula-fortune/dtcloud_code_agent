@@ -354,6 +354,21 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           className="fixed bg-surface border border-border rounded shadow-md py-1 z-50 text-sm"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={(event) => {
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+            if (items.length === 0) return;
+            const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+            const nextIndex = event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? items.length - 1
+                : event.key === "ArrowDown"
+                  ? (currentIndex + 1) % items.length
+                  : (currentIndex - 1 + items.length) % items.length;
+            event.preventDefault();
+            items[nextIndex]?.focus();
+          }}
           role="menu"
           aria-label={t("explorer.contextMenu")}
         >

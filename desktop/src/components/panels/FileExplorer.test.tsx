@@ -82,8 +82,16 @@ describe("FileExplorer keyboard focus", () => {
     fireEvent.keyDown(src, { key: "F10", shiftKey: true });
 
     expect(screen.getByRole("menu", { name: "explorer.contextMenu" })).toBeInTheDocument();
-    expect(screen.getAllByRole("menuitem")).toHaveLength(4);
-    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+    const menuItems = screen.getAllByRole("menuitem");
+    expect(menuItems).toHaveLength(4);
+    expect(menuItems[0]).toHaveFocus();
+
+    fireEvent.keyDown(menuItems[0]!, { key: "ArrowUp" });
+    expect(menuItems[3]).toHaveFocus();
+    fireEvent.keyDown(menuItems[3]!, { key: "Home" });
+    expect(menuItems[0]).toHaveFocus();
+    fireEvent.keyDown(menuItems[0]!, { key: "ArrowDown" });
+    expect(menuItems[1]).toHaveFocus();
 
     fireEvent.keyDown(window, { key: "Escape" });
 
