@@ -455,6 +455,12 @@
     "createTask": "Create task",
     "creating": "Creating...",
     "delete": "Delete task {{title}}",
+    "status": {
+      "queued": "Queued",
+      "running": "Running",
+      "done": "Completed",
+      "error": "Failed"
+    },
     "empty": "No tasks"
   },
   "agent": {

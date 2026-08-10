@@ -90,6 +90,17 @@ export function TasksPanel() {
     }
   };
 
+  const getStatusLabel = (status: string) => {
+    const keys: Record<string, string> = {
+      queued: "tasks.status.queued",
+      running: "tasks.status.running",
+      done: "tasks.status.done",
+      error: "tasks.status.error",
+    };
+    const key = keys[status];
+    return key ? t(key) : status;
+  };
+
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
@@ -101,9 +112,9 @@ export function TasksPanel() {
         {tasks.map((task) => (
           <div key={task.id} className="px-3 py-2 mb-2 bg-surface-2 rounded group">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: getStatusColor(task.status) }} />
+              <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ background: getStatusColor(task.status) }} />
               <span className="text-sm text-content flex-1 truncate">{task.title}</span>
-              <span className="text-xs text-muted shrink-0">{task.status}</span>
+              <span className="text-xs text-muted shrink-0">{getStatusLabel(task.status)}</span>
               <button onClick={() => handleDelete(task.id)}
                 disabled={deletingIds.has(task.id)}
                 aria-label={t("tasks.delete", { title: task.title })}

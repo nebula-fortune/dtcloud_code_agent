@@ -51,4 +51,20 @@ describe("TasksPanel pending actions", () => {
     await act(async () => { resolveDelete?.(); });
     await waitFor(() => expect(remove).toBeEnabled());
   });
+
+  it("renders localized task status labels", async () => {
+    vi.mocked(tauriListTasks).mockResolvedValue([
+      { id: "queued", title: "Queued task", status: "queued" },
+      { id: "running", title: "Running task", status: "running" },
+      { id: "done", title: "Done task", status: "done" },
+      { id: "error", title: "Failed task", status: "error" },
+    ]);
+
+    render(<TasksPanel />);
+
+    expect(await screen.findByText("tasks.status.queued")).toBeInTheDocument();
+    expect(screen.getByText("tasks.status.running")).toBeInTheDocument();
+    expect(screen.getByText("tasks.status.done")).toBeInTheDocument();
+    expect(screen.getByText("tasks.status.error")).toBeInTheDocument();
+  });
 });
