@@ -67,4 +67,26 @@ describe("SearchPanel file navigation", () => {
     expect(matchCase).toHaveAttribute("aria-pressed", "true");
     expect(useRegex).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("navigates results with a single tab stop", async () => {
+    vi.mocked(tauriGlobalSearch).mockResolvedValue([
+      { file: "src/first.ts", line: 1, column: 1, text: "target one", before: "", after: "" },
+      { file: "src/second.ts", line: 2, column: 3, text: "target two", before: "", after: "" },
+    ]);
+    const onFileOpen = vi.fn();
+    render(<SearchPanel onFileOpen={onFileOpen} />);
+
+    fireEvent.change(screen.getByPlaceholderText("search.placeholder"), { target: { value: "target" } });
+    const first = await screen.findByRole("button", { name: /src\/first\.ts:1/ }, { timeout: 1000 });
+    const second = screen.getByRole("button", { name: /src\/second\.ts:2/ });
+
+    expect(first).toHaveAttribute("tabindex", "0");
+    expect(second).toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    expect(second).toHaveAttribute("tabindex", "0");
+
+    fireEvent.keyDown(second, { key: "Enter" });
+    expect(onFileOpen).toHaveBeenCalledWith("/workspace/src/second.ts", 2, 3);
+  });
 });

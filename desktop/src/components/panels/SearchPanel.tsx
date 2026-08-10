@@ -40,11 +40,17 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [focusedResultIndex, setFocusedResultIndex] = useState(0);
+  const resultRefs = useRef<Array<HTMLDivElement | null>>([]);
   // rootPath 用 state：就绪后会触发搜索 effect 重跑，避免"用户在 rootPath 拿到前输入永远无结果"
   const [rootPath, setRootPath] = useState("");
 
   const visibleResults = results.slice(0, MAX_RESULTS);
   const truncated = results.length > MAX_RESULTS;
+
+  useEffect(() => {
+    setFocusedResultIndex((index) => Math.min(index, Math.max(visibleResults.length - 1, 0)));
+  }, [visibleResults.length]);
 
   useEffect(() => {
     tauriGetProjectPath().then(setRootPath).catch(() => {});
@@ -94,7 +100,10 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
         <div className="flex items-center gap-1">
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setFocusedResultIndex(0);
+            }}
             placeholder={t("search.placeholder")}
             className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary"
           />
@@ -129,14 +138,29 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {visibleResults.map((result) => (
+        {visibleResults.map((result, index) => (
           <div
             key={`${result.file}:${result.line}:${result.column}`}
+            ref={(element) => { resultRefs.current[index] = element; }}
             className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
             role={onFileOpen ? "button" : undefined}
-            tabIndex={onFileOpen ? 0 : undefined}
+            tabIndex={onFileOpen ? (index === focusedResultIndex ? 0 : -1) : undefined}
+            onFocus={() => setFocusedResultIndex(index)}
             onClick={() => onFileOpen?.(joinPath(rootPath, result.file), result.line, result.column)}
             onKeyDown={(event) => {
+              if (onFileOpen && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                const nextIndex = event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? visibleResults.length - 1
+                    : event.key === "ArrowDown"
+                      ? Math.min(index + 1, visibleResults.length - 1)
+                      : Math.max(index - 1, 0);
+                event.preventDefault();
+                setFocusedResultIndex(nextIndex);
+                resultRefs.current[nextIndex]?.focus();
+                return;
+              }
               if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
                 event.preventDefault();
                 onFileOpen(joinPath(rootPath, result.file), result.line, result.column);
