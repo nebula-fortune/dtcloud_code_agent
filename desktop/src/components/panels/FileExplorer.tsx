@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriListDirectory,
@@ -51,6 +51,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [loading, setLoading] = useState(true);
   const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
 
@@ -181,6 +182,24 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         <div
           onClick={() => node.is_dir ? toggleDir(node) : handleFileClick(node)}
           onKeyDown={(event) => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+              const items = treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]');
+              if (!items?.length) return;
+              const currentIndex = Array.from(items).indexOf(event.currentTarget);
+              if (currentIndex < 0) return;
+              const nextIndex = event.key === "ArrowDown"
+                ? Math.min(currentIndex + 1, items.length - 1)
+                : event.key === "ArrowUp"
+                  ? Math.max(currentIndex - 1, 0)
+                  : event.key === "Home"
+                    ? 0
+                    : items.length - 1;
+              const nextItem = items.item(nextIndex);
+              if (!nextItem) return;
+              event.preventDefault();
+              nextItem.focus();
+              return;
+            }
             if (event.key === "ArrowRight" && node.is_dir && !isExpanded) {
               event.preventDefault();
               void toggleDir(node);
@@ -258,7 +277,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           <Icon name="folder" size={16} />
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto py-1" role="tree" aria-label={t("explorer.title")}>
+      <div ref={treeRef} className="flex-1 overflow-y-auto py-1" role="tree" aria-label={t("explorer.title")}>
         {loading ? (
           <LoadingSkeleton />
         ) : tree.length > 0 ? (
