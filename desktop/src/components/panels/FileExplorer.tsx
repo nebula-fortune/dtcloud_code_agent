@@ -51,6 +51,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [loading, setLoading] = useState(true);
   const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
+  const [focusedPath, setFocusedPath] = useState("");
   const treeRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
@@ -97,6 +98,12 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    const items = Array.from(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []);
+    if (items.length === 0 || items.some((item) => item.dataset.treePath === focusedPath)) return;
+    setFocusedPath(items[0]?.dataset.treePath ?? "");
+  }, [expanded, focusedPath, tree]);
 
   const handleFileClick = async (node: FileNode) => {
     if (node.is_dir) {
@@ -243,8 +250,10 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             else void handleFileClick(node);
           }}
           onContextMenu={(e) => handleContextMenu(e, node)}
+          onFocus={() => setFocusedPath(node.path)}
           role="treeitem"
-          tabIndex={0}
+          tabIndex={focusedPath === node.path ? 0 : -1}
+          data-tree-path={node.path}
           aria-level={depth + 1}
           aria-expanded={node.is_dir ? isExpanded : undefined}
           className="flex items-center gap-1 px-2 py-1 text-sm cursor-pointer hover:bg-surface-2 rounded truncate"
