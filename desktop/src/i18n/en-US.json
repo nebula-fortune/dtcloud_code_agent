@@ -426,6 +426,7 @@
     "committed": "Committed",
     "loading": "Loading Git information...",
     "refresh": "Refresh",
+    "retry": "Retry",
     "branch": "Branch",
     "commitHistory": "Commit history",
     "noCommits": "No commits yet"

@@ -76,7 +76,17 @@ export function GitPanel() {
           <p className="text-xs text-muted text-center mt-4" role="status">{t("git.loading")}</p>
         )}
         {loadError && !loading && (
-          <p className="text-xs text-danger text-center mt-4" role="alert">{loadError}</p>
+          <div className="mt-4 flex flex-col items-center gap-2 text-center">
+            <p className="text-xs text-danger" role="alert">{loadError}</p>
+            <button
+              type="button"
+              onClick={loadGit}
+              className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-content"
+            >
+              <Icon name="refresh" size={13} />
+              {t("git.retry")}
+            </button>
+          </div>
         )}
         {gitInfo?.branch && (
           <div className="mb-3">
