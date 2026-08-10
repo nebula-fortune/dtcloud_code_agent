@@ -28,6 +28,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   // 项目根路径缓存：每次打开面板时重置（「打开项目」可能已切换根），一次打开周期内只取一次
   const projectPathRef = useRef<string | null>(null);
@@ -94,6 +95,26 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const items = mode === "file" ? filteredFiles : filteredCommands;
   const maxIdx = items.length - 1;
 
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
+    const focusable = Array.from(
+      dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+      ) ?? [],
+    );
+    if (focusable.length < 2) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   useEffect(() => {
     setSelectedIdx((idx) => Math.min(Math.max(idx, 0), Math.max(maxIdx, 0)));
   }, [maxIdx]);
@@ -128,8 +149,10 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
       role="presentation"
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-lg bg-surface border border-border rounded shadow-md overflow-hidden"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={handleDialogKeyDown}
         role="dialog"
         aria-modal="true"
         aria-label={mode === "file" ? t("commandPalette.jumpToFile") : t("commandPalette.commandPalette")}
