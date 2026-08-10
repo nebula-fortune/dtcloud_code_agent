@@ -53,6 +53,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
   const [focusedPath, setFocusedPath] = useState("");
   const treeRef = useRef<HTMLDivElement>(null);
+  const contextTriggerRef = useRef<HTMLElement | null>(null);
   const { toast } = useToast();
   const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
 
@@ -168,6 +169,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const handleContextMenu = (e: React.MouseEvent, node: FileNode) => {
     e.preventDefault();
     e.stopPropagation();
+    contextTriggerRef.current = e.currentTarget as HTMLElement;
     setContextMenu({ x: e.clientX, y: e.clientY, path: node.path, isDir: node.is_dir });
   };
 
@@ -175,7 +177,10 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
     const close = () => setContextMenu(null);
     // 右键菜单关闭：点击任意位置 + Esc + 滚动/缩放（避免菜单漂离触发位置）
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        close();
+        contextTriggerRef.current?.focus();
+      }
     };
     window.addEventListener("click", close);
     window.addEventListener("keydown", onKeyDown);
@@ -196,6 +201,13 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
         <div
           onClick={() => node.is_dir ? toggleDir(node) : handleFileClick(node)}
           onKeyDown={(event) => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              contextTriggerRef.current = event.currentTarget;
+              setContextMenu({ x: rect.left + 16, y: rect.bottom, path: node.path, isDir: node.is_dir });
+              return;
+            }
             if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
               const items = treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]');
               if (!items?.length) return;
@@ -342,8 +354,12 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           className="fixed bg-surface border border-border rounded shadow-md py-1 z-50 text-sm"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
+          role="menu"
+          aria-label={t("explorer.contextMenu")}
         >
           <button
+            autoFocus
+            role="menuitem"
             onClick={async () => {
               const raw = prompt(t("explorer.newFilePrompt"));
               const name = sanitizeFileName(raw ?? "");
@@ -365,6 +381,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             {t("explorer.newFile")}
           </button>
           <button
+            role="menuitem"
             onClick={async () => {
               const raw = prompt(t("explorer.newDirPrompt"));
               const name = sanitizeFileName(raw ?? "");
@@ -386,6 +403,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             {t("explorer.newDir")}
           </button>
           <button
+            role="menuitem"
             onClick={async () => {
               const raw = prompt(t("explorer.renamePrompt"), pathBasename(contextMenu.path));
               const newName = sanitizeFileName(raw ?? "");
@@ -407,6 +425,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             {t("common.rename")}
           </button>
           <button
+            role="menuitem"
             onClick={async () => {
               const targetName = pathBasename(contextMenu.path);
               setContextMenu(null);

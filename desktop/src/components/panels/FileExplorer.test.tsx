@@ -66,11 +66,30 @@ describe("FileExplorer keyboard focus", () => {
     await screen.findByRole("treeitem", { name: /App\.tsx/ });
 
     fireEvent.contextMenu(src);
-    fireEvent.click(screen.getByRole("button", { name: "explorer.newFile" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "explorer.newFile" }));
 
     expect(await screen.findByRole("treeitem", { name: /new\.ts/ })).toBeInTheDocument();
     expect(src).toHaveAttribute("aria-expanded", "true");
     expect(tauriWriteFile).toHaveBeenCalledWith("/workspace/src/new.ts", "");
     prompt.mockRestore();
+  });
+
+  it("opens the context menu from the keyboard and restores focus on escape", async () => {
+    render(<FileExplorer onFileOpen={vi.fn()} />);
+    const src = await screen.findByRole("treeitem", { name: "src" });
+    fireEvent.focus(src);
+
+    fireEvent.keyDown(src, { key: "F10", shiftKey: true });
+
+    expect(screen.getByRole("menu", { name: "explorer.contextMenu" })).toBeInTheDocument();
+    expect(screen.getAllByRole("menuitem")).toHaveLength(4);
+    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      expect(src).toHaveFocus();
+    });
   });
 });
