@@ -103,12 +103,18 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
         <div className="flex items-center gap-2 text-xs">
           <button
             onClick={() => setCaseSensitive(!caseSensitive)}
+            aria-label={t("search.matchCase")}
+            aria-pressed={caseSensitive}
+            title={t("search.matchCase")}
             className={`px-2 py-0.5 rounded ${caseSensitive ? "bg-surface-3 text-content" : "text-muted"}`}
           >
             Aa
           </button>
           <button
             onClick={() => setRegexMode(!regexMode)}
+            aria-label={t("search.useRegex")}
+            aria-pressed={regexMode}
+            title={t("search.useRegex")}
             className={`px-2 py-0.5 rounded ${regexMode ? "bg-surface-3 text-content" : "text-muted"}`}
           >
             .*

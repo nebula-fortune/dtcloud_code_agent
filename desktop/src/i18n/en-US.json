@@ -410,6 +410,8 @@
   },
   "search": {
     "placeholder": "Search...",
+    "matchCase": "Match case",
+    "useRegex": "Use regular expression",
     "failed": "Search failed. Check the query and try again.",
     "noResults": "No results",
     "results": "{{count}} results",

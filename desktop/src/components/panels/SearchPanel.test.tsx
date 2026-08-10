@@ -40,4 +40,18 @@ describe("SearchPanel file navigation", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("正则表达式无效"), { timeout: 1000 });
   });
+
+  it("exposes search mode toggle states", () => {
+    vi.mocked(tauriGetProjectPath).mockReturnValue(new Promise(() => {}));
+    render(<SearchPanel />);
+    const matchCase = screen.getByRole("button", { name: "search.matchCase" });
+    const useRegex = screen.getByRole("button", { name: "search.useRegex" });
+
+    expect(matchCase).toHaveAttribute("aria-pressed", "false");
+    expect(useRegex).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(matchCase);
+    fireEvent.click(useRegex);
+    expect(matchCase).toHaveAttribute("aria-pressed", "true");
+    expect(useRegex).toHaveAttribute("aria-pressed", "true");
+  });
 });
