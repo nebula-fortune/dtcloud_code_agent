@@ -13,16 +13,25 @@ export function GitPanel() {
   const [commitMsg, setCommitMsg] = useState("");
   const [committing, setCommitting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const loadSeq = useRef(0);
 
   const loadGit = async () => {
     const seq = ++loadSeq.current;
     setLoading(true);
+    setLoadError(null);
     try {
       const info = await tauriGitInfo();
-      if (seq === loadSeq.current) setGitInfo(info);
+      if (seq === loadSeq.current) {
+        setGitInfo(info);
+        setLoadError(null);
+      }
     } catch (e) {
-      if (seq === loadSeq.current) toast(formatError(e, t("error.loadFailed")), "error");
+      if (seq === loadSeq.current) {
+        const message = formatError(e, t("error.loadFailed"));
+        setLoadError(message);
+        toast(message, "error");
+      }
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
@@ -66,6 +75,9 @@ export function GitPanel() {
         {loading && !gitInfo && (
           <p className="text-xs text-muted text-center mt-4" role="status">{t("git.loading")}</p>
         )}
+        {loadError && !loading && (
+          <p className="text-xs text-danger text-center mt-4" role="alert">{loadError}</p>
+        )}
         {gitInfo?.branch && (
           <div className="mb-3">
             <span className="text-xs text-muted">{t("git.branch")}: </span>
@@ -88,7 +100,7 @@ export function GitPanel() {
           </div>
         )}
 
-        {!loading && (!gitInfo?.commits || gitInfo.commits.length === 0) && (
+        {!loading && !loadError && (!gitInfo?.commits || gitInfo.commits.length === 0) && (
           <p className="text-xs text-muted text-center mt-4">{t("git.noCommits")}</p>
         )}
       </div>

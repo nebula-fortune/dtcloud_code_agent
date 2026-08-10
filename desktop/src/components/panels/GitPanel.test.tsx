@@ -29,4 +29,13 @@ describe("GitPanel loading state", () => {
     expect(screen.getByText("git.noCommits")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "git.refresh" })).toBeEnabled();
   });
+
+  it("shows a load error instead of an empty history", async () => {
+    vi.mocked(tauriGitInfo).mockRejectedValue(new Error("repository unavailable"));
+
+    render(<GitPanel />);
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("repository unavailable"));
+    expect(screen.queryByText("git.noCommits")).not.toBeInTheDocument();
+  });
 });
