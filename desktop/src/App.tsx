@@ -9,6 +9,7 @@ import { UnsavedChangesDialog, type UnsavedChangesResult } from "./components/co
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
+import { BottomPanelBar } from "./components/layout/BottomPanelBar";
 import { ChatPanel, type ChangeView } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
 import { EditorEmptyState } from "./components/editor/EditorEmptyState";
@@ -49,18 +50,6 @@ const UPDATE_CHECK_STORAGE_KEY = "dtcloud-last-update-check";
 const UPDATE_CHECK_DELAY_MS = 3000;
 
 const SAVE_ERR_MSG_KEY = "app.saveFailed";
-
-// 底部面板 tab 配置（模块级仅保留 id + labelKey，文案在组件内用 t() 渲染）
-const BOTTOM_PANEL_TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string }> = [
-  { id: "terminal", labelKey: "panel.bottom.terminal" },
-  { id: "diff", labelKey: "panel.bottom.diff" },
-  { id: "review", labelKey: "panel.bottom.review" },
-  { id: "solo", labelKey: "panel.bottom.solo" },
-  { id: "tasks", labelKey: "panel.bottom.tasks" },
-  { id: "agent", labelKey: "panel.bottom.agent" },
-  { id: "browser", labelKey: "panel.bottom.browser" },
-  { id: "figma", labelKey: "panel.bottom.figma" },
-];
 
 // 面板拖拽调整大小的手柄：horizontal = 左右拖（列宽），vertical = 上下拖（行高）
 function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => void; direction: "horizontal" | "vertical" }) {
@@ -152,10 +141,6 @@ function AppContent() {
 
   const handlePanelClick = useCallback((panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
-  }, []);
-
-  const handleBottomPanelClick = useCallback((tab: BottomPanelTab) => {
-    setActiveBottomPanel((prev) => (prev === tab ? null : tab));
   }, []);
 
   const handleFileOpen = useCallback(async (path: string, name: string, content: string) => {
@@ -447,21 +432,11 @@ function AppContent() {
               <>
                 <ResizeHandle direction="vertical" onResize={handleResizeBottom} />
                 <div className="shrink-0 border-t border-border bg-surface" style={{ height: bottomPanelHeight }}>
-                  <div className="flex h-9 shrink-0 items-center border-b border-border bg-surface-2 px-1">
-                    {BOTTOM_PANEL_TABS.map((tab) => (
-                      <button
-                        key={tab.id}
-                        onClick={() => handleBottomPanelClick(tab.id)}
-                        className={`relative h-8 rounded px-3 text-xs font-medium ${
-                          activeBottomPanel === tab.id
-                            ? "bg-surface-3 text-content"
-                            : "text-muted hover:bg-surface-3 hover:text-content"
-                        }`}
-                      >
-                        {t(tab.labelKey)}
-                      </button>
-                    ))}
-                  </div>
+                  <BottomPanelBar
+                    activeTab={activeBottomPanel}
+                    onSelect={setActiveBottomPanel}
+                    onClose={() => setActiveBottomPanel(null)}
+                  />
                   <div className="h-[calc(100%-2.25rem)]">
                     <ErrorBoundary key={activeBottomPanel} name={`BottomPanel:${activeBottomPanel}`}>
                       <Suspense fallback={<LoadingSkeleton />}>

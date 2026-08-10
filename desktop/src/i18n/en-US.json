@@ -54,6 +54,8 @@
   },
   "panel": {
     "bottom": {
+      "tools": "Bottom tools",
+      "close": "Close bottom tools",
       "terminal": "Terminal",
       "diff": "Diff",
       "review": "Review",

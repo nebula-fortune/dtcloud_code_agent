@@ -54,6 +54,8 @@
   },
   "panel": {
     "bottom": {
+      "tools": "底部工具",
+      "close": "关闭底部工具区",
       "terminal": "终端",
       "diff": "差异",
       "review": "审查",
