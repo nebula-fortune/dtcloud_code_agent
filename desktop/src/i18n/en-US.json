@@ -236,7 +236,11 @@
     "gitPanel": "Git panel"
   },
   "codeEditor": {
+    "workspace": "Workspace",
     "openFileToEdit": "Open a file to start editing",
+    "browseFiles": "Browse project files",
+    "quickOpen": "Quick open file",
+    "openTerminal": "Open terminal",
     "openFiles": "Open files",
     "aiCompleting": "AI completing...",
     "closeTab": "Close {{name}}"

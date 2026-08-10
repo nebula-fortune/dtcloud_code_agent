@@ -236,7 +236,11 @@
     "gitPanel": "Git 面板"
   },
   "codeEditor": {
+    "workspace": "工作区",
     "openFileToEdit": "打开文件开始编辑",
+    "browseFiles": "浏览项目文件",
+    "quickOpen": "快速打开文件",
+    "openTerminal": "打开终端",
     "openFiles": "已打开文件",
     "aiCompleting": "AI 补全中...",
     "closeTab": "关闭 {{name}}"

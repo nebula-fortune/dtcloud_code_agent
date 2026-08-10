@@ -416,7 +416,14 @@ function AppContent() {
           <main className="flex flex-1 min-w-0 flex-col">
             <ErrorBoundary name="CodeEditor">
               {tabs.length === 0 ? (
-                <EditorEmptyState />
+                <EditorEmptyState
+                  onBrowseFiles={() => setActiveSidebar("explorer")}
+                  onQuickOpen={() => {
+                    setPaletteMode("file");
+                    setPaletteOpen(true);
+                  }}
+                  onOpenTerminal={() => setActiveBottomPanel("terminal")}
+                />
               ) : (
                 <Suspense fallback={<LoadingSkeleton />}>
                   <CodeEditor
