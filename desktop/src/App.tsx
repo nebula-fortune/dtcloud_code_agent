@@ -40,6 +40,7 @@ const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m =>
 import { tauriReadFile, tauriWriteFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
 import { formatError, getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
+import { pathBasename } from "./lib/path";
 
 // 更新检查节流：6 小时内不重复请求服务端
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -188,7 +189,7 @@ function AppContent() {
     }
     try {
       const content = await tauriReadFile(path);
-      const name = path.split("/").pop() || path;
+      const name = pathBasename(path);
       await handleFileOpen(path, name, content);
     } catch (e) {
       // 文件读失败给用户反馈，避免"点了没反应"

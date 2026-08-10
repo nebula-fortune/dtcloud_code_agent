@@ -19,6 +19,7 @@ import {
   tauriWorkspaceFingerprint,
 } from "../lib/tauri";
 import { formatError } from "../lib/utils";
+import { pathBasename } from "../lib/path";
 import type { AppMode, Message, PlanArtifact, ToolAnnotation, ChatEvent, TurnSummary } from "../types";
 
 interface SendOptions {
@@ -312,7 +313,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
         for (const filePath of contextFiles) {
           try {
             const content = await tauriReadFile(filePath);
-            const fileName = filePath.split("/").pop() || filePath;
+            const fileName = pathBasename(filePath);
             fullMessage += `\n\n--- ${fileName} ---\n${content}`;
           } catch (e) {
             // 上下文文件读取失败：在消息里附提示，让用户知道附带失败

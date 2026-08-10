@@ -11,6 +11,7 @@ import {
 } from "../../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../common/Icons";
+import { joinPath, pathBasename, pathDirname } from "../../lib/path";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { useToast } from "../common/useToast";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -270,8 +271,8 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
                 return;
               }
               try {
-                const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
-                await tauriWriteFile(`${base}/${name}`, "");
+                const base = contextMenu.isDir ? contextMenu.path : pathDirname(contextMenu.path);
+                await tauriWriteFile(joinPath(base, name), "");
                 await refreshRoot();
                 toast(t("error.fileCreated"), "success");
               } catch { toast(t("error.createFileFailed"), "error"); }
@@ -291,8 +292,8 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
                 return;
               }
               try {
-                const base = contextMenu.isDir ? contextMenu.path : contextMenu.path.split("/").slice(0, -1).join("/");
-                await tauriWriteFile(`${base}/${name}/.gitkeep`, "");
+                const base = contextMenu.isDir ? contextMenu.path : pathDirname(contextMenu.path);
+                await tauriWriteFile(joinPath(joinPath(base, name), ".gitkeep"), "");
                 await refreshRoot();
                 toast(t("error.dirCreated"), "success");
               } catch { toast(t("error.createDirFailed"), "error"); }
@@ -304,7 +305,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           </button>
           <button
             onClick={async () => {
-              const raw = prompt(t("explorer.renamePrompt"), contextMenu.path.split("/").pop());
+              const raw = prompt(t("explorer.renamePrompt"), pathBasename(contextMenu.path));
               const newName = sanitizeFileName(raw ?? "");
               if (!newName) {
                 if (raw) toast(t("explorer.invalidName"), "error");
@@ -312,8 +313,8 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
                 return;
               }
               try {
-                const parent = contextMenu.path.split("/").slice(0, -1).join("/");
-                await tauriRenameFile(contextMenu.path, `${parent}/${newName}`);
+                const parent = pathDirname(contextMenu.path);
+                await tauriRenameFile(contextMenu.path, joinPath(parent, newName));
                 await refreshRoot();
                 toast(t("error.renamed"), "success");
               } catch { toast(t("error.renameFailed"), "error"); }
@@ -325,7 +326,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           </button>
           <button
             onClick={async () => {
-              const targetName = contextMenu.path.split("/").pop() || contextMenu.path;
+              const targetName = pathBasename(contextMenu.path);
               setContextMenu(null);
               const ok = await confirmDelete({
                 message: t("error.deleteConfirm", { name: targetName }),
