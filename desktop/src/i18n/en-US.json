@@ -420,7 +420,7 @@
   },
   "git": {
     "title": "Git",
-    "commitPlaceholder": "Commit message (Ctrl+Enter to commit)",
+    "commitPlaceholder": "Commit message (Ctrl/Cmd+Enter to commit)",
     "commit": "Commit",
     "committing": "Committing...",
     "committed": "Committed",

@@ -420,7 +420,7 @@
   },
   "git": {
     "title": "Git",
-    "commitPlaceholder": "提交信息（Ctrl+Enter 提交）",
+    "commitPlaceholder": "提交信息（Ctrl/Cmd+Enter 提交）",
     "commit": "提交",
     "committing": "提交中...",
     "committed": "已提交",

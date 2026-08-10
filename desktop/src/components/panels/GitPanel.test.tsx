@@ -1,7 +1,7 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { GitPanel } from "./GitPanel";
-import { tauriGitInfo } from "../../lib/tauri";
+import { tauriGitCommit, tauriGitInfo } from "../../lib/tauri";
 import type { GitInfo } from "../../types";
 
 vi.mock("../../lib/tauri", () => ({
@@ -38,5 +38,21 @@ describe("GitPanel loading state", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("repository unavailable"));
     expect(screen.queryByText("git.noCommits")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "git.retry" })).toBeInTheDocument();
+  });
+
+  it("commits with the macOS keyboard shortcut", async () => {
+    vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
+    vi.mocked(tauriGitCommit).mockResolvedValue(undefined);
+    render(<GitPanel />);
+    const input = screen.getByPlaceholderText("git.commitPlaceholder");
+
+    fireEvent.change(input, { target: { value: "feat: improve shortcuts" } });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+
+    await waitFor(() => {
+      expect(tauriGitCommit).toHaveBeenCalledWith("feat: improve shortcuts");
+      expect(input).toHaveValue("");
+    });
+    expect(input).toHaveAttribute("aria-keyshortcuts", "Control+Enter Meta+Enter");
   });
 });

@@ -121,11 +121,12 @@ export function GitPanel() {
           value={commitMsg}
           onChange={(e) => setCommitMsg(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && e.ctrlKey) {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              handleCommit();
+              void handleCommit();
             }
           }}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           placeholder={t("git.commitPlaceholder")}
           rows={2}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary resize-none"
