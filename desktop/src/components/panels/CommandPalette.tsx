@@ -139,13 +139,16 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
               setSelectedIdx(0);
             }}
             onKeyDown={handleKeyDown}
+            role="combobox"
+            aria-controls="command-palette-results"
+            aria-expanded={items.length > 0}
             aria-activedescendant={items[selectedIdx] ? `palette-item-${selectedIdx}` : undefined}
             placeholder={mode === "file" ? t("commandPalette.filePlaceholder") : t("commandPalette.commandPlaceholder")}
             aria-label={mode === "file" ? t("commandPalette.searchFile") : t("commandPalette.searchCommand")}
             className="flex-1 bg-transparent text-sm text-content outline-none"
           />
         </div>
-        <div className="max-h-80 overflow-y-auto py-1">
+        <div id="command-palette-results" role="listbox" className="max-h-80 overflow-y-auto py-1">
           {loadingFiles && mode === "file" ? (
             <p className="px-4 py-4 text-center text-xs text-muted">{t("commandPalette.loadingFiles")}</p>
           ) : mode === "file"
@@ -154,6 +157,8 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   key={file.path}
                   type="button"
                   id={`palette-item-${i}`}
+                  role="option"
+                  aria-selected={i === selectedIdx}
                   onClick={() => {
                     onFileSelect(file.path);
                     onClose();
@@ -170,6 +175,8 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   key={cmd.id}
                   type="button"
                   id={`palette-item-${i}`}
+                  role="option"
+                  aria-selected={i === selectedIdx}
                   onClick={() => {
                     onCommand?.(cmd.id);
                     onClose();
