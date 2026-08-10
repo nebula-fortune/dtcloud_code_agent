@@ -216,7 +216,7 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
         </div>
       )}
       {activeReference && fileCandidates.length > 0 && (
-        <div className="absolute bottom-full left-3 right-3 mb-1 bg-surface-2 border border-border rounded shadow-lg overflow-hidden z-50 max-h-60 overflow-y-auto" role="listbox" aria-label="可引用文件">
+        <div className="absolute bottom-full left-3 right-3 mb-1 bg-surface-2 border border-border rounded shadow-lg overflow-hidden z-50 max-h-60 overflow-y-auto" role="listbox" aria-label={t("chat.input.referenceListAria")}>
           {fileCandidates.map((path, index) => (
             <button
               key={path}
@@ -238,12 +238,12 @@ export function InputArea({ onSend, onStop, streaming, queuedCount = 0 }: Props)
         className="flex flex-wrap gap-2 p-3 bg-surface border-t border-border shrink-0"
       >
         {referencedFiles.length > 0 && (
-          <div className="flex w-full flex-wrap gap-1.5" aria-label="已引用文件">
+          <div className="flex w-full flex-wrap gap-1.5" role="list" aria-label={t("chat.input.referencedFilesAria")}>
             {referencedFiles.map((path) => (
-              <span key={path} className="inline-flex max-w-80 items-center gap-1.5 rounded border border-border bg-base px-2 py-1 text-xs text-muted" title={path}>
+              <span key={path} role="listitem" className="inline-flex max-w-80 items-center gap-1.5 rounded border border-border bg-base px-2 py-1 text-xs text-muted" title={path}>
                 <Icon name="file" size={13} className="shrink-0" />
                 <span className="truncate">{path}</span>
-                <button type="button" className="shrink-0 hover:text-danger" aria-label={`移除 ${path}`} onClick={() => setText((current) => removeFileReference(current, path))}>
+                <button type="button" className="shrink-0 hover:text-danger" aria-label={t("chat.input.removeReferenceAria", { path })} onClick={() => setText((current) => removeFileReference(current, path))}>
                   <Icon name="close" size={12} />
                 </button>
               </span>

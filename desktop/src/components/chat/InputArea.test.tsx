@@ -1,8 +1,19 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InputArea } from "./InputArea";
+import { tauriGetProjectPath, tauriSearchFiles } from "../../lib/tauri";
+
+vi.mock("../../lib/tauri", () => ({
+  tauriGetProjectPath: vi.fn(),
+  tauriSearchFiles: vi.fn(),
+}));
 
 describe("InputArea queue interaction", () => {
+  beforeEach(() => {
+    vi.mocked(tauriGetProjectPath).mockResolvedValue("/workspace");
+    vi.mocked(tauriSearchFiles).mockResolvedValue([{ path: "/workspace/src/App.tsx", name: "App.tsx", is_dir: false }]);
+  });
+
   it("keeps input available and exposes queue semantics while streaming", () => {
     render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming queuedCount={2} />);
 
@@ -44,5 +55,20 @@ describe("InputArea queue interaction", () => {
 
     expect(onSend).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveValue("/create-module ");
+  });
+
+  it("labels file reference controls with translated accessible names", async () => {
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+    const input = screen.getByRole("textbox");
+
+    fireEvent.change(input, { target: { value: "#App" } });
+    await waitFor(() => {
+      expect(screen.getByRole("listbox", { name: "chat.input.referenceListAria" })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("option", { name: "src/App.tsx" }));
+
+    expect(screen.getByRole("list", { name: "chat.input.referencedFilesAria" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "chat.input.removeReferenceAria" })).toBeInTheDocument();
   });
 });
