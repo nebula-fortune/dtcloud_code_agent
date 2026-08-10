@@ -424,6 +424,7 @@
     "commit": "Commit",
     "committing": "Committing...",
     "committed": "Committed",
+    "loading": "Loading Git information...",
     "refresh": "Refresh",
     "branch": "Branch",
     "commitHistory": "Commit history",

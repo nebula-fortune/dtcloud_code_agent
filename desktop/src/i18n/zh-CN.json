@@ -424,6 +424,7 @@
     "commit": "提交",
     "committing": "提交中...",
     "committed": "已提交",
+    "loading": "正在加载 Git 信息...",
     "refresh": "刷新",
     "branch": "分支",
     "commitHistory": "提交历史",

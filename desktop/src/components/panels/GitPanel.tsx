@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitInfo, tauriGitCommit } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
@@ -12,13 +12,19 @@ export function GitPanel() {
   const [gitInfo, setGitInfo] = useState<GitInfo | null>(null);
   const [commitMsg, setCommitMsg] = useState("");
   const [committing, setCommitting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const loadSeq = useRef(0);
 
   const loadGit = async () => {
+    const seq = ++loadSeq.current;
+    setLoading(true);
     try {
       const info = await tauriGitInfo();
-      setGitInfo(info);
+      if (seq === loadSeq.current) setGitInfo(info);
     } catch (e) {
-      toast(formatError(e, t("error.loadFailed")), "error");
+      if (seq === loadSeq.current) toast(formatError(e, t("error.loadFailed")), "error");
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
@@ -32,7 +38,7 @@ export function GitPanel() {
       await tauriGitCommit(commitMsg);
       setCommitMsg("");
       toast(t("git.committed"), "success");
-      loadGit();
+      void loadGit();
     } catch (e) {
       toast(formatError(e, t("error.operationFailed")), "error");
     } finally {
@@ -47,15 +53,19 @@ export function GitPanel() {
         <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("git.title")}</span>
         <button
           onClick={loadGit}
+          disabled={loading}
           aria-label={t("git.refresh")}
           title={t("git.refresh")}
-          className="ml-auto text-muted hover:text-content"
+          className="ml-auto text-muted hover:text-content disabled:cursor-wait disabled:opacity-50"
         >
-          <Icon name="refresh" size={14} />
+          <Icon name="refresh" size={14} className={loading ? "animate-spin" : ""} />
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3">
+        {loading && !gitInfo && (
+          <p className="text-xs text-muted text-center mt-4" role="status">{t("git.loading")}</p>
+        )}
         {gitInfo?.branch && (
           <div className="mb-3">
             <span className="text-xs text-muted">{t("git.branch")}: </span>
@@ -78,7 +88,7 @@ export function GitPanel() {
           </div>
         )}
 
-        {(!gitInfo?.commits || gitInfo.commits.length === 0) && (
+        {!loading && (!gitInfo?.commits || gitInfo.commits.length === 0) && (
           <p className="text-xs text-muted text-center mt-4">{t("git.noCommits")}</p>
         )}
       </div>
