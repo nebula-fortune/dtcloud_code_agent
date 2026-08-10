@@ -28,6 +28,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   // 项目根路径缓存：每次打开面板时重置（「打开项目」可能已切换根），一次打开周期内只取一次
   const projectPathRef = useRef<string | null>(null);
   // 搜索序号：丢弃过期的响应（旧 query 的结果晚到时不能覆盖新结果）
@@ -35,6 +36,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
 
   useEffect(() => {
     if (open) {
+      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setSelectedIdx(0);
       // 项目根可能已被资源管理器的「打开项目」切换，每次打开面板重新取
@@ -42,6 +44,9 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
       const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 10);
       return () => window.clearTimeout(focusTimer);
     }
+    const previousFocus = previousFocusRef.current;
+    if (previousFocus?.isConnected) previousFocus.focus();
+    previousFocusRef.current = null;
     return undefined;
   }, [open]);
 
