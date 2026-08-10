@@ -174,6 +174,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   };
 
   useEffect(() => {
+    if (!contextMenu) return undefined;
     const close = () => setContextMenu(null);
     // 右键菜单关闭：点击任意位置 + Esc + 滚动/缩放（避免菜单漂离触发位置）
     const onKeyDown = (e: KeyboardEvent) => {
@@ -192,7 +193,7 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };
-  }, []);
+  }, [contextMenu]);
 
   const renderNode = (node: FileNode, depth: number): React.ReactNode => {
     const isExpanded = expanded.has(node.path);

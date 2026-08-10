@@ -99,5 +99,10 @@ describe("FileExplorer keyboard focus", () => {
       expect(screen.queryByRole("menu")).not.toBeInTheDocument();
       expect(src).toHaveFocus();
     });
+
+    const openProject = screen.getByRole("button", { name: "explorer.openProject" });
+    openProject.focus();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(openProject).toHaveFocus();
   });
 });
