@@ -205,9 +205,36 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
               void toggleDir(node);
               return;
             }
+            if (event.key === "ArrowRight" && node.is_dir && isExpanded) {
+              const items = treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]');
+              if (!items) return;
+              const currentIndex = Array.from(items).indexOf(event.currentTarget);
+              if (currentIndex < 0) return;
+              const firstChild = items.item(currentIndex + 1);
+              if (firstChild?.getAttribute("aria-level") === String(depth + 2)) {
+                event.preventDefault();
+                firstChild.focus();
+              }
+              return;
+            }
             if (event.key === "ArrowLeft" && node.is_dir && isExpanded) {
               event.preventDefault();
               void toggleDir(node);
+              return;
+            }
+            if (event.key === "ArrowLeft") {
+              const items = treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]');
+              if (!items) return;
+              const currentIndex = Array.from(items).indexOf(event.currentTarget);
+              if (currentIndex < 0) return;
+              event.preventDefault();
+              for (let index = currentIndex - 1; index >= 0; index -= 1) {
+                const candidate = items.item(index);
+                if (candidate?.getAttribute("aria-level") === String(depth)) {
+                  candidate.focus();
+                  break;
+                }
+              }
               return;
             }
             if (event.key !== "Enter" && event.key !== " ") return;
