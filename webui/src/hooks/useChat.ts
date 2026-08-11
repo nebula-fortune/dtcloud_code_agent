@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
+import { useElapsedTimer } from "@dtcloud/shared-ui/hooks/useElapsedTimer";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { fetchHistory, streamChat, cancelChat, clearChat } from "../lib/api";
 import i18n from "../i18n";
@@ -39,13 +40,11 @@ export function useChat(sessionId: string) {
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
   const [turnSummary, setTurnSummary] = useState<TurnSummary | null>(null);
   const [reasoning, setReasoning] = useState("");
-  const [elapsed, setElapsed] = useState(0);
+  const { elapsed, startTimer, stopTimer, formatElapsed } = useElapsedTimer();
   const abortRef = useRef<AbortController | null>(null);
   const sidRef = useRef(sessionId);
   sidRef.current = sessionId;
   const msgId = useRef(0);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startTimeRef = useRef(0);
   // rAF coalescing: pending chunks accumulated since the last frame.
   const pendingTextRef = useRef("");
   // The committed (latest flushed) streaming text — used to dedupe
@@ -135,28 +134,6 @@ export function useChat(sessionId: string) {
     _setActiveTool(null);
     setToolAnnotations([...annotationsRef.current]);
   }, [summarizeToolFailure]);
-
-  const stopTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  const startTimer = useCallback(() => {
-    startTimeRef.current = Date.now();
-    setElapsed(0);
-    stopTimer();
-    timerRef.current = setInterval(() => {
-      setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
-    }, 1000);
-  }, [stopTimer]);
-
-  const formatElapsed = useCallback((seconds: number): string => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  }, []);
 
   const loadHistory = useCallback(async () => {
     if (!sessionId) return;

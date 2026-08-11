@@ -10,6 +10,7 @@
     "./components/*": "./src/components/*",
     "./hooks/*": "./src/hooks/*",
     "./hooks/useMessageWindow": "./src/hooks/useMessageWindow.ts",
+    "./hooks/useElapsedTimer": "./src/hooks/useElapsedTimer.ts",
     "./lib/*": "./src/lib/*",
     "./lib/fileReferences": "./src/lib/fileReferences.ts",
     "./lib/slashCommands": "./src/lib/slashCommands.ts",

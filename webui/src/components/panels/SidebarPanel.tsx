@@ -2,6 +2,16 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../common/Icons";
 import { changeLanguage, type AppLanguage } from "../../i18n";
+import {
+  fetchPlugins,
+  fetchProjectFiles,
+  fetchSkills,
+  fetchTools,
+  searchProjectFiles,
+  type FileEntry,
+  type PluginEntry,
+  type SkillEntry,
+} from "../../lib/sidebarApi";
 import type { SidebarPanel as SP } from "../../types";
 
 interface Props {
@@ -35,12 +45,6 @@ export function SidebarPanel({ panel, onInsertContext }: Props) {
 }
 
 // ── File Explorer (fetches from /api/files) ──
-
-interface FileEntry {
-  name: string;
-  path: string;
-  is_dir: boolean;
-}
 
 interface FileRowsProps {
   entries: FileEntry[];
@@ -113,11 +117,10 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
   const load = (path = "") => {
     if (path) setLoadingPath(path);
     else setLoading(true);
-    fetch(`/api/files${path ? `?path=${encodeURIComponent(path)}` : ""}`, { credentials: "include" })
-      .then((r) => r.json())
-      .then((data) => {
-        if (path) setChildren((prev) => ({ ...prev, [path]: data.files ?? [] }));
-        else setFiles(data.files ?? []);
+    fetchProjectFiles(path)
+      .then((entries) => {
+        if (path) setChildren((prev) => ({ ...prev, [path]: entries }));
+        else setFiles(entries);
         setError(false);
         setLoading(false);
         setLoadingPath(null);
@@ -173,10 +176,6 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
 
 // ── Skills Panel (fetches from /api/skills) ──
 
-interface SkillEntry {
-  name: string;
-}
-
 function SkillsPanel() {
   const { t } = useTranslation();
   const [skills, setSkills] = useState<SkillEntry[]>([]);
@@ -185,9 +184,8 @@ function SkillsPanel() {
 
   const load = () => {
     setLoading(true);
-    fetch("/api/skills", { credentials: "include" })
-      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
-      .then((data) => { setSkills(data.skills ?? []); setError(false); })
+    fetchSkills()
+      .then((entries) => { setSkills(entries); setError(false); })
       .catch(() => setError(true))
       .finally(() => setLoading(false));
   };
@@ -213,11 +211,6 @@ function SkillsPanel() {
 
 // ── MCP Plugins (fetches from /api/plugins) ──
 
-interface PluginEntry {
-  name: string;
-  command: string;
-}
-
 function McpPanel() {
   const { t } = useTranslation();
   const [plugins, setPlugins] = useState<PluginEntry[]>([]);
@@ -226,9 +219,8 @@ function McpPanel() {
 
   const load = () => {
     setLoading(true);
-    fetch("/api/plugins", { credentials: "include" })
-      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
-      .then((data) => { setPlugins(data.plugins ?? []); setError(false); })
+    fetchPlugins()
+      .then((entries) => { setPlugins(entries); setError(false); })
       .catch(() => setError(true))
       .finally(() => setLoading(false));
   };
@@ -279,12 +271,7 @@ function SearchPanel({ onInsertContext }: { onInsertContext?: (path: string) => 
       setLoading(true);
       setError(false);
       try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(value)}`, {
-          credentials: "include",
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        setResults(((await response.json()) as { results?: string[] }).results ?? []);
+        setResults(await searchProjectFiles(value, controller.signal));
       } catch (requestError) {
         if ((requestError as Error).name !== "AbortError") setError(true);
       } finally {
@@ -347,9 +334,8 @@ function ToolsPanel() {
   const [error, setError] = useState(false);
   const load = () => {
     setLoading(true);
-    fetch("/api/tools", { credentials: "include" })
-      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
-      .then((data) => { setTools(data.tools ?? []); setError(false); })
+    fetchTools()
+      .then((entries) => { setTools(entries); setError(false); })
       .catch(() => setError(true))
       .finally(() => setLoading(false));
   };

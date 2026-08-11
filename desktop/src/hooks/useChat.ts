@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
+import { useElapsedTimer } from "@dtcloud/shared-ui/hooks/useElapsedTimer";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { fileReferencesIn } from "@dtcloud/shared-ui/lib/fileReferences";
 import {
@@ -37,12 +38,10 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
   const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
   const [turnSummary, setTurnSummary] = useState<TurnSummary | null>(null);
   const [planArtifact, setPlanArtifact] = useState<PlanArtifact | null>(null);
-  const [elapsed, setElapsed] = useState(0);
+  const { elapsed, startTimer, stopTimer, formatElapsed } = useElapsedTimer();
   const [pendingQueue, setPendingQueue] = useState<string[]>([]);
   const [idleVersion, setIdleVersion] = useState(0);
   const msgId = useRef(0);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startTimeRef = useRef(0);
   const unlistenRef = useRef<(() => void) | null>(null);
   // React state 更新是异步的，单独用 ref 防止同一事件循环内重复发起请求。
   const sendingRef = useRef(false);
@@ -64,28 +63,6 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
   useEffect(() => {
     pendingQueueRef.current = pendingQueue;
   }, [pendingQueue]);
-
-  const stopTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  const startTimer = useCallback(() => {
-    startTimeRef.current = Date.now();
-    setElapsed(0);
-    stopTimer();
-    timerRef.current = setInterval(() => {
-      setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
-    }, 1000);
-  }, [stopTimer]);
-
-  const formatElapsed = useCallback((seconds: number): string => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  }, []);
 
   useEffect(() => {
     streamingRef.current = streaming;
