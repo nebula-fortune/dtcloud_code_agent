@@ -72,6 +72,7 @@ jobs:
             echo "Invalid release tag: $TAG" >&2
             exit 1
           fi
+          node scripts/check-release-version.mjs "$TAG"
           echo "version=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version_no_v=${TAG#v}" >> "$GITHUB_OUTPUT"
           echo "Resolved version: ${TAG}"

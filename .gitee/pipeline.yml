@@ -53,10 +53,11 @@ stages:
         displayName: 从 GIT_TAG 解析 semver
         image: alpine:3.19
         commands:
-          - apk add --no-cache git bash
+          - apk add --no-cache git bash nodejs
           - echo "GIT_TAG=${GIT_TAG:-unknown}"
           - VERSION=${GIT_TAG#v}
           - echo "VERSION=${VERSION}"
+          - node scripts/check-release-version.mjs "${VERSION}"
           - echo "${VERSION}" > .version
         artifacts:
           - name: VERSION_FILE

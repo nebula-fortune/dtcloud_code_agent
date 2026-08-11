@@ -23,6 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check product version consistency
+        run: node scripts/check-release-version.mjs
+
       - uses: SwatinEye/rust-cache@v2
         with:
           shared-key: ci-rust
