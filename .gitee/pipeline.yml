@@ -164,13 +164,13 @@ stages:
               libwebkit2gtk-4.1-dev libsoup-3.0-dev libxdo-dev libssl-dev
               libayatana-appindicator3-dev librsvg2-dev patchelf nodejs npm
           - rustup target add x86_64-unknown-linux-gnu
-          - cd desktop && npm ci || npm install
-          - cd desktop && npx tauri build --target x86_64-unknown-linux-gnu
-          - ls -lh desktop/src-tauri/target/x86_64-unknown-linux-gnu/release-lto/bundle/
+          - npm ci
+          - npm run tauri --workspace desktop -- build --target x86_64-unknown-linux-gnu
+          - ls -lh desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/
         artifacts:
           - name: DESKTOP_LINUX_BUNDLES
             path:
-              - desktop/src-tauri/target/x86_64-unknown-linux-gnu/release-lto/bundle/**
+              - desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/**
 
   # ============================================================
   # 阶段 3b：构建 Desktop（macOS / Windows — 需对应 runner）
@@ -189,12 +189,12 @@ stages:
         os: macos
         commands:
           - rustup target add universal-apple-darwin
-          - cd desktop && npm ci || npm install
-          - cd desktop && npx tauri build --target universal-apple-darwin
+          - npm ci
+          - npm run tauri --workspace desktop -- build --target universal-apple-darwin
         artifacts:
           - name: DESKTOP_MACOS_BUNDLES
             path:
-              - desktop/src-tauri/target/universal-apple-darwin/release-lto/bundle/**
+              - desktop/src-tauri/target/universal-apple-darwin/release/bundle/**
 
   - stage: build-desktop-windows
     displayName: 构建 Desktop (Windows — 需 Windows runner)
@@ -211,12 +211,12 @@ stages:
         commands:
           - rustup default stable-x86_64-pc-windows-msvc
           - rustup target add x86_64-pc-windows-msvc
-          - cd desktop && npm ci || npm install
-          - cd desktop && npx tauri build --target x86_64-pc-windows-msvc
+          - npm ci
+          - npm run tauri --workspace desktop -- build --target x86_64-pc-windows-msvc
         artifacts:
           - name: DESKTOP_WINDOWS_BUNDLES
             path:
-              - desktop/src-tauri/target/x86_64-pc-windows-msvc/release-lto/bundle/**
+              - desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/**
 
   # ============================================================
   # 阶段 4：聚合所有产物 → 上传到 Gitee Release

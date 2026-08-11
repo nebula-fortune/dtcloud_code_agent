@@ -27,7 +27,7 @@ name: Release
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+*"
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       tag:
@@ -55,6 +55,9 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       version_no_v: ${{ steps.v.outputs.version_no_v }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: v
         run: |
           set -euo pipefail
@@ -63,7 +66,11 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0-dev")
+            TAG=$(git describe --tags --abbrev=0)
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
           fi
           echo "version=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version_no_v=${TAG#v}" >> "$GITHUB_OUTPUT"
@@ -197,37 +204,30 @@ jobs:
 
       - name: Install npm dependencies
         working-directory: desktop
-        run: npm ci || npm install
+        run: npm ci
 
-      - name: Build Desktop bundle (release-lto)
+      - name: Build Desktop bundle (release)
         working-directory: desktop
         env:
           # Tauri updater 签名：私钥走 secrets，公钥已在 tauri.conf.json 内置。
-          # 缺失则跳过签名（dev 验证）；生产 release 必须配置 secrets。
+          # Release 产物必须可被 updater 验签，缺失密钥时直接失败。
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          # 若 secrets.TAURI_SIGNING_PRIVATE_KEY 未配置，跳过 Tauri updater 签名。
-          # 跳过签名时，bundler 仍会生成 *.AppImage/*.dmg/*.msi 等，但不会产出 *.sig，
-          # 客户端 updater 会因为验签失败而拒绝更新——这是有意的"fail-closed"行为。
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::warning::TAURI_SIGNING_PRIVATE_KEY 未配置，Tauri updater 签名跳过；Desktop 自更新暂不可用"
-            npx tauri build --target ${{ matrix.tauri_target }} --no-bundle
-            # 单独再跑一次不带 --no-bundle，但 config 覆盖 createUpdaterArtifacts=false
-            # 这样仍能产出 bundle 但不写入 update artifacts。
-            npx tauri build --target ${{ matrix.tauri_target }}
-          else
-            npx tauri build --target ${{ matrix.tauri_target }}
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY 未配置，拒绝发布无法验签的 Desktop 更新"
+            exit 1
           fi
+          npx tauri build --target ${{ matrix.tauri_target }}
 
       - name: Upload Desktop artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.label }}
-          # Tauri 产出目录：src-tauri/target/<triple>/release-lto/bundle/
+          # Tauri CLI 固定使用 Cargo release profile。
           path: |
-            desktop/src-tauri/target/${{ matrix.tauri_target }}/release-lto/bundle/**
+            desktop/src-tauri/target/${{ matrix.tauri_target }}/release/bundle/**
           if-no-files-found: error
 
   # ──────────────────────────────────────────────────────────────
