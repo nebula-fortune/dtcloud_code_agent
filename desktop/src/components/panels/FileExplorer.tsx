@@ -22,6 +22,7 @@ import type { FileNode } from "../../types";
 
 interface FileExplorerProps {
   onFileOpen: (path: string, name: string, content: string) => void;
+  onFileIntent?: () => void;
 }
 
 // 单目录渲染上限：超出时仅展示前 N 项并提示，避免大目录卡顿
@@ -44,7 +45,7 @@ function sanitizeFileName(raw: string): string | null {
   return name;
 }
 
-export function FileExplorer({ onFileOpen }: FileExplorerProps) {
+export function FileExplorer({ onFileOpen, onFileIntent }: FileExplorerProps) {
   const { t } = useTranslation();
   const [rootPath, setRootPath] = useState("");
   const [tree, setTree] = useState<FileNode[]>([]);
@@ -243,6 +244,9 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
       <div key={node.path}>
         <div
           onClick={() => node.is_dir ? toggleDir(node) : handleFileClick(node)}
+          onPointerDown={() => {
+            if (!node.is_dir) onFileIntent?.();
+          }}
           onKeyDown={(event) => {
             if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
               event.preventDefault();

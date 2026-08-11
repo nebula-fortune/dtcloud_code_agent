@@ -7,12 +7,20 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("opens a project, edits a file, saves it, and confirms deletion", async ({ page }) => {
+  const initialMonacoRequests = await page.evaluate(() => performance.getEntriesByType("resource")
+    .filter((entry) => entry.name.includes("monaco-editor")).length);
+  expect(initialMonacoRequests).toBe(0);
+
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
   await expect(page.getByRole("treeitem", { name: /README\.md/ })).toBeVisible();
 
   await page.getByRole("treeitem", { name: /README\.md/ }).click();
   await expect(page.getByRole("tab", { name: /README\.md/ })).toBeVisible();
   await expect(page.locator(".monaco-editor")).toBeVisible();
+  await expect.poll(async () => page.evaluate(() => performance.getEntriesByType("resource")
+    .some((entry) => entry.name.includes("monaco-editor")))).toBe(true);
+  await expect.poll(async () => page.evaluate(() => performance.getEntriesByType("resource")
+    .some((entry) => entry.name.includes("markdown") && entry.name.includes("contribution")))).toBe(true);
   await page.locator(".monaco-editor").click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("\nE2E change");

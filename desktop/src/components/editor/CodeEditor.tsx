@@ -1,11 +1,13 @@
 import { useRef, useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { useTranslation } from "react-i18next";
+import "./monacoEnvironment";
 // 只引入 Monaco editor API，避免把未使用的全部语言实现打进延迟 chunk。
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
 import { getLanguage } from "../../lib/utils";
 import { Icon } from "../common/Icons";
 import { EditorEmptyState } from "./EditorEmptyState";
+import { loadMonacoLanguage } from "./monacoLanguages";
 import type { EditorTab } from "../../types";
 
 /** 从 localStorage 读编辑器设置（与 SettingsPanel 写入的 key 一致） */
@@ -242,8 +244,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     tabs.forEach((tab) => {
       if (!monacoModels.current.has(tab.path)) {
         const language = getLanguage(tab.path);
-        const model = monaco.editor.createModel(tab.content, language, monaco.Uri.file(tab.path));
+        const model = monaco.editor.createModel(tab.content, "plaintext", monaco.Uri.file(tab.path));
         monacoModels.current.set(tab.path, model);
+        void loadMonacoLanguage(language).then(() => {
+          if (!model.isDisposed()) monaco.editor.setModelLanguage(model, language);
+        }).catch(() => {
+          // 语言包加载失败时保留纯文本编辑能力，不阻断文件打开。
+        });
       }
     });
 

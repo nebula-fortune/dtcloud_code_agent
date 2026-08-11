@@ -17,8 +17,9 @@ import { CommandPalette, type AppCommand } from "./components/panels/CommandPale
 import type { CodeEditorHandle } from "./components/editor/CodeEditor";
 
 // 非默认面板：懒加载，减少首屏包体积（FileExplorer / ChatPanel 为默认视图，保持同步加载）
-// CodeEditor 携带约 3.2MB 的 Monaco 代码块，首次打开文件时才加载；无打开文件时渲染 EditorEmptyState
-const CodeEditor = lazy(() => import("./components/editor/CodeEditor").then(m => ({ default: m.CodeEditor })));
+// Monaco 核心、Worker 与语言包均延迟加载；无打开文件时只渲染 EditorEmptyState。
+const loadCodeEditor = () => import("./components/editor/CodeEditor").then(m => ({ default: m.CodeEditor }));
+const CodeEditor = lazy(loadCodeEditor);
 const SearchPanel = lazy(() => import("./components/panels/SearchPanel").then(m => ({ default: m.SearchPanel })));
 const GitPanel = lazy(() => import("./components/panels/GitPanel").then(m => ({ default: m.GitPanel })));
 const SkillsPanel = lazy(() => import("./components/panels/SkillsPanel").then(m => ({ default: m.SkillsPanel })));
@@ -401,7 +402,7 @@ function AppContent() {
                   <Suspense fallback={<LoadingSkeleton />}>
                     {(() => {
                       switch (activeSidebar) {
-                        case "explorer": return <FileExplorer onFileOpen={handleFileOpen} />;
+                        case "explorer": return <FileExplorer onFileOpen={handleFileOpen} onFileIntent={loadCodeEditor} />;
                         case "search": return <SearchPanel onFileOpen={handleSearchFileOpen} />;
                         case "git": return <GitPanel />;
                         case "skills": return <SkillsPanel />;

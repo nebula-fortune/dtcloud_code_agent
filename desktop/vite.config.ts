@@ -15,21 +15,30 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
   },
+  optimizeDeps: {
+    // 懒加载 Monaco 时避免开发服务器首次发现深层依赖后触发整页重载。
+    include: ["monaco-editor/esm/vs/editor/editor.api"],
+  },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
     target: "es2022",
     minify: "esbuild",
     sourcemap: false,
-    chunkSizeWarningLimit: 1500,
+    chunkSizeWarningLimit: 800,
     rollupOptions: {
       output: {
         manualChunks(id) {
           // vite 预加载 helper：必须跟随首屏 chunk（vendor），否则 entry 为取它会静态拉入整个 monaco chunk
           if (id.includes("vite/preload-helper")) return "vendor";
           if (!id.includes("node_modules")) return;
-          // Monaco 编辑器（最大、首屏延迟加载）
+          // Monaco 编辑器按职责拆分，避免单个 1.5MB+ chunk 阻塞解析。
+          if (id.includes("node_modules/monaco-editor/esm/vs/editor/contrib/")) return "monaco-contrib";
+          if (id.includes("node_modules/monaco-editor/esm/vs/editor/standalone/")) return "monaco-standalone";
+          if (id.includes("node_modules/monaco-editor/esm/vs/editor/browser/")) return "monaco-browser";
+          if (id.includes("node_modules/monaco-editor/esm/vs/editor/common/")) return "monaco-common";
           if (id.includes("node_modules/monaco-editor/esm/vs/editor/")) return "monaco-editor";
           if (id.includes("node_modules/monaco-editor/esm/vs/base/")) return "monaco-base";
+          if (id.includes("node_modules/monaco-editor/esm/vs/platform/")) return "monaco-platform";
           // 终端库（首屏不渲染）
           if (id.includes("node_modules/@xterm/")) return "xterm";
           // React 运行时
