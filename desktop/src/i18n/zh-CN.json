@@ -100,6 +100,7 @@
     "newDir": "新建目录",
     "newDirPrompt": "目录名:",
     "renamePrompt": "新名称:",
+    "nameLabel": "名称",
     "tooMany": "（目录条目过多，仅显示前 {{count}} 项）",
     "invalidName": "名称不能含 \\ / : * ? \" < > | 且不能为 . 或 .."
   },

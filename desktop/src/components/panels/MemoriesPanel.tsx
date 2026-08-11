@@ -4,6 +4,8 @@ import { tauriListMemories, tauriSetMemory, tauriDeleteMemory } from "../../lib/
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 
 export function MemoriesPanel() {
   const { t } = useTranslation();
@@ -12,6 +14,7 @@ export function MemoriesPanel() {
   const [query, setQuery] = useState("");
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
     try { setMemories(await tauriListMemories()); }
@@ -33,6 +36,7 @@ export function MemoriesPanel() {
   };
 
   const handleDelete = async (key: string) => {
+    if (!await confirm({ message: t("error.deleteConfirm", { name: key }), confirmText: t("common.delete"), danger: true })) return;
     try {
       await tauriDeleteMemory(key);
       load();
@@ -84,6 +88,7 @@ export function MemoriesPanel() {
           {t("common.add")}
         </button>
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

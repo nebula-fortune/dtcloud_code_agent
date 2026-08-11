@@ -4,6 +4,8 @@ import { tauriListAgents, tauriCreateAgent, tauriDeleteAgent, tauriListSubagents
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 
 export function AgentPanel() {
   const { t } = useTranslation();
@@ -16,6 +18,7 @@ export function AgentPanel() {
   const [newPrompt, setNewPrompt] = useState("");
   const [newModel, setNewModel] = useState("");
   const [creating, setCreating] = useState(false);
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
     try {
@@ -45,6 +48,7 @@ export function AgentPanel() {
   };
 
   const handleDelete = async (name: string) => {
+    if (!await confirm({ message: t("error.deleteConfirm", { name }), confirmText: t("common.delete"), danger: true })) return;
     try {
       await tauriDeleteAgent(name);
       load();
@@ -103,6 +107,7 @@ export function AgentPanel() {
           </div>
         ))}
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

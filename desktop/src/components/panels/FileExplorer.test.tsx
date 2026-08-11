@@ -58,8 +58,6 @@ describe("FileExplorer keyboard focus", () => {
           ];
     });
     vi.mocked(tauriWriteFile).mockResolvedValue(undefined);
-    const prompt = vi.spyOn(window, "prompt").mockReturnValue("new.ts");
-
     render(<FileExplorer onFileOpen={vi.fn()} />);
     const src = await screen.findByRole("treeitem", { name: "src" });
     fireEvent.click(src);
@@ -67,11 +65,12 @@ describe("FileExplorer keyboard focus", () => {
 
     fireEvent.contextMenu(src);
     fireEvent.click(screen.getByRole("menuitem", { name: "explorer.newFile" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "explorer.nameLabel" }), { target: { value: "new.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.create" }));
 
     expect(await screen.findByRole("treeitem", { name: /new\.ts/ })).toBeInTheDocument();
     expect(src).toHaveAttribute("aria-expanded", "true");
     expect(tauriWriteFile).toHaveBeenCalledWith("/workspace/src/new.ts", "");
-    prompt.mockRestore();
   });
 
   it("opens the context menu from the keyboard and restores focus on escape", async () => {

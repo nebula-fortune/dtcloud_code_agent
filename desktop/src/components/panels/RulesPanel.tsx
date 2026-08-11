@@ -4,6 +4,8 @@ import { tauriListRules, tauriSaveRule, tauriCreateRule, tauriDeleteRule } from 
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 
 export function RulesPanel() {
   const { t } = useTranslation();
@@ -13,6 +15,7 @@ export function RulesPanel() {
   const [editContent, setEditContent] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
     try {
@@ -61,6 +64,8 @@ export function RulesPanel() {
   };
 
   const handleDelete = async (path: string) => {
+    const name = rules.find((rule) => rule.path === path)?.name ?? path;
+    if (!await confirm({ message: t("error.deleteConfirm", { name }), confirmText: t("common.delete"), danger: true })) return;
     try {
       await tauriDeleteRule(path);
       load();
@@ -139,6 +144,7 @@ export function RulesPanel() {
           )}
         </div>
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

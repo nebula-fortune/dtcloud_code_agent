@@ -2,12 +2,15 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriListMcpServers, tauriInstallMcpServer, tauriUninstallMcpServer, type McpServer } from "../../lib/tauri";
 import { Icon } from "../common/Icons";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 
 export function McpPanel() {
   const { t } = useTranslation();
   const [servers, setServers] = useState<McpServer[]>([]);
   const [url, setUrl] = useState("");
   const [installing, setInstalling] = useState(false);
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
     try { setServers(await tauriListMcpServers()); } catch {}
@@ -26,6 +29,7 @@ export function McpPanel() {
   };
 
   const handleUninstall = async (name: string) => {
+    if (!await confirm({ message: t("error.deleteConfirm", { name }), confirmText: t("common.delete"), danger: true })) return;
     try { await tauriUninstallMcpServer(name); await load(); } catch {}
   };
 
@@ -64,6 +68,7 @@ export function McpPanel() {
           {installing ? "..." : t("mcp.install")}
         </button>
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

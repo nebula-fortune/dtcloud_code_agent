@@ -43,10 +43,13 @@ describe("TasksPanel pending actions", () => {
     const remove = await screen.findByRole("button", { name: "tasks.delete" });
 
     fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: "common.delete" }));
+    await waitFor(() => {
+      expect(tauriDeleteTask).toHaveBeenCalledTimes(1);
+      expect(remove).toBeDisabled();
+    });
     fireEvent.click(remove);
-
     expect(tauriDeleteTask).toHaveBeenCalledTimes(1);
-    expect(remove).toBeDisabled();
 
     await act(async () => { resolveDelete?.(); });
     await waitFor(() => expect(remove).toBeEnabled());

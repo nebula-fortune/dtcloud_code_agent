@@ -100,6 +100,7 @@
     "newDir": "New Folder",
     "newDirPrompt": "Folder name:",
     "renamePrompt": "New name:",
+    "nameLabel": "Name",
     "tooMany": "(Too many entries, showing first {{count}})",
     "invalidName": "Name cannot contain \\ / : * ? \" < > | and cannot be . or .."
   },

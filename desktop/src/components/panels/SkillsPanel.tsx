@@ -4,6 +4,8 @@ import { tauriListSkills, tauriCreateSkill, tauriDeleteSkill } from "../../lib/t
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 
 export function SkillsPanel() {
   const { t } = useTranslation();
@@ -13,6 +15,7 @@ export function SkillsPanel() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newContent, setNewContent] = useState("");
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
     try { setSkills(await tauriListSkills()); }
@@ -35,6 +38,7 @@ export function SkillsPanel() {
   };
 
   const handleDelete = async (name: string) => {
+    if (!await confirm({ message: t("error.deleteConfirm", { name }), confirmText: t("common.delete"), danger: true })) return;
     try {
       await tauriDeleteSkill(name);
       load();
@@ -94,6 +98,7 @@ export function SkillsPanel() {
           <p className="text-xs text-muted text-center mt-4">{t("skills.empty")}</p>
         )}
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

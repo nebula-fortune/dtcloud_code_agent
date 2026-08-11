@@ -4,6 +4,8 @@ import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent } from ".
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 
 interface Task {
   id: string;
@@ -19,6 +21,7 @@ export function TasksPanel() {
   const [newPrompt, setNewPrompt] = useState("");
   const [creating, setCreating] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
     try { setTasks(await tauriListTasks()); }
@@ -66,6 +69,8 @@ export function TasksPanel() {
 
   const handleDelete = async (id: string) => {
     if (deletingIds.has(id)) return;
+    const task = tasks.find((item) => item.id === id);
+    if (!await confirm({ message: t("error.deleteConfirm", { name: task?.title ?? id }), confirmText: t("common.delete"), danger: true })) return;
     setDeletingIds((prev) => new Set(prev).add(id));
     try {
       await tauriDeleteTask(id);
@@ -144,6 +149,7 @@ export function TasksPanel() {
           {creating ? t("tasks.creating") : t("tasks.createTask")}
         </button>
       </form>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

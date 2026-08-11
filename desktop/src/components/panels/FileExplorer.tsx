@@ -15,6 +15,7 @@ import { joinPath, pathBasename, pathDirname } from "../../lib/path";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { useToast } from "../common/useToast";
 import { ConfirmDialog } from "../common/ConfirmDialog";
+import { TextInputDialog } from "../common/TextInputDialog";
 import { useConfirm } from "../common/useConfirm";
 import { getFileIcon, formatError } from "../../lib/utils";
 import type { FileNode } from "../../types";
@@ -51,12 +52,42 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
   const [loading, setLoading] = useState(true);
   const [loadingPaths, setLoadingPaths] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
+  const [nameDialog, setNameDialog] = useState<{ kind: "file" | "directory" | "rename"; path: string; isDir: boolean } | null>(null);
   const [focusedPath, setFocusedPath] = useState("");
   const treeRef = useRef<HTMLDivElement>(null);
   const contextTriggerRef = useRef<HTMLElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
+
+  const openNameDialog = (kind: "file" | "directory" | "rename") => {
+    if (!contextMenu) return;
+    setNameDialog({ kind, path: contextMenu.path, isDir: contextMenu.isDir });
+    setContextMenu(null);
+  };
+
+  const submitNameDialog = async (rawName: string) => {
+    if (!nameDialog) return;
+    const name = sanitizeFileName(rawName);
+    if (!name) return;
+    try {
+      if (nameDialog.kind === "rename") {
+        const parent = pathDirname(nameDialog.path);
+        await tauriRenameFile(nameDialog.path, joinPath(parent, name));
+        await refreshDirectory(parent);
+        toast(t("error.renamed"), "success");
+      } else {
+        const base = nameDialog.isDir ? nameDialog.path : pathDirname(nameDialog.path);
+        const target = joinPath(base, name);
+        await tauriWriteFile(nameDialog.kind === "directory" ? joinPath(target, ".gitkeep") : target, "");
+        await refreshDirectory(base);
+        toast(t(nameDialog.kind === "directory" ? "error.dirCreated" : "error.fileCreated"), "success");
+      }
+      setNameDialog(null);
+    } catch {
+      toast(t(nameDialog.kind === "rename" ? "error.renameFailed" : nameDialog.kind === "directory" ? "error.createDirFailed" : "error.createFileFailed"), "error");
+    }
+  };
 
   const loadDir = async (path: string) => {
     return tauriListDirectory(path);
@@ -388,66 +419,21 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
           <button
             autoFocus
             role="menuitem"
-            onClick={async () => {
-              const raw = prompt(t("explorer.newFilePrompt"));
-              const name = sanitizeFileName(raw ?? "");
-              if (!name) {
-                if (raw) toast(t("explorer.invalidName"), "error");
-                setContextMenu(null);
-                return;
-              }
-              try {
-                const base = contextMenu.isDir ? contextMenu.path : pathDirname(contextMenu.path);
-                await tauriWriteFile(joinPath(base, name), "");
-                await refreshDirectory(base);
-                toast(t("error.fileCreated"), "success");
-              } catch { toast(t("error.createFileFailed"), "error"); }
-              setContextMenu(null);
-            }}
+            onClick={() => openNameDialog("file")}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
           >
             {t("explorer.newFile")}
           </button>
           <button
             role="menuitem"
-            onClick={async () => {
-              const raw = prompt(t("explorer.newDirPrompt"));
-              const name = sanitizeFileName(raw ?? "");
-              if (!name) {
-                if (raw) toast(t("explorer.invalidName"), "error");
-                setContextMenu(null);
-                return;
-              }
-              try {
-                const base = contextMenu.isDir ? contextMenu.path : pathDirname(contextMenu.path);
-                await tauriWriteFile(joinPath(joinPath(base, name), ".gitkeep"), "");
-                await refreshDirectory(base);
-                toast(t("error.dirCreated"), "success");
-              } catch { toast(t("error.createDirFailed"), "error"); }
-              setContextMenu(null);
-            }}
+            onClick={() => openNameDialog("directory")}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
           >
             {t("explorer.newDir")}
           </button>
           <button
             role="menuitem"
-            onClick={async () => {
-              const raw = prompt(t("explorer.renamePrompt"), pathBasename(contextMenu.path));
-              const newName = sanitizeFileName(raw ?? "");
-              if (!newName) {
-                if (raw) toast(t("explorer.invalidName"), "error");
-                setContextMenu(null);
-                return;
-              }
-              try {
-                const parent = pathDirname(contextMenu.path);
-                await tauriRenameFile(contextMenu.path, joinPath(parent, newName));
-                await refreshDirectory(parent);
-                toast(t("error.renamed"), "success");
-              } catch { toast(t("error.renameFailed"), "error"); }
-              setContextMenu(null);
-            }}
+            onClick={() => openNameDialog("rename")}
             className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
           >
             {t("common.rename")}
@@ -474,6 +460,17 @@ export function FileExplorer({ onFileOpen }: FileExplorerProps) {
             {t("common.delete")}
           </button>
         </div>
+      )}
+      {nameDialog && (
+        <TextInputDialog
+          title={t(nameDialog.kind === "file" ? "explorer.newFile" : nameDialog.kind === "directory" ? "explorer.newDir" : "common.rename")}
+          label={t("explorer.nameLabel")}
+          initialValue={nameDialog.kind === "rename" ? pathBasename(nameDialog.path) : ""}
+          submitLabel={t(nameDialog.kind === "rename" ? "common.rename" : "common.create")}
+          validate={(value) => sanitizeFileName(value) ? null : t("explorer.invalidName")}
+          onSubmit={submitNameDialog}
+          onCancel={() => setNameDialog(null)}
+        />
       )}
       <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
