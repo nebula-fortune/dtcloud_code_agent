@@ -10,12 +10,14 @@
 
 use anyhow::{Context, Result};
 use self_update::backends::github::Update as GithubUpdate;
+use self_update::update::{Release, ReleaseAsset, ReleaseUpdate};
 use self_update::Status;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const REPO_OWNER: &str = "dtcloud360";
 const REPO_NAME: &str = "dtcloud_code_agent";
+const GITEE_API_URL: &str = "https://gitee.com/api/v5";
 /// 默认后端：Gitee（国内访问快）。GitHub 用于镜像 / 海外用户。
 const DEFAULT_BACKEND: Backend = Backend::Gitee;
 
@@ -27,9 +29,11 @@ const BIN_NAME: &str = "dtcode";
 /// Gitee 侧 Windows 资产的 target triple。
 ///
 /// 双仓发布的 Windows CLI 由两条流水线产出，工具链不同，资产名必须如实区分：
+///
 /// - Gitee 流水线（`.gitee/pipeline.yml` build_cli_windows_gnu）在 Linux 上用
 ///   mingw 交叉编译，产出 `dtcode-x86_64-pc-windows-gnu.zip`；
 /// - GitHub release workflow 在 windows-latest 上原生编译，产出 msvc 资产。
+///
 /// Gitee 是自更新默认后端，Windows 用户走 Gitee 时必须按 gnu 名查询，
 /// 否则资产匹配失败（不能用 gnu 产物冒充 msvc 命名）。
 const GITEE_WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
@@ -38,6 +42,128 @@ const GITEE_WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
 enum Backend {
     Gitee,
     Github,
+}
+
+struct GiteeUpdate {
+    inner: Box<dyn ReleaseUpdate>,
+}
+
+impl GiteeUpdate {
+    fn fetch(&self, path: &str) -> self_update::errors::Result<serde_json::Value> {
+        let url = format!("{GITEE_API_URL}/repos/{REPO_OWNER}/{REPO_NAME}/{path}");
+        reqwest::blocking::Client::new()
+            .get(&url)
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .map_err(|error| self_update::errors::Error::Network(format!("{url}: {error}")))?
+            .json()
+            .map_err(|error| self_update::errors::Error::Release(error.to_string()))
+    }
+}
+
+impl ReleaseUpdate for GiteeUpdate {
+    fn get_latest_release(&self) -> self_update::errors::Result<Release> {
+        parse_gitee_release(self.fetch("releases/latest")?)
+    }
+
+    fn get_latest_releases(
+        &self,
+        current_version: &str,
+    ) -> self_update::errors::Result<Vec<Release>> {
+        let releases = self
+            .fetch("releases")?
+            .as_array()
+            .ok_or_else(|| {
+                self_update::errors::Error::Release("Gitee releases must be an array".into())
+            })?
+            .iter()
+            .cloned()
+            .map(parse_gitee_release)
+            .collect::<self_update::errors::Result<Vec<_>>>()?;
+        Ok(releases
+            .into_iter()
+            .filter(|release| is_newer_version(current_version, &release.version).unwrap_or(false))
+            .collect())
+    }
+
+    fn get_release_version(&self, version: &str) -> self_update::errors::Result<Release> {
+        parse_gitee_release(self.fetch(&format!("releases/tags/{version}"))?)
+    }
+
+    fn current_version(&self) -> String {
+        self.inner.current_version()
+    }
+    fn target(&self) -> String {
+        self.inner.target()
+    }
+    fn target_version(&self) -> Option<String> {
+        self.inner.target_version()
+    }
+    fn identifier(&self) -> Option<String> {
+        self.inner.identifier()
+    }
+    fn bin_name(&self) -> String {
+        self.inner.bin_name()
+    }
+    fn bin_install_path(&self) -> PathBuf {
+        self.inner.bin_install_path()
+    }
+    fn bin_path_in_archive(&self) -> String {
+        self.inner.bin_path_in_archive()
+    }
+    fn show_download_progress(&self) -> bool {
+        self.inner.show_download_progress()
+    }
+    fn show_output(&self) -> bool {
+        self.inner.show_output()
+    }
+    fn no_confirm(&self) -> bool {
+        self.inner.no_confirm()
+    }
+    fn progress_template(&self) -> String {
+        self.inner.progress_template()
+    }
+    fn progress_chars(&self) -> String {
+        self.inner.progress_chars()
+    }
+    fn auth_token(&self) -> Option<String> {
+        self.inner.auth_token()
+    }
+}
+
+fn parse_gitee_release(value: serde_json::Value) -> self_update::errors::Result<Release> {
+    let tag = value["tag_name"].as_str().ok_or_else(|| {
+        self_update::errors::Error::Release("Gitee release missing tag_name".into())
+    })?;
+    let date = value["created_at"].as_str().ok_or_else(|| {
+        self_update::errors::Error::Release("Gitee release missing created_at".into())
+    })?;
+    let assets = value["assets"]
+        .as_array()
+        .ok_or_else(|| self_update::errors::Error::Release("Gitee release missing assets".into()))?
+        .iter()
+        .map(|asset| {
+            let name = asset["name"].as_str().ok_or_else(|| {
+                self_update::errors::Error::Release("Gitee asset missing name".into())
+            })?;
+            let download_url = asset["browser_download_url"].as_str().ok_or_else(|| {
+                self_update::errors::Error::Release(
+                    "Gitee asset missing browser_download_url".into(),
+                )
+            })?;
+            Ok(ReleaseAsset {
+                name: name.into(),
+                download_url: download_url.into(),
+            })
+        })
+        .collect::<self_update::errors::Result<Vec<_>>>()?;
+    Ok(Release {
+        name: value["name"].as_str().unwrap_or(tag).into(),
+        version: tag.trim_start_matches('v').into(),
+        date: date.into(),
+        body: value["body"].as_str().map(str::to_string),
+        assets,
+    })
 }
 
 impl Backend {
@@ -60,8 +186,12 @@ pub async fn check_only(github: bool) -> Result<()> {
     eprintln!("🔍 当前版本: {current}");
     eprintln!("   后端:     {}", backend_label(backend));
 
-    let release = fetch_latest_release(backend, &current)
-        .context("查询最新 release 失败（网络或 API 异常）")?;
+    let lookup_current = current.clone();
+    let release =
+        tokio::task::spawn_blocking(move || fetch_latest_release(backend, &lookup_current))
+            .await
+            .context("自更新查询任务异常终止")?
+            .context("查询最新 release 失败（网络或 API 异常）")?;
 
     match release {
         Some(r) => {
@@ -70,15 +200,10 @@ pub async fn check_only(github: bool) -> Result<()> {
                 r.version,
                 r.date.unwrap_or_default()
             );
-            if r.version == current {
-                eprintln!("✅ 已是最新版本");
-                Ok(())
-            } else {
-                eprintln!("🆕 发现新版本: {current} → {}", r.version);
-                eprintln!("   运行 `dtcode update-self` 立即更新");
-                // 用退出码 10 让 CI/脚本能 hook
-                std::process::exit(10);
-            }
+            eprintln!("🆕 发现新版本: {current} → {}", r.version);
+            eprintln!("   运行 `dtcode update-self` 立即更新");
+            // 用退出码 10 让 CI/脚本能 hook
+            std::process::exit(10);
         }
         None => {
             eprintln!("✅ 当前已是最新版本（无可用更新）");
@@ -108,7 +233,11 @@ pub async fn apply_update(github: bool, yes: bool) -> Result<()> {
         }
     }
 
-    let status = run_update(backend, &current, yes).context("更新失败（详见上方错误）")?;
+    let update_current = current.clone();
+    let status = tokio::task::spawn_blocking(move || run_update(backend, &update_current, yes))
+        .await
+        .context("自更新任务异常终止")?
+        .context("更新失败（详见上方错误）")?;
 
     match status {
         Status::UpToDate(_) => {
@@ -131,6 +260,11 @@ fn backend_label(b: Backend) -> &'static str {
 
 fn current_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+fn is_newer_version(current: &str, remote: &str) -> Result<bool> {
+    self_update::version::bump_is_greater(current, remote)
+        .with_context(|| format!("远端 release 版本格式无效: {remote}"))
 }
 
 struct ReleaseInfo {
@@ -159,15 +293,21 @@ fn configure_updater(
         .repo_owner(REPO_OWNER)
         .repo_name(REPO_NAME)
         .bin_name(BIN_NAME)
+        .bin_path_in_archive("{{ bin }}")
         .show_download_progress(show_progress)
         .show_output(show_progress)
         .current_version(current);
     if let Some(target) = asset_target_override(backend) {
         builder.target(target);
     }
-    builder
+    let updater = builder
         .build()
-        .with_context(|| format!("{} updater 构建失败", backend_label(backend)))
+        .with_context(|| format!("{} updater 构建失败", backend_label(backend)))?;
+    if backend == Backend::Gitee {
+        Ok(Box::new(GiteeUpdate { inner: updater }))
+    } else {
+        Ok(updater)
+    }
 }
 
 /// 仅查询最新 release 版本（不下载）。返回 None 表示「已是最新」或「无 release」。
@@ -177,11 +317,12 @@ fn configure_updater(
 ///   - `Ok(release)` 且 `release.version == current`：已是最新（无需更新）
 ///   - `Err(_)`：API 调用失败（网络/认证/解析）— 上层决定是否升级为错误
 fn fetch_latest_release(backend: Backend, current: &str) -> Result<Option<ReleaseInfo>> {
-    // Gitee API 与 GitHub v3 兼容；直接复用 github backend（自 update 0.44 起
-    // backends 目录只有 github/gitea/gitlab/s3，gitee 已合并到 github 兼容层）。
     let release = configure_updater(backend, current, false)?
         .get_latest_release()
         .with_context(|| format!("{} API 请求失败", backend_label(backend)))?;
+    if !is_newer_version(current, &release.version)? {
+        return Ok(None);
+    }
     Ok(Some(ReleaseInfo {
         version: release.version,
         date: Some(release.date),
@@ -189,9 +330,9 @@ fn fetch_latest_release(backend: Backend, current: &str) -> Result<Option<Releas
 }
 
 fn run_update(backend: Backend, current: &str, show_progress: bool) -> Result<Status> {
-    Ok(configure_updater(backend, current, show_progress)?
+    configure_updater(backend, current, show_progress)?
         .update()
-        .with_context(|| format!("{} 更新失败", backend_label(backend)))?)
+        .with_context(|| format!("{} 更新失败", backend_label(backend)))
 }
 
 /// 在后台自动检查更新（启动 hook 调用，非阻塞）。
@@ -248,5 +389,32 @@ mod tests {
         assert_eq!(asset_target_override(Backend::Gitee), gitee);
         // GitHub 侧永远不覆盖，保持编译期 target（GitHub release 产物为 msvc）
         assert_eq!(asset_target_override(Backend::Github), None);
+    }
+
+    #[test]
+    fn version_comparison_never_offers_a_downgrade() {
+        assert!(is_newer_version("0.5.0", "0.6.0").unwrap());
+        assert!(!is_newer_version("0.6.0", "0.5.0").unwrap());
+        assert!(!is_newer_version("0.6.0", "0.6.0").unwrap());
+    }
+
+    #[test]
+    fn parses_gitee_browser_download_assets() {
+        let release = parse_gitee_release(serde_json::json!({
+            "tag_name": "v0.6.0",
+            "created_at": "2026-08-11T00:00:00Z",
+            "name": "Release",
+            "body": "notes",
+            "assets": [{
+                "name": "dtcode-x86_64-unknown-linux-gnu.tar.gz",
+                "browser_download_url": "https://gitee.example/download"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(release.version, "0.6.0");
+        assert_eq!(
+            release.assets[0].download_url,
+            "https://gitee.example/download"
+        );
     }
 }

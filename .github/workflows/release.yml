@@ -129,14 +129,10 @@ jobs:
           BIN="dtcode${{ matrix.os == 'windows-latest' && '.exe' || '' }}"
           ASSET="dtcode-${{ matrix.target }}.${{ matrix.archive }}"
           if [ "${{ matrix.archive }}" = "tar.gz" ]; then
-            mkdir -p "dtcode"
-            cp "$BIN" "dtcode/"
-            tar -czf "$ASSET" -C . "dtcode"
+            tar -czf "$ASSET" "$BIN"
           else
             # zip：Windows
-            mkdir -p "dtcode"
-            cp "$BIN" "dtcode/"
-            7z a "$ASSET" "dtcode/$BIN" >/dev/null
+            7z a "$ASSET" "$BIN" >/dev/null
           fi
           ls -lh "$ASSET"
           # 把哈希写到 $GITHUB_OUTPUT，后续 generate-checksums 用
@@ -268,19 +264,19 @@ jobs:
             echo ""
             echo "**Linux (x86_64)**："
             echo '```bash'
-            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-x86_64-unknown-linux-gnu.tar.gz | sudo tar -xz --strip-components=1 -C /usr/local/bin"
+            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-x86_64-unknown-linux-gnu.tar.gz | sudo tar -xz -C /usr/local/bin"
             echo '```'
             echo ""
             echo "**macOS**："
             echo '```bash'
-            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-\$(uname -m | sed 's/x86_64/x86_64-apple-darwin/;s/arm64/aarch64-apple-darwin/').tar.gz | sudo tar -xz --strip-components=1 -C /usr/local/bin"
+            echo "curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-\$(uname -m | sed 's/x86_64/x86_64-apple-darwin/;s/arm64/aarch64-apple-darwin/').tar.gz | sudo tar -xz -C /usr/local/bin"
             echo '```'
             echo ""
             echo "**Windows (PowerShell)**："
             echo '```powershell'
             echo "iwr https://gitee.com/dtcloud360/dtcloud_code_agent/releases/download/${{ needs.resolve-version.outputs.version }}/dtcode-x86_64-pc-windows-msvc.zip -OutFile dtcode.zip"
             echo "Expand-Archive dtcode.zip -DestinationPath ."
-            echo ".\dtcode\dtcode.exe --version"
+            echo ".\dtcode.exe --version"
             echo '```'
             echo ""
             echo "**桌面端**：下载对应平台的 .AppImage / .dmg / .msi / -setup.exe。"
