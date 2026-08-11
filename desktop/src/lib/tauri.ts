@@ -356,11 +356,13 @@ export interface UpdateInfo {
 
 /**
  * 检查是否有新版本。
- * 返回 null 表示当前平台不支持（web / mobile）。
+ * 返回 null 表示当前平台不支持（web / mobile）；桌面端检查失败时抛出错误，
+ * 由调用方决定提示用户或执行退避重试。
  */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  if (!isTauriAvailable()) return null;
+
   try {
-    // 动态 import：仅 Tauri 桌面环境存在该模块；web 端 import 失败时静默返回 null。
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
     if (!update) return { available: false, version: "", date: "", body: "" };
@@ -371,9 +373,8 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
       body: update.body ?? "",
     };
   } catch (e) {
-    // 不支持的平台 / 插件未注册 / 网络异常 — 一律降级，不抛
-    console.debug("[updater] check failed (non-fatal):", e);
-    return null;
+    console.debug("[updater] check failed:", e);
+    throw e;
   }
 }
 

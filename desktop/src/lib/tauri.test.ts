@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   minimize: vi.fn(),
   toggleMaximize: vi.fn(),
   close: vi.fn(),
+  checkUpdate: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
@@ -17,8 +18,10 @@ vi.mock("@tauri-apps/api/window", () => ({
     close: mocks.close,
   }),
 }));
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: mocks.checkUpdate }));
 
 import {
+  checkForUpdate,
   RUNTIME_UNAVAILABLE_CODE,
   onChatEvent,
   onTerminalOutput,
@@ -53,6 +56,17 @@ describe("Tauri adapter", () => {
     await expect(onChatEvent(vi.fn())).rejects.toMatchObject({ code: RUNTIME_UNAVAILABLE_CODE });
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(mocks.listen).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes unsupported runtimes from desktop update failures", async () => {
+    setRuntime(false);
+    await expect(checkForUpdate()).resolves.toBeNull();
+    expect(mocks.checkUpdate).not.toHaveBeenCalled();
+
+    setRuntime(true);
+    const failure = new Error("update service unavailable");
+    mocks.checkUpdate.mockRejectedValueOnce(failure);
+    await expect(checkForUpdate()).rejects.toBe(failure);
   });
 
   it("maps file and terminal arguments to the native command contract", async () => {

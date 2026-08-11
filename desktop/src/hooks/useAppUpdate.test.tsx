@@ -12,6 +12,7 @@ describe("useAppUpdate", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.useFakeTimers();
+    vi.mocked(checkForUpdate).mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -25,6 +26,31 @@ describe("useAppUpdate", () => {
 
     await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(result.current.updateInfo?.version).toBe("1.2.3");
+    expect(Number(localStorage.getItem("dtcloud-last-update-check"))).toBeGreaterThan(0);
+  });
+
+  it("retries transient failures without activating the six-hour throttle", async () => {
+    vi.mocked(checkForUpdate)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ available: true, version: "1.2.4", date: "", body: "" });
+    const { result } = renderHook(() => useAppUpdate());
+
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(localStorage.getItem("dtcloud-last-update-check")).toBeNull();
+    expect(checkForUpdate).toHaveBeenCalledTimes(1);
+
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(checkForUpdate).toHaveBeenCalledTimes(2);
+    expect(result.current.updateInfo?.version).toBe("1.2.4");
+    expect(Number(localStorage.getItem("dtcloud-last-update-check"))).toBeGreaterThan(0);
+  });
+
+  it("skips startup checks while a successful result is still fresh", async () => {
+    localStorage.setItem("dtcloud-last-update-check", String(Date.now()));
+    renderHook(() => useAppUpdate());
+
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(checkForUpdate).not.toHaveBeenCalled();
   });
 
   it("tracks installation progress and dismisses after success", async () => {

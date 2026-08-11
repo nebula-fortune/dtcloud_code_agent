@@ -4,6 +4,7 @@ import { checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateP
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const UPDATE_CHECK_STORAGE_KEY = "dtcloud-last-update-check";
 const UPDATE_CHECK_DELAY_MS = 3000;
+const UPDATE_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
 
 export function useAppUpdate() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -12,21 +13,42 @@ export function useAppUpdate() {
 
   useEffect(() => {
     let cancelled = false;
+    let timer: number | undefined;
+    let retryIndex = 0;
+
+    const schedule = (delay: number) => {
+      timer = window.setTimeout(check, delay);
+    };
+
     const check = async () => {
       try {
         const last = Number(localStorage.getItem(UPDATE_CHECK_STORAGE_KEY) ?? 0);
         if (Number.isFinite(last) && last > 0 && Date.now() - last < UPDATE_CHECK_INTERVAL_MS) return;
-        localStorage.setItem(UPDATE_CHECK_STORAGE_KEY, String(Date.now()));
       } catch {
         // 隐私模式下仍执行检查，仅跳过节流持久化。
       }
-      const info = await checkForUpdate();
-      if (!cancelled && info?.available) setUpdateInfo(info);
+
+      try {
+        const info = await checkForUpdate();
+        if (cancelled || info === null) return;
+        try {
+          localStorage.setItem(UPDATE_CHECK_STORAGE_KEY, String(Date.now()));
+        } catch {
+          // 检查结果仍然有效，仅无法持久化节流状态。
+        }
+        if (info.available) setUpdateInfo(info);
+      } catch {
+        if (cancelled) return;
+        const retryDelay = UPDATE_RETRY_DELAYS_MS[retryIndex];
+        retryIndex += 1;
+        if (retryDelay !== undefined) schedule(retryDelay);
+      }
     };
-    const timer = window.setTimeout(check, UPDATE_CHECK_DELAY_MS);
+
+    schedule(UPDATE_CHECK_DELAY_MS);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
