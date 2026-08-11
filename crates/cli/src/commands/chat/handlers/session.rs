@@ -24,11 +24,18 @@ pub(super) async fn handle_distill(focus: &str, ctx: &mut SlashCtx<'_>) -> Slash
     // 空 session 守卫：sessions.db 没有任何会话就 spawn 是浪费 LLM 调
     // 用——bg agent 跑到 prompt 阶段 0 自己也会停，但那时已烧一次
     // 模型往返 + 占一个 bg 槽。先查并直接拒绝。
-    let has_sessions = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
-        .await
-        .ok()
-        .map(|v| !v.is_empty())
-        .unwrap_or(true);
+    let has_sessions =
+        match tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions).await {
+            Ok(Ok(sessions)) => !sessions.is_empty(),
+            Ok(Err(error)) => {
+                eprintln!("\x1b[33m读取会话列表失败，继续执行 distill: {error}\x1b[0m");
+                true
+            }
+            Err(error) => {
+                eprintln!("\x1b[33m会话列表任务异常，继续执行 distill: {error}\x1b[0m");
+                true
+            }
+        };
     if !has_sessions {
         eprintln!(
             "\x1b[33m没有可回顾的会话（sessions.db 为空）。\n\
@@ -94,9 +101,18 @@ pub(super) async fn handle_compact(ctx: &SlashCtx<'_>) -> SlashCommandResult {
 }
 
 pub(super) async fn handle_sessions() -> SlashCommandResult {
-    let sessions = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
-        .await
-        .unwrap_or_default();
+    let sessions =
+        match tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions).await {
+            Ok(Ok(sessions)) => sessions,
+            Ok(Err(error)) => {
+                eprintln!("\x1b[31m读取会话列表失败: {error}\x1b[0m");
+                return SlashCommandResult::Continue;
+            }
+            Err(error) => {
+                eprintln!("\x1b[31m会话列表任务异常: {error}\x1b[0m");
+                return SlashCommandResult::Continue;
+            }
+        };
     if sessions.is_empty() {
         eprintln!("\x1b[33m没有保存的会话。\x1b[0m");
     } else {

@@ -98,7 +98,7 @@ impl ReplState {
 
 /// 校验要恢复的会话 id 是否存在；不存在则给出友好错误。
 fn ensure_session_exists(id: &str) -> anyhow::Result<()> {
-    let exists = dtcloud_code_core::session_store::list_sessions()
+    let exists = dtcloud_code_core::session_store::list_sessions()?
         .iter()
         .any(|s| s.id == id);
     if !exists {

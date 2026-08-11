@@ -105,6 +105,14 @@ fn require_session_id(
 type ApiError = (axum::http::StatusCode, axum::Json<serde_json::Value>);
 type ManagedAgent = Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>;
 
+fn internal_api_error(context: &'static str, error: impl std::fmt::Display) -> ApiError {
+    tracing::error!(%error, "{context}");
+    (
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        axum::Json(serde_json::json!({ "error": context })),
+    )
+}
+
 /// 解析一个已经由服务端创建或持久化的会话，禁止请求头隐式创建任意会话。
 async fn require_existing_agent(
     state: &AppState,
@@ -510,7 +518,7 @@ async fn files_handler(
 async fn search_handler(
     _state: axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> axum::Json<serde_json::Value> {
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
     let needle = query
         .get("q")
         .map(String::as_str)
@@ -518,20 +526,21 @@ async fn search_handler(
         .trim()
         .to_string();
     if needle.is_empty() {
-        return axum::Json(serde_json::json!({ "results": [] }));
+        return Ok(axum::Json(serde_json::json!({ "results": [] })));
     }
-    let cwd = std::env::current_dir().unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
     let results = tokio::task::spawn_blocking(move || search_project_files(&cwd, &needle))
         .await
-        .unwrap_or_default();
-    axum::Json(serde_json::json!({ "results": results }))
+        .map_err(|error| internal_api_error("项目内容搜索任务异常", error))?;
+    Ok(axum::Json(serde_json::json!({ "results": results })))
 }
 
 /// 按文件名/路径模糊搜索，供聊天输入框的 @/# 引用选择器使用。
 async fn file_name_search_handler(
     _state: axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> axum::Json<serde_json::Value> {
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
     let needle = query
         .get("q")
         .map(String::as_str)
@@ -539,13 +548,14 @@ async fn file_name_search_handler(
         .trim()
         .to_string();
     if needle.is_empty() {
-        return axum::Json(serde_json::json!({ "results": [] }));
+        return Ok(axum::Json(serde_json::json!({ "results": [] })));
     }
-    let cwd = std::env::current_dir().unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
     let results = tokio::task::spawn_blocking(move || fuzzy_project_file_paths(&cwd, &needle))
         .await
-        .unwrap_or_default();
-    axum::Json(serde_json::json!({ "results": results }))
+        .map_err(|error| internal_api_error("项目文件搜索任务异常", error))?;
+    Ok(axum::Json(serde_json::json!({ "results": results })))
 }
 
 fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
@@ -906,13 +916,14 @@ async fn clear_history_handler(
 /// 合并持久会话元数据与 SessionManager 实时运行态，供 WebUI 会话侧栏使用。
 async fn list_sessions_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
-) -> axum::Json<serde_json::Value> {
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
     let runtime = state.manager.runtime_sessions().await;
     let ids: Vec<String> = runtime.iter().map(|session| session.id.clone()).collect();
     prune_session_modes(&state.modes, &ids).await;
     let persisted = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
         .await
-        .unwrap_or_default();
+        .map_err(|error| internal_api_error("会话列表任务异常", error))?
+        .map_err(|error| internal_api_error("无法读取会话列表", error))?;
     let runtime_by_id: HashMap<_, _> = runtime
         .into_iter()
         .map(|session| (session.id.clone(), session))
@@ -954,7 +965,7 @@ async fn list_sessions_handler(
             );
         }
     }
-    axum::Json(serde_json::json!({ "sessions": sessions }))
+    Ok(axum::Json(serde_json::json!({ "sessions": sessions })))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.

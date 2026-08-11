@@ -74,7 +74,7 @@ fn list_sessions_works() {
         attachments: Vec::new(),
     };
     append_message(&sid, &msg).unwrap();
-    let sessions = list_sessions();
+    let sessions = list_sessions().unwrap();
     assert!(sessions.iter().any(|s| s.id == sid));
     delete_session(&sid).unwrap();
 }
@@ -103,6 +103,16 @@ fn session_exists_propagates_storage_errors() {
     let _reset = TestDb { _dir: dir };
 
     let error = session_exists("any-session").expect_err("directory cannot be opened as SQLite");
+    assert!(!error.to_string().is_empty());
+}
+
+#[test]
+fn list_sessions_propagates_storage_errors() {
+    let dir = tempfile::TempDir::new().expect("create invalid test db path");
+    set_test_db_path(Some(dir.path().to_path_buf()));
+    let _reset = TestDb { _dir: dir };
+
+    let error = list_sessions().expect_err("directory cannot be opened as SQLite");
     assert!(!error.to_string().is_empty());
 }
 
@@ -209,7 +219,7 @@ fn append_messages_batch_round_trip() {
     assert_eq!(a[2].content, "a3");
     assert_eq!(b.len(), 1, "session B must have 1 message");
     assert_eq!(b[0].content, "b1");
-    let sessions = list_sessions();
+    let sessions = list_sessions().unwrap();
     let a_info = sessions.iter().find(|session| session.id == sid_a).unwrap();
     assert_eq!(a_info.model, "model-a-new");
     assert_eq!(a_info.turn_count, 3);
@@ -239,7 +249,7 @@ fn session_info_has_preview() {
         attachments: Vec::new(),
     };
     append_message(&sid, &msg).unwrap();
-    let sessions = list_sessions();
+    let sessions = list_sessions().unwrap();
     let info = sessions
         .iter()
         .find(|s| s.id == sid)
@@ -269,7 +279,7 @@ fn db_connection_enables_wal_mode() {
     let _db = temp_db();
     // Force the first open through with_db → init_db runs on the
     // per-test temp DB.
-    let _ = list_sessions();
+    let _ = list_sessions().unwrap();
     // Open a separate connection to the same DB file and check the mode
     // (WAL is a persistent property of the DB file, so a fresh probe
     // connection sees it too).

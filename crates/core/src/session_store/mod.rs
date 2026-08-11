@@ -615,8 +615,7 @@ pub struct SessionInfo {
 }
 
 /// List all saved sessions (newest first).
-#[must_use]
-pub fn list_sessions() -> Vec<SessionInfo> {
+pub fn list_sessions() -> std::io::Result<Vec<SessionInfo>> {
     with_db(|conn| {
         // 单条聚合查询：一次 GROUP BY 算出消息数 / 标题 / ai_named 以及第一条
         // user 消息的 seq，再 self-join 取该条 content 作预览。从原来的 N 行 × 4
@@ -675,11 +674,10 @@ pub fn list_sessions() -> Vec<SessionInfo> {
                     recovery_point: recovery_point.chars().take(120).collect(),
                 })
             })?
-            .collect::<rusqlite::Result<Vec<SessionInfo>>>()
-            .unwrap_or_default();
+            .collect::<rusqlite::Result<Vec<SessionInfo>>>()?;
         Ok(sessions)
     })
-    .unwrap_or_default()
+    .map_err(|error| std::io::Error::other(error.to_string()))
 }
 
 /// 判断持久层是否存在指定会话，不加载完整消息历史。

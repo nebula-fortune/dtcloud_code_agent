@@ -614,32 +614,33 @@ impl TuiRuntime {
                 }
             }
             "/sessions" => {
-                let sessions =
-                    tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
-                        .await
-                        .unwrap_or_default();
-                if sessions.is_empty() {
-                    "没有保存的会话。".to_string()
-                } else {
-                    let mut msg = format!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
-                    for s in &sessions {
-                        let title = if s.title.is_empty() {
-                            &s.preview
-                        } else {
-                            &s.title
-                        };
-                        msg.push_str(&format!(
-                            "\n  \x1b[36m{}\x1b[0m  [{} turn / {} msg]  {}\n    \x1b[90m{} · {} · 恢复点: {}\x1b[0m",
-                            s.id.chars().take(16).collect::<String>(),
-                            s.turn_count,
-                            s.message_count,
-                            title.chars().take(60).collect::<String>(),
-                            if s.model.is_empty() { "默认模型" } else { &s.model },
-                            s.updated_at,
-                            s.recovery_point.chars().take(60).collect::<String>(),
-                        ));
+                match tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
+                    .await
+                {
+                    Ok(Ok(sessions)) if sessions.is_empty() => "没有保存的会话。".to_string(),
+                    Ok(Ok(sessions)) => {
+                        let mut msg = format!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
+                        for s in &sessions {
+                            let title = if s.title.is_empty() {
+                                &s.preview
+                            } else {
+                                &s.title
+                            };
+                            msg.push_str(&format!(
+                                "\n  \x1b[36m{}\x1b[0m  [{} turn / {} msg]  {}\n    \x1b[90m{} · {} · 恢复点: {}\x1b[0m",
+                                s.id.chars().take(16).collect::<String>(),
+                                s.turn_count,
+                                s.message_count,
+                                title.chars().take(60).collect::<String>(),
+                                if s.model.is_empty() { "默认模型" } else { &s.model },
+                                s.updated_at,
+                                s.recovery_point.chars().take(60).collect::<String>(),
+                            ));
+                        }
+                        msg
                     }
-                    msg
+                    Ok(Err(error)) => format!("\x1b[31m读取会话列表失败: {error}\x1b[0m"),
+                    Err(error) => format!("\x1b[31m会话列表任务异常: {error}\x1b[0m"),
                 }
             }
             s if s == "/loop" || s.starts_with("/loop ") => self.cmd_loop(s),
