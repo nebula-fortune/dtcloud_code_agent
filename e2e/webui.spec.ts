@@ -1,6 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { installWebApiMock } from "./webui.fixture";
+
+async function expectNoA11yViolations(page: Page, context: string) {
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(results.violations, `${context} violations`).toEqual([]);
+}
 
 test.beforeEach(async ({ page }) => {
   await installWebApiMock(page);
@@ -52,11 +59,51 @@ test("has no detectable WCAG A or AA violations", async ({ page }) => {
       await page.keyboard.press("Control+t");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     }
-    const results = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-      .analyze();
-    expect(results.violations, `${theme} theme violations`).toEqual([]);
+    await expectNoA11yViolations(page, `${theme} theme`);
   }
+});
+
+test("keeps command and settings surfaces accessible", async ({ page }) => {
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog", { name: "命令面板" })).toBeVisible();
+  await expectNoA11yViolations(page, "command palette");
+  await page.getByLabel("关闭命令面板").click();
+
+  await page.getByRole("button", { name: "设置" }).click();
+  await expect(page.getByRole("heading", { name: "设置" })).toBeVisible();
+  await expectNoA11yViolations(page, "settings sidebar");
+});
+
+test("keeps long conversation history accessible", async ({ page }) => {
+  const messages = Array.from({ length: 65 }, (_, index) => ({
+    seq: index + 1,
+    role: index % 2 === 0 ? "user" : "assistant",
+    content: `history message ${index + 1}`,
+    branchable: true,
+  }));
+  await page.route("**/api/chat/history", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ messages }),
+  }));
+  await page.reload();
+
+  await expect(page.getByText("history message 65")).toBeVisible();
+  await expect(page.getByRole("button", { name: "显示更早的 5 条消息" })).toBeVisible();
+  await expectNoA11yViolations(page, "windowed conversation");
+});
+
+test("announces service failures accessibly", async ({ page }) => {
+  await page.unroute("**/api/**");
+  await page.route("**/api/**", (route) => route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "service unavailable" }),
+  }));
+  await page.reload();
+
+  await expect(page.locator(".connection-banner")).toBeVisible();
+  await expectNoA11yViolations(page, "offline state");
 });
 
 test("matches the dark and light workspace baselines", async ({ page }) => {
