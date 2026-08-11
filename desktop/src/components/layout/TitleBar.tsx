@@ -17,9 +17,10 @@ interface TitleBarProps {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
   model?: string;
+  compact?: boolean;
 }
 
-export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
+export function TitleBar({ mode, onModeChange, model, compact = false }: TitleBarProps) {
   const { t } = useTranslation();
   const { theme, toggleTheme } = useTheme();
   const [projectName, setProjectName] = useState("");
@@ -55,7 +56,8 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
 
   return (
     <header
-      className="flex h-11 shrink-0 select-none items-center gap-3 border-b border-border bg-surface px-3"
+      className={`flex h-11 shrink-0 select-none items-center border-b border-border bg-surface ${compact ? "gap-1.5 px-2" : "gap-3 px-3"}`}
+      data-layout={compact ? "compact" : "comfortable"}
       data-tauri-drag-region
     >
       {/* Logo */}
@@ -71,7 +73,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
         <span className="text-sm font-semibold text-content" data-tauri-drag-region>
           {t("app.name")}
         </span>
-        {projectName && (
+        {projectName && !compact && (
           <span className="max-w-48 truncate border-l border-border pl-2 text-xs text-muted" data-tauri-drag-region>
             {projectName}
           </span>
@@ -79,7 +81,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
       </div>
 
       {/* Mode toggle */}
-      <div className="ml-2 flex items-center gap-0.5 rounded-md border border-border bg-base p-0.5" role="group" aria-label={t("app.modeLabel")}>
+      <div className={`${compact ? "ml-0" : "ml-2"} flex items-center gap-0.5 rounded-md border border-border bg-base p-0.5`} role="group" aria-label={t("app.modeLabel")}>
         <button
           onClick={() => onModeChange("build")}
           aria-pressed={mode === "build"}
@@ -100,7 +102,7 @@ export function TitleBar({ mode, onModeChange, model }: TitleBarProps) {
         </button>
       </div>
 
-      {currentModel && (
+      {currentModel && !compact && (
         <span className="max-w-64 shrink-0 truncate rounded border border-border bg-base px-2 py-0.5 font-mono text-[11px] text-muted" title={currentModel}>
           {currentModel}
         </span>

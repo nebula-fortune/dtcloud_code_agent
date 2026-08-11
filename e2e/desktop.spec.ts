@@ -43,3 +43,19 @@ test("queues a second AI request and switches theme", async ({ page }) => {
   await page.getByRole("button", { name: "切换主题" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
+
+test("keeps the editor usable in the minimum desktop window", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(page.locator('[data-layout="compact"]')).not.toHaveCount(0);
+  await expect(page.getByTestId("sidebar-panel")).toHaveCount(0);
+
+  const chatBox = await page.getByTestId("chat-panel").boundingBox();
+  expect(chatBox?.width).toBeLessThanOrEqual(340);
+
+  await page.getByRole("button", { name: "资源管理器" }).click();
+  await expect(page.getByTestId("sidebar-panel")).toBeVisible();
+  await page.getByRole("button", { name: "打开项目", exact: true }).click();
+  await page.getByRole("treeitem", { name: /README\.md/ }).click();
+  await expect(page.getByTestId("sidebar-panel")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /README\.md/ })).toBeVisible();
+});

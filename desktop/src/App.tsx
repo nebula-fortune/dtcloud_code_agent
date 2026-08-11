@@ -43,6 +43,7 @@ import { formatError, getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
 import { Icon } from "./components/common/Icons";
+import { isCompactLayout, useResponsiveLayout } from "./hooks/useResponsiveLayout";
 
 // 更新检查节流：6 小时内不重复请求服务端
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -105,8 +106,11 @@ function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => vo
 function AppContent() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const compactLayout = useResponsiveLayout();
   const [mode, setMode] = useState<AppMode>("build");
-  const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>("explorer");
+  const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>(() => (
+    typeof window !== "undefined" && isCompactLayout(window.innerWidth) ? null : "explorer"
+  ));
   const [activeBottomPanel, setActiveBottomPanel] = useState<BottomPanelTab | null>(null);
   const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
   const [tabs, setTabs] = useState<EditorTab[]>([]);
@@ -140,6 +144,13 @@ function AppContent() {
   const activeTabPathRef = useRef<string | null>(null);
   useEffect(() => { activeTabPathRef.current = activeTabPath; }, [activeTabPath]);
 
+  // 从宽屏进入紧凑布局时收起左侧面板，避免覆盖用户正在编辑的内容。
+  const previousCompactLayout = useRef(compactLayout);
+  useEffect(() => {
+    if (compactLayout && !previousCompactLayout.current) setActiveSidebar(null);
+    previousCompactLayout.current = compactLayout;
+  }, [compactLayout]);
+
   const handlePanelClick = useCallback((panel: SidebarPanel) => {
     setActiveSidebar((prev) => (prev === panel ? null : panel));
   }, []);
@@ -150,7 +161,8 @@ function AppContent() {
       return [...prev, { path, name, content, dirty: false, language: getLanguage(path) }];
     });
     setActiveTabPath(path);
-  }, []);
+    if (compactLayout) setActiveSidebar(null);
+  }, [compactLayout]);
 
   // 注意：依赖里不写 tabs —— 通过 tabsRef 读取最新值，避免每次按键让此回调重建。
   const handleFileSelect = useCallback(async (path: string) => {
@@ -172,7 +184,8 @@ function AppContent() {
   const handleSearchFileOpen = useCallback(async (path: string, line: number, column: number) => {
     await handleFileSelect(path);
     setRevealPosition({ path, line, column });
-  }, [handleFileSelect]);
+    if (compactLayout) setActiveSidebar(null);
+  }, [compactLayout, handleFileSelect]);
 
   const closeTabImmediately = useCallback((path: string) => {
     // 关闭的是当前活动 tab：先基于 tabsRef 算出下一个 active，再 setTabs。
@@ -362,17 +375,27 @@ function AppContent() {
 
   return (
     <ErrorBoundary name="App">
-      <div className="flex h-full flex-col bg-base">
-        <TitleBar mode={mode} onModeChange={setMode} model="DeepSeek" />
+      <div className="flex h-full flex-col bg-base" data-layout={compactLayout ? "compact" : "comfortable"}>
+        <TitleBar mode={mode} onModeChange={setMode} model="DeepSeek" compact={compactLayout} />
 
-        <div className="flex flex-1 min-h-0">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
 
           {activeSidebar && (
             <>
+              {compactLayout && (
+                <button
+                  type="button"
+                  className="absolute inset-y-0 left-12 right-0 z-20 bg-black/45"
+                  onClick={() => setActiveSidebar(null)}
+                  aria-label={t("app.closeSidebar")}
+                />
+              )}
               <aside
-                className="shrink-0 overflow-hidden border-r border-border bg-surface animate-slideInLeft"
-                style={{ width: sidebarWidth }}
+                className={`${compactLayout ? "absolute inset-y-0 left-12 z-30 shadow-[var(--shadow-md)]" : "shrink-0"} animate-slideInLeft overflow-hidden border-r border-border bg-surface`}
+                style={{ width: compactLayout ? Math.min(sidebarWidth, 280) : sidebarWidth }}
+                aria-label={t(`sidebar.${activeSidebar}`)}
+                data-testid="sidebar-panel"
               >
                 <ErrorBoundary key={activeSidebar} name={`Sidebar:${activeSidebar}`}>
                   <Suspense fallback={<LoadingSkeleton />}>
@@ -395,11 +418,11 @@ function AppContent() {
                   </Suspense>
                 </ErrorBoundary>
               </aside>
-              <ResizeHandle direction="horizontal" onResize={handleResizeSidebar} />
+              {!compactLayout && <ResizeHandle direction="horizontal" onResize={handleResizeSidebar} />}
             </>
           )}
 
-          <main className="flex flex-1 min-w-0 flex-col">
+          <main className="flex min-w-[360px] flex-1 flex-col">
             <ErrorBoundary name="CodeEditor">
               {tabs.length === 0 ? (
                 <EditorEmptyState
@@ -468,7 +491,8 @@ function AppContent() {
           {/* AI 聊天面板 */}
           <aside
             className="bg-surface border-l border-border shrink-0 min-w-0"
-            style={{ width: chatWidth }}
+            style={{ width: compactLayout ? Math.min(chatWidth, 340) : chatWidth }}
+            data-testid="chat-panel"
           >
             <ErrorBoundary name="ChatPanel">
               <ChatPanel
