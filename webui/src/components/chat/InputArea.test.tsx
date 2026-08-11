@@ -1,9 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { InputArea } from "./InputArea";
 import { activeFileReference, fileReferencesIn, insertFileReference, rankFilePaths } from "@dtcloud/shared-ui/lib/fileReferences";
 
 describe("InputArea file context", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("parses aliases, inserts spaced paths and ranks fuzzy matches", () => {
     const active = activeFileReference("检查 #fc", 6);
     expect(active).not.toBeNull();
@@ -34,6 +36,61 @@ describe("InputArea file context", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("仅支持 PNG、JPEG、GIF 或 WebP 图片");
     expect(alertSpy).not.toHaveBeenCalled();
     alertSpy.mockRestore();
+  });
+
+  it("rejects images larger than the transport limit", () => {
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const image = new File([new Uint8Array(4 * 1024 * 1024 + 1)], "large.png", { type: "image/png" });
+
+    fireEvent.change(input, { target: { files: [image] } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("图片过大（4.0 MiB），最大支持 4 MiB。");
+    fireEvent.click(screen.getByRole("button", { name: "关闭附件提示" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("previews, removes and submits a readable image", async () => {
+    class Reader {
+      result: string | null = null;
+      onload: null | (() => void) = null;
+      onerror: null | (() => void) = null;
+      readAsDataURL() {
+        this.result = "data:image/png;base64,cGl4ZWw=";
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal("FileReader", Reader);
+    const onSend = vi.fn();
+    render(<InputArea onSend={onSend} onStop={vi.fn()} streaming={false} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const image = new File(["pixel"], "screen.png", { type: "image/png" });
+
+    fireEvent.change(input, { target: { files: [image] } });
+    await waitFor(() => expect(screen.getByText("screen.png")).toBeInTheDocument());
+    fireEvent.click(screen.getByTitle("移除附件"));
+    expect(screen.queryByText("screen.png")).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { files: [image] } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "describe it" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(onSend).toHaveBeenCalledWith("data:image/png;base64,cGl4ZWw=\n\ndescribe it");
+    expect(screen.queryByText("screen.png")).not.toBeInTheDocument();
+  });
+
+  it("reports file reader failures", () => {
+    class BrokenReader {
+      onload: null | (() => void) = null;
+      onerror: null | (() => void) = null;
+      readAsDataURL() { this.onerror?.(); }
+    }
+    vi.stubGlobal("FileReader", BrokenReader);
+    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["pixel"], "screen.png", { type: "image/png" })] },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("图片读取失败，请重新选择。");
   });
 
   it("explains why input is disabled while disconnected", () => {
