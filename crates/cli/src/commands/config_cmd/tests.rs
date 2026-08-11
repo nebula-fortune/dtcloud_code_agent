@@ -1,51 +1,65 @@
-use super::*;
+use super::config_file::write_feature_toggles;
 
-/// 纯函数测试：`remove_toml_section` 删除指定段 + 段内所有行，
-/// 保留前后内容。这是 toggle 开关写回 config.toml 的核心步骤。
 #[test]
-fn remove_toml_section_removes_target_block() {
-    let input = "[router]\nenabled = true\n\n[fallback]\nenabled = true\n";
-    let out = remove_toml_section(input, "fallback");
-    assert!(out.contains("[router]"), "前一段必须保留");
-    // [router] 段的 enabled = true 必须保留；[fallback] 段同名行必须删除。
-    // 统计 out 中「enabled = true」出现次数：1（前段保留）+ 0（后段删除）= 1。
-    let count = out.matches("enabled = true").count();
+fn feature_toggles_preserve_unrelated_config_and_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dtcloud-code.toml");
+    std::fs::write(
+        &path,
+        "# keep this comment\ncustom = \"value\"\n\n[capabilities]\nrouter_enabled = false\n",
+    )
+    .unwrap();
+
+    write_feature_toggles(&path, true, true, false).unwrap();
+
+    let output = std::fs::read_to_string(&path).unwrap();
+    assert!(output.contains("# keep this comment"));
+    assert!(output.contains("custom = \"value\""));
+    let parsed: toml_edit::DocumentMut = output.parse().unwrap();
     assert_eq!(
-        count, 1,
-        "应只保留前段 [router] 的 enabled = true，实际 output:\n{out:?}"
+        parsed["capabilities"]["router_enabled"].as_bool(),
+        Some(true)
     );
-    assert!(!out.contains("[fallback]"), "被删段标题行也应删除");
+    assert_eq!(parsed["fallback"]["enabled"].as_bool(), Some(true));
 }
 
 #[test]
-fn remove_toml_section_keeps_unrelated_sections() {
-    let input = "[a]\nx = 1\n[b]\ny = 2\n[c]\nz = 3\n";
-    let out = remove_toml_section(input, "b");
-    assert!(out.contains("[a]"));
-    assert!(out.contains("x = 1"));
-    assert!(!out.contains("y = 2"), "b 段内行必须删除");
-    assert!(out.contains("[c]"));
-    assert!(out.contains("z = 3"));
+fn feature_toggles_create_missing_config_atomically() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dtcloud-code.toml");
+
+    write_feature_toggles(&path, false, true, true).unwrap();
+
+    let output = std::fs::read_to_string(&path).unwrap();
+    let parsed: toml_edit::DocumentMut = output.parse().unwrap();
+    assert_eq!(
+        parsed["capabilities"]["calibration_enabled"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        parsed["fallback"]["circuit_threshold"].as_integer(),
+        Some(3)
+    );
 }
 
 #[test]
-fn remove_toml_section_noop_when_section_absent() {
-    let input = "[a]\nx = 1\n[b]\ny = 2\n";
-    let out = remove_toml_section(input, "nonexistent");
-    assert_eq!(out, input, "不存在的段应保持原样");
+fn feature_toggles_leave_malformed_config_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dtcloud-code.toml");
+    let malformed = "[capabilities\nrouter_enabled = true\n";
+    std::fs::write(&path, malformed).unwrap();
+
+    let error = write_feature_toggles(&path, false, false, false).unwrap_err();
+
+    assert!(error.to_string().contains("原文件未修改"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), malformed);
 }
 
 #[test]
-fn remove_toml_section_handles_empty_input() {
-    let out = remove_toml_section("", "router");
-    assert_eq!(out, "");
-}
+fn feature_toggles_propagate_read_errors() {
+    let dir = tempfile::tempdir().unwrap();
 
-#[test]
-fn remove_toml_section_handles_empty_section() {
-    // 段存在但无内容（紧跟另一个段）。
-    let input = "[router]\n[other]\nx = 1\n";
-    let out = remove_toml_section(input, "router");
-    assert!(out.contains("[other]"), "下一段必须保留");
-    assert!(!out.contains("[router]"), "空段标题应被删除");
+    let error = write_feature_toggles(dir.path(), true, true, true).unwrap_err();
+
+    assert!(error.to_string().contains("读取"));
 }

@@ -60,55 +60,43 @@ pub(crate) fn toggle_feature_switches(config: &dtcloud_code_config::Config) -> a
 /// 原子写（先读全文 → 替换/追加段 → 写回）。
 fn update_config_toggles(router: bool, fallback: bool, calibration: bool) -> anyhow::Result<()> {
     let path = std::path::Path::new("dtcloud-code.toml");
-    let content = std::fs::read_to_string(path).unwrap_or_default();
-
-    // 构建 [capabilities] 段
-    let caps_block = format!(
-        "\n[capabilities]\nrouter_enabled = {router}\ncalibration_enabled = {calibration}\ncalibration_min_samples = 20\n"
-    );
-    // 构建 [fallback] 段
-    let fb_block = format!(
-        "\n[fallback]\nenabled = {fallback}\ncircuit_threshold = 3\ncircuit_cooldown_secs = 60\n"
-    );
-
-    // 简单策略：删除已有的 [capabilities]...[next] 和 [fallback]...[next] 段，
-    // 然后在文件末尾追加新段。非完美 TOML 解析，但够用（config.toml 段不嵌套）。
-    let cleaned = remove_toml_section(&content, "capabilities");
-    let cleaned = remove_toml_section(&cleaned, "fallback");
-    let new_content = format!("{cleaned}\n{caps_block}\n{fb_block}\n");
-
-    std::fs::write(path, new_content).map_err(|e| anyhow::anyhow!("写 config.toml 失败: {e}"))?;
-    Ok(())
+    write_feature_toggles(path, router, fallback, calibration)
 }
 
-/// 从 TOML 内容里删除 `[section]` 到下一个 `[` 开头的段（含段内所有行）。
-pub(crate) fn remove_toml_section(content: &str, section: &str) -> String {
-    let header = format!("[{section}]");
-    let mut lines = content.lines().peekable();
-    let mut out = String::new();
-    let mut skipping = false;
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim();
-        if trimmed == header || trimmed.starts_with(&format!("{header} ")) {
-            skipping = true;
-            continue;
+/// 结构化更新功能开关，保留其它字段与注释，并通过临时文件原子替换。
+pub(super) fn write_feature_toggles(
+    path: &std::path::Path,
+    router: bool,
+    fallback: bool,
+    calibration: bool,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use toml_edit::{value, DocumentMut};
+
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(error).with_context(|| format!("读取 {} 失败", path.display()));
         }
-        if skipping {
-            // 遇到下一个 [section] 或空行后非段内内容则停止跳过
-            if trimmed.starts_with('[')
-                || (trimmed.is_empty() && lines.peek().is_some_and(|l| l.trim().starts_with('[')))
-            {
-                skipping = false;
-                out.push_str(line);
-                out.push('\n');
-            }
-            // 段内行直接丢弃
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out
+    };
+    let mut document = if content.trim().is_empty() {
+        DocumentMut::new()
+    } else {
+        content
+            .parse::<DocumentMut>()
+            .with_context(|| format!("解析 {} 失败，原文件未修改", path.display()))?
+    };
+
+    document["capabilities"]["router_enabled"] = value(router);
+    document["capabilities"]["calibration_enabled"] = value(calibration);
+    document["capabilities"]["calibration_min_samples"] = value(20);
+    document["fallback"]["enabled"] = value(fallback);
+    document["fallback"]["circuit_threshold"] = value(3);
+    document["fallback"]["circuit_cooldown_secs"] = value(60);
+
+    dtcloud_code_core::util::atomic_write(path, document.to_string().as_bytes())
+        .with_context(|| format!("原子写入 {} 失败", path.display()))
 }
 
 /// 子菜单 4：显示配置文件路径。
