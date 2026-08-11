@@ -132,7 +132,7 @@ jobs:
         run: cargo deny check advisories licenses bans sources
 
   desktop-backend:
-    name: Desktop Backend (cargo check)
+    name: Desktop Backend & Tauri Smoke
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,12 +141,21 @@ jobs:
           shared-key: ci-rust-desktop
       - name: Install Rust toolchain
         run: rustup update stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
       - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libsoup-3.0-dev libwebkit2gtk-4.1-dev
-      - name: cargo check (desktop src-tauri)
-        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Test desktop backend
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --all-targets
+      - name: Build real Tauri application (smoke)
+        run: npm run tauri --workspace desktop -- build --debug --no-bundle --ci
 
   release:
     name: Release Build (${{ matrix.os }})
