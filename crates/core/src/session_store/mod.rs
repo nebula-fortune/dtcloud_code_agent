@@ -9,7 +9,6 @@ use rusqlite::OptionalExtension;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tracing::warn;
 
 /// Monotonic counter to guarantee uniqueness within the same nanosecond.
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -28,30 +27,26 @@ const SESSION_RETENTION_DAYS: i64 = 90;
 /// On success: no-op.
 /// On "duplicate column name" error (column already added by an earlier
 /// schema version): swallowed silently — expected.
-/// On any other error: logged via `tracing::warn!` so a corrupt migration
-/// surfaces in logs instead of vanishing. Callers always proceed — the
-/// `OnceLock<Mutex<Connection>>` caches success forever, so partial
-/// failures would otherwise be invisible for the process lifetime.
-fn migrate_add_column(conn: &rusqlite::Connection, sql: &str, column_name: &str) {
-    if let Err(e) = conn.execute(sql, []) {
+/// On any other error: return it to the initializer. The connection must not
+/// enter the process-wide cache with a partially migrated schema.
+fn migrate_add_column(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    column_name: &str,
+) -> Result<(), String> {
+    if let Err(error) = conn.execute(sql, []) {
         // rusqlite surfaces SQLite errors as `Error` with code
         // `SQLITE_ERROR` (1) and a message containing the column name.
         // Match on the message rather than downcasting — stable across
         // rusqlite minor versions.
-        let msg = e.to_string();
-        if msg.contains("duplicate column name") || msg.contains(&format!("\"{column_name}\"")) {
+        let message = error.to_string();
+        if message.contains("duplicate column name") {
             // Expected — column already exists. Silently proceed.
-            return;
+            return Ok(());
         }
-        warn!(
-            column = column_name,
-            error = %msg,
-            "schema migration ALTER TABLE failed; \
-             OnceLock caches the connection, so this warning is the only \
-             signal a future caller will get — investigate before relying on \
-             this column"
-        );
+        return Err(format!("add column {column_name} failed: {message}"));
     }
+    Ok(())
 }
 
 fn purge_old_sessions(conn: &rusqlite::Connection) {
@@ -174,36 +169,34 @@ fn init_db(conn: &rusqlite::Connection) -> Result<(), String> {
     // run each as a separate statement (execute_batch is atomic: if the
     // first fails the second never runs).
     //
-    // Each ALTER: silently ignore "duplicate column name" (SQLITE_ERROR 1
-    // with that exact message → column already added by a previous run),
-    // but for any OTHER error we MUST log and continue without aborting.
-    // OnceLock caches this connection for the process lifetime — if
-    // migration silently half-fails, every subsequent call inherits the
-    // broken schema, so a warn! is the minimum due diligence here.
+    // Each ALTER silently ignores "duplicate column name" (the expected
+    // idempotent case). Every other error aborts initialization so OnceLock
+    // never caches a connection with a partially migrated schema.
     migrate_add_column(
         conn,
         "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
         "title",
-    );
+    )?;
     migrate_add_column(
         conn,
         "ALTER TABLE sessions ADD COLUMN ai_named INTEGER NOT NULL DEFAULT 0",
         "ai_named",
-    );
+    )?;
     migrate_add_column(
         conn,
         "ALTER TABLE sessions ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''",
         "updated_at",
-    );
+    )?;
     migrate_add_column(
         conn,
         "ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT ''",
         "model",
-    );
-    let _ = conn.execute(
+    )?;
+    conn.execute(
         "UPDATE sessions SET updated_at = created_at WHERE updated_at = ''",
         [],
-    );
+    )
+    .map_err(|error| format!("backfill sessions.updated_at failed: {error}"))?;
     purge_old_sessions(conn);
     Ok(())
 }

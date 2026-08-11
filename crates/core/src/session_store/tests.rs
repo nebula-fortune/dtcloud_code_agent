@@ -514,12 +514,12 @@ fn purge_drops_archived_messages_orphaned_by_session_delete() {
     );
 }
 
-// ---- I11 regression: schema migration must warn on unexpected errors ----
+// ---- I11 regression: schema migration must propagate unexpected errors ----
 //
 // Bug: `ALTER TABLE ... .ok()` silently swallowed every error, and the
 // migration runs inside OnceLock::set_or_init which caches the broken
-// connection forever. The fix: distinguish "duplicate column" (expected
-// on second-run) from any other error and log the latter.
+// connection forever. The fix distinguishes "duplicate column" (expected
+// on second-run) from any other error and aborts initialization for the latter.
 
 /// In-memory sessions table that mimics the production schema (without
 /// the post-migration columns). Lets us exercise `migrate_add_column`
@@ -551,7 +551,8 @@ fn migrate_add_column_succeeds_on_fresh_db() {
         &conn,
         "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
         "title",
-    );
+    )
+    .expect("add title column");
     // Column now exists; write + read round-trip.
     conn.execute(
         "INSERT INTO sessions (id, seq, role, content, title) \
@@ -568,44 +569,38 @@ fn migrate_add_column_succeeds_on_fresh_db() {
 }
 
 #[test]
-fn migrate_add_column_is_idempotent_no_double_add_panic() {
-    // Running the same ALTER twice must NOT panic or warn — second run
+fn migrate_add_column_is_idempotent() {
+    // Running the same ALTER twice must succeed — second run
     // hits "duplicate column name" which the helper swallows.
     let conn = fresh_test_db();
     migrate_add_column(
         &conn,
         "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
         "title",
-    );
+    )
+    .expect("first migration succeeds");
     // Second invocation on the same connection — this is the regression
-    // case: previously `.ok()` hid the error silently; the fix keeps
-    // that behavior (idempotent) but logs a warn if a *different* error
-    // appears. A duplicate-column error must NOT log.
+    // case: a duplicate-column error remains a successful no-op.
     migrate_add_column(
         &conn,
         "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''",
         "title",
-    );
+    )
+    .expect("duplicate migration is idempotent");
 }
 
 #[test]
-fn migrate_add_column_does_not_panic_on_unexpected_error() {
+fn migrate_add_column_propagates_unexpected_error() {
     // Targeting a non-existent table produces a "no such table" error,
-    // NOT a "duplicate column" error. The helper must NOT panic, even
-    // though it logs a warning. Capturing `tracing` output is fragile,
-    // so we just assert the call returns cleanly and the connection is
-    // still usable for the next operation.
+    // NOT a "duplicate column" error. Initialization must fail rather than
+    // caching a connection with an incomplete schema.
     let conn = fresh_test_db();
-    migrate_add_column(
+    let error = migrate_add_column(
         &conn,
         "ALTER TABLE definitely_does_not_exist ADD COLUMN ghost TEXT",
         "ghost",
-    );
-    // No panic → the previous code with `.ok()` would also have
-    // returned silently, but here we verify the connection is still
-    // usable (OnceLock caches success forever; a poison-panic would
-    // brick the process).
-    let _: i64 = conn
-        .query_row("SELECT 1", [], |r| r.get(0))
-        .expect("conn still usable after bad migration");
+    )
+    .expect_err("unexpected migration errors must propagate");
+    assert!(error.contains("ghost"));
+    assert!(error.contains("no such table"));
 }
