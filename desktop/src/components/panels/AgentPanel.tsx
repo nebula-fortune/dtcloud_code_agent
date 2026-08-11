@@ -6,6 +6,7 @@ import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
+import { PanelCreateForm, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";
 
 export function AgentPanel() {
   const { t } = useTranslation();
@@ -59,33 +60,24 @@ export function AgentPanel() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <div className="flex items-center">
-          <Icon name="agent" size={16} className="text-primary" />
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("agent.title")}</span>
-        </div>
-        <button onClick={() => setShowCreate(!showCreate)} className="text-xs text-muted hover:text-content">
-          {showCreate ? t("common.cancel") : t("agent.newAgent")}
-        </button>
-      </div>
+      <PanelHeader
+        icon="agent"
+        title={t("agent.title")}
+        action={<button onClick={() => setShowCreate(!showCreate)} className="h-7 rounded px-2 text-xs font-medium text-muted hover:bg-surface-3 hover:text-content">{showCreate ? t("common.cancel") : t("agent.newAgent")}</button>}
+      />
 
       <div className="flex-1 overflow-y-auto p-3">
         {showCreate && (
-          <div className="mb-4 p-3 bg-surface-2 rounded space-y-2">
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("agent.namePlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder={t("agent.descPlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <input value={newModel} onChange={(e) => setNewModel(e.target.value)} placeholder={t("agent.modelPlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <textarea value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("agent.promptPlaceholder")} rows={4}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none resize-none" />
-            <button onClick={handleCreate} disabled={creating || !newName.trim()}
-              className="w-full px-3 py-1.5 text-white rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ background: "var(--color-primary)" }}>
+          <PanelCreateForm>
+            <PanelInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("agent.namePlaceholder")} />
+            <PanelInput value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder={t("agent.descPlaceholder")} />
+            <PanelInput value={newModel} onChange={(e) => setNewModel(e.target.value)} placeholder={t("agent.modelPlaceholder")} />
+            <PanelTextarea value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("agent.promptPlaceholder")} rows={4} />
+            <PanelPrimaryButton onClick={handleCreate} disabled={creating || !newName.trim()}>
+              {creating && <Icon name="loading" size={14} className="animate-spin" />}
               {t("common.create")}
-            </button>
-          </div>
+            </PanelPrimaryButton>
+          </PanelCreateForm>
         )}
 
         {agents.map((agent) => (
@@ -101,7 +93,7 @@ export function AgentPanel() {
               <button onClick={() => handleDelete(agent.name)}
                 aria-label={t("common.delete")}
                 className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
-                <Icon name="close" size={14} />
+                <Icon name="trash" size={14} />
               </button>
             )}
           </div>

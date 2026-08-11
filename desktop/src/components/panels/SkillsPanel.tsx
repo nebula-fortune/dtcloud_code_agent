@@ -6,6 +6,7 @@ import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
+import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";
 
 export function SkillsPanel() {
   const { t } = useTranslation();
@@ -49,30 +50,20 @@ export function SkillsPanel() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <div className="flex items-center">
-          <Icon name="skills" size={16} className="text-primary" />
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("skills.title")}</span>
-        </div>
-        <button onClick={() => setShowCreate(!showCreate)} className="text-xs text-muted hover:text-content">
-          {showCreate ? t("common.cancel") : t("skills.newBtn")}
-        </button>
-      </div>
+      <PanelHeader
+        icon="skills"
+        title={t("skills.title")}
+        action={<button onClick={() => setShowCreate(!showCreate)} className="h-7 rounded px-2 text-xs font-medium text-muted hover:bg-surface-3 hover:text-content">{showCreate ? t("common.cancel") : t("skills.newBtn")}</button>}
+      />
 
       <div className="flex-1 overflow-y-auto p-3">
         {showCreate && (
-          <div className="mb-4 p-3 bg-surface-2 rounded space-y-2">
-            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("skills.namePlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder={t("skills.descPlaceholder")}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <textarea value={newContent} onChange={(e) => setNewContent(e.target.value)} placeholder={t("skills.contentPlaceholder")} rows={4}
-              className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary resize-none" />
-            <button onClick={handleCreate} className="w-full px-3 py-1.5 text-white rounded text-sm"
-              style={{ background: "var(--color-primary)" }}>
-              {t("common.create")}
-            </button>
-          </div>
+          <PanelCreateForm>
+            <PanelInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("skills.namePlaceholder")} />
+            <PanelInput value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder={t("skills.descPlaceholder")} />
+            <PanelTextarea value={newContent} onChange={(e) => setNewContent(e.target.value)} placeholder={t("skills.contentPlaceholder")} rows={4} />
+            <PanelPrimaryButton onClick={handleCreate} disabled={!newName.trim()}>{t("common.create")}</PanelPrimaryButton>
+          </PanelCreateForm>
         )}
 
         {skills.map((skill) => (
@@ -84,18 +75,18 @@ export function SkillsPanel() {
             </div>
             <span className="text-xs px-1.5 py-0.5 rounded shrink-0"
               style={{ background: "var(--color-primary-light)", color: "var(--color-primary)" }}>
-              {skill.source === "global" ? "🌍" : "📦"}
+              {t(skill.source === "global" ? "skills.sourceGlobal" : "skills.sourceProject")}
             </span>
             <button onClick={() => handleDelete(skill.name)}
               aria-label={t("common.delete")}
               className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
-              <Icon name="close" size={14} />
+              <Icon name="trash" size={14} />
             </button>
           </div>
         ))}
 
         {skills.length === 0 && !showCreate && (
-          <p className="text-xs text-muted text-center mt-4">{t("skills.empty")}</p>
+          <PanelEmptyState>{t("skills.empty")}</PanelEmptyState>
         )}
       </div>
       <ConfirmDialog state={confirmState} onResult={handleResult} />

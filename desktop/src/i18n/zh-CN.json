@@ -520,7 +520,9 @@
     "namePlaceholder": "技能名称",
     "descPlaceholder": "技能描述",
     "contentPlaceholder": "技能内容 (Markdown)",
-    "empty": "暂无技能"
+    "empty": "暂无技能",
+    "sourceGlobal": "全局",
+    "sourceProject": "项目"
   },
   "rules": {
     "title": "规则",

@@ -6,6 +6,7 @@ import { useToast } from "../common/useToast";
 import { Icon } from "../common/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
+import { PanelHeader, PanelInput } from "./PanelPrimitives";
 
 export function RulesPanel() {
   const { t } = useTranslation();
@@ -78,45 +79,32 @@ export function RulesPanel() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <div className="flex items-center">
-          <Icon name="rules" size={16} className="text-primary" />
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("rules.title")}</span>
-        </div>
-        <button onClick={() => setShowCreate(!showCreate)} className="text-xs text-muted hover:text-content">
-          {showCreate ? t("common.cancel") : t("rules.newBtn")}
-        </button>
-      </div>
+      <PanelHeader
+        icon="rules"
+        title={t("rules.title")}
+        action={<button onClick={() => setShowCreate(!showCreate)} className="h-7 rounded px-2 text-xs font-medium text-muted hover:bg-surface-3 hover:text-content">{showCreate ? t("common.cancel") : t("rules.newBtn")}</button>}
+      />
 
       <div className="flex flex-1 min-h-0">
         {/* Rule list */}
         <div className="w-48 border-r border-border overflow-y-auto">
           {showCreate && (
             <div className="p-2 border-b border-border">
-              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("rules.namePlaceholder")}
+              <PanelInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("rules.namePlaceholder")}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
-                className="w-full px-2 py-1 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
+                className="h-8" />
             </div>
           )}
           {rules.map((rule) => (
-            <div key={rule.path}
-              role="button"
-              tabIndex={0}
-              onClick={() => handleSelect(rule.path, rule.content)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  handleSelect(rule.path, rule.content);
-                }
-              }}
-              aria-pressed={selected === rule.path}
-              className={`flex items-center gap-2 px-3 py-2 cursor-pointer group outline-none focus-visible:bg-surface-3 ${selected === rule.path ? "bg-surface-3 border-l-2 border-primary" : "hover:bg-surface-2"}`}>
-              <Icon name="rules" size={14} className="text-muted shrink-0" />
-              <span className="text-sm text-content-2 truncate flex-1">{rule.name}</span>
+            <div key={rule.path} className={`group flex items-center ${selected === rule.path ? "border-l-2 border-primary bg-surface-3" : "hover:bg-surface-2"}`}>
+              <button type="button" onClick={() => handleSelect(rule.path, rule.content)} aria-pressed={selected === rule.path} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left outline-none">
+                <Icon name="rules" size={14} className="shrink-0 text-muted" />
+                <span className="flex-1 truncate text-sm text-content-2">{rule.name}</span>
+              </button>
               <button onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
                 aria-label={t("common.delete")}
-                className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
-                <Icon name="close" size={12} />
+                className="mr-2 shrink-0 text-muted opacity-0 hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100">
+                <Icon name="trash" size={12} />
               </button>
             </div>
           ))}

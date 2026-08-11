@@ -520,7 +520,9 @@
     "namePlaceholder": "Skill name",
     "descPlaceholder": "Skill description",
     "contentPlaceholder": "Skill content (Markdown)",
-    "empty": "No skills"
+    "empty": "No skills",
+    "sourceGlobal": "Global",
+    "sourceProject": "Project"
   },
   "rules": {
     "title": "Rules",
