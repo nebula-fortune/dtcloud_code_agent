@@ -44,11 +44,6 @@ fn spawn_self_update_check() {
                 }
             }
         }
-        // 选择后端：默认 Gitee；用户设置了 GITHUB_ACTIONS / GitHub 凭证则走 GitHub
-        let use_github = std::env::var("DTCLOUD_USE_GITHUB_UPDATE")
-            .map(|v| v == "1")
-            .unwrap_or(false);
-
         // 写入当前时间戳（即使后续检查失败，也算一次尝试 — 防止网络长时间故障时反复重试）
         if let Some(ref p) = last_check_path {
             if let Some(parent) = p.parent() {
@@ -63,7 +58,7 @@ fn spawn_self_update_check() {
             // self_update 使用 reqwest::blocking，必须在 Tokio runtime 之外
             // 构造和销毁。独立线程也不会阻止短命令或 Ctrl-C 及时退出。
             std::thread::spawn(move || {
-                commands::self_update::auto_check_in_background(use_github);
+                commands::self_update::auto_check_in_background();
             });
         });
     });
@@ -379,18 +374,11 @@ enum Commands {
         json: bool,
     },
     /// 仅查询 dtcode CLI 自身是否有新版本（不下载不安装）。
-    /// 跨 Linux / macOS / Windows。默认走 Gitee，`--github` 切到 GitHub 镜像。
-    CheckSelf {
-        /// 切到 GitHub 镜像（默认 Gitee）。
-        #[arg(long)]
-        github: bool,
-    },
+    /// 跨 Linux / macOS / Windows，版本与资产统一从 Gitee 获取。
+    CheckSelf,
     /// 检查 + 下载 + in-place 替换 dtcode CLI 自身。
     /// 跨 Linux / macOS / Windows；Windows 走 self_replace，macOS/Linux 走 rename。
     UpdateSelf {
-        /// 切到 GitHub 镜像（默认 Gitee）。
-        #[arg(long)]
-        github: bool,
         /// 跳过交互确认（非交互式 / CI 模式）。
         #[arg(long, short = 'y')]
         yes: bool,
@@ -435,7 +423,7 @@ async fn main() -> anyhow::Result<()> {
     if !matches!(
         cli.command.as_ref(),
         Some(Commands::Update { .. })
-            | Some(Commands::CheckSelf { .. })
+            | Some(Commands::CheckSelf)
             | Some(Commands::UpdateSelf { .. })
             | Some(Commands::TaskRun { .. })
             | Some(Commands::Completions { .. })
@@ -761,11 +749,11 @@ async fn main() -> anyhow::Result<()> {
             )
             .await?;
         }
-        Some(Commands::CheckSelf { github }) => {
-            commands::self_update::check_only(github).await?;
+        Some(Commands::CheckSelf) => {
+            commands::self_update::check_only().await?;
         }
-        Some(Commands::UpdateSelf { github, yes }) => {
-            commands::self_update::apply_update(github, yes).await?;
+        Some(Commands::UpdateSelf { yes }) => {
+            commands::self_update::apply_update(yes).await?;
         }
         Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
         Some(Commands::Completions { .. }) => {
