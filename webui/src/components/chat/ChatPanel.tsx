@@ -47,7 +47,17 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
   const [followOutput, setFollowOutput] = useState(true);
   const [branchingSeq, setBranchingSeq] = useState<number | null>(null);
   const [branchError, setBranchError] = useState<string | null>(null);
-  const { visibleMessages, hiddenCount, nextPageCount, showEarlier } = useMessageWindow(messages);
+  const {
+    visibleMessages,
+    windowStart,
+    hiddenBefore,
+    hiddenAfter,
+    earlierCount,
+    newerCount,
+    showEarlier,
+    showLater,
+    showLatest,
+  } = useMessageWindow(messages);
 
   const handleBranch = useCallback(async (seq: number) => {
     if (!sessionId || branchingSeq !== null) return;
@@ -88,7 +98,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
     if (!anchor || !element) return;
     element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
     historyAnchorRef.current = null;
-  }, [visibleMessages.length]);
+  }, [windowStart]);
 
   const handleShowEarlier = () => {
     const element = chatRef.current;
@@ -125,9 +135,9 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
       )}
 
       <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" aria-live="polite" role="log">
-        {hiddenCount > 0 && (
+        {hiddenBefore > 0 && (
           <button type="button" onClick={handleShowEarlier} className="mx-auto block px-4 py-2 text-xs text-brand hover:underline">
-            {t("chat.showEarlier", { count: nextPageCount })}
+            {t("chat.showEarlier", { count: earlierCount })}
           </button>
         )}
         {visibleMessages.map((msg) => (
@@ -138,6 +148,16 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
             branching={branchingSeq === msg.seq}
           />
         ))}
+        {hiddenAfter > 0 && (
+          <div className="flex justify-center gap-4 px-4 py-2 text-xs">
+            <button type="button" onClick={showLater} className="text-brand hover:underline">
+              {t("chat.showNewer", { count: newerCount })}
+            </button>
+            <button type="button" onClick={showLatest} className="text-content-3 hover:text-content-1">
+              {t("chat.showLatest")}
+            </button>
+          </div>
+        )}
 
         {turnStatus !== null && (
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-4">

@@ -120,7 +120,9 @@
     },
     "empty": "AI workspace ready",
     "history": {
-      "showEarlier": "Show {{count}} earlier messages"
+      "showEarlier": "Show {{count}} earlier messages",
+      "showNewer": "Show {{count}} newer messages",
+      "showLatest": "Back to latest"
     },
     "streaming": {
       "toolCall": "Tool call",

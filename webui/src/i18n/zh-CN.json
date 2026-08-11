@@ -71,6 +71,8 @@
     "closeBranchError": "关闭分支错误",
     "branchError": "创建会话分支失败",
     "showEarlier": "显示更早的 {{count}} 条消息",
+    "showNewer": "显示较新的 {{count}} 条消息",
+    "showLatest": "回到最新",
     "thinking": "思考中 · {{time}}",
     "completed": "已完成",
     "cancelled": "已取消",

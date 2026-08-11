@@ -90,6 +90,12 @@ test("keeps long conversation history accessible", async ({ page }) => {
 
   await expect(page.getByText("history message 65")).toBeVisible();
   await expect(page.getByRole("button", { name: "显示更早的 5 条消息" })).toBeVisible();
+  await expect(page.locator(".msg-bubble")).toHaveCount(60);
+  await page.getByRole("button", { name: "显示更早的 5 条消息" }).click();
+  await expect(page.getByText("history message 1", { exact: true })).toBeVisible();
+  await expect(page.getByText("history message 65", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".msg-bubble")).toHaveCount(60);
+  await expect(page.getByRole("button", { name: "显示较新的 5 条消息" })).toBeVisible();
   await expectNoA11yViolations(page, "windowed conversation");
 });
 

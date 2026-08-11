@@ -120,7 +120,9 @@
     },
     "empty": "AI 工作区已就绪",
     "history": {
-      "showEarlier": "显示更早的 {{count}} 条消息"
+      "showEarlier": "显示更早的 {{count}} 条消息",
+      "showNewer": "显示较新的 {{count}} 条消息",
+      "showLatest": "回到最新"
     },
     "streaming": {
       "toolCall": "工具调用",

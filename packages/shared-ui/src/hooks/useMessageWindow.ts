@@ -3,20 +3,42 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 export const DEFAULT_MESSAGE_WINDOW_SIZE = 60;
 
 export function useMessageWindow<T>(messages: T[], pageSize = DEFAULT_MESSAGE_WINDOW_SIZE) {
-  const [visibleCount, setVisibleCount] = useState(pageSize);
+  const [windowEnd, setWindowEnd] = useState<number | null>(null);
 
   useEffect(() => {
-    if (messages.length === 0) setVisibleCount(pageSize);
-  }, [messages.length, pageSize]);
+    if (messages.length === 0) setWindowEnd(null);
+  }, [messages.length]);
 
-  const hiddenCount = Math.max(0, messages.length - visibleCount);
+  const resolvedEnd = windowEnd === null ? messages.length : Math.min(windowEnd, messages.length);
+  const windowStart = Math.max(0, resolvedEnd - pageSize);
   const visibleMessages = useMemo(
-    () => messages.slice(Math.max(0, messages.length - visibleCount)),
-    [messages, visibleCount]
+    () => messages.slice(windowStart, resolvedEnd),
+    [messages, resolvedEnd, windowStart]
   );
-  const showEarlier = useCallback(() => {
-    setVisibleCount((count) => Math.min(messages.length, count + pageSize));
-  }, [messages.length, pageSize]);
+  const hiddenBefore = windowStart;
+  const hiddenAfter = Math.max(0, messages.length - resolvedEnd);
 
-  return { visibleMessages, hiddenCount, nextPageCount: Math.min(pageSize, hiddenCount), showEarlier };
+  const showEarlier = useCallback(() => {
+    setWindowEnd(Math.max(pageSize, resolvedEnd - pageSize));
+  }, [pageSize, resolvedEnd]);
+  const showLater = useCallback(() => {
+    const nextEnd = Math.min(messages.length, resolvedEnd + pageSize);
+    setWindowEnd(nextEnd >= messages.length ? null : nextEnd);
+  }, [messages.length, pageSize, resolvedEnd]);
+  const showLatest = useCallback(() => {
+    setWindowEnd(null);
+  }, []);
+
+  return {
+    visibleMessages,
+    windowStart,
+    hiddenBefore,
+    hiddenAfter,
+    earlierCount: Math.min(pageSize, hiddenBefore),
+    newerCount: Math.min(pageSize, hiddenAfter),
+    isFollowingLatest: windowEnd === null,
+    showEarlier,
+    showLater,
+    showLatest,
+  };
 }

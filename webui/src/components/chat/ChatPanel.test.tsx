@@ -72,6 +72,10 @@ describe("ChatPanel", () => {
     expect(screen.queryByText("历史 1")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "显示更早的 5 条消息" }));
     expect(screen.getByText("历史 1")).toBeInTheDocument();
+    expect(screen.queryByText("历史 65")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "显示较新的 5 条消息" }));
+    expect(screen.queryByText("历史 1")).not.toBeInTheDocument();
+    expect(screen.getByText("历史 65")).toBeInTheDocument();
   });
 
   it("renders the queued-messages preview and calls removeFromQueue with the right index", () => {

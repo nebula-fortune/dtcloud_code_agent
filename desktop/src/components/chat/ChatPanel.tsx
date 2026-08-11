@@ -47,7 +47,17 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
   const chatRef = useRef<HTMLDivElement>(null);
   const shouldFollowOutputRef = useRef(true);
   const historyAnchorRef = useRef<{ height: number; top: number } | null>(null);
-  const { visibleMessages, hiddenCount, nextPageCount, showEarlier } = useMessageWindow(messages);
+  const {
+    visibleMessages,
+    windowStart,
+    hiddenBefore,
+    hiddenAfter,
+    earlierCount,
+    newerCount,
+    showEarlier,
+    showLater,
+    showLatest,
+  } = useMessageWindow(messages);
 
   // Expose send function to parent
   useImperativeHandle(ref, () => ({ send: (msg: string) => send(msg) }), [send]);
@@ -84,7 +94,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     if (!anchor || !element) return;
     element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
     historyAnchorRef.current = null;
-  }, [visibleMessages.length]);
+  }, [windowStart]);
 
   const handleShowEarlier = () => {
     const element = chatRef.current;
@@ -105,14 +115,24 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
       </div>
 
       <div ref={chatRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto bg-surface">
-        {hiddenCount > 0 && (
+        {hiddenBefore > 0 && (
           <button type="button" onClick={handleShowEarlier} className="mx-auto block px-3 py-2 text-xs text-primary hover:underline">
-            {t("chat.history.showEarlier", { count: nextPageCount })}
+            {t("chat.history.showEarlier", { count: earlierCount })}
           </button>
         )}
         {visibleMessages.map((msg) => (
           <MessageBubble key={msg.id} message={msg} />
         ))}
+        {hiddenAfter > 0 && (
+          <div className="flex justify-center gap-3 px-3 py-2 text-xs">
+            <button type="button" onClick={showLater} className="text-primary hover:underline">
+              {t("chat.history.showNewer", { count: newerCount })}
+            </button>
+            <button type="button" onClick={showLatest} className="text-muted hover:text-content">
+              {t("chat.history.showLatest")}
+            </button>
+          </div>
+        )}
 
         {planArtifact && (
           <section className="border-b border-border px-3 py-2 text-xs" aria-label={t("chat.plan.handoffAria")}>

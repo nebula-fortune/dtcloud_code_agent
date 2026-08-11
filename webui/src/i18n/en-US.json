@@ -71,6 +71,8 @@
     "closeBranchError": "Close branch error",
     "branchError": "Could not create session branch",
     "showEarlier": "Show {{count}} earlier messages",
+    "showNewer": "Show {{count}} newer messages",
+    "showLatest": "Back to latest",
     "thinking": "Thinking · {{time}}",
     "completed": "Completed",
     "cancelled": "Cancelled",

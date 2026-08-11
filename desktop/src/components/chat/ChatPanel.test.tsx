@@ -68,6 +68,10 @@ describe("ChatPanel queue preview", () => {
     expect(screen.queryByText("历史 1")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "chat.history.showEarlier" }));
     expect(screen.getByText("历史 1")).toBeInTheDocument();
+    expect(screen.queryByText("历史 65")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "chat.history.showNewer" }));
+    expect(screen.queryByText("历史 1")).not.toBeInTheDocument();
+    expect(screen.getByText("历史 65")).toBeInTheDocument();
   });
 
   it("shows one completed timeline row with duration and failure summary", () => {
