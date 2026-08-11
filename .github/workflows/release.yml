@@ -134,6 +134,7 @@ jobs:
             # zip：Windows
             7z a "$ASSET" "$BIN" >/dev/null
           fi
+          bash "$GITHUB_WORKSPACE/scripts/check-cli-archive.sh" "$ASSET" "$BIN"
           ls -lh "$ASSET"
           # 把哈希写到 $GITHUB_OUTPUT，后续 generate-checksums 用
           echo "ASSET=$ASSET" >> "$GITHUB_ENV"
