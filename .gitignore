@@ -23,6 +23,8 @@ webui/dist/
 desktop/node_modules/
 desktop/dist/
 packages/*/node_modules/
+/playwright-report/
+/test-results/
 
 # AtomCode local-scope configs (machine-specific)
 .atomcode/
