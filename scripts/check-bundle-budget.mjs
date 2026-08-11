@@ -1,5 +1,5 @@
 import { readdir, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 
 const KB = 1024;
 const budgets = [
@@ -10,12 +10,25 @@ const budgets = [
     // Marked + DOMPurify live in the lazy chat surface; keep the entry chunk
     // capped separately while accounting for the audited parser payload.
     maxTotal: 380 * KB,
+    chunks: [
+      { label: "entry", match: /^index-.*\.js$/, max: 250 * KB },
+      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
+      { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
+    ],
   },
   {
     name: "desktop",
     directory: "desktop/dist/assets",
     maxChunk: 700 * KB,
     maxTotal: 3_800 * KB,
+    chunks: [
+      { label: "entry", match: /^index-.*\.js$/, max: 205 * KB },
+      { label: "vendor", match: /^vendor-.*\.js$/, max: 150 * KB },
+      { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
+      { label: "terminal", match: /^xterm-.*\.js$/, max: 300 * KB },
+      { label: "monaco runtime", match: /^monaco-(?:base|common|browser|platform)-.*\.js$/, max: 700 * KB },
+      { label: "monaco worker", match: /^(?:editor|json)\.worker-.*\.js$/, max: 360 * KB },
+    ],
   },
 ];
 
@@ -46,6 +59,23 @@ for (const budget of budgets) {
     `total ${(total / KB).toFixed(1)} KiB / ${budget.maxTotal / KB} KiB`
   );
   if (!chunkOk || !totalOk) failed = true;
+  for (const chunkBudget of budget.chunks) {
+    const matching = sizes.filter((item) => chunkBudget.match.test(basename(item.path)));
+    const largestMatching = matching.reduce(
+      (current, item) => !current || item.size > current.size ? item : current,
+      undefined,
+    );
+    if (!largestMatching) {
+      console.error(`${budget.name}: required ${chunkBudget.label} chunk is missing`);
+      failed = true;
+      continue;
+    }
+    const targetedOk = largestMatching.size <= chunkBudget.max;
+    console.log(
+      `  ${chunkBudget.label}: ${basename(largestMatching.path)} ${(largestMatching.size / KB).toFixed(1)} KiB / ${chunkBudget.max / KB} KiB`,
+    );
+    if (!targetedOk) failed = true;
+  }
 }
 
 if (failed) {

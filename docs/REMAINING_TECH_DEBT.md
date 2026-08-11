@@ -157,14 +157,14 @@ tokio worker。正确范式见 `bash.rs`(spawn_blocking)、`read_file.rs`/`write
 - ~~`crates/tool-codegraph/src/web_search.rs` 用 `url.contains("ddg")` 过滤会误杀
   URL 含 "ddg" 子串的合法结果~~ — ✅ 已修（2026-08-08）：解析 URL 只匹配 host，
   附回归测试。
-- `packages/shared-ui` 已存在但 webui/desktop 零引用，两端组件（markdown/Icons/
-  MessageBubble/Toast）各自拷贝且已漂移（desktop 的 markdown 有 DOMPurify，
-  webui 没有）。要么收敛进 shared-ui，要么删包免误导——属产品决策，未动。
+- ~~`packages/shared-ui` 已存在但 webui/desktop 零引用，两端组件各自漂移~~ — ✅ 已修
+  （2026-08-11）：Markdown 安全渲染、turn/命令/文件引用、计时器、性能追踪、
+  ErrorBoundary 状态机、LoadingSkeleton 语义和 Toast 队列均已共享；两端只保留视觉适配层。
 - ~~desktop `CommandPalette` Ctrl+P 空 query 取 BFS 前 100 文件后纯客户端过滤，
   大项目多数文件搜不到~~ — ✅ 已修（2026-08-08）：query 传后端 `search_files`
   服务端过滤（200ms 防抖 + 请求序号防过期响应覆盖）。
-- desktop `global_search.rs` 的 `regex_mode` 用 `simple_regex_match`（只删 `.*`/`.`），
-  名不副实，需要真 regex 时重做。
+- ~~desktop `global_search.rs` 的 `regex_mode` 不是真正正则~~ — ✅ 已修：统一使用
+  `regex::RegexBuilder`，覆盖非法表达式、大小写和 CJK 列偏移。
 
 ---
 
@@ -226,12 +226,14 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   prefix/suffix 范围取值替代全量拷贝；`terminal_resize` 空 IPC 删除（终端
   后端是管道非 PTY，resize 无意义，前端转发一并清）；`DTCLOUD_DEFAULT_MODEL`
   死环境变量删除（无消费方，`/model` 分支文案改为指向设置面板真正切换）。
-- tauri 打包图标缺 `.ico`/`.icns` 多尺寸。
-- `docs/superpowers/specs/2026-07-16-serve-multi-session-design.md` 行为描述已过时
-  （`GET /api/mode` 已改 404 语义），需回写文档。
+- ~~tauri 打包图标缺 `.ico`/`.icns` 多尺寸~~ — ✅ 已修（2026-08-11）：由现有
+  512×512 品牌 PNG 通过 Tauri CLI 生成标准 ICO/ICNS，并加入 bundle 配置。
+- ~~serve 多会话设计文档仍描述 `GET /api/mode` 返回固定 build~~ — ✅ 已回写
+  当前 per-session 模式与未知会话 404 语义。
 - serve 的 chat/history/post_mode handler 对未知会话**静默创建**（宽容恢复），
   是否统一为 404 待设计决策。
-- `SESSION_MODES` 静态 map 条目无清理（上限 32 会话，实际无害）。
+- ~~`SESSION_MODES` 静态 map 条目无清理~~ — ✅ 已修：会话列表刷新时通过
+  `prune_session_modes` 清除不在运行时池中的条目，并有回归测试。
 - ~~**session_store 测试跑在真实用户库上**~~ — **已解决（2026-08-08）**：`with_db`
   在 `cfg(test)` 下整体改走 `effective_db_path()` 注入点（与 `util::home_dir_from`
   同一套纯函数/路径注入思路，不碰进程全局 env）：线程局部覆盖 → session_store

@@ -79,9 +79,10 @@ fn abort_turn(session_id: &str)         // /api/chat/cancel 只打该 session
 | `POST /api/chat/cancel` | 要 `X-Session-Id`；只 abort 该 session（幂等） |
 | `GET /api/chat/history` | 要 `X-Session-Id`；读该 session agent 消息 |
 | `POST /api/mode` | 要 `X-Session-Id`；设**该 session** agent 的 gate/sandbox（mode 变 per-session） |
-| `/api/health` `/api/tools` `/api/modes` `GET /api/mode` | 不变（无会话语义；`GET /api/mode` 仍返回固定 "build"——装饰性，SPA 在本地 JS 跟踪 currentMode。准确的 per-session mode 名回读留后续） |
+| `/api/health` `/api/tools` `/api/modes` | 不变，无会话语义 |
+| `GET /api/mode` | 要 `X-Session-Id`；返回该会话模式。运行时和持久层均不存在的会话返回 404；持久会话先恢复再返回模式 |
 
-缺 `X-Session-Id`（会话级端点）→ `400 {"error":"missing X-Session-Id"}`。
+缺 `X-Session-Id`（会话级端点，包括 `GET /api/mode`）→ `400 {"error":"missing X-Session-Id"}`。
 `get_or_create` 失败 → `500`。`cancel` 不存在的 turn → `200 {status:ok}`。
 
 ## 5. 前端（最小）
