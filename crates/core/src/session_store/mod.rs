@@ -683,8 +683,7 @@ pub fn list_sessions() -> Vec<SessionInfo> {
 }
 
 /// 判断持久层是否存在指定会话，不加载完整消息历史。
-#[must_use]
-pub fn session_exists(id: &str) -> bool {
+pub fn session_exists(id: &str) -> std::io::Result<bool> {
     with_db(|conn| {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 LIMIT 1)",
@@ -693,7 +692,7 @@ pub fn session_exists(id: &str) -> bool {
         )
     })
     .map(|exists| exists != 0)
-    .unwrap_or(false)
+    .map_err(|error| std::io::Error::other(error.to_string()))
 }
 
 /// Set the AI-generated title for a session. Idempotent.

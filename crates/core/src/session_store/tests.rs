@@ -92,8 +92,18 @@ fn session_exists_distinguishes_saved_and_unknown_ids() {
     let sid = format!("exists-{}", new_session_id());
     append_message(&sid, &Message::user("saved")).unwrap();
 
-    assert!(session_exists(&sid));
-    assert!(!session_exists("missing-session"));
+    assert!(session_exists(&sid).unwrap());
+    assert!(!session_exists("missing-session").unwrap());
+}
+
+#[test]
+fn session_exists_propagates_storage_errors() {
+    let dir = tempfile::TempDir::new().expect("create invalid test db path");
+    set_test_db_path(Some(dir.path().to_path_buf()));
+    let _reset = TestDb { _dir: dir };
+
+    let error = session_exists("any-session").expect_err("directory cannot be opened as SQLite");
+    assert!(!error.to_string().is_empty());
 }
 
 #[test]

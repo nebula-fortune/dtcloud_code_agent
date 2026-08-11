@@ -116,7 +116,22 @@ async fn require_existing_agent(
             dtcloud_code_core::session_store::session_exists(&lookup_id)
         })
         .await
-        .unwrap_or(false);
+        .map_err(|error| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({
+                    "error": format!("session lookup task failed: {error}")
+                })),
+            )
+        })?
+        .map_err(|error| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({
+                    "error": format!("session storage lookup failed: {error}")
+                })),
+            )
+        })?;
         // 避免与并发 create_new/get_or_create 竞争时误报不存在。
         if !persisted && !state.manager.contains(session_id).await {
             state.modes.lock().await.remove(session_id);
