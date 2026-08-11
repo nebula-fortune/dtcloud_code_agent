@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { changeLanguage, type AppLanguage } from "../../i18n";
+import { PerformanceDiagnostics } from "./PerformanceDiagnostics";
 
 export function SettingsPanel() {
   const { t, i18n } = useTranslation();
@@ -37,6 +38,7 @@ export function SettingsPanel() {
           </div>
           <p className="mt-2 text-xs text-content-4">{t("settings.routingHint")}</p>
         </section>
+        <PerformanceDiagnostics />
       </div>
     </div>
   );

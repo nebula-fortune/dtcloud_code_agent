@@ -3,6 +3,7 @@ import {
   clearPerformanceMetrics,
   readPerformanceMetrics,
   recordPerformanceMetric,
+  summarizePerformanceMetrics,
 } from "@dtcloud/shared-ui/lib/performanceMetrics";
 
 afterEach(clearPerformanceMetrics);
@@ -25,5 +26,18 @@ describe("performanceMetrics", () => {
     const metrics = readPerformanceMetrics();
     expect(metrics).toHaveLength(100);
     expect(metrics[0]?.value).toBe(5);
+  });
+
+  it("summarizes latest and average values by metric name", () => {
+    const metrics = [
+      recordPerformanceMetric("chat.first_token_ms", 100),
+      recordPerformanceMetric("app.ready_ms", 20),
+      recordPerformanceMetric("chat.first_token_ms", 200),
+    ].filter((metric) => metric !== null);
+
+    expect(summarizePerformanceMetrics(metrics)).toEqual([
+      { name: "chat.first_token_ms", latest: 200, average: 150, count: 2 },
+      { name: "app.ready_ms", latest: 20, average: 20, count: 1 },
+    ]);
   });
 });

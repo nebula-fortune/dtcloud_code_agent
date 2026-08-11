@@ -1,8 +1,6 @@
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../common/Icons";
-import { SettingsPanel } from "./SettingsPanel";
-import { SearchPanel } from "./SearchPanel";
 import {
   fetchPlugins,
   fetchProjectFiles,
@@ -14,6 +12,13 @@ import {
 } from "../../lib/sidebarApi";
 import type { SidebarPanel as SP } from "../../types";
 
+const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ default: module.SearchPanel })));
+const SettingsPanel = lazy(() => import("./SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
+
+function LazyPanel({ children }: { children: React.ReactNode }) {
+  return <Suspense fallback={<div className="p-3 text-xs text-content-4" aria-busy="true">...</div>}>{children}</Suspense>;
+}
+
 interface Props {
   panel: SP;
   onInsertContext?: (path: string) => void;
@@ -24,7 +29,7 @@ export function SidebarPanel({ panel, onInsertContext }: Props) {
     case "explorer":
       return <FileExplorer onInsertContext={onInsertContext} />;
     case "search":
-      return <SearchPanel onInsertContext={onInsertContext} />;
+      return <LazyPanel><SearchPanel onInsertContext={onInsertContext} /></LazyPanel>;
     case "git":
       return <GitPanel />;
     case "skills":
@@ -38,7 +43,7 @@ export function SidebarPanel({ panel, onInsertContext }: Props) {
     case "tools":
       return <ToolsPanel />;
     case "settings":
-      return <SettingsPanel />;
+      return <LazyPanel><SettingsPanel /></LazyPanel>;
     default:
       return <div className="p-3 text-xs text-content-4">Panel: {panel}</div>;
   }

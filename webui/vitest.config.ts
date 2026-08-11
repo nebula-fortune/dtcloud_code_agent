@@ -24,6 +24,7 @@ export default defineConfig({
         "src/components/layout/ActivityBar.tsx",
         "src/components/panels/SettingsPanel.tsx",
         "src/components/panels/SearchPanel.tsx",
+        "src/components/panels/PerformanceDiagnostics.tsx",
         "src/hooks/**/*.{ts,tsx}",
         "src/lib/**/*.ts",
       ],

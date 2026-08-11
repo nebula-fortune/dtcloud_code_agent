@@ -41,6 +41,8 @@ export default defineConfig({
           if (id.includes("node_modules/monaco-editor/esm/vs/platform/")) return "monaco-platform";
           // 终端库（首屏不渲染）
           if (id.includes("node_modules/@xterm/")) return "xterm";
+          // Markdown 解析与净化仅由聊天、审查等内容面板使用。
+          if (id.includes("node_modules/marked/") || id.includes("node_modules/dompurify/")) return "markdown-runtime";
           // React 运行时
           if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor";
         },

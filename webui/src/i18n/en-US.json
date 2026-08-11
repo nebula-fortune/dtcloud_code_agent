@@ -209,6 +209,15 @@
     "enUS": "English",
     "routing": "Model auto-routing",
     "routingCommand": "Use /route auto in chat",
-    "routingHint": "Configure [routing] in config.toml to select a model based on task type."
+    "routingHint": "Configure [routing] in config.toml to select a model based on task type.",
+    "performance": "Performance diagnostics",
+    "clearMetrics": "Clear",
+    "noMetrics": "No performance samples yet",
+    "metricAppReady": "App ready",
+    "metricFirstToken": "First token",
+    "metricToolDuration": "Tool duration",
+    "metricOther": "{{name}}",
+    "metricSamples": "{{count}} samples",
+    "metricAverage": "Average {{value}}"
   }
 }

@@ -61,5 +61,17 @@ export default defineConfig({
         isMobile: true,
       },
     },
+    {
+      name: "webui-landscape",
+      testMatch: /webui\.mobile\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: "http://127.0.0.1:4191",
+        viewport: { width: 844, height: 390 },
+        deviceScaleFactor: 1,
+        hasTouch: true,
+        isMobile: true,
+      },
+    },
   ],
 });
