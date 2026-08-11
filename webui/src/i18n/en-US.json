@@ -216,8 +216,11 @@
     "metricAppReady": "App ready",
     "metricFirstToken": "First token",
     "metricToolDuration": "Tool duration",
+    "metricReconnectAttempt": "Reconnect attempt",
     "metricOther": "{{name}}",
     "metricSamples": "{{count}} samples",
-    "metricAverage": "Average {{value}}"
+    "metricAverage": "Average {{value}}",
+    "metricCount": "{{value}} attempts",
+    "metricPercentiles": "P50 {{p50}} · P95 {{p95}}"
   }
 }

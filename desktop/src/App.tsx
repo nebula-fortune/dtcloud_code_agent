@@ -45,6 +45,7 @@ import type { AppMode, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
 import { Icon } from "./components/common/Icons";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
+import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 
 // 更新检查节流：6 小时内不重复请求服务端
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -130,6 +131,10 @@ function AppContent() {
   const [paletteMode, setPaletteMode] = useState<"file" | "command">("file");
   const [pendingClosePath, setPendingClosePath] = useState<string | null>(null);
   const [savingBeforeClose, setSavingBeforeClose] = useState(false);
+
+  useEffect(() => {
+    recordPerformanceMetric("app.ready_ms", performance.now(), { surface: "desktop" });
+  }, []);
 
   // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
   const chatSendRef = useRef<((msg: string) => void) | null>(null);

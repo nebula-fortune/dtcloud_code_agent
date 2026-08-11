@@ -11,10 +11,13 @@ const LABEL_KEYS: Record<string, string> = {
   "app.ready_ms": "settings.metricAppReady",
   "chat.first_token_ms": "settings.metricFirstToken",
   "chat.tool_duration_ms": "settings.metricToolDuration",
+  "session.reconnect_attempt": "settings.metricReconnectAttempt",
 };
 
-function formatMilliseconds(value: number): string {
-  return `${Math.round(value)} ms`;
+function formatMetric(value: number, unit: PerformanceMetric["unit"], t: (key: string, options?: Record<string, unknown>) => string): string {
+  return unit === "count"
+    ? t("settings.metricCount", { value: Math.round(value) })
+    : `${Math.round(value)} ms`;
 }
 
 export function PerformanceDiagnostics() {
@@ -50,9 +53,14 @@ export function PerformanceDiagnostics() {
           {summaries.map((summary) => (
             <div key={summary.name} role="listitem" className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-2 text-xs">
               <span className="truncate text-content-2">{t(LABEL_KEYS[summary.name] ?? "settings.metricOther", { name: summary.name })}</span>
-              <span className="font-mono text-content-1">{formatMilliseconds(summary.latest)}</span>
+              <span className="font-mono text-content-1">{formatMetric(summary.latest, summary.unit, t)}</span>
               <span className="text-content-4">{t("settings.metricSamples", { count: summary.count })}</span>
-              <span className="font-mono text-content-4">{t("settings.metricAverage", { value: formatMilliseconds(summary.average) })}</span>
+              <span className="font-mono text-content-4">
+                {t("settings.metricPercentiles", {
+                  p50: formatMetric(summary.p50, summary.unit, t),
+                  p95: formatMetric(summary.p95, summary.unit, t),
+                })}
+              </span>
             </div>
           ))}
         </div>

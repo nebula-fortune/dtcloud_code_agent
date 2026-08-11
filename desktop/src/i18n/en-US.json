@@ -330,7 +330,20 @@
     "tabs": {
       "appearance": "Appearance",
       "model": "Model",
+      "performance": "Performance",
       "about": "About"
+    },
+    "performance": {
+      "title": "Performance diagnostics",
+      "localHint": "Samples stay in the current app process and are never uploaded.",
+      "clear": "Clear",
+      "empty": "No performance samples yet",
+      "metricAppReady": "App ready",
+      "metricFirstToken": "First token",
+      "metricToolDuration": "Tool duration",
+      "metricOther": "{{name}}",
+      "samples": "{{count}} samples",
+      "percentiles": "P50 {{p50}} · P95 {{p95}}"
     },
     "about": {
       "title": "About",

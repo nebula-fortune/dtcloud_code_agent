@@ -25,7 +25,7 @@ export function useSession() {
   useEffect(() => {
     let cancelled = false;
     if (retry > 0) {
-      recordPerformanceMetric("session.reconnect_attempt", retry, { surface: "webui" });
+      recordPerformanceMetric("session.reconnect_attempt", retry, { surface: "webui" }, "count");
     }
     // 首次立即连接，失败后逐步退避，避免错误提示反复闪烁。
     // 两条路径（探测已有会话 / 创建新会话）共用同一套退避重试。

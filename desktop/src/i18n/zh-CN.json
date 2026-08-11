@@ -330,7 +330,20 @@
     "tabs": {
       "appearance": "外观",
       "model": "模型",
+      "performance": "性能",
       "about": "关于"
+    },
+    "performance": {
+      "title": "性能诊断",
+      "localHint": "样本仅保存在当前应用进程，不会上传。",
+      "clear": "清除",
+      "empty": "暂无性能样本",
+      "metricAppReady": "应用就绪",
+      "metricFirstToken": "首个 Token",
+      "metricToolDuration": "工具耗时",
+      "metricOther": "{{name}}",
+      "samples": "{{count}} 个样本",
+      "percentiles": "P50 {{p50}} · P95 {{p95}}"
     },
     "about": {
       "title": "关于",

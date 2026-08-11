@@ -4,6 +4,7 @@ import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
 import { useElapsedTimer } from "@dtcloud/shared-ui/hooks/useElapsedTimer";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { fileReferencesIn } from "@dtcloud/shared-ui/lib/fileReferences";
+import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import {
   tauriChatSend,
   tauriChatCancel,
@@ -60,6 +61,8 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
   const pendingQueueRef = useRef<string[]>([]);
   const sendRef = useRef<(text: string, contextFiles?: string[], options?: SendOptions) => Promise<void>>(async () => {});
   const lastRequestRef = useRef<{ text: string; contextFiles?: string[] } | null>(null);
+  const requestStartedAtRef = useRef(0);
+  const firstTokenRecordedRef = useRef(false);
 
   useEffect(() => {
     pendingQueueRef.current = pendingQueue;
@@ -362,6 +365,8 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
       setToolAnnotations([]);
       setTurnSummary(null);
       startTimer();
+      requestStartedAtRef.current = performance.now();
+      firstTokenRecordedRef.current = false;
 
       let annotations: ToolAnnotation[] = [];
 
@@ -373,6 +378,12 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
           });
           switch (transition.type) {
             case "text":
+              if (!firstTokenRecordedRef.current) {
+                firstTokenRecordedRef.current = true;
+                recordPerformanceMetric("chat.first_token_ms", performance.now() - requestStartedAtRef.current, {
+                  surface: "desktop",
+                });
+              }
               assistantTextRef.current += transition.data;
               pendingTextRef.current = assistantTextRef.current;
               scheduleFlush();
@@ -385,6 +396,19 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
             case "annotations":
               annotations = transition.annotations;
               setToolAnnotations(annotations);
+              if (event.event_type === "tool_result") {
+                const resultId = (JSON.parse(event.data) as { id?: string }).id;
+                const completed = resultId
+                  ? annotations.find((annotation) => annotation.id === resultId)
+                  : [...annotations].reverse().find((annotation) => annotation.type === "result");
+                if (completed?.durationMs !== undefined) {
+                  recordPerformanceMetric("chat.tool_duration_ms", completed.durationMs, {
+                    surface: "desktop",
+                    tool: completed.label,
+                    success: completed.success ?? false,
+                  });
+                }
+              }
               break;
             case "turn_summary":
               setTurnSummary(transition.summary);

@@ -9,6 +9,8 @@ export {
   readPerformanceMetrics,
   recordPerformanceMetric,
   type PerformanceMetric,
+  type PerformanceMetricSummary,
+  type PerformanceMetricUnit,
 } from "./lib/performanceMetrics";
 export { renderMarkdown, type MarkdownRenderOptions } from "./lib/markdown";
 export {

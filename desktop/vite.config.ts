@@ -61,6 +61,7 @@ export default defineConfig({
         "src/components/chat/**/*.{ts,tsx}",
         "src/components/common/**/*.{ts,tsx}",
         "src/components/panels/{CommandPalette,DiffPanel,FileExplorer,GitPanel,PanelPrimitives,ReviewPanel,SearchPanel,TasksPanel}.tsx",
+        "src/components/settings/SettingsPerformanceSection.tsx",
         "src/hooks/useChat.ts",
         "src/hooks/useResponsiveLayout.ts",
         "src/hooks/useTheme.ts",

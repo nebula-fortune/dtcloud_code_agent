@@ -9,8 +9,9 @@ import { ConfirmDialog } from "../common/ConfirmDialog";
 import type { ProviderConfig, ModelConfig } from "../../types";
 import { SettingsAboutSection } from "../settings/SettingsAboutSection";
 import { SettingsAppearanceSection, type EditorSettings } from "../settings/SettingsAppearanceSection";
+import { SettingsPerformanceSection } from "../settings/SettingsPerformanceSection";
 
-type SettingsTab = "appearance" | "model" | "about";
+type SettingsTab = "appearance" | "model" | "performance" | "about";
 
 const DEFAULT_SETTINGS: EditorSettings = {
   fontSize: 14,
@@ -232,6 +233,7 @@ export function SettingsPanel() {
   const tabs: Array<{ id: SettingsTab; labelKey: string; icon: Parameters<typeof Icon>[0]["name"] }> = [
     { id: "appearance", labelKey: "settings.tabs.appearance", icon: "sun" },
     { id: "model", labelKey: "settings.tabs.model", icon: "agent" },
+    { id: "performance", labelKey: "settings.tabs.performance", icon: "clock" },
     { id: "about", labelKey: "settings.tabs.about", icon: "dtcloud" },
   ];
 
@@ -516,6 +518,8 @@ export function SettingsPanel() {
             )}
           </div>
         )}
+
+        {activeTab === "performance" && <SettingsPerformanceSection />}
 
         {/* ── 关于 Tab ── */}
         {activeTab === "about" && <SettingsAboutSection />}
