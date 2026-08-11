@@ -39,19 +39,14 @@ const AgentPanel = lazy(() => import("./components/panels/AgentPanel").then(m =>
 const BrowserPanel = lazy(() => import("./components/panels/BrowserPanel").then(m => ({ default: m.BrowserPanel })));
 const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m => ({ default: m.FigmaPanel })));
 
-import { tauriReadFile, tauriWriteFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
+import { tauriReadFile, tauriWriteFile } from "./lib/tauri";
 import { formatError, getLanguage } from "./lib/utils";
 import type { AppMode, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
 import { Icon } from "./components/common/Icons";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
-
-// 更新检查节流：6 小时内不重复请求服务端
-const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const UPDATE_CHECK_STORAGE_KEY = "dtcloud-last-update-check";
-// 启动后延迟自动检查（毫秒），避免阻塞首屏渲染
-const UPDATE_CHECK_DELAY_MS = 3000;
+import { useAppUpdate } from "./hooks/useAppUpdate";
 
 const SAVE_ERR_MSG_KEY = "app.saveFailed";
 
@@ -141,12 +136,7 @@ function AppContent() {
   // CodeEditor 实例句柄：保存命令从这里取 Monaco model 的实时内容。
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
 
-  // ── 自更新状态 ──
-  // updateInfo: 后台自动检查的发现结果；null=未检查/不支持平台，{available:false}=已是最新
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  // downloadProgress: 用户点击"立即更新"后显示的下载进度
-  const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
-  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const { updateInfo, downloadProgress, dismissed: updateDismissed, dismiss: dismissUpdate, applyUpdate } = useAppUpdate();
 
   // tabs 镜像：让依赖 tabs 的回调保持稳定引用（不在依赖里写 tabs）
   const tabsRef = useRef<EditorTab[]>([]);
@@ -307,44 +297,6 @@ function AppContent() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [handleTabClose, setActiveBottomPanel, setActiveSidebar]);
-
-  // 启动后延迟自动检查更新（避免阻塞首屏渲染；受 6 小时节流保护）
-  useEffect(() => {
-    let cancelled = false;
-    const tick = async () => {
-      try {
-        const lastRaw = localStorage.getItem(UPDATE_CHECK_STORAGE_KEY);
-        const last = Number(lastRaw ?? 0);
-        if (Number.isFinite(last) && last > 0 && Date.now() - last < UPDATE_CHECK_INTERVAL_MS) return;
-        localStorage.setItem(UPDATE_CHECK_STORAGE_KEY, String(Date.now()));
-      } catch {
-        // localStorage 不可用（隐私模式）— 仍然检查，但不写入
-      }
-      const info = await checkForUpdate();
-      if (!cancelled && info && info.available) {
-        setUpdateInfo(info);
-      }
-    };
-    const t = window.setTimeout(tick, UPDATE_CHECK_DELAY_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(t);
-    };
-  }, []);
-
-  // 用户点击"立即更新"
-  const handleApplyUpdate = useCallback(async () => {
-    setDownloadProgress({ downloaded: 0, contentLength: 0, ratio: 0 });
-    const newVersion = await downloadAndInstallUpdate((p) => {
-      setDownloadProgress(p);
-    });
-    // downloadAndInstallUpdate 成功时会自动 relaunch；下面这行仅在异常分支执行
-    setDownloadProgress(null);
-    if (newVersion) {
-      setUpdateInfo(null);
-      setUpdateDismissed(true);
-    }
-  }, []);
 
   // BrowserPanel → ChatPanel 消息发送（走 ref，去掉 setTimeout/pendingMessage 双套方案）
   const handleSendToChat = useCallback((msg: string) => {
@@ -523,14 +475,14 @@ function AppContent() {
               </div>
             ) : (
               <button
-                onClick={handleApplyUpdate}
+                onClick={applyUpdate}
                 className="px-3 py-1 text-xs rounded bg-primary text-white hover:opacity-90"
               >
                 {t("app.updateNow")}
               </button>
             )}
             <button
-              onClick={() => setUpdateDismissed(true)}
+              onClick={dismissUpdate}
               className="text-muted hover:text-content text-xs"
               title={t("app.updateLater")}
             >

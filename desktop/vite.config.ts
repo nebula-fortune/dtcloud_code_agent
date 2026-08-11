@@ -63,9 +63,11 @@ export default defineConfig({
         "src/components/panels/{CommandPalette,DiffPanel,FileExplorer,GitPanel,PanelPrimitives,ReviewPanel,SearchPanel,TasksPanel}.tsx",
         "src/components/settings/SettingsPerformanceSection.tsx",
         "src/hooks/useChat.ts",
+        "src/hooks/useAppUpdate.ts",
         "src/hooks/useResponsiveLayout.ts",
         "src/hooks/useTheme.ts",
         "src/lib/{chatEvents,markdown,path,utils}.ts",
+        "src/components/settings/modelSettings.ts",
       ],
       exclude: ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**"],
       thresholds: {

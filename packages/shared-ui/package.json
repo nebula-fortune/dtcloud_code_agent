@@ -15,6 +15,7 @@
     "./lib/fileReferences": "./src/lib/fileReferences.ts",
     "./lib/slashCommands": "./src/lib/slashCommands.ts",
     "./lib/performanceMetrics": "./src/lib/performanceMetrics.ts",
+    "./lib/chatPerformance": "./src/lib/chatPerformance.ts",
     "./lib/markdown": "./src/lib/markdown.ts",
     "./types/turn": "./src/types/turn.ts"
   },

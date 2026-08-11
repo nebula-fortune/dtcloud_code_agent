@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
 import { useElapsedTimer } from "@dtcloud/shared-ui/hooks/useElapsedTimer";
-import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
+import { createChatPerformanceTracker } from "@dtcloud/shared-ui/lib/chatPerformance";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { fetchHistory, streamChat, cancelChat, clearChat } from "../lib/api";
 import i18n from "../i18n";
@@ -110,8 +110,7 @@ export function useChat(sessionId: string) {
   const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
   const lastRequestRef = useRef<string | null>(null);
   const dispatchingRef = useRef(false);
-  const requestStartedAtRef = useRef(0);
-  const firstTokenRecordedRef = useRef(false);
+  const performanceTrackerRef = useRef(createChatPerformanceTracker("webui"));
 
   // 工具输出可能很长；时间线只需要足够定位问题的单行摘要。
   const summarizeToolFailure = useCallback((result: string) => {
@@ -368,8 +367,7 @@ export function useChat(sessionId: string) {
       setReasoning("");
       resetStreamingBuffers();
       startTimer();
-      requestStartedAtRef.current = performance.now();
-      firstTokenRecordedRef.current = false;
+      performanceTrackerRef.current.start();
 
       let assistantText = "";
       let reasoningText = "";
@@ -382,14 +380,7 @@ export function useChat(sessionId: string) {
         for await (const event of streamChat(sessionId, text, abortController.signal)) {
           switch (event.type) {
             case "text":
-              if (!firstTokenRecordedRef.current) {
-                firstTokenRecordedRef.current = true;
-                recordPerformanceMetric(
-                  "chat.first_token_ms",
-                  performance.now() - requestStartedAtRef.current,
-                  { surface: "webui" }
-                );
-              }
+              performanceTrackerRef.current.recordFirstToken();
               assistantText += event.data;
               scheduleFlush(assistantText);
               break;
@@ -415,8 +406,7 @@ export function useChat(sessionId: string) {
                 : undefined;
               const durationMs = startedAt !== undefined ? now - startedAt : undefined;
               if (durationMs !== undefined) {
-                recordPerformanceMetric("chat.tool_duration_ms", durationMs, {
-                  surface: "webui",
+                performanceTrackerRef.current.recordToolDuration(durationMs, {
                   tool: event.data.name,
                   success: event.data.success,
                 });

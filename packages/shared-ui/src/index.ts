@@ -13,6 +13,7 @@ export {
   type PerformanceMetricUnit,
 } from "./lib/performanceMetrics";
 export { renderMarkdown, type MarkdownRenderOptions } from "./lib/markdown";
+export { createChatPerformanceTracker, type ChatPerformanceTracker } from "./lib/chatPerformance";
 export {
   TURN_STATUSES,
   isTurnActive,

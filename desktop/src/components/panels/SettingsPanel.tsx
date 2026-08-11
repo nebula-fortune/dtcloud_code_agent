@@ -10,6 +10,15 @@ import type { ProviderConfig, ModelConfig } from "../../types";
 import { SettingsAboutSection } from "../settings/SettingsAboutSection";
 import { SettingsAppearanceSection, type EditorSettings } from "../settings/SettingsAppearanceSection";
 import { SettingsPerformanceSection } from "../settings/SettingsPerformanceSection";
+import {
+  CONTEXT_WINDOW_OPTIONS,
+  PROVIDER_PRESETS,
+  THINKING_OPTIONS,
+  createProvider,
+  hasDuplicateProviderNames,
+  removeProvider,
+  updateProvider,
+} from "../settings/modelSettings";
 
 type SettingsTab = "appearance" | "model" | "performance" | "about";
 
@@ -20,34 +29,6 @@ const DEFAULT_SETTINGS: EditorSettings = {
   minimap: true,
   language: "zh-CN",
 };
-
-const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: string[]; apiKeyEnv: string; contextWindow: number }> = {
-  deepseek: { kind: "openai", baseUrl: "https://api.deepseek.com", models: ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"], apiKeyEnv: "DEEPSEEK_API_KEY", contextWindow: 65536 },
-  openai: { kind: "openai", baseUrl: "https://api.openai.com/v1", models: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o3"], apiKeyEnv: "OPENAI_API_KEY", contextWindow: 128000 },
-  claude: { kind: "claude", baseUrl: "https://api.anthropic.com/v1", models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022"], apiKeyEnv: "ANTHROPIC_API_KEY", contextWindow: 200000 },
-  glm: { kind: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4", models: ["glm-4-plus", "glm-4-flash", "glm-4v-plus"], apiKeyEnv: "GLM_API_KEY", contextWindow: 128000 },
-  qwen: { kind: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", models: ["qwen-max", "qwen-plus", "qwen-turbo"], apiKeyEnv: "DASHSCOPE_API_KEY", contextWindow: 32768 },
-  kimi: { kind: "openai", baseUrl: "https://api.moonshot.cn/v1", models: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-k2"], apiKeyEnv: "MOONSHOT_API_KEY", contextWindow: 131072 },
-};
-
-/** 上下文窗口预设档位（token 数）。UI 下拉用，存配置时写实际数值。 */
-const CONTEXT_WINDOW_OPTIONS: Array<{ value: number; labelKey: string }> = [
-  { value: 0, labelKey: "settings.contextWindowUnknown" },
-  { value: 8192, labelKey: "settings.contextWindow8K" },
-  { value: 32768, labelKey: "settings.contextWindow32K" },
-  { value: 131072, labelKey: "settings.contextWindow128K" },
-  { value: 262144, labelKey: "settings.contextWindow256K" },
-  { value: 1048576, labelKey: "settings.contextWindow1M" },
-  { value: 2097152, labelKey: "settings.contextWindow2M" },
-];
-
-/** 思考程度档位。值传给后端，由核心层 ReasoningEffort::parse 解析。 */
-const THINKING_OPTIONS: Array<{ value: string; labelKey: string }> = [
-  { value: "", labelKey: "settings.thinkingDefault" },
-  { value: "low", labelKey: "settings.thinkingLow" },
-  { value: "high", labelKey: "settings.thinkingHigh" },
-  { value: "max", labelKey: "settings.thinkingMax" },
-];
 
 export function SettingsPanel() {
   const { t } = useTranslation();
@@ -101,7 +82,6 @@ export function SettingsPanel() {
   const currentProvider = modelConfig.providers[selectedProviderIdx];
 
   const handleAddProvider = (presetName?: string) => {
-    const preset = presetName ? PROVIDER_PRESETS[presetName] : null;
     // 去重：同名 provider 已存在则不重复添加，直接选中它
     if (presetName) {
       const existingIdx = modelConfig.providers.findIndex((p) => p.name === presetName);
@@ -110,17 +90,7 @@ export function SettingsPanel() {
         return;
       }
     }
-    const newProvider: ProviderConfig = {
-      name: presetName || `provider-${Date.now()}`,
-      kind: preset?.kind || "openai",
-      baseUrl: preset?.baseUrl || "",
-      apiKey: "",
-      apiKeyEnv: preset?.apiKeyEnv || "",
-      model: preset?.models[0] || "",
-      models: preset?.models || [],
-      contextWindow: preset?.contextWindow ?? 0,
-      thinking: "",
-    };
+    const newProvider = createProvider(presetName);
     const next = {
       ...modelConfig,
       providers: [...modelConfig.providers, newProvider],
@@ -144,30 +114,19 @@ export function SettingsPanel() {
     }
     const deleteIdx = pendingDeleteRef.current;
     pendingDeleteRef.current = null;
-    const deleted = modelConfig.providers[deleteIdx];
-    const next = {
-      ...modelConfig,
-      providers: modelConfig.providers.filter((_, i) => i !== deleteIdx),
-    };
-    if (deleted && modelConfig.defaultModel === deleted.name) {
-      next.defaultModel = next.providers[0]?.name || "";
-    }
+    const next = removeProvider(modelConfig, deleteIdx);
     setModelConfig(next);
     setSelectedProviderIdx(Math.min(selectedProviderIdx, Math.max(0, next.providers.length - 1)));
   };
 
   // name 重复校验
   const nameExists = useMemo(() => {
-    const names = modelConfig.providers.map((p) => p.name);
-    return names.some((n, i) => names.indexOf(n) !== i);
+    return hasDuplicateProviderNames(modelConfig.providers);
   }, [modelConfig.providers]);
 
   const handleProviderChange = (field: keyof ProviderConfig, value: string | string[] | number) => {
     if (!currentProvider) return;
-    const updated = { ...currentProvider, [field]: value };
-    const providers = [...modelConfig.providers];
-    providers[selectedProviderIdx] = updated;
-    setModelConfig({ ...modelConfig, providers });
+    setModelConfig(updateProvider(modelConfig, selectedProviderIdx, field, value));
   };
 
   const handleModelSelect = (modelName: string) => {
