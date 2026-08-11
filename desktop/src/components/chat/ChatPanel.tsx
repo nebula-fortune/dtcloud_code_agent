@@ -1,5 +1,6 @@
-import { useRef, useEffect, forwardRef, useImperativeHandle } from "react";
+import { useRef, useEffect, useLayoutEffect, forwardRef, useImperativeHandle } from "react";
 import { useTranslation } from "react-i18next";
+import { useMessageWindow } from "@dtcloud/shared-ui/hooks/useMessageWindow";
 import { useChat } from "../../hooks/useChat";
 import { MessageBubble } from "./MessageBubble";
 import { InputArea } from "./InputArea";
@@ -45,6 +46,8 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
 
   const chatRef = useRef<HTMLDivElement>(null);
   const shouldFollowOutputRef = useRef(true);
+  const historyAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  const { visibleMessages, hiddenCount, nextPageCount, showEarlier } = useMessageWindow(messages);
 
   // Expose send function to parent
   useImperativeHandle(ref, () => ({ send: (msg: string) => send(msg) }), [send]);
@@ -75,6 +78,20 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
     scrollToBottom();
   }, [messages, currentAssistant, toolAnnotations]);
 
+  useLayoutEffect(() => {
+    const anchor = historyAnchorRef.current;
+    const element = chatRef.current;
+    if (!anchor || !element) return;
+    element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
+    historyAnchorRef.current = null;
+  }, [visibleMessages.length]);
+
+  const handleShowEarlier = () => {
+    const element = chatRef.current;
+    if (element) historyAnchorRef.current = { height: element.scrollHeight, top: element.scrollTop };
+    showEarlier();
+  };
+
   const handleSend = (text: string) => {
     shouldFollowOutputRef.current = true;
     send(text);
@@ -88,7 +105,12 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
       </div>
 
       <div ref={chatRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto bg-surface">
-        {messages.map((msg) => (
+        {hiddenCount > 0 && (
+          <button type="button" onClick={handleShowEarlier} className="mx-auto block px-3 py-2 text-xs text-primary hover:underline">
+            {t("chat.history.showEarlier", { count: nextPageCount })}
+          </button>
+        )}
+        {visibleMessages.map((msg) => (
           <MessageBubble key={msg.id} message={msg} />
         ))}
 

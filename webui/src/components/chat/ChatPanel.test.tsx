@@ -49,6 +49,31 @@ describe("ChatPanel", () => {
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 1000, behavior: "smooth" });
   });
 
+  it("limits long histories and reveals earlier messages on demand", () => {
+    vi.mocked(useChat).mockReturnValue({
+      messages: Array.from({ length: 65 }, (_, index) => ({ id: `m-${index + 1}`, role: "assistant" as const, content: `历史 ${index + 1}` })),
+      turnStatus: null,
+      turnSummary: null,
+      streaming: false,
+      streamingContent: "",
+      toolAnnotations: [],
+      activeTool: null,
+      reasoning: "",
+      elapsed: 0,
+      formatElapsed: () => "00:00",
+      pendingQueue: [],
+      removeFromQueue: vi.fn(),
+      retryLastTurn: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+    expect(screen.queryByText("历史 1")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "显示更早的 5 条消息" }));
+    expect(screen.getByText("历史 1")).toBeInTheDocument();
+  });
+
   it("renders the queued-messages preview and calls removeFromQueue with the right index", () => {
     const removeFromQueue = vi.fn();
     vi.mocked(useChat).mockReturnValue({

@@ -1,4 +1,5 @@
-import { useRef, useEffect, useState, useCallback } from "react";
+import { useRef, useEffect, useLayoutEffect, useState, useCallback } from "react";
+import { useMessageWindow } from "@dtcloud/shared-ui/hooks/useMessageWindow";
 import { useChat } from "../../hooks/useChat";
 import { branchSession } from "../../lib/api";
 import { MessageBubble } from "./MessageBubble";
@@ -40,9 +41,11 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
   } = useChat(sessionId);
 
   const chatRef = useRef<HTMLDivElement>(null);
+  const historyAnchorRef = useRef<{ height: number; top: number } | null>(null);
   const [followOutput, setFollowOutput] = useState(true);
   const [branchingSeq, setBranchingSeq] = useState<number | null>(null);
   const [branchError, setBranchError] = useState<string | null>(null);
+  const { visibleMessages, hiddenCount, nextPageCount, showEarlier } = useMessageWindow(messages);
 
   const handleBranch = useCallback(async (seq: number) => {
     if (!sessionId || branchingSeq !== null) return;
@@ -77,6 +80,20 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
 
+  useLayoutEffect(() => {
+    const anchor = historyAnchorRef.current;
+    const element = chatRef.current;
+    if (!anchor || !element) return;
+    element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
+    historyAnchorRef.current = null;
+  }, [visibleMessages.length]);
+
+  const handleShowEarlier = () => {
+    const element = chatRef.current;
+    if (element) historyAnchorRef.current = { height: element.scrollHeight, top: element.scrollTop };
+    showEarlier();
+  };
+
   const handleExample = (text: string) => {
     send(text);
   };
@@ -106,7 +123,12 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
       )}
 
       <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" aria-live="polite" role="log">
-        {messages.map((msg) => (
+        {hiddenCount > 0 && (
+          <button type="button" onClick={handleShowEarlier} className="mx-auto block px-4 py-2 text-xs text-brand hover:underline">
+            显示更早的 {nextPageCount} 条消息
+          </button>
+        )}
+        {visibleMessages.map((msg) => (
           <MessageBubble
             key={msg.id}
             message={msg}

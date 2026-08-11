@@ -44,6 +44,32 @@ describe("ChatPanel queue preview", () => {
     expect(removeFromQueue).toHaveBeenCalledWith(1);
   });
 
+  it("limits long histories and reveals earlier messages on demand", () => {
+    vi.mocked(useChat).mockReturnValue({
+      messages: Array.from({ length: 65 }, (_, index) => ({ id: `m-${index + 1}`, role: "assistant" as const, content: `历史 ${index + 1}` })),
+      turnStatus: null,
+      turnSummary: null,
+      planArtifact: null,
+      streaming: false,
+      currentAssistant: "",
+      reasoning: "",
+      toolAnnotations: [],
+      elapsed: 0,
+      formatElapsed: () => "00:00",
+      pendingQueue: [],
+      removeFromQueue,
+      retryLastTurn,
+      applyPlan: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+
+    render(<ChatPanel />);
+    expect(screen.queryByText("历史 1")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "chat.history.showEarlier" }));
+    expect(screen.getByText("历史 1")).toBeInTheDocument();
+  });
+
   it("shows one completed timeline row with duration and failure summary", () => {
     vi.mocked(useChat).mockReturnValue({
       messages: [],

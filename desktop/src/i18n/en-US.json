@@ -119,6 +119,9 @@
       "completed": "Completed · {{time}}"
     },
     "empty": "AI workspace ready",
+    "history": {
+      "showEarlier": "Show {{count}} earlier messages"
+    },
     "streaming": {
       "toolCall": "Tool call",
       "toolResult": "Tool result",

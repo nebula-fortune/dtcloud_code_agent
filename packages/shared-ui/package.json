@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./components/*": "./src/components/*",
     "./hooks/*": "./src/hooks/*",
+    "./hooks/useMessageWindow": "./src/hooks/useMessageWindow.ts",
     "./lib/*": "./src/lib/*",
     "./lib/fileReferences": "./src/lib/fileReferences.ts",
     "./lib/slashCommands": "./src/lib/slashCommands.ts",
