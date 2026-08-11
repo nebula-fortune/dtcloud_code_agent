@@ -13,7 +13,10 @@ try {
 } catch {
   // localStorage 不可用 — 走默认主题
 }
-document.documentElement.setAttribute("data-theme", savedTheme);
+const resolvedTheme = savedTheme === "system"
+  ? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+  : savedTheme;
+document.documentElement.setAttribute("data-theme", resolvedTheme);
 
 createRoot(document.getElementById("app")!).render(
   <StrictMode>

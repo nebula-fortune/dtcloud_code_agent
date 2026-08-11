@@ -84,8 +84,48 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (!containerRef.current || editorRef.current) return;
 
     const es = readEditorSettings();
+    monaco.editor.defineTheme("dtcloud-dark", {
+      base: "vs-dark",
+      inherit: true,
+      rules: [],
+      colors: {
+        "editor.background": "#111315",
+        "editor.foreground": "#e6e9e9",
+        "editor.lineHighlightBackground": "#1c2023",
+        "editorGutter.background": "#111315",
+        "editor.selectionBackground": "#49a58d45",
+        "editor.inactiveSelectionBackground": "#49a58d25",
+        "editorLineNumber.foreground": "#626b70",
+        "editorLineNumber.activeForeground": "#adb4b7",
+        "editorCursor.foreground": "#5bb69e",
+        "editorIndentGuide.background1": "#2d3337",
+      },
+    });
+    monaco.editor.defineTheme("dtcloud-light", {
+      base: "vs",
+      inherit: true,
+      rules: [],
+      colors: {
+        "editor.background": "#f4f6f6",
+        "editor.foreground": "#202527",
+        "editor.lineHighlightBackground": "#e8eceb",
+        "editorGutter.background": "#f4f6f6",
+        "editor.selectionBackground": "#197c6938",
+        "editor.inactiveSelectionBackground": "#197c691f",
+        "editorLineNumber.foreground": "#90999d",
+        "editorLineNumber.activeForeground": "#4e585c",
+        "editorCursor.foreground": "#197c69",
+        "editorIndentGuide.background1": "#d8dddc",
+      },
+    });
+
+    const applyEditorTheme = () => {
+      const light = document.documentElement.getAttribute("data-theme") === "light";
+      monaco.editor.setTheme(light ? "dtcloud-light" : "dtcloud-dark");
+    };
+    const themeName = document.documentElement.getAttribute("data-theme") === "light" ? "dtcloud-light" : "dtcloud-dark";
     editorRef.current = monaco.editor.create(containerRef.current, {
-      theme: "vs-dark",
+      theme: themeName,
       fontSize: es.fontSize,
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
       minimap: { enabled: es.minimap },
@@ -94,20 +134,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       scrollBeyondLastLine: false,
       tabSize: es.tabSize,
     });
-
-    // Define a custom dark theme matching DTCloud brand
-    monaco.editor.defineTheme("dtcloud-dark", {
-      base: "vs-dark",
-      inherit: true,
-      rules: [],
-      colors: {
-        "editor.background": "#0f0f1a",
-        "editor.lineHighlightBackground": "#1e1e36",
-        "editorGutter.background": "#1a1a2e",
-        "editor.selectionBackground": "#71639e55",
-      },
-    });
-    monaco.editor.setTheme("dtcloud-dark");
+    const themeObserver = new MutationObserver(applyEditorTheme);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
     // Register AI inline completion provider
     // 防抖定时器：连续触发（连续打字）时取消上一次等待，减少补全请求次数
@@ -196,6 +224,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const models = monacoModels.current;
     return () => {
       window.removeEventListener("storage", onStorage);
+      themeObserver.disconnect();
       // 卸载时清掉未决的补全防抖定时器
       if (completionTimer !== null) window.clearTimeout(completionTimer);
       // 卸载时连 model 一起释放，否则 monacoModels 里的 model 永久泄漏。

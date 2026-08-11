@@ -42,6 +42,7 @@ import { tauriReadFile, tauriWriteFile, checkForUpdate, downloadAndInstallUpdate
 import { formatError, getLanguage } from "./lib/utils";
 import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
+import { Icon } from "./components/common/Icons";
 
 // 更新检查节流：6 小时内不重复请求服务端
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -485,11 +486,11 @@ function AppContent() {
         {/* 自更新提示横幅：发现新版本时显示在底部状态栏上方 */}
         {updateInfo?.available && !updateDismissed && (
           <div
-            className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2 rounded-lg shadow-lg border"
+            className="fixed bottom-8 left-1/2 z-50 flex min-w-[360px] -translate-x-1/2 items-center gap-3 rounded-md border px-4 py-2.5"
             style={{
               background: "var(--color-surface-2)",
               borderColor: "var(--color-primary)",
-              minWidth: 360,
+              boxShadow: "var(--shadow-md)",
             }}
           >
             <span className="text-sm">
@@ -520,7 +521,7 @@ function AppContent() {
               className="text-muted hover:text-content text-xs"
               title={t("app.updateLater")}
             >
-              ✕
+              <Icon name="close" size={14} />
             </button>
           </div>
         )}
