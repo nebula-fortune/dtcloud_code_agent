@@ -21,6 +21,7 @@ import {
 } from "../lib/tauri";
 import { formatError } from "../lib/utils";
 import { pathBasename } from "../lib/path";
+import { reduceChatEvent } from "../lib/chatEvents";
 import type { AppMode, Message, PlanArtifact, ToolAnnotation, ChatEvent, TurnSummary } from "../types";
 
 interface SendOptions {
@@ -362,89 +363,32 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
       setTurnSummary(null);
       startTimer();
 
-      const annotations: ToolAnnotation[] = [];
+      let annotations: ToolAnnotation[] = [];
 
       try {
         const unlisten = await onChatEvent((event: ChatEvent) => {
-          switch (event.event_type) {
+          const transition = reduceChatEvent(event, annotations, {
+            toolCall: t("chat.streaming.toolCall"),
+            toolResult: t("chat.streaming.toolResult"),
+          });
+          switch (transition.type) {
             case "text":
-              assistantTextRef.current += event.data;
+              assistantTextRef.current += transition.data;
               pendingTextRef.current = assistantTextRef.current;
               scheduleFlush();
               break;
             case "reasoning":
               // 同 text：先累积进 ref，rAF 合帧统一 setState，避免高频思考输出每 chunk 重渲
-              pendingReasoningRef.current += event.data;
+              pendingReasoningRef.current += transition.data;
               scheduleFlush();
               break;
-            case "tool_call": {
-              try {
-                const toolData = JSON.parse(event.data) as { id?: string; name?: string };
-                const id = toolData.id || `legacy-call-${annotations.length + 1}`;
-                annotations.push({
-                  id,
-                  label: toolData.name || t("chat.streaming.toolCall"),
-                  type: "call",
-                  startedAt: Date.now(),
-                });
-                setToolAnnotations([...annotations]);
-              } catch (e) {
-                // 后端异常数据不应中断整个流式会话，但至少要留下日志。
-                console.warn("[useChat] bad tool_call payload:", event.data, e);
-              }
+            case "annotations":
+              annotations = transition.annotations;
+              setToolAnnotations(annotations);
               break;
-            }
-            case "tool_result": {
-              try {
-                const toolData = JSON.parse(event.data) as {
-                  id?: string;
-                  name?: string;
-                  success?: boolean;
-                  summary?: string;
-                };
-                let matchingIndex = toolData.id
-                  ? annotations.findIndex((annotation) => annotation.id === toolData.id)
-                  : -1;
-                // 兼容没有 Array.findLastIndex 的 Desktop JS 运行目标。
-                if (!toolData.id) {
-                  for (let index = annotations.length - 1; index >= 0; index -= 1) {
-                    const annotation = annotations[index];
-                    if (annotation?.type === "call" && annotation.label === toolData.name) {
-                      matchingIndex = index;
-                      break;
-                    }
-                  }
-                }
-                const startedAt = matchingIndex >= 0 ? annotations[matchingIndex]?.startedAt : undefined;
-                const completed: ToolAnnotation = {
-                  id: toolData.id || annotations[matchingIndex]?.id || `legacy-result-${annotations.length + 1}`,
-                  label: toolData.name || annotations[matchingIndex]?.label || t("chat.streaming.toolResult"),
-                  type: "result",
-                  success: toolData.success,
-                  startedAt,
-                  durationMs: startedAt === undefined ? undefined : Math.max(0, Date.now() - startedAt),
-                  summary: toolData.summary,
-                };
-                if (matchingIndex >= 0) {
-                  annotations[matchingIndex] = completed;
-                } else {
-                  annotations.push(completed);
-                }
-                setToolAnnotations([...annotations]);
-              } catch (e) {
-                // 后端异常数据不应中断整个流式会话，但至少要留下日志。
-                console.warn("[useChat] bad tool_result payload:", event.data, e);
-              }
+            case "turn_summary":
+              setTurnSummary(transition.summary);
               break;
-            }
-            case "turn_summary": {
-              try {
-                setTurnSummary(JSON.parse(event.data) as TurnSummary);
-              } catch (e) {
-                console.warn("[useChat] bad turn_summary payload:", event.data, e);
-              }
-              break;
-            }
             case "done":
               if (requestMode === "plan" && planWorkspaceFingerprint && assistantTextRef.current.trim()) {
                 setPlanArtifact({
@@ -462,12 +406,17 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
               if (options?.expectedWorkspaceFingerprint) {
                 setPlanArtifact((current) => current ? { ...current, status: "ready" } : current);
               }
-              failRunningTools(event.data);
+              failRunningTools(transition.data);
               setMessages((prev) => [
                 ...prev,
-                { role: "assistant", content: t("chat.errorPrefix", { error: event.data }), id: `e-${++msgId.current}` },
+                { role: "assistant", content: t("chat.errorPrefix", { error: transition.data }), id: `e-${++msgId.current}` },
               ]);
               cleanupStream("failed");
+              break;
+            case "invalid":
+              console.warn(`[useChat] bad ${transition.eventType} payload:`, transition.data, transition.error);
+              break;
+            case "ignored":
               break;
           }
         });

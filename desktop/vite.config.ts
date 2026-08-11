@@ -62,7 +62,7 @@ export default defineConfig({
         "src/hooks/useChat.ts",
         "src/hooks/useResponsiveLayout.ts",
         "src/hooks/useTheme.ts",
-        "src/lib/{markdown,path,utils}.ts",
+        "src/lib/{chatEvents,markdown,path,utils}.ts",
       ],
       exclude: ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**"],
       thresholds: {

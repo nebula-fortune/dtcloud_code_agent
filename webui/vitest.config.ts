@@ -23,6 +23,7 @@ export default defineConfig({
         "src/components/common/ErrorBoundary.tsx",
         "src/components/layout/ActivityBar.tsx",
         "src/components/panels/SettingsPanel.tsx",
+        "src/components/panels/SearchPanel.tsx",
         "src/hooks/**/*.{ts,tsx}",
         "src/lib/**/*.ts",
       ],
