@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { fetchMode, newSession } from "../lib/api";
 import i18n from "../i18n";
+import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 
 const STORAGE_KEY = "dtcode_session_id";
 
@@ -23,6 +24,9 @@ export function useSession() {
 
   useEffect(() => {
     let cancelled = false;
+    if (retry > 0) {
+      recordPerformanceMetric("session.reconnect_attempt", retry, { surface: "webui" });
+    }
     // 首次立即连接，失败后逐步退避，避免错误提示反复闪烁。
     // 两条路径（探测已有会话 / 创建新会话）共用同一套退避重试。
     setConnectionState(retry === 0 ? "connecting" : "offline");

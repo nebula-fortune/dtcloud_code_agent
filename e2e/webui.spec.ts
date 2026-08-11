@@ -112,6 +112,24 @@ test("announces service failures accessibly", async ({ page }) => {
   await expectNoA11yViolations(page, "offline state");
 });
 
+test("records app readiness and first-token performance", async ({ page }) => {
+  const input = page.getByRole("textbox");
+  await input.fill("测量响应性能");
+  await input.press("Enter");
+  await expect(page.getByText("已完成检查")).toBeVisible();
+
+  const metrics = await page.evaluate(() => (
+    (globalThis as typeof globalThis & {
+      __DTCODE_PERFORMANCE_METRICS__?: Array<{ name: string; value: number }>;
+    }).__DTCODE_PERFORMANCE_METRICS__ ?? []
+  ));
+  const ready = metrics.find((metric) => metric.name === "app.ready_ms");
+  const firstToken = metrics.find((metric) => metric.name === "chat.first_token_ms");
+  expect(ready?.value).toBeLessThan(2_000);
+  expect(firstToken?.value).toBeGreaterThan(1_000);
+  expect(firstToken?.value).toBeLessThan(3_000);
+});
+
 test("matches the dark and light workspace baselines", async ({ page }) => {
   await expect(page).toHaveScreenshot("webui-workspace-dark.png", {
     animations: "disabled",

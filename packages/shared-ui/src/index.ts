@@ -5,6 +5,12 @@ export { useTheme } from "./hooks/useTheme";
 export { useMessageWindow, DEFAULT_MESSAGE_WINDOW_SIZE } from "./hooks/useMessageWindow";
 export { useElapsedTimer, formatElapsedTime } from "./hooks/useElapsedTimer";
 export {
+  clearPerformanceMetrics,
+  readPerformanceMetrics,
+  recordPerformanceMetric,
+  type PerformanceMetric,
+} from "./lib/performanceMetrics";
+export {
   TURN_STATUSES,
   isTurnActive,
   isTurnTerminal,

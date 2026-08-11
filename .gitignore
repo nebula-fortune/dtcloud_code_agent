@@ -25,6 +25,7 @@ desktop/dist/
 packages/*/node_modules/
 /playwright-report/
 /test-results/
+**/coverage/
 
 # AtomCode local-scope configs (machine-specific)
 .atomcode/

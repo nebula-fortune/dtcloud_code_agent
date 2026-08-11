@@ -14,5 +14,22 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
     css: true,
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary", "html"],
+      include: [
+        "src/components/chat/**/*.{ts,tsx}",
+        "src/components/layout/ActivityBar.tsx",
+        "src/hooks/**/*.{ts,tsx}",
+        "src/lib/**/*.ts",
+      ],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**"],
+      thresholds: {
+        statements: 70,
+        branches: 60,
+        functions: 50,
+        lines: 70,
+      },
+    },
   },
 });

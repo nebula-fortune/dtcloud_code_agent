@@ -52,5 +52,24 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
     css: false,
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary", "html"],
+      include: [
+        "src/components/chat/**/*.{ts,tsx}",
+        "src/components/common/**/*.{ts,tsx}",
+        "src/components/panels/{CommandPalette,DiffPanel,FileExplorer,GitPanel,PanelPrimitives,ReviewPanel,SearchPanel,TasksPanel}.tsx",
+        "src/hooks/useChat.ts",
+        "src/hooks/useResponsiveLayout.ts",
+        "src/lib/{markdown,path,utils}.ts",
+      ],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**"],
+      thresholds: {
+        statements: 70,
+        branches: 60,
+        functions: 50,
+        lines: 70,
+      },
+    },
   },
 });

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, Suspense, lazy, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
+import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
@@ -57,6 +58,10 @@ export function App() {
   const [draftRequest, setDraftRequest] = useState<{ id: number; text: string } | null>(null);
   const { theme, toggleTheme } = useTheme();
   const { sessionId, startNew, setSession, error: sessionError, connectionState, retryNow } = useSession();
+
+  useEffect(() => {
+    recordPerformanceMetric("app.ready_ms", performance.now(), { surface: "webui" });
+  }, []);
 
   // setSidebar 包装:任何修改都同步落到 localStorage(显式切换会被持久化)。
   const setSidebar = useCallback((updater: SetStateAction<SidebarState>) => {
