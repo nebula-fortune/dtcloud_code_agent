@@ -30,7 +30,7 @@ stages:
       - step: build@shell
         name: rust_quality
         displayName: cargo fmt + clippy + test
-        image: rust:1.85
+        image: rust:1.88.0
         commands:
           - apt-get update && apt-get install -y -q nodejs npm
           - npm ci

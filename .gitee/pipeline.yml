@@ -75,7 +75,7 @@ stages:
       - step: build@shell
         name: build_cli_linux
         displayName: cargo build --profile release-lto (Linux)
-        image: rust:1.85
+        image: rust:1.88.0
         commands:
           - apt-get update && apt-get install -y -q mingw-w64
           - cargo build --profile release-lto --bin dtcode
@@ -90,7 +90,7 @@ stages:
       - step: build@shell
         name: build_cli_windows_gnu
         displayName: 交叉编译 CLI (Windows x64 via mingw)
-        image: rust:1.85
+        image: rust:1.88.0
         commands:
           - apt-get update && apt-get install -y -q mingw-w64
           - rustup target add x86_64-pc-windows-gnu
@@ -122,7 +122,7 @@ stages:
       - step: build@shell
         name: build_cli_macos_x64
         displayName: macOS x64 (Intel)
-        image: rust:1.85
+        image: rust:1.88.0
         os: macos
         commands:
           - cargo build --profile release-lto --bin dtcode
@@ -136,7 +136,7 @@ stages:
       - step: build@shell
         name: build_cli_macos_arm64
         displayName: macOS arm64 (Apple Silicon)
-        image: rust:1.85
+        image: rust:1.88.0
         os: macos
         commands:
           - rustup target add aarch64-apple-darwin
@@ -159,7 +159,7 @@ stages:
       - step: build@shell
         name: build_desktop_linux
         displayName: tauri build (Linux x64)
-        image: rust:1.85
+        image: rust:1.88.0
         commands:
           - apt-get update && apt-get install -y -q
               libwebkit2gtk-4.1-dev libsoup-3.0-dev libxdo-dev libssl-dev
@@ -186,7 +186,7 @@ stages:
       - step: build@shell
         name: build_desktop_macos
         displayName: tauri build (macOS universal)
-        image: rust:1.85
+        image: rust:1.88.0
         os: macos
         commands:
           - rustup target add universal-apple-darwin
@@ -207,10 +207,9 @@ stages:
       - step: build@shell
         name: build_desktop_windows
         displayName: tauri build (Windows x64)
-        image: rust:1.85
+        image: rust:1.88.0
         os: windows
         commands:
-          - rustup default stable-x86_64-pc-windows-msvc
           - rustup target add x86_64-pc-windows-msvc
           - npm ci
           - npm run tauri --workspace desktop -- build --target x86_64-pc-windows-msvc

@@ -28,9 +28,9 @@ edition = "2021"
 #   - MAJOR: breaking API change (only on first stable 1.0.0 release commitment)
 # 0.5.0: 跨平台自更新（Desktop Tauri updater + CLI self_update）
 version = "0.6.0"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT"
-repository = "https://gitee.com/xingyun666666/dtcloud_code_agent"
+repository = "https://gitee.com/dtcloud360/dtcloud_code_agent"
 
 # Workspace-wide clippy lints. Kept as a small, high-signal subset rather
 # than enabling full `clippy::perf`/`clippy::style` (those would generate

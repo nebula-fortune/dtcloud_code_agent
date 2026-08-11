@@ -116,33 +116,22 @@ cargo test --workspace            # 全量测试
 - [ ] 公开 API 有文档注释
 - [ ] AGENTS.md 的「最近进度」已更新
 
-## CI Release 与 Secrets
+## Gitee Go CI 与发布
 
-`.github/workflows/release.yml` 会在打 `v*.*.*` tag（或手动 `workflow_dispatch`）时自动构建 4 平台 CLI + 3 平台 Desktop 产物，并依次上传到 **GitHub Release** 和 **Gitee Release**（镜像）。
+仓库只使用 Gitee 自动化。首次配置时，在 Gitee Go 中分别绑定以下两个流水线文件：
 
-### 必需 Secrets
+- `.gitee/ci.yml`：推送或合并请求到 `master` 时执行 Rust 格式检查、Clippy、全量测试，以及前端 lint、构建、覆盖率和包体预算检查。
+- `.gitee/pipeline.yml`：推送 `v*` 正式版本 tag 时构建 CLI 与 Desktop 产物，并发布到 [Gitee Release](https://gitee.com/dtcloud360/dtcloud_code_agent/releases)。
 
-| Secret | 用途 | 来源 |
-|---|---|---|
-| `GITHUB_TOKEN` | GitHub Release 创建/上传 | GitHub Actions 自动注入（无需手动配） |
-| `GITEE_TOKEN` | Gitee Release 创建/上传（镜像） | **需手动配置**，缺失时 release.yml 会 `::warning::` 跳过 Gitee 步骤 |
+两个流水线都使用 Gitee Go 自身的仓库权限，不依赖 GitHub Actions 或 `GITHUB_TOKEN`。普通 Gitee Go Linux 执行机可以完成 Linux CLI、Windows GNU CLI 交叉编译和 Linux Desktop 构建；macOS、Windows Desktop 产物需要对应的企业版或自托管执行机。
 
-### 配置 `GITEE_TOKEN`
+### 发布版本
 
-1. 打开 https://gitee.com/profile/personal_access_tokens → **生成新令牌**
-2. 权限勾选：`projects`（仓库读写）+ `pull_requests`（按需）
-3. 提交后将令牌粘到 GitHub 仓库的 **Settings → Secrets and variables → Actions → New repository secret**
-   - Name: `GITEE_TOKEN`
-   - Value: 上一步生成的令牌
-4. 下次跑 release workflow 时会自动镜像到 https://gitee.com/dtcloud360/dtcloud_code_agent/releases
+1. 更新 workspace、前端和 Desktop 的版本号，并运行 `node scripts/check-release-version.mjs`。
+2. 确保 CI 流水线通过，然后创建并推送形如 `v0.6.0` 的 tag。
+3. 在 Gitee Go 检查 release 流水线，并到 [Gitee Release](https://gitee.com/dtcloud360/dtcloud_code_agent/releases) 核对产物和 `SHA-256SUMS`。
 
-> **安全提示**：令牌只授必要权限，定期轮换；泄漏后在 Gitee 页面立刻 revoke。
-
-### 手动触发 release
-
-1. GitHub 仓库 → Actions → **Release** → Run workflow
-2. 可选输入 `tag`（留空则取最近 tag）
-3. 跑完后到 https://gitee.com/dtcloud360/dtcloud_code_agent/releases 验证镜像结果
+需要重跑时，在 Gitee Go 的 release 流水线页面选择对应 tag 手动执行，无需创建新的 tag。
 
 ### 本地交叉编译
 
