@@ -1,16 +1,7 @@
-import { useState, useCallback, useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ToastContext, useToastQueue, type ToastType } from "@dtcloud/shared-ui/components/Toast";
 import { Icon } from "./Icons";
-import { ToastContext, type ToastType } from "./useToast";
-
-interface ToastItem {
-  id: number;
-  type: ToastType;
-  message: string;
-  count: number;
-}
-
-const TOAST_DURATION_MS = 4000;
 
 // 颜色和图标映射提到模块级，避免 ToastProvider 每次重渲染重建字面量
 const COLORS: Record<ToastType, string> = {
@@ -29,45 +20,7 @@ const ICON_NAMES: Record<ToastType, "check" | "error" | "alert" | "alert"> = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const toastsRef = useRef<ToastItem[]>([]);
-  const idRef = useRef(0);
-  const timersRef = useRef<Map<number, number>>(new Map());
-
-  const updateToasts = useCallback((next: ToastItem[]) => {
-    toastsRef.current = next;
-    setToasts(next);
-  }, []);
-
-  const dismiss = useCallback((id: number) => {
-    const timer = timersRef.current.get(id);
-    if (timer !== undefined) window.clearTimeout(timer);
-    timersRef.current.delete(id);
-    updateToasts(toastsRef.current.filter((item) => item.id !== id));
-  }, [updateToasts]);
-
-  const scheduleDismiss = useCallback((id: number) => {
-    const current = timersRef.current.get(id);
-    if (current !== undefined) window.clearTimeout(current);
-    timersRef.current.set(id, window.setTimeout(() => dismiss(id), TOAST_DURATION_MS));
-  }, [dismiss]);
-
-  const toast = useCallback((message: string, type: ToastType = "info") => {
-    const existing = toastsRef.current.find((item) => item.message === message && item.type === type);
-    if (existing) {
-      updateToasts(toastsRef.current.map((item) => item.id === existing.id ? { ...item, count: item.count + 1 } : item));
-      scheduleDismiss(existing.id);
-      return;
-    }
-    const id = ++idRef.current;
-    updateToasts([...toastsRef.current, { id, type, message, count: 1 }]);
-    scheduleDismiss(id);
-  }, [scheduleDismiss, updateToasts]);
-
-  useEffect(() => () => {
-    timersRef.current.forEach((timer) => window.clearTimeout(timer));
-    timersRef.current.clear();
-  }, []);
+  const { items: toasts, toast, dismiss, pause, resume } = useToastQueue();
 
   return (
     <ToastContext.Provider value={{ toast }}>
@@ -77,12 +30,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={item.id}
             role={item.type === "error" ? "alert" : "status"}
-            onMouseEnter={() => {
-              const timer = timersRef.current.get(item.id);
-              if (timer !== undefined) window.clearTimeout(timer);
-              timersRef.current.delete(item.id);
-            }}
-            onMouseLeave={() => scheduleDismiss(item.id)}
+            onMouseEnter={() => pause(item.id)}
+            onMouseLeave={() => resume(item.id)}
             className="overlay-enter flex min-h-11 items-start gap-3 rounded-md border border-border bg-surface px-3 py-2.5 text-sm text-content"
             style={{ borderLeftWidth: "3px", borderLeftColor: COLORS[item.type], boxShadow: "var(--shadow-md)" }}
           >

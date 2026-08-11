@@ -8,6 +8,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./components/*": "./src/components/*",
+    "./components/ErrorBoundary": "./src/components/ErrorBoundary.tsx",
+    "./components/LoadingSkeleton": "./src/components/LoadingSkeleton.tsx",
+    "./components/Toast": "./src/components/Toast.tsx",
     "./hooks/*": "./src/hooks/*",
     "./hooks/useMessageWindow": "./src/hooks/useMessageWindow.ts",
     "./hooks/useElapsedTimer": "./src/hooks/useElapsedTimer.ts",

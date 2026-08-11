@@ -1,5 +1,12 @@
-export { Toast, type ToastType } from "./components/Toast";
-export { ErrorBoundary } from "./components/ErrorBoundary";
+export {
+  ToastContext,
+  useToast,
+  useToastQueue,
+  type ToastContextValue,
+  type ToastItem,
+  type ToastType,
+} from "./components/Toast";
+export { ErrorBoundary, type ErrorBoundaryProps } from "./components/ErrorBoundary";
 export { LoadingSkeleton } from "./components/LoadingSkeleton";
 export { useTheme } from "./hooks/useTheme";
 export { useMessageWindow, DEFAULT_MESSAGE_WINDOW_SIZE } from "./hooks/useMessageWindow";
