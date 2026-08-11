@@ -1,24 +1,18 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import i18n, { changeLanguage } from "../../i18n";
+import i18n from "../../i18n";
 import { Icon } from "../common/Icons";
-import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel, checkForUpdate, downloadAndInstallUpdate } from "../../lib/tauri";
+import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
 import { useConfirm } from "../common/useConfirm";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import type { ProviderConfig, ModelConfig } from "../../types";
-
-interface Settings {
-  fontSize: number;
-  tabSize: number;
-  wordWrap: boolean;
-  minimap: boolean;
-  language: string;
-}
+import { SettingsAboutSection } from "../settings/SettingsAboutSection";
+import { SettingsAppearanceSection, type EditorSettings } from "../settings/SettingsAppearanceSection";
 
 type SettingsTab = "appearance" | "model" | "about";
 
-const DEFAULT_SETTINGS: Settings = {
+const DEFAULT_SETTINGS: EditorSettings = {
   fontSize: 14,
   tabSize: 4,
   wordWrap: false,
@@ -58,7 +52,7 @@ export function SettingsPanel() {
   const { t } = useTranslation();
   const { confirm, state: confirmState, handleResult } = useConfirm();
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
-  const [settings, setSettings] = useState<Settings>({ ...DEFAULT_SETTINGS, language: i18n.language });
+  const [settings, setSettings] = useState<EditorSettings>({ ...DEFAULT_SETTINGS, language: i18n.language });
   const [modelConfig, setModelConfig] = useState<ModelConfig>({ defaultModel: "", activeModel: "", providers: [] });
   // 加载完成后的原始配置快照，用于检测 dirty
   const loadedRef = useRef<string>("");
@@ -97,7 +91,7 @@ export function SettingsPanel() {
     return JSON.stringify(modelConfig) !== loadedRef.current;
   }, [modelConfig]);
 
-  const updateSettings = (key: keyof Settings, value: unknown) => {
+  const updateSettings = (key: keyof EditorSettings, value: unknown) => {
     const next = { ...settings, [key]: value };
     setSettings(next);
     try { localStorage.setItem("dtcloud-settings", JSON.stringify(next)); } catch { /* 隐私模式忽略 */ }
@@ -282,51 +276,7 @@ export function SettingsPanel() {
       <div className="flex-1 overflow-y-auto p-4">
         {/* ── 外观 Tab ── */}
         {activeTab === "appearance" && (
-          <div className="space-y-6">
-            <section>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("settings.editor")}</h3>
-              <div className="space-y-2">
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2">{t("settings.fontSize")}</span>
-                  <input type="number" value={settings.fontSize}
-                    onChange={(e) => updateSettings("fontSize", parseInt(e.target.value) || 14)}
-                    className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm focus:border-primary outline-none" />
-                </label>
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2">{t("settings.tabSize")}</span>
-                  <input type="number" value={settings.tabSize}
-                    onChange={(e) => updateSettings("tabSize", parseInt(e.target.value) || 4)}
-                    className="w-20 px-2 py-1 bg-base border border-border rounded text-content text-sm focus:border-primary outline-none" />
-                </label>
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2">{t("settings.wordWrap")}</span>
-                  <input type="checkbox" checked={settings.wordWrap}
-                    onChange={(e) => updateSettings("wordWrap", e.target.checked)} />
-                </label>
-                <label className="flex items-center gap-3 text-sm">
-                  <span className="w-24 text-content-2">{t("settings.minimap")}</span>
-                  <input type="checkbox" checked={settings.minimap}
-                    onChange={(e) => updateSettings("minimap", e.target.checked)} />
-                </label>
-              </div>
-            </section>
-
-            <section>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("settings.interface")}</h3>
-              <label className="flex items-center gap-3 text-sm">
-                <span className="w-24 text-content-2">{t("settings.language")}</span>
-                <select value={settings.language} onChange={(e) => {
-                    const lang = e.target.value as "zh-CN" | "en-US";
-                    updateSettings("language", lang);
-                    void changeLanguage(lang);
-                  }}
-                  className="px-2 py-1 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary">
-                  <option value="zh-CN">{t("settings.langZhCN")}</option>
-                  <option value="en-US">{t("settings.langEnUS")}</option>
-                </select>
-              </label>
-            </section>
-          </div>
+          <SettingsAppearanceSection settings={settings} onChange={updateSettings} />
         )}
 
         {/* ── 模型 Tab ── */}
@@ -568,105 +518,9 @@ export function SettingsPanel() {
         )}
 
         {/* ── 关于 Tab ── */}
-        {activeTab === "about" && <AboutSection />}
+        {activeTab === "about" && <SettingsAboutSection />}
       </div>
       <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
-  );
-}
-
-/** 关于面板：版本号 + 检查更新。复用 tauri.ts 的 checkForUpdate / downloadAndInstallUpdate。 */
-function AboutSection() {
-  const { t } = useTranslation();
-  const [version, setVersion] = useState<string>("");
-  const [checking, setChecking] = useState(false);
-  const [updating, setUpdating] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<{ available: boolean; version: string; body: string } | null>(null);
-  const [msg, setMsg] = useState("");
-  const [msgStatus, setMsgStatus] = useState<"success" | "error" | "info">("info");
-
-  useEffect(() => {
-    // 动态取版本号：Tauri 环境用 @tauri-apps/api/app.getVersion，web 降级显示 package.json 版本
-    (async () => {
-      try {
-        const { getVersion } = await import("@tauri-apps/api/app");
-        const v = await getVersion();
-        setVersion(v);
-      } catch {
-        setVersion("");
-      }
-    })();
-  }, []);
-
-  const handleCheck = async () => {
-    setChecking(true);
-    setMsg("");
-    try {
-      const info = await checkForUpdate();
-      if (info === null) {
-        setUpdateInfo(null);
-        setMsgStatus("info");
-        setMsg(t("settings.about.notSupported"));
-      } else if (info.available) {
-        setUpdateInfo({ available: true, version: info.version, body: info.body });
-        setMsgStatus("info");
-        setMsg(t("settings.about.updateAvailable", { version: info.version }));
-      } else {
-        setUpdateInfo({ available: false, version: "", body: "" });
-        setMsgStatus("success");
-        setMsg(t("settings.about.upToDate"));
-      }
-    } catch (e) {
-      setMsgStatus("error");
-      setMsg(formatError(e));
-    } finally {
-      setChecking(false);
-    }
-  };
-
-  const handleInstall = async () => {
-    setUpdating(true);
-    setMsg("");
-    try {
-      await downloadAndInstallUpdate();
-      setMsgStatus("success");
-      setMsg(t("settings.about.installed"));
-    } catch (e) {
-      setMsgStatus("error");
-      setMsg(formatError(e));
-    } finally {
-      setUpdating(false);
-    }
-  };
-
-  return (
-    <section>
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">{t("settings.about.title")}</h3>
-      <div className="space-y-3">
-        <div className="flex items-center gap-3 text-sm">
-          <span className="w-24 text-content-2">{t("settings.about.version")}</span>
-          <span className="font-mono text-content">{version || "—"}</span>
-        </div>
-        <button onClick={handleCheck} disabled={checking}
-          className="px-3 py-1.5 rounded text-xs border border-border text-content-2 hover:text-content hover:border-primary transition-colors disabled:opacity-50">
-          {checking ? t("settings.about.checking") : t("settings.about.checkUpdate")}
-        </button>
-        {updateInfo?.available && (
-          <button onClick={handleInstall} disabled={updating}
-            className="ml-2 px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
-            style={{ background: "var(--color-primary)" }}>
-            {updating ? t("settings.about.installing") : t("settings.about.install", { version: updateInfo.version })}
-          </button>
-        )}
-        {msg && (
-          <p className="text-xs" style={{ color: msgStatus === "success" ? "var(--color-success)" : msgStatus === "error" ? "var(--color-danger)" : "var(--color-info, var(--color-primary))" }}>
-            {msg}
-          </p>
-        )}
-        {updateInfo?.available && updateInfo.body && (
-          <pre className="mt-2 p-2 bg-base rounded text-xs text-content-2 font-mono whitespace-pre-wrap max-h-40 overflow-y-auto">{updateInfo.body}</pre>
-        )}
-      </div>
-    </section>
   );
 }

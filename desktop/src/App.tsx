@@ -41,10 +41,10 @@ const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m =>
 
 import { tauriReadFile, tauriWriteFile, checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "./lib/tauri";
 import { formatError, getLanguage } from "./lib/utils";
-import type { SidebarPanel, BottomPanelTab, AppMode, EditorTab } from "./types";
+import type { AppMode, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
 import { Icon } from "./components/common/Icons";
-import { isCompactLayout, useResponsiveLayout } from "./hooks/useResponsiveLayout";
+import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 
 // 更新检查节流：6 小时内不重复请求服务端
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -107,12 +107,21 @@ function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => vo
 function AppContent() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const compactLayout = useResponsiveLayout();
   const [mode, setMode] = useState<AppMode>("build");
-  const [activeSidebar, setActiveSidebar] = useState<SidebarPanel | null>(() => (
-    typeof window !== "undefined" && isCompactLayout(window.innerWidth) ? null : "explorer"
-  ));
-  const [activeBottomPanel, setActiveBottomPanel] = useState<BottomPanelTab | null>(null);
+  const {
+    compactLayout,
+    activeSidebar,
+    setActiveSidebar,
+    activeBottomPanel,
+    setActiveBottomPanel,
+    sidebarWidth,
+    chatWidth,
+    bottomPanelHeight,
+    handlePanelClick,
+    resizeSidebar,
+    resizeChat,
+    resizeBottomPanel,
+  } = useWorkspaceLayout();
   const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
@@ -122,10 +131,6 @@ function AppContent() {
   const [pendingClosePath, setPendingClosePath] = useState<string | null>(null);
   const [savingBeforeClose, setSavingBeforeClose] = useState(false);
 
-  // 可拖拽调整的面板尺寸
-  const [sidebarWidth, setSidebarWidth] = useState(240);
-  const [chatWidth, setChatWidth] = useState(384);
-  const [bottomPanelHeight, setBottomPanelHeight] = useState(288);
   // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
   const chatSendRef = useRef<((msg: string) => void) | null>(null);
   // CodeEditor 实例句柄：保存命令从这里取 Monaco model 的实时内容。
@@ -145,17 +150,6 @@ function AppContent() {
   const activeTabPathRef = useRef<string | null>(null);
   useEffect(() => { activeTabPathRef.current = activeTabPath; }, [activeTabPath]);
 
-  // 从宽屏进入紧凑布局时收起左侧面板，避免覆盖用户正在编辑的内容。
-  const previousCompactLayout = useRef(compactLayout);
-  useEffect(() => {
-    if (compactLayout && !previousCompactLayout.current) setActiveSidebar(null);
-    previousCompactLayout.current = compactLayout;
-  }, [compactLayout]);
-
-  const handlePanelClick = useCallback((panel: SidebarPanel) => {
-    setActiveSidebar((prev) => (prev === panel ? null : panel));
-  }, []);
-
   const handleFileOpen = useCallback(async (path: string, name: string, content: string) => {
     setTabs((prev) => {
       if (prev.find((t) => t.path === path)) return prev;
@@ -163,7 +157,7 @@ function AppContent() {
     });
     setActiveTabPath(path);
     if (compactLayout) setActiveSidebar(null);
-  }, [compactLayout]);
+  }, [compactLayout, setActiveSidebar]);
 
   // 注意：依赖里不写 tabs —— 通过 tabsRef 读取最新值，避免每次按键让此回调重建。
   const handleFileSelect = useCallback(async (path: string) => {
@@ -186,7 +180,7 @@ function AppContent() {
     await handleFileSelect(path);
     setRevealPosition({ path, line, column });
     if (compactLayout) setActiveSidebar(null);
-  }, [compactLayout, handleFileSelect]);
+  }, [compactLayout, handleFileSelect, setActiveSidebar]);
 
   const closeTabImmediately = useCallback((path: string) => {
     // 关闭的是当前活动 tab：先基于 tabsRef 算出下一个 active，再 setTabs。
@@ -279,7 +273,7 @@ function AppContent() {
     if (command === "terminal") {
       setActiveBottomPanel("terminal");
     }
-  }, [toast, t]);
+  }, [setActiveBottomPanel, setActiveSidebar, toast, t]);
 
   // 键盘快捷键
   useEffect(() => {
@@ -307,7 +301,7 @@ function AppContent() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [handleTabClose]);
+  }, [handleTabClose, setActiveBottomPanel, setActiveSidebar]);
 
   // 启动后延迟自动检查更新（避免阻塞首屏渲染；受 6 小时节流保护）
   useEffect(() => {
@@ -347,17 +341,6 @@ function AppContent() {
     }
   }, []);
 
-  // 稳定的 resize 回调（依赖稳定，子组件可 memo）
-  const handleResizeSidebar = useCallback((d: number) => {
-    setSidebarWidth((w) => Math.min(Math.max(w + d, 180), 480));
-  }, []);
-  const handleResizeChat = useCallback((d: number) => {
-    setChatWidth((w) => Math.min(Math.max(w - d, 280), 700));
-  }, []);
-  const handleResizeBottom = useCallback((d: number) => {
-    setBottomPanelHeight((h) => Math.min(Math.max(h - d, 100), 600));
-  }, []);
-
   // BrowserPanel → ChatPanel 消息发送（走 ref，去掉 setTimeout/pendingMessage 双套方案）
   const handleSendToChat = useCallback((msg: string) => {
     chatSendRef.current?.(msg);
@@ -372,7 +355,7 @@ function AppContent() {
       return;
     }
     setActiveBottomPanel(view);
-  }, []);
+  }, [setActiveBottomPanel, setActiveSidebar]);
 
   return (
     <ErrorBoundary name="App">
@@ -419,7 +402,7 @@ function AppContent() {
                   </Suspense>
                 </ErrorBoundary>
               </aside>
-              {!compactLayout && <ResizeHandle direction="horizontal" onResize={handleResizeSidebar} />}
+              {!compactLayout && <ResizeHandle direction="horizontal" onResize={resizeSidebar} />}
             </>
           )}
 
@@ -455,7 +438,7 @@ function AppContent() {
             {/* 底部面板 */}
             {activeBottomPanel && (
               <>
-                <ResizeHandle direction="vertical" onResize={handleResizeBottom} />
+                <ResizeHandle direction="vertical" onResize={resizeBottomPanel} />
                 <div className="shrink-0 border-t border-border bg-surface" style={{ height: bottomPanelHeight }}>
                   <BottomPanelBar
                     activeTab={activeBottomPanel}
@@ -487,7 +470,7 @@ function AppContent() {
           </main>
 
           {/* 编辑器与聊天面板之间的拖拽手柄 */}
-          <ResizeHandle direction="horizontal" onResize={handleResizeChat} />
+          <ResizeHandle direction="horizontal" onResize={resizeChat} />
 
           {/* AI 聊天面板 */}
           <aside
