@@ -130,6 +130,6 @@ AI 写代码最缺的不是能力，是后悔药。git 原语就是那颗后悔�
 
 项目地址（MIT 协议）：
 
-**https://gitee.com/dtcloud360/dtcloud_code_agent**
+**https://atomgit.com/zyfsz/dtcloud_code_agent**
 
-如果觉得有用，欢迎到 Gitee 点个 Star，也欢迎提 issue——CHANGELOG 里那些修复故事，很多就是从 issue 开始的。
+如果觉得有用，欢迎到 AtomGit 点个 Star，也欢迎提 issue——CHANGELOG 里那些修复故事，很多就是从 issue 开始的。

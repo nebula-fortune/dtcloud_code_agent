@@ -5,7 +5,7 @@
 //! `self_replace`，先把新二进制写到 `<exe>.new` 再原子 rename；macOS / Linux
 //! 用 `rename()` 原子替换。
 //!
-//! 唯一后端为 Gitee（项目主仓）。
+//! 唯一后端为 AtomGit（项目主仓）。
 //! 用户环境若有 `HTTPS_PROXY`，`self_update` 通过 `reqwest` 透传。
 
 use anyhow::{Context, Result};
@@ -15,29 +15,36 @@ use self_update::Status;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const REPO_OWNER: &str = "dtcloud360";
+const REPO_OWNER: &str = "zyfsz";
 const REPO_NAME: &str = "dtcloud_code_agent";
-const GITEE_API_URL: &str = "https://gitee.com/api/v5";
+const ATOMGIT_API_URL: &str = "https://api.atomgit.com/api/v5";
 /// Asset 命名规范（必须与 CI release workflow 一致）：
 /// `dtcode-{TARGET_TRIPLE}.{tar.gz | zip}`
 /// TARGET_TRIPLE 取 `self_update` 的编译期 target（linux、darwin、windows）。
 const BIN_NAME: &str = "dtcode";
 
-/// Gitee 侧 Windows 资产的 target triple。
+/// AtomGit Release 中 Windows 资产的 target triple。
 ///
-/// Gitee 流水线（`.gitee/pipeline.yml` build_cli_windows_gnu）在 Linux 上用
-/// mingw 交叉编译，产出 `dtcode-x86_64-pc-windows-gnu.zip`。
-const GITEE_WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
+/// Windows 资产继续使用 mingw 构建，命名为
+/// `dtcode-x86_64-pc-windows-gnu.zip`。
+const ATOMGIT_WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
 
-struct GiteeUpdate {
+struct AtomGitUpdate {
     inner: Box<dyn ReleaseUpdate>,
 }
 
-impl GiteeUpdate {
+impl AtomGitUpdate {
     fn fetch(&self, path: &str) -> self_update::errors::Result<serde_json::Value> {
-        let url = format!("{GITEE_API_URL}/repos/{REPO_OWNER}/{REPO_NAME}/{path}");
-        reqwest::blocking::Client::new()
-            .get(&url)
+        let url = format!("{ATOMGIT_API_URL}/repos/{REPO_OWNER}/{REPO_NAME}/{path}");
+        let client = reqwest::blocking::Client::new();
+        let mut request = client.get(&url);
+        if let Ok(token) = std::env::var("ATOMGIT_TOKEN") {
+            let token = token.trim();
+            if !token.is_empty() {
+                request = request.header("private-token", token);
+            }
+        }
+        request
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
             .map_err(|error| self_update::errors::Error::Network(format!("{url}: {error}")))?
@@ -46,9 +53,9 @@ impl GiteeUpdate {
     }
 }
 
-impl ReleaseUpdate for GiteeUpdate {
+impl ReleaseUpdate for AtomGitUpdate {
     fn get_latest_release(&self) -> self_update::errors::Result<Release> {
-        parse_gitee_release(self.fetch("releases/latest")?)
+        parse_atomgit_release(self.fetch("releases/latest")?)
     }
 
     fn get_latest_releases(
@@ -59,11 +66,11 @@ impl ReleaseUpdate for GiteeUpdate {
             .fetch("releases")?
             .as_array()
             .ok_or_else(|| {
-                self_update::errors::Error::Release("Gitee releases must be an array".into())
+                self_update::errors::Error::Release("AtomGit releases must be an array".into())
             })?
             .iter()
             .cloned()
-            .map(parse_gitee_release)
+            .map(parse_atomgit_release)
             .collect::<self_update::errors::Result<Vec<_>>>()?;
         Ok(releases
             .into_iter()
@@ -72,7 +79,7 @@ impl ReleaseUpdate for GiteeUpdate {
     }
 
     fn get_release_version(&self, version: &str) -> self_update::errors::Result<Release> {
-        parse_gitee_release(self.fetch(&format!("releases/tags/{version}"))?)
+        parse_atomgit_release(self.fetch(&format!("releases/tags/{version}"))?)
     }
 
     fn current_version(&self) -> String {
@@ -116,24 +123,26 @@ impl ReleaseUpdate for GiteeUpdate {
     }
 }
 
-fn parse_gitee_release(value: serde_json::Value) -> self_update::errors::Result<Release> {
+fn parse_atomgit_release(value: serde_json::Value) -> self_update::errors::Result<Release> {
     let tag = value["tag_name"].as_str().ok_or_else(|| {
-        self_update::errors::Error::Release("Gitee release missing tag_name".into())
+        self_update::errors::Error::Release("AtomGit release missing tag_name".into())
     })?;
     let date = value["created_at"].as_str().ok_or_else(|| {
-        self_update::errors::Error::Release("Gitee release missing created_at".into())
+        self_update::errors::Error::Release("AtomGit release missing created_at".into())
     })?;
     let assets = value["assets"]
         .as_array()
-        .ok_or_else(|| self_update::errors::Error::Release("Gitee release missing assets".into()))?
+        .ok_or_else(|| {
+            self_update::errors::Error::Release("AtomGit release missing assets".into())
+        })?
         .iter()
         .map(|asset| {
             let name = asset["name"].as_str().ok_or_else(|| {
-                self_update::errors::Error::Release("Gitee asset missing name".into())
+                self_update::errors::Error::Release("AtomGit asset missing name".into())
             })?;
             let download_url = asset["browser_download_url"].as_str().ok_or_else(|| {
                 self_update::errors::Error::Release(
-                    "Gitee asset missing browser_download_url".into(),
+                    "AtomGit asset missing browser_download_url".into(),
                 )
             })?;
             Ok(ReleaseAsset {
@@ -158,7 +167,7 @@ fn parse_gitee_release(value: serde_json::Value) -> self_update::errors::Result<
 pub async fn check_only() -> Result<()> {
     let current = current_version();
     eprintln!("🔍 当前版本: {current}");
-    eprintln!("   后端:     Gitee");
+    eprintln!("   后端:     AtomGit");
 
     let lookup_current = current.clone();
     let release = tokio::task::spawn_blocking(move || fetch_latest_release(&lookup_current))
@@ -192,7 +201,7 @@ pub async fn check_only() -> Result<()> {
 pub async fn apply_update(yes: bool) -> Result<()> {
     let current = current_version();
     eprintln!("🔍 当前版本: {current}");
-    eprintln!("   后端:     Gitee");
+    eprintln!("   后端:     AtomGit");
 
     if !yes {
         eprint!("⚠  即将下载并替换当前可执行文件。继续？[y/N] ");
@@ -237,24 +246,24 @@ struct ReleaseInfo {
     date: Option<String>,
 }
 
-/// Windows 资产由 Gitee 的 mingw 流水线构建，需要覆盖编译期 target。
+/// Windows 资产使用 mingw 构建，需要覆盖编译期 target。
 fn asset_target_override() -> Option<&'static str> {
     if cfg!(target_os = "windows") {
-        Some(GITEE_WINDOWS_TARGET)
+        Some(ATOMGIT_WINDOWS_TARGET)
     } else {
         None
     }
 }
 
-/// 构造 Gitee updater。底层构建器只负责资产匹配、解压与二进制替换；
-/// release 查询由 [`GiteeUpdate`] 全部接管并固定使用 Gitee API。
+/// 构造 AtomGit updater。底层构建器只负责资产匹配、解压与二进制替换；
+/// release 查询由 [`AtomGitUpdate`] 全部接管并固定使用 AtomGit API。
 fn configure_updater(
     current: &str,
     show_progress: bool,
 ) -> Result<Box<dyn self_update::update::ReleaseUpdate>> {
     let mut builder = ArchiveUpdate::configure();
     builder
-        .with_host("https://gitee.com")
+        .with_host("https://atomgit.com")
         .repo_owner(REPO_OWNER)
         .repo_name(REPO_NAME)
         .bin_name(BIN_NAME)
@@ -265,8 +274,8 @@ fn configure_updater(
     if let Some(target) = asset_target_override() {
         builder.target(target);
     }
-    let updater = builder.build().context("Gitee updater 构建失败")?;
-    Ok(Box::new(GiteeUpdate { inner: updater }))
+    let updater = builder.build().context("AtomGit updater 构建失败")?;
+    Ok(Box::new(AtomGitUpdate { inner: updater }))
 }
 
 /// 仅查询最新 release 版本（不下载）。返回 None 表示「已是最新」或「无 release」。
@@ -278,7 +287,7 @@ fn configure_updater(
 fn fetch_latest_release(current: &str) -> Result<Option<ReleaseInfo>> {
     let release = configure_updater(current, false)?
         .get_latest_release()
-        .context("Gitee API 请求失败")?;
+        .context("AtomGit API 请求失败；若 API 要求认证，请设置 ATOMGIT_TOKEN")?;
     if !is_newer_version(current, &release.version)? {
         return Ok(None);
     }
@@ -291,7 +300,7 @@ fn fetch_latest_release(current: &str) -> Result<Option<ReleaseInfo>> {
 fn run_update(current: &str, show_progress: bool) -> Result<Status> {
     configure_updater(current, show_progress)?
         .update()
-        .context("Gitee 更新失败")
+        .context("AtomGit 更新失败")
 }
 
 /// 在后台自动检查更新（启动 hook 调用，非阻塞）。
@@ -331,20 +340,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gitee_windows_target_matches_pipeline() {
-        // 与 .gitee/pipeline.yml build_cli_windows_gnu 产出的
-        // dtcode-x86_64-pc-windows-gnu.zip 保持一致
-        assert_eq!(GITEE_WINDOWS_TARGET, "x86_64-pc-windows-gnu");
+    fn atomgit_windows_target_matches_release_contract() {
+        assert_eq!(ATOMGIT_WINDOWS_TARGET, "x86_64-pc-windows-gnu");
     }
 
     #[test]
-    fn asset_target_override_matches_gitee_pipeline() {
-        let gitee = if cfg!(target_os = "windows") {
-            Some(GITEE_WINDOWS_TARGET)
+    fn asset_target_override_matches_atomgit_release() {
+        let atomgit = if cfg!(target_os = "windows") {
+            Some(ATOMGIT_WINDOWS_TARGET)
         } else {
             None
         };
-        assert_eq!(asset_target_override(), gitee);
+        assert_eq!(asset_target_override(), atomgit);
     }
 
     #[test]
@@ -355,22 +362,22 @@ mod tests {
     }
 
     #[test]
-    fn parses_gitee_browser_download_assets() {
-        let release = parse_gitee_release(serde_json::json!({
+    fn parses_atomgit_browser_download_assets() {
+        let release = parse_atomgit_release(serde_json::json!({
             "tag_name": "v0.6.0",
             "created_at": "2026-08-11T00:00:00Z",
             "name": "Release",
             "body": "notes",
             "assets": [{
                 "name": "dtcode-x86_64-unknown-linux-gnu.tar.gz",
-                "browser_download_url": "https://gitee.example/download"
+                "browser_download_url": "https://atomgit.example/download"
             }]
         }))
         .unwrap();
         assert_eq!(release.version, "0.6.0");
         assert_eq!(
             release.assets[0].download_url,
-            "https://gitee.example/download"
+            "https://atomgit.example/download"
         );
     }
 }

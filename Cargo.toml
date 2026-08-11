@@ -30,7 +30,7 @@ edition = "2021"
 version = "0.6.0"
 rust-version = "1.88"
 license = "MIT"
-repository = "https://gitee.com/dtcloud360/dtcloud_code_agent"
+repository = "https://atomgit.com/zyfsz/dtcloud_code_agent"
 
 # Workspace-wide clippy lints. Kept as a small, high-signal subset rather
 # than enabling full `clippy::perf`/`clippy::style` (those would generate

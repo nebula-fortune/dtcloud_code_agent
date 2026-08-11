@@ -108,4 +108,4 @@ Global → Enterprise AI → Workspace
 
 下一篇是系列收官：同一个 Rust 引擎如何同时撑起终端 TUI、WebUI 和 Tauri 桌面端——三端协同的架构取舍，以及多会话并发、流式性能优化背后的真实故事。
 
-项目地址：<https://gitee.com/dtcloud360/dtcloud_code_agent>，MIT 协议，欢迎体验。如果觉得有用，欢迎 Star。
+项目地址：<https://atomgit.com/zyfsz/dtcloud_code_agent>，MIT 协议，欢迎体验。如果觉得有用，欢迎 Star。

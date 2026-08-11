@@ -82,6 +82,6 @@ Tab Mode · ^B Explorer · ^J Panel · ^O Changes · ^H Help · ^T Theme · ^V P
 
 下一篇，我们聊这个项目的权限与沙箱模型——AI 拿着你的 shell 权限时，「每次调用先过一道门」是怎么实现的。
 
-项目地址（欢迎 Star）：https://gitee.com/dtcloud360/dtcloud_code_agent
+项目地址（欢迎 Star）：https://atomgit.com/zyfsz/dtcloud_code_agent
 
 如果觉得有用，欢迎点个 Star，也欢迎把这篇转给身边还在终端里干活的朋友。

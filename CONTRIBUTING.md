@@ -116,22 +116,17 @@ cargo test --workspace            # 全量测试
 - [ ] 公开 API 有文档注释
 - [ ] AGENTS.md 的「最近进度」已更新
 
-## Gitee Go CI 与发布
+## AtomGit 发布
 
-仓库只使用 Gitee 自动化。首次配置时，在 Gitee Go 中分别绑定以下两个流水线文件：
-
-- `.gitee/ci.yml`：推送或合并请求到 `master` 时执行 Rust 格式检查、Clippy、全量测试，以及前端 lint、构建、覆盖率和包体预算检查。
-- `.gitee/pipeline.yml`：推送 `v*` 正式版本 tag 时构建 CLI 与 Desktop 产物，并发布到 [Gitee Release](https://gitee.com/dtcloud360/dtcloud_code_agent/releases)。
-
-两个流水线都使用 Gitee Go 自身的仓库权限，不依赖 GitHub Actions 或 `GITHUB_TOKEN`。普通 Gitee Go Linux 执行机可以完成 Linux CLI、Windows GNU CLI 交叉编译和 Linux Desktop 构建；macOS、Windows Desktop 产物需要对应的企业版或自托管执行机。
+项目主仓为 [AtomGit](https://atomgit.com/zyfsz/dtcloud_code_agent)。发布前必须在本地完成 Rust 格式检查、Clippy、全量测试，以及前端 lint、构建、覆盖率和包体预算检查。
 
 ### 发布版本
 
 1. 更新 workspace、前端和 Desktop 的版本号，并运行 `node scripts/check-release-version.mjs`。
-2. 确保 CI 流水线通过，然后创建并推送形如 `v0.6.0` 的 tag。
-3. 在 Gitee Go 检查 release 流水线，并到 [Gitee Release](https://gitee.com/dtcloud360/dtcloud_code_agent/releases) 核对产物和 `SHA-256SUMS`。
+2. 完成上述质量门禁，然后创建并推送形如 `v0.6.0` 的 tag。
+3. 在 [AtomGit Release](https://atomgit.com/zyfsz/dtcloud_code_agent/releases) 创建对应版本，上传各平台产物和 `SHA-256SUMS`。
 
-需要重跑时，在 Gitee Go 的 release 流水线页面选择对应 tag 手动执行，无需创建新的 tag。
+CLI 自更新通过 AtomGit API 查询 Release。AtomGit API 要求认证时，在运行 `dtcode check-self` 或 `dtcode update-self` 前设置只读访问令牌 `ATOMGIT_TOKEN`；令牌不得提交到仓库。
 
 ### 本地交叉编译
 

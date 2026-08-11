@@ -165,4 +165,4 @@ trusted_read_only_tools = ["echo", "wordcount"]
 
 下一篇换个视角，面向做企业业务系统的读者：dtcode 内置的 DTCloud 工具链如何用一条命令从需求走到可运行的企业模块。
 
-项目地址：<https://gitee.com/dtcloud360/dtcloud_code_agent>，如果觉得有用欢迎 Star。
+项目地址：<https://atomgit.com/zyfsz/dtcloud_code_agent>，如果觉得有用欢迎 Star。

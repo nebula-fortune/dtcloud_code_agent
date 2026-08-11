@@ -26,7 +26,7 @@
 
 - **Rust 写的，单静态二进制。** `cargo build --release` 产出一个自包含的可执行文件（约 7MB），没有任何运行时依赖——不用装 Python，不用装 Node，扔到 `~/.local/bin/` 就能跑。
 - **DeepSeek 原生。** 围绕 DeepSeek 的前缀缓存（prefix cache）做了优化，长会话下 token 成本压得更低——这对动辄几十轮工具调用的 Agent 场景很关键。
-- **MIT 协议开源。** 仓库在 Gitee 上，代码、配置、CHANGELOG 全部公开，你可以逐行看它把你的数据发去了哪里。
+- **MIT 协议开源。** 仓库在 AtomGit 上，代码、配置、CHANGELOG 全部公开，你可以逐行看它把你的数据发去了哪里。
 - **规模可观。** 工作区里 1800+ 个测试全过（最近一次 CI 验证是 1835 个），39 个内置工具（`tool-builtin` 27 个 + `tool-codegraph` 12 个，配了配额追踪的运行时还会注册第 40 个 `check_quota`）。
 
 它不是一个"AI 聊天框"，而是一个**会动手的 Agent**：你给它一句话，它能自己读文件、改代码、跑命令、看报错、再修，直到任务完成。
@@ -91,7 +91,8 @@ deny  = ["Bash(rm:*)", "Bash(git push:*)"]
 
 ```bash
 # 1. 一行安装（Linux / macOS）
-curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/raw/master/install.sh | bash
+git clone --depth 1 https://atomgit.com/zyfsz/dtcloud_code_agent.git
+bash dtcloud_code_agent/install.sh
 
 # 2. 交互式初始化（3 步向导：语言 + Provider + 确认，生成 dtcloud-code.toml）
 dtcode setup
@@ -138,6 +139,6 @@ AI 编程工具不该是个按月收费的黑盒。dtcode 想证明的是：开�
 
 项目地址（MIT 协议）：
 
-**https://gitee.com/dtcloud360/dtcloud_code_agent**
+**https://atomgit.com/zyfsz/dtcloud_code_agent**
 
-下一篇我们把镜头转向终端界面本身：ratatui 打造的 TUI 工作台，鼠标、语法高亮、文件树一个不少——终端不等于简陋。如果觉得有用，欢迎到 Gitee 点个 Star，也欢迎在评论区聊聊你现在的 AI 编程工具用得顺不顺心。
+下一篇我们把镜头转向终端界面本身：ratatui 打造的 TUI 工作台，鼠标、语法高亮、文件树一个不少——终端不等于简陋。如果觉得有用，欢迎到 AtomGit 点个 Star，也欢迎在评论区聊聊你现在的 AI 编程工具用得顺不顺心。

@@ -1,6 +1,6 @@
 # 公众号系列文章：《DTCloud Code Agent 实战手记》
 
-基于本仓库（dtcode，https://gitee.com/dtcloud360/dtcloud_code_agent ）撰写的微信公众号系列文章，共 7 篇。
+基于本仓库（dtcode，https://atomgit.com/zyfsz/dtcloud_code_agent ）撰写的微信公众号系列文章，共 7 篇。
 所有功能描述以 README.md / CHANGELOG.md 为准，发布前建议再对照最新文档核一遍数字（测试数、工具数会随版本变化）。
 
 | 篇目 | 文件 | 定位 | 主题 |

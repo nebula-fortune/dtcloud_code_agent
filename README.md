@@ -58,11 +58,12 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 ### Install
 
 ```bash
-# Option A: One-liner (Linux / macOS)
-curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/raw/master/install.sh | bash
+# Option A: Clone and run the installer (Linux / macOS)
+git clone --depth 1 https://atomgit.com/zyfsz/dtcloud_code_agent.git
+bash dtcloud_code_agent/install.sh
 
 # Option B: Clone & Make
-git clone https://gitee.com/dtcloud360/dtcloud_code_agent.git
+git clone https://atomgit.com/zyfsz/dtcloud_code_agent.git
 cd dtcloud_code_agent
 make install
 

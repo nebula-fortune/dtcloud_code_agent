@@ -113,6 +113,6 @@ dtcode 在 2026-08-02 那轮修复里做了两层隔离：
 
 下一篇，我们聊聊这个项目的另一个硬核话题：多模型时代怎么让对的模型干对的活——能力漏斗路由、失败自动降级，以及围绕 DeepSeek prefix cache 的成本控制。
 
-项目地址：https://gitee.com/dtcloud360/dtcloud_code_agent
+项目地址：https://atomgit.com/zyfsz/dtcloud_code_agent
 
 如果觉得有用，欢迎 Star。

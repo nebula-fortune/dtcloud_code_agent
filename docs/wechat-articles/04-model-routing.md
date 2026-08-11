@@ -126,4 +126,4 @@ dtcode models   # 列出全部 preset 能力卡
 
 下一篇，我们聊聊怎么把团队的经验沉淀成 AI 可复用的资产——Skills 技能系统、`/distill` 蒸馏与插件生态。
 
-项目地址：<https://gitee.com/dtcloud360/dtcloud_code_agent>。如果觉得有用，欢迎 Star。
+项目地址：<https://atomgit.com/zyfsz/dtcloud_code_agent>。如果觉得有用，欢迎 Star。

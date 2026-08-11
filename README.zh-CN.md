@@ -29,11 +29,12 @@
 ### 安装
 
 ```bash
-# 方式一：一行命令安装（Linux / macOS）
-curl -fsSL https://gitee.com/dtcloud360/dtcloud_code_agent/raw/master/install.sh | bash
+# 方式一：克隆后运行安装脚本（Linux / macOS）
+git clone --depth 1 https://atomgit.com/zyfsz/dtcloud_code_agent.git
+bash dtcloud_code_agent/install.sh
 
 # 方式二：克隆并用 Make
-git clone https://gitee.com/dtcloud360/dtcloud_code_agent.git
+git clone https://atomgit.com/zyfsz/dtcloud_code_agent.git
 cd dtcloud_code_agent
 make install
 

@@ -2,11 +2,12 @@
 set -euo pipefail
 
 # dtcloud-code — 一键安装脚本
-# Usage: curl -fsSL https://your-host/install.sh | bash
+# Usage: git clone https://atomgit.com/zyfsz/dtcloud_code_agent.git &&
+#        bash dtcloud_code_agent/install.sh
 
 APP_NAME="dtcode"
-REPO="dtcloud360/dtcloud_code_agent"
-GITEE_BASE="https://gitee.com"
+REPO="zyfsz/dtcloud_code_agent"
+ATOMGIT_BASE="https://atomgit.com"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 INSTALL_DIR="${INSTALL_DIR:-$BIN_DIR}"
 
@@ -39,14 +40,17 @@ esac
 
 # 尝试使用预编译二进制（如果 release 里有）
 ARCHIVE="${APP_NAME}-${TARGET}.tar.gz"
-RELEASE_URL="${GITEE_BASE}/${REPO}/releases/latest/download/${ARCHIVE}"
+RELEASE_URL="${ATOMGIT_BASE}/${REPO}/releases/latest/download/${ARCHIVE}"
+ARCHIVE_PATH="/tmp/${ARCHIVE}"
 
-if curl -fsSL -o /tmp/${ARCHIVE} "${RELEASE_URL}" 2>/dev/null; then
+if curl -fsSL -o "$ARCHIVE_PATH" "$RELEASE_URL" 2>/dev/null \
+    && tar tzf "$ARCHIVE_PATH" "${APP_NAME}" >/dev/null 2>&1; then
     echo -e "${GREEN}✔${NC} Downloaded pre-built binary"
-    tar xzf /tmp/${ARCHIVE} -C /tmp/
+    tar xzf "$ARCHIVE_PATH" -C /tmp/
     mv /tmp/${APP_NAME} "${INSTALL_DIR}/${APP_NAME}"
-    rm -f /tmp/${ARCHIVE}
+    rm -f "$ARCHIVE_PATH"
 else
+    rm -f "$ARCHIVE_PATH"
     # 没有预编译二进制 → 从源码构建
     echo -e "${BLUE}==>${NC} No pre-built binary found. Building from source…"
     echo -e "${BLUE}==>${NC} This requires Rust to be installed: https://rustup.rs"
@@ -58,7 +62,7 @@ else
     fi
 
     BUILD_DIR=$(mktemp -d)
-    git clone --depth 1 "${GITEE_BASE}/${REPO}.git" "$BUILD_DIR" 2>/dev/null || {
+    git clone --depth 1 "${ATOMGIT_BASE}/${REPO}.git" "$BUILD_DIR" 2>/dev/null || {
         echo -e "${RED}✖${NC} Failed to clone repository"
         rm -rf "$BUILD_DIR"
         exit 1

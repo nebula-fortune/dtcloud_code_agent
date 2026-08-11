@@ -374,7 +374,7 @@ enum Commands {
         json: bool,
     },
     /// 仅查询 dtcode CLI 自身是否有新版本（不下载不安装）。
-    /// 跨 Linux / macOS / Windows，版本与资产统一从 Gitee 获取。
+    /// 跨 Linux / macOS / Windows，版本与资产统一从 AtomGit 获取。
     CheckSelf,
     /// 检查 + 下载 + in-place 替换 dtcode CLI 自身。
     /// 跨 Linux / macOS / Windows；Windows 走 self_replace，macOS/Linux 走 rename。

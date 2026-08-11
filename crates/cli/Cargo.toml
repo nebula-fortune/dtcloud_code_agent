@@ -52,7 +52,7 @@ async-trait = { workspace = true }
 regex = { workspace = true }
 qrcode = { version = "0.14", default-features = false }
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
-# CLI 自身自更新：release 元数据与资产统一从 Gitee 获取。
+# CLI 自身自更新：release 元数据与资产统一从 AtomGit 获取。
 # self_update 0.44 的 backend 默认包含，无 feature gate；
 # `reqwest` + `rustls` 用于自更新内部 http_client::get（必须有一个 HTTP client feature）。
 self_update = { version = "0.44", default-features = false, features = ["reqwest", "rustls", "archive-tar", "compression-flate2", "compression-zip-deflate"] }
