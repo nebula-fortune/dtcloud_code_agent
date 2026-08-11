@@ -1,4 +1,5 @@
 import type { Message, SessionSummary, StreamEvent } from "../types";
+import i18n from "../i18n";
 
 interface HistoryResponse {
   messages: Array<{ seq: number; role: string; content: string; branchable: boolean }>;
@@ -51,8 +52,8 @@ export async function branchSession(sessionId: string, throughSeq: number): Prom
     body: JSON.stringify({ through_seq: throughSeq }),
   });
   const data = (await res.json().catch(() => ({}))) as { session_id?: string; error?: string };
-  if (!res.ok) throw new Error(data.error || `创建分支失败: HTTP ${res.status}`);
-  if (!data.session_id) throw new Error("创建分支失败：服务端未返回会话 ID");
+  if (!res.ok) throw new Error(data.error || i18n.t("runtime.branchHttp", { status: res.status }));
+  if (!data.session_id) throw new Error(i18n.t("runtime.branchMissingId"));
   return data.session_id;
 }
 
@@ -72,7 +73,7 @@ export async function fetchSessions(): Promise<SessionSummary[]> {
       session.status === "running" || session.status === "idle" ? session.status : "saved";
     return {
       id: String(session.id ?? ""),
-      taskSummary: String(session.task_summary ?? "新会话"),
+      taskSummary: String(session.task_summary ?? i18n.t("sessions.newSession")),
       status,
       model: String(session.model ?? ""),
       updatedAt: String(session.updated_at ?? ""),

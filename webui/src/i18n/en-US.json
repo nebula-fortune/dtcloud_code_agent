@@ -149,6 +149,56 @@
     "memoriesHelp": "Save important context across sessions with /remember.",
     "availableTools": "Available tools ({{count}})"
   },
+  "message": {
+    "branching": "Creating branch",
+    "branch": "Branch from here",
+    "copied": "Copied",
+    "copy": "Copy message",
+    "you": "You",
+    "agent": "Agent"
+  },
+  "sessions": {
+    "justCreated": "Just created",
+    "justUpdated": "Just updated",
+    "minutesAgo": "{{count}} minutes ago",
+    "hoursAgo": "{{count}} hours ago",
+    "daysAgo": "{{count}} days ago",
+    "running": "Running",
+    "idle": "Ready",
+    "saved": "Saved",
+    "loadFailed": "Could not load sessions",
+    "title": "Sessions ({{count}})",
+    "new": "+ New",
+    "empty": "No active sessions",
+    "recoveryTitle": "Recovery point: {{point}}",
+    "noUserMessage": "No user message yet",
+    "newSession": "New session",
+    "current": "Current · {{status}}",
+    "defaultModel": "Default model",
+    "recovery": "Recovery point {{turn}} · {{point}}",
+    "noMessage": "No messages sent"
+  },
+  "errorBoundary": {
+    "title": "Something went wrong",
+    "unknown": "An unknown error occurred",
+    "reload": "Reload"
+  },
+  "markdown": {
+    "copyCode": "Copy code",
+    "copy": "Copy"
+  },
+  "runtime": {
+    "toolFailed": "Tool execution failed",
+    "error": "Error: {{detail}}",
+    "commands": "Available commands",
+    "toolIncomplete": "Tool did not return a completion result",
+    "streamInterrupted": "Response stream ended unexpectedly",
+    "cancelled": "Cancelled",
+    "connectFailed": "Could not connect to the local service",
+    "newSessionFailed": "Could not create a new session",
+    "branchHttp": "Could not create branch: HTTP {{status}}",
+    "branchMissingId": "Could not create branch: the server returned no session ID"
+  },
   "settings": {
     "title": "Settings",
     "language": "Interface language",

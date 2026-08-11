@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { fetchHistory, streamChat, cancelChat, clearChat } from "../lib/api";
+import i18n from "../i18n";
 import type { Message, ToolAnnotation, TurnSummary } from "../types";
 
 /**
@@ -113,7 +114,7 @@ export function useChat(sessionId: string) {
   // 工具输出可能很长；时间线只需要足够定位问题的单行摘要。
   const summarizeToolFailure = useCallback((result: string) => {
     const normalized = result.replace(/\s+/g, " ").trim();
-    if (!normalized) return "工具执行失败";
+    if (!normalized) return i18n.t("runtime.toolFailed");
     return normalized.length > 240 ? `${normalized.slice(0, 239)}…` : normalized;
   }, []);
 
@@ -353,7 +354,7 @@ export function useChat(sessionId: string) {
         } catch (error) {
           setMessages((previous) => [...previous, {
             role: "assistant",
-            content: `错误: ${error}`,
+            content: i18n.t("runtime.error", { detail: String(error) }),
             id: `e-${++msgId.current}`,
           }]);
         } finally {
@@ -364,7 +365,7 @@ export function useChat(sessionId: string) {
       if (trimmed === "/help" || trimmed === "/h") {
         setMessages((previous) => [...previous, {
           role: "assistant",
-          content: `**可用命令**\n\n${formatSlashCommandHelp("web", "zh-CN")}`,
+          content: `**${i18n.t("runtime.commands")}**\n\n${formatSlashCommandHelp("web", i18n.language === "en-US" ? "en-US" : "zh-CN")}`,
           id: `sys-${++msgId.current}`,
         }]);
         dispatchingRef.current = false;
@@ -456,7 +457,7 @@ export function useChat(sessionId: string) {
               // final list and doesn't visually "lose" the last tool
               // tick that arrived < 1 frame before `done`.
               cancelAnnotationsCommit();
-              settleRunningTools("工具未返回完成结果");
+              settleRunningTools(i18n.t("runtime.toolIncomplete"));
               if (assistantText.trim()) {
                 setMessages((prev) => [
                   ...prev,
@@ -480,7 +481,7 @@ export function useChat(sessionId: string) {
               settleRunningTools(event.data);
               setMessages((prev) => [
                 ...prev,
-                { role: "assistant", content: `错误: ${event.data}`, id: `e-${++msgId.current}` },
+                { role: "assistant", content: i18n.t("runtime.error", { detail: event.data }), id: `e-${++msgId.current}` },
               ]);
               setTurnStatus("failed");
               abortRef.current = null;
@@ -490,10 +491,10 @@ export function useChat(sessionId: string) {
         }
         if (!reachedTerminalEvent) {
           flushReasoningSync();
-          settleRunningTools("响应流意外中断");
+          settleRunningTools(i18n.t("runtime.streamInterrupted"));
           setMessages((prev) => [
             ...prev,
-            { role: "assistant", content: "错误: 响应流意外中断", id: `e-${++msgId.current}` },
+            { role: "assistant", content: i18n.t("runtime.error", { detail: i18n.t("runtime.streamInterrupted") }), id: `e-${++msgId.current}` },
           ]);
           setTurnStatus("failed");
         }
@@ -504,7 +505,7 @@ export function useChat(sessionId: string) {
         settleRunningTools(String(e));
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: `错误: ${e}`, id: `e-${++msgId.current}` },
+          { role: "assistant", content: i18n.t("runtime.error", { detail: String(e) }), id: `e-${++msgId.current}` },
         ]);
         setTurnStatus("failed");
         abortRef.current = null;
@@ -561,7 +562,7 @@ export function useChat(sessionId: string) {
         ...prev,
         {
           role: "assistant",
-          content: finalText + "\n\n*[已取消]*",
+          content: finalText + `\n\n*[${i18n.t("runtime.cancelled")}]*`,
           id: `a-${++msgId.current}`,
         },
       ]);
@@ -573,7 +574,7 @@ export function useChat(sessionId: string) {
     resetStreamingBuffers();
     setStreamingContent("");
     cancelAnnotationsCommit();
-    settleRunningTools("已取消");
+    settleRunningTools(i18n.t("runtime.cancelled"));
   }, [sessionId, stopTimer, flushReasoningSync, resetStreamingBuffers, cancelAnnotationsCommit, settleRunningTools]);
 
   // Remove a single queued message at `index`. Exposed to the panel so the

@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import i18n from "../../i18n";
 
 interface Props {
   children: ReactNode;
@@ -35,16 +36,16 @@ export class ErrorBoundary extends Component<Props, State> {
                 <line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
             </div>
-            <h2 className="text-lg font-bold text-content">出错了</h2>
+            <h2 className="text-lg font-bold text-content">{i18n.t("errorBoundary.title")}</h2>
             <p className="text-sm text-muted">
-              {this.state.error?.message || "发生了未知错误"}
+              {this.state.error?.message || i18n.t("errorBoundary.unknown")}
             </p>
             <button
               onClick={this.handleReload}
               className="px-4 py-2 text-white rounded text-sm font-medium"
               style={{ background: "var(--color-primary)" }}
             >
-              重新加载
+              {i18n.t("errorBoundary.reload")}
             </button>
           </div>
         </div>

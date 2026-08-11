@@ -41,6 +41,9 @@ test("switches and persists the interface language", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
   await expect(page.getByText("DTCloud Coding Agent")).toBeVisible();
   await expect(page.getByPlaceholder("Describe what you need; press Enter to send")).toBeEnabled();
+  await page.getByRole("button", { name: "Sessions" }).click();
+  await expect(page.getByText("Sessions (0)")).toBeVisible();
+  await expect(page.getByText("No active sessions")).toBeVisible();
 });
 
 test("has no detectable WCAG A or AA violations", async ({ page }) => {

@@ -1,3 +1,5 @@
+import i18n from "../i18n";
+
 export function renderMarkdown(raw: string): string {
   const codeBlocks: string[] = [];
 
@@ -14,7 +16,7 @@ export function renderMarkdown(raw: string): string {
     // attribute encoder side.
     codeBlocks.push(
       `<div class="md-code-wrap" data-code-block="${idx}">` +
-        `<button class="md-code-copy" type="button" aria-label="复制代码">复制</button>` +
+        `<button class="md-code-copy" type="button" aria-label="${i18n.t("markdown.copyCode")}">${i18n.t("markdown.copy")}</button>` +
         `<pre class="md-pre" data-code="${escaped}"><code>${escaped}</code></pre>` +
         `</div>`
     );

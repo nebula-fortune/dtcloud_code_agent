@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { fetchMode, newSession } from "../lib/api";
+import i18n from "../i18n";
 
 const STORAGE_KEY = "dtcode_session_id";
 
@@ -44,7 +45,7 @@ export function useSession() {
           } else {
             // 网络错误/5xx/超时：多半只是服务暂未就绪 → 保留 sessionId
             // 退避重试；绝不能新建会话，否则旧会话在 UI 上"丢失"。
-            setError("无法连接本地服务");
+            setError(i18n.t("runtime.connectFailed"));
             setConnectionState("offline");
             setRetry((r) => r + 1);
           }
@@ -61,7 +62,7 @@ export function useSession() {
         setRetry(0);
       } catch {
         if (!cancelled) {
-          setError("无法连接本地服务");
+          setError(i18n.t("runtime.connectFailed"));
           setConnectionState("offline");
           setRetry((r) => r + 1);
         }
@@ -83,7 +84,7 @@ export function useSession() {
       setRetry(0);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "新建会话失败");
+      setError(e instanceof Error ? e.message : i18n.t("runtime.newSessionFailed"));
       setConnectionState("offline");
       return false;
     }

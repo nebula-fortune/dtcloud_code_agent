@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState, useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import type { Message } from "../../types";
 import { renderMarkdown } from "../../lib/markdown";
 import { Icon } from "../common/Icons";
@@ -24,6 +25,7 @@ interface Props {
  * `content` are the only fields we render, keying on those is enough.
  */
 function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
+  const { t } = useTranslation();
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
   // Ref to the markdown container so we can attach a single delegated
@@ -113,8 +115,8 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
           type="button"
           onClick={() => onBranch(branchSeq)}
           disabled={branching}
-          aria-label={branching ? "正在创建分支" : "从此处分支"}
-          title={branching ? "正在创建分支" : "从此处分支"}
+          aria-label={t(branching ? "message.branching" : "message.branch")}
+          title={t(branching ? "message.branching" : "message.branch")}
           className="msg-action-btn"
         >
           <Icon name={branching ? "loading" : "branch"} size={12} className={branching ? "animate-spin" : ""} />
@@ -123,8 +125,8 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
       <button
         type="button"
         onClick={handleCopy}
-        aria-label={copied ? "已复制" : "复制消息"}
-        title={copied ? "已复制" : "复制消息"}
+        aria-label={t(copied ? "message.copied" : "message.copy")}
+        title={t(copied ? "message.copied" : "message.copy")}
         className={`msg-action-btn ${copied ? "copied" : ""}`}
       >
         <Icon name={copied ? "check" : "copy"} size={12} />
@@ -147,7 +149,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
     <article className={`msg-bubble border-b border-border-1/70 py-4 ${isUser ? "bg-surface-2/55" : "bg-base"}`}>
       <div className="relative mx-auto w-full max-w-3xl px-4">
         <div className={`mb-2 text-[11px] font-semibold ${isUser ? "text-brand" : "text-content-3"}`}>
-          {isUser ? "你" : "智能体"}
+          {t(isUser ? "message.you" : "message.agent")}
         </div>
         {actions}
         {isUser ? (
