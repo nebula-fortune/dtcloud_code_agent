@@ -207,19 +207,19 @@ export function App() {
             <button className="mobile-sidebar-backdrop" onClick={collapseSidebar} aria-label="关闭侧边栏" />
             <aside
               key={`${sidebar.mode}:${sidebar.panel}`}
-              className="web-sidebar w-60 bg-surface border-r border-border-1 shrink-0 flex flex-col overflow-hidden"
+              className="web-sidebar flex w-60 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface"
               aria-label="侧边栏"
             >
-              <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
-                <span className="text-xs font-semibold uppercase tracking-wide text-content-3">
+              <div className="flex h-9 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">
+                <span className="text-xs font-semibold text-content-2">
                   {PANEL_TITLES[sidebar.panel]}
                 </span>
                 <button
                   onClick={collapseSidebar}
-                  className="text-muted hover:text-content transition-colors text-xs"
+                  className="grid h-7 w-7 place-items-center rounded text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
                   aria-label="关闭侧边栏"
                 >
-                  ✕
+                  <span aria-hidden="true">×</span>
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto">

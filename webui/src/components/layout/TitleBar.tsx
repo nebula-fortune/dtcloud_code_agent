@@ -14,17 +14,17 @@ interface TitleBarProps {
 
 export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, modeBusy = false, sidebarVisible, onToggleSidebar }: TitleBarProps) {
   return (
-    <header className="flex items-center gap-3 px-4 h-12 bg-surface-2 border-b border-border shrink-0 select-none">
+    <header className="flex h-11 shrink-0 select-none items-center gap-3 border-b border-border-1 bg-surface px-3">
       {/* Sidebar toggle (mirrors Ctrl+B) — gives mouse users a visible entry point. */}
       <button
         onClick={onToggleSidebar}
-        title="切换侧边栏状态 (Ctrl+B)"
+        title="切换侧边栏"
         aria-label="切换侧边栏状态"
         aria-pressed={sidebarVisible}
-        className={`p-1.5 rounded transition-colors ${
+        className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
           sidebarVisible
-            ? "text-content bg-surface-3 hover:bg-surface"
-            : "text-muted hover:text-content hover:bg-surface-3"
+            ? "bg-surface-3 text-content-1"
+            : "text-content-3 hover:bg-surface-3 hover:text-content-1"
         }`}
       >
         <Icon name="panelLeft" size={18} />
@@ -32,27 +32,23 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
 
       {/* Logo */}
       <div className="flex items-center gap-2 shrink-0">
-        <div
-          className="w-7 h-7 rounded flex items-center justify-center text-white font-bold text-sm"
-          style={{ background: "var(--color-primary)" }}
-        >
+        <div className="flex h-6 w-6 items-center justify-center rounded-md border border-border-1 bg-base text-xs font-semibold text-brand">
           D
         </div>
-        <span className="text-sm font-bold text-content">DTCloud 编程智能体</span>
+        <span className="text-sm font-semibold text-content-1">DTCloud 编程智能体</span>
       </div>
 
       {/* Mode toggle */}
-      <div className="flex items-center gap-0.5 bg-base rounded p-0.5 ml-2">
+      <div className="ml-1 flex items-center gap-0.5 rounded-md border border-border-1 bg-base p-0.5" role="group" aria-label="智能体模式">
         <button
           onClick={() => onModeChange("build")}
           disabled={modeBusy}
           aria-pressed={mode === "build"}
-          className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+          className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
             mode === "build"
-              ? "text-white"
-              : "text-muted hover:text-content"
+              ? "bg-surface-3 text-content-1"
+              : "text-content-3 hover:text-content-1"
           }`}
-          style={mode === "build" ? { background: "var(--color-success)" } : undefined}
         >
           Build
         </button>
@@ -60,12 +56,11 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
           onClick={() => onModeChange("plan")}
           disabled={modeBusy}
           aria-pressed={mode === "plan"}
-          className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+          className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
             mode === "plan"
-              ? "text-white"
-              : "text-muted hover:text-content"
+              ? "bg-surface-3 text-content-1"
+              : "text-content-3 hover:text-content-1"
           }`}
-          style={mode === "plan" ? { background: "var(--color-warning)" } : undefined}
         >
           Plan
         </button>
@@ -73,7 +68,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
 
       {/* Model badge */}
       {model && (
-        <span className="text-xs px-2 py-0.5 rounded bg-surface-3 text-muted shrink-0">
+        <span className="shrink-0 rounded border border-border-1 bg-base px-2 py-0.5 font-mono text-[11px] text-content-3">
           {model}
         </span>
       )}
@@ -81,7 +76,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       {/* Theme toggle */}
       <button
         onClick={onThemeToggle}
-        className="ml-auto p-1.5 rounded text-muted hover:text-content hover:bg-surface-3 transition-colors"
+        className="ml-auto grid h-8 w-8 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
         title="切换主题"
         aria-label="切换主题"
       >

@@ -11,6 +11,10 @@ export default {
           light: "var(--color-brand-light)",
           subtle: "var(--color-brand-subtle)",
         },
+        primary: {
+          DEFAULT: "var(--color-brand)",
+          light: "var(--color-brand-light)",
+        },
         success: "var(--color-success)",
         warning: "var(--color-warning)",
         danger: "var(--color-danger)",
@@ -21,16 +25,19 @@ export default {
         "surface-3": "var(--bg-surface-3)",
         "surface-4": "var(--bg-surface-4)",
         border: {
+          DEFAULT: "var(--border-1)",
           1: "var(--border-1)",
           2: "var(--border-2)",
           3: "var(--border-3)",
         },
         content: {
+          DEFAULT: "var(--content-1)",
           1: "var(--content-1)",
           2: "var(--content-2)",
           3: "var(--content-3)",
           4: "var(--content-4)",
         },
+        muted: "var(--content-3)",
       },
       fontSize: {
         xs: ["0.6875rem", { lineHeight: "1.25" }],

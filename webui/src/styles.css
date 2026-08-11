@@ -10,7 +10,13 @@ body {
   font-family: var(--font-sans);
   background: var(--bg-base);
   color: var(--content-1);
+  font-size: 14px;
+  line-height: 1.45;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
 }
+button, input, textarea, select { font: inherit; }
 .mobile-sidebar-backdrop { display: none; }
 .mobile-activity-bar { display: none; }
 .mobile-more-backdrop, .mobile-more-sheet { display: none; }
@@ -307,7 +313,7 @@ button {
 }
 
 /* ── Focus ring ── */
-*:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }
+*:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-brand) 72%, white); outline-offset: 1px; }
 
 /* ── Shimmer ── */
 @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
@@ -323,7 +329,7 @@ button {
 /* ── Light theme overrides ── */
 [data-theme="light"] .md-content code { background: var(--bg-surface-3); }
 [data-theme="light"] .md-content pre { background: var(--bg-surface-2); border-color: var(--border-1); }
-[data-theme="light"] .md-content blockquote { background: rgba(113, 99, 224, 0.06); }
+[data-theme="light"] .md-content blockquote { background: var(--color-brand-subtle); }
 
 /* ── Responsive ── */
 @media (max-width: 768px) {

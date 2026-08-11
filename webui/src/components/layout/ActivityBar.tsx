@@ -75,7 +75,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
 
   return (
     <>
-    <nav className="desktop-activity-bar w-12 bg-surface-2 border-r border-border flex flex-col items-center py-2 gap-1 shrink-0" aria-label="功能导航">
+    <nav className="desktop-activity-bar flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border-1 bg-base py-2" aria-label="功能导航">
       {PANEL_GROUPS.map((group, groupIndex) => (
         <div key={groupIndex} className="flex w-full flex-col items-center gap-1">
           {groupIndex > 0 && <div className="my-1 h-px w-5 bg-border-1" />}
@@ -88,19 +88,18 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
             title={panel.label}
             aria-label={panel.label}
             aria-pressed={isActive}
-            className={`relative w-12 h-12 flex items-center justify-center rounded transition-colors ${
+            className={`relative grid h-10 w-10 place-items-center rounded-md transition-colors ${
               isActive
-                ? "text-content bg-surface-3"
-                : "text-muted hover:text-content hover:bg-surface-3"
+                ? "bg-brand-subtle text-brand"
+                : "text-content-3 hover:bg-surface-2 hover:text-content-1"
             }`}
           >
             {isActive && (
               <span
-                className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r"
-                style={{ background: "var(--color-primary)" }}
+                className="absolute bottom-2 left-0 top-2 w-0.5 rounded-r bg-brand"
               />
             )}
-            <Icon name={panel.icon} size={24} />
+            <Icon name={panel.icon} size={19} />
           </button>
         );
           })}
