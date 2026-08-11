@@ -294,8 +294,7 @@ mod tests {
     fn build_system_prompt_dedupes_identical_layers() {
         // If global and workspace have identical content, inject only once.
         let body = "same content both places".to_string();
-        let prompt =
-            build_system_prompt_from("BASE", Some(body.clone()), None, Some(body.clone()));
+        let prompt = build_system_prompt_from("BASE", Some(body.clone()), None, Some(body.clone()));
         let count = prompt.matches(&body).count();
         assert_eq!(count, 1, "duplicate body should inject once, got {count}");
     }

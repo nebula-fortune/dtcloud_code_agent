@@ -122,7 +122,10 @@ const MAX_TIMEOUT_SECONDS: u64 = 600;
 
 /// 钳制模型传入的 timeout：返回 `(生效值, 是否被钳)`。
 fn clamp_timeout(requested: u64) -> (u64, bool) {
-    (requested.min(MAX_TIMEOUT_SECONDS), requested > MAX_TIMEOUT_SECONDS)
+    (
+        requested.min(MAX_TIMEOUT_SECONDS),
+        requested > MAX_TIMEOUT_SECONDS,
+    )
 }
 
 /// Resolve and validate the optional `workdir`: canonicalize (collapses

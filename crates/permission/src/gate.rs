@@ -534,7 +534,10 @@ mod tests {
             amendment_rule("bash", "npm test && npm run build"),
             "Bash(npm test && npm run build)"
         );
-        assert_eq!(amendment_rule("bash", "git diff | grep foo"), "Bash(git diff | grep foo)");
+        assert_eq!(
+            amendment_rule("bash", "git diff | grep foo"),
+            "Bash(git diff | grep foo)"
+        );
     }
 
     /// compound bash 选"会话允许"后，本会话内再次执行**完全相同**的命令
@@ -555,15 +558,23 @@ mod tests {
         let gate = Gate::with_approver(policy("ask"), Some(approver));
 
         // 第一次：弹窗并批准（approver 被调一次）。
-        gate.check("bash", false, &serde_json::json!({ "command": "npm test && npm run build" }))
-            .await
-            .expect("first approval ok");
+        gate.check(
+            "bash",
+            false,
+            &serde_json::json!({ "command": "npm test && npm run build" }),
+        )
+        .await
+        .expect("first approval ok");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         // 第二次：完全相同的命令 → exact grant 命中，approver 不应再被调。
-        gate.check("bash", false, &serde_json::json!({ "command": "npm test && npm run build" }))
-            .await
-            .expect("repeated compound cmd must be session-granted");
+        gate.check(
+            "bash",
+            false,
+            &serde_json::json!({ "command": "npm test && npm run build" }),
+        )
+        .await
+        .expect("repeated compound cmd must be session-granted");
         assert_eq!(
             calls.load(Ordering::SeqCst),
             1,
@@ -572,7 +583,11 @@ mod tests {
 
         // 第三次：不同的 compound 命令 → 仍要弹窗（exact grant 不做前缀泛化）。
         let _ = gate
-            .check("bash", false, &serde_json::json!({ "command": "npm test && echo done" }))
+            .check(
+                "bash",
+                false,
+                &serde_json::json!({ "command": "npm test && echo done" }),
+            )
             .await;
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -593,9 +608,13 @@ mod tests {
         .with_persist_hook(Arc::new(move |rule: &str| {
             c2.lock().unwrap().push(rule.to_string());
         }));
-        gate.check("bash", false, &serde_json::json!({ "command": "make build && make test" }))
-            .await
-            .expect("approved");
+        gate.check(
+            "bash",
+            false,
+            &serde_json::json!({ "command": "make build && make test" }),
+        )
+        .await
+        .expect("approved");
         let rules = captured.lock().unwrap();
         assert_eq!(rules.len(), 1);
         // 精确规则，不能是 `Bash(make build && make test:*)`。
@@ -619,9 +638,13 @@ mod tests {
             })),
         );
         // 完全匹配精确规则 → 直接 Allow，approver 不被调。
-        gate.check("bash", false, &serde_json::json!({ "command": "make build && make test" }))
-            .await
-            .expect("exact allow rule must not downgrade to Ask");
+        gate.check(
+            "bash",
+            false,
+            &serde_json::json!({ "command": "make build && make test" }),
+        )
+        .await
+        .expect("exact allow rule must not downgrade to Ask");
     }
 
     /// 精确规则 `Bash(a && b)` 绝不能匹配 `a && evil`（prefix/归一化逃逸）。

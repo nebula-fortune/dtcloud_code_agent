@@ -529,12 +529,8 @@ pub fn load_session_with_seq(id: &str) -> std::io::Result<Vec<StoredMessage>> {
 
 /// 按持久化顺序加载会话中的全部消息。
 pub fn load_session(id: &str) -> std::io::Result<Vec<Message>> {
-    load_session_with_seq(id).map(|messages| {
-        messages
-            .into_iter()
-            .map(|stored| stored.message)
-            .collect()
-    })
+    load_session_with_seq(id)
+        .map(|messages| messages.into_iter().map(|stored| stored.message).collect())
 }
 
 /// 从指定持久化消息创建独立会话，原会话保持不变。
@@ -585,10 +581,9 @@ pub fn branch_session(source_id: &str, through_seq: i64) -> std::io::Result<Stri
         Ok(())
     })
     .map_err(|error| match error.downcast_ref::<rusqlite::Error>() {
-        Some(rusqlite::Error::QueryReturnedNoRows) => std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "源会话或分支消息不存在",
-        ),
+        Some(rusqlite::Error::QueryReturnedNoRows) => {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "源会话或分支消息不存在")
+        }
         Some(rusqlite::Error::InvalidQuery) => std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "只能从完整的用户消息或助手回复创建分支",

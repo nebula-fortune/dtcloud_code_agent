@@ -252,17 +252,15 @@ pub struct UserPromptHookSpecific {
     additional_context: Option<String>,
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::UserPromptSubmitOutput;
 
     #[test]
     fn additional_context_new_layout() {
-        let out: UserPromptSubmitOutput = serde_json::from_str(
-            r#"{"hookSpecificOutput": {"additionalContext": "new ctx"}}"#,
-        )
-        .unwrap();
+        let out: UserPromptSubmitOutput =
+            serde_json::from_str(r#"{"hookSpecificOutput": {"additionalContext": "new ctx"}}"#)
+                .unwrap();
         assert_eq!(out.additional_context().as_deref(), Some("new ctx"));
     }
 

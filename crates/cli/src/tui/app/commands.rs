@@ -20,8 +20,7 @@ pub(crate) enum InputFlow {
 /// git 工作流命令（/undo /diff /changes /discard）的守卫条件，
 /// 与原巨型函数中的 `if` 完全一致（注意 `&&` 优先于 `||`）。
 fn is_git_command(user_input: &str) -> bool {
-    user_input.starts_with('/')
-        && matches!(user_input, "/undo" | "/diff" | "/changes" | "/discard")
+    user_input.starts_with('/') && matches!(user_input, "/undo" | "/diff" | "/changes" | "/discard")
         || user_input.starts_with("/discard ")
 }
 
@@ -145,9 +144,7 @@ impl TuiRuntime {
     async fn cmd_local_shell(&mut self, cmd: &str) {
         let cmd = cmd.trim();
         if !cmd.is_empty() {
-            self.app
-                .entries
-                .push(ChatEntry::System(format!("$ {cmd}")));
+            self.app.entries.push(ChatEntry::System(format!("$ {cmd}")));
             match tokio::process::Command::new("sh")
                 .arg("-c")
                 .arg(cmd)
@@ -195,8 +192,7 @@ impl TuiRuntime {
             "status" => self.app.sidebar_mode, // 不切换,只显示当前状态
             _ => {
                 self.app.entries.push(ChatEntry::System(
-                    "\x1b[33m用法: /sidebar [full|compact|hidden|toggle|status]\x1b[0m"
-                        .to_string(),
+                    "\x1b[33m用法: /sidebar [full|compact|hidden|toggle|status]\x1b[0m".to_string(),
                 ));
                 return;
             }
@@ -560,10 +556,9 @@ impl TuiRuntime {
                     let path = std::path::PathBuf::from(arg);
                     match wf_opt {
                         Some(wf) => {
-                            let res =
-                                tokio::task::spawn_blocking(move || wf.discard_file(&path))
-                                    .await
-                                    .unwrap_or_else(|e| Err(e.to_string()));
+                            let res = tokio::task::spawn_blocking(move || wf.discard_file(&path))
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()));
                             match res {
                                 Ok(msg) => msg,
                                 Err(e) => format!("[discard failed: {e}]"),
@@ -592,7 +587,10 @@ impl TuiRuntime {
             "/cost" => {
                 let (p, c) = self.agent.token_usage();
                 let total = p + c;
-                format!("Token 使用: {} prompt + {} completion = {} 总计", p, c, total)
+                format!(
+                    "Token 使用: {} prompt + {} completion = {} 总计",
+                    p, c, total
+                )
             }
             s if s == "/context" || s == "/compact" => {
                 if s == "/compact" {
@@ -623,8 +621,7 @@ impl TuiRuntime {
                 if sessions.is_empty() {
                     "没有保存的会话。".to_string()
                 } else {
-                    let mut msg =
-                        format!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
+                    let mut msg = format!("\x1b[1m已保存的会话 ({}):\x1b[0m", sessions.len());
                     for s in &sessions {
                         let title = if s.title.is_empty() {
                             &s.preview
@@ -829,7 +826,9 @@ impl TuiRuntime {
         let ql = Arc::clone(&self.quota_log);
         tokio::spawn(async move {
             let mut da = build_background_agent(provider, registry, qc, ql, task);
-            let _ = da.run("Distill recent workflows and package high-confidence patterns as skills.").await;
+            let _ = da
+                .run("Distill recent workflows and package high-confidence patterns as skills.")
+                .await;
         });
         "已启动 distill (后台运行)".to_string()
     }
@@ -853,8 +852,7 @@ impl TuiRuntime {
             let prompt_owned = prompt.to_string();
             let prompt_display = prompt_owned.clone();
             tokio::spawn(async move {
-                let mut ba =
-                    build_background_agent(provider, registry, qc, ql, String::new());
+                let mut ba = build_background_agent(provider, registry, qc, ql, String::new());
                 let _ = ba.run(&prompt_owned).await;
             });
             format!("已启动后台任务: {prompt_display}")
@@ -865,7 +863,9 @@ impl TuiRuntime {
         let rest = s.strip_prefix("/plugin").unwrap_or("").trim();
         let mut parts = rest.split_whitespace();
         match parts.next().unwrap_or("") {
-            "" => "用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string(),
+            "" => {
+                "用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string()
+            }
             "install" => {
                 let url = parts.next().unwrap_or("");
                 if url.is_empty() {
@@ -877,15 +877,17 @@ impl TuiRuntime {
                     }
                 }
             }
-            "list" => {
-                match dtcloud_code_core::plugin_install::list_installed() {
-                    Ok(list) if list.is_empty() =>
-                        "没有已安装的插件。".to_string(),
-                    Ok(list) =>
-                        format!("已安装插件:\n{}", list.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join("\n")),
-                    Err(e) => format!("列出插件失败: {e}"),
-                }
-            }
+            "list" => match dtcloud_code_core::plugin_install::list_installed() {
+                Ok(list) if list.is_empty() => "没有已安装的插件。".to_string(),
+                Ok(list) => format!(
+                    "已安装插件:\n{}",
+                    list.iter()
+                        .map(|(n, _)| n.clone())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ),
+                Err(e) => format!("列出插件失败: {e}"),
+            },
             "remove" => {
                 let name = parts.next().unwrap_or("");
                 if name.is_empty() {
@@ -898,7 +900,10 @@ impl TuiRuntime {
                     }
                 }
             }
-            _ => "未知子命令。用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string(),
+            _ => {
+                "未知子命令。用法: /plugin install <git-url> | /plugin list | /plugin remove <name>"
+                    .to_string()
+            }
         }
     }
 

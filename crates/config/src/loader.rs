@@ -226,7 +226,12 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             "openai",
             "https://api.moonshot.cn/v1",
             "moonshot-v1-8k",
-            &["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-k2"],
+            &[
+                "moonshot-v1-8k",
+                "moonshot-v1-32k",
+                "moonshot-v1-128k",
+                "kimi-k2",
+            ],
             "MOONSHOT_API_KEY",
             131_072,
         ),

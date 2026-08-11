@@ -156,9 +156,9 @@ impl TuiRuntime {
                 // auto-distill is disabled in config; only surface the
                 // interval-driven skips so users can see why it's silent.
                 if !reason.contains("auto disabled") {
-                    self.app
-                        .entries
-                        .push(ChatEntry::System(format!("[auto-distill skipped: {reason}]")));
+                    self.app.entries.push(ChatEntry::System(format!(
+                        "[auto-distill skipped: {reason}]"
+                    )));
                 }
             }
         }
@@ -465,8 +465,7 @@ impl TuiRuntime {
     /// 面板打开时 Esc 保留「关面板」语义（面板键在 turn 结束后由主循环
     /// 消费），此时只有 Ctrl-C 取消，避免误杀 turn。
     fn is_cancel_key(key: &KeyEvent, esc_closes_panel: bool) -> bool {
-        if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c'))
-        {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c')) {
             return true;
         }
         matches!(key.code, KeyCode::Esc) && !esc_closes_panel
@@ -622,11 +621,11 @@ impl TuiRuntime {
         let cached_tokens = streamed
             .as_ref()
             .map_or_else(|| cache1.saturating_sub(cache0), |s| s.cached_tokens);
-        let cached_pct = if prompt_tokens == 0 {
-            0
-        } else {
-            (cached_tokens.saturating_mul(100) / prompt_tokens).min(100) as u8
-        };
+        let cached_pct = cached_tokens
+            .saturating_mul(100)
+            .checked_div(prompt_tokens)
+            .unwrap_or(0)
+            .min(100) as u8;
         self.app.entries.push(ChatEntry::Summary {
             rounds,
             tools,

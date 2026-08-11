@@ -17,8 +17,8 @@
 //! Disk/TUI keep raw bytes — this function is the only cleaning point.
 
 use dtcloud_code_core::util::redact_secrets;
-use std::sync::LazyLock;
 use regex::Regex;
+use std::sync::LazyLock;
 
 // ----- L0: ANSI / control-byte stripping -----
 
@@ -26,8 +26,9 @@ use regex::Regex;
 static ANSI_CSI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("invalid ANSI_CSI regex"));
 /// OSC sequences: `ESC] ... BEL` or `ESC] ... ESC\`.
-static ANSI_OSC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("invalid ANSI_OSC regex"));
+static ANSI_OSC: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("invalid ANSI_OSC regex")
+});
 /// DCS/SOS/PM/APC sequences (span newlines).
 static ANSI_DCS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\x1b[PX^_][\s\S]*?\x1b\\").expect("invalid ANSI_DCS regex"));

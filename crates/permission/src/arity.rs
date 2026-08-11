@@ -18,8 +18,8 @@
 //! - `python script.py`         → `python`        (not in table → first token fallback)
 //! - `cargo build --release`    → `cargo build`   (cargo has arity 2)
 
-use std::sync::LazyLock;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// The arity table. Maps a command-prefix string to the number of **real
 /// tokens** that define the command (flags excluded).

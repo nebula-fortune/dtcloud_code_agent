@@ -3,11 +3,11 @@
 use crate::error::Result;
 use crate::message::{Message, ToolCall};
 use async_trait::async_trait;
-use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 

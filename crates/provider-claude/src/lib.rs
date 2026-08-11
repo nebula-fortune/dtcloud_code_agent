@@ -13,11 +13,11 @@
 use std::time::Duration;
 
 use dtcloud_code_core::error::{CoreError, Result};
-use dtcloud_code_core::util::base64_encode;
 use dtcloud_code_core::message::{Message, Role};
 use dtcloud_code_core::provider::{
     strip_model_date_suffix, Chunk, Provider, ProviderConfig, Request,
 };
+use dtcloud_code_core::util::base64_encode;
 // redact_secrets 已下沉到 provider_error_classify，本文件不再直接调用。
 use reqwest::Client;
 

@@ -1,7 +1,7 @@
 //! Bash safety: detect shell operator injection in prefix-approved commands.
 
-use std::sync::LazyLock;
 use regex::Regex;
+use std::sync::LazyLock;
 
 /// Shell operators that should not appear in a prefix-approved command.
 const SHELL_OPERATORS: &[&str] = &[

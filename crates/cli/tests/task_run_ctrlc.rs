@@ -82,10 +82,7 @@ api_key_env = ""
             let _ = child.kill();
             let _ = child.wait();
             let stderr = stderr_reader.join().unwrap();
-            panic!(
-                "task-run did not exit after Ctrl-C; stderr: {}",
-                stderr
-            );
+            panic!("task-run did not exit after Ctrl-C; stderr: {}", stderr);
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -94,7 +91,10 @@ api_key_env = ""
         stderr.contains("任务取消信号已接收"),
         "task-run 未确认取消信号: {stderr}"
     );
-    assert!(!stderr.contains("panicked at"), "task-run panicked: {stderr}");
+    assert!(
+        !stderr.contains("panicked at"),
+        "task-run panicked: {stderr}"
+    );
     assert!(
         !config_dir.join(".last-self-update-check").exists(),
         "task-run 不应触发后台自更新检查"

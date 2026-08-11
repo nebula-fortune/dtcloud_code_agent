@@ -32,7 +32,8 @@ pub fn home_dir() -> Option<PathBuf> {
 pub(super) fn home_dir_from(
     home: Option<&std::ffi::OsStr>,
     userprofile: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {    if let Some(h) = home {
+) -> Option<PathBuf> {
+    if let Some(h) = home {
         if !h.is_empty() {
             return Some(PathBuf::from(h));
         }

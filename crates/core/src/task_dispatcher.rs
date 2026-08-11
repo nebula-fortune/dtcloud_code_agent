@@ -263,10 +263,10 @@ impl TaskWatcher {
         // an event and cross-process subagents would wait out the timeout.
         tokio::task::spawn_blocking(move || {
             let _watcher = watcher; // keep alive for the lifetime of this loop
-            // recv_timeout + is_closed：`TaskWatcher`（即 event_rx）被 drop 后
-            // 本线程必须在有限时间内退出——tokio runtime drop 会等待 blocking
-            // 线程池，死循环会挂死测试进程，且每个用完的 watcher 都泄漏一个
-            // 永久阻塞的线程。
+                                    // recv_timeout + is_closed：`TaskWatcher`（即 event_rx）被 drop 后
+                                    // 本线程必须在有限时间内退出——tokio runtime drop 会等待 blocking
+                                    // 线程池，死循环会挂死测试进程，且每个用完的 watcher 都泄漏一个
+                                    // 永久阻塞的线程。
             loop {
                 match notify_rx.recv_timeout(std::time::Duration::from_millis(500)) {
                     Ok(event) => {

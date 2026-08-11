@@ -13,8 +13,8 @@
 //! 显式 AllowOnce/AllowSession/AllowAlways（每次都要决定，prompt-injection
 //! 不能借此一次提权永久生效）。
 
-use std::sync::LazyLock;
 use regex::Regex;
+use std::sync::LazyLock;
 
 /// 危险模式命中后返回的简短原因（用于 log + prompt 文案）。
 #[derive(Debug, Clone, PartialEq, Eq)]

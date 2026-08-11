@@ -3,11 +3,11 @@
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// Cached call-extraction regex (see `trace_callers` for rationale).
 static CALL_RE: LazyLock<Regex> =

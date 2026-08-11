@@ -76,10 +76,7 @@ pub struct AppState {
     pub modes: Arc<AsyncMutex<HashMap<String, String>>>,
 }
 
-async fn prune_session_modes(
-    modes: &AsyncMutex<HashMap<String, String>>,
-    active_ids: &[String],
-) {
+async fn prune_session_modes(modes: &AsyncMutex<HashMap<String, String>>, active_ids: &[String]) {
     let active: std::collections::HashSet<&str> = active_ids.iter().map(String::as_str).collect();
     let mut modes = modes.lock().await;
     modes.retain(|sid, _| active.contains(sid.as_str()));
@@ -188,15 +185,22 @@ async fn branch_session_handler(
             std::io::ErrorKind::InvalidInput => axum::http::StatusCode::BAD_REQUEST,
             _ => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (status, axum::Json(serde_json::json!({ "error": error.to_string() })))
-    })?;
-
-    state.manager.get_or_create(&target_id).await.map_err(|error| {
         (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            status,
             axum::Json(serde_json::json!({ "error": error.to_string() })),
         )
     })?;
+
+    state
+        .manager
+        .get_or_create(&target_id)
+        .await
+        .map_err(|error| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({ "error": error.to_string() })),
+            )
+        })?;
     let source_mode = state.modes.lock().await.get(&source_id).cloned();
     if let Some(mode) = source_mode {
         state.modes.lock().await.insert(target_id.clone(), mode);
@@ -920,16 +924,19 @@ async fn list_sessions_handler(
         .collect();
     for (id, runtime) in runtime_by_id {
         if !persisted_ids.contains(&id) {
-            sessions.insert(0, serde_json::json!({
-                "id": id,
-                "task_summary": "新会话",
-                "status": runtime.status,
-                "model": runtime.model,
-                "updated_at": "",
-                "message_count": 0,
-                "turn_count": 0,
-                "recovery_point": "尚未发送消息",
-            }));
+            sessions.insert(
+                0,
+                serde_json::json!({
+                    "id": id,
+                    "task_summary": "新会话",
+                    "status": runtime.status,
+                    "model": runtime.model,
+                    "updated_at": "",
+                    "message_count": 0,
+                    "turn_count": 0,
+                    "recovery_point": "尚未发送消息",
+                }),
+            );
         }
     }
     axum::Json(serde_json::json!({ "sessions": sessions }))

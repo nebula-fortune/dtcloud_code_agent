@@ -172,8 +172,7 @@ pub struct AgentAssembly<'a> {
     pub sandbox_mode: dtcloud_code_permission::SandboxMode,
     /// 预构建 gate 覆盖（TUI 的 `TuiApprover` 交互 gate）。`Some(gate_opt)` 时
     /// 直接使用、跳过内置的非交互 gate 构造；`None` = 走 [`build_permission_gate`]。
-    pub gate_override:
-        Option<Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>>>,
+    pub gate_override: Option<Option<std::sync::Arc<dyn dtcloud_code_core::agent::PermissionGate>>>,
     /// 预构建文件沙箱覆盖（TUI 从 `TuiConfig` 带入已构建实例）。
     pub sandbox_override:
         Option<Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>>>,
@@ -232,7 +231,8 @@ pub fn assemble_agent(
     agent_config: dtcloud_code_core::agent::AgentConfig,
     assembly: AgentAssembly<'_>,
 ) -> dtcloud_code_core::agent::Agent {
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
+    let mut agent =
+        dtcloud_code_core::agent::Agent::new(provider.clone(), registry.clone(), agent_config);
     let gate = match assembly.gate_override {
         Some(gate) => gate,
         None => build_permission_gate(

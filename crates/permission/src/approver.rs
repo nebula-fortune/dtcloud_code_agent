@@ -139,8 +139,7 @@ impl SessionGrants {
     /// Check if a subject is exact-granted for this session (compound bash).
     #[must_use]
     pub fn is_exact_granted(&self, subject: &str) -> bool {
-        !subject.is_empty()
-            && self.allowed_exact_subjects.iter().any(|g| g == subject)
+        !subject.is_empty() && self.allowed_exact_subjects.iter().any(|g| g == subject)
     }
 
     /// Check if a tool+subject is session-granted.

@@ -83,7 +83,10 @@ pub fn retry_backoff_ms(attempt: u32) -> u64 {
 ///
 /// 重试前显式 `drop(r)` 释放响应体，让底层连接能被下一次尝试复用
 /// （两个 provider 统一此行为）。
-pub async fn send_with_retries<F, Fut>(provider_name: &str, mut send: F) -> Result<reqwest::Response>
+pub async fn send_with_retries<F, Fut>(
+    provider_name: &str,
+    mut send: F,
+) -> Result<reqwest::Response>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = std::result::Result<reqwest::Response, reqwest::Error>>,
@@ -245,10 +248,7 @@ mod tests {
     fn retryable_statuses() {
         for code in [429u16, 408, 500, 502, 503, 504, 599] {
             let status = reqwest::StatusCode::from_u16(code).unwrap();
-            assert!(
-                is_retryable_status(status),
-                "{code} should be retryable"
-            );
+            assert!(is_retryable_status(status), "{code} should be retryable");
         }
     }
 
@@ -310,12 +310,11 @@ mod tests {
         // 服务器发了 400 响应头但 body 流永不产出——`r.text()` 会挂住，
         // 超时后只靠状态码分类（400 无关键词 → BadRequest）。
         let err = send_with_retries("test-provider", move || {
-            let body = reqwest::Body::wrap_stream(
-                futures::stream::pending::<std::result::Result<Vec<u8>, reqwest::Error>>(),
-            );
-            let resp = reqwest::Response::from(
-                http::Response::builder().status(400).body(body).unwrap(),
-            );
+            let body = reqwest::Body::wrap_stream(futures::stream::pending::<
+                std::result::Result<Vec<u8>, reqwest::Error>,
+            >());
+            let resp =
+                reqwest::Response::from(http::Response::builder().status(400).body(body).unwrap());
             std::future::ready(Ok(resp))
         })
         .await
