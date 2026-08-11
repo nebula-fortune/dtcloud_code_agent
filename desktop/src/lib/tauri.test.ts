@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  minimize: vi.fn(),
+  toggleMaximize: vi.fn(),
+  close: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    minimize: mocks.minimize,
+    toggleMaximize: mocks.toggleMaximize,
+    close: mocks.close,
+  }),
+}));
+
+import {
+  RUNTIME_UNAVAILABLE_CODE,
+  onChatEvent,
+  onTerminalOutput,
+  tauriReadFile,
+  tauriRenameFile,
+  tauriTerminalCreate,
+  tauriTerminalKill,
+  tauriTerminalWrite,
+  windowClose,
+  windowMinimize,
+  windowToggleMaximize,
+} from "./tauri";
+
+function setRuntime(available: boolean) {
+  const host = window as unknown as { __TAURI_INTERNALS__?: unknown };
+  if (available) host.__TAURI_INTERNALS__ = {};
+  else delete host.__TAURI_INTERNALS__;
+}
+
+describe("Tauri adapter", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setRuntime(true);
+  });
+
+  it("rejects native commands consistently outside the desktop runtime", async () => {
+    setRuntime(false);
+    await expect(tauriReadFile("/tmp/a.txt")).rejects.toMatchObject({
+      code: RUNTIME_UNAVAILABLE_CODE,
+      message: "Tauri runtime unavailable",
+    });
+    await expect(onChatEvent(vi.fn())).rejects.toMatchObject({ code: RUNTIME_UNAVAILABLE_CODE });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(mocks.listen).not.toHaveBeenCalled();
+  });
+
+  it("maps file and terminal arguments to the native command contract", async () => {
+    mocks.invoke.mockResolvedValue(undefined);
+    await tauriRenameFile("old.txt", "new.txt");
+    await tauriTerminalCreate();
+    await tauriTerminalWrite(7, "pwd\n");
+    await tauriTerminalKill(7);
+
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "rename_file", { oldPath: "old.txt", newPath: "new.txt" });
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "terminal_create", { cwd: null });
+    expect(mocks.invoke).toHaveBeenNthCalledWith(3, "terminal_write", { id: 7, data: "pwd\n" });
+    expect(mocks.invoke).toHaveBeenNthCalledWith(4, "terminal_kill", { id: 7 });
+  });
+
+  it("preserves native command failures for the UI to display", async () => {
+    const failure = new Error("permission denied");
+    mocks.invoke.mockRejectedValueOnce(failure);
+    await expect(tauriReadFile("/root/secret")).rejects.toBe(failure);
+  });
+
+  it("unwraps event payloads and returns the native unsubscribe function", async () => {
+    const unsubscribe = vi.fn();
+    mocks.listen.mockImplementation(async (_name: string, callback: (event: { payload: unknown }) => void) => {
+      callback({ payload: { id: 3, data: "output" } });
+      return unsubscribe;
+    });
+    const handler = vi.fn();
+
+    await expect(onTerminalOutput(handler)).resolves.toBe(unsubscribe);
+    expect(mocks.listen).toHaveBeenCalledWith("terminal-output", expect.any(Function));
+    expect(handler).toHaveBeenCalledWith({ id: 3, data: "output" });
+  });
+
+  it("forwards window actions and does not swallow native failures", async () => {
+    mocks.minimize.mockResolvedValue(undefined);
+    mocks.toggleMaximize.mockResolvedValue(undefined);
+    const failure = new Error("window unavailable");
+    mocks.close.mockRejectedValue(failure);
+
+    await expect(windowMinimize()).resolves.toBeUndefined();
+    await expect(windowToggleMaximize()).resolves.toBeUndefined();
+    await expect(windowClose()).rejects.toBe(failure);
+  });
+});

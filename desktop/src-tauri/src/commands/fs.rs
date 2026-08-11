@@ -165,4 +165,54 @@ mod tests {
             .unwrap();
         assert_eq!(content, "你好，世界");
     }
+
+    #[tokio::test]
+    async fn list_directory_filters_hidden_and_build_entries_and_sorts_directories_first() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(tmp.path().join("z_dir")).unwrap();
+        std::fs::create_dir(tmp.path().join("node_modules")).unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "a").unwrap();
+        std::fs::write(tmp.path().join(".secret"), "hidden").unwrap();
+
+        let nodes = list_directory(tmp.path().to_string_lossy().to_string())
+            .await
+            .unwrap();
+        let names: Vec<_> = nodes.iter().map(|node| node.name.as_str()).collect();
+        assert_eq!(names, vec!["z_dir", "a.txt"]);
+        assert!(nodes[0].is_dir);
+    }
+
+    #[tokio::test]
+    async fn list_directory_and_read_file_report_invalid_paths() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let missing = tmp.path().join("missing").to_string_lossy().to_string();
+        let list_error = match list_directory(missing.clone()).await {
+            Ok(_) => panic!("缺失路径不应被当作目录"),
+            Err(error) => error,
+        };
+        assert!(list_error.contains("不是目录"));
+        assert!(read_file(missing).await.unwrap_err().contains("读取文件失败"));
+    }
+
+    #[tokio::test]
+    async fn write_rename_and_delete_cover_the_native_file_lifecycle() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let original = tmp.path().join("nested/original.txt");
+        let renamed = tmp.path().join("nested/renamed.txt");
+
+        write_file(original.to_string_lossy().to_string(), "content".into())
+            .await
+            .unwrap();
+        rename_file(
+            original.to_string_lossy().to_string(),
+            renamed.to_string_lossy().to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(read_file(renamed.to_string_lossy().to_string()).await.unwrap(), "content");
+        delete_file(tmp.path().join("nested").to_string_lossy().to_string())
+            .await
+            .unwrap();
+        assert!(!renamed.exists());
+    }
 }

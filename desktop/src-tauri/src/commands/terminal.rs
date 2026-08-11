@@ -165,6 +165,11 @@ mod tests {
         terminal_kill(u32::MAX).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn writing_unknown_terminal_is_idempotent() {
+        terminal_write(u32::MAX, "ignored".into()).await.unwrap();
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn terminal_kill_reaps_child_process() {
