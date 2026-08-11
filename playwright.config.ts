@@ -37,5 +37,29 @@ export default defineConfig({
       testMatch: /webui\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:4191" },
     },
+    {
+      name: "webui-mobile",
+      testMatch: /webui\.mobile\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: "http://127.0.0.1:4191",
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 1,
+        hasTouch: true,
+        isMobile: true,
+      },
+    },
+    {
+      name: "webui-tablet",
+      testMatch: /webui\.mobile\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: "http://127.0.0.1:4191",
+        viewport: { width: 768, height: 1024 },
+        deviceScaleFactor: 1,
+        hasTouch: true,
+        isMobile: true,
+      },
+    },
   ],
 });
