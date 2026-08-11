@@ -10,6 +10,7 @@ export {
   recordPerformanceMetric,
   type PerformanceMetric,
 } from "./lib/performanceMetrics";
+export { renderMarkdown, type MarkdownRenderOptions } from "./lib/markdown";
 export {
   TURN_STATUSES,
   isTurnActive,

@@ -15,9 +15,14 @@
     "./lib/fileReferences": "./src/lib/fileReferences.ts",
     "./lib/slashCommands": "./src/lib/slashCommands.ts",
     "./lib/performanceMetrics": "./src/lib/performanceMetrics.ts",
+    "./lib/markdown": "./src/lib/markdown.ts",
     "./types/turn": "./src/types/turn.ts"
   },
   "peerDependencies": {
     "react": "^18.0.0"
+  },
+  "dependencies": {
+    "dompurify": "^3.4.13",
+    "marked": "^18.0.9"
   }
 }

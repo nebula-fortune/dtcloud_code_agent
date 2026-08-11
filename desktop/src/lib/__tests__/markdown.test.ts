@@ -24,4 +24,17 @@ describe("renderMarkdown", () => {
     expect(html).toContain("<ul>");
     expect(html).toContain("<li>a</li>");
   });
+
+  it("支持嵌套列表和 GFM 表格", () => {
+    const html = renderMarkdown("- parent\n  - **child**\n\n| A | B |\n| - | - |\n| 1 | 2 |");
+    expect(html).toContain("<strong>child</strong>");
+    expect(html).toContain("<table>");
+  });
+
+  it("清除原始事件处理器和危险标签", () => {
+    const html = renderMarkdown('<img src=x onerror="alert(1)"> [bad](javascript:alert(1))');
+    expect(html).not.toContain("onerror");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("<img");
+  });
 });

@@ -53,6 +53,26 @@ describe("renderMarkdown", () => {
 
   it("renders blockquote", () => {
     const html = renderMarkdown("> quote");
-    expect(html).toContain("<blockquote>quote</blockquote>");
+    expect(html).toContain("<blockquote>");
+    expect(html).toContain("<p>quote</p>");
+  });
+
+  it("supports nested lists and GFM tables", () => {
+    const html = renderMarkdown("- parent\n  - **child**\n\n| A | B |\n| - | - |\n| 1 | 2 |");
+    expect(html).toContain("<strong>child</strong>");
+    expect(html).toContain("<table>");
+  });
+
+  it("sanitizes raw HTML, event handlers, and unsafe links", () => {
+    const html = renderMarkdown('<svg onload="alert(1)"></svg> [bad](javascript:alert(1))');
+    expect(html).not.toContain("<svg");
+    expect(html).not.toContain("onload");
+    expect(html).not.toContain("javascript:");
+  });
+
+  it("adds safe external-link attributes", () => {
+    const html = renderMarkdown("[docs](https://example.com)");
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
   });
 });

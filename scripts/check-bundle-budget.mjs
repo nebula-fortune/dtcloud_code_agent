@@ -7,7 +7,9 @@ const budgets = [
     name: "webui",
     directory: "webui/dist/assets",
     maxChunk: 260 * KB,
-    maxTotal: 300 * KB,
+    // Marked + DOMPurify live in the lazy chat surface; keep the entry chunk
+    // capped separately while accounting for the audited parser payload.
+    maxTotal: 380 * KB,
   },
   {
     name: "desktop",
