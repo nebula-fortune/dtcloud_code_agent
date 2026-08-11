@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../common/Icons";
 
 interface Props {
@@ -19,16 +20,17 @@ interface Command {
 }
 
 export function CommandPalette({ onClose, ...actions }: Props) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const commands: Command[] = [
-    { id: "new-session", label: "新建会话", shortcut: "Ctrl+N", action: actions.onNewSession, category: "会话", icon: "chat" },
-    { id: "toggle-sidebar", label: "切换侧边栏", shortcut: "Ctrl+B", action: actions.onToggleSidebar, category: "视图", icon: "panelLeft" },
-    { id: "toggle-theme", label: "切换明暗主题", shortcut: "Ctrl+T", action: actions.onToggleTheme, category: "外观", icon: "sun" },
-    ...(actions.onClearChat ? [{ id: "clear", label: "清空聊天", shortcut: "", action: actions.onClearChat, category: "会话", icon: "close" as IconName }] : []),
-    { id: "command-palette", label: "命令面板", shortcut: "Ctrl+P", action: onClose, category: "常规", icon: "search" },
+    { id: "new-session", label: t("commands.newSession"), shortcut: "Ctrl+N", action: actions.onNewSession, category: t("commands.categorySession"), icon: "chat" },
+    { id: "toggle-sidebar", label: t("commands.toggleSidebar"), shortcut: "Ctrl+B", action: actions.onToggleSidebar, category: t("commands.categoryView"), icon: "panelLeft" },
+    { id: "toggle-theme", label: t("commands.toggleTheme"), shortcut: "Ctrl+T", action: actions.onToggleTheme, category: t("commands.categoryAppearance"), icon: "sun" },
+    ...(actions.onClearChat ? [{ id: "clear", label: t("commands.clearChat"), shortcut: "", action: actions.onClearChat, category: t("commands.categorySession"), icon: "close" as IconName }] : []),
+    { id: "command-palette", label: t("commands.title"), shortcut: "Ctrl+P", action: onClose, category: t("commands.categoryGeneral"), icon: "search" },
   ];
 
   const filtered = query
@@ -77,7 +79,7 @@ export function CommandPalette({ onClose, ...actions }: Props) {
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="命令面板"
+        aria-label={t("commands.title")}
       >
         <div className="flex h-12 items-center gap-3 border-b border-border-1 px-3">
           <Icon name="search" size={17} className="shrink-0 text-brand" />
@@ -86,15 +88,15 @@ export function CommandPalette({ onClose, ...actions }: Props) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="输入命令…"
-            aria-label="搜索命令"
+            placeholder={t("commands.placeholder")}
+            aria-label={t("commands.search")}
             className="min-w-0 flex-1 bg-transparent text-sm text-content-1 outline-none placeholder:text-content-3"
           />
-          <button type="button" onClick={onClose} className="grid h-7 w-7 place-items-center rounded text-content-3 hover:bg-surface-3 hover:text-content-1" aria-label="关闭命令面板">
+          <button type="button" onClick={onClose} className="grid h-7 w-7 place-items-center rounded text-content-3 hover:bg-surface-3 hover:text-content-1" aria-label={t("commands.close")}>
             <Icon name="close" size={14} />
           </button>
         </div>
-        <div className="flex h-8 items-center border-b border-border-1 bg-base px-3 text-[11px] font-medium text-content-3">命令</div>
+        <div className="flex h-8 items-center border-b border-border-1 bg-base px-3 text-[11px] font-medium text-content-3">{t("commands.section")}</div>
         <div className="max-h-72 min-h-14 overflow-y-auto py-1.5">
           {filtered.map((cmd, i) => (
             <button
@@ -111,7 +113,7 @@ export function CommandPalette({ onClose, ...actions }: Props) {
             </button>
           ))}
           {filtered.length === 0 && (
-            <div className="px-4 py-6 text-center text-content-4 text-sm">没有匹配的命令</div>
+            <div className="px-4 py-6 text-center text-content-4 text-sm">{t("commands.empty")}</div>
           )}
         </div>
       </div>

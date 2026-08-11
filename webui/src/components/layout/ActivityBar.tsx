@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../common/Icons";
 import type { SidebarPanel } from "../../types";
 
@@ -8,48 +9,49 @@ interface ActivityBarProps {
   onChatClick: () => void;
 }
 
-const PANEL_GROUPS: Array<Array<{ id: SidebarPanel; icon: IconName; label: string }>> = [
+const PANEL_GROUPS: Array<Array<{ id: SidebarPanel; icon: IconName }>> = [
   [
-    { id: "explorer", icon: "files", label: "文件" },
-    { id: "search", icon: "search", label: "搜索" },
+    { id: "explorer", icon: "files" },
+    { id: "search", icon: "search" },
   ],
   [
-    { id: "sessions", icon: "chat", label: "会话" },
-    { id: "skills", icon: "skills", label: "技能" },
-    { id: "tools", icon: "tools", label: "工具" },
+    { id: "sessions", icon: "chat" },
+    { id: "skills", icon: "skills" },
+    { id: "tools", icon: "tools" },
   ],
   [
-    { id: "mcp", icon: "mcp", label: "插件" },
+    { id: "mcp", icon: "mcp" },
   ],
   [
-    { id: "git", icon: "git", label: "源代码管理" },
-    { id: "rules", icon: "rules", label: "规则" },
-    { id: "memories", icon: "memories", label: "记忆" },
-    { id: "settings", icon: "settings", label: "设置" },
+    { id: "git", icon: "git" },
+    { id: "rules", icon: "rules" },
+    { id: "memories", icon: "memories" },
+    { id: "settings", icon: "settings" },
   ],
 ];
 
-const MOBILE_ITEMS: Array<{ id: SidebarPanel | "chat" | "more"; icon: IconName; label: string }> = [
-  { id: "chat", icon: "chat", label: "对话" },
-  { id: "explorer", icon: "files", label: "文件" },
-  { id: "sessions", icon: "chat", label: "会话" },
-  { id: "more", icon: "tools", label: "更多" },
+const MOBILE_ITEMS: Array<{ id: SidebarPanel | "chat" | "more"; icon: IconName }> = [
+  { id: "chat", icon: "chat" },
+  { id: "explorer", icon: "files" },
+  { id: "sessions", icon: "chat" },
+  { id: "more", icon: "tools" },
 ];
 
-const MOBILE_MORE_ITEMS: Array<{ id: SidebarPanel; icon: IconName; label: string }> = [
-  { id: "search", icon: "search", label: "搜索" },
-  { id: "git", icon: "git", label: "源代码管理" },
-  { id: "skills", icon: "skills", label: "技能" },
-  { id: "rules", icon: "rules", label: "规则" },
-  { id: "memories", icon: "memories", label: "记忆" },
-  { id: "mcp", icon: "mcp", label: "插件" },
-  { id: "settings", icon: "settings", label: "设置" },
-  { id: "tools", icon: "tools", label: "工具" },
+const MOBILE_MORE_ITEMS: Array<{ id: SidebarPanel; icon: IconName }> = [
+  { id: "search", icon: "search" },
+  { id: "git", icon: "git" },
+  { id: "skills", icon: "skills" },
+  { id: "rules", icon: "rules" },
+  { id: "memories", icon: "memories" },
+  { id: "mcp", icon: "mcp" },
+  { id: "settings", icon: "settings" },
+  { id: "tools", icon: "tools" },
 ];
 
 const MOBILE_PRIMARY_PANELS = new Set<SidebarPanel>(["explorer", "sessions"]);
 
 export function ActivityBar({ activePanel, onPanelClick, onChatClick }: ActivityBarProps) {
+  const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
@@ -75,7 +77,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
 
   return (
     <>
-    <nav className="desktop-activity-bar flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border-1 bg-base py-2" aria-label="功能导航">
+    <nav className="desktop-activity-bar flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border-1 bg-base py-2" aria-label={t("navigation.features")}>
       {PANEL_GROUPS.map((group, groupIndex) => (
         <div key={groupIndex} className="flex w-full flex-col items-center gap-1">
           {groupIndex > 0 && <div className="my-1 h-px w-5 bg-border-1" />}
@@ -85,8 +87,8 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
           <button
             key={panel.id}
             onClick={() => onPanelClick(panel.id)}
-            title={panel.label}
-            aria-label={panel.label}
+            title={t(`panel.${panel.id}`)}
+            aria-label={t(`panel.${panel.id}`)}
             aria-pressed={isActive}
             className={`relative grid h-10 w-10 place-items-center rounded-md transition-colors ${
               isActive
@@ -106,7 +108,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
         </div>
       ))}
     </nav>
-    <nav className="mobile-activity-bar" aria-label="主要导航">
+    <nav className="mobile-activity-bar" aria-label={t("navigation.primary")}>
       {MOBILE_ITEMS.map((item) => {
         const active = item.id === "chat"
           ? activePanel === null
@@ -123,7 +125,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
             onClick={() => selectMobileItem(item.id)}
           >
             <Icon name={item.icon} size={20} />
-            <span>{item.label}</span>
+            <span>{t(`panel.${item.id}`)}</span>
           </button>
         );
       })}
@@ -133,13 +135,13 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
         <button
           type="button"
           className="mobile-more-backdrop"
-          aria-label="关闭更多功能"
+          aria-label={t("navigation.closeMore")}
           onClick={() => setMoreOpen(false)}
         />
         <section className="mobile-more-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title">
           <div className="mobile-more-header">
-            <h2 id="mobile-more-title">更多功能</h2>
-            <button type="button" onClick={() => setMoreOpen(false)} aria-label="关闭更多功能">
+            <h2 id="mobile-more-title">{t("navigation.moreFeatures")}</h2>
+            <button type="button" onClick={() => setMoreOpen(false)} aria-label={t("navigation.closeMore")}>
               <Icon name="close" size={18} />
             </button>
           </div>
@@ -152,7 +154,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
                 onClick={() => selectMobileItem(item.id)}
               >
                 <Icon name={item.icon} size={21} />
-                <span>{item.label}</span>
+                <span>{t(`panel.${item.id}`)}</span>
               </button>
             ))}
           </div>

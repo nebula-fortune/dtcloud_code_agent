@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, Suspense, lazy, type SetStateAction } from "react";
+import { useTranslation } from "react-i18next";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
@@ -20,20 +21,6 @@ import type { SidebarPanel as SidebarPanelType, AppMode } from "./types";
 const ChatPanel = lazy(() =>
   import("./components/chat/ChatPanel").then((m) => ({ default: m.ChatPanel }))
 );
-
-// 侧栏各面板的标题（查表替代嵌套三元）。
-const PANEL_TITLES: Record<SidebarPanelType, string> = {
-  explorer: "文件",
-  sessions: "会话",
-  skills: "技能",
-  search: "搜索",
-  git: "源代码管理",
-  rules: "规则",
-  memories: "记忆",
-  mcp: "插件",
-  tools: "工具",
-  settings: "设置",
-};
 
 // ── 侧边栏三态模式 ──
 // `full`    = ActivityBar + 侧栏内容都显示
@@ -60,6 +47,7 @@ function saveSidebarState(s: SidebarState) {
 }
 
 export function App() {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<AppMode>("build");
   const [modeBusy, setModeBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -93,7 +81,7 @@ export function App() {
       setMode(await persistMode(sessionId, next));
       setNotice(null);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "模式切换失败");
+      setNotice(error instanceof Error ? error.message : t("app.modeError"));
     } finally {
       setModeBusy(false);
     }
@@ -122,7 +110,7 @@ export function App() {
   }, [setSidebar]);
 
   const insertFileContext = (path: string) => {
-    setDraftRequest({ id: Date.now(), text: `请查看文件 @${path} ` });
+    setDraftRequest({ id: Date.now(), text: t("app.fileContext", { path }) });
     if (window.matchMedia("(max-width: 768px)").matches) collapseSidebar();
   };
 
@@ -138,8 +126,8 @@ export function App() {
   const handleSessionBranched = useCallback((id: string) => {
     setSession(id);
     setSessionRefreshKey((key) => key + 1);
-    setNotice("已创建会话分支，原会话保持不变");
-  }, [setSession]);
+    setNotice(t("app.branchCreated"));
+  }, [setSession, t]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -204,20 +192,20 @@ export function App() {
 
           {sidebarFull && (
             <>
-            <button className="mobile-sidebar-backdrop" onClick={collapseSidebar} aria-label="关闭侧边栏" />
+            <button className="mobile-sidebar-backdrop" onClick={collapseSidebar} aria-label={t("app.closeSidebar")} />
             <aside
               key={`${sidebar.mode}:${sidebar.panel}`}
               className="web-sidebar flex w-60 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface"
-              aria-label="侧边栏"
+              aria-label={t("app.sidebar")}
             >
               <div className="flex h-9 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">
                 <span className="text-xs font-semibold text-content-2">
-                  {PANEL_TITLES[sidebar.panel]}
+                  {t(`panel.${sidebar.panel}`)}
                 </span>
                 <button
                   onClick={collapseSidebar}
                   className="grid h-7 w-7 place-items-center rounded text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
-                  aria-label="关闭侧边栏"
+                  aria-label={t("app.closeSidebar")}
                 >
                   <span aria-hidden="true">×</span>
                 </button>
@@ -246,16 +234,16 @@ export function App() {
               <div className="connection-banner" role="status">
                 <span className={`connection-indicator ${connectionState}`} />
                 <span className="min-w-0 flex-1">
-                  {connectionState === "connecting" ? "正在连接本地服务…" : (sessionError || "本地服务暂不可用")}
+                  {connectionState === "connecting" ? t("app.connecting") : (sessionError || t("app.offline"))}
                 </span>
                 <button type="button" onClick={retryNow} disabled={connectionState === "connecting"}>
-                  <span className="hidden sm:inline">立即</span>重试
+                  {t("app.retryNow")}
                 </button>
               </div>
             )}
             <div className="flex-1 min-h-0 flex">
               <Suspense fallback={
-                <div className="flex-1 flex items-center justify-center text-content-3 text-sm">正在加载对话…</div>
+                <div className="flex-1 flex items-center justify-center text-content-3 text-sm">{t("app.loadingChat")}</div>
               }>
                 <ChatPanel
                   key={sessionId ?? "loading"}
@@ -280,7 +268,7 @@ export function App() {
         {notice && (
           <div className="fixed bottom-10 left-1/2 z-toast -translate-x-1/2 max-w-[min(92vw,560px)] rounded border border-danger/40 bg-surface px-4 py-2 text-sm text-danger shadow-lg" role="alert">
             {notice}
-            <button className="ml-3 text-content-3 hover:text-content" onClick={() => setNotice(null)} aria-label="关闭提示">×</button>
+            <button className="ml-3 text-content-3 hover:text-content" onClick={() => setNotice(null)} aria-label={t("app.closeNotice")}>×</button>
           </div>
         )}
 
@@ -290,7 +278,7 @@ export function App() {
             onNewSession={handleNewSession}
             onToggleTheme={toggleTheme}
             onToggleSidebar={cycleSidebarMode}
-            onClearChat={() => setNotice("清空会话请使用“新建会话”，避免误删服务端历史")}
+            onClearChat={() => setNotice(t("app.clearHint"))}
           />
         )}
       </div>

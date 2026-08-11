@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { Icon } from "../common/Icons";
+import { changeLanguage, type AppLanguage } from "../../i18n";
 import type { SidebarPanel as SP } from "../../types";
 
 interface Props {
@@ -53,6 +55,7 @@ interface FileRowsProps {
 }
 
 function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggle, onInsertContext, selectedPath, onSelectFile }: FileRowsProps) {
+  const { t } = useTranslation();
   return entries.map((entry) => {
     const isExpanded = entry.is_dir && expanded.has(entry.path);
     return (
@@ -69,15 +72,15 @@ function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggl
               onInsertContext?.(entry.path);
             }
           }}
-          title={entry.is_dir ? `展开 ${entry.path}` : `添加 ${entry.path} 到对话输入框`}
-          aria-label={entry.is_dir ? `展开 ${entry.name}` : `添加文件 ${entry.path} 到对话`}
+          title={t(entry.is_dir ? "sidebarPanel.expandPath" : "sidebarPanel.addPath", { path: entry.path })}
+          aria-label={t(entry.is_dir ? "sidebarPanel.expandName" : "sidebarPanel.addFile", { name: entry.name, path: entry.path })}
         >
           <Icon name={entry.is_dir ? (isExpanded ? "chevronDown" : "chevronRight") : "file"} size={14} className={entry.is_dir ? "text-warning" : "text-content-4"} />
           <span className="truncate">{entry.name}</span>
         </button>
         {isExpanded && (
           loadingPath === entry.path ? (
-            <div className="text-xs text-content-4 py-1" style={{ paddingLeft: (depth + 1) * 12 }}>加载中…</div>
+            <div className="text-xs text-content-4 py-1" style={{ paddingLeft: (depth + 1) * 12 }}>{t("sidebarPanel.loading")}</div>
           ) : (
             <FileRows
               entries={children[entry.path] ?? []}
@@ -98,6 +101,7 @@ function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggl
 }
 
 function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) => void }) {
+  const { t } = useTranslation();
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -135,8 +139,8 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
     <div className="p-3">
       <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">
         <Icon name="files" size={14} />
-        <span>项目文件</span>
-        <span className="font-normal normal-case text-content-4">点击文件添加到对话</span>
+        <span>{t("sidebarPanel.projectFiles")}</span>
+        <span className="font-normal normal-case text-content-4">{t("sidebarPanel.fileHint")}</span>
         {loading && <span className="ml-auto text-content-4 animate-pulse">...</span>}
       </div>
       {loading && files.length === 0 ? (
@@ -146,9 +150,9 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
           ))}
         </div>
       ) : error ? (
-        <p className="text-xs text-danger">加载失败。<button className="underline ml-1" onClick={() => load()}>重试</button></p>
+        <p className="text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="underline ml-1" onClick={() => load()}>{t("sidebarPanel.retry")}</button></p>
       ) : files.length === 0 ? (
-        <p className="text-xs text-content-4">项目目录为空</p>
+        <p className="text-xs text-content-4">{t("sidebarPanel.emptyProject")}</p>
       ) : (
         <div className="space-y-0.5">
           <FileRows
@@ -174,6 +178,7 @@ interface SkillEntry {
 }
 
 function SkillsPanel() {
+  const { t } = useTranslation();
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -190,11 +195,11 @@ function SkillsPanel() {
 
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">已加载技能</h3>
-      {loading ? <p className="text-xs text-content-4">加载中…</p> : error ? (
-        <p className="text-xs text-danger">加载失败。<button className="ml-1 underline" onClick={load}>重试</button></p>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">{t("sidebarPanel.skillsLoaded")}</h3>
+      {loading ? <p className="text-xs text-content-4">{t("sidebarPanel.loading")}</p> : error ? (
+        <p className="text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="ml-1 underline" onClick={load}>{t("sidebarPanel.retry")}</button></p>
       ) : skills.length === 0 ? (
-        <p className="text-xs text-content-4">当前没有可用技能</p>
+        <p className="text-xs text-content-4">{t("sidebarPanel.noSkills")}</p>
       ) : (
         skills.map((s) => (
           <div key={s.name} className="mb-1 p-2 rounded bg-surface-2">
@@ -214,6 +219,7 @@ interface PluginEntry {
 }
 
 function McpPanel() {
+  const { t } = useTranslation();
   const [plugins, setPlugins] = useState<PluginEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -229,10 +235,10 @@ function McpPanel() {
   useEffect(load, []);
 
   return (
-    <HelpPanel label="MCP 插件" text="显示当前配置中已启用的 MCP 服务。">
-      {loading && <p className="mt-2 text-xs text-content-4">加载中…</p>}
-      {error && <p className="mt-2 text-xs text-danger">加载失败。<button className="ml-1 underline" onClick={load}>重试</button></p>}
-      {!loading && !error && plugins.length === 0 && <p className="mt-2 text-xs text-content-4">当前没有已配置插件</p>}
+    <HelpPanel label={t("sidebarPanel.mcpTitle")} text={t("sidebarPanel.mcpHelp")}>
+      {loading && <p className="mt-2 text-xs text-content-4">{t("sidebarPanel.loading")}</p>}
+      {error && <p className="mt-2 text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="ml-1 underline" onClick={load}>{t("sidebarPanel.retry")}</button></p>}
+      {!loading && !error && plugins.length === 0 && <p className="mt-2 text-xs text-content-4">{t("sidebarPanel.noPlugins")}</p>}
       {plugins.length > 0 && (
         <div className="mt-2 space-y-1">
           {plugins.map((p) => (
@@ -259,6 +265,7 @@ function HelpPanel({ label, text, children }: { label: string; text: string; chi
 }
 
 function SearchPanel({ onInsertContext }: { onInsertContext?: (path: string) => void }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -288,28 +295,29 @@ function SearchPanel({ onInsertContext }: { onInsertContext?: (path: string) => 
   }, [query]);
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">搜索</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">{t("panel.search")}</h3>
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="搜索项目文件…"
-        aria-label="搜索项目文件内容"
+        placeholder={t("sidebarPanel.searchPlaceholder")}
+        aria-label={t("sidebarPanel.searchLabel")}
         className="w-full px-3 py-1.5 bg-base border border-border-1 rounded text-sm text-content outline-none focus:border-brand transition-colors"
       />
-      {loading && <div className="mt-3 text-xs text-content-4">搜索中…</div>}
-      {!loading && error && <div className="mt-3 text-xs text-danger">搜索失败，请稍后重试</div>}
-      {!loading && !error && query && results.length === 0 && <div className="mt-3 text-xs text-content-4">未找到匹配内容</div>}
+      {loading && <div className="mt-3 text-xs text-content-4">{t("sidebarPanel.searching")}</div>}
+      {!loading && error && <div className="mt-3 text-xs text-danger">{t("sidebarPanel.searchFailed")}</div>}
+      {!loading && !error && query && results.length === 0 && <div className="mt-3 text-xs text-content-4">{t("sidebarPanel.noResults")}</div>}
       {results.length > 0 && <div className="mt-3 space-y-1">{results.map((result) => (
-        <button key={result} type="button" className="block w-full truncate text-left text-xs text-content-3 hover:text-content" title={`添加 ${result} 到聊天`} onClick={() => onInsertContext?.(result)}>{result}</button>
+        <button key={result} type="button" className="block w-full truncate text-left text-xs text-content-3 hover:text-content" title={t("sidebarPanel.addResult", { path: result })} onClick={() => onInsertContext?.(result)}>{result}</button>
       ))}</div>}
     </div>
   );
 }
 
 function GitPanel() {
+  const { t } = useTranslation();
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">源代码管理</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">{t("panel.git")}</h3>
       <div className="space-y-2 text-sm">
         <div className="flex flex-col gap-1 pl-1">
           <span className="text-xs text-content-3">/diff — working tree vs HEAD</span>
@@ -323,14 +331,17 @@ function GitPanel() {
 }
 
 function RulesPanel() {
-  return <HelpPanel label="项目规则" text="已启用 AGENTS.md 和 .dtcloud-code.md 中的开发约定。" />;
+  const { t } = useTranslation();
+  return <HelpPanel label={t("sidebarPanel.rulesTitle")} text={t("sidebarPanel.rulesHelp")} />;
 }
 
 function MemoriesPanel() {
-  return <HelpPanel label="记忆" text="跨会话保存重要上下文，可在对话中使用 /remember。" />;
+  const { t } = useTranslation();
+  return <HelpPanel label={t("panel.memories")} text={t("sidebarPanel.memoriesHelp")} />;
 }
 
 function ToolsPanel() {
+  const { t } = useTranslation();
   const [tools, setTools] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -345,9 +356,9 @@ function ToolsPanel() {
   useEffect(load, []);
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">可用工具 ({tools.length})</h3>
-      {loading && <p className="text-xs text-content-4">加载中…</p>}
-      {error && <p className="text-xs text-danger">加载失败。<button className="ml-1 underline" onClick={load}>重试</button></p>}
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">{t("sidebarPanel.availableTools", { count: tools.length })}</h3>
+      {loading && <p className="text-xs text-content-4">{t("sidebarPanel.loading")}</p>}
+      {error && <p className="text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="ml-1 underline" onClick={load}>{t("sidebarPanel.retry")}</button></p>}
       <div className="space-y-0.5">
         {tools.map((t) => (
           <div key={t} className="text-xs font-mono text-content-3 py-0.5">{t}</div>
@@ -358,15 +369,41 @@ function ToolsPanel() {
 }
 
 function SettingsPanel() {
+  const { t, i18n } = useTranslation();
+  const language: AppLanguage = i18n.language === "en-US" ? "en-US" : "zh-CN";
+
   return (
     <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">Settings</h3>
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-sm text-content-2">Model Auto-Routing</span>
-          <span className="text-xs text-content-4">Use /route auto in chat</span>
-        </div>
-        <p className="text-xs text-content-4">Configure in config.toml [routing]. Auto-selects best model by task type.</p>
+      <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-content-3">{t("settings.title")}</h3>
+      <div className="space-y-5">
+        <section>
+          <div className="text-sm font-medium text-content-2">{t("settings.language")}</div>
+          <p className="mt-0.5 text-xs text-content-4">{t("settings.languageHint")}</p>
+          <div className="mt-2 grid grid-cols-2 gap-1 rounded border border-border-1 bg-base p-1" role="group" aria-label={t("settings.language")}>
+            {(["zh-CN", "en-US"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={language === option}
+                onClick={() => void changeLanguage(option)}
+                className={`rounded px-2 py-1.5 text-xs font-medium transition-colors ${
+                  language === option
+                    ? "bg-surface-3 text-content-1"
+                    : "text-content-3 hover:text-content-1"
+                }`}
+              >
+                {t(option === "zh-CN" ? "settings.zhCN" : "settings.enUS")}
+              </button>
+            ))}
+          </div>
+        </section>
+        <section className="border-t border-border-1 pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm text-content-2">{t("settings.routing")}</span>
+            <span className="text-right text-xs text-content-4">{t("settings.routingCommand")}</span>
+          </div>
+          <p className="mt-2 text-xs text-content-4">{t("settings.routingHint")}</p>
+        </section>
       </div>
     </div>
   );

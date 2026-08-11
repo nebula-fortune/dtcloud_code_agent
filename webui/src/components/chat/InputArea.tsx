@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { slashCommandDescription, slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
 import {
   activeFileReference,
@@ -43,6 +44,7 @@ interface Attachment {
 }
 
 export function InputArea({ onSend, onStop, streaming, draftRequest, connected = true, queuedCount = 0 }: Props) {
+  const { t, i18n } = useTranslation();
   const [text, setText] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -87,7 +89,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       credentials: "same-origin",
       signal: controller.signal,
     })
-      .then((response) => response.ok ? response.json() : Promise.reject(new Error("文件搜索失败")))
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error(t("input.fileSearchError"))))
       .then((data: { results?: string[] }) => {
         setFileCandidates(rankFilePaths(data.results ?? [], activeReference.query));
       })
@@ -95,7 +97,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
         if (!(error instanceof DOMException && error.name === "AbortError")) setFileCandidates([]);
       });
     return () => controller.abort();
-  }, [activeReference, recentFiles]);
+  }, [activeReference, recentFiles, t]);
 
   useEffect(() => {
     if (!showCommands || !commandListRef.current) return;
@@ -212,26 +214,26 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
   const ingestFile = useCallback((file: File) => {
     if (file.size > MAX_ATTACHMENT_BYTES) {
       const mb = (file.size / 1024 / 1024).toFixed(1);
-      setAttachmentError(`图片过大（${mb} MiB），最大支持 ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB。`);
+      setAttachmentError(t("input.imageTooLarge", { size: mb, max: MAX_ATTACHMENT_BYTES / 1024 / 1024 }));
       return;
     }
     if (!file.type.startsWith("image/")) {
-      setAttachmentError("仅支持 PNG、JPEG、GIF 或 WebP 图片。");
+      setAttachmentError(t("input.imageType"));
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result ?? "");
       if (!dataUrl.startsWith("data:")) {
-        setAttachmentError("图片读取失败，请重新选择。");
+        setAttachmentError(t("input.imageRead"));
         return;
       }
       setAttachmentError(null);
       setAttachment({ name: file.name, size: file.size, dataUrl });
     };
-    reader.onerror = () => setAttachmentError("图片读取失败，请重新选择。");
+    reader.onerror = () => setAttachmentError(t("input.imageRead"));
     reader.readAsDataURL(file);
-  }, []);
+  }, [t]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -267,7 +269,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       }`}
     >
       {showCommands && (
-        <div ref={commandListRef} className="command-suggestions" role="listbox" aria-label="可用斜杠命令">
+        <div ref={commandListRef} className="command-suggestions" role="listbox" aria-label={t("input.commands")}>
           {filteredCommands.map((command, index) => (
             <button
               key={command.name}
@@ -282,13 +284,13 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
               className={index === selectedCommand ? "is-selected" : ""}
             >
               <span className="command-name">{command.name}</span>
-              <span>{slashCommandDescription(command, "zh-CN")}</span>
+              <span>{slashCommandDescription(command, i18n.language === "en-US" ? "en-US" : "zh-CN")}</span>
             </button>
           ))}
         </div>
       )}
       {activeReference && fileCandidates.length > 0 && (
-        <div className="command-suggestions file-suggestions" role="listbox" aria-label="可引用文件">
+        <div className="command-suggestions file-suggestions" role="listbox" aria-label={t("input.files")}>
           {fileCandidates.map((path, index) => (
             <button
               key={path}
@@ -308,7 +310,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
         <div className="input-inline-error" role="alert">
           <Icon name="alert" size={14} />
           <span>{attachmentError}</span>
-          <button type="button" onClick={() => setAttachmentError(null)} aria-label="关闭附件提示">
+          <button type="button" onClick={() => setAttachmentError(null)} aria-label={t("input.closeAttachmentNotice")}>
             <Icon name="close" size={13} />
           </button>
         </div>
@@ -324,19 +326,19 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
             type="button"
             onClick={() => setAttachment(null)}
             className="text-muted hover:text-danger shrink-0"
-            title="移除附件"
+            title={t("input.removeAttachment")}
           >
             ✕
           </button>
         </div>
       )}
       {referencedFiles.length > 0 && (
-        <div className="context-file-chips" aria-label="已引用文件">
+        <div className="context-file-chips" aria-label={t("input.referencedFiles")}>
           {referencedFiles.map((path) => (
             <span key={path} className="context-file-chip" title={path}>
               <Icon name="file" size={13} />
               <span>{path}</span>
-              <button type="button" aria-label={`移除 ${path}`} onClick={() => setText((current) => removeFileReference(current, path))}>
+              <button type="button" aria-label={t("input.removeFile", { path })} onClick={() => setText((current) => removeFileReference(current, path))}>
                 <Icon name="close" size={12} />
               </button>
             </span>
@@ -348,6 +350,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           ref={fileInputRef}
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp"
+          aria-label={t("input.addImage")}
           className="sr-only"
           tabIndex={-1}
           onChange={(event) => {
@@ -361,8 +364,8 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           className="attachment-button"
           onClick={() => fileInputRef.current?.click()}
           disabled={!connected}
-          title="添加图片"
-          aria-label="添加图片"
+          title={t("input.addImage")}
+          aria-label={t("input.addImage")}
         >
           <Icon name="image" size={18} />
         </button>
@@ -379,9 +382,9 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           placeholder={
             connected
               ? streaming
-                ? "回答生成中，Enter 将消息加入队列"
-                : "输入需求，Enter 发送"
-              : "连接本地服务后即可开始对话"
+                ? t("input.streamingPlaceholder")
+                : t("input.placeholder")
+              : t("input.offlinePlaceholder")
           }
           disabled={!connected}
           rows={1}
@@ -392,8 +395,8 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
             type="button"
             onClick={onStop}
             className="w-10 h-10 text-danger border border-danger/50 rounded transition-colors shrink-0 grid place-items-center hover:bg-danger/10"
-            title="停止生成"
-            aria-label="停止生成"
+            title={t("input.stop")}
+            aria-label={t("input.stop")}
           >
             <Icon name="stop" size={16} />
           </button>
@@ -402,14 +405,14 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           type="submit"
           disabled={!connected || (!text.trim() && !attachment)}
           className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md bg-brand text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
-          aria-label={streaming ? "加入队列" : "发送"}
-          title={streaming ? "加入队列" : "发送"}
+          aria-label={t(streaming ? "input.queue" : "input.send")}
+          title={t(streaming ? "input.queue" : "input.send")}
         >
           <Icon name={streaming ? "clock" : "send"} size={16} />
           {streaming && queuedCount > 0 && (
             <>
               <span className="queue-count absolute -right-1 -top-1" aria-hidden="true">{queuedCount}</span>
-              <span className="sr-only">已排队 {queuedCount} 条</span>
+              <span className="sr-only">{t("input.queuedCount", { count: queuedCount })}</span>
             </>
           )}
         </button>

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Icon } from "../common/Icons";
 import type { AppMode } from "../../types";
 
@@ -13,13 +14,14 @@ interface TitleBarProps {
 }
 
 export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, modeBusy = false, sidebarVisible, onToggleSidebar }: TitleBarProps) {
+  const { t } = useTranslation();
   return (
     <header className="flex h-11 shrink-0 select-none items-center gap-3 border-b border-border-1 bg-surface px-3">
       {/* Sidebar toggle (mirrors Ctrl+B) — gives mouse users a visible entry point. */}
       <button
         onClick={onToggleSidebar}
-        title="切换侧边栏"
-        aria-label="切换侧边栏状态"
+        title={t("titleBar.toggleSidebar")}
+        aria-label={t("titleBar.toggleSidebarState")}
         aria-pressed={sidebarVisible}
         className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
           sidebarVisible
@@ -35,11 +37,11 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
         <div className="flex h-6 w-6 items-center justify-center rounded-md border border-border-1 bg-base text-xs font-semibold text-brand">
           D
         </div>
-        <span className="text-sm font-semibold text-content-1">DTCloud 编程智能体</span>
+        <span className="text-sm font-semibold text-content-1">{t("app.name")}</span>
       </div>
 
       {/* Mode toggle */}
-      <div className="ml-1 flex items-center gap-0.5 rounded-md border border-border-1 bg-base p-0.5" role="group" aria-label="智能体模式">
+      <div className="ml-1 flex items-center gap-0.5 rounded-md border border-border-1 bg-base p-0.5" role="group" aria-label={t("titleBar.agentMode")}>
         <button
           onClick={() => onModeChange("build")}
           disabled={modeBusy}
@@ -77,8 +79,8 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       <button
         onClick={onThemeToggle}
         className="ml-auto grid h-8 w-8 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
-        title="切换主题"
-        aria-label="切换主题"
+        title={t("titleBar.toggleTheme")}
+        aria-label={t("titleBar.toggleTheme")}
       >
         <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
       </button>

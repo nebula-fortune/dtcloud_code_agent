@@ -1,4 +1,5 @@
 import { useRef, useEffect, useLayoutEffect, useState, useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { useMessageWindow } from "@dtcloud/shared-ui/hooks/useMessageWindow";
 import { useChat } from "../../hooks/useChat";
 import { branchSession } from "../../lib/api";
@@ -15,13 +16,14 @@ interface Props {
 }
 
 const EXAMPLE_PROMPTS = [
-  { icon: "search", label: "了解项目", text: "分析这个项目的结构、技术栈和核心模块。" },
-  { icon: "play", label: "开发功能", text: "根据现有代码风格实现一个新功能，并补充必要测试。" },
-  { icon: "tools", label: "排查问题", text: "检查当前项目中可能导致运行失败的问题并定位原因。" },
-  { icon: "skills", label: "审查代码", text: "审查最近的代码改动，重点检查缺陷、安全和性能风险。" },
+  { icon: "search", key: "understand" },
+  { icon: "play", key: "build" },
+  { icon: "tools", key: "debug" },
+  { icon: "skills", key: "review" },
 ] as const;
 
 export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftRequest, connected }: Props) {
+  const { t } = useTranslation();
   const {
     messages,
     turnStatus,
@@ -55,11 +57,11 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
       const branchedSessionId = await branchSession(sessionId, seq);
       onSessionBranched?.(branchedSessionId);
     } catch (error) {
-      setBranchError(error instanceof Error ? error.message : "创建会话分支失败");
+      setBranchError(error instanceof Error ? error.message : t("chat.branchError"));
     } finally {
       setBranchingSeq(null);
     }
-  }, [branchingSeq, onSessionBranched, sessionId]);
+  }, [branchingSeq, onSessionBranched, sessionId, t]);
 
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   useEffect(() => {
@@ -102,21 +104,21 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
     <div className="flex flex-col flex-1 min-h-0 h-full">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-1 bg-surface-2 px-3">
         <Icon name="chat" size={16} className="text-brand" />
-        <span className="text-xs font-semibold text-content-2">AI 对话</span>
+        <span className="text-xs font-semibold text-content-2">{t("chat.title")}</span>
         <button
           onClick={onNewSession}
           className="ml-auto flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
-          title="新建会话"
+          title={t("chat.newSession")}
         >
           <Icon name="chat" size={13} />
-          新建
+          {t("chat.new")}
         </button>
       </div>
 
       {branchError && (
         <div className="branch-error" role="alert">
           <span className="min-w-0 flex-1 truncate">{branchError}</span>
-          <button type="button" onClick={() => setBranchError(null)} aria-label="关闭分支错误">
+          <button type="button" onClick={() => setBranchError(null)} aria-label={t("chat.closeBranchError")}>
             <Icon name="close" size={12} />
           </button>
         </div>
@@ -125,7 +127,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
       <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" aria-live="polite" role="log">
         {hiddenCount > 0 && (
           <button type="button" onClick={handleShowEarlier} className="mx-auto block px-4 py-2 text-xs text-brand hover:underline">
-            显示更早的 {nextPageCount} 条消息
+            {t("chat.showEarlier", { count: nextPageCount })}
           </button>
         )}
         {visibleMessages.map((msg) => (
@@ -154,19 +156,19 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                 {streaming && activeTool
                   ? `🔧 ${activeTool.name} · ${formatElapsed(Math.max(0, Math.floor((Date.now() - activeTool.startedAt) / 1000)))}`
                   : streaming
-                    ? `思考中 · ${formatElapsed(elapsed)}`
-                    : `${turnStatus === "completed" ? "已完成" : turnStatus === "cancelled" ? "已取消" : "执行失败"} · ${formatElapsed(elapsed)}`}
+                    ? t("chat.thinking", { time: formatElapsed(elapsed) })
+                    : `${t(`chat.${turnStatus === "completed" ? "completed" : turnStatus === "cancelled" ? "cancelled" : "failed"}`)} · ${formatElapsed(elapsed)}`}
               </span>
               {turnStatus === "failed" && (
                 <button
                   type="button"
                   onClick={retryLastTurn}
                   className="ml-auto inline-flex items-center gap-1 rounded border border-border-1 px-2 py-1 text-content-3 hover:border-brand hover:text-content"
-                  aria-label="重试上一轮"
-                  title="重试上一轮"
+                  aria-label={t("chat.retryTurn")}
+                  title={t("chat.retryTurn")}
                 >
                   <Icon name="refresh" size={12} />
-                  重试
+                  {t("chat.retry")}
                 </button>
               )}
             </div>
@@ -174,7 +176,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
               <details className="tool-timeline" open={toolAnnotations.some((item) => item.success === false)}>
                 <summary>
                   <Icon name="tools" size={14} />
-                  已执行 {toolAnnotations.length} 个工具
+                  {t("chat.toolsRun", { count: toolAnnotations.length })}
                 </summary>
                 <div className="tool-timeline-list">
                 {toolAnnotations.map((a, i) => {
@@ -192,7 +194,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                     >
                       <Icon name={a.type === "call" ? "loading" : a.success === false ? "error" : "check"} size={13} />
                       <span className="font-mono">{a.label}</span>
-                      <span>{a.type === "call" ? "运行中" : a.success === false ? "失败" : "完成"}</span>
+                      <span>{t(a.type === "call" ? "chat.running" : a.success === false ? "chat.toolFailed" : "chat.done")}</span>
                       {durStr && (
                         <span className="ml-auto text-content-4 font-mono text-xs">{durStr}</span>
                       )}
@@ -211,15 +213,20 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
               <details className="tool-timeline">
                 <summary>
                   <Icon name="check" size={14} />
-                  本轮摘要
+                  {t("chat.summary")}
                   <span className="ml-auto font-mono text-xs">
-                    {turnSummary.files_changed.length} 文件 · {turnSummary.commands.length} 命令 · {turnSummary.commands.filter((command) => command.is_test).length} 测试 · {turnSummary.prompt_tokens + turnSummary.completion_tokens} tokens
+                    {t("chat.summaryStats", {
+                      files: turnSummary.files_changed.length,
+                      commands: turnSummary.commands.length,
+                      tests: turnSummary.commands.filter((command) => command.is_test).length,
+                      tokens: turnSummary.prompt_tokens + turnSummary.completion_tokens,
+                    })}
                   </span>
                 </summary>
                 <div className="tool-timeline-list px-2 py-2 space-y-2">
                   {turnSummary.files_changed.length > 0 && (
                     <div>
-                      <div className="mb-1 text-content-4">修改文件</div>
+                      <div className="mb-1 text-content-4">{t("chat.changedFiles")}</div>
                       {turnSummary.files_changed.map((path) => (
                         <div key={path} className="truncate font-mono text-content-2" title={path}>{path}</div>
                       ))}
@@ -227,7 +234,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                   )}
                   {turnSummary.commands.length > 0 && (
                     <div>
-                      <div className="mb-1 text-content-4">执行命令</div>
+                      <div className="mb-1 text-content-4">{t("chat.commandsRun")}</div>
                       {turnSummary.commands.map((command, index) => (
                         <div key={`${index}:${command.command}`} className="grid grid-cols-[14px_minmax(0,1fr)] items-start gap-1.5 py-0.5">
                           <Icon name={command.success ? "check" : "error"} size={12} className={command.success ? "text-success" : "text-danger"} />
@@ -243,7 +250,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
             )}
             {streaming && reasoning && (
               <details className="text-xs text-content-4 px-1 mb-1">
-                <summary className="cursor-pointer hover:text-content-2">推理过程</summary>
+                <summary className="cursor-pointer hover:text-content-2">{t("chat.reasoning")}</summary>
                 <div className="mt-1 px-2 py-1 bg-surface-2 rounded text-content-3 whitespace-pre-wrap">
                   {reasoning}
                 </div>
@@ -251,7 +258,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
             )}
             {streamingContent && (
               <div className="border-l-2 border-brand pl-4">
-                <div className="mb-2 text-[11px] font-semibold text-content-3">智能体</div>
+                <div className="mb-2 text-[11px] font-semibold text-content-3">{t("chat.agent")}</div>
                 <div className="md-content max-w-none whitespace-pre-wrap break-words text-content-2">
                   {streamingContent}
                 </div>
@@ -268,27 +275,31 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                 D
                 </div>
                 <div>
-                  <div className="text-base font-semibold text-content-1">AI 工作区</div>
-                  <div className="mt-0.5 text-xs text-content-3">选择任务或直接输入需求</div>
+                  <div className="text-base font-semibold text-content-1">{t("chat.workspace")}</div>
+                  <div className="mt-0.5 text-xs text-content-3">{t("chat.workspaceHint")}</div>
                 </div>
               </div>
 
               <div className="divide-y divide-border-1 border-y border-border-1">
-              {EXAMPLE_PROMPTS.map((p) => (
+              {EXAMPLE_PROMPTS.map((p) => {
+                const label = t(`chat.examples.${p.key}.label`);
+                const text = t(`chat.examples.${p.key}.text`);
+                return (
                 <button
-                  key={p.label}
-                  onClick={() => handleExample(p.text)}
+                  key={p.key}
+                  onClick={() => handleExample(text)}
                   disabled={!connected}
                   className="group flex h-12 w-full items-center gap-3 px-2 text-left text-content-2 transition-colors hover:bg-surface-2 hover:text-content-1 disabled:opacity-50"
                 >
                   <Icon name={p.icon} size={16} className="shrink-0 text-content-3 group-hover:text-brand" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{p.label}</div>
-                    <div className="mt-0.5 truncate text-xs text-content-3">{p.text}</div>
+                    <div className="text-sm font-medium">{label}</div>
+                    <div className="mt-0.5 truncate text-xs text-content-3">{text}</div>
                   </div>
                   <Icon name="chevronRight" size={14} className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                 </button>
-              ))}
+                );
+              })}
               </div>
             </div>
           </div>
@@ -297,7 +308,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
       {!followOutput && (
         <button type="button" className="scroll-to-bottom" onClick={scrollToBottom}>
           <Icon name="chevronDown" size={15} />
-          查看最新消息
+          {t("chat.latest")}
         </button>
       )}
 
@@ -315,10 +326,10 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
           once the current turn ends. The X button removes an individual
           item without dispatching it. */}
       {pendingQueue.length > 0 && (
-        <div className="queued-messages" aria-label="已排队等待发送的消息">
+        <div className="queued-messages" aria-label={t("chat.queueLabel")}>
           <div className="queued-messages-header">
-            <span>已排队 · {pendingQueue.length}</span>
-            <span className="queued-messages-hint">回答结束后自动发送</span>
+            <span>{t("chat.queued", { count: pendingQueue.length })}</span>
+            <span className="queued-messages-hint">{t("chat.queueHint")}</span>
           </div>
           <div className="queued-messages-list">
             {pendingQueue.map((text, i) => (
@@ -329,8 +340,8 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                   type="button"
                   className="queued-message-remove"
                   onClick={() => removeFromQueue(i)}
-                  aria-label={`移除排队消息 ${i + 1}`}
-                  title="移除"
+                  aria-label={t("chat.removeQueue", { index: i + 1 })}
+                  title={t("chat.remove")}
                 >
                   <Icon name="close" size={13} />
                 </button>

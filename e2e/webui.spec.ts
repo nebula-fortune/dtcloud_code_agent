@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { installWebApiMock } from "./webui.fixture";
 
 test.beforeEach(async ({ page }) => {
@@ -26,4 +27,47 @@ test("supports command navigation, queued requests, and persistent themes", asyn
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+
+test("switches and persists the interface language", async ({ page }) => {
+  await page.getByRole("button", { name: "设置" }).click();
+  await page.getByRole("button", { name: "English" }).click();
+
+  await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+  await expect(page.getByText("DTCloud Coding Agent")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+  await expect(page.getByText("DTCloud Coding Agent")).toBeVisible();
+  await expect(page.getByPlaceholder("Describe what you need; press Enter to send")).toBeEnabled();
+});
+
+test("has no detectable WCAG A or AA violations", async ({ page }) => {
+  for (const theme of ["dark", "light"] as const) {
+    if (theme === "light") {
+      await page.keyboard.press("Control+t");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    }
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(results.violations, `${theme} theme violations`).toEqual([]);
+  }
+});
+
+test("matches the dark and light workspace baselines", async ({ page }) => {
+  await expect(page).toHaveScreenshot("webui-workspace-dark.png", {
+    animations: "disabled",
+    caret: "hide",
+    maxDiffPixelRatio: 0.01,
+  });
+
+  await page.keyboard.press("Control+t");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page).toHaveScreenshot("webui-workspace-light.png", {
+    animations: "disabled",
+    caret: "hide",
+    maxDiffPixelRatio: 0.01,
+  });
 });
