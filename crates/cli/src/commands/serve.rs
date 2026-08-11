@@ -996,7 +996,9 @@ async fn chat_stream_handler(
     let sid = session_id.clone();
     let handle = tokio::spawn(async move {
         let mut agent = agent.lock().await;
-        let _prev_tx = agent.swap_chunk_sender(Some(tx));
+        // 立即释放上一条流的发送端，避免同一会话重入时旧 SSE 连接
+        // 一直等到新一轮结束才关闭。
+        drop(agent.swap_chunk_sender(Some(tx)));
         // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
         let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
         let (clean_input, image_paths) = extract_image_paths_from(&message, &image_exts);
@@ -1042,11 +1044,19 @@ async fn chat_stream_handler(
 
 /// Cancel the currently-running agent turn, if any.
 async fn cancel_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
     crate::webui::abort_turn(&session_id);
+    // abort 会跳过流任务尾部的常规清理。显式移除 Agent 持有的发送端，
+    // 让 HTTP SSE body 在取消后及时结束，而不是保持到下一轮对话。
+    if state.manager.contains(&session_id).await {
+        if let Ok(agent) = state.manager.get_or_create(&session_id).await {
+            agent.lock().await.swap_chunk_sender(None);
+        }
+    }
     Ok(axum::Json(serde_json::json!({ "status": "cancelled" })))
 }
 

@@ -23,17 +23,20 @@ mod tests {
     //! surface that `serve::serve` uses, going through Axum's tower::ServiceExt
     //! for in-process request handling.
 
+    use async_trait::async_trait;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use dtcloud_code_cli::commands::serve::{build_app, AppState, ServeAgentFactory};
     use dtcloud_code_cli::webui::mint_session_token;
-    use dtcloud_code_core::provider::MockProvider;
+    use dtcloud_code_core::provider::{Chunk, MockProvider, Provider, Request as ProviderRequest};
     use dtcloud_code_core::quota_log::UsageLog;
     use dtcloud_code_core::session_manager::SessionManager;
     use dtcloud_code_core::tool::Registry;
     use dtcloud_code_tool_builtin::all_builtins;
     use http_body_util::BodyExt;
     use std::sync::Arc;
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
     use tower::ServiceExt;
 
     /// Mint a fresh session token via the public API and format it as a
@@ -56,8 +59,7 @@ mod tests {
             .unwrap()
     }
 
-    fn make_state() -> AppState {
-        let provider = Arc::new(MockProvider::new("mock", "mock-model"));
+    fn make_state_with_provider(provider: Arc<dyn Provider>) -> AppState {
         let mut registry = Registry::new();
         for tool in all_builtins(None, true) {
             registry.register(tool);
@@ -89,6 +91,47 @@ mod tests {
             registry,
             config,
             modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+
+    fn make_state() -> AppState {
+        make_state_with_provider(Arc::new(MockProvider::new("mock", "mock-model")))
+    }
+
+    async fn spawn_live_server(
+        state: AppState,
+    ) -> (String, tokio::task::JoinHandle<std::io::Result<()>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move { axum::serve(listener, build_app(state)).await });
+        (format!("http://{address}"), handle)
+    }
+
+    struct SlowProvider;
+
+    #[async_trait]
+    impl Provider for SlowProvider {
+        fn name(&self) -> &str {
+            "slow"
+        }
+        fn model(&self) -> &str {
+            "slow-model"
+        }
+
+        async fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancel: CancellationToken,
+        ) -> dtcloud_code_core::error::Result<
+            tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>,
+        > {
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            tokio::spawn(async move {
+                let _ = tx.send(Ok(Chunk::TextDelta("started".into()))).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let _ = tx.send(Ok(Chunk::TextDelta("late".into()))).await;
+            });
+            Ok(rx)
         }
     }
 
@@ -489,5 +532,155 @@ mod tests {
             let resp = h.await.unwrap().unwrap();
             assert_eq!(resp.status(), StatusCode::OK);
         }
+    }
+
+    #[tokio::test]
+    async fn live_http_session_stream_mode_and_branch_contract() {
+        let (base_url, server) = spawn_live_server(make_state()).await;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let cookie = session_cookie();
+
+        let created: serde_json::Value = client
+            .post(format!("{base_url}/api/session/new"))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let source = created["session_id"].as_str().unwrap().to_string();
+
+        let mode: serde_json::Value = client
+            .post(format!("{base_url}/api/mode"))
+            .header("cookie", &cookie)
+            .header("x-session-id", &source)
+            .json(&serde_json::json!({ "mode": "plan" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(mode["mode"], "plan");
+
+        let response = client
+            .post(format!("{base_url}/api/chat/stream"))
+            .header("cookie", &cookie)
+            .header("x-session-id", &source)
+            .json(&serde_json::json!({ "message": "live smoke" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert!(response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream"));
+        let wire = response.text().await.unwrap();
+        assert!(
+            wire.contains("event: done"),
+            "SSE did not finish cleanly: {wire}"
+        );
+
+        let history: serde_json::Value = client
+            .get(format!("{base_url}/api/chat/history"))
+            .header("cookie", &cookie)
+            .header("x-session-id", &source)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(history["messages"].is_array());
+        dtcloud_code_core::session_store::append_message(
+            &source,
+            &dtcloud_code_core::message::Message::user("branch point"),
+        )
+        .unwrap();
+        let through_seq = dtcloud_code_core::session_store::load_session(&source)
+            .unwrap()
+            .len() as i64;
+        let branched: serde_json::Value = client
+            .post(format!("{base_url}/api/session/branch"))
+            .header("cookie", &cookie)
+            .header("x-session-id", &source)
+            .json(&serde_json::json!({ "through_seq": through_seq }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let target = branched["session_id"].as_str().unwrap().to_string();
+        assert_ne!(source, target);
+        assert_eq!(branched["source_session_id"], source);
+
+        dtcloud_code_core::session_store::delete_session(&source).unwrap();
+        dtcloud_code_core::session_store::delete_session(&target).unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn live_http_cancel_closes_an_active_sse_turn() {
+        let state = make_state_with_provider(Arc::new(SlowProvider));
+        let (base_url, server) = spawn_live_server(state).await;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let cookie = session_cookie();
+        let session_id = format!(
+            "live-cancel-{}",
+            dtcloud_code_core::session_store::new_session_id()
+        );
+
+        let response = client
+            .post(format!("{base_url}/api/chat/stream"))
+            .header("cookie", &cookie)
+            .header("x-session-id", &session_id)
+            .json(&serde_json::json!({ "message": "wait" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let cancelled: serde_json::Value = client
+            .post(format!("{base_url}/api/chat/cancel"))
+            .header("cookie", &cookie)
+            .header("x-session-id", &session_id)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+
+        let wire = tokio::time::timeout(Duration::from_secs(2), response.text())
+            .await
+            .expect("cancelled SSE response must close promptly")
+            .unwrap();
+        assert!(
+            !wire.contains("late"),
+            "provider output arrived after cancellation: {wire}"
+        );
+        let _ = dtcloud_code_core::session_store::delete_session(&session_id);
+        server.abort();
     }
 }
