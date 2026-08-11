@@ -105,6 +105,44 @@ fn require_session_id(
         })
 }
 
+type ApiError = (axum::http::StatusCode, axum::Json<serde_json::Value>);
+type ManagedAgent = Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>;
+
+/// 解析一个已经由服务端创建或持久化的会话，禁止请求头隐式创建任意会话。
+async fn require_existing_agent(
+    state: &AppState,
+    session_id: &str,
+) -> Result<ManagedAgent, ApiError> {
+    if !state.manager.contains(session_id).await {
+        let lookup_id = session_id.to_string();
+        let persisted = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::session_exists(&lookup_id)
+        })
+        .await
+        .unwrap_or(false);
+        // 避免与并发 create_new/get_or_create 竞争时误报不存在。
+        if !persisted && !state.manager.contains(session_id).await {
+            state.modes.lock().await.remove(session_id);
+            return Err((
+                axum::http::StatusCode::NOT_FOUND,
+                axum::Json(
+                    serde_json::json!({ "error": format!("unknown session: {session_id}") }),
+                ),
+            ));
+        }
+    }
+    state
+        .manager
+        .get_or_create(session_id)
+        .await
+        .map_err(|error| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({ "error": error.to_string() })),
+            )
+        })
+}
+
 /// Create a new session. POST /api/session/new -> { "session_id": "..." }.
 async fn new_session_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
@@ -132,6 +170,7 @@ async fn branch_session_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let source_id = require_session_id(&headers)?;
+    require_existing_agent(&state, &source_id).await?;
     let branch_source = source_id.clone();
     let target_id = tokio::task::spawn_blocking(move || {
         dtcloud_code_core::session_store::branch_session(&branch_source, body.through_seq)
@@ -375,27 +414,7 @@ async fn get_mode_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
-    if !state.manager.contains(&session_id).await {
-        let lookup_id = session_id.clone();
-        let persisted = tokio::task::spawn_blocking(move || {
-            dtcloud_code_core::session_store::session_exists(&lookup_id)
-        })
-        .await
-        .unwrap_or(false);
-        if !persisted {
-            state.modes.lock().await.remove(&session_id);
-            return Err((
-                axum::http::StatusCode::NOT_FOUND,
-                axum::Json(serde_json::json!({ "error": format!("unknown session: {session_id}") })),
-            ));
-        }
-        state.manager.get_or_create(&session_id).await.map_err(|error| {
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(serde_json::json!({ "error": error.to_string() })),
-            )
-        })?;
-    }
+    require_existing_agent(&state, &session_id).await?;
     let modes = state.modes.lock().await;
     let mode = modes
         .get(&session_id)
@@ -701,18 +720,10 @@ async fn post_mode_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
+    let agent = require_existing_agent(&state, &session_id).await?;
     let mode_name = body.get("mode").and_then(|v| v.as_str()).unwrap_or("");
     match dtcloud_code_permission::parse_mode_command(mode_name) {
         Ok(Some(preset)) => {
-            let agent = match state.manager.get_or_create(&session_id).await {
-                Ok(a) => a,
-                Err(e) => {
-                    return Err((
-                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                        axum::Json(serde_json::json!({ "ok": false, "error": format!("{e}") })),
-                    ))
-                }
-            };
             let mut agent = agent.lock().await;
             if let Some(gate) =
                 super::build_permission_gate(&state.config, false, preset.approval, preset.sandbox)
@@ -749,21 +760,13 @@ async fn chat_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
+    let agent = require_existing_agent(&state, &session_id).await?;
     let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
     if message.trim().is_empty() {
         return Ok(axum::Json(
             serde_json::json!({ "reply": "", "error": "empty message" }),
         ));
     }
-    let agent = match state.manager.get_or_create(&session_id).await {
-        Ok(a) => a,
-        Err(e) => {
-            return Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(serde_json::json!({ "reply": "", "error": format!("{e}") })),
-            ))
-        }
-    };
     let mut agent = agent.lock().await;
     let sid = agent.session_id().to_string();
     // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
@@ -821,12 +824,7 @@ async fn history_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
-    if let Err(e) = state.manager.get_or_create(&session_id).await {
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(serde_json::json!({ "error": format!("{e}") })),
-        ));
-    }
+    require_existing_agent(&state, &session_id).await?;
     let persisted_id = session_id.clone();
     let stored = tokio::task::spawn_blocking(move || {
         dtcloud_code_core::session_store::load_session_with_seq(&persisted_id)
@@ -881,12 +879,7 @@ async fn clear_history_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
-    let agent = state.manager.get_or_create(&session_id).await.map_err(|error| {
-        (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(serde_json::json!({ "error": format!("{error}") })),
-        )
-    })?;
+    let agent = require_existing_agent(&state, &session_id).await?;
     agent.lock().await.clear_session();
     Ok(axum::Json(serde_json::json!({ "ok": true })))
 }
@@ -967,6 +960,7 @@ async fn chat_stream_handler(
         .unwrap_or("")
         .to_string();
     let session_id = require_session_id(&headers)?;
+    let agent = require_existing_agent(&state, &session_id).await?;
     if message.trim().is_empty() {
         let stream: std::pin::Pin<
             Box<
@@ -981,16 +975,6 @@ async fn chat_stream_handler(
         )]));
         return Ok(axum::response::Sse::new(stream));
     }
-
-    let agent = match state.manager.get_or_create(&session_id).await {
-        Ok(a) => a,
-        Err(e) => {
-            return Err((
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(serde_json::json!({ "error": format!("{e}") })),
-            ))
-        }
-    };
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
     let sid = session_id.clone();
@@ -1049,14 +1033,11 @@ async fn cancel_handler(
 ) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
 {
     let session_id = require_session_id(&headers)?;
+    let agent = require_existing_agent(&state, &session_id).await?;
     crate::webui::abort_turn(&session_id);
     // abort 会跳过流任务尾部的常规清理。显式移除 Agent 持有的发送端，
     // 让 HTTP SSE body 在取消后及时结束，而不是保持到下一轮对话。
-    if state.manager.contains(&session_id).await {
-        if let Ok(agent) = state.manager.get_or_create(&session_id).await {
-            agent.lock().await.swap_chunk_sender(None);
-        }
-    }
+    agent.lock().await.swap_chunk_sender(None);
     Ok(axum::Json(serde_json::json!({ "status": "cancelled" })))
 }
 

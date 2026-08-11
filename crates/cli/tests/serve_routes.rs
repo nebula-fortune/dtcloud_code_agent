@@ -142,6 +142,19 @@ mod tests {
         )
     }
 
+    async fn create_session(app: &axum::Router) -> String {
+        let response = app
+            .clone()
+            .oneshot(authed("POST", "/api/session/new", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        body_json(response.into_body()).await["session_id"]
+            .as_str()
+            .expect("session/new must return session_id")
+            .to_string()
+    }
+
     #[tokio::test]
     async fn root_returns_index_html() {
         let app = build_app(make_state());
@@ -238,29 +251,44 @@ mod tests {
         }
     }
 
-    /// `GET /api/mode` with a session id the SessionManager pool doesn't
-    /// know must return 404 (with a JSON error body naming the id). The
-    /// webui's useSession hook keys off exactly this status: 404 = drop the
-    /// cached id and create a fresh session; any other failure = retry.
+    /// 所有会话端点必须统一拒绝未知 id，只有 `/api/session/new` 可以创建会话。
     #[tokio::test]
-    async fn get_mode_unknown_session_returns_404() {
+    async fn session_routes_reject_unknown_session_ids() {
         let app = build_app(make_state());
-        let resp = app
-            .oneshot({
-                let mut req = authed("GET", "/api/mode", Body::empty());
-                req.headers_mut()
-                    .insert("x-session-id", "no-such-session".parse().unwrap());
-                req
-            })
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-        let json = body_json(resp.into_body()).await;
-        let err = json["error"].as_str().unwrap_or_default();
-        assert!(
-            err.contains("no-such-session"),
-            "404 body must name the unknown session, got: {json}"
-        );
+        let cases = [
+            ("GET", "/api/mode", ""),
+            ("POST", "/api/mode", r#"{"mode":"plan"}"#),
+            ("POST", "/api/chat", r#"{"message":"hello"}"#),
+            ("POST", "/api/chat/stream", r#"{"message":"hello"}"#),
+            ("GET", "/api/chat/history", ""),
+            ("POST", "/api/chat/clear", ""),
+            ("POST", "/api/chat/cancel", ""),
+            ("POST", "/api/session/branch", r#"{"through_seq":1}"#),
+        ];
+
+        for (method, path, body) in cases {
+            let response = app
+                .clone()
+                .oneshot({
+                    let mut request = authed(method, path, Body::from(body));
+                    request
+                        .headers_mut()
+                        .insert("content-type", "application/json".parse().unwrap());
+                    request
+                        .headers_mut()
+                        .insert("x-session-id", "no-such-session".parse().unwrap());
+                    request
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_FOUND,
+                "{method} {path} must reject unknown sessions"
+            );
+            let json = body_json(response.into_body()).await;
+            assert_eq!(json["error"], "unknown session: no-such-session");
+        }
     }
 
     /// A session created via `POST /api/session/new` is pooled immediately,
@@ -377,6 +405,7 @@ mod tests {
     #[tokio::test]
     async fn chat_empty_message_returns_error_json() {
         let app = build_app(make_state());
+        let session_id = create_session(&app).await;
         let resp = app
             .clone()
             .oneshot({
@@ -384,7 +413,7 @@ mod tests {
                 req.headers_mut()
                     .insert("content-type", "application/json".parse().unwrap());
                 req.headers_mut()
-                    .insert("x-session-id", "test-session".parse().unwrap());
+                    .insert("x-session-id", session_id.parse().unwrap());
                 req
             })
             .await
@@ -398,6 +427,7 @@ mod tests {
     #[tokio::test]
     async fn chat_stream_empty_message_returns_sse_error_event() {
         let app = build_app(make_state());
+        let session_id = create_session(&app).await;
         let resp = app
             .clone()
             .oneshot({
@@ -405,7 +435,7 @@ mod tests {
                 req.headers_mut()
                     .insert("content-type", "application/json".parse().unwrap());
                 req.headers_mut()
-                    .insert("x-session-id", "test-session".parse().unwrap());
+                    .insert("x-session-id", session_id.parse().unwrap());
                 req
             })
             .await
@@ -637,17 +667,13 @@ mod tests {
     #[tokio::test]
     async fn live_http_cancel_closes_an_active_sse_turn() {
         let state = make_state_with_provider(Arc::new(SlowProvider));
+        let (session_id, _) = state.manager.create_new().await.unwrap();
         let (base_url, server) = spawn_live_server(state).await;
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
         let cookie = session_cookie();
-        let session_id = format!(
-            "live-cancel-{}",
-            dtcloud_code_core::session_store::new_session_id()
-        );
-
         let response = client
             .post(format!("{base_url}/api/chat/stream"))
             .header("cookie", &cookie)
