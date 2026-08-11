@@ -134,43 +134,33 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
 
   if (isTool) {
     return (
-      <div className="msg-bubble flex justify-start">
-        <div
-          className="relative text-xs rounded px-3 py-2 max-w-[80%] font-mono"
-          style={{
-            background: "rgba(40, 167, 69, 0.15)",
-            color: "var(--color-success)",
-          }}
-        >
+      <article className="msg-bubble border-b border-border-1/70 py-3">
+        <div className="relative mx-auto w-full max-w-3xl border-l-2 border-success px-4 py-1 font-mono text-xs text-success">
           {actions}
           {message.content}
         </div>
-      </div>
+      </article>
     );
   }
 
   return (
-    <div className={`msg-bubble flex ${isUser ? "justify-end" : "justify-start"}`}>
-      <div
-        className={`relative rounded-lg px-4 py-3 max-w-[80%] ${
-          isUser ? "text-white" : "text-content"
-        }`}
-        style={{
-          background: isUser ? "var(--color-primary)" : "var(--bg-secondary)",
-        }}
-      >
+    <article className={`msg-bubble border-b border-border-1/70 py-4 ${isUser ? "bg-surface-2/55" : "bg-base"}`}>
+      <div className="relative mx-auto w-full max-w-3xl px-4">
+        <div className={`mb-2 text-[11px] font-semibold ${isUser ? "text-brand" : "text-content-3"}`}>
+          {isUser ? "你" : "智能体"}
+        </div>
         {actions}
         {isUser ? (
-          <p className="whitespace-pre-wrap">{message.content}</p>
+          <p className="whitespace-pre-wrap text-sm leading-6 text-content-1">{message.content}</p>
         ) : (
           <div
             ref={mdRef}
-            className="md-content max-w-none"
+            className="md-content max-w-none text-content-2"
             dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
           />
         )}
       </div>
-    </div>
+    </article>
   );
 }
 

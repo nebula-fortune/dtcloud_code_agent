@@ -262,7 +262,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`relative flex flex-col gap-2 p-3 bg-surface border-t border-border shrink-0 transition-colors ${
+      className={`relative flex shrink-0 flex-col gap-2 border-t border-border-1 bg-surface-2 p-2 transition-colors ${
         isDragOver ? "ring-2 ring-primary" : ""
       }`}
     >
@@ -385,7 +385,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           }
           disabled={!connected}
           rows={1}
-          className="flex-1 px-4 py-2.5 bg-base border border-border rounded text-content text-sm outline-none focus:border-primary transition-colors disabled:opacity-50 resize-none min-h-[40px] max-h-[200px]"
+          className="min-h-10 max-h-[200px] min-w-0 flex-1 resize-none rounded-md border border-border-1 bg-base px-3 py-2.5 text-sm text-content-1 outline-none transition-colors placeholder:text-content-3 focus:border-brand disabled:opacity-50"
         />
         {streaming && (
           <button
@@ -401,22 +401,18 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
         <button
           type="submit"
           disabled={!connected || (!text.trim() && !attachment)}
-          className="px-4 py-2.5 text-white rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
-          style={{ background: "var(--color-primary)" }}
+          className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md bg-brand text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label={streaming ? "加入队列" : "发送"}
+          title={streaming ? "加入队列" : "发送"}
         >
           <Icon name={streaming ? "clock" : "send"} size={16} />
-          {streaming ? "加入队列" : "发送"}
           {streaming && queuedCount > 0 && (
-            <span className="queue-count" aria-hidden="true">{queuedCount}</span>
+            <>
+              <span className="queue-count absolute -right-1 -top-1" aria-hidden="true">{queuedCount}</span>
+              <span className="sr-only">已排队 {queuedCount} 条</span>
+            </>
           )}
         </button>
-      </div>
-      <div className="input-hint">
-        <span>{connected
-          ? streaming
-            ? `当前回答完成后按顺序发送${queuedCount > 0 ? ` · 已排队 ${queuedCount} 条` : ""}`
-            : "Shift+Enter 换行 · @ 或 # 引用文件 · 支持拖入图片"
-          : "服务恢复后会自动启用输入"}</span>
       </div>
     </form>
   );

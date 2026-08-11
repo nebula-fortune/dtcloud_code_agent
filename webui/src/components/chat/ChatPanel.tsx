@@ -83,15 +83,16 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
 
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full">
-      <div className="flex items-center gap-2 px-3 h-9 bg-surface-2 border-b border-border-1 shrink-0">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-1 bg-surface-2 px-3">
         <Icon name="chat" size={16} className="text-brand" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-content-3">AI 对话</span>
+        <span className="text-xs font-semibold text-content-2">AI 对话</span>
         <button
           onClick={onNewSession}
-          className="ml-auto text-xs px-2 py-0.5 rounded border border-border-1 text-content-4 hover:text-content hover:border-brand transition-colors"
-          title="New session (Ctrl+N)"
+          className="ml-auto flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
+          title="新建会话"
         >
-          + 新建
+          <Icon name="chat" size={13} />
+          新建
         </button>
       </div>
 
@@ -104,7 +105,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
         </div>
       )}
 
-      <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto px-4 py-3 space-y-3" aria-live="polite" role="log">
+      <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" aria-live="polite" role="log">
         {messages.map((msg) => (
           <MessageBubble
             key={msg.id}
@@ -115,7 +116,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
         ))}
 
         {turnStatus !== null && (
-          <div className="flex flex-col gap-2">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-4">
             <div className="flex items-center gap-2 text-xs text-content-4 px-1">
               <span
                 className={`inline-block w-2 h-2 rounded-full ${streaming ? "animate-pulse" : ""}`}
@@ -227,8 +228,9 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
               </details>
             )}
             {streamingContent && (
-              <div className="rounded-lg px-4 py-3 max-w-[80%] self-start bg-surface-2">
-                <div className="md-content max-w-none text-content whitespace-pre-wrap break-words">
+              <div className="border-l-2 border-brand pl-4">
+                <div className="mb-2 text-[11px] font-semibold text-content-3">智能体</div>
+                <div className="md-content max-w-none whitespace-pre-wrap break-words text-content-2">
                   {streamingContent}
                 </div>
               </div>
@@ -237,42 +239,35 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
         )}
 
         {messages.length === 0 && !streaming && (
-          <div className="flex flex-col items-center justify-center h-full text-content-4 text-sm gap-6">
-            <div className="text-center space-y-3">
-              <div
-                className="w-14 h-14 rounded-xl mx-auto flex items-center justify-center text-white font-bold text-2xl"
-                style={{ background: "var(--color-brand)" }}
-              >
+          <div className="flex h-full items-center justify-center px-6 text-sm text-content-3">
+            <div className="w-full max-w-md">
+              <div className="mb-7 flex items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-1 bg-surface text-sm font-semibold text-brand">
                 D
+                </div>
+                <div>
+                  <div className="text-base font-semibold text-content-1">AI 工作区</div>
+                  <div className="mt-0.5 text-xs text-content-3">选择任务或直接输入需求</div>
+                </div>
               </div>
-              <div className="space-y-1">
-                <div className="text-content-2 font-semibold text-base">DTCloud 编程智能体</div>
-                <div className="text-content-4 text-xs">DTCloud 编程智能体小助手</div>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 gap-2 w-full max-w-lg">
+              <div className="divide-y divide-border-1 border-y border-border-1">
               {EXAMPLE_PROMPTS.map((p) => (
                 <button
                   key={p.label}
                   onClick={() => handleExample(p.text)}
                   disabled={!connected}
-                  className="flex items-center gap-3 px-4 py-3 rounded-lg border border-border-1 bg-surface hover:bg-surface-2 hover:border-border-2 transition-colors text-left group disabled:opacity-50"
+                  className="group flex h-12 w-full items-center gap-3 px-2 text-left text-content-2 transition-colors hover:bg-surface-2 hover:text-content-1 disabled:opacity-50"
                 >
-                  <span className="w-8 h-8 rounded-md flex items-center justify-center bg-brand-subtle group-hover:bg-brand-light transition-colors">
-                    <Icon name={p.icon} size={16} className="text-brand" />
-                  </span>
-                  <div>
-                    <div className="text-sm text-content font-medium">{p.label}</div>
-                    <div className="text-xs text-content-4 mt-0.5">{p.text}</div>
+                  <Icon name={p.icon} size={16} className="shrink-0 text-content-3 group-hover:text-brand" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium">{p.label}</div>
+                    <div className="mt-0.5 truncate text-xs text-content-3">{p.text}</div>
                   </div>
+                  <Icon name="chevronRight" size={14} className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                 </button>
               ))}
-            </div>
-
-            <div className="text-center text-xs text-content-4 space-y-1">
-              <p>选择一个常用任务，或在下方输入你的需求。</p>
-              <p>Ctrl+B 侧栏三态 · Ctrl+N 新会话 · Ctrl+P 命令</p>
+              </div>
             </div>
           </div>
         )}
