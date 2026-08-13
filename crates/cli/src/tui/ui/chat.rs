@@ -350,22 +350,18 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
 
         let need = if row.is_empty() {
             0
+        } else if had_space {
+            1
         } else {
-            if had_space {
-                1
-            } else {
-                0
-            }
+            0
         } + word_w;
         if row_w + need > max_width && !row.is_empty() {
             out.push(cells_to_line(std::mem::take(&mut row)));
             row_w = 0;
             // start fresh with the word (drop its leading space at line start)
-        } else {
-            if !row.is_empty() && had_space {
-                row.push((' ', row.first().map(|(_, s)| *s).unwrap_or_default()));
-                row_w += 1;
-            }
+        } else if !row.is_empty() && had_space {
+            row.push((' ', row.first().map(|(_, s)| *s).unwrap_or_default()));
+            row_w += 1;
         }
         // append word
         for (ch, st) in word_cells {

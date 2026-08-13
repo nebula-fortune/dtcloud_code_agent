@@ -47,8 +47,7 @@ impl PlanExit {
         let mut out = String::new();
         out.push_str("\x1b[1;36mBuild Agent\x1b[0m\n");
         out.push_str(&format!(
-            "\x1b[1mPlan at {} is complete. Would you like to switch to the build agent and start implementing?\x1b[0m\n",
-            plan_path
+            "\x1b[1mPlan at {plan_path} is complete. Would you like to switch to the build agent and start implementing?\x1b[0m\n"
         ));
         out.push_str(
             "  \x1b[1;33m[0]\x1b[0m Yes — Switch to build agent and start implementing the plan\n",

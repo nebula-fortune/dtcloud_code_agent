@@ -163,7 +163,7 @@ pub async fn probe_via_llm(
 ) -> Result<ProbedCapabilities> {
     let endpoint_hint = new_model_endpoint.unwrap_or("（未知）");
     let prompt = format!(
-        r#"你是一个模型能力数据库专家。请根据你的知识，输出模型 "{name}"（端点: {endpoint}）的能力信息。
+        r#"你是一个模型能力数据库专家。请根据你的知识，输出模型 "{new_model_name}"（端点: {endpoint_hint}）的能力信息。
 
 严格按以下 JSON 格式输出，不要输出任何多余文字或 markdown 代码块标记：
 {{
@@ -193,9 +193,7 @@ pub async fn probe_via_llm(
 - confidence: 你对这个整体判断的置信度 0.0-1.0
 - uncertain_fields: 你不确定的具体字段名列表，如 ["context_window","vision"]
 
-如果你完全不认识这个模型，confidence 设为 0.3，所有布尔字段保守填 false，uncertain_fields 列出全部字段。"#,
-        name = new_model_name,
-        endpoint = endpoint_hint
+如果你完全不认识这个模型，confidence 设为 0.3，所有布尔字段保守填 false，uncertain_fields 列出全部字段。"#
     );
 
     let request = Request {

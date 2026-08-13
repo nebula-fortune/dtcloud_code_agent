@@ -529,7 +529,7 @@ fn rotate_keeps_last_n_entries() {
     // meaningful (the kept lines must be the most recent, not arbitrary).
     for i in 0..20 {
         log.append_strict(&entry(
-            &format!("2026-07-23T10:{:02}:00Z", i),
+            &format!("2026-07-23T10:{i:02}:00Z"),
             "m",
             100 + i as u32,
             0,
@@ -606,7 +606,7 @@ fn read_all_after_rotate_returns_only_kept_entries() {
     let dir = TempDir::new().unwrap();
     let log = UsageLog::open(dir.path().join("u.jsonl"));
     for i in 0..20 {
-        log.append_strict(&entry(&format!("2026-07-23T10:{:02}:00Z", i), "m", 1, 0))
+        log.append_strict(&entry(&format!("2026-07-23T10:{i:02}:00Z"), "m", 1, 0))
             .unwrap();
     }
     // Production read_all uses MAX_LOG_ENTRIES (10_000) — 20 fits, no-op.
@@ -629,7 +629,7 @@ fn read_all_caches_results_across_calls() {
     let dir = TempDir::new().unwrap();
     let log = UsageLog::open(dir.path().join("u.jsonl"));
     for i in 0..5 {
-        log.append_strict(&entry(&format!("2026-07-23T10:0{}:00Z", i), "m", 1, 0))
+        log.append_strict(&entry(&format!("2026-07-23T10:0{i}:00Z"), "m", 1, 0))
             .unwrap();
     }
     let first = log.read_all().unwrap();
@@ -675,7 +675,7 @@ fn rotate_invalidates_cache_so_next_read_sees_truncated_file() {
     let dir = TempDir::new().unwrap();
     let log = UsageLog::open(dir.path().join("u.jsonl"));
     for i in 0..10 {
-        log.append_strict(&entry(&format!("2026-07-23T10:{:02}:00Z", i), "m", 1, 0))
+        log.append_strict(&entry(&format!("2026-07-23T10:{i:02}:00Z"), "m", 1, 0))
             .unwrap();
     }
     // Populate cache with all 10.

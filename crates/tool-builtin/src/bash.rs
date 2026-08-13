@@ -891,7 +891,7 @@ mod tests {
         // The wrapping contract is: command wrapped in `'...'` with `'` escaped
         // to `'\''`. So for `echo a | grep b ; echo done` the last line must
         // be exactly the single-quoted form.
-        let expected = format!("'{}'", cmd);
+        let expected = format!("'{cmd}'");
         let saw_cmd = lines.contains(&expected.as_str());
         assert!(
             saw_cmd,

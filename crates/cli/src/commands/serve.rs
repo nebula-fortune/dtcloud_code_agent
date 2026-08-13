@@ -255,10 +255,9 @@ pub async fn serve(
         .map_err(|e| anyhow::anyhow!("invalid address '{addr}': {e}"))?;
     if !parsed.ip().is_loopback() && !allow_public_bind {
         return Err(anyhow::anyhow!(
-            "`dtcode serve` 默认仅绑定本地回环 (127.0.0.1)。绑定 {} 会把 \
+            "`dtcode serve` 默认仅绑定本地回环 (127.0.0.1)。绑定 {parsed} 会把 \
              带认证端点的 HTTP 服务暴露到路由可达的所有主机。加 \
-             `--allow-public-bind` 标志确认。",
-            parsed
+             `--allow-public-bind` 标志确认。"
         ));
     }
     if !parsed.ip().is_loopback() {

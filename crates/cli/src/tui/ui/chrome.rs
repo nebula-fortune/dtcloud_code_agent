@@ -29,7 +29,7 @@ pub(super) fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
     let project_display = if project.is_empty() {
         String::new()
     } else {
-        format!("[{}] ", project)
+        format!("[{project}] ")
     };
     let project_w = UnicodeWidthStr::width(project_display.as_str());
 
@@ -102,7 +102,7 @@ pub(super) fn render_title_bar(f: &mut Frame, app: &App, area: Rect) {
 
     // 主题图标 (可点击切换)
     spans.push(Span::styled(
-        format!(" {} ", theme_icon),
+        format!(" {theme_icon} "),
         Style::default().fg(theme::accent()),
     ));
 
@@ -300,7 +300,7 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         }
     };
     left.push(Span::styled(
-        format!(" {} {} ", status_dot, turn_label),
+        format!(" {status_dot} {turn_label} "),
         Style::default()
             .fg(status_color)
             .add_modifier(Modifier::BOLD),

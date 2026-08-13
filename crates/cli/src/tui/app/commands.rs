@@ -333,8 +333,7 @@ impl TuiRuntime {
                     .map(|s| s.description.as_str())
                     .unwrap_or("");
                 self.app.entries.push(ChatEntry::System(format!(
-                    "\x1b[1;36mRunning skill: {}\x1b[0m  {}",
-                    name, desc
+                    "\x1b[1;36mRunning skill: {name}\x1b[0m  {desc}"
                 )));
                 // Thinking indicator for skill execution
                 self.app.entries.push(ChatEntry::Thinking {
@@ -370,8 +369,7 @@ impl TuiRuntime {
                     .collect();
                 if available.is_empty() {
                     self.app.entries.push(ChatEntry::System(format!(
-                        "skill '{}' not found. No skills loaded.",
-                        name
+                        "skill '{name}' not found. No skills loaded."
                     )));
                 } else {
                     self.app.entries.push(ChatEntry::System(format!(
@@ -587,10 +585,7 @@ impl TuiRuntime {
             "/cost" => {
                 let (p, c) = self.agent.token_usage();
                 let total = p + c;
-                format!(
-                    "Token 使用: {} prompt + {} completion = {} 总计",
-                    p, c, total
-                )
+                format!("Token 使用: {p} prompt + {c} completion = {total} 总计")
             }
             s if s == "/context" || s == "/compact" => {
                 if s == "/compact" {
@@ -610,7 +605,7 @@ impl TuiRuntime {
                     }
                 } else {
                     let count = self.agent.session().messages().len();
-                    format!("当前会话: {} 条消息", count)
+                    format!("当前会话: {count} 条消息")
                 }
             }
             "/sessions" => {
@@ -662,10 +657,7 @@ impl TuiRuntime {
             s if s.starts_with("/image") => Self::cmd_image(s),
             "/" => Self::slash_menu_text(),
             _ => {
-                format!(
-                    "\x1b[33m未知命令: {}\x1b[0m\n输入 /help 查看可用命令",
-                    user_input
-                )
+                format!("\x1b[33m未知命令: {user_input}\x1b[0m\n输入 /help 查看可用命令")
             }
         };
         self.app.entries.push(ChatEntry::System(result));

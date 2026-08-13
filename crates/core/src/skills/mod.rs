@@ -392,7 +392,7 @@ impl SkillRegistry {
         if normalized.contains(':') {
             return None;
         }
-        let suffix = format!(":{}", normalized);
+        let suffix = format!(":{normalized}");
         let mut hits = self.skills.iter().filter(|(k, _)| k.ends_with(&suffix));
         let first = hits.next()?;
         if hits.next().is_some() {
@@ -502,39 +502,34 @@ fn first_paragraph(template: &str) -> String {
 /// slashes, no leading/trailing slash or hyphen, no `//` or `--`.
 fn validate_skill_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 64 {
-        return Err(format!("skill name '{}' must be 1-64 characters", name));
+        return Err(format!("skill name '{name}' must be 1-64 characters"));
     }
     if !name
         .chars()
         .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '-' || c == '_' || c == '/')
     {
         return Err(format!(
-            "skill name '{}' must contain only letters, digits, hyphens, slashes, and underscores",
-            name
+            "skill name '{name}' must contain only letters, digits, hyphens, slashes, and underscores"
         ));
     }
     if name.starts_with('/') || name.ends_with('/') {
         return Err(format!(
-            "skill name '{}' must not start or end with a slash",
-            name
+            "skill name '{name}' must not start or end with a slash"
         ));
     }
     if name.contains("//") {
         return Err(format!(
-            "skill name '{}' must not contain consecutive slashes",
-            name
+            "skill name '{name}' must not contain consecutive slashes"
         ));
     }
     if name.starts_with('-') || name.ends_with('-') {
         return Err(format!(
-            "skill name '{}' must not start or end with a hyphen",
-            name
+            "skill name '{name}' must not start or end with a hyphen"
         ));
     }
     if name.contains("--") {
         return Err(format!(
-            "skill name '{}' must not contain consecutive hyphens",
-            name
+            "skill name '{name}' must not contain consecutive hyphens"
         ));
     }
     Ok(())
@@ -577,7 +572,7 @@ pub(crate) fn expand_template(
 
     // 1. $ARGUMENTS[N]
     for (i, arg) in positional.iter().enumerate() {
-        result = result.replace(&format!("$ARGUMENTS[{}]", i), arg);
+        result = result.replace(&format!("$ARGUMENTS[{i}]"), arg);
     }
 
     // 2. $N shorthand — only when not followed by another digit

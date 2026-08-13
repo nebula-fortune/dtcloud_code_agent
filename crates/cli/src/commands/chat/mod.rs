@@ -399,8 +399,7 @@ async fn apply_owned_identity(
                 }
                 Err(e) => {
                     eprintln!(
-                        "\x1b[31magent 切换失败: provider '{}' 初始化失败: {e}\x1b[0m",
-                        prov_name
+                        "\x1b[31magent 切换失败: provider '{prov_name}' 初始化失败: {e}\x1b[0m"
                     );
                     return;
                 }

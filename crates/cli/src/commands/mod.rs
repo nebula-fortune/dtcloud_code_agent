@@ -486,7 +486,7 @@ fn create_dtcloud_module_skeleton(project_dir: &Path, module_name: &str) -> anyh
     let manifest = format!(
         r#"# -*- coding: utf-8 -*-
 {{
-    'name': "{}",
+    'name': "{module_name}",
     'version': "1.0.0",
     'category': "Uncategorized",
     'summary': "模块简短描述",
@@ -499,7 +499,7 @@ fn create_dtcloud_module_skeleton(project_dir: &Path, module_name: &str) -> anyh
     'data': [
         'security/ir.model.access.csv',
         'views/menu.xml',
-        'views/{0}_view.xml',
+        'views/{module_name}_view.xml',
     ],
     'demo': [],
     'installable': True,
@@ -507,8 +507,7 @@ fn create_dtcloud_module_skeleton(project_dir: &Path, module_name: &str) -> anyh
     'auto_install': False,
     'license': 'LGPL-3',
 }}
-"#,
-        module_name
+"#
     );
     std::fs::write(addons_dir.join("__manifest__.py"), &manifest)
         .map_err(|e| anyhow::anyhow!("写入 __manifest__.py 失败: {e}"))?;
@@ -525,9 +524,8 @@ from . import models
     let models_init = format!(
         r#"# -*- coding: utf-8 -*-
 
-from . import {0}
-"#,
-        module_name
+from . import {module_name}
+"#
     );
     std::fs::write(addons_dir.join("models").join("__init__.py"), &models_init)
         .map_err(|e| anyhow::anyhow!("写入 models/__init__.py 失败: {e}"))?;
@@ -540,15 +538,12 @@ from . import {0}
 from dtcloud import models, fields, api
 
 
-class {ClassName}(models.Model):
+class {module_name}(models.Model):
     _name = '{dot_name}'
-    _description = '{ModuleTitle}'
+    _description = '{module_name}'
 
     name = fields.Char(string='Name', required=True)
 "#,
-        ClassName = module_name,
-        dot_name = dot_name,
-        ModuleTitle = module_name,
     );
     std::fs::write(
         addons_dir.join("models").join(format!("{module_name}.py")),
@@ -560,30 +555,28 @@ class {ClassName}(models.Model):
     let menu_xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <dtcloud>
-    <menuitem id="menu_{mod}_root"
-              name="{mod}"
+    <menuitem id="menu_{module_name}_root"
+              name="{module_name}"
               sequence="10"/>
 
-    <menuitem id="menu_{mod}_base"
-              name="{mod}"
-              parent="menu_{mod}_root"
+    <menuitem id="menu_{module_name}_base"
+              name="{module_name}"
+              parent="menu_{module_name}_root"
               sequence="10"/>
 
-    <record id="action_{mod}_list" model="ir.actions.act_window">
-        <field name="name">{mod}</field>
-        <field name="res_model">{dot}</field>
+    <record id="action_{module_name}_list" model="ir.actions.act_window">
+        <field name="name">{module_name}</field>
+        <field name="res_model">{dot_name}</field>
         <field name="view_mode">list,form</field>
     </record>
 
-    <menuitem id="menu_{mod}_action"
-              name="{mod}"
-              parent="menu_{mod}_base"
-              action="action_{mod}_list"
+    <menuitem id="menu_{module_name}_action"
+              name="{module_name}"
+              parent="menu_{module_name}_base"
+              action="action_{module_name}_list"
               sequence="10"/>
 </dtcloud>
 "#,
-        mod = module_name,
-        dot = dot_name,
     );
     std::fs::write(addons_dir.join("views").join("menu.xml"), &menu_xml)
         .map_err(|e| anyhow::anyhow!("写入 views/menu.xml 失败: {e}"))?;
@@ -592,9 +585,9 @@ class {ClassName}(models.Model):
     let view_xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <dtcloud>
-    <record id="view_{mod}_list" model="ir.ui.view">
-        <field name="name">{mod}.list</field>
-        <field name="model">{dot}</field>
+    <record id="view_{module_name}_list" model="ir.ui.view">
+        <field name="name">{module_name}.list</field>
+        <field name="model">{dot_name}</field>
         <field name="arch" type="xml">
             <list>
                 <field name="name"/>
@@ -602,9 +595,9 @@ class {ClassName}(models.Model):
         </field>
     </record>
 
-    <record id="view_{mod}_form" model="ir.ui.view">
-        <field name="name">{mod}.form</field>
-        <field name="model">{dot}</field>
+    <record id="view_{module_name}_form" model="ir.ui.view">
+        <field name="name">{module_name}.form</field>
+        <field name="model">{dot_name}</field>
         <field name="arch" type="xml">
             <form>
                 <sheet>
@@ -616,9 +609,9 @@ class {ClassName}(models.Model):
         </field>
     </record>
 
-    <record id="view_{mod}_search" model="ir.ui.view">
-        <field name="name">{mod}.search</field>
-        <field name="model">{dot}</field>
+    <record id="view_{module_name}_search" model="ir.ui.view">
+        <field name="name">{module_name}.search</field>
+        <field name="model">{dot_name}</field>
         <field name="arch" type="xml">
             <search>
                 <field name="name"/>
@@ -627,8 +620,6 @@ class {ClassName}(models.Model):
     </record>
 </dtcloud>
 "#,
-        mod = module_name,
-        dot = dot_name,
     );
     std::fs::write(
         addons_dir
@@ -641,11 +632,9 @@ class {ClassName}(models.Model):
     // 创建 security/ir.model.access.csv
     let csv_content = format!(
         r#"id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_{mod}_user,{mod}.user,model_{dot},base.group_user,1,1,1,1
-access_{mod}_manager,{mod}.manager,model_{dot},base.group_system,1,1,1,1
+access_{module_name}_user,{module_name}.user,model_{dot_name},base.group_user,1,1,1,1
+access_{module_name}_manager,{module_name}.manager,model_{dot_name},base.group_system,1,1,1,1
 "#,
-        mod = module_name,
-        dot = dot_name,
     );
     std::fs::write(
         addons_dir.join("security").join("ir.model.access.csv"),
@@ -664,7 +653,7 @@ access_{mod}_manager,{mod}.manager,model_{dot},base.group_system,1,1,1,1
     let index_html = format!(
         r#"<section class="oe_container">
     <div class="oe_row oe_spaced">
-        <h2 class="oe_slogan">{mod}</h2>
+        <h2 class="oe_slogan">{module_name}</h2>
         <div class="oe_span12">
             <p class="oe_mt32">
                 模块描述
@@ -672,8 +661,7 @@ access_{mod}_manager,{mod}.manager,model_{dot},base.group_system,1,1,1,1
         </div>
     </div>
 </section>
-"#,
-        mod = module_name
+"#
     );
     std::fs::write(
         addons_dir.join("static/description/index.html"),

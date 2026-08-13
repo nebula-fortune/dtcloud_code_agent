@@ -208,9 +208,9 @@ pub fn scan_module_models(module_dir: &Path) -> Vec<ModelInfo> {
 fn extract_py_string_assign(content: &str, var: &str) -> Option<String> {
     // 匹配 _name = 'xxx' 或 _name = "xxx"
     for quote in &['\'', '"'] {
-        let pattern = format!("{var}{q} =", var = var, q = quote);
+        let pattern = format!("{var}{quote} =");
         // 也匹配 _name='xxx'（无空格）
-        let pattern_nospace = format!("{}{}=", var, quote);
+        let pattern_nospace = format!("{var}{quote}=");
         for pat in &[pattern.as_str(), pattern_nospace.as_str()] {
             if let Some(pos) = content.find(pat) {
                 let after = &content[pos + pat.len()..];
@@ -221,7 +221,7 @@ fn extract_py_string_assign(content: &str, var: &str) -> Option<String> {
             }
         }
         // 也匹配带空格的 _name = 'xxx'（= 在引号前有空格）
-        let eq_pattern = format!("{} =", var);
+        let eq_pattern = format!("{var} =");
         if let Some(pos) = content.find(&eq_pattern) {
             let after = &content[pos + eq_pattern.len()..];
             let trimmed = after.trim_start();

@@ -27,7 +27,7 @@ pub fn fmt_duration(d: std::time::Duration) -> String {
     } else if s >= 60 {
         format!("{}m", s / 60)
     } else {
-        format!("{}s", s)
+        format!("{s}s")
     }
 }
 
@@ -38,7 +38,7 @@ pub fn fmt_duration_precise(d: std::time::Duration) -> String {
     if s >= 60 {
         format!("{}m{}s", s / 60, s % 60)
     } else {
-        format!("{}s", s)
+        format!("{s}s")
     }
 }
 

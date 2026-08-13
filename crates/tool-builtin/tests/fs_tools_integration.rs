@@ -127,8 +127,7 @@ async fn edit_file_ambiguous_without_replace_all_errors_and_leaves_file_intact()
         .unwrap_err();
     assert!(
         err.to_string().contains("found 3 times"),
-        "应报多处匹配错误: {}",
-        err
+        "应报多处匹配错误: {err}"
     );
 
     // 文件不应被改动。
@@ -219,8 +218,7 @@ async fn read_file_missing_path_returns_error_without_panic() {
         .unwrap_err();
     assert!(
         err.to_string().contains("failed to read"),
-        "应返回读取错误: {}",
-        err
+        "应返回读取错误: {err}"
     );
 }
 

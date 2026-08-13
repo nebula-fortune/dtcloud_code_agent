@@ -61,9 +61,6 @@ pub(super) fn generate_manifest(
     'application': True,
 }}
 "#,
-        display_lit = display_lit,
-        deps_str = deps_str,
-        data_str = data_str,
     )
 }
 
@@ -357,13 +354,9 @@ pub(super) fn generate_access_csv(models: &[ModelDef]) -> String {
         let model_xml_id = model.name.replace('.', "_");
         rows.push_str(&format!(
             "access_{mod_short}_user,{mod_short} user,model_{model_xml_id},base.group_user,1,0,0,0\n",
-            mod_short = mod_short,
-            model_xml_id = model_xml_id,
         ));
         rows.push_str(&format!(
             "access_{mod_short}_manager,{mod_short} manager,model_{model_xml_id},base.group_system,1,1,1,1\n",
-            mod_short = mod_short,
-            model_xml_id = model_xml_id,
         ));
     }
     rows
@@ -404,10 +397,10 @@ pub(super) fn generate_controller_py(module_name: &str, models: &[ModelDef]) -> 
             .join(", ");
 
         // 路由路径 / 模型名拼入 Python 字符串字面量，用 py_str 转义防注入
-        let route_list = py_str(&format!("{}/list", api_base));
-        let route_create = py_str(&format!("{}/create", api_base));
-        let route_write = py_str(&format!("{}/write", api_base));
-        let route_unlink = py_str(&format!("{}/unlink", api_base));
+        let route_list = py_str(&format!("{api_base}/list"));
+        let route_create = py_str(&format!("{api_base}/create"));
+        let route_write = py_str(&format!("{api_base}/write"));
+        let route_unlink = py_str(&format!("{api_base}/unlink"));
         let dot = py_str(model_dot);
 
         routes.push_str(&format!(
@@ -466,7 +459,7 @@ from dtcloud.http import request
 _logger = logging.getLogger(__name__)
 
 
-class {Pascal}Controller(http.Controller):
+class {pascal}Controller(http.Controller):
     """{module_name} 模块对外 API（JSON-RPC）
 
     与前端 DTCloud / Flutter 移动端 API 模块对应。
@@ -475,9 +468,6 @@ class {Pascal}Controller(http.Controller):
 
 {routes}
 "#,
-        Pascal = pascal,
-        module_name = module_name,
-        routes = routes,
     )
 }
 

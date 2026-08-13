@@ -256,6 +256,17 @@ fn branch_exists(repo: &Path, branch: &str) -> Result<bool, WorktreeError> {
 /// 目录（`$TMPDIR/dtcloud-code-<user>/worktrees/`），不回退 cwd——把
 /// worktree 建进 agent 启动时的任意项目目录比报错更糟。
 fn worktree_root_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        ROOT.get_or_init(|| {
+            tempfile::TempDir::new()
+                .expect("create test worktree root")
+                .keep()
+        })
+        .clone()
+    }
+    #[cfg(not(test))]
     crate::util::dtcloud_data_dir_or_temp().join("worktrees")
 }
 

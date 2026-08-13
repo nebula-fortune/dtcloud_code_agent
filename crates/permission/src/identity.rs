@@ -286,8 +286,7 @@ pub fn parse_agent_command(
             Ok(Some(ident))
         }
         None => Err(format!(
-            "unknown agent '{}': available agents are build, plan",
-            trimmed
+            "unknown agent '{trimmed}': available agents are build, plan"
         )),
     }
 }

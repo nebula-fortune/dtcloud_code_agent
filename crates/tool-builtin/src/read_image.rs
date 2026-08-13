@@ -83,8 +83,7 @@ impl Tool for ReadImage {
             // the file into memory (a multi-GB image would OOM otherwise).
             if file_size > 20 * 1024 * 1024 {
                 return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "image too large ({} bytes, max 20 MB)",
-                    file_size
+                    "image too large ({file_size} bytes, max 20 MB)"
                 )));
             }
 

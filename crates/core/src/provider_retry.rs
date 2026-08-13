@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use crate::error::{CoreError, ProviderErrorKind, Result};
 use crate::provider_error_classify::{classify_connect_error, classify_http_error};
+use tokio_util::sync::CancellationToken;
 
 /// 最多重试次数（不含首次尝试），即可重试错误最多再重试这么多次。
 pub const MAX_RETRIES: u32 = 3;
@@ -85,6 +86,7 @@ pub fn retry_backoff_ms(attempt: u32) -> u64 {
 /// （两个 provider 统一此行为）。
 pub async fn send_with_retries<F, Fut>(
     provider_name: &str,
+    cancel: &CancellationToken,
     mut send: F,
 ) -> Result<reqwest::Response>
 where
@@ -97,7 +99,12 @@ where
         // `send()` 只受 reqwest connect_timeout 保护——TCP 连上后服务器
         // 不发响应头会永久挂起（TUI「思考中」卡死的根因）。套一层等响应头
         // 超时，超时按可重试网络错误走退避。
-        match tokio::time::timeout(RESPONSE_HEADER_TIMEOUT, send()).await {
+        let response = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(CoreError::Cancelled),
+            response = tokio::time::timeout(RESPONSE_HEADER_TIMEOUT, send()) => response,
+        };
+        match response {
             Ok(Ok(r)) if r.status().is_success() => return Ok(r),
             Ok(Ok(r)) => {
                 let status = r.status();
@@ -107,12 +114,16 @@ where
                     let retry_after_secs = parse_retry_after_ms(r.headers()).map(|ms| ms / 1000);
                     // body 读取也可能挂住（服务器发了头不发体）——超时后
                     // 只靠状态码组装错误，不能再等。
-                    let text = match tokio::time::timeout(ERROR_BODY_TIMEOUT, r.text()).await {
-                        Ok(t) => t.unwrap_or_default(),
-                        Err(_) => format!(
-                            "<error body read timed out after {}s>",
-                            ERROR_BODY_TIMEOUT.as_secs()
-                        ),
+                    let text = tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Err(CoreError::Cancelled),
+                        body = tokio::time::timeout(ERROR_BODY_TIMEOUT, r.text()) => match body {
+                            Ok(t) => t.unwrap_or_default(),
+                            Err(_) => format!(
+                                "<error body read timed out after {}s>",
+                                ERROR_BODY_TIMEOUT.as_secs()
+                            ),
+                        },
                     };
                     // 结构化错误：把状态码 + body + Retry-After 交给
                     // 共享分类函数，产出带 ProviderErrorKind 的 typed error，
@@ -141,7 +152,11 @@ where
                 // can be reused for the next attempt.
                 drop(r);
                 let backoff_ms = retry_after_ms.unwrap_or_else(|| retry_backoff_ms(attempt));
-                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Err(CoreError::Cancelled),
+                    () = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                }
             }
             Ok(Err(e)) => {
                 if attempt > MAX_RETRIES {
@@ -150,7 +165,11 @@ where
                     return Err(classify_connect_error(&e, provider_name));
                 }
                 tracing::warn!(error = %e, attempt, "连接级错误，指数退避后重试");
-                tokio::time::sleep(Duration::from_millis(retry_backoff_ms(attempt))).await;
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Err(CoreError::Cancelled),
+                    () = tokio::time::sleep(Duration::from_millis(retry_backoff_ms(attempt))) => {}
+                }
             }
             Err(_elapsed) => {
                 if attempt > MAX_RETRIES {
@@ -174,7 +193,11 @@ where
                     timeout_secs = RESPONSE_HEADER_TIMEOUT.as_secs(),
                     "等待响应头超时，指数退避后重试"
                 );
-                tokio::time::sleep(Duration::from_millis(retry_backoff_ms(attempt))).await;
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Err(CoreError::Cancelled),
+                    () = tokio::time::sleep(Duration::from_millis(retry_backoff_ms(attempt))) => {}
+                }
             }
         }
     }
@@ -288,7 +311,8 @@ mod tests {
 
         let calls = Arc::new(AtomicU32::new(0));
         let calls_in_send = calls.clone();
-        let err = send_with_retries("test-provider", move || {
+        let cancel = CancellationToken::new();
+        let err = send_with_retries("test-provider", &cancel, move || {
             calls_in_send.fetch_add(1, Ordering::SeqCst);
             // 服务器连上后永不发响应头——修复前这里会永久挂起。
             std::future::pending::<std::result::Result<reqwest::Response, reqwest::Error>>()
@@ -309,7 +333,8 @@ mod tests {
     async fn error_body_read_timeout_falls_back_to_status_classification() {
         // 服务器发了 400 响应头但 body 流永不产出——`r.text()` 会挂住，
         // 超时后只靠状态码分类（400 无关键词 → BadRequest）。
-        let err = send_with_retries("test-provider", move || {
+        let cancel = CancellationToken::new();
+        let err = send_with_retries("test-provider", &cancel, move || {
             let body = reqwest::Body::wrap_stream(futures::stream::pending::<
                 std::result::Result<Vec<u8>, reqwest::Error>,
             >());
@@ -325,5 +350,45 @@ mod tests {
             err.to_string().contains("timed out"),
             "应标注 body 读取超时: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn cancellation_aborts_response_header_wait_immediately() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+
+        let err = send_with_retries("test-provider", &cancel, || {
+            std::future::pending::<std::result::Result<reqwest::Response, reqwest::Error>>()
+        })
+        .await
+        .unwrap_err();
+
+        assert!(matches!(err, CoreError::Cancelled));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_aborts_retry_backoff() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let attempts = Arc::new(AtomicU32::new(0));
+        let attempts_in_send = attempts.clone();
+        let task = tokio::spawn(async move {
+            send_with_retries("test-provider", &cancel, move || {
+                attempts_in_send.fetch_add(1, Ordering::SeqCst);
+                let response = reqwest::Response::from(
+                    http::Response::builder().status(503).body("").unwrap(),
+                );
+                std::future::ready(Ok(response))
+            })
+            .await
+        });
+        tokio::task::yield_now().await;
+        trigger.cancel();
+
+        assert!(matches!(task.await.unwrap(), Err(CoreError::Cancelled)));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 }

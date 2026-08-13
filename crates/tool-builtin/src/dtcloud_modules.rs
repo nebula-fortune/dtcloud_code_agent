@@ -293,9 +293,8 @@ fn format_module_models(module: &str) -> String {
     let models = dtcloud_code_core::dtcloud::scan_module_models(Path::new(&info.path));
     if models.is_empty() {
         return format!(
-            "模块 '{}' 的 models/ 目录下没有找到模型声明。\n\
-             （可能是空模块或模型定义在其他位置）",
-            module
+            "模块 '{module}' 的 models/ 目录下没有找到模型声明。\n\
+             （可能是空模块或模型定义在其他位置）"
         );
     }
 
@@ -336,8 +335,7 @@ fn format_module_models(module: &str) -> String {
         .filter(|m| !m.inherits.is_empty() && m.name.is_empty())
         .count();
     out.push_str(&format!(
-        "\n其中 {} 个独立模型，{} 个扩展模型（继承已有模型）。",
-        standalone, extensions
+        "\n其中 {standalone} 个独立模型，{extensions} 个扩展模型（继承已有模型）。"
     ));
     out
 }

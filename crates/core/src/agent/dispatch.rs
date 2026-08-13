@@ -34,12 +34,11 @@ impl Agent {
                     eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
                 }
             }
-            let _ = match self.dispatch_tool_call(tc).await {
-                // Cancellation is not a tool failure: propagate it so the turn
-                // aborts instead of recording a "Tool error: cancelled" message.
-                Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
-                other => other,
-            };
+            // 普通工具错误已由 dispatch_tool_call 记录到 session；取消不是工具
+            // 失败，必须立即终止本轮，避免继续执行批次中的后续工具。
+            if let Err(CoreError::Cancelled) = self.dispatch_tool_call(tc).await {
+                return Err(CoreError::Cancelled);
+            }
         }
         Ok(())
     }

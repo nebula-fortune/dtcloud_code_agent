@@ -68,7 +68,7 @@ pub(crate) fn capture_tool_outputs(agent: &dtcloud_code_core::agent::Agent, app:
         if tool_name == "Bash" {
             let mut new_lines: Vec<String> = app.terminal_lines.clone();
             for line in out.lines().take(20) {
-                new_lines.push(format!("$ {}", line));
+                new_lines.push(format!("$ {line}"));
             }
             // Keep last 500 lines max
             if new_lines.len() > 500 {

@@ -402,7 +402,7 @@ fn test_get_normalizes_lookup_case_and_slash() {
 fn test_get_suffix_fallback_resolves_bare_name() {
     let mut reg = SkillRegistry::new();
     let make = |ns: &str, base: &str| Skill {
-        name: format!("{}:{}", ns, base),
+        name: format!("{ns}:{base}"),
         description: "".into(),
         template: "x".into(),
         skill_dir: PathBuf::from("."),
@@ -421,7 +421,7 @@ fn test_get_suffix_fallback_resolves_bare_name() {
 fn test_get_suffix_fallback_ambiguous_returns_none() {
     let mut reg = SkillRegistry::new();
     let make = |ns: &str, base: &str| Skill {
-        name: format!("{}:{}", ns, base),
+        name: format!("{ns}:{base}"),
         description: "".into(),
         template: "x".into(),
         skill_dir: PathBuf::from("."),

@@ -29,10 +29,10 @@ pub(super) fn generate_vue_files(
         // 标签用于 TS 单行注释，用 comment_text 转义防越界
         let label = comment_text(&label_raw);
         // 路由路径拼入 TS 双引号字符串，用 py_str（JSON 串）转义防注入
-        let route_list = py_str(&format!("{}/list", api_base));
-        let route_create = py_str(&format!("{}/create", api_base));
-        let route_write = py_str(&format!("{}/write", api_base));
-        let route_unlink = py_str(&format!("{}/unlink", api_base));
+        let route_list = py_str(&format!("{api_base}/list"));
+        let route_create = py_str(&format!("{api_base}/create"));
+        let route_write = py_str(&format!("{api_base}/write"));
+        let route_unlink = py_str(&format!("{api_base}/unlink"));
 
         api_entries.push(format!(
             r#"// 获取{label}列表
@@ -173,10 +173,10 @@ pub(super) fn generate_dart_api_files(
     // summary 用于 Dart 文档注释（///），用 comment_text 转义防越界
     let summary_doc = comment_text(summary);
     // 路由路径拼入 Dart 单引号字符串，用 dart_str 转义防注入
-    let route_list = dart_str(&format!("{}/list", api_base));
-    let route_create = dart_str(&format!("{}/create", api_base));
-    let route_write = dart_str(&format!("{}/write", api_base));
-    let route_unlink = dart_str(&format!("{}/unlink", api_base));
+    let route_list = dart_str(&format!("{api_base}/list"));
+    let route_create = dart_str(&format!("{api_base}/create"));
+    let route_write = dart_str(&format!("{api_base}/write"));
+    let route_unlink = dart_str(&format!("{api_base}/unlink"));
 
     let api_dart = format!(
         r#"/// {summary_doc} API
@@ -187,11 +187,11 @@ import 'package:flutter_base/common/services/ai_http.dart';
 import 'package:flutter_base/global.dart';
 import '../models/api/{module_name}/{module_name}_model.dart';
 
-class {Pascal}Api {{
+class {pascal}Api {{
   static final _http = Global.getIt<AiHttp>();
 
   /// 获取{summary_doc}列表（分页）
-  static Future<{Pascal}PageResult> list({{
+  static Future<{pascal}PageResult> list({{
     int page = 1,
     int limit = 20,
     List<dynamic>? domain,
@@ -201,7 +201,7 @@ class {Pascal}Api {{
       'limit': limit,
       if (domain != null) 'domain': domain,
     }});
-    return {Pascal}PageResult.fromJson(res.data ?? {{}});
+    return {pascal}PageResult.fromJson(res.data ?? {{}});
   }}
 
   /// 创建{summary_doc}
@@ -224,13 +224,6 @@ class {Pascal}Api {{
   }}
 }}
 "#,
-        Pascal = pascal,
-        module_name = module_name,
-        summary_doc = summary_doc,
-        route_list = route_list,
-        route_create = route_create,
-        route_write = route_write,
-        route_unlink = route_unlink,
     );
     files.push((format!("lib/common/api/{module_name}.dart"), api_dart));
 

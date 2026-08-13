@@ -181,10 +181,7 @@ impl Agent {
                             });
                             if self.chunk_tx.is_none() {
                                 let gate_tag = if gate { "（门控）" } else { "" };
-                                eprintln!(
-                                    "\x1b[2m🎯 路由: {} → {}{}\x1b[0m",
-                                    tier, model_name, gate_tag
-                                );
+                                eprintln!("\x1b[2m🎯 路由: {tier} → {model_name}{gate_tag}\x1b[0m");
                             }
                             true
                         }
@@ -261,10 +258,7 @@ impl Agent {
                 // 非流式宿主（REPL/--simple，chunk_tx 为 None）→ 直接打印黄色提示，
                 // 否则 emit 是 no-op，用户看不到降级。
                 if self.chunk_tx.is_none() {
-                    eprintln!(
-                        "\x1b[33m⚠️ {} 失败（{}），已切换到 {}\x1b[0m",
-                        from, reason_cn, to
-                    );
+                    eprintln!("\x1b[33m⚠️ {from} 失败（{reason_cn}），已切换到 {to}\x1b[0m");
                 }
             }
 

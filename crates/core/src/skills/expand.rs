@@ -26,7 +26,7 @@ pub(crate) fn current_session_id() -> String {
 /// Replace `$N` (where N matches `n`) only when the character immediately
 /// after is not a digit — so `$1` does not accidentally match inside `$10`.
 pub(crate) fn replace_positional_short(s: &str, n: usize, replacement: &str) -> String {
-    let pattern = format!("${}", n);
+    let pattern = format!("${n}");
     let pat = pattern.as_bytes();
     let src = s.as_bytes();
     let mut out = Vec::with_capacity(s.len());
@@ -84,7 +84,7 @@ fn run_shell_command(cmd: &str) -> String {
             // Trim trailing whitespace so inline substitution looks clean
             s.trim_end().to_string()
         }
-        Err(e) => format!("[error: {}]", e),
+        Err(e) => format!("[error: {e}]"),
     }
 }
 

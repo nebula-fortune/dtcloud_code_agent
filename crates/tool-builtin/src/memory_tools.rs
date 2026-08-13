@@ -54,7 +54,7 @@ impl Tool for Remember {
         .map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("memory task failed: {e}"))
         })?;
-        Ok(format!("Remembered: {} = {}", key, value))
+        Ok(format!("Remembered: {key} = {value}"))
     }
 }
 

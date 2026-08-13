@@ -88,7 +88,7 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
         .map(|(cmd, desc)| {
             ListItem::new(Line::from(vec![
                 Span::styled(
-                    format!(" {:<26}", cmd),
+                    format!(" {cmd:<26}"),
                     Style::default().fg(theme::role_assistant()),
                 ),
                 Span::styled(*desc, Style::default().fg(Color::White)),

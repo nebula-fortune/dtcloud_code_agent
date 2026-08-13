@@ -212,9 +212,8 @@ module_name/
 - `i18n/` — 翻译文件
 - `Cargo.lock` — Rust 依赖锁 (如适用)
 - `requirements.txt` — Python 依赖
-{}
-"#,
-        ai_rules_section
+{ai_rules_section}
+"#
     )
 }
 

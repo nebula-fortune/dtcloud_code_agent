@@ -29,7 +29,8 @@ pub(super) async fn post_openai_request(
     body: &serde_json::Value,
 ) -> Result<reqwest::Response, String> {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    dtcloud_code_core::provider_retry::send_with_retries(provider_name, || {
+    let cancel = tokio_util::sync::CancellationToken::new();
+    dtcloud_code_core::provider_retry::send_with_retries(provider_name, &cancel, || {
         api_client()
             .post(&url)
             .header("Authorization", format!("Bearer {api_key}"))

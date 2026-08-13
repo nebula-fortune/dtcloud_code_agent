@@ -230,8 +230,9 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   512×512 品牌 PNG 通过 Tauri CLI 生成标准 ICO/ICNS，并加入 bundle 配置。
 - ~~serve 多会话设计文档仍描述 `GET /api/mode` 返回固定 build~~ — ✅ 已回写
   当前 per-session 模式与未知会话 404 语义。
-- serve 的 chat/history/post_mode handler 对未知会话**静默创建**（宽容恢复），
-  是否统一为 404 待设计决策。
+- ~~serve 的 chat/history/post_mode handler 对未知会话静默创建~~ — ✅ 已统一：
+  相关 handler 先调用 `require_existing_agent`，运行时池与持久化库均不存在时返回
+  404；WebUI 可据此区分会话已删除和服务暂时不可达。
 - ~~`SESSION_MODES` 静态 map 条目无清理~~ — ✅ 已修：会话列表刷新时通过
   `prune_session_modes` 清除不在运行时池中的条目，并有回归测试。
 - ~~**session_store 测试跑在真实用户库上**~~ — **已解决（2026-08-08）**：`with_db`
@@ -266,13 +267,15 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   当前 turn（changes 面板打开时 Esc 保留关面板语义；审批模态活跃时不抢事件）；
   `Agent` 新增 `reset_cancel_token()` 解决粘性 token 跨 turn 复用问题。
 
-**遗留（确认存在、本轮未修）**：
+**遗留状态更新（2026-08-13）**：
 
-- SSE keepalive 注释行会重置 chunk 间 idle 超时（`sse.rs:142-160`），
-  服务器周期性发心跳时流可无限拖。修法：keepalive 不重置计时器，或加整条流
-  的总时长上限（需设计决策：长生成场景合法）。
-- 卡在「等响应头」阶段时取消非即时：`send_with_retries` 不接收 cancel token
-  （改签名波及两个 provider crate），Esc 后最坏等一次 120s 头超时。
+- ~~SSE keepalive 可无限延长流~~ — ✅ 已解决：保留 120s chunk idle 超时，并增加
+  30 分钟整条流绝对上限；keepalive 只能刷新 idle deadline，不能刷新总 deadline。
+- ~~等响应头与重试退避不可取消~~ — ✅ 已解决：`send_with_retries` 接收
+  `CancellationToken`，等待响应头、读取错误 body 和重试退避均通过 `select!` 即时取消；
+  OpenAI/Claude 两个 provider 已接线，并有暂停时钟回归测试。
+- TUI turn 外（主循环空闲时）Ctrl-C 仍无行为（`handle_ctrl_key` 的 `'c'` 落
+  `_ => {}`）；是否 turn 外 Ctrl-C 退出程序属产品决策。
 - TUI turn 外（主循环空闲时）Ctrl-C 仍无行为（`handle_ctrl_key` 的 `'c'` 落
   `_ => {}`）；是否 turn 外 Ctrl-C 退出程序属产品决策。
 - `/skill` 路径（commands.rs::cmd_skill）仍走无 select 的 `run_turn_with_ui`，

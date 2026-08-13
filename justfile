@@ -32,8 +32,15 @@ test:
 test-p crate:
     cargo test -p {{crate}}
 
-# Run all checks (CI simulation)
-check: fmt-check clippy build test
+# Run the canonical quality gates (same entry points used by npm/CI)
+check:
+    bash scripts/quality-gate.sh quick
+
+check-full:
+    bash scripts/quality-gate.sh full
+
+check-release:
+    bash scripts/quality-gate.sh release
 
 # Install dev dependencies
 install-deps:

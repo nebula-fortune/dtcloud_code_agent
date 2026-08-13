@@ -283,21 +283,57 @@ fn effective_db_path() -> PathBuf {
 fn test_db_connection(
     path: &std::path::Path,
 ) -> Result<std::sync::Arc<Mutex<rusqlite::Connection>>, String> {
-    static CONNS: std::sync::OnceLock<
-        Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<Mutex<rusqlite::Connection>>>>,
+    type TestConnection = std::sync::Arc<Mutex<rusqlite::Connection>>;
+    type TestConnectionMap = std::collections::HashMap<PathBuf, TestConnection>;
+    static CONNS: std::sync::OnceLock<Mutex<TestConnectionMap>> = std::sync::OnceLock::new();
+    static INIT_LOCKS: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<Mutex<()>>>>,
     > = std::sync::OnceLock::new();
     let map = CONNS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
-    let mut guard = map
-        .lock()
-        .map_err(|e| format!("test db map poisoned: {e}"))?;
-    if let Some(c) = guard.get(path) {
-        return Ok(c.clone());
+    {
+        let guard = map
+            .lock()
+            .map_err(|e| format!("test db map poisoned: {e}"))?;
+        if let Some(connection) = guard.get(path) {
+            return Ok(connection.clone());
+        }
     }
+
+    let init_lock = {
+        let locks = INIT_LOCKS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        let mut guard = locks
+            .lock()
+            .map_err(|e| format!("test db init-lock map poisoned: {e}"))?;
+        guard
+            .entry(path.to_path_buf())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _init_guard = init_lock
+        .lock()
+        .map_err(|e| format!("test db init lock poisoned: {e}"))?;
+    {
+        let guard = map
+            .lock()
+            .map_err(|e| format!("test db map poisoned: {e}"))?;
+        if let Some(connection) = guard.get(path) {
+            return Ok(connection.clone());
+        }
+    }
+
+    // 每个测试通常使用不同路径。打开数据库、设置 WAL 和执行迁移可能较慢，
+    // 不能持有全局 map 锁，否则并行测试会在初始化阶段完全串行。同一路径
+    // 由上面的细粒度锁保护，避免共享 fallback 库并发迁移时 SQLITE_BUSY。
     let conn = rusqlite::Connection::open(path).map_err(|e| format!("open test db failed: {e}"))?;
     init_db(&conn)?;
     let arc = std::sync::Arc::new(Mutex::new(conn));
-    guard.insert(path.to_path_buf(), arc.clone());
-    Ok(arc)
+    let mut guard = map
+        .lock()
+        .map_err(|e| format!("test db map poisoned: {e}"))?;
+    Ok(guard
+        .entry(path.to_path_buf())
+        .or_insert_with(|| arc.clone())
+        .clone())
 }
 
 /// Base data directory.

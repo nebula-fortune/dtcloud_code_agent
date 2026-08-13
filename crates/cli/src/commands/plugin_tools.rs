@@ -73,7 +73,7 @@ pub async fn connect_inner(servers: Vec<McpServerEntry>) -> ConnectedTools {
             }
             Err(error) => {
                 tracing::warn!(%error, "MCP server failed to connect");
-                eprintln!("[mcp] skipping: {}", error);
+                eprintln!("[mcp] skipping: {error}");
             }
         }
     }

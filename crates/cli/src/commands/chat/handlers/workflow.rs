@@ -339,14 +339,5 @@ pub(super) fn print_window(label: &str, used: u64, max: u64) {
     let low = pct < 20.0;
     let color = if low { "\x1b[33m" } else { "\x1b[32m" };
     let warn = if low { " ⚠" } else { "" };
-    eprintln!(
-        "    {label}: {color}{bar}\x1b[0m  {used} / {max}  (剩 {pct:.1}%{warn})",
-        color = color,
-        bar = bar,
-        label = label,
-        used = used,
-        max = max,
-        pct = pct,
-        warn = warn,
-    );
+    eprintln!("    {label}: {color}{bar}\x1b[0m  {used} / {max}  (剩 {pct:.1}%{warn})",);
 }

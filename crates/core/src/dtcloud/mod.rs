@@ -186,7 +186,7 @@ mod tests {
             ])
             .status()
             .expect("spawn git clone");
-        assert!(s.success(), "git clone failed: {:?}", local);
+        assert!(s.success(), "git clone failed: {local:?}");
         for kv in [("user.email", "test@test.com"), ("user.name", "Test")] {
             let _ = Command::new("git")
                 .current_dir(local)

@@ -109,8 +109,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: config.agent.max_steps,
         system_prompt: format!(
-            "You are a task-runner agent. Execute the following task and report results:\n\n{}",
-            task_prompt
+            "You are a task-runner agent. Execute the following task and report results:\n\n{task_prompt}"
         ),
         session_id: format!("task-run-{task_id}"),
         max_subagent_depth: 2,

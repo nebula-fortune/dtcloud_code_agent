@@ -72,7 +72,7 @@ pub(super) fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
                     .iter()
                     .map(|l| {
                         Line::from(Span::styled(
-                            format!(" {}", l),
+                            format!(" {l}"),
                             Style::default().fg(Color::White),
                         ))
                     })
@@ -109,7 +109,7 @@ pub(super) fn render_bottom_panel(f: &mut Frame, app: &App, area: Rect) {
                     .iter()
                     .map(|(msg, _)| {
                         Line::from(Span::styled(
-                            format!(" {}", msg),
+                            format!(" {msg}"),
                             Style::default().fg(Color::White),
                         ))
                     })

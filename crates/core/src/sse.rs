@@ -20,6 +20,10 @@ use std::pin::Pin;
 /// 让熔断器/降级链/用户能感知并接管，而不是等到 Ctrl-C。
 pub const DEFAULT_SSE_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// 单条 SSE 响应的绝对时长上限。服务端心跳会产生网络 chunk，因此仅靠 idle
+/// 超时无法结束一个只发 keepalive、永不发送完成事件的连接。
+pub const DEFAULT_SSE_TOTAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 /// Reassemble a raw HTTP byte stream into complete SSE text lines.
 ///
 /// Reads chunks from `body`, accumulates them in a buffer, and emits one
@@ -52,13 +56,14 @@ where
     B: AsRef<[u8]> + Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
-    sse_line_stream_inner(body, None, "")
+    sse_line_stream_inner(body, None, None, "")
 }
 
 /// [`sse_line_stream`] 的 idle 超时变体：对每次网络拉取包一层
 /// `tokio::time::timeout(idle, ...)`——`idle` 时间内没有任何新字节到达
 /// 即产出一次 `ProviderErrorTyped { kind: Timeout }` 并结束流。
-/// 语义是"chunk 间静默超时"，不是整体时长上限：流持续有数据就不限时。
+/// 同时受 [`DEFAULT_SSE_TOTAL_TIMEOUT`] 保护，服务端持续发送 keepalive 也不能
+/// 无限延长整条响应。
 pub fn sse_line_stream_with_idle_timeout<S, B, E>(
     body: S,
     idle: std::time::Duration,
@@ -69,11 +74,12 @@ where
     B: AsRef<[u8]> + Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
-    sse_line_stream_inner(body, Some(idle), provider)
+    sse_line_stream_inner(body, Some(idle), Some(DEFAULT_SSE_TOTAL_TIMEOUT), provider)
 }
 fn sse_line_stream_inner<S, B, E>(
     body: S,
     idle: Option<std::time::Duration>,
+    total: Option<std::time::Duration>,
     provider: &str,
 ) -> Pin<Box<dyn Stream<Item = Result<String>> + Send>>
 where
@@ -92,6 +98,7 @@ where
     }
 
     let provider = provider.to_string();
+    let total_deadline = total.map(|duration| tokio::time::Instant::now() + duration);
     Box::pin(stream::unfold(
         State::Live(body, Vec::with_capacity(4096)),
         move |state| {
@@ -140,24 +147,40 @@ where
                     // idle 超时只包这一次拉取（chunk 间静默超时，不是整体时长
                     // 上限）：缓冲行排放是即时操作，不需要超时保护。
                     let pulled = match idle {
-                        Some(d) => match tokio::time::timeout(d, inner.next()).await {
-                            Ok(item) => item,
-                            Err(_) => {
-                                return Some((
-                                    Err(CoreError::ProviderErrorTyped {
-                                        kind: crate::error::ProviderErrorKind::Timeout,
-                                        status: None,
-                                        message: format!(
+                        Some(d) => {
+                            let idle_deadline = tokio::time::Instant::now() + d;
+                            let deadline = total_deadline
+                                .map(|total| total.min(idle_deadline))
+                                .unwrap_or(idle_deadline);
+                            match tokio::time::timeout_at(deadline, inner.next()).await {
+                                Ok(item) => item,
+                                Err(_) => {
+                                    let total_expired = total_deadline
+                                        .is_some_and(|total| total <= tokio::time::Instant::now());
+                                    let message = if total_expired {
+                                        format!(
+                                            "SSE stream exceeded total duration {:?}",
+                                            total.unwrap_or_default()
+                                        )
+                                    } else {
+                                        format!(
                                             "SSE stream idle for {d:?}: no data from server \
                                          (half-open connection or stalled provider)"
-                                        ),
-                                        provider: provider.clone(),
-                                        retry_after_secs: None,
-                                    }),
-                                    State::Done,
-                                ));
+                                        )
+                                    };
+                                    return Some((
+                                        Err(CoreError::ProviderErrorTyped {
+                                            kind: crate::error::ProviderErrorKind::Timeout,
+                                            status: None,
+                                            message,
+                                            provider: provider.clone(),
+                                            retry_after_secs: None,
+                                        }),
+                                        State::Done,
+                                    ));
+                                }
                             }
-                        },
+                        }
                         None => inner.next().await,
                     };
                     match pulled {
@@ -311,5 +334,34 @@ mod tests {
         .await;
         let lines: Vec<_> = out.into_iter().map(|r| r.unwrap()).collect();
         assert_eq!(lines, vec!["x", "y", "z"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn total_timeout_fires_even_when_chunks_keep_coming() {
+        use crate::error::ProviderErrorKind;
+
+        let src = stream::repeat_with(|| Ok::<_, io::Error>(b": keepalive\n".as_ref())).then(
+            |chunk| async move {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                chunk
+            },
+        );
+        let out: Vec<_> = sse_line_stream_inner(
+            Box::pin(src),
+            Some(std::time::Duration::from_secs(2)),
+            Some(std::time::Duration::from_secs(5)),
+            "test-provider",
+        )
+        .collect()
+        .await;
+
+        assert!(out.iter().any(|item| matches!(
+            item,
+            Err(CoreError::ProviderErrorTyped {
+                kind: ProviderErrorKind::Timeout,
+                message,
+                ..
+            }) if message.contains("total duration")
+        )));
     }
 }

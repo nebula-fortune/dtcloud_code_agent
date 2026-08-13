@@ -269,15 +269,16 @@ impl Provider for OpenAiProvider {
             // 只对"建立请求/拿到响应头"阶段重试：连接级错误、429、5xx。
             // 一旦拿到 2xx Response 交给 stream_sse 后不再重试（无法恢复半截流）。
             // 重试/退避/错误分类逻辑共享自 core::provider_retry。
-            let resp = dtcloud_code_core::provider_retry::send_with_retries(&self.name, || {
-                self.client
-                    .post(&url)
-                    .header("Authorization", format!("Bearer {}", self.api_key))
-                    .header("Content-Type", "application/json")
-                    .json(&body)
-                    .send()
-            })
-            .await?;
+            let resp =
+                dtcloud_code_core::provider_retry::send_with_retries(&self.name, &cancel, || {
+                    self.client
+                        .post(&url)
+                        .header("Authorization", format!("Bearer {}", self.api_key))
+                        .header("Content-Type", "application/json")
+                        .json(&body)
+                        .send()
+                })
+                .await?;
 
             streaming::stream_sse(resp, cancel, self.name.clone())
         })

@@ -172,8 +172,7 @@ pub async fn fetch_tenant_token(
 ) -> anyhow::Result<String> {
     let resp = client
         .post(format!(
-            "{}/auth/v3/tenant_access_token/internal",
-            FEISHU_BASE_URL
+            "{FEISHU_BASE_URL}/auth/v3/tenant_access_token/internal"
         ))
         .json(&serde_json::json!({
             "app_id": creds.app_id,
@@ -189,11 +188,7 @@ pub async fn fetch_tenant_token(
             .get("msg")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown error");
-        anyhow::bail!(
-            "Feishu tenant_access_token failed: code={}, msg={}",
-            code,
-            msg
-        );
+        anyhow::bail!("Feishu tenant_access_token failed: code={code}, msg={msg}");
     }
     body.get("tenant_access_token")
         .and_then(|v| v.as_str())
@@ -216,7 +211,7 @@ pub async fn reply_via_response_url(
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n");
-    let content = format!("{{\"text\":\"{}\"}}", escaped);
+    let content = format!("{{\"text\":\"{escaped}\"}}");
     post_json_with_retry(
         client,
         response_url,
@@ -245,7 +240,7 @@ pub async fn reply_via_messages_api(
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n");
-    let content = format!("{{\"text\":\"{}\"}}", escaped);
+    let content = format!("{{\"text\":\"{escaped}\"}}");
     post_json_with_retry(
         client,
         &format!("{FEISHU_BASE_URL}/im/v1/messages?receive_id_type=chat_id"),
@@ -354,7 +349,7 @@ impl FeishuEvent {
         } else if msg_type == "file" {
             "[文件消息]".to_string()
         } else {
-            format!("[{} 消息]", msg_type)
+            format!("[{msg_type} 消息]")
         };
 
         Self {
@@ -548,7 +543,7 @@ async fn message_handler(
                 Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
                     "已超出最大步骤数，请减少任务复杂度后重试。".to_string()
                 }
-                Err(e) => format!("执行出错: {}", e),
+                Err(e) => format!("执行出错: {e}"),
             };
             reply
         };

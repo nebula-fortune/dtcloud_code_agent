@@ -19,11 +19,11 @@ pub fn ask_dtcloud_project() -> bool {
 /// 简单的是/否确认提示。
 pub(super) fn ask_confirm(prompt: &str, default_yes: bool) -> bool {
     let prompt = if default_yes {
-        format!("{} [Y/n]: ", prompt)
+        format!("{prompt} [Y/n]: ")
     } else {
-        format!("{} [y/N]: ", prompt)
+        format!("{prompt} [y/N]: ")
     };
-    eprint!("{}", prompt);
+    eprint!("{prompt}");
     let _ = io::stderr().flush();
 
     let mut input = String::new();

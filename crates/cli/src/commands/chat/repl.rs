@@ -361,8 +361,7 @@ pub(super) async fn run_repl(
                                     }
                                     Err(e) => {
                                         eprintln!(
-                                        "\x1b[31magent 切换失败: provider '{}' 初始化失败: {e}\x1b[0m",
-                                        prov_name
+                                        "\x1b[31magent 切换失败: provider '{prov_name}' 初始化失败: {e}\x1b[0m"
                                     );
                                         continue;
                                     }
@@ -740,7 +739,7 @@ pub(super) async fn run_repl(
                         .get(name)
                         .map(|s| s.description.as_str())
                         .unwrap_or("");
-                    eprintln!("\x1b[1;36mRunning skill: {}\x1b[0m  {}", name, desc);
+                    eprintln!("\x1b[1;36mRunning skill: {name}\x1b[0m  {desc}");
                     // The resolved template becomes the user's prompt — run it
                     // through the agent as if the user typed it directly.
                     let fg = match state.fg_agent().await {
@@ -774,10 +773,7 @@ pub(super) async fn run_repl(
                         .map(|s| format!("  {} — {}", s.name, s.description))
                         .collect();
                     if available.is_empty() {
-                        eprintln!(
-                            "\x1b[31mskill '{}' not found. No skills loaded.\x1b[0m",
-                            name
-                        );
+                        eprintln!("\x1b[31mskill '{name}' not found. No skills loaded.\x1b[0m");
                     } else {
                         eprintln!(
                             "\x1b[31mskill '{}' not found. Available:\x1b[0m\n{}",
@@ -858,7 +854,7 @@ pub(super) async fn run_repl(
                     let m = secs / 60;
                     let s = secs % 60;
                     let mut stderr = std::io::stderr().lock();
-                    let _ = write!(stderr, "\r\x1b[K⏱ 思考中 {:02}:{:02}", m, s);
+                    let _ = write!(stderr, "\r\x1b[K⏱ 思考中 {m:02}:{s:02}");
                     let _ = stderr.flush();
                 })
             };
@@ -900,7 +896,7 @@ pub(super) async fn run_repl(
             if secs >= 1 {
                 let m = secs / 60;
                 let s = secs % 60;
-                eprintln!("\r\x1b[K✅ 完成（{:02}:{:02}）", m, s);
+                eprintln!("\r\x1b[K✅ 完成（{m:02}:{s:02}）");
             } else {
                 eprintln!("\r\x1b[K✅ 完成");
             }

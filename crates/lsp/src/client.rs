@@ -482,8 +482,7 @@ impl LspClient {
         // object on failure. `request_raw`'s contract is to return `result`.
         if let Some(err_obj) = response.get("__error") {
             return Err(CoreError::ToolError(format!(
-                "LSP server error on '{method}': {}",
-                err_obj
+                "LSP server error on '{method}': {err_obj}"
             )));
         }
         Ok(response)

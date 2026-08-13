@@ -317,7 +317,7 @@ mod tests {
         let conn = test_conn();
         for i in 1..=3 {
             let task = TaskRecord {
-                id: format!("list-{:03}", i),
+                id: format!("list-{i:03}"),
                 type_name: "install".to_string(),
                 status: if i == 2 {
                     "done".to_string()

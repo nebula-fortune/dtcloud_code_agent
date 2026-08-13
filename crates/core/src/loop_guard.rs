@@ -217,7 +217,7 @@ mod tests {
 
         // Third call with identical (name, args, output, success) → blocked.
         let d = g.check("bash", args);
-        assert!(block(&d), "expected Block, got {:?}", d);
+        assert!(block(&d), "expected Block, got {d:?}");
     }
 
     #[test]
@@ -253,7 +253,7 @@ mod tests {
         ];
         for c in cmds {
             let d = g.check("bash", c);
-            assert!(allow(&d), "expected Allow for {:?}, got {:?}", c, d);
+            assert!(allow(&d), "expected Allow for {c:?}, got {d:?}");
             g.record("bash", c, "ok", true);
         }
     }
@@ -341,20 +341,15 @@ mod tests {
                 "call {} should still allow",
                 i + 1
             );
-            g.record("bash", args, &format!("warning #{}: drift", i), false);
+            g.record("bash", args, &format!("warning #{i}: drift"), false);
         }
         // 6th attempt: HARD_THRESHOLD reached, block regardless of drift.
         let d = g.check("bash", args);
-        assert!(
-            block(&d),
-            "expected hard-cap Block on 6th call, got {:?}",
-            d
-        );
+        assert!(block(&d), "expected hard-cap Block on 6th call, got {d:?}");
         if let LoopGuardDecision::Block(msg) = d {
             assert!(
                 msg.contains("Output varies slightly"),
-                "hard-cap message expected, got: {}",
-                msg
+                "hard-cap message expected, got: {msg}"
             );
         }
     }
@@ -374,7 +369,7 @@ mod tests {
                 i + 1,
                 d
             );
-            g.record("bash", args, &format!("attempt {}: starting", i), false);
+            g.record("bash", args, &format!("attempt {i}: starting"), false);
         }
         // 5 records made, 6th about to be blocked — pin the boundary.
         assert!(block(&g.check("bash", args)));
@@ -396,8 +391,7 @@ mod tests {
         let d = g.check("glob", v3);
         assert!(
             block(&d),
-            "expected Block on JSON-variant repeat, got {:?}",
-            d
+            "expected Block on JSON-variant repeat, got {d:?}"
         );
     }
 

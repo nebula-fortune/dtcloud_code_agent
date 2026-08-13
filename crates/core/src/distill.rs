@@ -516,10 +516,7 @@ pub fn epoch_secs_to_rfc3339(secs: i64) -> String {
     let minute = (secs_in_day % 3600) / 60;
     let second = secs_in_day % 60;
     let (y, m, d) = civil_from_epoch_days(days);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        y, m, d, hour, minute, second
-    )
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 /// Inverse of [`epoch_secs_to_rfc3339`]. Accepts the canonical shape

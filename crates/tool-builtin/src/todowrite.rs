@@ -275,7 +275,7 @@ impl Tool for TodoWrite {
                     parent_id,
                 });
                 task_list.save(&session).await;
-                Ok(format!("✅ Task T{} added: {}", id, desc))
+                Ok(format!("✅ Task T{id} added: {desc}"))
             }
 
             "list" => {

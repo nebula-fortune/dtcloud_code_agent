@@ -16,6 +16,17 @@ const TASKS_DIR: &str = "tasks";
 const INBOX_DIR: &str = "inbox";
 
 fn get_base_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        ROOT.get_or_init(|| {
+            tempfile::TempDir::new()
+                .expect("create test task queue root")
+                .keep()
+        })
+        .clone()
+    }
+    #[cfg(not(test))]
     // 用 util::home_dir（$HOME 优先，Windows 回退 %USERPROFILE%）——
     // std::env::home_dir() 已废弃且各平台行为有坑。
     crate::util::home_dir()

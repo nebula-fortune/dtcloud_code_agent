@@ -434,7 +434,7 @@ impl Agent {
             // 有 I/O 开销）。每 20 个 turn 触发一次，幂等（基于全量样本重算）。
             // 校准失败只 warn，绝不阻断主流程。
             self.total_turns = self.total_turns.saturating_add(1);
-            if self.capabilities_config.calibration_enabled && self.total_turns % 20 == 0 {
+            if self.capabilities_config.calibration_enabled && self.total_turns.is_multiple_of(20) {
                 if let Some(log_path) = crate::capability_log::CapabilityLog::default_path() {
                     let min_samples = self.capabilities_config.calibration_min_samples;
                     // 异步跑校准——不阻塞当前 turn 返回。用 tokio::spawn
@@ -460,7 +460,7 @@ impl Agent {
             // 只对"被翻转成 false 且 RuntimeVerified"的能力位重发探针——
             // 检测供应商是否升级了模型（如 glm-4 突然支持 vision）。
             // 探测在后台 spawn，不阻塞当前 turn；失败只 warn。
-            if self.capabilities_config.router_enabled && self.total_turns % 100 == 0 {
+            if self.capabilities_config.router_enabled && self.total_turns.is_multiple_of(100) {
                 let provider = std::sync::Arc::clone(&self.provider);
                 let mut candidates = self.capability_candidates.clone();
                 tokio::spawn(async move {
@@ -638,11 +638,10 @@ impl Agent {
             )
         } else {
             format!(
-                "[SYSTEM: You edited {}. Before finishing, verify your changes work. \
+                "[SYSTEM: You edited {files}. Before finishing, verify your changes work. \
                  Run the project's build/check/compile command to catch errors. \
                  Do NOT start any long-running process that does not exit on its own. \
-                 If you find errors, fix them now.]",
-                files
+                 If you find errors, fix them now.]"
             )
         };
 

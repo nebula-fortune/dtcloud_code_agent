@@ -144,7 +144,7 @@ fn print_all_presets() {
                 strengths.join(",")
             );
         } else {
-            println!("  {:<20} \x1b[33m（无能力卡）\x1b[0m", name);
+            println!("  {name:<20} \x1b[33m（无能力卡）\x1b[0m");
         }
     }
     println!("\n  \x1b[2m详细能力卡：dtcode models <模型名>（含 Evidence 运行时观察）\x1b[0m");

@@ -82,7 +82,7 @@ api_key_env = ""
             let _ = child.kill();
             let _ = child.wait();
             let stderr = stderr_reader.join().unwrap();
-            panic!("task-run did not exit after Ctrl-C; stderr: {}", stderr);
+            panic!("task-run did not exit after Ctrl-C; stderr: {stderr}");
         }
         thread::sleep(Duration::from_millis(20));
     }

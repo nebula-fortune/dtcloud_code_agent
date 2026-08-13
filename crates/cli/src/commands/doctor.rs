@@ -58,8 +58,7 @@ pub fn run() -> anyhow::Result<()> {
         println!("\x1b[32mAll checks passed.\x1b[0m Run \x1b[36mdtcode chat\x1b[0m to start.");
     } else {
         println!(
-            "\x1b[31m{} check(s) failed.\x1b[0m See \x1b[36mdtcode setup\x1b[0m for first-time configuration.",
-            failed
+            "\x1b[31m{failed} check(s) failed.\x1b[0m See \x1b[36mdtcode setup\x1b[0m for first-time configuration."
         );
         std::process::exit(1);
     }
@@ -278,7 +277,7 @@ fn check_capability_system(home: &std::path::Path) {
         .map(|p| p.name.as_str())
         .collect();
     if without_caps.is_empty() {
-        println!("  候选能力卡: ✅ 全部 {} 个模型有 preset 能力卡", with_caps);
+        println!("  候选能力卡: ✅ 全部 {with_caps} 个模型有 preset 能力卡");
     } else {
         println!(
             "  候选能力卡: ⚠ {}/{} 有能力卡，缺: {}（能力漏斗对它们退化为默认）",
@@ -321,7 +320,7 @@ fn check_capability_system(home: &std::path::Path) {
         match std::fs::read_to_string(&log_path) {
             Ok(content) => {
                 let lines: usize = content.lines().filter(|l| !l.trim().is_empty()).count();
-                println!("  capability_log: ✅ {} 条样本", lines);
+                println!("  capability_log: ✅ {lines} 条样本");
                 // 样本不足时提示（冷启动保护阈值）
                 if calibration_on && lines < config.capabilities.calibration_min_samples {
                     println!(

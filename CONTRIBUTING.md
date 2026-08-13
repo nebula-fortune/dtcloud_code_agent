@@ -120,6 +120,8 @@ cargo test --workspace            # 全量测试
 
 项目主仓为 [AtomGit](https://atomgit.com/zyfsz/dtcloud_code_agent)。发布前必须在本地完成 Rust 格式检查、Clippy、全量测试，以及前端 lint、构建、覆盖率和包体预算检查。
 
+所有改动通过功能分支和 AtomGit PR 合并，禁止直接向 `master` 提交。提交 PR 前运行 `npm run quality:quick`，高风险改动运行 `npm run quality:full`，正式发布运行 `npm run quality:release`。自动化环境可通过 `npm run atomgit:pr -- <create|get|merge>` 管理 PR；令牌优先读取 `ATOMGIT_TOKEN`，未设置时使用 Git credential helper，任何路径都不会打印令牌。
+
 ### 发布版本
 
 1. 更新 workspace、前端和 Desktop 的版本号，并运行 `node scripts/check-release-version.mjs`。

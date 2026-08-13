@@ -168,7 +168,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 - [DeepSeek-DTCloud Code Agent](https://github.com/esengine/DeepSeek-DTCloud Code Agent) — Go 版，config/plugin-driven 架构参考
 - [AtomCode](https://atomgit.com/atomgit_atomcode/atomcode) — Rust 版，代码图谱/Skills/Session/多 Provider 参考
 
-## Phase 6：对标 OpenCode 体验深化（🔵 6a 已完成，6b/6c 规划中）
+## Phase 6：对标 OpenCode 体验深化（✅ 已完成）
 
 基于与 OpenCode 的差距分析，聚焦"体验核心 + 差异化 + 重投入"三梯队。
 
