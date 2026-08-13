@@ -86,6 +86,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (!containerRef.current || editorRef.current) return;
 
     const es = readEditorSettings();
+    // 颜色值与 @dtcloud/design-tokens/globals.css 保持一致（Monaco 主题只接受静态 hex）
     monaco.editor.defineTheme("dtcloud-dark", {
       base: "vs-dark",
       inherit: true,
@@ -97,7 +98,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         "editorGutter.background": "#111315",
         "editor.selectionBackground": "#49a58d45",
         "editor.inactiveSelectionBackground": "#49a58d25",
-        "editorLineNumber.foreground": "#626b70",
+        "editorLineNumber.foreground": "#879196",
         "editorLineNumber.activeForeground": "#adb4b7",
         "editorCursor.foreground": "#5bb69e",
         "editorIndentGuide.background1": "#2d3337",
@@ -114,7 +115,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         "editorGutter.background": "#f4f6f6",
         "editor.selectionBackground": "#197c6938",
         "editor.inactiveSelectionBackground": "#197c691f",
-        "editorLineNumber.foreground": "#90999d",
+        "editorLineNumber.foreground": "#626d72",
         "editorLineNumber.activeForeground": "#4e585c",
         "editorCursor.foreground": "#197c69",
         "editorIndentGuide.background1": "#d8dddc",

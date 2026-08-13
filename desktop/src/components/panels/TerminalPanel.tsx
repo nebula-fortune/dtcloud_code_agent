@@ -58,9 +58,9 @@ export function TerminalPanel() {
       fontSize: 13,
       fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
       theme: {
-        background: cssVar("--bg-base", "#0f0f1a"),
-        foreground: cssVar("--text-primary", "#e8e6f0"),
-        cursor: cssVar("--color-primary", "#71639e"),
+        background: cssVar("--bg-base", "#111315"),
+        foreground: cssVar("--text-primary", "#e6e9e9"),
+        cursor: cssVar("--color-primary", "#49a58d"),
       },
       cursorBlink: true,
     });
