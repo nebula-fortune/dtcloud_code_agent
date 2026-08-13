@@ -37,10 +37,10 @@
   },
   "plugins": {
     "updater": {
-      "active": false,
+      "active": true,
       "dialog": true,
       "endpoints": [
-        "https://atomgit.com/zyfsz/dtcloud_code_agent/releases"
+        "https://raw.atomgit.com/zyfsz/dtcloud_code_agent/raw/updates/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFDRkY2MDFFQ0YxMkQxNEYKUldSUDBSTFBIbUQvckE5NlRNOVVLdlQzTmtOTi90V3dSNHVNNlVIUC9BS1Q5dm1kOUJtOG9QdHQK",
       "windows": {

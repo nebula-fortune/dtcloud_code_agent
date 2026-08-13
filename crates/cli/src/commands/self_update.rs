@@ -1,190 +1,68 @@
 //! `dtcode check-self` / `dtcode update-self` 子命令：CLI 自身自更新。
 //!
-//! 跨平台：Linux / Windows / macOS 都通过 `self_update` crate 实现；
-//! in-place 替换当前可执行文件。Windows 上 `self_update` 内部用
-//! `self_replace`，先把新二进制写到 `<exe>.new` 再原子 rename；macOS / Linux
-//! 用 `rename()` 原子替换。
-//!
-//! 唯一后端为 AtomGit（项目主仓）。
-//! 用户环境若有 `HTTPS_PROXY`，`self_update` 通过 `reqwest` 透传。
+//! 更新元数据来自固定的 AtomGit raw 清单，安装包来自不可变的版本 Release。
+//! 下载完成后先校验 SHA-256，再解压并通过 `self_replace` 原子替换当前程序。
 
-use anyhow::{Context, Result};
-use self_update::backends::gitea::Update as ArchiveUpdate;
-use self_update::update::{Release, ReleaseAsset, ReleaseUpdate};
-use self_update::Status;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::Duration;
 
-const REPO_OWNER: &str = "zyfsz";
-const REPO_NAME: &str = "dtcloud_code_agent";
-const ATOMGIT_API_URL: &str = "https://api.atomgit.com/api/v5";
-/// Asset 命名规范（必须与 CI release workflow 一致）：
-/// `dtcode-{TARGET_TRIPLE}.{tar.gz | zip}`
-/// TARGET_TRIPLE 取 `self_update` 的编译期 target（linux、darwin、windows）。
-const BIN_NAME: &str = "dtcode";
+const DEFAULT_MANIFEST_URL: &str =
+    "https://raw.atomgit.com/zyfsz/dtcloud_code_agent/raw/updates/latest.json";
+const DEFAULT_DOWNLOAD_BASE: &str =
+    "https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/";
+const MANIFEST_MAX_BYTES: u64 = 1024 * 1024;
 
-/// AtomGit Release 中 Windows 资产的 target triple。
-///
-/// Windows 资产继续使用 mingw 构建，命名为
-/// `dtcode-x86_64-pc-windows-gnu.zip`。
-const ATOMGIT_WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
-
-struct AtomGitUpdate {
-    inner: Box<dyn ReleaseUpdate>,
+#[derive(Clone, Debug, Deserialize)]
+struct CliArtifact {
+    url: String,
+    sha256: String,
 }
 
-impl AtomGitUpdate {
-    fn fetch(&self, path: &str) -> self_update::errors::Result<serde_json::Value> {
-        let url = format!("{ATOMGIT_API_URL}/repos/{REPO_OWNER}/{REPO_NAME}/{path}");
-        let client = reqwest::blocking::Client::new();
-        let mut request = client.get(&url);
-        if let Ok(token) = std::env::var("ATOMGIT_TOKEN") {
-            let token = token.trim();
-            if !token.is_empty() {
-                request = request.header("private-token", token);
-            }
-        }
-        request
-            .send()
-            .and_then(reqwest::blocking::Response::error_for_status)
-            .map_err(|error| self_update::errors::Error::Network(format!("{url}: {error}")))?
-            .json()
-            .map_err(|error| self_update::errors::Error::Release(error.to_string()))
-    }
+#[derive(Debug, Deserialize)]
+struct UpdateManifest {
+    version: String,
+    #[serde(default)]
+    pub_date: Option<String>,
+    #[serde(default)]
+    cli: HashMap<String, CliArtifact>,
 }
 
-impl ReleaseUpdate for AtomGitUpdate {
-    fn get_latest_release(&self) -> self_update::errors::Result<Release> {
-        parse_atomgit_release(self.fetch("releases/latest")?)
-    }
-
-    fn get_latest_releases(
-        &self,
-        current_version: &str,
-    ) -> self_update::errors::Result<Vec<Release>> {
-        let releases = self
-            .fetch("releases")?
-            .as_array()
-            .ok_or_else(|| {
-                self_update::errors::Error::Release("AtomGit releases must be an array".into())
-            })?
-            .iter()
-            .cloned()
-            .map(parse_atomgit_release)
-            .collect::<self_update::errors::Result<Vec<_>>>()?;
-        Ok(releases
-            .into_iter()
-            .filter(|release| is_newer_version(current_version, &release.version).unwrap_or(false))
-            .collect())
-    }
-
-    fn get_release_version(&self, version: &str) -> self_update::errors::Result<Release> {
-        parse_atomgit_release(self.fetch(&format!("releases/tags/{version}"))?)
-    }
-
-    fn current_version(&self) -> String {
-        self.inner.current_version()
-    }
-    fn target(&self) -> String {
-        self.inner.target()
-    }
-    fn target_version(&self) -> Option<String> {
-        self.inner.target_version()
-    }
-    fn identifier(&self) -> Option<String> {
-        self.inner.identifier()
-    }
-    fn bin_name(&self) -> String {
-        self.inner.bin_name()
-    }
-    fn bin_install_path(&self) -> PathBuf {
-        self.inner.bin_install_path()
-    }
-    fn bin_path_in_archive(&self) -> String {
-        self.inner.bin_path_in_archive()
-    }
-    fn show_download_progress(&self) -> bool {
-        self.inner.show_download_progress()
-    }
-    fn show_output(&self) -> bool {
-        self.inner.show_output()
-    }
-    fn no_confirm(&self) -> bool {
-        self.inner.no_confirm()
-    }
-    fn progress_template(&self) -> String {
-        self.inner.progress_template()
-    }
-    fn progress_chars(&self) -> String {
-        self.inner.progress_chars()
-    }
-    fn auth_token(&self) -> Option<String> {
-        self.inner.auth_token()
-    }
-}
-
-fn parse_atomgit_release(value: serde_json::Value) -> self_update::errors::Result<Release> {
-    let tag = value["tag_name"].as_str().ok_or_else(|| {
-        self_update::errors::Error::Release("AtomGit release missing tag_name".into())
-    })?;
-    let date = value["created_at"].as_str().ok_or_else(|| {
-        self_update::errors::Error::Release("AtomGit release missing created_at".into())
-    })?;
-    let assets = value["assets"]
-        .as_array()
-        .ok_or_else(|| {
-            self_update::errors::Error::Release("AtomGit release missing assets".into())
-        })?
-        .iter()
-        .map(|asset| {
-            let name = asset["name"].as_str().ok_or_else(|| {
-                self_update::errors::Error::Release("AtomGit asset missing name".into())
-            })?;
-            let download_url = asset["browser_download_url"].as_str().ok_or_else(|| {
-                self_update::errors::Error::Release(
-                    "AtomGit asset missing browser_download_url".into(),
-                )
-            })?;
-            Ok(ReleaseAsset {
-                name: name.into(),
-                download_url: download_url.into(),
-            })
-        })
-        .collect::<self_update::errors::Result<Vec<_>>>()?;
-    Ok(Release {
-        name: value["name"].as_str().unwrap_or(tag).into(),
-        version: tag.trim_start_matches('v').into(),
-        date: date.into(),
-        body: value["body"].as_str().map(str::to_string),
-        assets,
-    })
+#[derive(Clone, Debug)]
+struct ReleaseInfo {
+    version: String,
+    date: Option<String>,
+    artifact: CliArtifact,
 }
 
 /// `dtcode check-self`
 ///
-/// 仅查询，不下载不安装。返回 0 表示已是最新或检查失败（不升级为错误），
-/// 返回 10 表示发现新版本（让 shell 脚本可据此触发更新）。
+/// 仅查询，不下载不安装。返回 10 表示发现新版本，方便 shell 脚本触发更新。
 pub async fn check_only() -> Result<()> {
     let current = current_version();
     eprintln!("🔍 当前版本: {current}");
-    eprintln!("   后端:     AtomGit");
+    eprintln!("   更新源:   AtomGit");
 
     let lookup_current = current.clone();
     let release = tokio::task::spawn_blocking(move || fetch_latest_release(&lookup_current))
         .await
         .context("自更新查询任务异常终止")?
-        .context("查询最新 release 失败（网络或 API 异常）")?;
+        .context("查询更新清单失败")?;
 
     match release {
-        Some(r) => {
+        Some(release) => {
             eprintln!(
                 "📦 最新版本: {} ({})",
-                r.version,
-                r.date.unwrap_or_default()
+                release.version,
+                release.date.unwrap_or_default()
             );
-            eprintln!("🆕 发现新版本: {current} → {}", r.version);
+            eprintln!("🆕 发现新版本: {current} → {}", release.version);
             eprintln!("   运行 `dtcode update-self` 立即更新");
-            // 用退出码 10 让 CI/脚本能 hook
             std::process::exit(10);
         }
         None => {
@@ -196,12 +74,11 @@ pub async fn check_only() -> Result<()> {
 
 /// `dtcode update-self [--yes]`
 ///
-/// 检查 + 下载 + in-place 替换当前可执行文件。
-/// `--yes` 跳过确认提示（非交互式）。
+/// 检查、下载、校验并原子替换当前可执行文件。
 pub async fn apply_update(yes: bool) -> Result<()> {
     let current = current_version();
     eprintln!("🔍 当前版本: {current}");
-    eprintln!("   后端:     AtomGit");
+    eprintln!("   更新源:   AtomGit");
 
     if !yes {
         eprint!("⚠  即将下载并替换当前可执行文件。继续？[y/N] ");
@@ -215,18 +92,16 @@ pub async fn apply_update(yes: bool) -> Result<()> {
     }
 
     let update_current = current.clone();
-    let status = tokio::task::spawn_blocking(move || run_update(&update_current, yes))
+    let status = tokio::task::spawn_blocking(move || run_update(&update_current, true))
         .await
         .context("自更新任务异常终止")?
-        .context("更新失败（详见上方错误）")?;
+        .context("更新失败（当前程序未被替换）")?;
 
     match status {
-        Status::UpToDate(_) => {
-            eprintln!("✅ 已是最新版本");
-        }
-        Status::Updated(v) => {
-            eprintln!("🎉 已更新至 {v}");
-            eprintln!("   新版本将在下次 `dtcode ...` 调用时生效（PATH 缓存刷新）");
+        self_update::Status::UpToDate(_) => eprintln!("✅ 已是最新版本"),
+        self_update::Status::Updated(version) => {
+            eprintln!("🎉 已更新至 {version}");
+            eprintln!("   新版本将在下次 `dtcode ...` 调用时生效");
         }
     }
     Ok(())
@@ -238,100 +113,175 @@ fn current_version() -> String {
 
 fn is_newer_version(current: &str, remote: &str) -> Result<bool> {
     self_update::version::bump_is_greater(current, remote)
-        .with_context(|| format!("远端 release 版本格式无效: {remote}"))
+        .with_context(|| format!("更新清单版本格式无效: {remote}"))
 }
 
-struct ReleaseInfo {
-    version: String,
-    date: Option<String>,
+fn manifest_url() -> String {
+    std::env::var("DTCODE_UPDATE_MANIFEST_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_MANIFEST_URL.to_string())
 }
 
-/// Windows 资产使用 mingw 构建，需要覆盖编译期 target。
-fn asset_target_override() -> Option<&'static str> {
-    if cfg!(target_os = "windows") {
-        Some(ATOMGIT_WINDOWS_TARGET)
-    } else {
-        None
+fn download_base() -> String {
+    std::env::var("DTCODE_UPDATE_DOWNLOAD_BASE")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_DOWNLOAD_BASE.to_string())
+}
+
+fn validate_artifact(artifact: &CliArtifact) -> Result<()> {
+    let url = reqwest::Url::parse(&artifact.url).context("CLI 更新包 URL 无效")?;
+    if url.scheme() != "https" {
+        bail!("CLI 更新包必须使用 HTTPS");
     }
-}
-
-/// 构造 AtomGit updater。底层构建器只负责资产匹配、解压与二进制替换；
-/// release 查询由 [`AtomGitUpdate`] 全部接管并固定使用 AtomGit API。
-fn configure_updater(
-    current: &str,
-    show_progress: bool,
-) -> Result<Box<dyn self_update::update::ReleaseUpdate>> {
-    let mut builder = ArchiveUpdate::configure();
-    builder
-        .with_host("https://atomgit.com")
-        .repo_owner(REPO_OWNER)
-        .repo_name(REPO_NAME)
-        .bin_name(BIN_NAME)
-        .bin_path_in_archive("{{ bin }}")
-        .show_download_progress(show_progress)
-        .show_output(show_progress)
-        .current_version(current);
-    if let Some(target) = asset_target_override() {
-        builder.target(target);
+    let expected_base = download_base();
+    if !artifact
+        .url
+        .starts_with(&format!("{}/", expected_base.trim_end_matches('/')))
+    {
+        bail!("CLI 更新包不属于受信任的 AtomGit Release 下载路径");
     }
-    let updater = builder.build().context("AtomGit updater 构建失败")?;
-    Ok(Box::new(AtomGitUpdate { inner: updater }))
+    if artifact.sha256.len() != 64 || !artifact.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        bail!("CLI 更新包 SHA-256 格式无效");
+    }
+    Ok(())
 }
 
-/// 仅查询最新 release 版本（不下载）。返回 None 表示「已是最新」或「无 release」。
-///
-/// self_update 0.44 的 `get_latest_release()` 直接返回 `Result<Release>`：
-///   - `Ok(release)`：远端有 release，且 `release.version` 是「最新」
-///   - `Ok(release)` 且 `release.version == current`：已是最新（无需更新）
-///   - `Err(_)`：API 调用失败（网络/认证/解析）— 上层决定是否升级为错误
+fn fetch_manifest() -> Result<UpdateManifest> {
+    let url = manifest_url();
+    let parsed = reqwest::Url::parse(&url).context("更新清单 URL 无效")?;
+    if parsed.scheme() != "https" {
+        bail!("更新清单必须使用 HTTPS");
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .context("创建更新检查客户端失败")?;
+    let mut response = client
+        .get(parsed)
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("dtcode/", env!("CARGO_PKG_VERSION")),
+        )
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .with_context(|| format!("下载更新清单失败: {url}"))?;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MANIFEST_MAX_BYTES)
+    {
+        bail!("更新清单超过大小限制");
+    }
+    let mut bytes = Vec::new();
+    response
+        .by_ref()
+        .take(MANIFEST_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .context("读取更新清单失败")?;
+    if bytes.len() as u64 > MANIFEST_MAX_BYTES {
+        bail!("更新清单超过大小限制");
+    }
+    serde_json::from_slice(&bytes).context("更新清单 JSON 无效")
+}
+
+fn release_from_manifest(manifest: UpdateManifest, target: &str) -> Result<ReleaseInfo> {
+    let artifact = manifest
+        .cli
+        .get(target)
+        .cloned()
+        .with_context(|| format!("更新清单不包含当前平台: {target}"))?;
+    validate_artifact(&artifact)?;
+    Ok(ReleaseInfo {
+        version: manifest.version,
+        date: manifest.pub_date,
+        artifact,
+    })
+}
+
 fn fetch_latest_release(current: &str) -> Result<Option<ReleaseInfo>> {
-    let release = configure_updater(current, false)?
-        .get_latest_release()
-        .context("AtomGit API 请求失败；若 API 要求认证，请设置 ATOMGIT_TOKEN")?;
+    let release = release_from_manifest(fetch_manifest()?, self_update::get_target())?;
     if !is_newer_version(current, &release.version)? {
         return Ok(None);
     }
-    Ok(Some(ReleaseInfo {
-        version: release.version,
-        date: Some(release.date),
-    }))
+    Ok(Some(release))
 }
 
-fn run_update(current: &str, show_progress: bool) -> Result<Status> {
-    configure_updater(current, show_progress)?
-        .update()
-        .context("AtomGit 更新失败")
+fn sha256_file(path: &Path) -> Result<String> {
+    let mut file = File::open(path).context("打开已下载更新包失败")?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).context("读取已下载更新包失败")?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// 在后台自动检查更新（启动 hook 调用，非阻塞）。
-///
-/// 仅做 check，不下载。发现新版本时 eprintln 一行提示并返回 Ok(())，
-/// 让用户自己跑 `dtcode update-self`。
+fn archive_name(url: &str) -> Result<String> {
+    reqwest::Url::parse(url)
+        .context("CLI 更新包 URL 无效")?
+        .path_segments()
+        .and_then(Iterator::last)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .context("CLI 更新包 URL 缺少文件名")
+}
+
+fn run_update(current: &str, show_progress: bool) -> Result<self_update::Status> {
+    let Some(release) = fetch_latest_release(current)? else {
+        return Ok(self_update::Status::UpToDate(current.to_string()));
+    };
+    let temp_dir = tempfile::tempdir().context("创建更新临时目录失败")?;
+    let archive_path = temp_dir.path().join(archive_name(&release.artifact.url)?);
+    let archive_file = File::create(&archive_path).context("创建更新包临时文件失败")?;
+    self_update::Download::from_url(&release.artifact.url)
+        .show_progress(show_progress)
+        .download_to(archive_file)
+        .context("下载 CLI 更新包失败")?;
+
+    let actual_hash = sha256_file(&archive_path)?;
+    if !actual_hash.eq_ignore_ascii_case(&release.artifact.sha256) {
+        bail!(
+            "CLI 更新包 SHA-256 校验失败：期望 {}，实际 {}",
+            release.artifact.sha256,
+            actual_hash
+        );
+    }
+
+    let binary_name = if cfg!(windows) {
+        "dtcode.exe"
+    } else {
+        "dtcode"
+    };
+    self_update::Extract::from_source(&archive_path)
+        .extract_file(temp_dir.path(), binary_name)
+        .context("解压 CLI 更新包失败")?;
+    self_update::self_replace::self_replace(temp_dir.path().join(binary_name))
+        .context("替换当前 dtcode 可执行文件失败")?;
+    Ok(self_update::Status::Updated(release.version))
+}
+
+/// 启动时静默检查；只提示，不自动下载，以免打断当前命令。
 pub fn auto_check_in_background() {
     let current = current_version();
-    let result = fetch_latest_release(&current);
-    match result {
-        Ok(Some(r)) if r.version != current => {
-            eprintln!(
-                "🆕 发现新版本: {current} → {}（运行 `dtcode update-self` 更新）",
-                r.version
-            );
-        }
-        Ok(_) => {
-            // 已是最新 / 无 release — 静默
-        }
-        Err(_) => {
-            // 网络异常 / API 限流 — 静默失败，不打扰用户
-        }
+    if let Ok(Some(release)) = fetch_latest_release(&current) {
+        eprintln!(
+            "🆕 发现新版本: {current} → {}（运行 `dtcode update-self` 更新）",
+            release.version
+        );
     }
 }
 
-/// 工具：把当前可执行文件路径打印到 stderr（诊断用）。
 #[allow(dead_code)]
 pub fn print_exe_path() {
-    if let Ok(p) = std::env::current_exe() {
-        eprintln!("exe path: {}", p.display());
-        eprintln!("exe exists: {}", Path::new(&p).exists());
+    if let Ok(path) = std::env::current_exe() {
+        eprintln!("exe path: {}", path.display());
+        eprintln!("exe exists: {}", path.exists());
     }
 }
 
@@ -339,19 +289,11 @@ pub fn print_exe_path() {
 mod tests {
     use super::*;
 
-    #[test]
-    fn atomgit_windows_target_matches_release_contract() {
-        assert_eq!(ATOMGIT_WINDOWS_TARGET, "x86_64-pc-windows-gnu");
-    }
-
-    #[test]
-    fn asset_target_override_matches_atomgit_release() {
-        let atomgit = if cfg!(target_os = "windows") {
-            Some(ATOMGIT_WINDOWS_TARGET)
-        } else {
-            None
-        };
-        assert_eq!(asset_target_override(), atomgit);
+    fn artifact() -> CliArtifact {
+        CliArtifact {
+            url: format!("{DEFAULT_DOWNLOAD_BASE}v0.7.0/dtcode-x86_64-unknown-linux-gnu.tar.gz"),
+            sha256: "a".repeat(64),
+        }
     }
 
     #[test]
@@ -362,22 +304,36 @@ mod tests {
     }
 
     #[test]
-    fn parses_atomgit_browser_download_assets() {
-        let release = parse_atomgit_release(serde_json::json!({
-            "tag_name": "v0.6.0",
-            "created_at": "2026-08-11T00:00:00Z",
-            "name": "Release",
-            "body": "notes",
-            "assets": [{
-                "name": "dtcode-x86_64-unknown-linux-gnu.tar.gz",
-                "browser_download_url": "https://atomgit.example/download"
-            }]
-        }))
+    fn selects_the_current_target_from_manifest() {
+        let target = "x86_64-unknown-linux-gnu";
+        let release = release_from_manifest(
+            UpdateManifest {
+                version: "0.7.0".into(),
+                pub_date: Some("2026-08-13T00:00:00Z".into()),
+                cli: HashMap::from([(target.into(), artifact())]),
+            },
+            target,
+        )
         .unwrap();
-        assert_eq!(release.version, "0.6.0");
+        assert_eq!(release.version, "0.7.0");
+        assert_eq!(release.artifact.sha256, "a".repeat(64));
+    }
+
+    #[test]
+    fn rejects_untrusted_download_urls_and_bad_hashes() {
+        let mut candidate = artifact();
+        candidate.url = "https://example.com/dtcode.tar.gz".into();
+        assert!(validate_artifact(&candidate).is_err());
+        candidate = artifact();
+        candidate.sha256 = "not-a-hash".into();
+        assert!(validate_artifact(&candidate).is_err());
+    }
+
+    #[test]
+    fn archive_name_ignores_query_parameters() {
         assert_eq!(
-            release.assets[0].download_url,
-            "https://atomgit.example/download"
+            archive_name("https://example.com/releases/dtcode.tar.gz?download=1").unwrap(),
+            "dtcode.tar.gz".to_string()
         );
     }
 }

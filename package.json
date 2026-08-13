@@ -21,7 +21,10 @@
     "quality:quick": "bash scripts/quality-gate.sh quick",
     "quality:full": "bash scripts/quality-gate.sh full",
     "quality:release": "bash scripts/quality-gate.sh release",
-    "atomgit:pr": "node scripts/atomgit-pr.mjs"
+    "atomgit:pr": "node scripts/atomgit-pr.mjs",
+    "release:manifest": "node scripts/generate-updater-manifest.mjs",
+    "release:publish": "node scripts/atomgit-release.mjs",
+    "release:channel": "node scripts/atomgit-manifest.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
