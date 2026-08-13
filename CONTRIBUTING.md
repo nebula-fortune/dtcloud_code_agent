@@ -125,10 +125,21 @@ cargo test --workspace            # 全量测试
 ### 发布版本
 
 1. 更新 workspace、前端和 Desktop 的版本号，并运行 `node scripts/check-release-version.mjs`。
-2. 完成上述质量门禁，然后创建并推送形如 `v0.6.0` 的 tag。
-3. 在 [AtomGit Release](https://atomgit.com/zyfsz/dtcloud_code_agent/releases) 创建对应版本，上传各平台产物和 `SHA-256SUMS`。
+2. 首次启用时在 AtomGit 创建独立的 `updates` 分支；该分支只存放自动更新清单，不直接修改受保护的 `master`。
+3. 在自动化环境配置 `ATOMGIT_USERNAME`、`ATOMGIT_TOKEN`、`TAURI_SIGNING_PRIVATE_KEY` 和可选的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。Token 需要创建 Release、上传附件及写入 `updates` 分支的权限；签名私钥必须与 `desktop/src-tauri/tauri.conf.json` 内置公钥匹配。
+4. 将 AtomGit 仓库接入 GitHub Actions 兼容 runner（或在现有流水线调用下述发布脚本），完成上述质量门禁，然后创建并推送形如 `v0.6.0` 的 tag。`.github/workflows/release.yml` 会自动构建四个平台的 CLI 和三个平台的 Desktop，生成 `SHA-256SUMS` 和统一 `latest.json`，先上传不可变的版本 Release，成功后再更新 `updates` 分支。
 
-CLI 自更新通过 AtomGit API 查询 Release。AtomGit API 要求认证时，在运行 `dtcode check-self` 或 `dtcode update-self` 前设置只读访问令牌 `ATOMGIT_TOKEN`；令牌不得提交到仓库。
+发布脚本与 CI 解耦，也可在其他流水线或本地发布机复用：
+
+```bash
+npm run release:manifest -- --version v0.7.0 --artifacts artifacts
+npm run release:publish -- --version v0.7.0 --artifacts artifacts --target "$(git rev-parse HEAD)"
+npm run release:channel -- --version v0.7.0 --manifest artifacts/latest.json --branch updates
+```
+
+Desktop 启动三秒后从固定的 AtomGit raw 地址读取 `updates/latest.json`，发现新版本后提示客户；客户确认后自动下载、验签、安装并重启。`latest.json` 和对应的 `.sig` 缺失时发布流水线会失败，不会发布无法安装的更新。
+
+CLI 使用同一清单的 `cli` 字段选择当前平台安装包，下载后校验 SHA-256，再原子替换可执行文件。客户无需配置访问令牌；可用 `DTCODE_UPDATE_MANIFEST_URL` 和 `DTCODE_UPDATE_DOWNLOAD_BASE` 覆盖企业镜像。发布用的 `ATOMGIT_TOKEN` 只存在于自动化环境，不得提交到仓库。
 
 ### 本地交叉编译
 

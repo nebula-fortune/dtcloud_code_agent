@@ -1,0 +1,187 @@
+name: Build and publish release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.7.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then TAG="${INPUT_TAG}"; fi
+          node scripts/check-release-version.mjs "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build-cli:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            binary: dtcode
+            extension: tar.gz
+          - os: macos-13
+            target: x86_64-apple-darwin
+            binary: dtcode
+            extension: tar.gz
+          - os: macos-14
+            target: aarch64-apple-darwin
+            binary: dtcode
+            extension: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: dtcode.exe
+            extension: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-cli-${{ matrix.target }}
+      - name: Build and package CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --profile release-lto --locked --bin dtcode --target "${{ matrix.target }}"
+          mkdir -p release-assets
+          SOURCE="target/${{ matrix.target }}/release-lto/${{ matrix.binary }}"
+          ASSET="release-assets/dtcode-${{ matrix.target }}.${{ matrix.extension }}"
+          if [ "${{ matrix.extension }}" = "zip" ]; then
+            (cd "$(dirname "$SOURCE")" && 7z a "$GITHUB_WORKSPACE/$ASSET" "${{ matrix.binary }}" >/dev/null)
+          else
+            tar -C "$(dirname "$SOURCE")" -czf "$ASSET" "${{ matrix.binary }}"
+          fi
+          bash scripts/check-cli-archive.sh "$ASSET" "${{ matrix.binary }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-desktop:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+          - os: macos-14
+            target: universal-apple-darwin
+            rust-targets: x86_64-apple-darwin,aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          shared-key: release-desktop-${{ matrix.target }}
+      - name: Install Linux bundle dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - name: Build signed Desktop bundles
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri --workspace desktop -- build --target ${{ matrix.target }}
+      - name: Require signed updater artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || { echo "TAURI_SIGNING_PRIVATE_KEY is required" >&2; exit 1; }
+          find "desktop/src-tauri/target/${{ matrix.target }}/release/bundle" -type f -name '*.sig' | grep -q .
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          path: desktop/src-tauri/target/${{ matrix.target }}/release/bundle/**/*
+          if-no-files-found: error
+
+  publish:
+    needs: [validate, build-cli, build-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+      - name: Flatten and validate release assets
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir artifacts
+          while IFS= read -r -d '' file; do
+            name="$(basename "$file")"
+            test ! -e "artifacts/$name" || { echo "duplicate asset: $name" >&2; exit 1; }
+            cp "$file" "artifacts/$name"
+          done < <(find downloaded -type f -print0)
+          node scripts/generate-updater-manifest.mjs --version "$RELEASE_TAG" --artifacts downloaded --output artifacts/latest.json
+          (cd artifacts && sha256sum * | sort -k2 > SHA-256SUMS)
+      - name: Publish AtomGit Release
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: node scripts/atomgit-release.mjs --version "$RELEASE_TAG" --artifacts artifacts --target "$GITHUB_SHA"
+      - name: Publish update manifest
+        env:
+          ATOMGIT_USERNAME: ${{ secrets.ATOMGIT_USERNAME }}
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: node scripts/atomgit-manifest.mjs --version "$RELEASE_TAG" --manifest artifacts/latest.json --branch updates

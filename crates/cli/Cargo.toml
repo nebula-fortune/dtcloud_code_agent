@@ -56,11 +56,12 @@ syntect = { version = "5", default-features = false, features = ["default-fancy"
 # self_update 0.44 的 backend 默认包含，无 feature gate；
 # `reqwest` + `rustls` 用于自更新内部 http_client::get（必须有一个 HTTP client feature）。
 self_update = { version = "0.44", default-features = false, features = ["reqwest", "rustls", "archive-tar", "compression-flate2", "compression-zip-deflate"] }
+sha2 = { workspace = true }
+tempfile = "3"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-tempfile = "3"
 
 # Windows：把 `assets/dtcode.ico` 嵌入产物 .exe 的 RT_ICON 资源段，
 # 否则 Explorer 会显示默认空白图标。
