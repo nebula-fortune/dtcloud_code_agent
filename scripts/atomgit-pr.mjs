@@ -9,7 +9,7 @@ const DEFAULT_REPO = "dtcloud_code_agent";
 const COMMAND_OPTIONS = {
   create: new Set(["title", "head", "base", "body"]),
   get: new Set(["number"]),
-  merge: new Set(["number", "merge_method"]),
+  merge: new Set(["number", "merge_method", "force"]),
 };
 const MERGE_METHODS = new Set(["merge", "squash", "rebase"]);
 
@@ -41,6 +41,9 @@ export function parseArgs(args) {
   }
   if (options.merge_method && !MERGE_METHODS.has(options.merge_method)) {
     throw new Error("invalid --merge-method; expected merge, squash, or rebase");
+  }
+  if (options.force && options.force !== "true" && options.force !== "false") {
+    throw new Error("invalid --force; expected true or false");
   }
   return { command, options };
 }
@@ -153,7 +156,10 @@ async function run(command, options) {
     const number = pullNumber(options);
     const pull = await request(`/pulls/${number}/merge`, {
       method: "PUT",
-      body: { merge_method: options.merge_method || "merge" },
+      body: {
+        merge_method: options.merge_method || "merge",
+        force_merge: options.force === "true",
+      },
     });
     return summarizePull({ number, ...pull, merged: pull.merged ?? true });
   }

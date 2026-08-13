@@ -32,6 +32,17 @@ test("parseArgs validates merge methods", () => {
   );
 });
 
+test("parseArgs validates administrator force merge", () => {
+  assert.deepEqual(parseArgs(["merge", "--number", "12", "--force", "true"]), {
+    command: "merge",
+    options: { number: "12", force: "true" },
+  });
+  assert.throws(
+    () => parseArgs(["merge", "--number", "12", "--force", "yes"]),
+    /invalid --force/,
+  );
+});
+
 test("main rejects invalid pull request numbers before making a request", async () => {
   const { main } = await import("./atomgit-pr.mjs");
   await assert.rejects(() => main(["get", "--number", "../releases"]), /invalid --number/);
