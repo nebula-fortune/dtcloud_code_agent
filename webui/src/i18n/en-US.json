@@ -1,6 +1,7 @@
 {
   "app": {
     "name": "DTCloud Coding Agent",
+    "product": "Coding Agent",
     "sidebar": "Sidebar",
     "closeSidebar": "Close sidebar",
     "connecting": "Connecting to local service…",
@@ -31,7 +32,9 @@
     "toggleSidebar": "Toggle sidebar",
     "toggleSidebarState": "Change sidebar state",
     "agentMode": "Agent mode",
-    "toggleTheme": "Toggle theme"
+    "toggleTheme": "Toggle theme",
+    "build": "Build",
+    "plan": "Plan"
   },
   "navigation": {
     "features": "Feature navigation",
@@ -55,6 +58,7 @@
     "close": "Close command palette",
     "section": "Commands",
     "empty": "No matching commands",
+    "openHint": "Search commands, sessions, and tools",
     "newSession": "New session",
     "toggleSidebar": "Toggle sidebar",
     "toggleTheme": "Toggle light/dark theme",
@@ -90,7 +94,9 @@
     "reasoning": "Reasoning",
     "agent": "Agent",
     "workspace": "AI Workspace",
-    "workspaceHint": "Choose a task or describe what you need",
+    "workspaceHint": "Start with a common task or describe the work you need done",
+    "ready": "Ready to work",
+    "unavailable": "Waiting for local service",
     "latest": "View latest messages",
     "queueLabel": "Messages queued to send",
     "queued": "Queued · {{count}}",

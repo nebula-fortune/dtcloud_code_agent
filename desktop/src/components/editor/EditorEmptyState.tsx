@@ -21,15 +21,15 @@ export function EditorEmptyState({ onBrowseFiles, onQuickOpen, onOpenTerminal }:
   ].filter((action) => action.onClick);
 
   return (
-    <div className="flex flex-1 items-center justify-center bg-base px-8 text-content">
-      <div className="w-full max-w-md">
-        <div className="mb-7 flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-sm font-semibold text-primary">
+    <div className="flex flex-1 items-center justify-center bg-base px-8 py-10 text-content">
+      <div className="w-full max-w-xl">
+        <div className="mb-8 flex items-center gap-4">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-primary text-base font-bold text-white">
             D
           </div>
           <div className="min-w-0">
-            <h1 className="text-base font-semibold">{t("codeEditor.workspace")}</h1>
-            <p className="mt-0.5 text-xs text-muted">{t("codeEditor.openFileToEdit")}</p>
+            <h1 className="text-lg font-semibold">{t("codeEditor.workspace")}</h1>
+            <p className="mt-1 text-sm text-muted">{t("codeEditor.openFileToEdit")}</p>
           </div>
         </div>
 
@@ -39,7 +39,7 @@ export function EditorEmptyState({ onBrowseFiles, onQuickOpen, onOpenTerminal }:
               key={action.id}
               type="button"
               onClick={action.onClick}
-              className="group flex h-11 w-full items-center gap-3 px-2 text-left text-sm text-content-2 transition-colors hover:bg-surface hover:text-content focus-visible:bg-surface focus-visible:text-content"
+              className="group flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm text-content-2 transition-colors hover:bg-surface hover:text-content focus-visible:bg-surface focus-visible:text-content"
             >
               <Icon name={action.icon} size={16} className="text-muted transition-colors group-hover:text-primary" />
               <span className="font-medium">{action.label}</span>

@@ -112,12 +112,15 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
 
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-1 bg-surface-2 px-3">
-        <Icon name="chat" size={16} className="text-brand" />
-        <span className="text-xs font-semibold text-content-2">{t("chat.title")}</span>
+      <div className="chat-toolbar flex h-11 shrink-0 items-center gap-2 border-b border-border-1 bg-surface px-4">
+        <span className={`h-2 w-2 rounded-full ${connected ? "bg-success" : "bg-danger"}`} aria-hidden="true" />
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-content-1">{t("chat.title")}</div>
+          <div className="text-[10px] text-content-4">{t(connected ? "chat.ready" : "chat.unavailable")}</div>
+        </div>
         <button
           onClick={onNewSession}
-          className="ml-auto flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
+          className="ml-auto flex h-8 items-center gap-1.5 rounded-md border border-border-1 px-2.5 text-xs font-medium text-content-2 transition-colors hover:bg-surface-2 hover:text-content-1"
           title={t("chat.newSession")}
         >
           <Icon name="chat" size={13} />
@@ -288,19 +291,19 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
         )}
 
         {messages.length === 0 && !streaming && (
-          <div className="flex h-full items-center justify-center px-6 text-sm text-content-3">
-            <div className="w-full max-w-md">
-              <div className="mb-7 flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-1 bg-surface text-sm font-semibold text-brand">
+          <div className="chat-launchpad flex h-full items-center justify-center px-6 py-10 text-sm text-content-3">
+            <div className="w-full max-w-2xl">
+              <div className="mb-8 flex items-center gap-4">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-brand text-base font-bold text-white">
                 D
                 </div>
                 <div>
-                  <div className="text-base font-semibold text-content-1">{t("chat.workspace")}</div>
-                  <div className="mt-0.5 text-xs text-content-3">{t("chat.workspaceHint")}</div>
+                  <div className="text-lg font-semibold text-content-1">{t("chat.workspace")}</div>
+                  <div className="mt-1 text-sm text-content-3">{t("chat.workspaceHint")}</div>
                 </div>
               </div>
 
-              <div className="divide-y divide-border-1 border-y border-border-1">
+              <div className="prompt-grid grid grid-cols-2 border-y border-border-1">
               {EXAMPLE_PROMPTS.map((p) => {
                 const label = t(`chat.examples.${p.key}.label`);
                 const text = t(`chat.examples.${p.key}.text`);
@@ -309,12 +312,12 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                   key={p.key}
                   onClick={() => handleExample(text)}
                   disabled={!connected}
-                  className="group flex h-12 w-full items-center gap-3 px-2 text-left text-content-2 transition-colors hover:bg-surface-2 hover:text-content-1 disabled:opacity-50"
+                  className="group flex min-h-16 w-full items-center gap-3 border-b border-border-1 px-3 py-2 text-left text-content-2 transition-colors odd:border-r hover:bg-surface-2 hover:text-content-1 disabled:opacity-50"
                 >
                   <Icon name={p.icon} size={16} className="shrink-0 text-content-3 group-hover:text-brand" />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">{label}</div>
-                    <div className="mt-0.5 truncate text-xs text-content-3">{text}</div>
+                    <div className="prompt-description mt-0.5 line-clamp-2 text-xs leading-5 text-content-3">{text}</div>
                   </div>
                   <Icon name="chevronRight" size={14} className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                 </button>

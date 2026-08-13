@@ -9,25 +9,13 @@ interface ActivityBarProps {
   onChatClick: () => void;
 }
 
-const PANEL_GROUPS: Array<Array<{ id: SidebarPanel; icon: IconName }>> = [
-  [
-    { id: "explorer", icon: "files" },
-    { id: "search", icon: "search" },
-  ],
-  [
-    { id: "sessions", icon: "chat" },
-    { id: "skills", icon: "skills" },
-    { id: "tools", icon: "tools" },
-  ],
-  [
-    { id: "mcp", icon: "mcp" },
-  ],
-  [
-    { id: "git", icon: "git" },
-    { id: "rules", icon: "rules" },
-    { id: "memories", icon: "memories" },
-    { id: "settings", icon: "settings" },
-  ],
+const DESKTOP_PRIMARY_ITEMS: Array<{ id: SidebarPanel | "chat"; icon: IconName }> = [
+  { id: "chat", icon: "chat" },
+  { id: "explorer", icon: "files" },
+  { id: "search", icon: "search" },
+  { id: "sessions", icon: "chat" },
+  { id: "git", icon: "git" },
+  { id: "settings", icon: "settings" },
 ];
 
 const MOBILE_ITEMS: Array<{ id: SidebarPanel | "chat" | "more"; icon: IconName }> = [
@@ -77,22 +65,19 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
 
   return (
     <>
-    <nav className="desktop-activity-bar flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border-1 bg-base py-2" aria-label={t("navigation.features")}>
-      {PANEL_GROUPS.map((group, groupIndex) => (
-        <div key={groupIndex} className="flex w-full flex-col items-center gap-1">
-          {groupIndex > 0 && <div className="my-1 h-px w-5 bg-border-1" />}
-          {group.map((panel) => {
-        const isActive = activePanel === panel.id;
+    <nav className="desktop-activity-bar relative flex w-[72px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border-1 bg-base py-2" aria-label={t("navigation.features")}>
+      {DESKTOP_PRIMARY_ITEMS.map((panel) => {
+        const isActive = panel.id === "chat" ? activePanel === null : activePanel === panel.id;
         return (
           <button
             key={panel.id}
-            onClick={() => onPanelClick(panel.id)}
+            onClick={() => panel.id === "chat" ? onChatClick() : onPanelClick(panel.id)}
             title={t(`panel.${panel.id}`)}
             aria-label={t(`panel.${panel.id}`)}
             aria-pressed={isActive}
-            className={`relative grid h-10 w-10 place-items-center rounded-md transition-colors ${
+            className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] transition-colors ${
               isActive
-                ? "bg-brand-subtle text-brand"
+                ? "bg-brand-subtle text-content-1"
                 : "text-content-3 hover:bg-surface-2 hover:text-content-1"
             }`}
           >
@@ -101,12 +86,21 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
                 className="absolute bottom-2 left-0 top-2 w-0.5 rounded-r bg-brand"
               />
             )}
-            <Icon name={panel.icon} size={19} />
+            <Icon name={panel.icon} size={18} />
+            <div className="max-w-full truncate px-1">{t(`panel.${panel.id}`)}</div>
           </button>
         );
-          })}
-        </div>
-      ))}
+      })}
+      <button
+        type="button"
+        onClick={() => setMoreOpen((open) => !open)}
+        aria-label={t("navigation.moreFeatures")}
+        aria-expanded={moreOpen}
+        className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] transition-colors ${moreOpen ? "bg-brand-subtle text-content-1" : "text-content-3 hover:bg-surface-2 hover:text-content-1"}`}
+      >
+        <Icon name="tools" size={18} />
+        <div>{t("panel.more")}</div>
+      </button>
     </nav>
     <nav className="mobile-activity-bar" aria-label={t("navigation.primary")}>
       {MOBILE_ITEMS.map((item) => {
@@ -134,11 +128,11 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
       <>
         <button
           type="button"
-          className="mobile-more-backdrop"
+          className="mobile-more-backdrop more-backdrop"
           aria-label={t("navigation.closeMore")}
           onClick={() => setMoreOpen(false)}
         />
-        <section className="mobile-more-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title">
+        <section className="mobile-more-sheet more-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title">
           <div className="mobile-more-header">
             <h2 id="mobile-more-title">{t("navigation.moreFeatures")}</h2>
             <button type="button" onClick={() => setMoreOpen(false)} aria-label={t("navigation.closeMore")}>

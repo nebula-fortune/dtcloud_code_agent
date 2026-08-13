@@ -1,6 +1,7 @@
 {
   "app": {
     "name": "DTCloud 编程智能体",
+    "product": "编程智能体",
     "sidebar": "侧边栏",
     "closeSidebar": "关闭侧边栏",
     "connecting": "正在连接本地服务…",
@@ -31,7 +32,9 @@
     "toggleSidebar": "切换侧边栏",
     "toggleSidebarState": "切换侧边栏状态",
     "agentMode": "智能体模式",
-    "toggleTheme": "切换主题"
+    "toggleTheme": "切换主题",
+    "build": "执行",
+    "plan": "规划"
   },
   "navigation": {
     "features": "功能导航",
@@ -55,6 +58,7 @@
     "close": "关闭命令面板",
     "section": "命令",
     "empty": "没有匹配的命令",
+    "openHint": "搜索命令、会话和功能",
     "newSession": "新建会话",
     "toggleSidebar": "切换侧边栏",
     "toggleTheme": "切换明暗主题",
@@ -90,7 +94,9 @@
     "reasoning": "推理过程",
     "agent": "智能体",
     "workspace": "AI 工作区",
-    "workspaceHint": "选择任务或直接输入需求",
+    "workspaceHint": "从常用任务开始，或直接描述你要完成的工作",
+    "ready": "可以开始工作",
+    "unavailable": "等待本地服务",
     "latest": "查看最新消息",
     "queueLabel": "已排队等待发送的消息",
     "queued": "已排队 · {{count}}",

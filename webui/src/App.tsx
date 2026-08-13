@@ -182,6 +182,7 @@ export function App() {
           onThemeToggle={toggleTheme}
           sidebarVisible={sidebarFull}
           onToggleSidebar={cycleSidebarMode}
+          onOpenCommandPalette={() => setShowCommandPalette(true)}
         />
 
         <div className="flex flex-1 min-h-0">
@@ -200,10 +201,10 @@ export function App() {
             <button className="mobile-sidebar-backdrop" onClick={collapseSidebar} aria-label={t("app.closeSidebar")} />
             <aside
               key={`${sidebar.mode}:${sidebar.panel}`}
-              className="web-sidebar flex w-60 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface"
+              className="web-sidebar flex w-72 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface"
               aria-label={t("app.sidebar")}
             >
-              <div className="flex h-9 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">
+              <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">
                 <span className="text-xs font-semibold text-content-2">
                   {t(`panel.${sidebar.panel}`)}
                 </span>

@@ -264,7 +264,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`relative flex shrink-0 flex-col gap-2 border-t border-border-1 bg-surface-2 p-2 transition-colors ${
+      className={`chat-composer relative mx-auto mb-3 flex shrink-0 flex-col gap-2 rounded-lg border border-border-2 bg-surface p-2 shadow-[var(--shadow-md)] transition-colors ${
         isDragOver ? "ring-2 ring-primary" : ""
       }`}
     >
@@ -345,7 +345,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           ))}
         </div>
       )}
-      <div className="flex gap-2">
+      <div className="flex items-end gap-2">
         <input
           ref={fileInputRef}
           type="file"
@@ -388,7 +388,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           }
           disabled={!connected}
           rows={1}
-          className="min-h-10 max-h-[200px] min-w-0 flex-1 resize-none rounded-md border border-border-1 bg-base px-3 py-2.5 text-sm text-content-1 outline-none transition-colors placeholder:text-content-3 focus:border-brand disabled:opacity-50"
+          className="min-h-10 max-h-[200px] min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-2.5 text-sm text-content-1 outline-none placeholder:text-content-3 disabled:opacity-50"
         />
         {streaming && (
           <button

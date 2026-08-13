@@ -109,9 +109,12 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
 
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full relative">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-surface-2 px-3">
-        <Icon name="chat" size={15} className="text-primary" />
-        <span className="text-xs font-semibold text-content-2">{t("chat.title")}</span>
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
+        <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
+        <div>
+          <div className="text-xs font-semibold text-content">{t("chat.title")}</div>
+          <div className="text-[10px] text-muted">{t("chat.ready")}</div>
+        </div>
       </div>
 
       <div ref={chatRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto bg-surface">
@@ -340,12 +343,18 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
             )}
 
             {messages.length === 0 && !streaming && (
-              <div className="flex h-full items-center justify-center px-6 text-sm text-muted">
-                <div className="flex items-center gap-3">
-                  <span className="grid h-8 w-8 place-items-center rounded-md border border-border bg-surface-2 text-primary">
-                    <Icon name="chat" size={16} />
-                  </span>
-                  <div className="text-content-2">{t("chat.empty")}</div>
+              <div className="flex h-full items-center justify-center px-6 py-8 text-sm text-muted">
+                <div className="w-full max-w-sm">
+                  <div className="mb-5 flex items-center gap-3">
+                    <span className="grid h-10 w-10 place-items-center rounded-md bg-primary text-sm font-bold text-white">D</span>
+                    <div>
+                      <div className="font-semibold text-content">{t("chat.empty")}</div>
+                      <div className="mt-0.5 text-xs">{t("chat.emptyHint")}</div>
+                    </div>
+                  </div>
+                  <div className="border-y border-border py-3 text-xs leading-5 text-muted">
+                    {t("chat.contextHint")}
+                  </div>
                 </div>
               </div>
             )}
