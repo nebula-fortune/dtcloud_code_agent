@@ -317,7 +317,16 @@ function AppContent() {
   return (
     <ErrorBoundary name="App">
       <div className="flex h-full flex-col bg-base" data-layout={compactLayout ? "compact" : "comfortable"}>
-        <TitleBar mode={mode} onModeChange={setMode} model="DeepSeek" compact={compactLayout} />
+        <TitleBar
+          mode={mode}
+          onModeChange={setMode}
+          model="DeepSeek"
+          compact={compactLayout}
+          onOpenCommandPalette={() => {
+            setPaletteMode("command");
+            setPaletteOpen(true);
+          }}
+        />
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
@@ -327,13 +336,13 @@ function AppContent() {
               {compactLayout && (
                 <button
                   type="button"
-                  className="absolute inset-y-0 left-12 right-0 z-20 bg-black/45"
+                  className="absolute inset-y-0 left-[72px] right-0 z-20 bg-black/45"
                   onClick={() => setActiveSidebar(null)}
                   aria-label={t("app.closeSidebar")}
                 />
               )}
               <aside
-                className={`${compactLayout ? "absolute inset-y-0 left-12 z-30 shadow-[var(--shadow-md)]" : "shrink-0"} animate-slideInLeft overflow-hidden border-r border-border bg-surface`}
+                className={`${compactLayout ? "absolute inset-y-0 left-[72px] z-30 shadow-[var(--shadow-md)]" : "shrink-0"} animate-slideInLeft overflow-hidden border-r border-border bg-surface`}
                 style={{ width: compactLayout ? Math.min(sidebarWidth, 280) : sidebarWidth }}
                 aria-label={t(`sidebar.${activeSidebar}`)}
                 data-testid="sidebar-panel"

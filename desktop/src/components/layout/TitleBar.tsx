@@ -18,9 +18,10 @@ interface TitleBarProps {
   onModeChange: (mode: AppMode) => void;
   model?: string;
   compact?: boolean;
+  onOpenCommandPalette?: () => void;
 }
 
-export function TitleBar({ mode, onModeChange, model, compact = false }: TitleBarProps) {
+export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCommandPalette }: TitleBarProps) {
   const { t } = useTranslation();
   const { theme, toggleTheme } = useTheme();
   const [projectName, setProjectName] = useState("");
@@ -56,23 +57,14 @@ export function TitleBar({ mode, onModeChange, model, compact = false }: TitleBa
 
   return (
     <header
-      className={`flex h-11 shrink-0 select-none items-center border-b border-border bg-surface ${compact ? "gap-1.5 px-2" : "gap-3 px-3"}`}
+      className={`flex h-12 shrink-0 select-none items-center border-b border-border bg-surface ${compact ? "gap-1.5 px-2" : "gap-3 px-3"}`}
       data-layout={compact ? "compact" : "comfortable"}
       data-tauri-drag-region
     >
       {/* Logo */}
       <div className="flex min-w-0 shrink-0 items-center gap-2" data-tauri-drag-region>
-        <img
-          src="/icons/icon.png"
-          alt="DTCloud"
-          className="h-6 w-6 rounded-md"
-          onError={(e) => {
-            (e.target as HTMLImageElement).style.display = "none";
-          }}
-        />
-        <span className="text-sm font-semibold text-content" data-tauri-drag-region>
-          {t("app.name")}
-        </span>
+        <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-xs font-bold text-white">D</span>
+        <span className="text-sm font-semibold text-content" data-tauri-drag-region>DTCloud</span>
         {projectName && !compact && (
           <span className="max-w-48 truncate border-l border-border pl-2 text-xs text-muted" data-tauri-drag-region>
             {projectName}
@@ -106,6 +98,18 @@ export function TitleBar({ mode, onModeChange, model, compact = false }: TitleBa
         <span className="max-w-64 shrink-0 truncate rounded border border-border bg-base px-2 py-0.5 font-mono text-[11px] text-muted" title={currentModel}>
           {currentModel}
         </span>
+      )}
+
+      {!compact && onOpenCommandPalette && (
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          className="mx-auto flex h-8 min-w-0 max-w-sm flex-1 items-center gap-2 rounded-md border border-border bg-base px-2.5 text-xs text-muted hover:border-border-light hover:text-content"
+        >
+          <Icon name="search" size={15} />
+          <span className="truncate">{t("app.commandHint")}</span>
+          <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px]">Ctrl K</kbd>
+        </button>
       )}
 
       {/* Right side: theme + window controls */}

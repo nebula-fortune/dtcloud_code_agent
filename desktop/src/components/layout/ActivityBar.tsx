@@ -56,7 +56,7 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
 
   return (
     <nav
-      className="flex w-12 shrink-0 select-none flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border bg-base py-2"
+      className="flex w-[72px] shrink-0 select-none flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border bg-base py-2"
       aria-label={t("app.primaryNavigation")}
     >
       {groups.map((group, gi) => (
@@ -71,7 +71,7 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
                 title={panel.label}
                 aria-label={panel.label}
                 aria-pressed={isActive}
-                className={`relative grid h-10 w-10 place-items-center rounded-md transition-colors ${
+                className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-[9px] transition-colors ${
                   isActive
                     ? "bg-primary-light text-primary"
                     : "text-muted hover:bg-surface-2 hover:text-content"
@@ -84,6 +84,7 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
                   />
                 )}
                 <Icon name={panel.icon} size={19} />
+                <span className="w-full truncate px-1 text-center">{panel.label}</span>
               </button>
             );
           })}

@@ -11,12 +11,13 @@ interface TitleBarProps {
   model?: string;
   sidebarVisible: boolean;
   onToggleSidebar: () => void;
+  onOpenCommandPalette: () => void;
 }
 
-export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, modeBusy = false, sidebarVisible, onToggleSidebar }: TitleBarProps) {
+export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, modeBusy = false, sidebarVisible, onToggleSidebar, onOpenCommandPalette }: TitleBarProps) {
   const { t } = useTranslation();
   return (
-    <header className="flex h-11 shrink-0 select-none items-center gap-3 border-b border-border-1 bg-surface px-3">
+    <header className="workspace-titlebar flex h-12 shrink-0 select-none items-center gap-3 border-b border-border-1 bg-surface px-3">
       {/* Sidebar toggle (mirrors Ctrl+B) — gives mouse users a visible entry point. */}
       <button
         onClick={onToggleSidebar}
@@ -33,11 +34,12 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       </button>
 
       {/* Logo */}
-      <div className="flex items-center gap-2 shrink-0">
-        <div className="flex h-6 w-6 items-center justify-center rounded-md border border-border-1 bg-base text-xs font-semibold text-brand">
+      <div className="workspace-brand flex items-center gap-2 shrink-0">
+        <div className="flex h-7 w-7 items-center justify-center rounded-md bg-brand text-xs font-bold text-white">
           D
         </div>
-        <span className="text-sm font-semibold text-content-1">{t("app.name")}</span>
+        <span className="text-sm font-semibold text-content-1">DTCloud</span>
+        <span className="workspace-product text-xs text-content-3">{t("app.product")}</span>
       </div>
 
       {/* Mode toggle */}
@@ -52,7 +54,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
               : "text-content-3 hover:text-content-1"
           }`}
         >
-          Build
+          {t("titleBar.build")}
         </button>
         <button
           onClick={() => onModeChange("plan")}
@@ -64,7 +66,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
               : "text-content-3 hover:text-content-1"
           }`}
         >
-          Plan
+          {t("titleBar.plan")}
         </button>
       </div>
 
@@ -74,6 +76,17 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
           {model}
         </span>
       )}
+
+      <button
+        type="button"
+        onClick={onOpenCommandPalette}
+        className="global-command mx-auto flex h-8 min-w-0 max-w-md flex-1 items-center gap-2 rounded-md border border-border-1 bg-base px-2.5 text-xs text-content-3 transition-colors hover:border-border-3 hover:text-content-1"
+        aria-label={t("commands.title")}
+      >
+        <Icon name="search" size={15} />
+        <span className="truncate">{t("commands.openHint")}</span>
+        <kbd className="ml-auto rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-content-4">Ctrl K</kbd>
+      </button>
 
       {/* Theme toggle */}
       <button

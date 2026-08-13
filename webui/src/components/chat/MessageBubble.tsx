@@ -137,7 +137,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
   if (isTool) {
     return (
       <article className="msg-bubble border-b border-border-1/70 py-3">
-        <div className="relative mx-auto w-full max-w-3xl border-l-2 border-success px-4 py-1 font-mono text-xs text-success">
+        <div className="relative mx-auto w-full max-w-[880px] border-l-2 border-success px-4 py-1 font-mono text-xs text-success">
           {actions}
           {message.content}
         </div>
@@ -146,8 +146,8 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
   }
 
   return (
-    <article className={`msg-bubble border-b border-border-1/70 py-4 ${isUser ? "bg-surface-2/55" : "bg-base"}`}>
-      <div className="relative mx-auto w-full max-w-3xl px-4">
+    <article className={`msg-bubble py-4 ${isUser ? "bg-surface-2/55" : "bg-base"}`}>
+      <div className="relative mx-auto w-full max-w-[880px] px-5">
         <div className={`mb-2 text-[11px] font-semibold ${isUser ? "text-brand" : "text-content-3"}`}>
           {t(isUser ? "message.you" : "message.agent")}
         </div>

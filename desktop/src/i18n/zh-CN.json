@@ -20,6 +20,7 @@
     "resizeVertical": "调整面板高度",
     "primaryNavigation": "主导航",
     "modeLabel": "智能体模式",
+    "commandHint": "搜索文件、命令和工具",
     "mode": {
       "build": "构建",
       "plan": "规划"
@@ -119,6 +120,9 @@
       "completed": "已完成 · {{time}}"
     },
     "empty": "AI 工作区已就绪",
+    "ready": "已连接当前项目",
+    "emptyHint": "描述目标，智能体会结合当前项目执行",
+    "contextHint": "使用 @ 引用文件，输入 / 查看命令；执行结果会直接关联到编辑器与变更视图。",
     "history": {
       "showEarlier": "显示更早的 {{count}} 条消息",
       "showNewer": "显示较新的 {{count}} 条消息",

@@ -20,6 +20,7 @@
     "resizeVertical": "Resize panel height",
     "primaryNavigation": "Primary navigation",
     "modeLabel": "Agent mode",
+    "commandHint": "Search files, commands, and tools",
     "mode": {
       "build": "Build",
       "plan": "Plan"
@@ -119,6 +120,9 @@
       "completed": "Completed · {{time}}"
     },
     "empty": "AI workspace ready",
+    "ready": "Connected to this project",
+    "emptyHint": "Describe a goal and the agent will work in this project",
+    "contextHint": "Use @ to reference files or / for commands. Results connect directly to the editor and change views.",
     "history": {
       "showEarlier": "Show {{count}} earlier messages",
       "showNewer": "Show {{count}} newer messages",

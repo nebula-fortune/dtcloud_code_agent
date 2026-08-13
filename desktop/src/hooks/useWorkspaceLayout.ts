@@ -10,8 +10,8 @@ export function useWorkspaceLayout() {
     typeof window !== "undefined" && isCompactLayout(window.innerWidth) ? null : "explorer"
   ));
   const [activeBottomPanel, setActiveBottomPanel] = useState<BottomPanelTab | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(240);
-  const [chatWidth, setChatWidth] = useState(384);
+  const [sidebarWidth, setSidebarWidth] = useState(280);
+  const [chatWidth, setChatWidth] = useState(420);
   const [bottomPanelHeight, setBottomPanelHeight] = useState(288);
   const previousCompactLayout = useRef(compactLayout);
 
