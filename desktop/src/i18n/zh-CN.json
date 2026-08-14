@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "DTCloud 编程智能体",
+    "name": "DTCode",
     "resizeHorizontal": "调整面板宽度",
     "resizeVertical": "调整面板高度",
     "primaryNavigation": "主导航",
@@ -24,6 +24,9 @@
       "discard": "不保存",
       "saving": "保存中..."
     }
+  },
+  "chat": {
+    "close": "关闭 AI 对话"
   },
   "sidebar": {
     "explorer": "资源管理器",
@@ -122,6 +125,8 @@
   },
   "titleBar": {
     "toggleTheme": "切换主题",
+    "hideChat": "隐藏 AI 对话",
+    "showChat": "显示 AI 对话",
     "minimize": "最小化",
     "maximize": "最大化",
     "close": "关闭"

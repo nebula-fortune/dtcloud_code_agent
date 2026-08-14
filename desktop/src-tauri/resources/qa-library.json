@@ -1,11 +1,11 @@
 {
-  "_comment": "DTCloud Code Agent 内置问答库。本文件随项目分发，团队可通过 PR 贡献新问答。运行时首次启动会拷贝到 ~/.dtcloud-code/qa-library.json 作为初始版本，之后用户的 pending 收集会写到加密的 qa-library.bin。关键字段：keywords（小写触发词，命中任一即匹配）、question（展示用原问题）、answer（支持简单 markdown）。",
+  "_comment": "DTCode 内置问答库。本文件随项目分发，团队可通过 PR 贡献新问答。运行时首次启动会拷贝到 ~/.dtcloud-code/qa-library.json 作为初始版本，之后用户的 pending 收集会写到加密的 qa-library.bin。关键字段：keywords（小写触发词，命中任一即匹配）、question（展示用原问题）、answer（支持简单 markdown）。",
   "_format_version": 1,
   "qa": [
     {
       "keywords": ["你好", "hello", "hi", "嗨"],
       "question": "你好",
-      "answer": "你好！我是 DTCloud 编程智能体。我可以帮你写代码、改 bug、解读项目、操作 DTCloud 模块。\n\n直接告诉我你想做什么，或输入 `/help` 查看完整命令列表。"
+      "answer": "你好！我是 DTCode。我可以帮你写代码、改 bug、解读项目、操作 DTCloud 模块。\n\n直接告诉我你想做什么，或输入 `/help` 查看完整命令列表。"
     },
     {
       "keywords": ["你能干什么", "你能做什么", "功能", "who are you", "你能帮我"],
@@ -25,7 +25,7 @@
     {
       "keywords": ["你是谁", "你叫什么", "what are you"],
       "question": "你是谁？",
-      "answer": "我是 **DTCloud 编程智能体**，一个跑在你电脑桌面上的 AI 编程助手，专门帮你处理 DTCloud 相关的开发工作。"
+      "answer": "我是 **DTCode**，一个跑在你电脑桌面上的 AI 编程助手，专门帮你处理 DTCloud 相关的开发工作。"
     }
   ]
 }

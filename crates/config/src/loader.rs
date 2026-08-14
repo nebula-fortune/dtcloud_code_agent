@@ -508,7 +508,7 @@ pub fn setup_wizard() -> Result<()> {
         return Ok(());
     }
 
-    println!("DTCloud 编程智能体 Setup Wizard");
+    println!("DTCode Setup Wizard");
     println!("=====================");
     println!();
 

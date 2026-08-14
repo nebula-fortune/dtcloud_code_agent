@@ -678,7 +678,7 @@ pub async fn feishu(
 
     let app = build_feishu_app(state);
 
-    eprintln!("\x1b[1mDTCloud 编程智能体 Feishu\x1b[0m — 飞书消息机器人");
+    eprintln!("\x1b[1mDTCode Feishu\x1b[0m — 飞书消息机器人");
     eprintln!("监听中: http://{addr}/api/feishu/webhook");
     eprintln!("健康检查: http://{addr}/api/feishu/health");
     eprintln!(

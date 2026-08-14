@@ -28,7 +28,7 @@ static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .user_agent("Mozilla/5.0 (compatible; DTCloud Code Agent/0.1)")
+        .user_agent("Mozilla/5.0 (compatible; DTCode/0.1)")
         .build()
         .expect("failed to build shared reqwest client")
 });

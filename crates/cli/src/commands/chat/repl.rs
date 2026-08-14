@@ -50,7 +50,7 @@ pub(super) async fn run_repl(
 
     // Print welcome.
     eprintln!("\x1b[1m你好！👋\x1b[0m");
-    eprintln!("\x1b[1m很高兴见到你！\x1b[0m我是 \x1b[1;36mDTCloud 编程智能体\x1b[0m，一个专注于 \x1b[1;33mDTCloud 框架\x1b[0m 开发的智能体。");
+    eprintln!("\x1b[1m很高兴见到你！\x1b[0m我是 \x1b[1;36mDTCode\x1b[0m，一个专注于 \x1b[1;33mDTCloud 框架\x1b[0m 开发的智能体。");
     eprintln!();
     eprintln!("我可以帮你完成以下工作：");
     eprintln!(

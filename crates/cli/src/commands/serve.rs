@@ -314,7 +314,7 @@ pub async fn serve(
     // Build the HTTP app.
     let app = build_app(state);
 
-    eprintln!("\x1b[1mDTCloud 编程智能体 Serve\x1b[0m — web frontend");
+    eprintln!("\x1b[1mDTCode Serve\x1b[0m — web frontend");
     eprintln!("监听中: http://{addr}");
     if !parsed.ip().is_loopback() {
         eprintln!("  \x1b[33m!!! 已公开绑定 — 加防火墙/TLS !!!\x1b[0m");

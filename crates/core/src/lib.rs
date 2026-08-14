@@ -1,4 +1,4 @@
-//! `DTCloud Code Agent` core: Provider/Tool traits, Session, Agent, and type definitions.
+//! `DTCode` core: Provider/Tool traits, Session, Agent, and type definitions.
 
 // 当前 agent 的 session_id，供工具（如 todowrite）在 `Agent::run()` 期间读取。
 // 替代进程级 `DTCLOUD_CODE_SESSION_ID` env var——后者在并发 agent（serve 多租户）

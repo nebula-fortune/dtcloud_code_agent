@@ -1,4 +1,4 @@
-# DTCloud 编程智能体
+# DTCode
 
 面向终端与桌面的 AI 编程代理 —— Rust 后端 + React/TypeScript 前端。
 

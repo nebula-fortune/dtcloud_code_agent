@@ -41,13 +41,13 @@ test("switches and persists the interface language", async ({ page }) => {
   await page.getByRole("button", { name: "English" }).click();
 
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
-  await expect(page.locator(".workspace-brand")).toContainText("DTCloud");
+  await expect(page.locator(".workspace-brand")).toContainText("DTCode");
   await expect(page.locator(".workspace-product")).toHaveText("Coding Agent");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
-  await expect(page.locator(".workspace-brand")).toContainText("DTCloud");
+  await expect(page.locator(".workspace-brand")).toContainText("DTCode");
   await expect(page.locator(".workspace-product")).toHaveText("Coding Agent");
   await expect(page.getByPlaceholder("Type a message... (Shift+Enter for newline, type / for commands)")).toBeEnabled();
   await page.getByRole("button", { name: "Sessions" }).click();
