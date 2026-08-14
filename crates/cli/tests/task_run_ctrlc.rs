@@ -34,7 +34,9 @@ api_key_env = ""
     )
     .unwrap();
 
-    let exe = std::env::var("CARGO_BIN_EXE_dtcode").unwrap();
+    // 必须用编译期 env!()：Cargo 1.94 之前 CARGO_BIN_EXE_* 只在编译集成测试时
+    // 注入，运行期 std::env::var() 读不到（本仓 rust-toolchain 钉在 1.88）。
+    let exe = env!("CARGO_BIN_EXE_dtcode");
     let mut child = Command::new(exe)
         .args(["task-run", "--task-id", task_id])
         .env("HOME", home.path())

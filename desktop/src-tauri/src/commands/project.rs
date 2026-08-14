@@ -136,7 +136,9 @@ pub async fn setup_dtcloud_database(
         "config" => {
             // 用户提供已有数据库信息 → 写入 dtcloud.conf
             let conf_path = dtcloud_code_core::dtcloud::dtcloud_base_path().join("dtcloud.conf");
-            let existing = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
+            let existing = tokio::fs::read_to_string(&conf_path)
+                .await
+                .unwrap_or_default();
             let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
 
             // 更新或追加配置
@@ -150,9 +152,9 @@ pub async fn setup_dtcloud_database(
             for (key, val) in &updates {
                 let found = lines.iter_mut().find(|l| l.trim().starts_with(key));
                 if let Some(line) = found {
-                    *line = format!("{} = {}", key, val);
+                    *line = format!("{key} = {val}");
                 } else {
-                    lines.push(format!("{} = {}", key, val));
+                    lines.push(format!("{key} = {val}"));
                 }
             }
             tokio::fs::write(&conf_path, lines.join("\n"))
@@ -191,7 +193,9 @@ pub async fn setup_dtcloud_framework(mode: String, path: Option<String>) -> Resu
         "config" => {
             let framework_path = path.ok_or("请提供框架路径")?;
             let p = std::path::Path::new(&framework_path);
-            if !tokio::fs::try_exists(p.join("odoo-bin")).await.unwrap_or(false)
+            if !tokio::fs::try_exists(p.join("odoo-bin"))
+                .await
+                .unwrap_or(false)
                 && !tokio::fs::try_exists(p.join("__manifest__.py"))
                     .await
                     .unwrap_or(false)
@@ -204,18 +208,16 @@ pub async fn setup_dtcloud_framework(mode: String, path: Option<String>) -> Resu
             let code_dir = dtcloud_code_core::dtcloud::dtcloud_code_dir_required();
             tokio::fs::write(code_dir.join("framework_path"), &framework_path)
                 .await
-            .map_err(|e| format!("写入框架路径失败: {e}"))?;
+                .map_err(|e| format!("写入框架路径失败: {e}"))?;
             Ok(format!("✅ DTCloud 框架路径已配置: {framework_path}"))
         }
-        "auto" => {
-            tokio::task::spawn_blocking(|| {
-                dtcloud_code_core::dtcloud::clone_dtcloud()?;
-                dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
-                Ok::<_, String>("✅ DTCloud 框架已自动安装完成".into())
-            })
-            .await
-            .map_err(|e| format!("安装 DTCloud 框架任务失败: {e}"))?
-        }
+        "auto" => tokio::task::spawn_blocking(|| {
+            dtcloud_code_core::dtcloud::clone_dtcloud()?;
+            dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir();
+            Ok::<_, String>("✅ DTCloud 框架已自动安装完成".into())
+        })
+        .await
+        .map_err(|e| format!("安装 DTCloud 框架任务失败: {e}"))?,
         "skip" => Ok(
             "⏸ 已跳过 DTCloud 框架设置。仅支持普通代码编辑，DTCloud 模块开发功能不可用。".into(),
         ),

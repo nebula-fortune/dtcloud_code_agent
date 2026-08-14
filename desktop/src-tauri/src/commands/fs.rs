@@ -30,13 +30,13 @@ pub async fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
         if name.starts_with('.') {
             continue;
         }
-        if file_type.map(|t| t.is_dir()).unwrap_or(false) {
-            if matches!(
+        if file_type.map(|t| t.is_dir()).unwrap_or(false)
+            && matches!(
                 name.as_str(),
                 "node_modules" | "target" | "__pycache__" | ".git" | "dist" | "build"
-            ) {
-                continue;
-            }
+            )
+        {
+            continue;
         }
 
         nodes.push(FileNode {
@@ -160,9 +160,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let file = tmp.path().join("ok.txt");
         std::fs::write(&file, "你好，世界").unwrap();
-        let content = read_file(file.to_string_lossy().to_string())
-            .await
-            .unwrap();
+        let content = read_file(file.to_string_lossy().to_string()).await.unwrap();
         assert_eq!(content, "你好，世界");
     }
 
@@ -191,7 +189,10 @@ mod tests {
             Err(error) => error,
         };
         assert!(list_error.contains("不是目录"));
-        assert!(read_file(missing).await.unwrap_err().contains("读取文件失败"));
+        assert!(read_file(missing)
+            .await
+            .unwrap_err()
+            .contains("读取文件失败"));
     }
 
     #[tokio::test]
@@ -209,7 +210,12 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(read_file(renamed.to_string_lossy().to_string()).await.unwrap(), "content");
+        assert_eq!(
+            read_file(renamed.to_string_lossy().to_string())
+                .await
+                .unwrap(),
+            "content"
+        );
         delete_file(tmp.path().join("nested").to_string_lossy().to_string())
             .await
             .unwrap();

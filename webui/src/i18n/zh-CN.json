@@ -92,8 +92,10 @@
     "noResults": "未找到匹配内容",
     "addResult": "添加 {{path}} 到聊天",
     "rulesTitle": "项目规则",
-    "rulesHelp": "已启用 AGENTS.md 和 .dtcloud-code.md 中的开发约定。",
-    "memoriesHelp": "跨会话保存重要上下文，可在对话中使用 /remember。",
+    "rulesEmpty": "规则管理界面正在开发中。当前已启用 AGENTS.md 和 .dtcloud-code.md 中的开发约定。",
+    "memoriesEmpty": "记忆管理界面正在开发中。可在对话中使用 /remember 跨会话保存重要上下文。",
+    "gitEmpty": "源代码管理视图正在开发中。可先在对话中使用 /diff、/changes、/undo 等命令。",
+    "comingSoon": "即将推出",
     "availableTools": "可用工具 ({{count}})"
   },
   "sessions": {

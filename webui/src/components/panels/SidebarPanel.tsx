@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Icon, type IconName } from "@dtcloud/shared-ui/components/Icons";
 import { LoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
 import {
   fetchPlugins,
@@ -262,6 +262,21 @@ function McpPanel() {
 
 // ── Static placeholder panels ──
 
+// 占位面板统一空态：图标 + 一句话说明 + 「即将推出」。
+function EmptyPanel({ icon, title, description }: { icon: IconName; title: string; description: string }) {
+  const { t } = useTranslation();
+  return (
+    <div className="p-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">{title}</h3>
+      <div className="flex flex-col items-center gap-2 py-8 text-center">
+        <Icon name={icon} size={24} className="text-content-4" />
+        <p className="text-xs text-content-3">{description}</p>
+        <span className="rounded border border-border-1 px-1.5 py-0.5 text-xs text-content-4">{t("sidebarPanel.comingSoon")}</span>
+      </div>
+    </div>
+  );
+}
+
 function HelpPanel({ label, text, children }: { label: string; text: string; children?: React.ReactNode }) {
   return (
     <div className="p-3">
@@ -274,29 +289,17 @@ function HelpPanel({ label, text, children }: { label: string; text: string; chi
 
 function GitPanel() {
   const { t } = useTranslation();
-  return (
-    <div className="p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">{t("panel.git")}</h3>
-      <div className="space-y-2 text-sm">
-        <div className="flex flex-col gap-1 pl-1">
-          <span className="text-xs text-content-3">/diff — working tree vs HEAD</span>
-          <span className="text-xs text-content-3">/changes — recent commits</span>
-          <span className="text-xs text-content-3">/undo — revert last auto-commit</span>
-          <span className="text-xs text-content-3">/discard &lt;file&gt; — revert single file</span>
-        </div>
-      </div>
-    </div>
-  );
+  return <EmptyPanel icon="git" title={t("panel.git")} description={t("sidebarPanel.gitEmpty")} />;
 }
 
 function RulesPanel() {
   const { t } = useTranslation();
-  return <HelpPanel label={t("sidebarPanel.rulesTitle")} text={t("sidebarPanel.rulesHelp")} />;
+  return <EmptyPanel icon="rules" title={t("sidebarPanel.rulesTitle")} description={t("sidebarPanel.rulesEmpty")} />;
 }
 
 function MemoriesPanel() {
   const { t } = useTranslation();
-  return <HelpPanel label={t("panel.memories")} text={t("sidebarPanel.memoriesHelp")} />;
+  return <EmptyPanel icon="memories" title={t("panel.memories")} description={t("sidebarPanel.memoriesEmpty")} />;
 }
 
 function ToolsPanel() {

@@ -367,7 +367,7 @@ export function ChatPanel({
             )}
             {streamingContent && (
               <div className="border-l-2 border-brand pl-4">
-                <div className="mb-2 text-[11px] font-semibold text-content-3">{t("chat.agent")}</div>
+                <div className="mb-2 text-xs font-semibold text-content-3">{t("chat.agent")}</div>
                 <div className="md-content max-w-none whitespace-pre-wrap break-words text-content-2">
                   {streamingContent}
                 </div>

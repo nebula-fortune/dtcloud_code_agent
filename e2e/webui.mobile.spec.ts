@@ -6,7 +6,7 @@ import { installWebApiMock } from "./webui.fixture";
 test.beforeEach(async ({ page }) => {
   await installWebApiMock(page);
   await page.goto("/");
-  await expect(page.getByPlaceholder("输入需求，Enter 发送")).toBeEnabled();
+  await expect(page.getByPlaceholder("输入消息... (Shift+Enter 换行，输入 / 查看命令)")).toBeEnabled();
 });
 
 function responsiveNavigation(page: Page, testInfo: TestInfo) {
@@ -37,7 +37,7 @@ test("keeps responsive navigation and settings usable on touch layouts", async (
   await expect(sidebar.getByRole("heading", { name: "设置" })).toBeVisible();
   await sidebar.getByRole("button", { name: "关闭侧边栏" }).click();
 
-  await expect(page.getByPlaceholder("输入需求，Enter 发送")).toBeVisible();
+  await expect(page.getByPlaceholder("输入消息... (Shift+Enter 换行，输入 / 查看命令)")).toBeVisible();
   await expect(navigation).toBeVisible();
 });
 

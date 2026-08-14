@@ -11,7 +11,10 @@
 //! - `qa_library_record_pending(query)`：未命中时记录到 pending
 //! - `qa_library_stats()`：返回问答库统计（已审定/待审核数量），供 UI 展示
 
-use aes_gcm::{aead::{rand_core::RngCore, Aead, KeyInit, OsRng}, Aes256Gcm, Nonce};
+use aes_gcm::{
+    aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
+    Aes256Gcm, Nonce,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -46,7 +49,12 @@ impl Default for QaLibrary {
         // 从内置 JSON 资源加载；解析失败回退到空库（不崩溃）
         let parsed: serde_json::Value = match serde_json::from_str(BUILTIN_QA_JSON) {
             Ok(v) => v,
-            Err(_) => return Self { qa: vec![], pending: vec![] },
+            Err(_) => {
+                return Self {
+                    qa: vec![],
+                    pending: vec![],
+                }
+            }
         };
         let qa = parsed["qa"]
             .as_array()
@@ -56,7 +64,10 @@ impl Default for QaLibrary {
                     .collect()
             })
             .unwrap_or_default();
-        Self { qa, pending: vec![] }
+        Self {
+            qa,
+            pending: vec![],
+        }
     }
 }
 
@@ -117,10 +128,7 @@ fn load_library() -> QaLibrary {
         // 解密失败（机器换了/文件损坏）：回退默认，不崩溃
         Err(_) => return QaLibrary::default(),
     };
-    match serde_json::from_slice::<QaLibrary>(&plaintext) {
-        Ok(lib) => lib,
-        Err(_) => QaLibrary::default(),
-    }
+    serde_json::from_slice::<QaLibrary>(&plaintext).unwrap_or_default()
 }
 
 /// 保存问答库（加密后写盘）

@@ -77,20 +77,21 @@ async fn register_mcp_tools(
 
     // 合并 config.toml 中的 plugins 为 MCP servers
     for plugin in &config.plugins {
-        if plugin.r#type == "stdio" && !plugin.command.is_empty() {
-            if !mcp_servers.iter().any(|s| s.name == plugin.name) {
-                mcp_servers.push(dtcloud_code_config::McpServerEntry {
-                    name: plugin.name.clone(),
-                    transport: "stdio".to_string(),
-                    command: plugin.command.clone(),
-                    args: plugin.args.clone(),
-                    env: plugin.env.clone(),
-                    url: plugin.url.clone(),
-                    headers: plugin.headers.clone(),
-                    call_timeout_seconds: plugin.call_timeout_seconds,
-                    inherit_parent_env: plugin.inherit_parent_env,
-                });
-            }
+        if plugin.r#type == "stdio"
+            && !plugin.command.is_empty()
+            && !mcp_servers.iter().any(|s| s.name == plugin.name)
+        {
+            mcp_servers.push(dtcloud_code_config::McpServerEntry {
+                name: plugin.name.clone(),
+                transport: "stdio".to_string(),
+                command: plugin.command.clone(),
+                args: plugin.args.clone(),
+                env: plugin.env.clone(),
+                url: plugin.url.clone(),
+                headers: plugin.headers.clone(),
+                call_timeout_seconds: plugin.call_timeout_seconds,
+                inherit_parent_env: plugin.inherit_parent_env,
+            });
         }
     }
 

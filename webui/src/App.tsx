@@ -212,7 +212,7 @@ function AppShell() {
             <button className="mobile-sidebar-backdrop" onClick={collapseSidebar} aria-label={t("app.closeSidebar")} />
             <aside
               key={`${sidebar.mode}:${sidebar.panel}`}
-              className="web-sidebar flex w-72 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface"
+              className="web-sidebar flex w-72 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface max-md:w-[min(88vw,340px)]"
               aria-label={t("app.sidebar")}
             >
               <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">

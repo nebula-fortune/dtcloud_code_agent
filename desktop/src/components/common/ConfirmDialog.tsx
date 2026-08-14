@@ -32,7 +32,7 @@ export function ConfirmDialog({ state, onResult }: DialogProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-sticky flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]"
       onClick={(e) => {
         // 点遮罩 = 取消
         if (e.target === e.currentTarget) onResult(false);

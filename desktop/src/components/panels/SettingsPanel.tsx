@@ -288,10 +288,10 @@ export function SettingsPanel() {
                       >
                         <div className="flex-1 min-w-0">
                           <div className={`text-sm truncate ${isActive ? "text-primary font-medium" : "text-content"}`}>{p.name}</div>
-                          <div className="text-[11px] text-muted truncate">{p.model || "—"}</div>
+                          <div className="text-xs text-muted truncate">{p.model || "—"}</div>
                         </div>
                         {isDefault && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                          <span className="text-xs px-1.5 py-0.5 rounded shrink-0"
                             style={{ background: "var(--color-primary)", color: "#fff", opacity: 0.85 }}>
                             ★
                           </span>
@@ -317,7 +317,7 @@ export function SettingsPanel() {
               <section className="space-y-3">
                 {/* 组 A：基本信息 */}
                 <div>
-                  <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupBasic")}</h4>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupBasic")}</h4>
                   <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
                     <label className="flex items-center gap-3 text-sm">
                       <span className="w-20 text-content-2 shrink-0">{t("settings.name")}</span>
@@ -360,7 +360,7 @@ export function SettingsPanel() {
 
                 {/* 组 B：鉴权 */}
                 <div>
-                  <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupAuth")}</h4>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupAuth")}</h4>
                   <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
                     <label className="flex items-center gap-3 text-sm">
                       <span className="w-20 text-content-2 shrink-0">{t("settings.apiKey")}</span>
@@ -398,7 +398,7 @@ export function SettingsPanel() {
 
                 {/* 组 C：模型选择 */}
                 <div>
-                  <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupModels")}</h4>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted/80 mb-2">{t("settings.groupModels")}</h4>
                   <div className="space-y-2 p-3 rounded border border-border bg-surface-2">
                     <label className="flex items-center gap-3 text-sm">
                       <span className="w-20 text-content-2 shrink-0" title={t("settings.thinkingHint")}>{t("settings.thinking")}</span>

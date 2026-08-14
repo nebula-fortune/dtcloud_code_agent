@@ -45,16 +45,16 @@ pub async fn dtcloud_create_module(
     let manifest = format!(
         r#"# -*- coding: utf-8 -*-
 {{
-    'name': '{mod}',
+    'name': '{module_name}',
     'version': '1.0.0',
     'depends': ['base'],
     'data': [
         'security/ir.model.access.csv',
-        'views/{mod}_view.xml',
+        'views/{module_name}_view.xml',
     ],
     'installable': True,
 }}
-"#, mod = module_name
+"#
     );
     tokio::fs::write(base.join("__manifest__.py"), manifest)
         .await
@@ -64,7 +64,7 @@ pub async fn dtcloud_create_module(
         .map_err(|e| format!("{e}"))?;
     tokio::fs::write(
         base.join("models").join("__init__.py"),
-        format!("from . import {mod}\n", mod = module_name),
+        format!("from . import {module_name}\n"),
     )
     .await
     .map_err(|e| format!("{e}"))?;
@@ -91,18 +91,18 @@ class {ClassName}(models.Model):
     let view_xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <dtcloud>
-    <record id="view_{mod}_list" model="ir.ui.view">
-        <field name="name">{mod}.list</field>
-        <field name="model">{dot}</field>
+    <record id="view_{module_name}_list" model="ir.ui.view">
+        <field name="name">{module_name}.list</field>
+        <field name="model">{dot_name}</field>
         <field name="arch" type="xml"><list><field name="name"/></list></field>
     </record>
-    <record id="view_{mod}_form" model="ir.ui.view">
-        <field name="name">{mod}.form</field>
-        <field name="model">{dot}</field>
+    <record id="view_{module_name}_form" model="ir.ui.view">
+        <field name="name">{module_name}.form</field>
+        <field name="model">{dot_name}</field>
         <field name="arch" type="xml"><form><sheet><group><field name="name"/></group></sheet></form></field>
     </record>
 </dtcloud>
-"#, mod = module_name, dot = dot_name
+"#
     );
     tokio::fs::write(
         base.join("views").join(format!("{module_name}_view.xml")),
@@ -113,8 +113,7 @@ class {ClassName}(models.Model):
 
     let csv = format!(
         "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n\
-         access_{mod}_user,{mod}.user,model_{mod},base.group_user,1,1,1,1\n",
-        mod = module_name
+         access_{module_name}_user,{module_name}.user,model_{module_name},base.group_user,1,1,1,1\n"
     );
     tokio::fs::write(base.join("security").join("ir.model.access.csv"), csv)
         .await
@@ -187,7 +186,7 @@ pub async fn dtcloud_delete_module(module_name: String) -> Result<(), String> {
     validate_module_name(&module_name)?;
     let base = dtcloud_code_core::dtcloud::dtcloud_addons_ai_dir().join(&module_name);
     if !tokio::fs::try_exists(&base).await.unwrap_or(false) {
-        return Err(format!("模块 '{}' 不存在", module_name));
+        return Err(format!("模块 '{module_name}' 不存在"));
     }
     tokio::fs::remove_dir_all(&base)
         .await
@@ -243,7 +242,7 @@ fn extract_manifest_field(content: &str, field: &str) -> Option<String> {
     for line in content.lines() {
         let line = line.trim();
         if line.starts_with(&format!("'{field}':")) || line.starts_with(&format!("\"{field}\":")) {
-            let value = line.splitn(2, ':').nth(1)?.trim();
+            let value = line.split_once(':')?.1.trim();
             let value = value.trim_matches(|c| c == '\'' || c == '\"' || c == ',');
             return Some(value.to_string());
         }

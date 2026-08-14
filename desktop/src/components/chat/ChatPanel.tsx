@@ -57,7 +57,7 @@ export const ChatPanel = forwardRef<{ send: (msg: string) => void }, ChatPanelPr
       <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
       <div>
         <div className="text-xs font-semibold text-content">{t("chat.title")}</div>
-        <div className="text-[10px] text-muted">{t("chat.ready")}</div>
+        <div className="text-xs text-muted">{t("chat.ready")}</div>
       </div>
     </div>
   );

@@ -48,7 +48,7 @@ export function McpPanel() {
               <Icon name="mcp" size={14} className="text-muted shrink-0" />
               <span className="font-medium text-content">{s.name}</span>
               <span className="text-muted truncate flex-1">{s.command} {s.args.join(" ")}</span>
-              <span className="text-muted text-[10px] shrink-0">{s.source}</span>
+              <span className="text-muted text-xs shrink-0">{s.source}</span>
               <button onClick={() => handleUninstall(s.name)}
                 className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger transition-opacity shrink-0">
                 <Icon name="close" size={12} />

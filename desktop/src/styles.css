@@ -295,9 +295,9 @@ textarea::placeholder {
   animation: slideUp var(--duration-normal) var(--ease-enter);
 }
 
-/* Panel entrance */
+/* Panel entrance（与 webui 的 .panel-enter 一致，使用 slideInLeft） */
 .panel-enter {
-  animation: fadeIn var(--duration-fast) var(--ease-enter);
+  animation: slideInLeft var(--duration-fast) var(--ease-enter);
 }
 
 /* Floating overlays */

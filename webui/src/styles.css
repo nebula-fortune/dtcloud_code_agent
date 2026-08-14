@@ -203,7 +203,7 @@ button {
     top: 48px;
     bottom: 56px;
     left: 0;
-    width: min(88vw, 340px) !important;
+    /* 宽度由 JSX 上的 max-md:w-[min(88vw,340px)] 提供，此处不再覆盖。 */
     box-shadow: var(--shadow-lg);
   }
   header { padding-left: 8px; padding-right: 8px; }
@@ -217,13 +217,15 @@ button {
   .connection-banner { padding: 8px 12px; }
   .scroll-to-bottom { bottom: 104px; white-space: nowrap; }
   .input-hint { display: none; }
-  .chat-composer { width: calc(100% - 16px); margin-bottom: 8px; padding: 8px !important; }
-  .chat-composer textarea { padding-left: 6px !important; padding-right: 6px !important; }
+  /* padding 与 InputArea 的 p-2（--space-2 = 8px）一致，无需覆盖；textarea 的
+     padding 用后代选择器（0,1,1）已高于 px-1（0,1,0），不需要 !important。 */
+  .chat-composer { width: calc(100% - 16px); margin-bottom: 8px; }
+  .chat-composer textarea { padding-left: 6px; padding-right: 6px; }
   .chat-composer button[type="submit"] span, .chat-composer button[type="button"] span { max-width: 100%; }
   .chat-launchpad { align-items: flex-start; padding: 28px 18px 16px; }
   .prompt-grid { grid-template-columns: minmax(0, 1fr); }
-  .prompt-grid button { border-right: 0 !important; }
-  footer { display: none !important; }
+  /* 移动端单列右边框由 JSX 的 md:odd:border-r 断点控制，此处不再需要覆盖。 */
+  /* footer 隐藏由 StatusBar 上的 max-md:hidden 断点类提供。 */
 }
 
 @media (max-height: 520px) {

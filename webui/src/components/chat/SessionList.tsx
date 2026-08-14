@@ -115,12 +115,12 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
                   <span className="block min-w-0 flex-1 truncate text-xs font-medium">{session.taskSummary || t("sessions.newSession")}</span>
                   <span className={`session-status is-${session.status}`}>{isActive ? t("sessions.current", { status: statusLabel(session.status) }) : statusLabel(session.status)}</span>
                 </span>
-                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-content-4">
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-content-4">
                   <span className="truncate font-mono">{session.model || t("sessions.defaultModel")}</span>
                   <span aria-hidden="true">·</span>
                   <span className="shrink-0">{relativeTime(session.updatedAt)}</span>
                 </span>
-                <span className="mt-1 block truncate text-[10px] text-content-3">
+                <span className="mt-1 block truncate text-xs text-content-3">
                   {t("sessions.recovery", { turn: session.turnCount > 0 ? `#${session.turnCount}` : "-", point: session.recoveryPoint || t("sessions.noMessage") })}
                 </span>
               </span>

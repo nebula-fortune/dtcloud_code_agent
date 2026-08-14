@@ -348,7 +348,7 @@ function AppContent() {
                 />
               )}
               <aside
-                className={`${compactLayout ? "absolute inset-y-0 left-[72px] z-30 shadow-[var(--shadow-md)]" : "shrink-0"} animate-slideInLeft overflow-hidden border-r border-border bg-surface`}
+                className={`${compactLayout ? "absolute inset-y-0 left-[72px] z-30 shadow-[var(--shadow-md)]" : "shrink-0"} panel-enter overflow-hidden border-r border-border bg-surface`}
                 style={{ width: compactLayout ? Math.min(sidebarWidth, 280) : sidebarWidth }}
                 aria-label={t(`sidebar.${activeSidebar}`)}
                 data-testid="sidebar-panel"

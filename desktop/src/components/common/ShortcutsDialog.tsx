@@ -26,7 +26,7 @@ export function ShortcutsDialog({ onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-sticky flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -57,7 +57,7 @@ export function ShortcutsDialog({ onClose }: Props) {
           {ROWS.map((row) => (
             <li key={row.labelKey} className="flex h-9 items-center justify-between gap-4 text-sm">
               <span className="text-content-2">{t(row.labelKey)}</span>
-              <kbd className="shrink-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+              <kbd className="shrink-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted">
                 {row.keys}
               </kbd>
             </li>

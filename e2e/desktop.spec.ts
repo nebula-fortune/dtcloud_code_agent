@@ -40,11 +40,11 @@ test("opens a project, edits a file, saves it, and confirms deletion", async ({ 
 test("queues a second AI request and switches theme", async ({ page }) => {
   const input = page.getByRole("combobox");
   await input.fill("检查当前项目");
-  await page.getByRole("button", { name: "发送消息" }).click();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(input).toHaveAttribute("placeholder", /回答生成中/);
 
   await input.fill("然后运行测试");
-  await page.getByRole("button", { name: "加入消息队列" }).click();
+  await page.getByRole("button", { name: "加入队列", exact: true }).click();
   await expect(page.getByText("已排队 1 条", { exact: true })).toBeVisible();
 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

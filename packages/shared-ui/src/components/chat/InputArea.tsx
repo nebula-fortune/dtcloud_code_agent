@@ -481,7 +481,7 @@ export function InputArea({
       </div>
     </form>
     {showQueueHint && streaming && (
-      <div className="px-3 pb-2 text-right text-[10px] text-content-3" role="status">
+      <div className="px-3 pb-2 text-right text-xs text-content-3" role="status">
         {t("chat.input.queueHint", { count: queuedCount })}
       </div>
     )}

@@ -151,7 +151,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
   return (
     <article className={`msg-bubble py-4 ${isUser ? "bg-surface-2/55" : "bg-base"}`}>
       <div className="relative mx-auto w-full max-w-[880px] px-5">
-        <div className={`mb-2 text-[11px] font-semibold ${isUser ? "text-brand" : "text-content-3"}`}>
+        <div className={`mb-2 text-xs font-semibold ${isUser ? "text-brand" : "text-content-3"}`}>
           {t(isUser ? "chat.message.you" : "chat.message.agent")}
         </div>
         {actions}

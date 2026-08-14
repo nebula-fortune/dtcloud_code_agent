@@ -6,12 +6,15 @@ const budgets = [
   {
     name: "webui",
     directory: "webui/dist/assets",
-    maxChunk: 260 * KB,
+    // entry 目前是最大 chunk（见下方 entry 预算注释），maxChunk 需 ≥ entry 预算。
+    maxChunk: 275 * KB,
     // Marked + DOMPurify live in the lazy chat surface; keep the entry chunk
     // capped separately while accounting for the audited parser payload.
     maxTotal: 380 * KB,
     chunks: [
-      { label: "entry", match: /^index-.*\.js$/, max: 250 * KB },
+      // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
+      // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
+      { label: "entry", match: /^index-.*\.js$/, max: 270 * KB },
       { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
@@ -22,7 +25,8 @@ const budgets = [
     maxChunk: 700 * KB,
     maxTotal: 3_800 * KB,
     chunks: [
-      { label: "entry", match: /^index-.*\.js$/, max: 205 * KB },
+      // 同上：架构重组后 desktop entry 195.0 → 215.7 KiB，新基线 225 KiB。
+      { label: "entry", match: /^index-.*\.js$/, max: 225 * KB },
       { label: "vendor", match: /^vendor-.*\.js$/, max: 150 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
       { label: "terminal", match: /^xterm-.*\.js$/, max: 300 * KB },
