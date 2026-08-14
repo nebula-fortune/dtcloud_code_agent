@@ -18,6 +18,7 @@ import {
 } from "./lib/sidebarState";
 import { SessionList } from "./components/chat/SessionList";
 import { CommandPalette } from "./components/layout/CommandPalette";
+import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { SidebarPanel } from "./components/panels/SidebarPanel";
 import type { SidebarPanel as SidebarPanelType, AppMode } from "./types";
 
@@ -65,6 +66,7 @@ function AppShell() {
   const [sidebar, setSidebarRaw] = useState<SidebarState>(loadSidebarState);
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [draftRequest, setDraftRequest] = useState<{ id: number; text: string } | null>(null);
   const { resolvedTheme, toggleTheme } = useTheme();
   const { sessionId, startNew, setSession, error: sessionError, connectionState, retryNow } = useSession();
@@ -286,9 +288,11 @@ function AppShell() {
             onNewSession={handleNewSession}
             onToggleTheme={toggleTheme}
             onToggleSidebar={cycleSidebarMode}
+            onShowShortcuts={() => setShowShortcuts(true)}
             onClearChat={() => toast(t("app.clearHint"), "info")}
           />
         )}
+        {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
       </div>
     </ErrorBoundary>
   );

@@ -127,8 +127,10 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  /* WCAG 目标尺寸：命中区域 32×32，视觉仍由内部 13px 图标承载。 */
+  width: 32px;
+  height: 32px;
+  margin: -5px -5px -5px 0;
   border-radius: 4px;
   color: var(--content-4);
   background: transparent;
@@ -170,6 +172,8 @@
 .md-code-wrap { position: relative; }
 .md-code-copy {
   position: absolute; top: 6px; right: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 32px; min-height: 32px;
   font-size: 11px; padding: 2px 8px; border-radius: 4px;
   background: var(--bg-surface-2); color: var(--content-4);
   border: 1px solid var(--border-1); cursor: pointer;
@@ -177,7 +181,8 @@
   font-family: var(--font-sans);
 }
 .md-code-wrap:hover .md-code-copy,
-.md-code-copy:focus, .md-code-copy.copied { opacity: 1; }
+.md-code-wrap:focus-within .md-code-copy,
+.md-code-copy.copied { opacity: 1; }
 .md-code-copy:hover { color: var(--content-1); background: var(--bg-surface-3); }
 
 /* ── 消息操作区：复制 / 从此处分支 ── */
@@ -193,8 +198,9 @@
 }
 .msg-action-btn {
   display: inline-flex;
-  width: 24px;
-  height: 22px;
+  /* WCAG 目标尺寸：视觉保持小按钮，用 min 尺寸撑大命中区域到 32×32。 */
+  min-width: 32px;
+  min-height: 32px;
   align-items: center;
   justify-content: center;
   padding: 2px 6px;
@@ -224,7 +230,9 @@
 }
 
 @media (hover: none) {
-  .msg-actions { opacity: 1; }
+  /* 触屏设备没有 hover：操作入口常显，避免不可发现。 */
+  .msg-actions,
+  .md-code-copy { opacity: 1; }
 }
 
 /* ── Message bubble virtualization ── */

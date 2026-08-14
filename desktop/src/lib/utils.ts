@@ -7,6 +7,7 @@
  * @param e 任意 catch 到的值
  * @param fallback 没有可读信息时的兜底文案
  */
+import type { IconName } from "@dtcloud/shared-ui/components/Icons";
 // Tauri 运行时不可用时（纯浏览器、开发调试）的友好兜底文案。
 // 中英双语并列，因为此层无法访问 i18n（formatError 是纯函数，被 lib 早期加载）。
 const RUNTIME_UNAVAILABLE_TEXT =
@@ -75,15 +76,18 @@ export function parseCommandError(
   return { i18nKey };
 }
 
-export function getFileIcon(name: string, isDir: boolean): string {
-  if (isDir) return "📁";
+/**
+ * 文件树图标：返回共享 Icons 的 IconName，由调用方用 <Icon> 渲染。
+ * 之前返回 emoji（📁🐍🦀…），各平台渲染不一致且无法继承颜色/尺寸。
+ */
+export function getFileIcon(name: string, isDir: boolean): IconName {
+  if (isDir) return "folder";
   const ext = name.split(".").pop()?.toLowerCase();
-  const icons: Record<string, string> = {
-    py: "🐍", rs: "🦀", ts: "📘", tsx: "📘", js: "📙", jsx: "📙",
-    json: "📋", css: "🎨", html: "🌐", vue: "💚", md: "📝", toml: "⚙️",
-    xml: "📄", csv: "📊", sql: "🗄️", sh: "💥", yml: " YAML", yaml: " YAML",
-  };
-  return icons[ext || ""] || "📄";
+  const codeExts = ["py", "rs", "ts", "tsx", "js", "jsx", "css", "html", "vue", "sh", "sql"];
+  const textExts = ["md", "json", "toml", "xml", "csv", "yml", "yaml"];
+  if (ext && codeExts.includes(ext)) return "fileCode";
+  if (ext && textExts.includes(ext)) return "fileText";
+  return "file";
 }
 
 export function getLanguage(path: string): string {

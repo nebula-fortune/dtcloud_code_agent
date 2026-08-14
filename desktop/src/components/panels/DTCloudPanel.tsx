@@ -133,7 +133,9 @@ export function DTCloudPanel() {
       {env && !env.dtcloud_installed && (
         <div className="flex items-center gap-2 px-3 py-2 border-b border-border text-xs"
           style={{ background: "var(--color-warning-light)" }}>
-          <span style={{ color: "var(--color-warning)" }}>⚠</span>
+          <span aria-hidden="true" style={{ color: "var(--color-warning)" }}>
+            <Icon name="alert" size={13} />
+          </span>
           <span className="text-content-2 flex-1">{t("dtcloud.envNotInstalled")}</span>
           <button
             onClick={handleAutoSetup}
@@ -147,8 +149,20 @@ export function DTCloudPanel() {
       {env && env.dtcloud_installed && (
         <div className="flex items-center gap-3 px-3 py-1.5 border-b border-border text-xs text-muted">
           <span style={{ color: "var(--color-success)" }}>{t("dtcloud.envOk")}</span>
-          <span>· {t("dtcloud.envDetailVenv")}: {env.venv_ok ? "✓" : "✗"}</span>
-          <span>· {t("dtcloud.envDetailDb")}: {env.db_ready ? "✓" : "✗"}</span>
+          <span className="flex items-center gap-1">
+            · {t("dtcloud.envDetailVenv")}:
+            <span aria-hidden="true" className={env.venv_ok ? "text-success" : "text-danger"}>
+              <Icon name={env.venv_ok ? "check" : "error"} size={12} />
+            </span>
+            <span className="sr-only">{env.venv_ok ? t("common.yes") : t("common.no")}</span>
+          </span>
+          <span className="flex items-center gap-1">
+            · {t("dtcloud.envDetailDb")}:
+            <span aria-hidden="true" className={env.db_ready ? "text-success" : "text-danger"}>
+              <Icon name={env.db_ready ? "check" : "error"} size={12} />
+            </span>
+            <span className="sr-only">{env.db_ready ? t("common.yes") : t("common.no")}</span>
+          </span>
         </div>
       )}
 

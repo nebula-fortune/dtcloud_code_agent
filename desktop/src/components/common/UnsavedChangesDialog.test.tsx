@@ -7,7 +7,7 @@ describe("UnsavedChangesDialog", () => {
     const onResult = vi.fn();
     render(<UnsavedChangesDialog fileName="App.tsx" onResult={onResult} />);
 
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("app.unsaved.description");
+    expect(screen.getByRole("dialog", { name: "app.unsaved.title" })).toHaveTextContent("app.unsaved.description");
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     fireEvent.click(screen.getByRole("button", { name: "app.unsaved.discard" }));
     fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
@@ -30,5 +30,27 @@ describe("UnsavedChangesDialog", () => {
     unmount();
     expect(trigger).toHaveFocus();
     trigger.remove();
+  });
+
+  it("traps Tab focus within the dialog", () => {
+    render(<UnsavedChangesDialog fileName="App.tsx" onResult={vi.fn()} />);
+    const cancel = screen.getByRole("button", { name: "common.cancel" });
+    const save = screen.getByRole("button", { name: "common.save" });
+
+    // 初始焦点在主按钮（保存）上
+    expect(save).toHaveFocus();
+    // 末元素（保存）上 Tab → 绕回首元素（取消）
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(cancel).toHaveFocus();
+    // 首元素上 Shift+Tab → 绕回末元素
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(save).toHaveFocus();
+  });
+
+  it("ignores Escape while saving", () => {
+    const onResult = vi.fn();
+    render(<UnsavedChangesDialog fileName="App.tsx" saving onResult={onResult} />);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onResult).not.toHaveBeenCalled();
   });
 });

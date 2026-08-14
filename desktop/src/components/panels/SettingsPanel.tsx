@@ -325,8 +325,9 @@ export function SettingsPanel() {
                         className={`flex-1 px-2 py-1 bg-base border rounded text-content text-sm outline-none focus:border-primary ${nameExists ? "border-danger" : "border-border"}`} />
                     </label>
                     {nameExists && (
-                      <div className="text-xs" style={{ color: "var(--color-danger)", paddingLeft: "0.25rem" }}>
-                        ⚠ {t("settings.nameExists")}
+                      <div className="flex items-center gap-1.5 text-xs" style={{ color: "var(--color-danger)", paddingLeft: "0.25rem" }}>
+                        <span aria-hidden="true"><Icon name="alert" size={12} /></span>
+                        {t("settings.nameExists")}
                       </div>
                     )}
                     <label className="flex items-center gap-3 text-sm">
@@ -381,7 +382,9 @@ export function SettingsPanel() {
                         <span className="w-20 shrink-0" />
                         <div className="flex items-center gap-1.5 text-xs"
                           style={{ color: currentProvider.apiKeyResolved ? "var(--color-success)" : "var(--color-warning)" }}>
-                          <span>{currentProvider.apiKeyResolved ? "✓" : "⚠"}</span>
+                          <span aria-hidden="true">
+                            <Icon name={currentProvider.apiKeyResolved ? "check" : "alert"} size={12} />
+                          </span>
                           <span>
                             {currentProvider.apiKeyResolved
                               ? t("settings.apiKeyEnvResolved", { var: currentProvider.apiKeyEnv })

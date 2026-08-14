@@ -27,6 +27,7 @@
     "./hooks/useTheme": "./src/hooks/useTheme.ts",
     "./hooks/useMessageWindow": "./src/hooks/useMessageWindow.ts",
     "./hooks/useElapsedTimer": "./src/hooks/useElapsedTimer.ts",
+    "./hooks/useFocusTrap": "./src/hooks/useFocusTrap.ts",
     "./hooks/useChatCore": "./src/hooks/useChatCore.ts",
     "./lib/*": "./src/lib/*",
     "./lib/fileReferences": "./src/lib/fileReferences.ts",

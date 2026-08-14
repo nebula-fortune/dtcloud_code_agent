@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConfirmState } from "./useConfirm";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
 
 interface DialogProps {
   state: ConfirmState;
@@ -15,44 +16,14 @@ export function ConfirmDialog({ state, onResult }: DialogProps) {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDivElement>(null);
   const onResultRef = useRef(onResult);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
   onResultRef.current = onResult;
+  // message 即主文案（见 useConfirm 注释），同时充当对话框标题
+  const messageId = useId();
 
-  // autoFocus 会在 effect 前生效；在打开态首次渲染时先保存真正的触发元素。
-  if (state.open && !wasOpenRef.current && typeof document !== "undefined") {
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-  }
-  wasOpenRef.current = state.open;
-
-  useEffect(() => {
-    if (!state.open) return undefined;
-    const previousFocus = previousFocusRef.current;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onResultRef.current(false);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const buttons = dialogRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
-      if (!buttons?.length) return;
-      const first = buttons[0]!;
-      const last = buttons[buttons.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      previousFocus?.focus();
-    };
-  }, [state.open]);
+  useFocusTrap(dialogRef, {
+    active: state.open,
+    onEscape: () => onResultRef.current(false),
+  });
 
   if (!state.open) return null;
 
@@ -62,7 +33,6 @@ export function ConfirmDialog({ state, onResult }: DialogProps) {
   return (
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]"
-      role="presentation"
       onClick={(e) => {
         // 点遮罩 = 取消
         if (e.target === e.currentTarget) onResult(false);
@@ -72,15 +42,15 @@ export function ConfirmDialog({ state, onResult }: DialogProps) {
         ref={dialogRef}
         className="w-full max-w-sm overflow-hidden rounded-md border border-border-light bg-surface"
         style={{ boxShadow: "var(--shadow-md)" }}
-        role="alertdialog"
+        role="dialog"
         aria-modal="true"
-        aria-labelledby="confirm-dialog-message"
+        aria-labelledby={messageId}
       >
         <div className="flex gap-3 p-5">
           <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-md ${state.danger ? "bg-danger/10 text-danger" : "bg-primary-light text-primary"}`}>
             <Icon name={state.danger ? "alert" : "helpCircle"} size={17} />
           </div>
-          <p id="confirm-dialog-message" className="pt-1 text-sm font-medium leading-6 text-content whitespace-pre-wrap">
+          <p id={messageId} className="pt-1 text-sm font-medium leading-6 text-content whitespace-pre-wrap">
             {state.message}
           </p>
         </div>

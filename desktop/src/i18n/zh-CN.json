@@ -107,7 +107,8 @@
     "save": "保存文件",
     "globalSearch": "全局搜索",
     "openTerminal": "打开终端",
-    "gitPanel": "Git 面板"
+    "gitPanel": "Git 面板",
+    "keyboardShortcuts": "键盘快捷键"
   },
   "codeEditor": {
     "workspace": "工作区",
@@ -430,5 +431,12 @@
   "contextPicker": {
     "placeholder": "搜索文件...",
     "empty": "无匹配文件"
+  },
+  "shortcuts": {
+    "title": "键盘快捷键",
+    "toggleSidebar": "切换侧边栏",
+    "toggleBottomPanel": "切换底部面板",
+    "closeTab": "关闭当前标签页",
+    "gitCommit": "提交更改（Git 面板）"
   }
 }

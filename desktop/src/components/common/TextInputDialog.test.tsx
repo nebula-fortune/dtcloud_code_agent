@@ -29,4 +29,38 @@ describe("TextInputDialog", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCancel).toHaveBeenCalledOnce();
   });
+
+  it("moves initial focus into the input and traps Tab within the dialog", () => {
+    render(<TextInputDialog title="New file" label="Name" submitLabel="Create" onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(input).toHaveFocus();
+
+    const submit = screen.getByRole("button", { name: "Create" });
+    // 输入空值时 submit 禁用，可聚焦序列为 input → cancel
+    const cancel = screen.getByRole("button", { name: "common.cancel" });
+    cancel.focus();
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(cancel).toHaveFocus();
+
+    // 填入内容后 submit 变为可聚焦序列的末元素
+    fireEvent.change(input, { target: { value: "a.ts" } });
+    expect(submit).not.toBeDisabled();
+    submit.focus();
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(input).toHaveFocus();
+  });
+
+  it("restores focus to the trigger after closing", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const { unmount } = render(
+      <TextInputDialog title="New file" label="Name" submitLabel="Create" onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    );
+    unmount();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
 });

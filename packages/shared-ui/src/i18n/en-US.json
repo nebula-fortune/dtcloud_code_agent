@@ -192,6 +192,7 @@
   },
   "markdown": {
     "copy": "Copy",
-    "copyCode": "Copy code"
+    "copyCode": "Copy code",
+    "copied": "Copied"
   }
 }

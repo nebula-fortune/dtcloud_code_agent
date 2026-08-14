@@ -15,7 +15,8 @@ describe("ToastProvider", () => {
     fireEvent.click(screen.getByRole("button", { name: "Notify" }));
 
     expect(screen.getAllByText("Saved")).toHaveLength(1);
-    expect(screen.getByText("×2")).toBeInTheDocument();
+    // × 是纯装饰符号（aria-hidden 拆成独立节点），断言可见的计数部分
+    expect(screen.getByText("2")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "common.close" }));
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
   });

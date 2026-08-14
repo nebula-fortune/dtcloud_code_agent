@@ -44,7 +44,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <Icon name={ICON_NAMES[item.type]} size={16} />
             </span>
             <span className="min-w-0 flex-1 break-words leading-5">{item.message}</span>
-            {item.count > 1 && <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] font-semibold text-content-3">×{item.count}</span>}
+            {item.count > 1 && <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] font-semibold text-content-3"><span aria-hidden="true">×</span>{item.count}</span>}
             <button type="button" onClick={() => dismiss(item.id)} className="grid h-6 w-6 shrink-0 place-items-center rounded text-content-3 hover:bg-surface-3 hover:text-content-1" aria-label={t("app.closeNotice")}>
               <Icon name="close" size={13} />
             </button>

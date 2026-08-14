@@ -26,7 +26,7 @@ describe("InputArea queue interaction", () => {
   it("keeps input available and exposes queue semantics while streaming", () => {
     renderInput({ streaming: true, queuedCount: 2, showQueueHint: true });
 
-    expect(screen.getByRole("textbox")).not.toBeDisabled();
+    expect(screen.getByRole("combobox")).not.toBeDisabled();
     expect(screen.getByPlaceholderText("chat.input.streamingPlaceholder")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "chat.input.stopAria" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "chat.input.enqueue" })).toHaveTextContent("2");
@@ -37,17 +37,17 @@ describe("InputArea queue interaction", () => {
     const onSend = vi.fn();
     renderInput({ onSend, streaming: true });
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "继续检查测试" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "继续检查测试" } });
     fireEvent.click(screen.getByRole("button", { name: "chat.input.enqueue" }));
 
     expect(onSend).toHaveBeenCalledWith("继续检查测试");
-    expect(screen.getByRole("textbox")).toHaveValue("");
+    expect(screen.getByRole("combobox")).toHaveValue("");
   });
 
   it("only suggests commands implemented by Desktop", () => {
     renderInput();
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "/" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "/" } });
 
     expect(screen.getByText("/clear")).toBeInTheDocument();
     expect(screen.getByText("/create-module")).toBeInTheDocument();
@@ -59,16 +59,16 @@ describe("InputArea queue interaction", () => {
   it("keeps required command arguments in the input instead of submitting early", () => {
     const onSend = vi.fn();
     renderInput({ onSend, insertCommandWithArgs: true });
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "/create" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "/create" } });
     fireEvent.click(screen.getByText("/create-module"));
 
     expect(onSend).not.toHaveBeenCalled();
-    expect(screen.getByRole("textbox")).toHaveValue("/create-module ");
+    expect(screen.getByRole("combobox")).toHaveValue("/create-module ");
   });
 
   it("labels file reference controls with translated accessible names", async () => {
     renderInput();
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("combobox");
 
     fireEvent.change(input, { target: { value: "#App" } });
     await waitFor(() => {

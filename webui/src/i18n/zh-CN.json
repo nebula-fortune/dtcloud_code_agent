@@ -66,7 +66,8 @@
     "categorySession": "会话",
     "categoryView": "视图",
     "categoryAppearance": "外观",
-    "categoryGeneral": "常规"
+    "categoryGeneral": "常规",
+    "keyboardShortcuts": "键盘快捷键"
   },
   "sidebarPanel": {
     "loading": "加载中…",
@@ -154,5 +155,9 @@
     "metricAverage": "平均 {{value}}",
     "metricCount": "{{value}} 次",
     "metricPercentiles": "P50 {{p50}} · P95 {{p95}}"
+  },
+  "shortcuts": {
+    "title": "键盘快捷键",
+    "closeOrCollapse": "关闭面板 / 收起侧边栏"
   }
 }

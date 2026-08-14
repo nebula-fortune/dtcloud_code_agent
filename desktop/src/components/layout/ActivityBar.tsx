@@ -68,7 +68,8 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
               <button
                 key={panel.id}
                 onClick={() => onPanelClick(panel.id)}
-                title={panel.label}
+                // Ctrl+B 全局切换侧边栏（收起后再开会回到 explorer），标注在 explorer 入口上
+                title={panel.id === "explorer" ? `${panel.label} (Ctrl+B)` : panel.label}
                 aria-label={panel.label}
                 aria-pressed={isActive}
                 className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-[9px] transition-colors ${

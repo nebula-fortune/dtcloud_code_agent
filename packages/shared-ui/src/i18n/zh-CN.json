@@ -192,6 +192,7 @@
   },
   "markdown": {
     "copy": "复制",
-    "copyCode": "复制代码"
+    "copyCode": "复制代码",
+    "copied": "已复制"
   }
 }

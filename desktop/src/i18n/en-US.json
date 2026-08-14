@@ -107,7 +107,8 @@
     "save": "Save file",
     "globalSearch": "Global search",
     "openTerminal": "Open terminal",
-    "gitPanel": "Git panel"
+    "gitPanel": "Git panel",
+    "keyboardShortcuts": "Keyboard shortcuts"
   },
   "codeEditor": {
     "workspace": "Workspace",
@@ -430,5 +431,12 @@
   "contextPicker": {
     "placeholder": "Search files...",
     "empty": "No matching files"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "toggleSidebar": "Toggle sidebar",
+    "toggleBottomPanel": "Toggle bottom panel",
+    "closeTab": "Close current tab",
+    "gitCommit": "Commit changes (Git panel)"
   }
 }
