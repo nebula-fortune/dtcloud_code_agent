@@ -101,6 +101,20 @@ impl Tool for Glob {
             .unwrap_or("")
             .to_string();
 
+        // 逃逸防护的锚点：glob 的 `**` 会跟随符号链接、pattern 里的 `..`
+        // 可爬出 base，两者都让结果落到 base 之外。相对 pattern 时把 base
+        // canonicalize 成绝对真实路径，随后逐条 canonicalize 结果做前缀检查。
+        // 绝对 pattern 时 `Path::join` 本就忽略 base（无 base 可守），保持
+        // 旧行为不做锚点过滤。base 不存在时 glob 也匹配不到文件，直接返回空。
+        let anchor: Option<std::path::PathBuf> = if std::path::Path::new(&pattern).is_absolute() {
+            None
+        } else {
+            match std::path::Path::new(&base).canonicalize() {
+                Ok(b) => Some(b),
+                Err(_) => return Ok("No files found".to_string()),
+            }
+        };
+
         // glob crate 的目录遍历是同步阻塞的，大仓库可秒级卡住 tokio worker。
         // 放进 spawn_blocking 让它跑在阻塞线程池里，不拖住异步运行时。
         let paths: Vec<String> = match tokio::task::spawn_blocking(move || {
@@ -117,6 +131,15 @@ impl Tool for Glob {
             })
             .map(|iter| {
                 iter.filter_map(std::result::Result::ok)
+                    // 逐条过沙箱锚点：canonicalize 解析符号链接与 `..`，
+                    // 逃出 anchor 的结果（含解析失败的悬空链接）丢弃。
+                    .filter(|p| match &anchor {
+                        Some(base) => p
+                            .canonicalize()
+                            .map(|c| c.starts_with(base))
+                            .unwrap_or(false),
+                        None => true,
+                    })
                     .map(|p| p.display().to_string())
                     .collect::<Vec<String>>()
             })
@@ -201,5 +224,53 @@ mod tests {
     #[test]
     fn default_is_local_only() {
         assert!(Glob::default().remote.is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn glob_does_not_escape_base_via_symlink() {
+        // outside/ holds the "secret"; base/ contains a symlink to outside/.
+        // `**` must not surface outside.txt through the symlink.
+        let root = unique_tmp_dir("escape");
+        let base = root.join("base");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("outside.txt"), "secret").unwrap();
+        std::fs::write(base.join("inside.txt"), "ok").unwrap();
+        std::os::unix::fs::symlink(&outside, base.join("link")).unwrap();
+
+        let out = Glob::new()
+            .execute(serde_json::json!({
+                "pattern": "**/*.txt",
+                "path": base.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("inside.txt"), "got: {out}");
+        assert!(
+            !out.contains("outside.txt"),
+            "symlink escape must be filtered: {out}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn glob_dotdot_pattern_cannot_escape_base() {
+        let root = unique_tmp_dir("dotdot");
+        let base = root.join("base");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(root.join("outside.txt"), "secret").unwrap();
+        std::fs::write(base.join("inside.txt"), "ok").unwrap();
+
+        let out = Glob::new()
+            .execute(serde_json::json!({
+                "pattern": "../*.txt",
+                "path": base.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "No files found", "got: {out}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
