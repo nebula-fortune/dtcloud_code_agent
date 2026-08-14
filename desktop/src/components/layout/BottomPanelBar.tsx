@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { BottomPanelTab } from "../../types";
-import { Icon, type IconName } from "../common/Icons";
+import { Icon, type IconName } from "@dtcloud/shared-ui/components/Icons";
 
 const TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string; icon: IconName }> = [
   { id: "terminal", labelKey: "panel.bottom.terminal", icon: "terminal" },

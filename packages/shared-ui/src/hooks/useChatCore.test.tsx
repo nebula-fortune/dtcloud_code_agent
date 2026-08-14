@@ -1,0 +1,603 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { useChatCore, type ChatCoreBehavior, type ChatCoreText, type UseChatCoreOptions } from "./useChatCore";
+import type { ChatStreamEvent, ChatTransport } from "../types/chat";
+import type { TurnSummary } from "../types/turn";
+
+interface MockTransport extends ChatTransport {
+  send: ReturnType<typeof vi.fn>;
+  cancel: ReturnType<typeof vi.fn>;
+  clear: ReturnType<typeof vi.fn>;
+  loadHistory: ReturnType<typeof vi.fn>;
+}
+
+function createMockTransport(): MockTransport {
+  return {
+    send: vi.fn(),
+    cancel: vi.fn().mockResolvedValue(undefined),
+    clear: vi.fn().mockResolvedValue(undefined),
+    loadHistory: vi.fn().mockResolvedValue([]),
+  };
+}
+
+const text: ChatCoreText = {
+  formatErrorMessage: (detail) => `ERROR: ${detail}`,
+  describeError: (error) => String(error),
+  cancelledSuffix: () => "\n\n*[cancelled]*",
+  cancelled: () => "cancelled",
+  toolIncomplete: () => "incomplete",
+  streamInterrupted: () => "interrupted",
+};
+
+/** webui 风格：rAF 合帧 + done 时 settle + stop 取已提交帧 + 拉流 await。 */
+const webuiBehavior: ChatCoreBehavior = {
+  settleToolsOnDone: true,
+  dropRunningToolsOnStop: false,
+  coalesceAnnotations: true,
+  drainAfterLocalCommands: false,
+  cancelOnUnmount: true,
+  captureUnflushedTextOnStop: false,
+  flushReasoningOnStop: true,
+  awaitTurnCompletion: true,
+};
+
+/** desktop 风格：即时提交 + stop 丢弃未完结工具 + 本地命令后排空 + 推送后台循环。 */
+const desktopBehavior: ChatCoreBehavior = {
+  settleToolsOnDone: false,
+  dropRunningToolsOnStop: true,
+  coalesceAnnotations: false,
+  drainAfterLocalCommands: true,
+  cancelOnUnmount: false,
+  captureUnflushedTextOnStop: true,
+  flushReasoningOnStop: false,
+  awaitTurnCompletion: false,
+};
+
+function makeOptions(
+  transport: MockTransport,
+  overrides?: Partial<UseChatCoreOptions>,
+): UseChatCoreOptions {
+  return {
+    transport,
+    sessionId: "s1",
+    perfScope: "test",
+    text,
+    behavior: webuiBehavior,
+    ...overrides,
+  };
+}
+
+/** 可控流：每段事件后 park，release() 后结束（默认补 done）。 */
+function controllableStream(transport: MockTransport, events: ChatStreamEvent[] = []) {
+  const controllers: { release: () => void }[] = [];
+  transport.send.mockImplementation(() => {
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    controllers.push({ release: () => release() });
+    return (async function* () {
+      for (const event of events) yield event;
+      await released;
+      yield { type: "done" } as ChatStreamEvent;
+    })();
+  });
+  return controllers;
+}
+
+const summary: TurnSummary = {
+  duration_ms: 100,
+  rounds: 1,
+  tool_calls: 0,
+  prompt_tokens: 10,
+  completion_tokens: 5,
+  cached_tokens: 0,
+  files_changed: [],
+  commands: [],
+};
+
+describe("useChatCore basic flow", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("initializes empty and loads history from the transport", async () => {
+    const transport = createMockTransport();
+    transport.loadHistory.mockResolvedValue([
+      { role: "user", content: "old", id: "h-1" },
+    ]);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    expect(result.current.turnStatus).toBeNull();
+    expect(result.current.streaming).toBe(false);
+  });
+
+  it("runs a turn: user message, streamed assistant message, summary, completed", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "text", data: "Hello " };
+      yield { type: "text", data: "World" };
+      yield { type: "turn_summary", data: summary };
+      yield { type: "done" };
+    })());
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(transport.send).toHaveBeenCalledWith("hi", expect.objectContaining({ sessionId: "s1" }));
+    expect(result.current.turnStatus).toBe("completed");
+    expect(result.current.streaming).toBe(false);
+    expect(result.current.streamingContent).toBe("");
+    expect(result.current.turnSummary).toEqual(summary);
+    expect(result.current.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "hi"],
+      ["assistant", "Hello World"],
+    ]);
+  });
+
+  it("marks a stream that closes without a terminal event as failed", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "text", data: "partial" };
+    })());
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(result.current.turnStatus).toBe("failed");
+    expect(result.current.messages.at(-1)?.content).toBe("ERROR: interrupted");
+  });
+
+  it("handles transport exceptions as failed turns", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation((): AsyncIterable<ChatStreamEvent> => ({
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => Promise.reject(new Error("network down")),
+        };
+      },
+    }));
+    const onTurnFailed = vi.fn();
+    const { result } = renderHook(() => useChatCore(makeOptions(transport, { onTurnFailed })));
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(result.current.turnStatus).toBe("failed");
+    expect(result.current.messages.at(-1)?.content).toContain("network down");
+    expect(onTurnFailed).toHaveBeenCalledWith(expect.stringContaining("network down"), undefined, "exception");
+  });
+});
+
+describe("useChatCore tool annotations", () => {
+  it("settles running tools on done when settleToolsOnDone is on", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "tool_call", data: { id: "c1", name: "shell" } };
+      yield { type: "done" };
+    })());
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    await act(async () => {
+      await result.current.send("run");
+    });
+
+    expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
+      id: "c1",
+      type: "result",
+      success: false,
+      summary: "incomplete",
+    })]);
+  });
+
+  it("keeps running tools untouched on done when settleToolsOnDone is off", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "tool_call", data: { id: "c1", name: "shell" } };
+      yield { type: "done" };
+    })());
+    const { result } = renderHook(() =>
+      useChatCore(makeOptions(transport, { behavior: desktopBehavior }))
+    );
+
+    await act(async () => {
+      await result.current.send("run");
+    });
+
+    expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
+      id: "c1",
+      type: "call",
+    })]);
+  });
+
+  it("commits annotations immediately when coalescing is off", async () => {
+    const transport = createMockTransport();
+    const controllers = controllableStream(transport, [
+      { type: "tool_call", data: { id: "c1", name: "shell" } },
+    ]);
+    const { result } = renderHook(() =>
+      useChatCore(makeOptions(transport, { behavior: desktopBehavior }))
+    );
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("run"); });
+    await waitFor(() => expect(result.current.streaming).toBe(true));
+    // 即时模式：不等待任何帧即可读到注释。
+    expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
+      id: "c1",
+      type: "call",
+      label: "shell",
+    })]);
+
+    await act(async () => {
+      controllers[0]?.release();
+      await turn;
+    });
+  });
+});
+
+describe("useChatCore queue", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("enqueues during streaming and drains FIFO after the turn ends", async () => {
+    const transport = createMockTransport();
+    const controllers = controllableStream(transport, [{ type: "text", data: "x" }]);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    let firstTurn!: Promise<void>;
+    act(() => { firstTurn = result.current.send("first"); });
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.streaming).toBe(true);
+
+    await act(async () => { await result.current.send("second"); });
+    await act(async () => { await result.current.send("third"); });
+    expect(result.current.pendingQueue).toEqual(["second", "third"]);
+
+    await act(async () => {
+      controllers[0]?.release();
+      await firstTurn;
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(transport.send).toHaveBeenCalledTimes(2);
+    expect(transport.send.mock.calls[1]?.[0]).toBe("second");
+    expect(result.current.pendingQueue).toEqual(["third"]);
+
+    await act(async () => { controllers[1]?.release(); });
+    await waitFor(() => expect(controllers.length).toBe(3));
+    await act(async () => { controllers[2]?.release(); });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+    expect(result.current.pendingQueue).toEqual([]);
+  });
+
+  it("drains after a locally intercepted command when drainAfterLocalCommands is on", async () => {
+    const transport = createMockTransport();
+    const controllers = controllableStream(transport);
+    const { result } = renderHook(() =>
+      useChatCore(makeOptions(transport, {
+        behavior: desktopBehavior,
+        interceptCommand: (trimmed, helpers) => {
+          if (trimmed === "/help") {
+            helpers.appendMessage("assistant", "help text", "sys");
+            return true;
+          }
+          return false;
+        },
+      }))
+    );
+
+    let firstTurn!: Promise<void>;
+    act(() => { firstTurn = result.current.send("task"); });
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.streaming).toBe(true);
+
+    await act(async () => {
+      await result.current.send("/help");
+      await result.current.send("after");
+    });
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(result.current.pendingQueue).toEqual(["/help", "after"]);
+
+    await act(async () => {
+      controllers[0]?.release();
+      await firstTurn;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(transport.send).toHaveBeenCalledTimes(2));
+    expect(transport.send.mock.calls[1]?.[0]).toBe("after");
+    expect(result.current.pendingQueue).toEqual([]);
+
+    // 收尾：放掉第二条流，避免悬挂的 generator 泄漏到后续测试。
+    await act(async () => { controllers[1]?.release(); });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+  });
+
+  it("removeFromQueue drops a queued item", async () => {
+    const transport = createMockTransport();
+    const controllers = controllableStream(transport);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("first"); });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await result.current.send("second"); });
+    act(() => result.current.removeFromQueue(0));
+    expect(result.current.pendingQueue).toEqual([]);
+
+    await act(async () => {
+      controllers[0]?.release();
+      await turn;
+    });
+  });
+});
+
+describe("useChatCore stop and retry", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("stop cancels the transport, saves partial output and settles tools (webui style)", async () => {
+    const transport = createMockTransport();
+    const controllers = controllableStream(transport, [
+      { type: "tool_call", data: { id: "c1", name: "shell" } },
+    ]);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("write code"); });
+    await waitFor(() => expect(result.current.streaming).toBe(true));
+
+    await act(async () => {
+      await result.current.stop();
+    });
+
+    expect(transport.cancel).toHaveBeenCalledWith("s1");
+    expect(result.current.turnStatus).toBe("cancelled");
+    expect(result.current.streaming).toBe(false);
+    expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
+      id: "c1",
+      type: "result",
+      success: false,
+      summary: "cancelled",
+    })]);
+
+    await act(async () => {
+      controllers[0]?.release();
+      await turn.catch(() => {});
+    });
+  });
+
+  it("stop drops running tools and captures unflushed text (desktop style)", async () => {
+    const transport = createMockTransport();
+    const controllers = controllableStream(transport, [
+      { type: "text", data: "partial code" },
+      { type: "tool_call", data: { id: "c1", name: "shell" } },
+    ]);
+    const { result } = renderHook(() =>
+      useChatCore(makeOptions(transport, { behavior: desktopBehavior }))
+    );
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("write code"); });
+    await waitFor(() => expect(result.current.streaming).toBe(true));
+
+    await act(async () => {
+      await result.current.stop();
+    });
+
+    expect(result.current.turnStatus).toBe("cancelled");
+    // 未合帧的文本也被保存，并带取消后缀。
+    expect(result.current.messages.at(-1)?.content).toBe("partial code\n\n*[cancelled]*");
+    // 未完结工具被丢弃而非标记失败。
+    expect(result.current.toolAnnotations).toEqual([]);
+
+    await act(async () => {
+      controllers[0]?.release();
+      await turn.catch(() => {});
+    });
+  });
+
+  it("retries the failed turn, applying retryMeta when provided", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "error", data: "temporary failure" };
+    })());
+    interface Meta { contextFiles?: string[]; mode?: string }
+    const retryMeta = (meta: Meta | undefined): Meta | undefined =>
+      (meta ? { contextFiles: meta.contextFiles } : undefined);
+    const options: UseChatCoreOptions<Meta> = { ...makeOptions(transport), retryMeta };
+    const { result } = renderHook(() => useChatCore<Meta>(options));
+
+    await act(async () => {
+      await result.current.send("inspect", { contextFiles: ["a.ts"], mode: "plan" });
+    });
+    expect(result.current.turnStatus).toBe("failed");
+
+    act(() => {
+      result.current.retryLastTurn();
+      result.current.retryLastTurn();
+    });
+
+    await waitFor(() => expect(transport.send).toHaveBeenCalledTimes(2));
+    // 第二次发送的 meta 被 retryMeta 改写：一次性的 mode 被丢弃。
+    expect(transport.send.mock.calls[1]?.[1]).toMatchObject({
+      meta: { contextFiles: ["a.ts"] },
+    });
+  });
+});
+
+describe("useChatCore intercept and prepare", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("interceptCommand handles /clear locally without touching the stream", async () => {
+    const transport = createMockTransport();
+    const { result } = renderHook(() =>
+      useChatCore(makeOptions(transport, {
+        interceptCommand: async (trimmed, helpers) => {
+          if (trimmed === "/clear") {
+            await transport.clear?.("s1");
+            helpers.resetConversation();
+            return true;
+          }
+          return false;
+        },
+      }))
+    );
+
+    await act(async () => {
+      await result.current.send("/clear");
+    });
+
+    expect(transport.clear).toHaveBeenCalledWith("s1");
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(result.current.messages).toEqual([]);
+  });
+
+  it("prepareMessage may rewrite the outbound message or abort the dispatch", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "done" };
+    })());
+    const prepareMessage = vi.fn(async ({ text: t }: { text: string }) =>
+      t === "local" ? null : `${t} [with-context]`
+    );
+    const { result } = renderHook(() =>
+      useChatCore(makeOptions(transport, {
+        prepareMessage: prepareMessage as UseChatCoreOptions["prepareMessage"],
+      }))
+    );
+
+    await act(async () => {
+      await result.current.send("local");
+    });
+    expect(transport.send).not.toHaveBeenCalled();
+    // user 消息已落库，本地处理可以追加回复。
+    expect(result.current.messages.map((m) => m.role)).toEqual(["user"]);
+
+    await act(async () => {
+      await result.current.send("real question");
+    });
+    expect(transport.send).toHaveBeenCalledWith(
+      "real question [with-context]",
+      expect.objectContaining({ sessionId: "s1" }),
+    );
+  });
+
+  it("onTurnDone receives the final assistant text", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "text", data: "plan body" };
+      yield { type: "done" };
+    })());
+    const onTurnDone = vi.fn();
+    const { result } = renderHook(() => useChatCore(makeOptions(transport, { onTurnDone })));
+
+    await act(async () => {
+      await result.current.send("design");
+    });
+
+    expect(onTurnDone).toHaveBeenCalledWith("plan body", undefined);
+  });
+});
+
+describe("useChatCore streaming throttle", () => {
+  let rafCallbacks: FrameRequestCallback[] = [];
+  let rafIdCounter = 0;
+  let originalRaf: typeof globalThis.requestAnimationFrame | undefined;
+  let originalCancelRaf: typeof globalThis.cancelAnimationFrame | undefined;
+
+  beforeEach(() => {
+    rafCallbacks = [];
+    rafIdCounter = 0;
+    originalRaf = globalThis.requestAnimationFrame;
+    originalCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return ++rafIdCounter;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = (() => {}) as typeof globalThis.cancelAnimationFrame;
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    if (originalRaf) globalThis.requestAnimationFrame = originalRaf;
+    else delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+    if (originalCancelRaf) globalThis.cancelAnimationFrame = originalCancelRaf;
+    else delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+  });
+
+  it("coalesces many text deltas into a single frame commit", async () => {
+    const transport = createMockTransport();
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let parked = false;
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      for (let i = 0; i < 100; i += 1) yield { type: "text", data: `chunk-${i} ` };
+      parked = true;
+      await released;
+      yield { type: "done" };
+    })());
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("hello"); });
+    await waitFor(() => expect(parked).toBe(true));
+
+    // 100 个 chunk 全部折叠进一个待触发帧，尚未提交。
+    expect(rafCallbacks.length).toBeLessThanOrEqual(1);
+    expect(result.current.streamingContent).toBe("");
+
+    await act(async () => {
+      const cbs = rafCallbacks;
+      rafCallbacks = [];
+      for (const cb of cbs) cb(performance.now());
+    });
+    expect(result.current.streamingContent).toContain("chunk-0 ");
+    expect(result.current.streamingContent).toContain("chunk-99 ");
+
+    await act(async () => {
+      release();
+      await turn;
+    });
+    expect(result.current.turnStatus).toBe("completed");
+    expect(result.current.streamingContent).toBe("");
+    expect(result.current.messages.at(-1)?.content).toContain("chunk-99 ");
+  });
+
+  it("flushes buffered reasoning synchronously on error events", async () => {
+    const transport = createMockTransport();
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "reasoning", data: "think-a " };
+      yield { type: "reasoning", data: "think-b " };
+      yield { type: "error", data: "boom" };
+    })());
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    await act(async () => {
+      await result.current.send("hello");
+    });
+
+    // rAF 从未触发，但 reasoning 没有滞留在合帧缓冲里。
+    expect(result.current.reasoning).toBe("think-a think-b ");
+    expect(result.current.turnStatus).toBe("failed");
+  });
+
+  it("cancels the backend turn on unmount when cancelOnUnmount is on", async () => {
+    const transport = createMockTransport();
+    const controllers = controllableStream(transport);
+    const { result, unmount } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("hello"); });
+    await waitFor(() => expect(result.current.streaming).toBe(true));
+
+    unmount();
+    expect(transport.cancel).toHaveBeenCalledWith("s1");
+
+    // 收尾：放掉悬挂的流，让 generator 走完。
+    controllers[0]?.release();
+    await turn.catch(() => {});
+  });
+});

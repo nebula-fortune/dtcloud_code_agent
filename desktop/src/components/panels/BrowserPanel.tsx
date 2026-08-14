@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 
 interface ConsoleMessage {
   type: "error" | "warn" | "info";

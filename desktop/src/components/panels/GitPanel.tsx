@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { tauriGitInfo, tauriGitCommit } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import type { GitInfo } from "../../types";
 
 export function GitPanel() {

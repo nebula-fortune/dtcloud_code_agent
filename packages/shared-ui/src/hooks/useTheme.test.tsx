@@ -8,6 +8,19 @@ describe("useTheme", () => {
     document.documentElement.removeAttribute("data-theme");
   });
 
+  it("applies the saved theme and persists toggles", async () => {
+    localStorage.setItem("dtcloud-theme", "light");
+    const { result } = renderHook(() => useTheme());
+
+    await waitFor(() => expect(document.documentElement).toHaveAttribute("data-theme", "light"));
+    act(() => result.current.toggleTheme());
+
+    await waitFor(() => {
+      expect(result.current.theme).toBe("dark");
+      expect(localStorage.getItem("dtcloud-theme")).toBe("dark");
+    });
+  });
+
   it("follows system changes and removes its listener", async () => {
     let listener: (() => void) | undefined;
     const media = {

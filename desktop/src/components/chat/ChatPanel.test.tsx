@@ -35,7 +35,7 @@ describe("ChatPanel queue preview", () => {
   it("shows queued messages and lets the user remove one", () => {
     render(<ChatPanel />);
 
-    const queue = screen.getByRole("region", { name: "chat.queue.ariaLabel" });
+    const queue = screen.getByLabelText("chat.queue.ariaLabel");
     expect(queue).toHaveTextContent("检查 API");
     expect(queue).toHaveTextContent("运行测试");
 
@@ -104,7 +104,7 @@ describe("ChatPanel queue preview", () => {
     render(<ChatPanel />);
 
     expect(screen.getByText("cargo test")).toBeInTheDocument();
-    expect(screen.getByText("1.5 s")).toBeInTheDocument();
+    expect(screen.getByText("1.5s")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("2 tests failed");
     expect(screen.getAllByText("cargo test")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "chat.retry" }));

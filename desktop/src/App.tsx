@@ -43,7 +43,7 @@ import { tauriReadFile, tauriWriteFile } from "./lib/tauri";
 import { formatError, getLanguage } from "./lib/utils";
 import type { AppMode, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
-import { Icon } from "./components/common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { useAppUpdate } from "./hooks/useAppUpdate";

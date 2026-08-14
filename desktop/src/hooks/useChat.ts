@@ -1,14 +1,9 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isTurnActive, type TurnStatus } from "@dtcloud/shared-ui/types/turn";
-import { useElapsedTimer } from "@dtcloud/shared-ui/hooks/useElapsedTimer";
+import { useChatCore } from "@dtcloud/shared-ui/hooks/useChatCore";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { fileReferencesIn } from "@dtcloud/shared-ui/lib/fileReferences";
-import { createChatPerformanceTracker } from "@dtcloud/shared-ui/lib/chatPerformance";
 import {
-  tauriChatSend,
-  tauriChatCancel,
-  onChatEvent,
   tauriReadFile,
   tauriGetModelConfig,
   tauriSwitchModel,
@@ -22,185 +17,72 @@ import {
 } from "../lib/tauri";
 import { formatError } from "../lib/utils";
 import { pathBasename } from "../lib/path";
-import { reduceChatEvent } from "../lib/chatEvents";
-import type { AppMode, Message, PlanArtifact, ToolAnnotation, ChatEvent, TurnSummary } from "../types";
+import { createTauriChatTransport, type DesktopChatMeta } from "../lib/chatTransport";
+import type { AppMode, PlanArtifact } from "../types";
 
 interface SendOptions {
   mode?: AppMode;
   expectedWorkspaceFingerprint?: string;
 }
 
+/**
+ * desktop 聊天薄壳：公共状态机在 @dtcloud/shared-ui 的 useChatCore，
+ * 这里保留端特有逻辑——斜杠命令族、本地问答库拦截、plan 模式工作区基线
+ * 与 planArtifact 生命周期、contextFiles 拼接。
+ */
 export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) => void) {
   const { t, i18n } = useTranslation();
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
-  const streaming = isTurnActive(turnStatus);
-  const [currentAssistant, setCurrentAssistant] = useState("");
-  const [reasoning, setReasoning] = useState("");
-  const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
-  const [turnSummary, setTurnSummary] = useState<TurnSummary | null>(null);
   const [planArtifact, setPlanArtifact] = useState<PlanArtifact | null>(null);
-  const { elapsed, startTimer, stopTimer, formatElapsed } = useElapsedTimer();
-  const [pendingQueue, setPendingQueue] = useState<string[]>([]);
-  const [idleVersion, setIdleVersion] = useState(0);
-  const msgId = useRef(0);
-  const unlistenRef = useRef<(() => void) | null>(null);
-  // React state 更新是异步的，单独用 ref 防止同一事件循环内重复发起请求。
-  const sendingRef = useRef(false);
-  // streamingRef / assistantTextRef：让 stop() 等回调始终读取最新值，依赖稳定。
-  const streamingRef = useRef(false);
-  const assistantTextRef = useRef("");
-  // rAF 合帧：text delta 先累积进 pendingTextRef，每帧最多一次 setCurrentAssistant，
-  // 避免每个 chunk 都触发 ChatPanel 重渲 + 全量 renderMarkdown（O(N²)）。
-  const pendingTextRef = useRef("");
-  // reasoning delta 同理合帧，避免高频思考过程输出每 chunk 都 setState
-  const pendingReasoningRef = useRef("");
-  const rafIdRef = useRef<number | null>(null);
-  // 卸载标志：rAF 回调在卸载后才触发时直接 no-op，避免对游离实例 setState。
-  const isMountedRef = useRef(true);
-  const pendingQueueRef = useRef<string[]>([]);
-  const sendRef = useRef<(text: string, contextFiles?: string[], options?: SendOptions) => Promise<void>>(async () => {});
-  const lastRequestRef = useRef<{ text: string; contextFiles?: string[] } | null>(null);
-  const performanceTrackerRef = useRef(createChatPerformanceTracker("desktop"));
+  // modeRef 给 transport 兜底（队列排空重发时取当前 mode），并避免 transport 重建。
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const transport = useMemo(() => createTauriChatTransport(() => modeRef.current), []);
+  // plan 模式工作区基线：prepareMessage 阶段快照，done 时写入 planArtifact。
+  // 单飞派发（dispatching 守卫）保证它始终对应当前 turn。
+  const planFingerprintRef = useRef<string | undefined>(undefined);
 
-  useEffect(() => {
-    pendingQueueRef.current = pendingQueue;
-  }, [pendingQueue]);
-
-  useEffect(() => {
-    streamingRef.current = streaming;
-  }, [streaming]);
-
-  // 取消未执行的合帧 flush 并清空缓冲。流结束/取消/卸载时都必须调用，
-  // 否则已排队的 rAF 会用过期文本覆盖清空后的 currentAssistant。
-  const cancelPendingFlush = useCallback(() => {
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-    pendingTextRef.current = "";
-    pendingReasoningRef.current = "";
-  }, []);
-
-  // text/reasoning delta 合帧：同一帧内多个 chunk 合并成一次 setState。
-  const scheduleFlush = useCallback(() => {
-    if (rafIdRef.current !== null) return;
-    rafIdRef.current = requestAnimationFrame(() => {
-      rafIdRef.current = null;
-      if (!isMountedRef.current) return;
-      setCurrentAssistant(pendingTextRef.current);
-      if (pendingReasoningRef.current) {
-        setReasoning(pendingReasoningRef.current);
-      }
-    });
-  }, []);
-
-  const markIdle = useCallback(() => {
-    sendingRef.current = false;
-    setIdleVersion((version) => version + 1);
-  }, []);
-
-  const failRunningTools = useCallback((summary: string) => {
-    const finishedAt = Date.now();
-    setToolAnnotations((current) => current.map((annotation) => (
-      annotation.type === "result" ? annotation : {
-        ...annotation,
-        type: "result",
-        success: false,
-        durationMs: annotation.startedAt === undefined
-          ? undefined
-          : Math.max(0, finishedAt - annotation.startedAt),
-        summary,
-      }
-    )));
-  }, []);
-
-  // 统一的流式会话清理：done / error / catch / stop 都调用它，避免重复粘贴且互斥不严的 bug。
-  // `assistantFinal`：若提供，则把该文本作为 assistant 消息落库（用于 stop 场景追加 *[已取消]*）。
-  const cleanupStream = useCallback((status: TurnStatus, assistantFinal?: () => string | null) => {
-    cancelPendingFlush();
-    if (assistantFinal) {
-      const finalText = assistantFinal();
-      if (finalText && finalText.trim()) {
-        setMessages((prev) => [
-          ...prev,
-          { role: "assistant", content: finalText, id: `a-${++msgId.current}` },
-        ]);
-      }
-    }
-    setCurrentAssistant("");
-    assistantTextRef.current = "";
-    setReasoning("");
-    setTurnStatus(status);
-    streamingRef.current = false;
-    stopTimer();
-    if (unlistenRef.current) {
-      unlistenRef.current();
-      unlistenRef.current = null;
-    }
-    markIdle();
-  }, [stopTimer, cancelPendingFlush, markIdle]);
-
-  // 卸载清理：停计时器、取消未执行的合帧 flush、注销流式监听。
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      stopTimer();
-      cancelPendingFlush();
-      unlistenRef.current?.();
-      unlistenRef.current = null;
-    };
-  }, [stopTimer, cancelPendingFlush]);
-
-  const send = useCallback(
-    async (text: string, contextFiles?: string[], options?: SendOptions) => {
-      const trimmed = text.trim();
-      const requestMode = options?.mode ?? mode;
-      if (!trimmed) return;
-      if (streamingRef.current) {
-        setPendingQueue((prev) => {
-          const next = [...prev, trimmed];
-          pendingQueueRef.current = next;
-          return next;
-        });
-        return;
-      }
-      if (sendingRef.current) return;
-
-      sendingRef.current = true;
-
+  const core = useChatCore<DesktopChatMeta>({
+    transport,
+    perfScope: "desktop",
+    text: {
+      formatErrorMessage: (error) => t("chat.errorPrefix", { error }),
+      describeError: formatError,
+      cancelledSuffix: () => `\n\n${t("chat.cancelled")}`,
+      toolCallLabel: () => t("chat.streaming.toolCall"),
+      toolResultLabel: () => t("chat.streaming.toolResult"),
+      toolResultSummary: (data) => data.summary,
+    },
+    behavior: {
+      settleToolsOnDone: false,
+      dropRunningToolsOnStop: true,
+      coalesceAnnotations: false,
+      drainAfterLocalCommands: true,
+      cancelOnUnmount: false,
+      captureUnflushedTextOnStop: true,
+      flushReasoningOnStop: false,
+      awaitTurnCompletion: false,
+    },
+    interceptCommand: async (trimmed, helpers) => {
       // ── 斜杠命令拦截（用 split 精确匹配命令名，避免 /modeling 等被 /model 误伤）──
       const parts = trimmed.split(/\s+/);
       const cmd = parts[0];
       const arg = parts.slice(1).join(" ");
 
       if (cmd === "/clear") {
-        setMessages([]);
-        setTurnStatus(null);
-        setCurrentAssistant("");
-        assistantTextRef.current = "";
-        setReasoning("");
-        setToolAnnotations([]);
-        setTurnSummary(null);
         setPlanArtifact(null);
-        setPendingQueue([]);
-        pendingQueueRef.current = [];
-        setMessages([{ role: "assistant", content: t("chat.cmd.clear.done"), id: `sys-${++msgId.current}` }]);
-        markIdle();
-        return;
+        helpers.resetConversation();
+        helpers.appendMessage("assistant", t("chat.cmd.clear.done"), "sys");
+        return true;
       }
       if (cmd === "/help") {
         const helpText = `${t("chat.cmd.help.title")}\n\n${formatSlashCommandHelp("desktop", i18n.language)}`;
-        setMessages((prev) => [...prev, { role: "assistant", content: helpText, id: `sys-${++msgId.current}` }]);
-        markIdle();
-        return;
+        helpers.appendMessage("assistant", helpText, "sys");
+        return true;
       }
       if (cmd === "/webui") {
         window.open("http://localhost:1420", "_blank");
-        setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.webui.done"), id: `sys-${++msgId.current}` }]);
-        markIdle();
-        return;
+        helpers.appendMessage("assistant", t("chat.cmd.webui.done"), "sys");
+        return true;
       }
       if (cmd === "/model") {
         if (!arg) {
@@ -211,90 +93,83 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
               const models = [p.model, ...p.models.filter((m) => m !== p.model)].join(", ");
               return `- **${p.name}**${marker}: ${models}`;
             }).join("\n");
-            setMessages((prev) => [...prev, {
-              role: "assistant",
-              content: `${t("chat.cmd.model.current", { model: config.defaultModel })}\n\n${t("chat.cmd.model.availableTitle")}\n\n${lines}\n\n${t("chat.cmd.model.usage")}`,
-              id: `sys-${++msgId.current}`,
-            }]);
+            helpers.appendMessage(
+              "assistant",
+              `${t("chat.cmd.model.current", { model: config.defaultModel })}\n\n${t("chat.cmd.model.availableTitle")}\n\n${lines}\n\n${t("chat.cmd.model.usage")}`,
+              "sys",
+            );
           } catch (e) {
-            setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.model.fetchFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
+            helpers.appendMessage("assistant", t("chat.cmd.model.fetchFailed", { error: formatError(e) }), "sys");
           }
-          markIdle();
-          return;
+          return true;
         }
         try {
           const result = await tauriSwitchModel(arg);
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.model.switched", { result }), id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", t("chat.cmd.model.switched", { result }), "sys");
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: formatError(e), id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", formatError(e), "sys");
         }
-        markIdle();
-        return;
+        return true;
       }
       if (cmd === "/list-modules") {
         try {
           const modules = await tauriDtcloudListModules();
           const list = modules.map((m) => `- ${m.name} (${m.description || t("chat.cmd.listModules.noDesc")})`).join("\n") || t("chat.cmd.listModules.empty");
-          setMessages((prev) => [...prev, { role: "assistant", content: `${t("chat.cmd.listModules.title")}\n\n${list}`, id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", `${t("chat.cmd.listModules.title")}\n\n${list}`, "sys");
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.listModules.fetchFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", t("chat.cmd.listModules.fetchFailed", { error: formatError(e) }), "sys");
         }
-        markIdle();
-        return;
+        return true;
       }
       if (cmd === "/create-module") {
         const name = arg;
         if (!name) {
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.usage"), id: `sys-${++msgId.current}` }]);
-          markIdle();
-          return;
+          helpers.appendMessage("assistant", t("chat.cmd.createModule.usage"), "sys");
+          return true;
         }
         // 先检查 DTCloud 环境
         try {
           const env = await tauriCheckDtcloudEnvironment();
           if (!env.dtcloud_installed) {
-            setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.frameworkMissing"), id: `sys-${++msgId.current}` }]);
-            markIdle();
-            return;
+            helpers.appendMessage("assistant", t("chat.cmd.createModule.frameworkMissing"), "sys");
+            return true;
           }
         } catch (e) {
           console.warn("[useChat] check dtcloud env failed", e);
         }
         try {
           const result = await tauriDtcloudCreateModule(name);
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.created", { result }), id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", t("chat.cmd.createModule.created", { result }), "sys");
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.createModule.createFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", t("chat.cmd.createModule.createFailed", { error: formatError(e) }), "sys");
         }
-        markIdle();
-        return;
+        return true;
       }
       if (cmd === "/delete-module") {
         const name = arg;
         if (!name) {
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.usage"), id: `sys-${++msgId.current}` }]);
-          markIdle();
-          return;
+          helpers.appendMessage("assistant", t("chat.cmd.deleteModule.usage"), "sys");
+          return true;
         }
         try {
           const result = await tauriDtcloudDeleteModule(name);
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.deleted", { result }), id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", t("chat.cmd.deleteModule.deleted", { result }), "sys");
         } catch (e) {
-          setMessages((prev) => [...prev, { role: "assistant", content: t("chat.cmd.deleteModule.deleteFailed", { error: formatError(e) }), id: `sys-${++msgId.current}` }]);
+          helpers.appendMessage("assistant", t("chat.cmd.deleteModule.deleteFailed", { error: formatError(e) }), "sys");
         }
-        markIdle();
-        return;
+        return true;
       }
-
-      // 本地问答库拦截已移到 userMsg 显示之后（见下方），此处仅保留 contextFiles 拼接
+      return false;
+    },
+    prepareMessage: async ({ text, trimmed, meta, helpers }) => {
+      const requestMode = meta?.mode ?? modeRef.current;
 
       let fullMessage = text;
-      if (contextFiles && contextFiles.length > 0) {
-        for (const filePath of contextFiles) {
+      if (meta?.contextFiles && meta.contextFiles.length > 0) {
+        for (const filePath of meta.contextFiles) {
           try {
             const content = await tauriReadFile(filePath);
-            const fileName = pathBasename(filePath);
-            fullMessage += `\n\n--- ${fileName} ---\n${content}`;
+            fullMessage += `\n\n--- ${pathBasename(filePath)} ---\n${content}`;
           } catch (e) {
             // 上下文文件读取失败：在消息里附提示，让用户知道附带失败
             console.warn("[useChat] read context file failed", filePath, e);
@@ -303,31 +178,19 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
         }
       }
 
-      const userMsg: Message = {
-        role: "user",
-        content: text,
-        id: `u-${++msgId.current}`,
-      };
-      setMessages((prev) => [...prev, userMsg]);
-
       // ── 本地问答库拦截（不走大模型）──
-      // user 气泡已显示，现在查本地库：
+      // user 气泡已由 core 落库，现在查本地库：
       //   命中 → 直接追加 AI 回复并结束（不进 streaming，零延迟零成本）
-      //   未命中 → 记录到 pending 收集，继续走下面的大模型流程
+      //   未命中 → 记录到 pending 收集，继续走大模型流程
       // 仅当无附带文件时拦截（带 contextFiles 的是代码问答，应走大模型）
       if (requestMode === "build"
-        && (!contextFiles || contextFiles.length === 0)
+        && (!meta?.contextFiles || meta.contextFiles.length === 0)
         && fileReferencesIn(trimmed).length === 0) {
         try {
           const hit = await tauriQaLookup(trimmed);
           if (hit) {
-            setMessages((prev) => [...prev, {
-              role: "assistant",
-              content: hit.answer,
-              id: `qa-${++msgId.current}`,
-            }]);
-            markIdle();
-            return;
+            helpers.appendMessage("assistant", hit.answer, "qa");
+            return null;
           }
           // 未命中：异步记录到 pending（不阻塞发送流程）
           void tauriQaRecordPending(trimmed).catch(() => {});
@@ -336,169 +199,63 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
         }
       }
 
-      let planWorkspaceFingerprint: string | undefined;
       if (requestMode === "plan") {
         try {
-          planWorkspaceFingerprint = await tauriWorkspaceFingerprint();
+          planFingerprintRef.current = await tauriWorkspaceFingerprint();
           setPlanArtifact(null);
         } catch (e) {
-          setMessages((prev) => [
-            ...prev,
-            { role: "assistant", content: t("chat.plan.snapshotFailed", { error: formatError(e) }), id: `e-${++msgId.current}` },
-          ]);
-          markIdle();
-          return;
+          helpers.appendMessage("assistant", t("chat.plan.snapshotFailed", { error: formatError(e) }), "e");
+          return null;
         }
+      } else {
+        planFingerprintRef.current = undefined;
       }
 
-      lastRequestRef.current = {
-        text,
-        contextFiles: contextFiles ? [...contextFiles] : undefined,
-      };
-      setTurnStatus("running");
-      streamingRef.current = true;
-      cancelPendingFlush();
-      setCurrentAssistant("");
-      assistantTextRef.current = "";
-      setReasoning("");
-      setToolAnnotations([]);
-      setTurnSummary(null);
-      startTimer();
-      performanceTrackerRef.current.start();
-
-      let annotations: ToolAnnotation[] = [];
-
-      try {
-        const unlisten = await onChatEvent((event: ChatEvent) => {
-          const transition = reduceChatEvent(event, annotations, {
-            toolCall: t("chat.streaming.toolCall"),
-            toolResult: t("chat.streaming.toolResult"),
-          });
-          switch (transition.type) {
-            case "text":
-              performanceTrackerRef.current.recordFirstToken();
-              assistantTextRef.current += transition.data;
-              pendingTextRef.current = assistantTextRef.current;
-              scheduleFlush();
-              break;
-            case "reasoning":
-              // 同 text：先累积进 ref，rAF 合帧统一 setState，避免高频思考输出每 chunk 重渲
-              pendingReasoningRef.current += transition.data;
-              scheduleFlush();
-              break;
-            case "annotations":
-              annotations = transition.annotations;
-              setToolAnnotations(annotations);
-              if (event.event_type === "tool_result") {
-                const resultId = (JSON.parse(event.data) as { id?: string }).id;
-                const completed = resultId
-                  ? annotations.find((annotation) => annotation.id === resultId)
-                  : [...annotations].reverse().find((annotation) => annotation.type === "result");
-                if (completed?.durationMs !== undefined) {
-                  performanceTrackerRef.current.recordToolDuration(completed.durationMs, {
-                    tool: completed.label,
-                    success: completed.success ?? false,
-                  });
-                }
-              }
-              break;
-            case "turn_summary":
-              setTurnSummary(transition.summary);
-              break;
-            case "done":
-              if (requestMode === "plan" && planWorkspaceFingerprint && assistantTextRef.current.trim()) {
-                setPlanArtifact({
-                  content: assistantTextRef.current,
-                  workspaceFingerprint: planWorkspaceFingerprint,
-                  createdAt: Date.now(),
-                  status: "ready",
-                });
-              } else if (options?.expectedWorkspaceFingerprint) {
-                setPlanArtifact((current) => current ? { ...current, status: "applied" } : current);
-              }
-              cleanupStream("completed", () => assistantTextRef.current || null);
-              break;
-            case "error":
-              if (options?.expectedWorkspaceFingerprint) {
-                setPlanArtifact((current) => current ? { ...current, status: "ready" } : current);
-              }
-              failRunningTools(transition.data);
-              setMessages((prev) => [
-                ...prev,
-                { role: "assistant", content: t("chat.errorPrefix", { error: transition.data }), id: `e-${++msgId.current}` },
-              ]);
-              cleanupStream("failed");
-              break;
-            case "invalid":
-              console.warn(`[useChat] bad ${transition.eventType} payload:`, transition.data, transition.error);
-              break;
-            case "ignored":
-              break;
-          }
+      return fullMessage;
+    },
+    onTurnDone: (finalText, meta) => {
+      const requestMode = meta?.mode ?? modeRef.current;
+      const fingerprint = planFingerprintRef.current;
+      if (requestMode === "plan" && fingerprint && finalText.trim()) {
+        setPlanArtifact({
+          content: finalText,
+          workspaceFingerprint: fingerprint,
+          createdAt: Date.now(),
+          status: "ready",
         });
-        unlistenRef.current = unlisten;
-
-        await tauriChatSend(fullMessage, requestMode, options?.expectedWorkspaceFingerprint);
-      } catch (e) {
-        const error = formatError(e);
-        if (options?.expectedWorkspaceFingerprint) {
-          setPlanArtifact((current) => current ? {
-            ...current,
-            status: error.includes("计划上下文已过期") ? "stale" : "ready",
-          } : current);
-        }
-        failRunningTools(error);
-        setMessages((prev) => [
-          ...prev,
-          { role: "assistant", content: t("chat.errorPrefix", { error }), id: `e-${++msgId.current}` },
-        ]);
-        cleanupStream("failed");
+      } else if (meta?.expectedWorkspaceFingerprint) {
+        setPlanArtifact((current) => current ? { ...current, status: "applied" } : current);
       }
     },
-    [mode, startTimer, cleanupStream, scheduleFlush, cancelPendingFlush, failRunningTools, markIdle, t, i18n.language]
+    onTurnFailed: (error, meta, source) => {
+      if (!meta?.expectedWorkspaceFingerprint) return;
+      setPlanArtifact((current) => current ? {
+        ...current,
+        status: source === "exception" && error.includes("计划上下文已过期") ? "stale" : "ready",
+      } : current);
+    },
+    onStop: () => {
+      setPlanArtifact((current) => current?.status === "applying" ? { ...current, status: "ready" } : current);
+    },
+    // retry 丢弃一次性的 mode/指纹覆盖，回到发送时的默认解析（与改造前一致）。
+    retryMeta: (meta) => (meta ? { contextFiles: meta.contextFiles } : undefined),
+  });
+
+  const coreStreaming = core.streaming;
+  const coreSend = core.send;
+
+  const send = useCallback(
+    (text: string, contextFiles?: string[], options?: SendOptions) =>
+      coreSend(text, {
+        contextFiles,
+        mode: options?.mode ?? modeRef.current,
+        expectedWorkspaceFingerprint: options?.expectedWorkspaceFingerprint,
+      }),
+    [coreSend],
   );
 
-  useEffect(() => {
-    sendRef.current = send;
-  }, [send]);
-
-  useEffect(() => {
-    if (streaming || sendingRef.current) return;
-    const queue = pendingQueueRef.current;
-    if (queue.length === 0) return;
-    const next = queue[0];
-    if (!next) return;
-    const rest = queue.slice(1);
-    pendingQueueRef.current = rest;
-    setPendingQueue(rest);
-    void sendRef.current(next);
-  }, [streaming, idleVersion]);
-
-  const removeFromQueue = useCallback((index: number) => {
-    setPendingQueue((prev) => {
-      const next = prev.filter((_, itemIndex) => itemIndex !== index);
-      pendingQueueRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const retryLastTurn = useCallback(() => {
-    const request = lastRequestRef.current;
-    if (turnStatus !== "failed" || !request || streamingRef.current || sendingRef.current) return;
-    void sendRef.current(request.text, request.contextFiles);
-  }, [turnStatus]);
-
-  // stop：从 assistantTextRef 读取最新流式文本（不依赖 currentAssistant 闭包）。
-  const stop = useCallback(async () => {
-    await tauriChatCancel().catch(() => {});
-    const partial = assistantTextRef.current;
-    setToolAnnotations((current) => current.filter((annotation) => annotation.type === "result"));
-    setPlanArtifact((current) => current?.status === "applying" ? { ...current, status: "ready" } : current);
-    cleanupStream("cancelled", () => (partial.trim() ? `${partial}\n\n${t("chat.cancelled")}` : null));
-  }, [cleanupStream, t]);
-
   const applyPlan = useCallback(async () => {
-    if (!planArtifact || planArtifact.status === "applying" || streamingRef.current || sendingRef.current) return;
+    if (!planArtifact || planArtifact.status === "applying" || coreStreaming) return;
     try {
       const currentFingerprint = await tauriWorkspaceFingerprint();
       if (currentFingerprint !== planArtifact.workspaceFingerprint) {
@@ -517,24 +274,24 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
       undefined,
       { mode: "build", expectedWorkspaceFingerprint: planArtifact.workspaceFingerprint },
     );
-  }, [onModeChange, planArtifact, send, t]);
+  }, [onModeChange, planArtifact, coreStreaming, send, t]);
 
   return {
-    messages,
-    turnStatus,
-    streaming,
-    currentAssistant,
-    reasoning,
-    toolAnnotations,
-    turnSummary,
+    messages: core.messages,
+    turnStatus: core.turnStatus,
+    streaming: coreStreaming,
+    currentAssistant: core.streamingContent,
+    reasoning: core.reasoning,
+    toolAnnotations: core.toolAnnotations,
+    turnSummary: core.turnSummary,
     planArtifact,
-    elapsed,
-    formatElapsed,
-    pendingQueue,
-    removeFromQueue,
-    retryLastTurn,
+    elapsed: core.elapsed,
+    formatElapsed: core.formatElapsed,
+    pendingQueue: core.pendingQueue,
+    removeFromQueue: core.removeFromQueue,
+    retryLastTurn: core.retryLastTurn,
     applyPlan,
     send,
-    stop,
+    stop: core.stop,
   };
 }

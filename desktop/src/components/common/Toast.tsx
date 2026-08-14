@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ToastContext, useToastQueue, type ToastType } from "@dtcloud/shared-ui/components/Toast";
-import { Icon } from "./Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 
 // 颜色和图标映射提到模块级，避免 ToastProvider 每次重渲染重建字面量
 const COLORS: Record<ToastType, string> = {

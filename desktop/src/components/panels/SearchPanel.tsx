@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
 import { joinPath } from "../../lib/path";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import type { SearchResult } from "../../types";
 
 function highlightMatch(text: string, query: string, caseSensitive: boolean): ReactNode {

@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
-import { Icon, type IconName } from "../common/Icons";
+import { Icon, type IconName } from "@dtcloud/shared-ui/components/Icons";
 
 export function PanelHeader({ icon, title, action }: { icon: IconName; title: string; action?: ReactNode }) {
   return (

@@ -1,0 +1,197 @@
+{
+  "common": {
+    "loading": "Loading...",
+    "retry": "Retry",
+    "reload": "Reload",
+    "cancel": "Cancel",
+    "confirm": "OK",
+    "save": "Save",
+    "delete": "Delete",
+    "create": "Create",
+    "rename": "Rename",
+    "add": "Add",
+    "close": "Close",
+    "copy": "Copy",
+    "yes": "Yes",
+    "no": "No"
+  },
+  "chat": {
+    "title": "AI Chat",
+    "userAvatar": "Me",
+    "loadingHistory": "Loading history...",
+    "thinking": "Thinking {{time}}",
+    "thinkingProcess": "Thinking process ▸",
+    "turnStatus": {
+      "queued": "Queued",
+      "running": "Running {{time}}",
+      "waiting": "Waiting {{time}}",
+      "failed": "Failed · {{time}}",
+      "cancelled": "Cancelled · {{time}}",
+      "completed": "Completed · {{time}}"
+    },
+    "empty": "AI workspace ready",
+    "ready": "Connected to this project",
+    "emptyHint": "Describe a goal and the agent will work in this project",
+    "contextHint": "Use @ to reference files or / for commands. Results connect directly to the editor and change views.",
+    "history": {
+      "showEarlier": "Show {{count}} earlier messages",
+      "showNewer": "Show {{count}} newer messages",
+      "showLatest": "Back to latest"
+    },
+    "streaming": {
+      "toolCall": "Tool call",
+      "toolResult": "Tool result",
+      "timeline": "Tool activity",
+      "running": "running",
+      "failed": "failed",
+      "done": "done",
+      "duration": "{{duration}}"
+    },
+    "cancelled": "*[cancelled]*",
+    "retry": "Retry last turn",
+    "plan": {
+      "handoffAria": "Plan to build handoff",
+      "handoffTitle": "Plan ready for review",
+      "ready": "Workspace baseline locked; ready to hand off to Build mode",
+      "stale": "The workspace changed and this plan is stale. Recreate it in Plan mode",
+      "applying": "Switching to Build mode and applying the plan",
+      "applied": "The plan has been completed in Build mode",
+      "review": "Review full plan",
+      "apply": "Apply plan",
+      "snapshotFailed": "Could not create a plan baseline: {{error}}",
+      "applyPrompt": "Implement the reviewed plan below. Recheck the current code before editing, run the relevant verification, and report the changes when finished:"
+    },
+    "summary": {
+      "title": "Turn summary",
+      "overview": "{{files}} files · {{commands}} commands · {{tests}} tests · {{tokens}} tokens",
+      "files": "Changed files",
+      "commands": "Commands",
+      "testPrefix": "TEST",
+      "viewChanges": "View changes",
+      "reviewChanges": "Code review",
+      "commitHistory": "Commit history"
+    },
+    "errorPrefix": "Error: {{error}}",
+    "readFileFailed": "(read failed)",
+    "queue": {
+      "ariaLabel": "Messages queued to send",
+      "count": "{{count}} queued",
+      "afterCurrent": "Sends after the current response",
+      "remove": "Remove queued message {{index}}",
+      "removeTitle": "Remove"
+    },
+    "input": {
+      "placeholder": "Type a message... (Shift+Enter for newline, type / for commands)",
+      "streamingPlaceholder": "Response in progress; Enter adds this message to the queue",
+      "offlinePlaceholder": "Connect to the local service to start chatting",
+      "attachFile": "Reference file",
+      "referenceListAria": "Files available to reference",
+      "referencedFilesAria": "Referenced files",
+      "removeReferenceAria": "Remove referenced file {{path}}",
+      "send": "Send",
+      "sendAria": "Send message",
+      "enqueue": "Queue",
+      "enqueueAria": "Add message to queue",
+      "queueHint": "Sends after the current response · {{count}} queued",
+      "queuedCount": "{{count}} messages queued",
+      "stop": "Stop",
+      "stopAria": "Stop generation",
+      "commands": "Available slash commands",
+      "fileSearchError": "File search failed",
+      "imageTooLarge": "Image is {{size}} MiB; the maximum is {{max}} MiB.",
+      "imageType": "Only PNG, JPEG, GIF, and WebP images are supported.",
+      "imageRead": "Could not read the image. Please select it again.",
+      "closeAttachmentNotice": "Close attachment notification",
+      "removeAttachment": "Remove attachment",
+      "addImage": "Add image"
+    },
+    "message": {
+      "branching": "Creating branch",
+      "branch": "Branch from here",
+      "copied": "Copied",
+      "copy": "Copy message",
+      "you": "You",
+      "agent": "Agent"
+    },
+    "new": "New",
+    "newSession": "New session",
+    "closeBranchError": "Close branch error",
+    "branchError": "Could not create session branch",
+    "latest": "View latest messages",
+    "toolsRun": "{{count}} tools executed",
+    "reasoning": "Reasoning",
+    "agent": "Agent",
+    "workspace": "AI Workspace",
+    "workspaceHint": "Start with a common task or describe the work you need done",
+    "unavailable": "Waiting for local service",
+    "queued": "Queued · {{count}}",
+    "examples": {
+      "understand": {
+        "label": "Understand project",
+        "text": "Analyze the project structure, stack, and core modules."
+      },
+      "build": {
+        "label": "Build a feature",
+        "text": "Implement a feature in the existing style and add the necessary tests."
+      },
+      "debug": {
+        "label": "Diagnose an issue",
+        "text": "Find issues that could prevent the project from running and identify their causes."
+      },
+      "review": {
+        "label": "Review code",
+        "text": "Review recent changes for defects, security issues, and performance risks."
+      }
+    },
+    "cmd": {
+      "clear": {
+        "done": "Conversation cleared."
+      },
+      "help": {
+        "title": "**Available commands:**",
+        "clear": "`/clear` — Clear conversation history",
+        "help": "`/help` — Show help",
+        "compact": "`/compact` — Compact conversation history (managed automatically on desktop)",
+        "mode": "`/mode` — View/switch execution mode (plan/build/auto/yolo)",
+        "model": "`/model` — View/switch model (supports provider/model format)",
+        "bg": "`/bg <task>` — Run task in background (CLI only)",
+        "distill": "`/distill` — Auto skill distillation (CLI only)",
+        "webui": "`/webui` — Open WebUI in browser",
+        "createModule": "`/create-module <name>` — Create a DTCloud module",
+        "deleteModule": "`/delete-module <name>` — Delete a DTCloud module",
+        "listModules": "`/list-modules` — List all DTCloud modules"
+      },
+      "webui": {
+        "done": "WebUI opened in browser."
+      },
+      "model": {
+        "current": "**Current model:** {{model}}",
+        "availableTitle": "**Available providers and models:**",
+        "usage": "Usage: `/model <provider/model>` to switch",
+        "fetchFailed": "Failed to get model info: {{error}}",
+        "switched": "✓ {{result}}"
+      },
+      "listModules": {
+        "title": "**DTCloud module list:**",
+        "empty": "No modules",
+        "noDesc": "No description",
+        "fetchFailed": "Failed to get module list: {{error}}"
+      },
+      "createModule": {
+        "usage": "Usage: `/create-module <technical_name>`\nExample: `/create-module library_book`",
+        "frameworkMissing": "⚠ DTCloud framework not installed, cannot create module.\n\nPlease run `setup_dtcloud_framework` first:\n- Existing framework: `setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- Auto install: `setup_dtcloud_framework(mode=\"auto\")`\n- Skip for now: `setup_dtcloud_framework(mode=\"skip\")`",
+        "created": "✓ {{result}}",
+        "createFailed": "Failed to create module: {{error}}"
+      },
+      "deleteModule": {
+        "usage": "Usage: `/delete-module <technical_name>`",
+        "deleted": "✓ {{result}}",
+        "deleteFailed": "Failed to delete module: {{error}}"
+      }
+    }
+  },
+  "markdown": {
+    "copy": "Copy",
+    "copyCode": "Copy code"
+  }
+}

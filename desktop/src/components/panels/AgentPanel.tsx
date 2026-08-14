@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { tauriListAgents, tauriCreateAgent, tauriDeleteAgent, tauriListSubagents } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { PanelCreateForm, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";

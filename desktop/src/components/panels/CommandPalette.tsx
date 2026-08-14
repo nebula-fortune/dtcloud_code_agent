@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriSearchFiles, tauriGetProjectPath } from "../../lib/tauri";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import type { FileNode } from "../../types";
 import { pathBasename, pathDirname } from "../../lib/path";
 

@@ -1,6 +1,6 @@
 import { LoadingSkeleton as SharedLoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
 import { useTranslation } from "react-i18next";
-import { Icon } from "./Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 
 export function LoadingSkeleton({ message }: { message?: string }) {
   const { t } = useTranslation();

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriFigmaToCode, onFigmaEvent } from "../../lib/tauri";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { renderMarkdown } from "../../lib/markdown";
 
 export function FigmaPanel() {

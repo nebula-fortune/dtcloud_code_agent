@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon, type IconName } from "../common/Icons";
+import { Icon, type IconName } from "@dtcloud/shared-ui/components/Icons";
 
 interface Props {
   onClose: () => void;
