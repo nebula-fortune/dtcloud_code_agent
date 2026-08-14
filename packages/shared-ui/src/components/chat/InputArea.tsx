@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { slashCommandDescription, slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
+import {
+  slashCommandDescription,
+  type SlashCommandDefinition,
+} from "../../lib/slashCommands";
 import {
   activeFileReference,
   fileReferencesIn,
@@ -9,16 +12,33 @@ import {
   rankFilePaths,
   rememberFileReference,
   removeFileReference,
-} from "@dtcloud/shared-ui/lib/fileReferences";
-import { Icon } from "../common/Icons";
+} from "../../lib/fileReferences";
+import { Icon } from "../Icons";
 
-interface Props {
+export interface InputAreaProps {
   onSend: (text: string) => void;
   onStop: () => void;
   streaming: boolean;
+  /** 外部草稿注入（webui 侧栏"插入上下文"）；desktop 不传。 */
   draftRequest?: { id: number; text: string } | null;
+  /** 连接态（webui SSE 断线禁用输入）；desktop 省略即始终可用。 */
   connected?: boolean;
   queuedCount?: number;
+  /**
+   * `@`/`#` 文件引用的数据源，端侧注入：
+   * webui 走 `/api/files/search`，desktop 走 Tauri 文件索引。
+   * 返回的候选路径由本组件统一 rankFilePaths 排序。
+   */
+  searchFiles: (query: string, signal: AbortSignal) => Promise<string[]>;
+  /** 斜杠命令集（slashCommandsFor("web" | "desktop")），由端侧选择。 */
+  commands: SlashCommandDefinition[];
+  /**
+   * desktop 行为：选中带必填参数（usage 含 `<`）的命令时，把 "cmd " 留在
+   * 输入框继续补参，而不是直接发送。webui 一律直接发送。
+   */
+  insertCommandWithArgs?: boolean;
+  /** desktop：streaming 时在输入框下方渲染可见的排队提示行（role=status）。 */
+  showQueueHint?: boolean;
 }
 
 /// Maximum file size for drag-and-drop attachments: 4 MiB. Past this the
@@ -29,7 +49,6 @@ interface Props {
 /// gets a clear "too big" message instead of a silent 413 from the
 /// provider.
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
-const COMMANDS = slashCommandsFor("web");
 
 /// One dropped file, ready to be inserted into the prompt. The text
 /// representation is the `data:` URL produced by `readAsDataURL` — the
@@ -43,7 +62,18 @@ interface Attachment {
   dataUrl: string;
 }
 
-export function InputArea({ onSend, onStop, streaming, draftRequest, connected = true, queuedCount = 0 }: Props) {
+export function InputArea({
+  onSend,
+  onStop,
+  streaming,
+  draftRequest,
+  connected = true,
+  queuedCount = 0,
+  searchFiles,
+  commands,
+  insertCommandWithArgs = false,
+  showQueueHint = false,
+}: InputAreaProps) {
   const { t, i18n } = useTranslation();
   const [text, setText] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
@@ -60,14 +90,16 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
   const commandListRef = useRef<HTMLDivElement>(null);
   const activeReference = useMemo(() => activeFileReference(text, cursor), [cursor, text]);
   const referencedFiles = useMemo(() => fileReferencesIn(text), [text]);
+  const language = i18n.language === "en-US" ? "en-US" : "zh-CN";
 
+  // 用翻译后的描述做匹配，中英输入都能命中命令。
   const filteredCommands = useMemo(() => {
     if (!text.startsWith("/")) return [];
     const query = text.toLowerCase();
-    return COMMANDS.filter((command) => command.name.includes(query)
+    return commands.filter((command) => command.name.includes(query)
       || command.aliases.some((alias) => alias.includes(query))
-      || command.descriptionZh.toLowerCase().includes(query));
-  }, [text]);
+      || slashCommandDescription(command, language).toLowerCase().includes(query));
+  }, [commands, language, text]);
 
   useEffect(() => {
     setShowCommands(!activeReference && text.startsWith("/") && filteredCommands.length > 0);
@@ -85,19 +117,17 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       return;
     }
     const controller = new AbortController();
-    fetch(`/api/files/search?q=${encodeURIComponent(activeReference.query)}`, {
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then((response) => response.ok ? response.json() : Promise.reject(new Error(t("input.fileSearchError"))))
-      .then((data: { results?: string[] }) => {
-        setFileCandidates(rankFilePaths(data.results ?? [], activeReference.query));
+    searchFiles(activeReference.query, controller.signal)
+      .then((paths) => {
+        if (!controller.signal.aborted) {
+          setFileCandidates(rankFilePaths(paths, activeReference.query));
+        }
       })
-      .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setFileCandidates([]);
+      .catch(() => {
+        if (!controller.signal.aborted) setFileCandidates([]);
       });
     return () => controller.abort();
-  }, [activeReference, recentFiles, t]);
+  }, [activeReference, recentFiles, searchFiles]);
 
   useEffect(() => {
     if (!showCommands || !commandListRef.current) return;
@@ -133,6 +163,20 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       textareaRef.current?.focus();
       textareaRef.current?.setSelectionRange(next.cursor, next.cursor);
     });
+  };
+
+  const selectCommand = (command: SlashCommandDefinition) => {
+    // desktop 分叉：带必填参数的命令先留在输入框补参，不直接发送。
+    if (insertCommandWithArgs && command.usage.includes("<")) {
+      setText(`${command.name} `);
+      setShowCommands(false);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
+    onSend(command.name);
+    setText("");
+    setCursor(0);
+    setShowCommands(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -190,11 +234,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
         const command = filteredCommands[selectedCommand];
-        if (command) {
-          onSend(command.name);
-          setText("");
-          setShowCommands(false);
-        }
+        if (command) selectCommand(command);
         return;
       }
       if (e.key === "Escape") {
@@ -202,7 +242,10 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    // Enter 提交：必须排除 IME 合成态（中文/日文输入法选词的 Enter），
+    // 否则拼音选词会被当成发送消息，输入框被提前清空。
+    // isComposing 为 true 表示用户正在用输入法组词；keyCode 229 是老式浏览器兜底。
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       handleSubmit(e);
     }
@@ -214,24 +257,24 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
   const ingestFile = useCallback((file: File) => {
     if (file.size > MAX_ATTACHMENT_BYTES) {
       const mb = (file.size / 1024 / 1024).toFixed(1);
-      setAttachmentError(t("input.imageTooLarge", { size: mb, max: MAX_ATTACHMENT_BYTES / 1024 / 1024 }));
+      setAttachmentError(t("chat.input.imageTooLarge", { size: mb, max: MAX_ATTACHMENT_BYTES / 1024 / 1024 }));
       return;
     }
     if (!file.type.startsWith("image/")) {
-      setAttachmentError(t("input.imageType"));
+      setAttachmentError(t("chat.input.imageType"));
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result ?? "");
       if (!dataUrl.startsWith("data:")) {
-        setAttachmentError(t("input.imageRead"));
+        setAttachmentError(t("chat.input.imageRead"));
         return;
       }
       setAttachmentError(null);
       setAttachment({ name: file.name, size: file.size, dataUrl });
     };
-    reader.onerror = () => setAttachmentError(t("input.imageRead"));
+    reader.onerror = () => setAttachmentError(t("chat.input.imageRead"));
     reader.readAsDataURL(file);
   }, [t]);
 
@@ -259,38 +302,35 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
   }, [ingestFile]);
 
   return (
+    <>
     <form
       onSubmit={handleSubmit}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={`chat-composer relative mx-auto mb-3 flex shrink-0 flex-col gap-2 rounded-lg border border-border-2 bg-surface p-2 shadow-[var(--shadow-md)] transition-colors ${
-        isDragOver ? "ring-2 ring-primary" : ""
+        isDragOver ? "ring-2 ring-brand" : ""
       }`}
     >
       {showCommands && (
-        <div ref={commandListRef} className="command-suggestions" role="listbox" aria-label={t("input.commands")}>
+        <div ref={commandListRef} className="command-suggestions" role="listbox" aria-label={t("chat.input.commands")}>
           {filteredCommands.map((command, index) => (
             <button
               key={command.name}
               type="button"
               role="option"
               aria-selected={index === selectedCommand}
-              onClick={() => {
-                onSend(command.name);
-                setText("");
-                setShowCommands(false);
-              }}
+              onClick={() => selectCommand(command)}
               className={index === selectedCommand ? "is-selected" : ""}
             >
               <span className="command-name">{command.name}</span>
-              <span>{slashCommandDescription(command, i18n.language === "en-US" ? "en-US" : "zh-CN")}</span>
+              <span>{slashCommandDescription(command, language)}</span>
             </button>
           ))}
         </div>
       )}
       {activeReference && fileCandidates.length > 0 && (
-        <div className="command-suggestions file-suggestions" role="listbox" aria-label={t("input.files")}>
+        <div className="command-suggestions file-suggestions" role="listbox" aria-label={t("chat.input.referenceListAria")}>
           {fileCandidates.map((path, index) => (
             <button
               key={path}
@@ -310,35 +350,35 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
         <div className="input-inline-error" role="alert">
           <Icon name="alert" size={14} />
           <span>{attachmentError}</span>
-          <button type="button" onClick={() => setAttachmentError(null)} aria-label={t("input.closeAttachmentNotice")}>
+          <button type="button" onClick={() => setAttachmentError(null)} aria-label={t("chat.input.closeAttachmentNotice")}>
             <Icon name="close" size={13} />
           </button>
         </div>
       )}
       {attachment && (
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-base border border-border rounded text-xs">
-          <Icon name="image" size={14} className="text-primary shrink-0" />
-          <span className="truncate flex-1 text-content">{attachment.name}</span>
-          <span className="text-muted shrink-0">
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-base border border-border-1 rounded text-xs">
+          <Icon name="image" size={14} className="text-brand shrink-0" />
+          <span className="truncate flex-1 text-content-1">{attachment.name}</span>
+          <span className="text-content-3 shrink-0">
             {(attachment.size / 1024).toFixed(1)} KB
           </span>
           <button
             type="button"
             onClick={() => setAttachment(null)}
-            className="text-muted hover:text-danger shrink-0"
-            title={t("input.removeAttachment")}
+            className="text-content-3 hover:text-danger shrink-0"
+            title={t("chat.input.removeAttachment")}
           >
             ✕
           </button>
         </div>
       )}
       {referencedFiles.length > 0 && (
-        <div className="context-file-chips" aria-label={t("input.referencedFiles")}>
+        <div className="context-file-chips" aria-label={t("chat.input.referencedFilesAria")}>
           {referencedFiles.map((path) => (
             <span key={path} className="context-file-chip" title={path}>
               <Icon name="file" size={13} />
               <span>{path}</span>
-              <button type="button" aria-label={t("input.removeFile", { path })} onClick={() => setText((current) => removeFileReference(current, path))}>
+              <button type="button" aria-label={t("chat.input.removeReferenceAria", { path })} onClick={() => setText((current) => removeFileReference(current, path))}>
                 <Icon name="close" size={12} />
               </button>
             </span>
@@ -350,7 +390,7 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           ref={fileInputRef}
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp"
-          aria-label={t("input.addImage")}
+          aria-label={t("chat.input.addImage")}
           className="sr-only"
           tabIndex={-1}
           onChange={(event) => {
@@ -364,8 +404,8 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           className="attachment-button"
           onClick={() => fileInputRef.current?.click()}
           disabled={!connected}
-          title={t("input.addImage")}
-          aria-label={t("input.addImage")}
+          title={t("chat.input.addImage")}
+          aria-label={t("chat.input.addImage")}
         >
           <Icon name="image" size={18} />
         </button>
@@ -382,9 +422,9 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           placeholder={
             connected
               ? streaming
-                ? t("input.streamingPlaceholder")
-                : t("input.placeholder")
-              : t("input.offlinePlaceholder")
+                ? t("chat.input.streamingPlaceholder")
+                : t("chat.input.placeholder")
+              : t("chat.input.offlinePlaceholder")
           }
           disabled={!connected}
           rows={1}
@@ -395,8 +435,8 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
             type="button"
             onClick={onStop}
             className="w-10 h-10 text-danger border border-danger/50 rounded transition-colors shrink-0 grid place-items-center hover:bg-danger/10"
-            title={t("input.stop")}
-            aria-label={t("input.stop")}
+            title={t("chat.input.stopAria")}
+            aria-label={t("chat.input.stopAria")}
           >
             <Icon name="stop" size={16} />
           </button>
@@ -405,18 +445,24 @@ export function InputArea({ onSend, onStop, streaming, draftRequest, connected =
           type="submit"
           disabled={!connected || (!text.trim() && !attachment)}
           className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md bg-brand text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
-          aria-label={t(streaming ? "input.queue" : "input.send")}
-          title={t(streaming ? "input.queue" : "input.send")}
+          aria-label={t(streaming ? "chat.input.enqueue" : "chat.input.send")}
+          title={t(streaming ? "chat.input.enqueue" : "chat.input.send")}
         >
           <Icon name={streaming ? "clock" : "send"} size={16} />
           {streaming && queuedCount > 0 && (
             <>
               <span className="queue-count absolute -right-1 -top-1" aria-hidden="true">{queuedCount}</span>
-              <span className="sr-only">{t("input.queuedCount", { count: queuedCount })}</span>
+              <span className="sr-only">{t("chat.input.queuedCount", { count: queuedCount })}</span>
             </>
           )}
         </button>
       </div>
     </form>
+    {showQueueHint && streaming && (
+      <div className="px-3 pb-2 text-right text-[10px] text-content-3" role="status">
+        {t("chat.input.queueHint", { count: queuedCount })}
+      </div>
+    )}
+    </>
   );
 }

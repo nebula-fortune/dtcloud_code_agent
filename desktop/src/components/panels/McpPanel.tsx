@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriListMcpServers, tauriInstallMcpServer, tauriUninstallMcpServer, type McpServer } from "../../lib/tauri";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 

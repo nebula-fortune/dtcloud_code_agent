@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { LoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
 import {
   fetchPlugins,
   fetchProjectFiles,
@@ -16,7 +17,12 @@ const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ defau
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
 
 function LazyPanel({ children }: { children: React.ReactNode }) {
-  return <Suspense fallback={<div className="p-3 text-xs text-content-4" aria-busy="true">...</div>}>{children}</Suspense>;
+  const { t } = useTranslation();
+  return (
+    <Suspense fallback={<LoadingSkeleton className="p-3 text-xs" message={t("sidebarPanel.loading")} />}>
+      {children}
+    </Suspense>
+  );
 }
 
 interface Props {
@@ -149,7 +155,12 @@ function FileExplorer({ onInsertContext }: { onInsertContext?: (path: string) =>
         <Icon name="files" size={14} />
         <span>{t("sidebarPanel.projectFiles")}</span>
         <span className="font-normal normal-case text-content-4">{t("sidebarPanel.fileHint")}</span>
-        {loading && <span className="ml-auto text-content-4 animate-pulse">...</span>}
+        {loading && (
+          <LoadingSkeleton
+            className="ml-auto inline-flex"
+            message={t("sidebarPanel.loading")}
+          />
+        )}
       </div>
       {loading && files.length === 0 ? (
         <div className="space-y-1">

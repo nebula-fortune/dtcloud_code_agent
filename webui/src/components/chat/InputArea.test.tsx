@@ -1,7 +1,24 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { InputArea } from "./InputArea";
+import { InputArea, type InputAreaProps } from "@dtcloud/shared-ui/components/chat/InputArea";
+import { slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
 import { activeFileReference, fileReferencesIn, insertFileReference, rankFilePaths } from "@dtcloud/shared-ui/lib/fileReferences";
+
+const COMMANDS = slashCommandsFor("web");
+const searchFiles = vi.fn().mockResolvedValue([]);
+
+function renderInput(props: Partial<InputAreaProps> = {}) {
+  return render(
+    <InputArea
+      onSend={vi.fn()}
+      onStop={vi.fn()}
+      streaming={false}
+      commands={COMMANDS}
+      searchFiles={searchFiles}
+      {...props}
+    />,
+  );
+}
 
 describe("InputArea file context", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -19,16 +36,25 @@ describe("InputArea file context", () => {
 
   it("inserts a selected file path into the draft", () => {
     const props = { onSend: vi.fn(), onStop: vi.fn(), streaming: false };
-    const { rerender } = render(<InputArea {...props} />);
+    const { rerender } = render(
+      <InputArea {...props} commands={COMMANDS} searchFiles={searchFiles} />,
+    );
 
-    rerender(<InputArea {...props} draftRequest={{ id: 1, text: "请查看文件 @src/App.tsx " }} />);
+    rerender(
+      <InputArea
+        {...props}
+        commands={COMMANDS}
+        searchFiles={searchFiles}
+        draftRequest={{ id: 1, text: "请查看文件 @src/App.tsx " }}
+      />,
+    );
 
     expect(screen.getByRole("textbox")).toHaveValue("请查看文件 @src/App.tsx " );
   });
 
   it("shows invalid attachment feedback inline", () => {
     const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => undefined);
-    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+    renderInput();
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(["plain text"], "notes.txt", { type: "text/plain" })] } });
@@ -39,7 +65,7 @@ describe("InputArea file context", () => {
   });
 
   it("rejects images larger than the transport limit", () => {
-    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+    renderInput();
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     const image = new File([new Uint8Array(4 * 1024 * 1024 + 1)], "large.png", { type: "image/png" });
 
@@ -62,7 +88,7 @@ describe("InputArea file context", () => {
     }
     vi.stubGlobal("FileReader", Reader);
     const onSend = vi.fn();
-    render(<InputArea onSend={onSend} onStop={vi.fn()} streaming={false} />);
+    renderInput({ onSend });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     const image = new File(["pixel"], "screen.png", { type: "image/png" });
 
@@ -85,7 +111,7 @@ describe("InputArea file context", () => {
       readAsDataURL() { this.onerror?.(); }
     }
     vi.stubGlobal("FileReader", BrokenReader);
-    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+    renderInput();
 
     fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {
       target: { files: [new File(["pixel"], "screen.png", { type: "image/png" })] },
@@ -94,14 +120,14 @@ describe("InputArea file context", () => {
   });
 
   it("explains why input is disabled while disconnected", () => {
-    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} connected={false} />);
+    renderInput({ connected: false });
 
     expect(screen.getByRole("textbox")).toBeDisabled();
     expect(screen.getByPlaceholderText("连接本地服务后即可开始对话")).toBeInTheDocument();
   });
 
   it("keeps the textarea enabled while streaming and shows the queue placeholder", () => {
-    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={true} connected={true} queuedCount={2} />);
+    renderInput({ streaming: true, connected: true, queuedCount: 2 });
 
     const textarea = screen.getByRole("textbox");
     expect(textarea).not.toBeDisabled();
@@ -114,7 +140,7 @@ describe("InputArea file context", () => {
 
   it("submits through onSend when 加入队列 is clicked while streaming", () => {
     const onSend = vi.fn();
-    render(<InputArea onSend={onSend} onStop={vi.fn()} streaming={true} connected={true} />);
+    renderInput({ onSend, streaming: true, connected: true });
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "follow up" } });
     fireEvent.click(screen.getByRole("button", { name: "加入队列" }));
@@ -123,7 +149,7 @@ describe("InputArea file context", () => {
   });
 
   it("discovers only WebUI-supported slash commands", () => {
-    render(<InputArea onSend={vi.fn()} onStop={vi.fn()} streaming={false} />);
+    renderInput();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "/" } });
 
     expect(screen.getByRole("listbox", { name: "可用斜杠命令" })).toBeInTheDocument();

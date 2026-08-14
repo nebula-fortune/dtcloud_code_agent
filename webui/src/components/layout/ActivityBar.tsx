@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon, type IconName } from "../common/Icons";
+import { Icon, type IconName } from "@dtcloud/shared-ui/components/Icons";
 import type { SidebarPanel } from "../../types";
 
 interface ActivityBarProps {

@@ -1,11 +1,4 @@
-export interface Message {
-  role: "user" | "assistant" | "tool";
-  content: string;
-  id: string;
-  /** 持久层消息序号；仅已保存的历史消息具备，可作为分支边界。 */
-  seq?: number;
-  branchable?: boolean;
-}
+export type { Message, ToolAnnotation } from "@dtcloud/shared-ui/types/chat";
 
 export interface SessionSummary {
   id: string;
@@ -18,23 +11,13 @@ export interface SessionSummary {
   recoveryPoint: string;
 }
 
-export interface ToolAnnotation {
-  id: string;
-  label: string;
-  type: "call" | "result";
-  success?: boolean;
-  /** 调用开始时间戳(Date.now),仅 call 时有值,用于实时显示运行中工具的耗时。
-   * result 时由 useChat 计算出 duration 后回填,前端可读 a.startedAt 和
-   * Date.now() 差值渲染。*/
-  startedAt?: number;
-  /** 工具执行耗时(毫秒),result 时由 useChat 填入。 */
-  durationMs?: number;
-  /** 工具失败时的简短原因，保留给时间线诊断。 */
-  summary?: string;
-}
-
 export type { TurnCommand, TurnSummary } from "@dtcloud/shared-ui/types/turn";
 
+/**
+ * SSE 线上事件类型：canonical ChatStreamEvent（@dtcloud/shared-ui/types/chat）
+ * 的子类型，字段更严格（id/name/result/success 必有）。仅 lib/api 解析层使用；
+ * useChat 以上统一走 canonical 类型。
+ */
 export type StreamEvent =
   | { type: "text"; data: string }
   | { type: "reasoning"; data: string }

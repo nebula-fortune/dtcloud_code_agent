@@ -5,7 +5,7 @@ import "./monacoEnvironment";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
 import { getLanguage } from "../../lib/utils";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { loadMonacoLanguage } from "./monacoLanguages";
 import type { EditorTab } from "../../types";

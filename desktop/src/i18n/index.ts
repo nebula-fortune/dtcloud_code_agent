@@ -1,5 +1,8 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import { mergeResources } from "@dtcloud/shared-ui/i18n/mergeResources";
+import sharedZhCN from "@dtcloud/shared-ui/i18n/zh-CN";
+import sharedEnUS from "@dtcloud/shared-ui/i18n/en-US";
 import zhCN from "./zh-CN.json";
 import enUS from "./en-US.json";
 
@@ -24,8 +27,9 @@ function detectLanguage(): AppLanguage {
 
 void i18n.use(initReactI18next).init({
   resources: {
-    "zh-CN": { translation: zhCN },
-    "en-US": { translation: enUS },
+    // shared-ui 的 canonical 键为底，端内独有分组覆盖合并。
+    "zh-CN": { translation: mergeResources(sharedZhCN, zhCN) },
+    "en-US": { translation: mergeResources(sharedEnUS, enUS) },
   },
   lng: detectLanguage(),
   fallbackLng: DEFAULT_LANGUAGE,

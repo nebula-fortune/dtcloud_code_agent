@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderMarkdown } from "../markdown";
+import { renderMarkdown } from "./markdown";
 
 describe("renderMarkdown", () => {
   it("escapes HTML", () => {
@@ -25,6 +25,20 @@ describe("renderMarkdown", () => {
     const html = renderMarkdown("```\nhello\n```");
     expect(html).toContain("<pre");
     expect(html).toContain("hello");
+  });
+
+  it("renders code block with a copy button when codeCopy labels are provided", () => {
+    const html = renderMarkdown("```\nhello\n```", {
+      codeCopy: { label: "复制", ariaLabel: "复制代码" },
+    });
+    expect(html).toContain('class="md-code-copy"');
+    expect(html).toContain('aria-label="复制代码"');
+    expect(html).toContain('data-code="hello"');
+  });
+
+  it("omits the copy button without codeCopy options", () => {
+    const html = renderMarkdown("```\nhello\n```");
+    expect(html).not.toContain("md-code-copy");
   });
 
   it("renders heading", () => {

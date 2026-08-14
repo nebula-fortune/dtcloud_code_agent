@@ -10,7 +10,7 @@ import {
   tauriSetProjectPath,
 } from "../../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { joinPath, pathBasename, pathDirname } from "../../lib/path";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { useToast } from "../common/useToast";
