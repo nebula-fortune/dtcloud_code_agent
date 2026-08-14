@@ -205,9 +205,15 @@ fn guess_dimensions_from_bytes(data: &[u8]) -> (u32, u32) {
 pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
     let home = std::env::var("HOME")
         .map_err(|_| dtcloud_code_core::error::CoreError::ToolError("$HOME not set".to_string()))?;
-    let dir = format!("{home}/.dtcloud-code/images");
+    save_clipboard_image_to(std::path::Path::new(&home), data)
+}
+
+/// 写入指定目录下的 .dtcloud-code/images/。与 env 解耦便于测试，
+/// 避免并行测试通过修改 HOME 全局变量互相干扰。
+fn save_clipboard_image_to(base: &std::path::Path, data: &[u8]) -> Result<String> {
+    let dir = base.join(".dtcloud-code").join("images");
     std::fs::create_dir_all(&dir).map_err(|e| {
-        dtcloud_code_core::error::CoreError::ToolError(format!("create {dir} failed: {e}"))
+        dtcloud_code_core::error::CoreError::ToolError(format!("create {} failed: {e}", dir.display()))
     })?;
 
     let timestamp = std::time::SystemTime::now()
@@ -228,12 +234,12 @@ pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
     };
 
     let filename = format!("clipboard_{timestamp}.{ext}");
-    let path = format!("{dir}/{filename}");
+    let path = dir.join(&filename);
     std::fs::write(&path, data).map_err(|e| {
-        dtcloud_code_core::error::CoreError::ToolError(format!("write {path} failed: {e}"))
+        dtcloud_code_core::error::CoreError::ToolError(format!("write {} failed: {e}", path.display()))
     })?;
 
-    Ok(path)
+    Ok(path.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -278,9 +284,18 @@ mod tests {
             0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0xE2, 0x21, 0xBC,
             0x33, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
         ];
-        let path = save_clipboard_image(png_1x1).unwrap();
+        // 写入临时目录而非真实 $HOME：并行测试会全局修改 HOME，
+        // 直接调 save_clipboard_image 会与其他用例竞争 env 并污染用户目录。
+        let temp_root = std::env::temp_dir().join(format!(
+            "dtcloud-read-image-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let path = save_clipboard_image_to(&temp_root, png_1x1).unwrap();
         assert!(path.ends_with(".png"));
         assert!(std::path::Path::new(&path).exists());
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&temp_root);
     }
 }
