@@ -655,6 +655,103 @@ fn builtin_preset_capabilities(name: &str) -> Option<ModelCapabilities> {
             1_000_000,
             8_000,
         ),
+        // MiniMax Anthropic API 兼容端点。
+        "minimax-m3" => caps(
+            true, // vision: M3 支持图片/视频
+            true, // tool_use
+            true, // reasoning: adaptive thinking
+            true, // long_context: 1M
+            &[Plan, Code, Review, Refactor, DtCloud],
+            DifficultyTier::Hard,
+            4,
+            0.93,
+            1_000_000,
+            8_000,
+        ),
+        "minimax-m2.7" => caps(
+            false, // vision: M2.x 不支持图片/视频
+            true,  // tool_use
+            true,  // reasoning: thinking 无法关闭
+            true,  // long_context: 204.8K
+            &[Plan, Refactor, Debug],
+            DifficultyTier::Hard,
+            4,
+            0.92,
+            204_800,
+            8_000,
+        ),
+        "minimax-m2.7-highspeed" => caps(
+            false,
+            true,
+            true,
+            true,
+            &[Plan, Refactor, Debug],
+            DifficultyTier::Hard,
+            4,
+            0.92,
+            204_800,
+            8_000,
+        ),
+        "minimax-m2.5" => caps(
+            false,
+            true,
+            true,
+            true,
+            &[Code, Debug, DtCloud, Refactor],
+            DifficultyTier::Standard,
+            3,
+            0.93,
+            204_800,
+            8_000,
+        ),
+        "minimax-m2.5-highspeed" => caps(
+            false,
+            true,
+            true,
+            true,
+            &[Code, Debug, Refactor],
+            DifficultyTier::Standard,
+            3,
+            0.92,
+            204_800,
+            8_000,
+        ),
+        "minimax-m2.1" => caps(
+            false,
+            true,
+            true,
+            true,
+            &[Code, Debug, DtCloud],
+            DifficultyTier::Standard,
+            3,
+            0.92,
+            204_800,
+            8_000,
+        ),
+        "minimax-m2.1-highspeed" => caps(
+            false,
+            true,
+            true,
+            true,
+            &[Code, Debug],
+            DifficultyTier::Standard,
+            3,
+            0.91,
+            204_800,
+            8_000,
+        ),
+        "minimax-m2" => caps(
+            false,
+            true,
+            true,
+            true,
+            &[Code, Debug, DtCloud],
+            DifficultyTier::Standard,
+            2,
+            0.92,
+            204_800,
+            8_000,
+        ),
         // 小米 MiMo mimo-v2.5-pro: 支持工具调用 + thinking,文档未列 VL 多模态。
         "MiMo" => caps(
             false, // vision (未确认)
@@ -721,6 +818,7 @@ mod tests {
             "qwen-vl-plus",
             "claude",
             "MiniMax",
+            "minimax-m3",
         ] {
             let c = preset_capabilities(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(c.hard.vision, "{name} should be vision-capable");

@@ -143,6 +143,74 @@ pub fn get_preset(name: &str) -> Option<ProviderPreset> {
             api_key_env: "MINIMAX_API_KEY".to_string(),
             vision: true,
         }),
+        // MiniMax Anthropic API 兼容端点。对已经使用 Anthropic SDK / Claude provider
+        // 生态的用户，可直接把 base_url 切到 https://api.minimaxi.com/anthropic。
+        // 支持模型：MiniMax-M3 / M2.7 / M2.7-highspeed / M2.5 / M2.5-highspeed /
+        // M2.1 / M2.1-highspeed / M2。
+        "minimax-m3" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M3".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: true,
+        }),
+        "minimax-m2.7" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M2.7".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: false,
+        }),
+        "minimax-m2.7-highspeed" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M2.7-highspeed".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: false,
+        }),
+        "minimax-m2.5" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M2.5".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: false,
+        }),
+        "minimax-m2.5-highspeed" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M2.5-highspeed".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: false,
+        }),
+        "minimax-m2.1" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M2.1".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: false,
+        }),
+        "minimax-m2.1-highspeed" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M2.1-highspeed".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: false,
+        }),
+        "minimax-m2" => Some(ProviderPreset {
+            kind: "claude".to_string(),
+            base_url: "https://api.minimaxi.com/anthropic".to_string(),
+            model: "MiniMax-M2".to_string(),
+            api_key: String::new(),
+            api_key_env: "MINIMAX_API_KEY".to_string(),
+            vision: false,
+        }),
         // 小米 MiMo: 旗舰 mimo-v2.5-pro,OpenAI 兼容端点。
         // 注: MiMo 文档未明确列出 VL 多模态能力,默认按 text-only 标记;
         // 如需启用 vision,可在 wizard 选 "Custom OpenAI-compatible" 覆盖 model/base_url,
@@ -193,7 +261,24 @@ pub fn list_presets() -> Vec<(&'static str, &'static str)> {
         ("claude", "Claude Sonnet 4 (vision)"),
         ("ollama", "Ollama (local, llama3)"),
         ("siliconflow", "SiliconFlow (Qwen2.5-7B)"),
-        ("MiniMax", "MiniMax MiniMax-M3 (vision)"),
+        ("MiniMax", "MiniMax MiniMax-M3 OpenAI-compatible (vision)"),
+        ("minimax-m3", "MiniMax M3 Anthropic-compatible (vision)"),
+        ("minimax-m2.7", "MiniMax M2.7 Anthropic-compatible"),
+        (
+            "minimax-m2.7-highspeed",
+            "MiniMax M2.7 Highspeed Anthropic-compatible",
+        ),
+        ("minimax-m2.5", "MiniMax M2.5 Anthropic-compatible"),
+        (
+            "minimax-m2.5-highspeed",
+            "MiniMax M2.5 Highspeed Anthropic-compatible",
+        ),
+        ("minimax-m2.1", "MiniMax M2.1 Anthropic-compatible"),
+        (
+            "minimax-m2.1-highspeed",
+            "MiniMax M2.1 Highspeed Anthropic-compatible",
+        ),
+        ("minimax-m2", "MiniMax M2 Anthropic-compatible"),
         ("MiMo", "小米 MiMo (mimo-v2.5-pro)"),
     ]
 }
@@ -234,9 +319,24 @@ mod tests {
             assert!(preset.is_some(), "preset '{name}' should exist");
             assert_eq!(preset.unwrap().kind, "openai", "preset '{name}' kind");
         }
-        // Claude uses the dedicated Messages-API provider, not the OpenAI kind.
-        let claude = get_preset("claude").expect("claude preset exists");
-        assert_eq!(claude.kind, "claude");
+        // Claude / Anthropic Messages API provider, including MiniMax's
+        // Anthropic-compatible endpoint which reuses the "claude" kind.
+        let claude_kind = [
+            "claude",
+            "minimax-m3",
+            "minimax-m2.7",
+            "minimax-m2.7-highspeed",
+            "minimax-m2.5",
+            "minimax-m2.5-highspeed",
+            "minimax-m2.1",
+            "minimax-m2.1-highspeed",
+            "minimax-m2",
+        ];
+        for name in &claude_kind {
+            let preset = get_preset(name);
+            assert!(preset.is_some(), "preset '{name}' should exist");
+            assert_eq!(preset.unwrap().kind, "claude", "preset '{name}' kind");
+        }
     }
 
     #[test]
@@ -248,6 +348,7 @@ mod tests {
             "qwen-vl-plus",
             "claude",
             "MiniMax",
+            "minimax-m3",
         ] {
             let p = get_preset(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(p.vision, "{name} should be vision-capable");
@@ -263,6 +364,13 @@ mod tests {
             "ollama",
             "siliconflow",
             "MiMo",
+            "minimax-m2.7",
+            "minimax-m2.7-highspeed",
+            "minimax-m2.5",
+            "minimax-m2.5-highspeed",
+            "minimax-m2.1",
+            "minimax-m2.1-highspeed",
+            "minimax-m2",
         ] {
             let p = get_preset(name).unwrap_or_else(|| panic!("{name} exists"));
             assert!(!p.vision, "{name} should NOT be vision-capable");
@@ -278,11 +386,14 @@ mod tests {
         assert!(names.contains(&"qwen-vl-plus"));
         assert!(names.contains(&"claude"));
         assert!(names.contains(&"MiniMax"));
+        assert!(names.contains(&"minimax-m3"));
         // Text-only must be excluded.
         assert!(!names.contains(&"deepseek-chat"));
         assert!(!names.contains(&"ollama"));
         assert!(!names.contains(&"MiMo"));
-        assert_eq!(names.len(), 5);
+        assert!(!names.contains(&"minimax-m2.7"));
+        assert!(!names.contains(&"minimax-m2"));
+        assert_eq!(names.len(), 6);
     }
 
     #[test]
@@ -314,7 +425,7 @@ mod tests {
     #[test]
     fn test_list_presets_count() {
         let list = list_presets();
-        assert_eq!(list.len(), 14);
+        assert_eq!(list.len(), 22);
     }
 
     #[test]
@@ -324,6 +435,8 @@ mod tests {
         assert!(names.contains(&"deepseek-chat"));
         assert!(names.contains(&"siliconflow"));
         assert!(names.contains(&"MiniMax"));
+        assert!(names.contains(&"minimax-m3"));
+        assert!(names.contains(&"minimax-m2"));
         assert!(names.contains(&"MiMo"));
     }
 
