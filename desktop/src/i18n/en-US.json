@@ -82,6 +82,7 @@
   "explorer": {
     "title": "Files",
     "openProject": "Open project",
+    "refresh": "Refresh",
     "contextMenu": "File actions",
     "projectSwitched": "Switched to project: {{path}}",
     "empty": "Click to open a project",

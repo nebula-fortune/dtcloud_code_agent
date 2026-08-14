@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitDiscard, tauriGitDiff, tauriGitStage, tauriGitStatus } from "../../lib/tauri";
+import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
@@ -39,8 +40,9 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
     }
   };
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
-  useEffect(() => { load(); }, []);
+  // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载；
+  // preferredPaths 变化（切换变更集）时也重载
+  usePanelRefresh(load, [preferredPaths]);
 
   useEffect(() => {
     if (!selectedFile) return;

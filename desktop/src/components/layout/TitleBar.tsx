@@ -16,18 +16,19 @@ import { projectNameFromPath } from "./titleBarUtils";
 interface TitleBarProps {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
-  model?: string;
   compact?: boolean;
   onOpenCommandPalette?: () => void;
   onToggleChat?: () => void;
   chatVisible?: boolean;
 }
 
-export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCommandPalette, onToggleChat, chatVisible = true }: TitleBarProps) {
+export function TitleBar({ mode, onModeChange, compact = false, onOpenCommandPalette, onToggleChat, chatVisible = true }: TitleBarProps) {
   const { t } = useTranslation();
   const { resolvedTheme, toggleTheme } = useTheme();
   const [projectName, setProjectName] = useState("");
-  const [currentModel, setCurrentModel] = useState(model || "");
+  // 初始为空：模型名一律来自后端持久化配置（fetchModel），不接受硬编码初始值，
+  // 避免多 provider 配置下先闪一个错误名字再跳变。
+  const [currentModel, setCurrentModel] = useState("");
 
   // 拉取当前激活模型并刷新显示（切换模型后也会被调用）
   const fetchModel = () => {

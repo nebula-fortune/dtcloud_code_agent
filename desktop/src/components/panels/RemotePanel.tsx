@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriSshTest, tauriSshSave, tauriSshList, tauriSshDelete,
 } from "../../lib/tauri";
+import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
@@ -31,10 +32,8 @@ export function RemotePanel() {
     catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
   };
 
-  useEffect(() => {
-    loadSsh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
-  }, []);
+  // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
+  usePanelRefresh(loadSsh);
 
   const handleSshTest = async () => {
     setSshTesting(true); setSshResult(""); setSshStatus("success");

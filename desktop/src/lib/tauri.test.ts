@@ -23,6 +23,7 @@ vi.mock("@tauri-apps/plugin-updater", () => ({ check: mocks.checkUpdate }));
 import {
   checkForUpdate,
   RUNTIME_UNAVAILABLE_CODE,
+  isTaskEventPayload,
   onChatEvent,
   onTerminalOutput,
   tauriReadFile,
@@ -110,5 +111,23 @@ describe("Tauri adapter", () => {
     await expect(windowMinimize()).resolves.toBeUndefined();
     await expect(windowToggleMaximize()).resolves.toBeUndefined();
     await expect(windowClose()).rejects.toBe(failure);
+  });
+});
+
+describe("isTaskEventPayload", () => {
+  it("accepts the flat task-event contract", () => {
+    expect(isTaskEventPayload({ event_type: "progress", id: "t-1", status: "running" })).toBe(true);
+    expect(isTaskEventPayload({ event_type: "done", id: "t-1", status: "done", result: "ok" })).toBe(true);
+  });
+
+  it.each([
+    ["null", null],
+    ["non-object", "task-event"],
+    ["missing id", { event_type: "progress", status: "running" }],
+    ["missing status", { event_type: "progress", id: "t-1" }],
+    ["empty id", { event_type: "progress", id: "", status: "running" }],
+    ["non-string status", { event_type: "progress", id: "t-1", status: 1 }],
+  ])("rejects %s", (_label, payload) => {
+    expect(isTaskEventPayload(payload)).toBe(false);
   });
 });

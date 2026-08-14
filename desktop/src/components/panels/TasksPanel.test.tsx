@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TasksPanel } from "./TasksPanel";
 import { onTaskEvent, tauriDeleteTask, tauriListTasks, tauriTaskCreate } from "../../lib/tauri";
 
-vi.mock("../../lib/tauri", () => ({
+vi.mock("../../lib/tauri", async (importOriginal) => ({
+  // 保留真实实现（含 isTaskEventPayload 守卫），只 mock 与后端通信的函数
+  ...(await importOriginal<typeof import("../../lib/tauri")>()),
   tauriTaskCreate: vi.fn(),
   tauriListTasks: vi.fn(),
   tauriDeleteTask: vi.fn(),
@@ -85,5 +87,28 @@ describe("TasksPanel pending actions", () => {
       expect(tauriTaskCreate).toHaveBeenCalledWith("Keyboard task", "Run from Enter");
       expect(title).toHaveValue("");
     });
+  });
+
+  it("ignores malformed task events with a warning and applies valid ones", async () => {
+    vi.mocked(tauriListTasks).mockResolvedValue([{ id: "task-1", title: "Run checks", status: "queued" }]);
+    let handler: ((event: unknown) => void) | undefined;
+    vi.mocked(onTaskEvent).mockImplementation((h) => {
+      handler = h;
+      return Promise.resolve(vi.fn());
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    render(<TasksPanel />);
+    await screen.findByText("Run checks");
+
+    // 缺 id/status 的负载：记录 warn 并忽略，不静默吞掉也不崩溃
+    act(() => { handler?.({ event_type: "progress" }); });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("tasks.status.queued")).toBeInTheDocument();
+
+    act(() => { handler?.({ event_type: "progress", id: "task-1", status: "running" }); });
+    expect(screen.getByText("tasks.status.running")).toBeInTheDocument();
+
+    warn.mockRestore();
   });
 });
