@@ -15,7 +15,9 @@ import {
   PROVIDER_PRESETS,
   THINKING_OPTIONS,
   createProvider,
+  diffModelConfig,
   hasDuplicateProviderNames,
+  normalizeModelConfig,
   removeProvider,
   updateProvider,
 } from "../settings/modelSettings";
@@ -37,7 +39,7 @@ export function SettingsPanel() {
   const [settings, setSettings] = useState<EditorSettings>({ ...DEFAULT_SETTINGS, language: i18n.language });
   const [modelConfig, setModelConfig] = useState<ModelConfig>({ defaultModel: "", activeModel: "", providers: [] });
   // 加载完成后的原始配置快照，用于检测 dirty
-  const loadedRef = useRef<string>("");
+  const loadedRef = useRef<ModelConfig | null>(null);
   const [selectedProviderIdx, setSelectedProviderIdx] = useState(0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState("");
@@ -55,9 +57,9 @@ export function SettingsPanel() {
 
   const loadModelConfig = async () => {
     try {
-      const config = await tauriGetModelConfig();
+      const config = normalizeModelConfig(await tauriGetModelConfig());
       setModelConfig(config);
-      loadedRef.current = JSON.stringify(config);
+      loadedRef.current = config;
       if (config.providers.length > 0) {
         const idx = config.providers.findIndex((p) => p.name === config.defaultModel);
         setSelectedProviderIdx(idx >= 0 ? idx : 0);
@@ -70,8 +72,14 @@ export function SettingsPanel() {
   // dirty 检测：当前 config 与加载时的快照不同
   const isDirty = useMemo(() => {
     if (!loadedRef.current) return false;
-    return JSON.stringify(modelConfig) !== loadedRef.current;
+    return JSON.stringify(modelConfig) !== JSON.stringify(loadedRef.current);
   }, [modelConfig]);
+
+  // 未保存差异摘要，悬停“有未保存的更改”标签时可见
+  const dirtyDetails = useMemo(() => {
+    if (!loadedRef.current || !isDirty) return "";
+    return diffModelConfig(loadedRef.current, modelConfig);
+  }, [isDirty, modelConfig]);
 
   const updateSettings = (key: keyof EditorSettings, value: unknown) => {
     const next = { ...settings, [key]: value };
@@ -157,8 +165,8 @@ export function SettingsPanel() {
       });
       setTestResult(t("settings.configSaved"));
       setTestStatus("success");
-      // 保存后刷新快照（清 dirty）
-      loadedRef.current = JSON.stringify(modelConfig);
+      // 保存后从后端重新加载，使内存状态与磁盘保持一致，避免往返字段差异导致 dirty。
+      await loadModelConfig();
     } catch (e) {
       setTestResult(t("settings.saveFailed", { error: formatError(e) }));
       setTestStatus("error");
@@ -202,7 +210,11 @@ export function SettingsPanel() {
         <Icon name="settings" size={16} className="text-primary" />
         <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.title")}</span>
         {isDirty && (
-          <span className="ml-auto text-xs px-2 py-0.5 rounded-full" style={{ background: "var(--color-warning-light, rgba(245,158,11,0.15))", color: "var(--color-warning)" }}>
+          <span
+            className="ml-auto text-xs px-2 py-0.5 rounded-full cursor-help"
+            title={dirtyDetails}
+            style={{ background: "var(--color-warning-light, rgba(245,158,11,0.15))", color: "var(--color-warning)" }}
+          >
             {t("settings.unsavedChanges")}
           </span>
         )}

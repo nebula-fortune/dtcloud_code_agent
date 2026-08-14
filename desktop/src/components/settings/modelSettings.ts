@@ -56,3 +56,74 @@ export function removeProvider(config: ModelConfig, index: number): ModelConfig 
     defaultModel: config.defaultModel === deleted.name ? providers[0]?.name || "" : config.defaultModel,
   };
 }
+
+/**
+ * 规范化后端返回的模型配置，补全前端需要的默认值。
+ *
+ * 后端 `set_model_config` 写入 TOML 时会跳过空字段，重新加载后某些字段可能缺失；
+ * 前端在创建/更新 provider 时这些字段都有确定值（如 "" / 0）。直接用 JSON 对比
+ * 会产生 false positive 的 dirty 状态。规范化后前后结构保持一致。
+ */
+export function normalizeProviderConfig(provider: ProviderConfig): ProviderConfig {
+  return {
+    name: provider.name ?? "",
+    kind: provider.kind ?? "openai",
+    baseUrl: provider.baseUrl ?? "",
+    apiKey: provider.apiKey ?? "",
+    apiKeyEnv: provider.apiKeyEnv ?? "",
+    apiKeyResolved: provider.apiKeyResolved ?? false,
+    model: provider.model ?? "",
+    models: provider.models ?? [],
+    contextWindow: provider.contextWindow ?? 0,
+    thinking: provider.thinking ?? "",
+  };
+}
+
+export function normalizeModelConfig(config: ModelConfig): ModelConfig {
+  return {
+    defaultModel: config.defaultModel ?? "",
+    activeModel: config.activeModel ?? config.defaultModel ?? "",
+    providers: config.providers.map(normalizeProviderConfig),
+  };
+}
+
+function formatDiffValue(value: unknown): string {
+  if (value === undefined) return "undefined";
+  if (value === null) return "null";
+  if (typeof value === "string") return value ? `'${value}'` : "(empty)";
+  if (Array.isArray(value)) return `[${value.length}]`;
+  return String(value);
+}
+
+/**
+ * 生成模型配置的文本差异摘要，用于提示用户“到底什么还没保存”。
+ */
+export function diffModelConfig(loaded: ModelConfig, current: ModelConfig): string {
+  const changes: string[] = [];
+  if (loaded.defaultModel !== current.defaultModel) {
+    changes.push(`defaultModel: ${formatDiffValue(loaded.defaultModel)} → ${formatDiffValue(current.defaultModel)}`);
+  }
+  if (loaded.activeModel !== current.activeModel) {
+    changes.push(`activeModel: ${formatDiffValue(loaded.activeModel)} → ${formatDiffValue(current.activeModel)}`);
+  }
+  const maxProviders = Math.max(loaded.providers.length, current.providers.length);
+  for (let index = 0; index < maxProviders; index++) {
+    const loadedProvider = loaded.providers[index];
+    const currentProvider = current.providers[index];
+    if (!loadedProvider || !currentProvider) {
+      changes.push(`providers[${index}]: ${loadedProvider ? "removed" : "added"}`);
+      continue;
+    }
+    const providerChanges: string[] = [];
+    const keys = new Set([...Object.keys(loadedProvider), ...Object.keys(currentProvider)] as Array<keyof ProviderConfig>);
+    for (const key of keys) {
+      if (loadedProvider[key] !== currentProvider[key]) {
+        providerChanges.push(`${String(key)}: ${formatDiffValue(loadedProvider[key])} → ${formatDiffValue(currentProvider[key])}`);
+      }
+    }
+    if (providerChanges.length > 0) {
+      changes.push(`providers[${index}]: ${providerChanges.join("; ")}`);
+    }
+  }
+  return changes.join(" | ") || "configuration changed";
+}
