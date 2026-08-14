@@ -376,3 +376,47 @@ mod safe_env_subset_tests {
         }
     }
 }
+
+/// Windows canonicalize() 返回 verbatim 路径（`\\?\` 前缀），展示层必须去掉。
+/// 纯字符串逻辑，跨平台可测。
+#[cfg(test)]
+mod normalize_display_path_tests {
+    use super::super::paths::strip_verbatim_prefix;
+    use super::super::normalize_display_path;
+    use std::path::Path;
+
+    #[test]
+    fn strips_drive_verbatim_prefix() {
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\D:\码云专用同步文件夹\dtcloud_code").as_deref(),
+            Some(r"D:\码云专用同步文件夹\dtcloud_code")
+        );
+    }
+
+    #[test]
+    fn strips_unc_verbatim_prefix_to_unc() {
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\svr\share\dir").as_deref(),
+            Some(r"\\svr\share\dir")
+        );
+    }
+
+    #[test]
+    fn leaves_plain_paths_untouched() {
+        assert_eq!(strip_verbatim_prefix(r"D:\plain\path"), None);
+        assert_eq!(strip_verbatim_prefix("/home/user/proj"), None);
+        assert_eq!(strip_verbatim_prefix(r"\\svr\share"), None);
+        // 前缀必须是完整 `\\?\`，`\\?` 单独出现不算。
+        assert_eq!(strip_verbatim_prefix(r"D:\?weird"), None);
+    }
+
+    #[test]
+    fn normalize_display_path_round_trips_through_path() {
+        let verbatim = Path::new(r"\\?\D:\码云专用同步文件夹\dtcloud_code");
+        assert_eq!(normalize_display_path(verbatim), r"D:\码云专用同步文件夹\dtcloud_code");
+        assert_eq!(
+            normalize_display_path(Path::new("/home/user/proj")),
+            "/home/user/proj"
+        );
+    }
+}

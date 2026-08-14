@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Resolve the user's home directory across platforms.
 ///
@@ -75,4 +75,33 @@ pub fn dtcloud_data_dir_or_temp() -> PathBuf {
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     std::env::temp_dir().join(format!("dtcloud-code-{user}"))
+}
+
+/// Strip a Windows verbatim path prefix from a display string.
+///
+/// Windows 上 `std::fs::canonicalize` 基于 `GetFinalPathNameByHandleW`，会返回
+/// `\\?\` 前缀的 verbatim 路径；若随后把它 `set_current_dir`，进程 CWD 也带上
+/// 前缀，`current_dir()` 读出来同样带。直接把这种路径拼进 UI（状态栏 / 文件
+/// 树 / toast）会显示成 `\\?\D:\...` 的怪路径。此函数只在展示层去掉前缀，
+/// 不做任何路径语义归一：`\\?\C:\a` → `C:\a`，`\\?\UNC\svr\share` → `\\svr\share`。
+///
+/// 返回 `None` 表示没有 verbatim 前缀（Unix 路径、普通 Windows 路径均如此），
+/// 调用方应原样展示。
+pub(super) fn strip_verbatim_prefix(s: &str) -> Option<String> {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{rest}"));
+    }
+    s.strip_prefix(r"\\?\").map(str::to_owned)
+}
+
+/// Normalize a path for display: strip the Windows `\\?\` verbatim prefix
+/// (see [`strip_verbatim_prefix`]). On non-Windows platforms this is the
+/// identity over `path.display()`.
+///
+/// 所有要展示给用户的路径（状态栏工作目录、资源管理器根、切换目录的返回
+/// 信息等）都应经此函数，避免 canonicalize 后的 verbatim 路径泄漏到 UI。
+#[must_use]
+pub fn normalize_display_path(path: &Path) -> String {
+    let s = path.display().to_string();
+    strip_verbatim_prefix(&s).unwrap_or(s)
 }

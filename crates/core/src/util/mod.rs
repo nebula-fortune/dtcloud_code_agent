@@ -17,7 +17,7 @@ mod redact;
 pub use atomic::{atomic_write, atomic_write_with_mode};
 pub use base64::base64_encode;
 pub use env::safe_env_subset;
-pub use paths::{dtcloud_data_dir, dtcloud_data_dir_or_temp, home_dir};
+pub use paths::{dtcloud_data_dir, dtcloud_data_dir_or_temp, home_dir, normalize_display_path};
 pub use redact::redact_secrets;
 
 /// Test-only: serialize tests that must mutate the process-global cwd via
