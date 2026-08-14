@@ -91,6 +91,8 @@ export function InputArea({
   const activeReference = useMemo(() => activeFileReference(text, cursor), [cursor, text]);
   const referencedFiles = useMemo(() => fileReferencesIn(text), [text]);
   const language = i18n.language === "en-US" ? "en-US" : "zh-CN";
+  /** 文件引用建议列表是否可见（渲染条件与 combobox aria-expanded 共用）。 */
+  const fileSuggestionsVisible = activeReference !== null && fileCandidates.length > 0;
 
   // 用翻译后的描述做匹配，中英输入都能命中命令。
   const filteredCommands = useMemo(() => {
@@ -313,10 +315,11 @@ export function InputArea({
       }`}
     >
       {showCommands && (
-        <div ref={commandListRef} className="command-suggestions" role="listbox" aria-label={t("chat.input.commands")}>
+        <div ref={commandListRef} id="chat-command-listbox" className="command-suggestions" role="listbox" aria-label={t("chat.input.commands")}>
           {filteredCommands.map((command, index) => (
             <button
               key={command.name}
+              id={`chat-command-option-${index}`}
               type="button"
               role="option"
               aria-selected={index === selectedCommand}
@@ -329,11 +332,12 @@ export function InputArea({
           ))}
         </div>
       )}
-      {activeReference && fileCandidates.length > 0 && (
-        <div className="command-suggestions file-suggestions" role="listbox" aria-label={t("chat.input.referenceListAria")}>
+      {fileSuggestionsVisible && (
+        <div id="chat-file-listbox" className="command-suggestions file-suggestions" role="listbox" aria-label={t("chat.input.referenceListAria")}>
           {fileCandidates.map((path, index) => (
             <button
               key={path}
+              id={`chat-file-option-${index}`}
               type="button"
               role="option"
               aria-selected={index === selectedFile}
@@ -367,8 +371,9 @@ export function InputArea({
             onClick={() => setAttachment(null)}
             className="text-content-3 hover:text-danger shrink-0"
             title={t("chat.input.removeAttachment")}
+            aria-label={t("chat.input.removeAttachment")}
           >
-            ✕
+            <Icon name="close" size={13} />
           </button>
         </div>
       )}
@@ -419,6 +424,23 @@ export function InputArea({
           onClick={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
           onKeyUp={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
           onKeyDown={handleKeyDown}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={showCommands || fileSuggestionsVisible}
+          aria-controls={
+            showCommands
+              ? "chat-command-listbox"
+              : fileSuggestionsVisible
+                ? "chat-file-listbox"
+                : undefined
+          }
+          aria-activedescendant={
+            showCommands
+              ? `chat-command-option-${selectedCommand}`
+              : fileSuggestionsVisible
+                ? `chat-file-option-${selectedFile}`
+                : undefined
+          }
           placeholder={
             connected
               ? streaming

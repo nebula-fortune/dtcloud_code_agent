@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
 
 interface TextInputDialogProps {
   title: string;
@@ -29,43 +30,21 @@ export function TextInputDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(busy);
   const onCancelRef = useRef(onCancel);
-  const previousFocusRef = useRef<HTMLElement | null>(
-    typeof document === "undefined" ? null : document.activeElement as HTMLElement | null,
-  );
   const titleId = useId();
   const inputId = useId();
   const errorId = useId();
   busyRef.current = busy;
   onCancelRef.current = onCancel;
 
+  useFocusTrap(dialogRef, {
+    onEscape: () => {
+      if (!busyRef.current) onCancelRef.current();
+    },
+  });
+
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
-    const previousFocus = previousFocusRef.current;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busyRef.current) {
-        event.preventDefault();
-        onCancelRef.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled)");
-      if (!focusable?.length) return;
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      previousFocus?.focus();
-    };
   }, []);
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -83,7 +62,7 @@ export function TextInputDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]" role="presentation">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]">
       <div
         ref={dialogRef}
         role="dialog"
@@ -118,7 +97,7 @@ export function TextInputDialog({
             {error && <p id={errorId} role="alert" className="mt-2 text-xs text-danger">{error}</p>}
           </div>
           <div className="flex justify-end gap-2 border-t border-border bg-base/40 px-4 py-3">
-            <button type="button" disabled={busy} onClick={onCancel} className="h-8 rounded border border-border px-3 text-xs font-medium text-content-2 hover:bg-surface-2 disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={onCancel} className="h-8 rounded border border-border px-3 text-xs font-medium text-content-2 hover:bg-surface-2 hover:text-content disabled:opacity-50">
               {t("common.cancel")}
             </button>
             <button type="submit" disabled={busy || !value.trim()} className="flex h-8 min-w-16 items-center justify-center gap-2 rounded bg-primary px-3 text-xs font-semibold text-white disabled:opacity-50">

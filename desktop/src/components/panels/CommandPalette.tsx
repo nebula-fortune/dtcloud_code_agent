@@ -13,13 +13,14 @@ interface CommandPaletteProps {
   onCommand?: (cmd: AppCommand) => void;
 }
 
-export type AppCommand = "save" | "search" | "terminal" | "git";
+export type AppCommand = "save" | "search" | "terminal" | "git" | "shortcuts";
 
 const COMMANDS = [
-  { id: "save", labelKey: "commandPalette.save", icon: "save" as const },
-  { id: "search", labelKey: "commandPalette.globalSearch", icon: "search" as const },
-  { id: "terminal", labelKey: "commandPalette.openTerminal", icon: "terminal" as const },
-  { id: "git", labelKey: "commandPalette.gitPanel", icon: "git" as const },
+  { id: "save", labelKey: "commandPalette.save", icon: "save" as const, shortcut: "Ctrl+S" },
+  { id: "search", labelKey: "commandPalette.globalSearch", icon: "search" as const, shortcut: "" },
+  { id: "terminal", labelKey: "commandPalette.openTerminal", icon: "terminal" as const, shortcut: "Ctrl+J" },
+  { id: "git", labelKey: "commandPalette.gitPanel", icon: "git" as const, shortcut: "" },
+  { id: "shortcuts", labelKey: "commandPalette.keyboardShortcuts", icon: "helpCircle" as const, shortcut: "" },
 ] as const;
 
 export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }: CommandPaletteProps) {
@@ -270,6 +271,9 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   {i === selectedIdx && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-primary" />}
                   <Icon name={cmd.icon} size={15} className={i === selectedIdx ? "text-primary" : "text-muted"} />
                   <span className="font-medium">{t(cmd.labelKey)}</span>
+                  {cmd.shortcut && (
+                    <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">{cmd.shortcut}</kbd>
+                  )}
                 </button>
               ))}
           {!loadingFiles && fileSearchError && mode === "file" && (

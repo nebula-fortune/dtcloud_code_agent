@@ -21,7 +21,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       {/* Sidebar toggle (mirrors Ctrl+B) — gives mouse users a visible entry point. */}
       <button
         onClick={onToggleSidebar}
-        title={t("titleBar.toggleSidebar")}
+        title={`${t("titleBar.toggleSidebar")} (Ctrl+B)`}
         aria-label={t("titleBar.toggleSidebarState")}
         aria-pressed={sidebarVisible}
         className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
@@ -92,7 +92,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       <button
         onClick={onThemeToggle}
         className="ml-auto grid h-8 w-8 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
-        title={t("titleBar.toggleTheme")}
+        title={`${t("titleBar.toggleTheme")} (Ctrl+T)`}
         aria-label={t("titleBar.toggleTheme")}
       >
         <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />

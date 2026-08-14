@@ -108,7 +108,7 @@ export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCom
         >
           <Icon name="search" size={15} />
           <span className="truncate">{t("app.commandHint")}</span>
-          <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px]">Ctrl K</kbd>
+          <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px]">Ctrl P</kbd>
         </button>
       )}
 

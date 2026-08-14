@@ -67,11 +67,13 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
         // Visual ack: swap the label briefly so the user gets feedback.
         // The `.copied` CSS class also changes the border colour.
         const original = btn.textContent;
-        btn.textContent = "✓";
+        btn.textContent = t("markdown.copied");
         btn.classList.add("copied");
+        btn.setAttribute("aria-label", t("markdown.copied"));
         setTimeout(() => {
           btn.textContent = original;
           btn.classList.remove("copied");
+          btn.setAttribute("aria-label", t("markdown.copyCode"));
         }, 1500);
       } catch (err) {
         console.error("clipboard write failed:", err);
@@ -79,7 +81,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
     };
     el.addEventListener("click", onClick);
     return () => el.removeEventListener("click", onClick);
-  }, [message.content]); // re-bind on content change (bubble re-mounts naturally)
+  }, [message.content, t]); // re-bind on content change (bubble re-mounts naturally)
 
   // 整条消息的复制:抄原始 content(markdown 源码,不是渲染后的 HTML)。
   // 与代码块上的 .md-code-copy 共存,后者只抄单段代码。

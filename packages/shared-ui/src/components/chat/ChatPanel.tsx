@@ -212,7 +212,7 @@ export function ChatPanel({
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-4">
             {/* 当前 turn 的统一状态；终态保留到下一轮开始。 */}
             {turnStatus && (
-              <div className="flex items-center gap-2 text-xs text-content-4 px-1">
+              <div className="flex items-center gap-2 text-xs text-content-4 px-1" aria-live="polite">
                 <span
                   className={`inline-block w-2 h-2 rounded-full ${streaming ? "animate-pulse" : ""}`}
                   style={{
@@ -223,12 +223,19 @@ export function ChatPanel({
                         : activeTool ? "var(--color-warning)" : "var(--color-success)",
                   }}
                 />
-                <span className={activeTool ? "text-content-2" : ""}>
-                  {streaming && activeTool
-                    ? `🔧 ${activeTool.name} · ${formatElapsed(Math.max(0, Math.floor((Date.now() - activeTool.startedAt) / 1000)))}`
-                    : streaming
-                      ? t("chat.thinking", { time: formatElapsed(elapsed) })
-                      : t(`chat.turnStatus.${turnStatus}`, { time: formatElapsed(elapsed) })}
+                <span className={`inline-flex items-center gap-1.5 ${activeTool ? "text-content-2" : ""}`}>
+                  {streaming && activeTool ? (
+                    <>
+                      {/* 状态点颜色只是辅助，文本+图标是状态的主载体。 */}
+                      <Icon name="tools" size={12} className="shrink-0" />
+                      <span className="sr-only">{t("chat.streaming.running")}</span>
+                      {`${activeTool.name} · ${formatElapsed(Math.max(0, Math.floor((Date.now() - activeTool.startedAt) / 1000)))}`}
+                    </>
+                  ) : streaming ? (
+                    t("chat.thinking", { time: formatElapsed(elapsed) })
+                  ) : (
+                    t(`chat.turnStatus.${turnStatus}`, { time: formatElapsed(elapsed) })
+                  )}
                 </span>
                 {turnStatus === "failed" && (
                   <button

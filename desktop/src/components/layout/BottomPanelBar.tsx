@@ -38,6 +38,7 @@ export function BottomPanelBar({ activeTab, onSelect, onClose }: BottomPanelBarP
               role="tab"
               aria-selected={active}
               onClick={() => onSelect(tab.id)}
+              title={tab.id === "terminal" ? `${t(tab.labelKey)} (Ctrl+J)` : t(tab.labelKey)}
               className={`relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium transition-colors ${
                 active ? "text-content" : "text-muted hover:bg-surface-3 hover:text-content"
               }`}

@@ -49,7 +49,7 @@ describe("InputArea file context", () => {
       />,
     );
 
-    expect(screen.getByRole("textbox")).toHaveValue("请查看文件 @src/App.tsx " );
+    expect(screen.getByRole("combobox")).toHaveValue("请查看文件 @src/App.tsx " );
   });
 
   it("shows invalid attachment feedback inline", () => {
@@ -98,7 +98,7 @@ describe("InputArea file context", () => {
     expect(screen.queryByText("screen.png")).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { files: [image] } });
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "describe it" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "describe it" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     expect(onSend).toHaveBeenCalledWith("data:image/png;base64,cGl4ZWw=\n\ndescribe it");
     expect(screen.queryByText("screen.png")).not.toBeInTheDocument();
@@ -122,14 +122,14 @@ describe("InputArea file context", () => {
   it("explains why input is disabled while disconnected", () => {
     renderInput({ connected: false });
 
-    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByRole("combobox")).toBeDisabled();
     expect(screen.getByPlaceholderText("连接本地服务后即可开始对话")).toBeInTheDocument();
   });
 
   it("keeps the textarea enabled while streaming and shows the queue placeholder", () => {
     renderInput({ streaming: true, connected: true, queuedCount: 2 });
 
-    const textarea = screen.getByRole("textbox");
+    const textarea = screen.getByRole("combobox");
     expect(textarea).not.toBeDisabled();
     expect(textarea).toHaveAttribute("placeholder", "回答生成中，Enter 将消息加入队列");
     expect(screen.getByRole("button", { name: "停止生成" })).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe("InputArea file context", () => {
     const onSend = vi.fn();
     renderInput({ onSend, streaming: true, connected: true });
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "follow up" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "follow up" } });
     fireEvent.click(screen.getByRole("button", { name: "加入队列" }));
 
     expect(onSend).toHaveBeenCalledWith("follow up");
@@ -150,7 +150,7 @@ describe("InputArea file context", () => {
 
   it("discovers only WebUI-supported slash commands", () => {
     renderInput();
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "/" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "/" } });
 
     expect(screen.getByRole("listbox", { name: "可用斜杠命令" })).toBeInTheDocument();
     expect(screen.getByText("/clear")).toBeInTheDocument();

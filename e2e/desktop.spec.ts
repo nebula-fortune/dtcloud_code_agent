@@ -31,14 +31,14 @@ test("opens a project, edits a file, saves it, and confirms deletion", async ({ 
 
   await page.getByRole("treeitem", { name: /README\.md/ }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "删除" }).click();
-  const dialog = page.getByRole("alertdialog");
+  const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("README.md");
   await dialog.getByRole("button", { name: "确定" }).click();
   await expect.poll(async () => (await tauriCalls(page)).some((call) => call.cmd === "delete_file")).toBe(true);
 });
 
 test("queues a second AI request and switches theme", async ({ page }) => {
-  const input = page.getByRole("textbox");
+  const input = page.getByRole("combobox");
   await input.fill("检查当前项目");
   await page.getByRole("button", { name: "发送消息" }).click();
   await expect(input).toHaveAttribute("placeholder", /回答生成中/);

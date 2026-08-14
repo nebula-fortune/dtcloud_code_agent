@@ -66,7 +66,8 @@
     "categorySession": "Session",
     "categoryView": "View",
     "categoryAppearance": "Appearance",
-    "categoryGeneral": "General"
+    "categoryGeneral": "General",
+    "keyboardShortcuts": "Keyboard shortcuts"
   },
   "sidebarPanel": {
     "loading": "Loading…",
@@ -154,5 +155,9 @@
     "metricAverage": "Average {{value}}",
     "metricCount": "{{value}} attempts",
     "metricPercentiles": "P50 {{p50}} · P95 {{p95}}"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "closeOrCollapse": "Close panel / collapse sidebar"
   }
 }

@@ -21,7 +21,7 @@ test("supports command navigation, queued requests, and persistent themes", asyn
   await expect(palette).toBeVisible();
   await palette.getByLabel("关闭命令面板").click();
 
-  const input = page.getByRole("textbox");
+  const input = page.getByRole("combobox");
   await input.fill("分析项目结构");
   await input.press("Enter");
   await expect(input).toHaveAttribute("placeholder", "回答生成中，Enter 将消息加入队列");
@@ -113,7 +113,7 @@ test("announces service failures accessibly", async ({ page }) => {
 });
 
 test("records app readiness and first-token performance", async ({ page }) => {
-  const input = page.getByRole("textbox");
+  const input = page.getByRole("combobox");
   await input.fill("测量响应性能");
   await input.press("Enter");
   await expect(page.getByText("已完成检查")).toBeVisible();

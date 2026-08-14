@@ -337,7 +337,7 @@ export function FileExplorer({ onFileOpen, onFileIntent }: FileExplorerProps) {
           ) : (
             <>
               <span className="w-3.5 shrink-0" />
-              <span className="shrink-0">{getFileIcon(node.name, false)}</span>
+              <Icon name={getFileIcon(node.name, false)} size={16} className="text-muted shrink-0" />
             </>
           )}
           <span className="truncate text-content-2">{node.name}</span>

@@ -213,7 +213,10 @@ pub fn save_clipboard_image(data: &[u8]) -> Result<String> {
 fn save_clipboard_image_to(base: &std::path::Path, data: &[u8]) -> Result<String> {
     let dir = base.join(".dtcloud-code").join("images");
     std::fs::create_dir_all(&dir).map_err(|e| {
-        dtcloud_code_core::error::CoreError::ToolError(format!("create {} failed: {e}", dir.display()))
+        dtcloud_code_core::error::CoreError::ToolError(format!(
+            "create {} failed: {e}",
+            dir.display()
+        ))
     })?;
 
     let timestamp = std::time::SystemTime::now()
@@ -236,7 +239,10 @@ fn save_clipboard_image_to(base: &std::path::Path, data: &[u8]) -> Result<String
     let filename = format!("clipboard_{timestamp}.{ext}");
     let path = dir.join(&filename);
     std::fs::write(&path, data).map_err(|e| {
-        dtcloud_code_core::error::CoreError::ToolError(format!("write {} failed: {e}", path.display()))
+        dtcloud_code_core::error::CoreError::ToolError(format!(
+            "write {} failed: {e}",
+            path.display()
+        ))
     })?;
 
     Ok(path.to_string_lossy().into_owned())

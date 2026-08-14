@@ -4,17 +4,23 @@ import { getFileIcon, getLanguage, formatTime, truncate, formatError, parseComma
 describe("utils", () => {
   describe("getFileIcon", () => {
     it("目录返回文件夹图标", () => {
-      expect(getFileIcon("any", true)).toBe("📁");
+      expect(getFileIcon("any", true)).toBe("folder");
     });
 
-    it("按扩展名返回对应图标", () => {
-      expect(getFileIcon("main.py", false)).toBe("🐍");
-      expect(getFileIcon("main.rs", false)).toBe("🦀");
-      expect(getFileIcon("readme.md", false)).toBe("📝");
+    it("代码扩展名返回 fileCode 图标", () => {
+      expect(getFileIcon("main.py", false)).toBe("fileCode");
+      expect(getFileIcon("main.rs", false)).toBe("fileCode");
+      expect(getFileIcon("app.tsx", false)).toBe("fileCode");
+    });
+
+    it("文档/配置扩展名返回 fileText 图标", () => {
+      expect(getFileIcon("readme.md", false)).toBe("fileText");
+      expect(getFileIcon("package.json", false)).toBe("fileText");
+      expect(getFileIcon("cargo.toml", false)).toBe("fileText");
     });
 
     it("未知扩展名返回默认文件图标", () => {
-      expect(getFileIcon("file.unknownext", false)).toBe("📄");
+      expect(getFileIcon("file.unknownext", false)).toBe("file");
     });
   });
 

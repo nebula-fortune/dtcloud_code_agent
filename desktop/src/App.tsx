@@ -6,6 +6,7 @@ import { ToastProvider } from "./components/common/Toast";
 import { useToast } from "./components/common/useToast";
 import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
 import { UnsavedChangesDialog, type UnsavedChangesResult } from "./components/common/UnsavedChangesDialog";
+import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
@@ -124,6 +125,7 @@ function AppContent() {
   const [revealPosition, setRevealPosition] = useState<{ path: string; line: number; column: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<"file" | "command">("file");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pendingClosePath, setPendingClosePath] = useState<string | null>(null);
   const [savingBeforeClose, setSavingBeforeClose] = useState(false);
 
@@ -263,6 +265,10 @@ function AppContent() {
     }
     if (command === "search" || command === "git") {
       setActiveSidebar(command);
+      return;
+    }
+    if (command === "shortcuts") {
+      setShortcutsOpen(true);
       return;
     }
     if (command === "terminal") {
@@ -514,6 +520,7 @@ function AppContent() {
             onResult={handleUnsavedResult}
           />
         )}
+        {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       </div>
     </ErrorBoundary>
   );

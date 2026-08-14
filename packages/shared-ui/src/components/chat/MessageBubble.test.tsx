@@ -38,6 +38,17 @@ describe("MessageBubble", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("const a = 1;"));
   });
 
+  it("swaps the code-copy label to translated feedback instead of a glyph", async () => {
+    stubClipboard();
+    render(<MessageBubble message={assistantMessage("```\nconst a = 1;\n```")} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "复制代码" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "已复制" })).toHaveTextContent("已复制"),
+    );
+  });
+
   it("copies the whole message from the action button and shows feedback", async () => {
     const writeText = stubClipboard();
     render(<MessageBubble message={assistantMessage("**原文** 内容")} />);

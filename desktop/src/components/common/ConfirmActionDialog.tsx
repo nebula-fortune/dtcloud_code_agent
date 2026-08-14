@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
 
 interface ConfirmActionDialogProps {
   title: string;
@@ -28,38 +29,17 @@ export function ConfirmActionDialog({
   cancelRef.current = onCancel;
   busyRef.current = busy;
 
-  useEffect(() => {
-    const previousFocus = document.activeElement as HTMLElement | null;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busyRef.current) {
-        event.preventDefault();
-        cancelRef.current();
-      }
-      if (event.key !== "Tab") return;
-      const buttons = dialogRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
-      if (!buttons?.length) return;
-      const first = buttons[0]!;
-      const last = buttons[buttons.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      previousFocus?.focus();
-    };
-  }, []);
+  useFocusTrap(dialogRef, {
+    onEscape: () => {
+      if (!busyRef.current) cancelRef.current();
+    },
+  });
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]" role="presentation">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]">
       <div
         ref={dialogRef}
-        role="alertdialog"
+        role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-action-title"
         aria-describedby="confirm-action-description"

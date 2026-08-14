@@ -83,7 +83,7 @@ describe("DiffPanel", () => {
     await waitFor(() => expect(tauriGitStage).toHaveBeenCalledWith(["src/agent.rs"]));
 
     fireEvent.click(screen.getByRole("button", { name: "diff.discardFile" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("src/agent.rs");
+    expect(screen.getByRole("dialog")).toHaveTextContent("src/agent.rs");
     fireEvent.click(screen.getByRole("button", { name: "diff.confirmDiscard" }));
     await waitFor(() => expect(tauriGitDiscard).toHaveBeenCalledWith(["src/agent.rs"]));
   });
