@@ -1,18 +1,4 @@
-export interface Message {
-  role: "user" | "assistant" | "tool";
-  content: string;
-  id: string;
-}
-
-export interface ToolAnnotation {
-  id: string;
-  label: string;
-  type: "call" | "result";
-  success?: boolean;
-  startedAt?: number;
-  durationMs?: number;
-  summary?: string;
-}
+export type { Message, ToolAnnotation } from "@dtcloud/shared-ui/types/chat";
 
 export type { TurnCommand, TurnSummary } from "@dtcloud/shared-ui/types/turn";
 

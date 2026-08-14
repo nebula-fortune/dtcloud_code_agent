@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "../common/Icons";
-import { useTheme } from "../../hooks/useTheme";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
 import {
   windowMinimize,
   windowToggleMaximize,
@@ -23,7 +23,7 @@ interface TitleBarProps {
 
 export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCommandPalette }: TitleBarProps) {
   const { t } = useTranslation();
-  const { theme, toggleTheme } = useTheme();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const [projectName, setProjectName] = useState("");
   const [currentModel, setCurrentModel] = useState(model || "");
 
@@ -120,7 +120,7 @@ export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCom
           title={t("titleBar.toggleTheme")}
           aria-label={t("titleBar.toggleTheme")}
         >
-          <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
+          <Icon name={resolvedTheme === "dark" ? "sun" : "moon"} size={18} />
         </button>
 
         <div className="ml-1 flex items-center border-l border-border pl-1">

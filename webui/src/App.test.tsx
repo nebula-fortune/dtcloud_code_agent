@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("./hooks/useTheme", () => ({
+vi.mock("@dtcloud/shared-ui/hooks/useTheme", () => ({
   useTheme: () => ({ theme: "dark", toggleTheme: mocks.toggleTheme }),
 }));
 vi.mock("./hooks/useSession", () => ({

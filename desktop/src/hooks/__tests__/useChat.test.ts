@@ -109,7 +109,7 @@ describe("useChat - 流式消息合并", () => {
 
     // 模拟后端推送 text 片段
     expect(capturedChatHandler).not.toBeNull();
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "text", data: "Hello " });
       capturedChatHandler!({ event_type: "text", data: "World" });
     });
@@ -122,7 +122,7 @@ describe("useChat - 流式消息合并", () => {
     expect(result.current.streaming).toBe(true);
 
     // 推送 done
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "done", data: "" });
     });
     expect(result.current.streaming).toBe(false);
@@ -150,7 +150,7 @@ describe("useChat - 流式消息合并", () => {
       files_changed: ["src/agent.rs"],
       commands: [{ command: "cargo test -p core", success: true, is_test: true }],
     };
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "turn_summary", data: JSON.stringify(summary) });
       capturedChatHandler!({ event_type: "done", data: "" });
     });
@@ -164,7 +164,7 @@ describe("useChat - 流式消息合并", () => {
     await act(async () => {
       await result.current.send("hi");
     });
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "error", data: "boom" });
     });
     expect(result.current.streaming).toBe(false);
@@ -179,7 +179,7 @@ describe("useChat - 流式消息合并", () => {
     await act(async () => {
       await result.current.send("run");
     });
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "tool_call", data: JSON.stringify({ id: "call-error", name: "shell" }) });
       capturedChatHandler!({ event_type: "error", data: "connection lost" });
     });
@@ -198,10 +198,10 @@ describe("useChat - 流式消息合并", () => {
     await act(async () => {
       await result.current.send("检查失败原因");
     });
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "error", data: "temporary failure" });
     });
-    act(() => {
+    await act(async () => {
       result.current.retryLastTurn();
       result.current.retryLastTurn();
     });
@@ -220,7 +220,7 @@ describe("useChat - 流式消息合并", () => {
       await result.current.send("运行测试");
     });
     now.mockReturnValueOnce(2_500);
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "tool_call", data: JSON.stringify({ id: "call-1", name: "shell" }) });
     });
     expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
@@ -231,7 +231,7 @@ describe("useChat - 流式消息合并", () => {
     })]);
 
     now.mockReturnValueOnce(4_000);
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({
         event_type: "tool_result",
         data: JSON.stringify({ id: "call-1", name: "shell", success: false, summary: "测试失败" }),
@@ -246,7 +246,7 @@ describe("useChat - 流式消息合并", () => {
       summary: "测试失败",
     }));
 
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "done", data: "" });
     });
     expect(result.current.toolAnnotations).toHaveLength(1);
@@ -296,7 +296,7 @@ describe("useChat - stop 保存部分输出", () => {
     await act(async () => {
       await result.current.send("写一段代码");
     });
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "text", data: "部分代码" });
     });
 
@@ -342,7 +342,7 @@ describe("useChat - 连续消息队列", () => {
     expect(chatSendMock).toHaveBeenCalledTimes(1);
     expect(result.current.pendingQueue).toEqual(["第二条", "第三条"]);
 
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "done", data: "" });
     });
 
@@ -372,7 +372,7 @@ describe("useChat - 连续消息队列", () => {
       await result.current.send("/help");
       await result.current.send("命令后的任务");
     });
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "done", data: "" });
     });
 
@@ -391,7 +391,7 @@ describe("useChat - Plan 到 Build 交接", () => {
 
     expect(workspaceFingerprintMock).toHaveBeenCalledTimes(1);
     expect(chatSendMock).toHaveBeenCalledWith("设计登录流程", "plan", undefined);
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "text", data: "## 方案\n修改登录模块" });
       capturedChatHandler!({ event_type: "done", data: "" });
     });
@@ -409,7 +409,7 @@ describe("useChat - Plan 到 Build 交接", () => {
     await act(async () => {
       await result.current.send("设计登录流程");
     });
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "text", data: "计划内容" });
       capturedChatHandler!({ event_type: "done", data: "" });
     });
@@ -430,7 +430,7 @@ describe("useChat - Plan 到 Build 交接", () => {
     await act(async () => {
       await result.current.send("设计登录流程");
     });
-    act(() => {
+    await act(async () => {
       capturedChatHandler!({ event_type: "text", data: "计划内容" });
       capturedChatHandler!({ event_type: "done", data: "" });
     });

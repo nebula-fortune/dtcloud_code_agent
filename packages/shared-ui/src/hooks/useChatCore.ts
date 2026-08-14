@@ -1,0 +1,704 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isTurnActive, type TurnStatus, type TurnSummary } from "../types/turn";
+import { useElapsedTimer } from "./useElapsedTimer";
+import { createChatPerformanceTracker } from "../lib/chatPerformance";
+import {
+  applyToolCall,
+  applyToolResult,
+  settleRunningAnnotations,
+} from "../lib/chatAnnotations";
+import type {
+  ChatTransport,
+  Message,
+  ToolAnnotation,
+  ToolEventData,
+} from "../types/chat";
+
+/**
+ * Streaming performance contract
+ * ------------------------------
+ * Without throttling, a single long stream triggers N `setStreamingContent`
+ * calls — each forces the chat panel to re-render and re-run markdown
+ * rendering over the *entire* accumulated text. That is O(N²) in the chunk
+ * count and pegs the main thread on every provider delta.
+ *
+ * Fix: coalesce deltas via `requestAnimationFrame`. The hook buffers
+ * incoming chunks in a ref and flushes them at most once per frame (≈16ms
+ * at 60Hz). Downstream panels render the buffered text as *escaped plain
+ * text* during streaming (no markdown parsing) and only apply markdown once
+ * the stream is finalized.
+ *
+ * The same contract covers `reasoning` deltas: they accumulate into a ref
+ * and share the text path's animation frame, so a long reasoning stream
+ * also costs ≤1 `setReasoning` per frame instead of one per chunk.
+ */
+
+/** 端内文案/格式化注入点：两端 i18n key 与错误格式不同，由薄壳提供。 */
+export interface ChatCoreText {
+  /** 错误事件/异常落库为 assistant 消息时的文案。 */
+  formatErrorMessage: (detail: string) => string;
+  /** catch 到的异常 → 可读字符串（webui: String(e)；desktop: formatError）。 */
+  describeError: (error: unknown) => string;
+  /** stop 落库部分输出时追加的取消标记（含前导换行）。 */
+  cancelledSuffix: () => string;
+  /** turn 因取消/中断结束时，未完结工具的摘要。 */
+  cancelled?: () => string;
+  /** done 时仍未完结工具的摘要（仅 settleToolsOnDone）。 */
+  toolIncomplete?: () => string;
+  /** 响应流无终止事件时的提示。 */
+  streamInterrupted?: () => string;
+  /** 旧负载缺 name 时的兜底标签（desktop）。 */
+  toolCallLabel?: () => string;
+  toolResultLabel?: () => string;
+  /** result 事件摘要来源（分叉：webui 归纳 result 文本；desktop 取 payload.summary）。 */
+  toolResultSummary?: (data: ToolEventData) => string | undefined;
+  /** settle 未完结工具前对摘要做归一化（webui 单行截断；desktop 原样）。 */
+  settleSummary?: (summary: string) => string;
+}
+
+/**
+ * 两端已确认的行为分叉开关，全部默认贴近 webui 之外的"最小行为"。
+ * 每个开关对应一处真实分叉，见各字段注释；新增端前应先确认能否收敛。
+ */
+export interface ChatCoreBehavior {
+  /** done 时把未完结工具标记为失败（webui；desktop 保留 call 状态）。 */
+  settleToolsOnDone: boolean;
+  /** stop 时丢弃未完结工具而非标记失败（desktop；webui 标记失败）。 */
+  dropRunningToolsOnStop: boolean;
+  /** 工具注释按 rAF 合帧提交（webui 防 O(n²) 克隆风暴；desktop 逐事件即时提交）。 */
+  coalesceAnnotations: boolean;
+  /** 本地命令（不经过流）结束后也触发队列排空（desktop idleVersion；webui 无）。 */
+  drainAfterLocalCommands: boolean;
+  /** 卸载时通知后端取消在跑的 turn（webui；desktop 仅注销监听）。 */
+  cancelOnUnmount: boolean;
+  /** stop 落库时取未合帧的全量文本（desktop；webui 取最近已提交帧）。 */
+  captureUnflushedTextOnStop: boolean;
+  /** stop 时把缓冲中的 reasoning 同步落库（webui；desktop 直接丢弃）。 */
+  flushReasoningOnStop: boolean;
+  /**
+   * send 是否在 turn 结束时才 resolve（webui：SSE 拉流模型，send await 整个流；
+   * desktop：Tauri 推送模型，invoke 返回即 resolve，事件循环在后台任务里跑）。
+   */
+  awaitTurnCompletion: boolean;
+}
+
+/** 暴露给端特有拦截/预处理的写操作。 */
+export interface ChatCoreHelpers {
+  appendMessage: (role: Message["role"], content: string, idPrefix?: string) => void;
+  /** 清空本地会话状态（/clear）；不动后端。 */
+  resetConversation: () => void;
+}
+
+export interface PrepareMessageContext<TMeta> {
+  text: string;
+  trimmed: string;
+  meta?: TMeta;
+  helpers: ChatCoreHelpers;
+}
+
+export interface UseChatCoreOptions<TMeta = unknown> {
+  transport: ChatTransport<TMeta>;
+  /** webui 会话 id；desktop 省略（后端隐式单会话）。 */
+  sessionId?: string;
+  /** 性能埋点命名空间（两端分开统计）。 */
+  perfScope: string;
+  text: ChatCoreText;
+  behavior: ChatCoreBehavior;
+  /** 斜杠命令等本地拦截；返回 true 表示已处理、不进入大模型流程。 */
+  interceptCommand?: (trimmed: string, helpers: ChatCoreHelpers) => boolean | Promise<boolean>;
+  /**
+   * user 消息落库后、发起流之前的端内预处理（desktop: 上下文文件拼接 /
+   * 本地问答库拦截 / plan 指纹快照）。返回 null 表示本地已处理完毕、终止派发。
+   */
+  prepareMessage?: (ctx: PrepareMessageContext<TMeta>) => Promise<string | null>;
+  /** turn 正常结束（done）回调，拿到最终文本（desktop plan artifact）。 */
+  onTurnDone?: (finalText: string, meta?: TMeta) => void;
+  /** turn 失败回调；source 区分流内 error 事件与传输层异常。 */
+  onTurnFailed?: (error: string, meta: TMeta | undefined, source: "event" | "exception") => void;
+  /** stop 完成本地清理后回调（desktop plan applying → ready）。 */
+  onStop?: () => void;
+  /** retry 重发前改写存储的 meta（desktop 丢弃一次性 mode/指纹，回到当前 mode）。 */
+  retryMeta?: (meta: TMeta | undefined) => TMeta | undefined;
+}
+
+interface ActiveTool {
+  name: string;
+  startedAt: number;
+}
+
+function scheduleFrameCallback(idRef: { current: number | null }, flush: () => void) {
+  if (idRef.current !== null) return;
+  if (typeof requestAnimationFrame === "function") {
+    idRef.current = requestAnimationFrame(flush);
+  } else {
+    // SSR / 无 rAF 的测试环境：退化为宏任务。
+    idRef.current = setTimeout(flush, 16) as unknown as number;
+  }
+}
+
+function cancelFrameCallback(idRef: { current: number | null }) {
+  if (idRef.current === null) return;
+  if (typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(idRef.current);
+  } else {
+    clearTimeout(idRef.current);
+  }
+  idRef.current = null;
+}
+
+export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>) {
+  const { transport, sessionId, behavior } = options;
+  // options 薄壳每 render 重建（t 闭包等），用 ref 保证回调始终读最新值，
+  // 同时保持核心回调身份稳定，避免 drain 等 effect 被无谓重触发。
+  const optionsRef = useRef(options);
+  useEffect(() => {
+    optionsRef.current = options;
+  });
+
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [turnStatus, setTurnStatus] = useState<TurnStatus | null>(null);
+  const streaming = isTurnActive(turnStatus);
+  // `streamingContent` 是最近一帧提交的纯文本快照，每 rAF 最多更新一次。
+  // 与 `messages` 分开，避免流结束时把整段流回放进 React diff。
+  const [streamingContent, setStreamingContent] = useState("");
+  const [toolAnnotations, setToolAnnotations] = useState<ToolAnnotation[]>([]);
+  const [turnSummary, setTurnSummary] = useState<TurnSummary | null>(null);
+  const [reasoning, setReasoning] = useState("");
+  const { elapsed, startTimer, stopTimer, formatElapsed } = useElapsedTimer();
+  const abortRef = useRef<AbortController | null>(null);
+  const sidRef = useRef(sessionId);
+  sidRef.current = sessionId;
+  const msgId = useRef(0);
+  // rAF 合帧：pending 为上一帧以来累积的文本；committed 为最近一次提交的快照，
+  // 用于跳过无变化帧的 setState。
+  const pendingTextRef = useRef("");
+  const committedTextRef = useRef("");
+  const pendingReasoningRef = useRef("");
+  const committedReasoningRef = useRef("");
+  const rafIdRef = useRef<number | null>(null);
+  // 工具注释：ref 持有权威列表（事件循环内以 provider 速度写入），state 按
+  // behavior.coalesceAnnotations 决定每帧快照还是逐事件同步。
+  const annotationsRef = useRef<ToolAnnotation[]>([]);
+  const annotationsRafRef = useRef<number | null>(null);
+  // 活动工具：最后一次 tool_call 的 {name, startedAt}，由匹配 tool_result 清空。
+  const activeToolRef = useRef<ActiveTool | null>(null);
+  const [activeTool, _setActiveTool] = useState<ActiveTool | null>(null);
+  const activeToolRafRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
+
+  // streaming 期间提交的消息进 FIFO 队列，turn 结束（done/error/stop）后自动派发。
+  // pendingQueueRef 同步镜像 state，供 drain effect 在同一 commit 内读到最新队列。
+  const [pendingQueue, setPendingQueue] = useState<string[]>([]);
+  const pendingQueueRef = useRef<string[]>([]);
+  const [idleVersion, setIdleVersion] = useState(0);
+  // sendRef 让 drain effect 调用最新的 send 绑定，避免 send→setState→effect 回环。
+  const sendRef = useRef<(text: string, meta?: TMeta) => Promise<void>>(async () => {});
+  const lastRequestRef = useRef<{ text: string; meta?: TMeta } | null>(null);
+  // React state 更新是异步的，单独用 ref 防止同一事件循环内重复发起请求。
+  const dispatchingRef = useRef(false);
+  // 同步的"turn 进行中"标记：从派发落地（prepared 完成）到 finally 清理之间为 true，
+  // 让同一 tick 内随后的 send 走排队而不是依赖尚未生效的 streaming state。
+  const turnActiveRef = useRef(false);
+  const performanceTrackerRef = useRef(createChatPerformanceTracker(options.perfScope));
+
+  useEffect(() => {
+    pendingQueueRef.current = pendingQueue;
+  }, [pendingQueue]);
+
+  const nextMessageId = useCallback((prefix: string) => `${prefix}-${++msgId.current}`, []);
+
+  const appendMessage = useCallback(
+    (role: Message["role"], content: string, idPrefix = "a") => {
+      setMessages((prev) => [...prev, { role, content, id: nextMessageId(idPrefix) }]);
+    },
+    [nextMessageId],
+  );
+
+  // ── rAF 合帧 ──
+
+  const flushFrame = useCallback(() => {
+    rafIdRef.current = null;
+    // 竞态修复：卸载（如流式中点击 New Session）后已排队的 rAF 仍可能执行，
+    // 此时任何 setState 都必须 no-op。
+    if (!isMountedRef.current) return;
+    const pending = pendingTextRef.current;
+    if (pending !== committedTextRef.current) {
+      committedTextRef.current = pending;
+      setStreamingContent(pending);
+    }
+    const pendingReasoning = pendingReasoningRef.current;
+    if (pendingReasoning !== committedReasoningRef.current) {
+      committedReasoningRef.current = pendingReasoning;
+      setReasoning(pendingReasoning);
+    }
+  }, []);
+
+  const scheduleFrame = useCallback(() => {
+    scheduleFrameCallback(rafIdRef, flushFrame);
+  }, [flushFrame]);
+
+  /** text delta 合帧：同一帧内多个 chunk 合并成一次 setStreamingContent。 */
+  const scheduleFlush = useCallback((next: string) => {
+    pendingTextRef.current = next;
+    scheduleFrame();
+  }, [scheduleFrame]);
+
+  /** reasoning delta 与 text 共用同一帧。 */
+  const scheduleReasoningFlush = useCallback((next: string) => {
+    pendingReasoningRef.current = next;
+    scheduleFrame();
+  }, [scheduleFrame]);
+
+  /** 流终结路径（error/stop/中断）同步提交缓冲的 reasoning，避免滞留在 ref。 */
+  const flushReasoningSync = useCallback(() => {
+    const pending = pendingReasoningRef.current;
+    if (pending !== committedReasoningRef.current) {
+      committedReasoningRef.current = pending;
+      setReasoning(pending);
+    }
+  }, []);
+
+  const resetStreamingBuffers = useCallback(() => {
+    pendingTextRef.current = "";
+    committedTextRef.current = "";
+    pendingReasoningRef.current = "";
+    committedReasoningRef.current = "";
+    cancelFrameCallback(rafIdRef);
+  }, []);
+
+  // ── 工具注释提交 ──
+
+  const scheduleAnnotationsCommit = useCallback(() => {
+    if (annotationsRafRef.current !== null) return;
+    scheduleFrameCallback(annotationsRafRef, () => {
+      annotationsRafRef.current = null;
+      // React state 需要新数组身份才能触发 diff；每帧最多一次克隆。
+      setToolAnnotations([...annotationsRef.current]);
+    });
+  }, []);
+
+  const cancelAnnotationsCommit = useCallback(() => {
+    cancelFrameCallback(annotationsRafRef);
+  }, []);
+
+  const commitAnnotations = useCallback(() => {
+    if (optionsRef.current.behavior.coalesceAnnotations) {
+      scheduleAnnotationsCommit();
+    } else {
+      setToolAnnotations([...annotationsRef.current]);
+    }
+  }, [scheduleAnnotationsCommit]);
+
+  const scheduleActiveToolCommit = useCallback(() => {
+    if (activeToolRafRef.current !== null) return;
+    scheduleFrameCallback(activeToolRafRef, () => {
+      activeToolRafRef.current = null;
+      if (!isMountedRef.current) return;
+      _setActiveTool(activeToolRef.current);
+    });
+  }, []);
+
+  /** turn 终结时把未完结工具标记为失败并同步提交（不经过合帧）。 */
+  const settleRunningTools = useCallback((summary: string) => {
+    const text = optionsRef.current.text;
+    annotationsRef.current = settleRunningAnnotations(
+      annotationsRef.current,
+      text.settleSummary ? text.settleSummary(summary) : summary,
+    );
+    activeToolRef.current = null;
+    _setActiveTool(null);
+    setToolAnnotations([...annotationsRef.current]);
+  }, []);
+
+  /** /clear 用的本地重置：不动后端，清空消息、队列与全部流式缓冲。 */
+  const resetConversation = useCallback(() => {
+    setMessages([]);
+    setTurnStatus(null);
+    setTurnSummary(null);
+    setReasoning("");
+    setStreamingContent("");
+    setToolAnnotations([]);
+    annotationsRef.current = [];
+    cancelAnnotationsCommit();
+    activeToolRef.current = null;
+    _setActiveTool(null);
+    setPendingQueue([]);
+    pendingQueueRef.current = [];
+    resetStreamingBuffers();
+  }, [cancelAnnotationsCommit, resetStreamingBuffers]);
+
+  /** 本地命令（不经过流）结束：解除派发守卫，按分叉开关决定是否触发排空。 */
+  const finishLocalDispatch = useCallback(() => {
+    dispatchingRef.current = false;
+    if (optionsRef.current.behavior.drainAfterLocalCommands) {
+      setIdleVersion((version) => version + 1);
+    }
+  }, []);
+
+  // ── 历史加载（仅实现 loadHistory 的传输层） ──
+
+  const loadHistory = useCallback(async () => {
+    if (!sessionId || !transport.loadHistory) return;
+    const history = await transport.loadHistory(sessionId);
+    if (history.length > 0) {
+      msgId.current = history.length;
+      setMessages(history);
+    }
+  }, [sessionId, transport]);
+
+  useEffect(() => {
+    void loadHistory();
+    return () => stopTimer();
+  }, [loadHistory, stopTimer]);
+
+  // 卸载清理：中断本地流、取消未执行的合帧；按分叉开关通知后端取消 turn。
+  // isMountedRef 是竞态修复：已排队的 rAF 回调在卸载后仍可能触发。
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      stopTimer();
+      cancelFrameCallback(rafIdRef);
+      cancelAnnotationsCommit();
+      abortRef.current?.abort();
+      if (optionsRef.current.behavior.cancelOnUnmount && sidRef.current) {
+        transport.cancel(sidRef.current).catch(() => {});
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── 派发 ──
+
+  const send = useCallback(
+    async (text: string, meta?: TMeta) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      // webui 守卫：显式传了 sessionId 但为空时不派发。
+      if (options.sessionId !== undefined && !sessionId) return;
+      // 流式期间（含本 tick 内刚派发、streaming state 尚未生效）提交的消息进入队列，
+      // 当前 turn 结束后自动派发。
+      if (streaming || turnActiveRef.current) {
+        setPendingQueue((prev) => {
+          const next = [...prev, trimmed];
+          pendingQueueRef.current = next;
+          return next;
+        });
+        return;
+      }
+      if (dispatchingRef.current) return;
+      dispatchingRef.current = true;
+
+      const { text: textOptions } = optionsRef.current;
+      const helpers: ChatCoreHelpers = { appendMessage, resetConversation };
+
+      // 斜杠命令等本地拦截（/clear、/help、desktop 的模块命令等）。
+      if (await optionsRef.current.interceptCommand?.(trimmed, helpers)) {
+        finishLocalDispatch();
+        return;
+      }
+
+      appendMessage("user", text, "u");
+
+      // 端内预处理（desktop：上下文文件、问答库、plan 指纹）。
+      let outbound = text;
+      if (optionsRef.current.prepareMessage) {
+        const prepared = await optionsRef.current.prepareMessage({ text, trimmed, meta, helpers });
+        if (prepared === null) {
+          finishLocalDispatch();
+          return;
+        }
+        outbound = prepared;
+      }
+
+      lastRequestRef.current = { text, meta };
+
+      setTurnStatus("running");
+      turnActiveRef.current = true;
+      setStreamingContent("");
+      setToolAnnotations([]);
+      setTurnSummary(null);
+      annotationsRef.current = [];
+      cancelAnnotationsCommit();
+      setReasoning("");
+      resetStreamingBuffers();
+      startTimer();
+      performanceTrackerRef.current.start();
+
+      const assistantId = nextMessageId("a");
+      const abortController = new AbortController();
+      abortRef.current = abortController;
+
+      const reduceOptions = {
+        toolCallLabel: () => textOptions.toolCallLabel?.() ?? "tool",
+        toolResultLabel: () => textOptions.toolResultLabel?.() ?? "tool",
+        toolResultSummary: textOptions.toolResultSummary,
+      };
+
+      const runTurn = async () => {
+        let assistantText = "";
+        let reasoningText = "";
+        let reachedTerminalEvent = false;
+
+        try {
+          for await (const event of transport.send(outbound, {
+            sessionId,
+            meta,
+            signal: abortController.signal,
+          })) {
+            switch (event.type) {
+              case "text":
+                performanceTrackerRef.current.recordFirstToken();
+                assistantText += event.data;
+                scheduleFlush(assistantText);
+                break;
+              case "reasoning":
+                reasoningText += event.data;
+                scheduleReasoningFlush(reasoningText);
+                break;
+              case "tool_call": {
+                const now = Date.now();
+                annotationsRef.current = applyToolCall(annotationsRef.current, event.data, reduceOptions, now);
+                // 活动工具 = 最后一个未结束的 call（若有）。
+                if (event.data.name !== undefined) {
+                  activeToolRef.current = { name: event.data.name, startedAt: now };
+                  scheduleActiveToolCommit();
+                }
+                commitAnnotations();
+                break;
+              }
+              case "tool_result": {
+                const { annotations, completed } = applyToolResult(
+                  annotationsRef.current,
+                  event.data,
+                  reduceOptions,
+                  Date.now(),
+                );
+                annotationsRef.current = annotations;
+                if (completed.durationMs !== undefined) {
+                  performanceTrackerRef.current.recordToolDuration(completed.durationMs, {
+                    tool: completed.label,
+                    success: completed.success ?? false,
+                  });
+                }
+                // 工具结束：如果当前活动工具就是它，清空活动标记。
+                if (event.data.name !== undefined && activeToolRef.current?.name === event.data.name) {
+                  activeToolRef.current = null;
+                  scheduleActiveToolCommit();
+                }
+                commitAnnotations();
+                break;
+              }
+              case "turn_summary":
+                setTurnSummary(event.data);
+                break;
+              case "done":
+                reachedTerminalEvent = true;
+                // done 前 <1 帧到达的工具 tick 先强制提交，再按分叉开关 settle，
+                // 避免面板"丢掉"最后一条工具记录。
+                cancelAnnotationsCommit();
+                if (behavior.settleToolsOnDone) {
+                  settleRunningTools(textOptions.toolIncomplete?.() ?? "");
+                }
+                optionsRef.current.onTurnDone?.(assistantText, meta);
+                if (assistantText.trim()) {
+                  setMessages((prev) => [
+                    ...prev,
+                    { role: "assistant", content: assistantText, id: assistantId },
+                  ]);
+                }
+                resetStreamingBuffers();
+                setStreamingContent("");
+                setReasoning("");
+                setTurnStatus("completed");
+                abortRef.current = null;
+                stopTimer();
+                break;
+              case "error":
+                reachedTerminalEvent = true;
+                cancelAnnotationsCommit();
+                // 提交仍滞留在合帧缓冲中的 reasoning——本该 flush 的那帧可能不再触发。
+                flushReasoningSync();
+                settleRunningTools(event.data);
+                appendMessage("assistant", textOptions.formatErrorMessage(event.data), "e");
+                optionsRef.current.onTurnFailed?.(event.data, meta, "event");
+                setTurnStatus("failed");
+                abortRef.current = null;
+                stopTimer();
+                break;
+            }
+          }
+          // 流在没有终止事件的情况下关闭（中断）；本地 abort 走 catch/finally，不在此列。
+          if (!reachedTerminalEvent && !abortController.signal.aborted) {
+            const interrupted = textOptions.streamInterrupted?.() ?? "";
+            flushReasoningSync();
+            settleRunningTools(interrupted);
+            appendMessage("assistant", textOptions.formatErrorMessage(interrupted), "e");
+            optionsRef.current.onTurnFailed?.(interrupted, meta, "event");
+            setTurnStatus("failed");
+          }
+        } catch (error) {
+          // 本地 stop() 主动中断：状态已由 stop 落好，这里静默退出（finally 仍会清理）。
+          if ((error as Error).name !== "AbortError") {
+            cancelAnnotationsCommit();
+            flushReasoningSync();
+            const detail = textOptions.describeError(error);
+            settleRunningTools(detail);
+            appendMessage("assistant", textOptions.formatErrorMessage(detail), "e");
+            optionsRef.current.onTurnFailed?.(detail, meta, "exception");
+            setTurnStatus("failed");
+            abortRef.current = null;
+            stopTimer();
+          }
+        } finally {
+          dispatchingRef.current = false;
+          turnActiveRef.current = false;
+          if (optionsRef.current.behavior.drainAfterLocalCommands) {
+            setIdleVersion((version) => version + 1);
+          }
+          resetStreamingBuffers();
+          setStreamingContent("");
+          cancelAnnotationsCommit();
+          abortRef.current = null;
+          stopTimer();
+        }
+      };
+
+      // webui（拉流）在 turn 结束时 resolve；desktop（推送）invoke 落地后即 resolve，
+      // 事件循环在后台任务里继续。
+      if (behavior.awaitTurnCompletion) {
+        await runTurn();
+      } else {
+        void runTurn();
+      }
+    },
+    [
+      streaming,
+      sessionId,
+      transport,
+      behavior.settleToolsOnDone,
+      behavior.awaitTurnCompletion,
+      appendMessage,
+      resetConversation,
+      finishLocalDispatch,
+      nextMessageId,
+      cancelAnnotationsCommit,
+      commitAnnotations,
+      scheduleActiveToolCommit,
+      scheduleFlush,
+      scheduleReasoningFlush,
+      flushReasoningSync,
+      resetStreamingBuffers,
+      settleRunningTools,
+      startTimer,
+      stopTimer,
+      options.sessionId,
+    ],
+  );
+
+  // 把最新 send 绑定镜像进 sendRef，drain 经由 ref 调用避免把 send 列为依赖。
+  useEffect(() => {
+    sendRef.current = send;
+  }, [send]);
+
+  // turn 结束时排空队列中下一条。声明在 sendRef 镜像之后，保证同一 commit 内
+  // 镜像先执行，否则 drain 会调到闭包里 streaming 仍为 true 的旧 send。
+  useEffect(() => {
+    if (streaming) return;
+    if (dispatchingRef.current) return;
+    const queue = pendingQueueRef.current;
+    if (queue.length === 0) return;
+    const next = queue[0];
+    if (next === undefined) return;
+    const rest = queue.slice(1);
+    pendingQueueRef.current = rest;
+    setPendingQueue(rest);
+    void sendRef.current(next);
+  }, [streaming, idleVersion]);
+
+  const stop = useCallback(async () => {
+    const textOptions = optionsRef.current.text;
+    try {
+      await transport.cancel(sidRef.current);
+    } catch {
+      // 取消失败不阻断本地清理。
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    stopTimer();
+    setTurnStatus("cancelled");
+    // 取最近一次已提交帧（webui）或未合帧的全量缓冲（desktop），由分叉开关决定。
+    const finalText = optionsRef.current.behavior.captureUnflushedTextOnStop
+      ? pendingTextRef.current
+      : committedTextRef.current;
+    if (finalText.trim()) {
+      appendMessage("assistant", finalText + textOptions.cancelledSuffix(), "a");
+    }
+    if (optionsRef.current.behavior.flushReasoningOnStop) {
+      // 缓冲区重置前提交已缓冲的 reasoning，与合帧前每 chunk 已落库的行为对齐。
+      flushReasoningSync();
+    } else {
+      setReasoning("");
+    }
+    resetStreamingBuffers();
+    setStreamingContent("");
+    cancelAnnotationsCommit();
+    if (optionsRef.current.behavior.dropRunningToolsOnStop) {
+      annotationsRef.current = annotationsRef.current.filter(
+        (annotation) => annotation.type === "result",
+      );
+      activeToolRef.current = null;
+      _setActiveTool(null);
+      setToolAnnotations([...annotationsRef.current]);
+    } else {
+      settleRunningTools(textOptions.cancelled?.() ?? "");
+    }
+    optionsRef.current.onStop?.();
+  }, [
+    transport,
+    appendMessage,
+    cancelAnnotationsCommit,
+    flushReasoningSync,
+    resetStreamingBuffers,
+    settleRunningTools,
+    stopTimer,
+  ]);
+
+  // 从队列移除一条尚未派发的消息。
+  const removeFromQueue = useCallback((index: number) => {
+    setPendingQueue((prev) => {
+      const next = prev.filter((_, itemIndex) => itemIndex !== index);
+      pendingQueueRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const retryLastTurn = useCallback(() => {
+    const request = lastRequestRef.current;
+    if (turnStatus !== "failed" || !request || dispatchingRef.current) return;
+    const meta = optionsRef.current.retryMeta
+      ? optionsRef.current.retryMeta(request.meta)
+      : request.meta;
+    void sendRef.current(request.text, meta);
+  }, [turnStatus]);
+
+  return {
+    messages,
+    turnStatus,
+    streaming,
+    streamingContent,
+    toolAnnotations,
+    turnSummary,
+    activeTool,
+    reasoning,
+    elapsed,
+    formatElapsed,
+    pendingQueue,
+    removeFromQueue,
+    retryLastTurn,
+    send,
+    stop,
+  };
+}

@@ -15,6 +15,10 @@ function Svg({ children, size = 24, className }: IconProps & { children: React.R
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
+      // SVG 元素 CSS transform-origin 默认是 0 0(左上角),不是 center。
+      // 旋转动画(animate-spin / tool-timeline running)会因此把内容甩到
+      // 包围盒外,视觉上压住旁边的文字。这里给所有图标统一锁定到中心。
+      style={{ transformOrigin: "center" }}
     >
       {children}
     </svg>
@@ -58,14 +62,18 @@ export type IconName =
   | "chevronDown"
   | "folder"
   | "file"
+  | "copy"
+  | "branch"
   | "check"
   | "alert"
   | "error"
   | "loading"
+  | "image"
   | "clock"
   | "trash"
   | "helpCircle"
-  | "compress";
+  | "compress"
+  | "panelLeft";
 
 const icons: Record<IconName, React.ReactNode> = {
   files: (
@@ -131,7 +139,7 @@ const icons: Record<IconName, React.ReactNode> = {
   settings: (
     <>
       <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82A1.65 1.65 0 0 0 4.6 15v.09a1.65 1.65 0 0 0-1.51 1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82.33 2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </>
   ),
   chat: (
@@ -269,6 +277,21 @@ const icons: Record<IconName, React.ReactNode> = {
       <polyline points="13 2 13 9 20 9" />
     </>
   ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  ),
+  branch: (
+    <>
+      <circle cx="6" cy="4" r="2" />
+      <circle cx="18" cy="8" r="2" />
+      <circle cx="6" cy="20" r="2" />
+      <path d="M6 6v8a4 4 0 0 0 4 4h6" />
+      <path d="M8 8h8" />
+    </>
+  ),
   check: (
     <>
       <polyline points="20 6 9 17 4 12" />
@@ -300,6 +323,13 @@ const icons: Record<IconName, React.ReactNode> = {
       <line x1="16.24" y1="7.76" x2="19.07" y2="4.93" />
     </>
   ),
+  image: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <polyline points="21 15 16 10 5 21" />
+    </>
+  ),
   clock: (
     <>
       <circle cx="12" cy="12" r="10" />
@@ -325,6 +355,12 @@ const icons: Record<IconName, React.ReactNode> = {
       <polyline points="20 10 14 10 14 4" />
       <line x1="14" y1="10" x2="21" y2="3" />
       <line x1="3" y1="21" x2="10" y2="14" />
+    </>
+  ),
+  panelLeft: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <line x1="9" y1="3" x2="9" y2="21" />
     </>
   ),
 };

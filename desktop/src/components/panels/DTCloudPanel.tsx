@@ -12,7 +12,7 @@ import {
 import { formatError } from "../../lib/utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 
 interface ModuleInfo {
   name: string;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConfirmState } from "./useConfirm";
-import { Icon } from "./Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 
 interface DialogProps {
   state: ConfirmState;

@@ -3,6 +3,8 @@
  * 此处仅保留 desktop 端的字体偏好（优先系统中文字体）。
  */
 @import "@dtcloud/design-tokens/globals.css";
+/* 聊天三件套（MessageBubble/InputArea/ChatPanel）的组件样式统一来自 shared-ui。 */
+@import "@dtcloud/shared-ui/styles/chat.css";
 
 :root {
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;

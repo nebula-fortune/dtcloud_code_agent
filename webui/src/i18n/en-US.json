@@ -68,68 +68,6 @@
     "categoryAppearance": "Appearance",
     "categoryGeneral": "General"
   },
-  "chat": {
-    "title": "AI Chat",
-    "new": "New",
-    "newSession": "New session",
-    "closeBranchError": "Close branch error",
-    "branchError": "Could not create session branch",
-    "showEarlier": "Show {{count}} earlier messages",
-    "showNewer": "Show {{count}} newer messages",
-    "showLatest": "Back to latest",
-    "thinking": "Thinking · {{time}}",
-    "completed": "Completed",
-    "cancelled": "Cancelled",
-    "failed": "Failed",
-    "retry": "Retry",
-    "retryTurn": "Retry previous turn",
-    "toolsRun": "{{count}} tools executed",
-    "running": "Running",
-    "toolFailed": "Failed",
-    "done": "Done",
-    "summary": "Turn summary",
-    "summaryStats": "{{files}} files · {{commands}} commands · {{tests}} tests · {{tokens}} tokens",
-    "changedFiles": "Changed files",
-    "commandsRun": "Commands",
-    "reasoning": "Reasoning",
-    "agent": "Agent",
-    "workspace": "AI Workspace",
-    "workspaceHint": "Start with a common task or describe the work you need done",
-    "ready": "Ready to work",
-    "unavailable": "Waiting for local service",
-    "latest": "View latest messages",
-    "queueLabel": "Messages queued to send",
-    "queued": "Queued · {{count}}",
-    "queueHint": "Sends automatically after this response",
-    "removeQueue": "Remove queued message {{index}}",
-    "remove": "Remove",
-    "examples": {
-      "understand": { "label": "Understand project", "text": "Analyze the project structure, stack, and core modules." },
-      "build": { "label": "Build a feature", "text": "Implement a feature in the existing style and add the necessary tests." },
-      "debug": { "label": "Diagnose an issue", "text": "Find issues that could prevent the project from running and identify their causes." },
-      "review": { "label": "Review code", "text": "Review recent changes for defects, security issues, and performance risks." }
-    }
-  },
-  "input": {
-    "fileSearchError": "File search failed",
-    "imageTooLarge": "Image is {{size}} MiB; the maximum is {{max}} MiB.",
-    "imageType": "Only PNG, JPEG, GIF, and WebP images are supported.",
-    "imageRead": "Could not read the image. Please select it again.",
-    "commands": "Available slash commands",
-    "files": "Files available to reference",
-    "closeAttachmentNotice": "Close attachment notification",
-    "removeAttachment": "Remove attachment",
-    "referencedFiles": "Referenced files",
-    "removeFile": "Remove {{path}}",
-    "addImage": "Add image",
-    "streamingPlaceholder": "Response in progress; Enter queues this message",
-    "placeholder": "Describe what you need; press Enter to send",
-    "offlinePlaceholder": "Connect to the local service to start chatting",
-    "stop": "Stop generating",
-    "queue": "Add to queue",
-    "send": "Send",
-    "queuedCount": "{{count}} messages queued"
-  },
   "sidebarPanel": {
     "loading": "Loading…",
     "loadFailed": "Could not load.",
@@ -157,14 +95,6 @@
     "memoriesHelp": "Save important context across sessions with /remember.",
     "availableTools": "Available tools ({{count}})"
   },
-  "message": {
-    "branching": "Creating branch",
-    "branch": "Branch from here",
-    "copied": "Copied",
-    "copy": "Copy message",
-    "you": "You",
-    "agent": "Agent"
-  },
   "sessions": {
     "justCreated": "Just created",
     "justUpdated": "Just updated",
@@ -190,10 +120,6 @@
     "title": "Something went wrong",
     "unknown": "An unknown error occurred",
     "reload": "Reload"
-  },
-  "markdown": {
-    "copyCode": "Copy code",
-    "copy": "Copy"
   },
   "runtime": {
     "toolFailed": "Tool execution failed",

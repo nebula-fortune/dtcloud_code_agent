@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "./Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 
 interface TextInputDialogProps {
   title: string;

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { tauriSpecGenerate, onSpecEvent } from "../../lib/tauri";
 import { formatError, parseCommandError } from "../../lib/utils";
-import { Icon } from "../common/Icons";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
 
 /**
  * Spec 规格生成器面板（独立侧边栏项）。

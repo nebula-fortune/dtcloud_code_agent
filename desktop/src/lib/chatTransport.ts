@@ -1,0 +1,96 @@
+import type {
+  ChatStreamEvent,
+  ChatTransport,
+} from "@dtcloud/shared-ui/types/chat";
+import type { TurnSummary } from "@dtcloud/shared-ui/types/turn";
+import type { AppMode, ChatEvent } from "../types";
+import { onChatEvent, tauriChatCancel, tauriChatSend } from "./tauri";
+
+/** desktop 端特有元数据：对话模式与 plan 应用时的工作区基线指纹。 */
+export interface DesktopChatMeta {
+  contextFiles?: string[];
+  mode?: AppMode;
+  expectedWorkspaceFingerprint?: string;
+}
+
+/**
+ * Tauri chat-event 原始事件 {event_type, data: string} → canonical 流事件。
+ * 坏负载告警后丢弃（与原 reduceChatEvent 的 invalid 分支一致）；
+ * failover / routed 等面板不消费的事件忽略。
+ */
+export function toCanonicalEvent(event: ChatEvent): ChatStreamEvent | null {
+  switch (event.event_type) {
+    case "text":
+    case "reasoning":
+    case "error":
+      return { type: event.event_type, data: event.data };
+    case "done":
+      return { type: "done" };
+    case "turn_summary":
+    case "tool_call":
+    case "tool_result": {
+      try {
+        if (event.event_type === "turn_summary") {
+          return { type: "turn_summary", data: JSON.parse(event.data) as TurnSummary };
+        }
+        return { type: event.event_type, data: JSON.parse(event.data) };
+      } catch (error) {
+        console.warn(`[chatTransport] bad ${event.event_type} payload:`, event.data, error);
+        return null;
+      }
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * desktop 的 Tauri 传输适配器。Tauri 是全局事件推送模型（chat_send 立即返回，
+ * 事件经 chat-event 通道到达），这里桥接为 useChatCore 消费的 async iterable：
+ * 事件进内部队列，generator 逐个产出，done/error 或本地 abort 时结束并注销监听。
+ */
+export function createTauriChatTransport(
+  getDefaultMode: () => AppMode,
+): ChatTransport<DesktopChatMeta> {
+  return {
+    async *send(message, { meta, signal }) {
+      const queue: Array<ChatStreamEvent | null> = [];
+      let notify: (() => void) | null = null;
+      const push = (event: ChatStreamEvent | null) => {
+        queue.push(event);
+        notify?.();
+      };
+      const onAbort = () => push(null);
+      signal.addEventListener("abort", onAbort);
+      let unlisten: (() => void) | null = null;
+      try {
+        unlisten = await onChatEvent((raw) => {
+          const event = toCanonicalEvent(raw);
+          if (event) push(event);
+        });
+        // invoke 失败（含运行时缺失）直接抛出，由 core 的 catch 走异常路径。
+        await tauriChatSend(
+          message,
+          meta?.mode ?? getDefaultMode(),
+          meta?.expectedWorkspaceFingerprint,
+        );
+        while (true) {
+          if (queue.length === 0) {
+            await new Promise<void>((resolve) => {
+              notify = resolve;
+            });
+            notify = null;
+          }
+          const event = queue.shift() ?? null;
+          if (event === null) return;
+          yield event;
+          if (event.type === "done" || event.type === "error") return;
+        }
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+        unlisten?.();
+      }
+    },
+    cancel: () => tauriChatCancel(),
+  };
+}

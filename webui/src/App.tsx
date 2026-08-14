@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback, Suspense, lazy, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
+import { useToast } from "@dtcloud/shared-ui/components/Toast";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
+import { ToastProvider } from "./components/common/Toast";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
-import { useTheme } from "./hooks/useTheme";
+import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
 import { useSession } from "./hooks/useSession";
 import { fetchMode, setMode as persistMode } from "./lib/api";
 import {
@@ -48,15 +50,23 @@ function saveSidebarState(s: SidebarState) {
 }
 
 export function App() {
+  return (
+    <ToastProvider>
+      <AppShell />
+    </ToastProvider>
+  );
+}
+
+function AppShell() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [mode, setMode] = useState<AppMode>("build");
   const [modeBusy, setModeBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [sidebar, setSidebarRaw] = useState<SidebarState>(loadSidebarState);
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [draftRequest, setDraftRequest] = useState<{ id: number; text: string } | null>(null);
-  const { theme, toggleTheme } = useTheme();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const { sessionId, startNew, setSession, error: sessionError, connectionState, retryNow } = useSession();
 
   useEffect(() => {
@@ -84,9 +94,8 @@ export function App() {
     setModeBusy(true);
     try {
       setMode(await persistMode(sessionId, next));
-      setNotice(null);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : t("app.modeError"));
+      toast(error instanceof Error ? error.message : t("app.modeError"), "error");
     } finally {
       setModeBusy(false);
     }
@@ -131,8 +140,8 @@ export function App() {
   const handleSessionBranched = useCallback((id: string) => {
     setSession(id);
     setSessionRefreshKey((key) => key + 1);
-    setNotice(t("app.branchCreated"));
-  }, [setSession, t]);
+    toast(t("app.branchCreated"), "success");
+  }, [setSession, t, toast]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -178,7 +187,7 @@ export function App() {
           mode={mode}
           onModeChange={handleModeChange}
           modeBusy={modeBusy}
-          theme={theme}
+          theme={resolvedTheme}
           onThemeToggle={toggleTheme}
           sidebarVisible={sidebarFull}
           onToggleSidebar={cycleSidebarMode}
@@ -271,20 +280,13 @@ export function App() {
           connectionState={connectionState}
         />
 
-        {notice && (
-          <div className="fixed bottom-10 left-1/2 z-toast -translate-x-1/2 max-w-[min(92vw,560px)] rounded border border-danger/40 bg-surface px-4 py-2 text-sm text-danger shadow-lg" role="alert">
-            {notice}
-            <button className="ml-3 text-content-3 hover:text-content" onClick={() => setNotice(null)} aria-label={t("app.closeNotice")}>×</button>
-          </div>
-        )}
-
         {showCommandPalette && (
           <CommandPalette
             onClose={() => setShowCommandPalette(false)}
             onNewSession={handleNewSession}
             onToggleTheme={toggleTheme}
             onToggleSidebar={cycleSidebarMode}
-            onClearChat={() => setNotice(t("app.clearHint"))}
+            onClearChat={() => toast(t("app.clearHint"), "info")}
           />
         )}
       </div>

@@ -1,0 +1,197 @@
+{
+  "common": {
+    "loading": "加载中...",
+    "retry": "重试",
+    "reload": "重新加载",
+    "cancel": "取消",
+    "confirm": "确定",
+    "save": "保存",
+    "delete": "删除",
+    "create": "创建",
+    "rename": "重命名",
+    "add": "添加",
+    "close": "关闭",
+    "copy": "复制",
+    "yes": "是",
+    "no": "否"
+  },
+  "chat": {
+    "title": "AI 对话",
+    "userAvatar": "你",
+    "loadingHistory": "加载历史记录...",
+    "thinking": "思考中 {{time}}",
+    "thinkingProcess": "思考过程 ▸",
+    "turnStatus": {
+      "queued": "已排队",
+      "running": "运行中 {{time}}",
+      "waiting": "等待中 {{time}}",
+      "failed": "执行失败 · {{time}}",
+      "cancelled": "已取消 · {{time}}",
+      "completed": "已完成 · {{time}}"
+    },
+    "empty": "AI 工作区已就绪",
+    "ready": "已连接当前项目",
+    "emptyHint": "描述目标，智能体会结合当前项目执行",
+    "contextHint": "使用 @ 引用文件，输入 / 查看命令；执行结果会直接关联到编辑器与变更视图。",
+    "history": {
+      "showEarlier": "显示更早的 {{count}} 条消息",
+      "showNewer": "显示较新的 {{count}} 条消息",
+      "showLatest": "回到最新"
+    },
+    "streaming": {
+      "toolCall": "工具调用",
+      "toolResult": "工具结果",
+      "timeline": "工具执行",
+      "running": "运行中",
+      "failed": "失败",
+      "done": "完成",
+      "duration": "耗时 {{duration}}"
+    },
+    "cancelled": "*[已取消]*",
+    "retry": "重试上一轮",
+    "plan": {
+      "handoffAria": "计划到构建交接",
+      "handoffTitle": "计划已可审阅",
+      "ready": "工作区基线已锁定，可安全交给构建模式执行",
+      "stale": "工作区已变化，此计划已过期，请在规划模式重新生成",
+      "applying": "正在切换到构建模式并应用计划",
+      "applied": "计划已交给构建模式执行完成",
+      "review": "审阅完整计划",
+      "apply": "应用计划",
+      "snapshotFailed": "无法建立计划基线：{{error}}",
+      "applyPrompt": "按下面已经审阅的计划开始实现。执行前重新核对当前代码，完成后运行相关验证并汇报变更："
+    },
+    "summary": {
+      "title": "本轮摘要",
+      "overview": "{{files}} 文件 · {{commands}} 命令 · {{tests}} 测试 · {{tokens}} tokens",
+      "files": "修改文件",
+      "commands": "执行命令",
+      "testPrefix": "TEST",
+      "viewChanges": "查看更改",
+      "reviewChanges": "代码审查",
+      "commitHistory": "提交记录"
+    },
+    "errorPrefix": "错误: {{error}}",
+    "readFileFailed": "(读取失败)",
+    "queue": {
+      "ariaLabel": "已排队等待发送的消息",
+      "count": "已排队 {{count}} 条",
+      "afterCurrent": "当前回答结束后自动发送",
+      "remove": "移除排队消息 {{index}}",
+      "removeTitle": "移除"
+    },
+    "input": {
+      "placeholder": "输入消息... (Shift+Enter 换行，输入 / 查看命令)",
+      "streamingPlaceholder": "回答生成中，Enter 将消息加入队列",
+      "offlinePlaceholder": "连接本地服务后即可开始对话",
+      "attachFile": "引用文件",
+      "referenceListAria": "可引用文件",
+      "referencedFilesAria": "已引用文件",
+      "removeReferenceAria": "移除引用文件 {{path}}",
+      "send": "发送",
+      "sendAria": "发送消息",
+      "enqueue": "加入队列",
+      "enqueueAria": "加入消息队列",
+      "queueHint": "当前回答结束后顺序发送 · 已排队 {{count}} 条",
+      "queuedCount": "已排队 {{count}} 条",
+      "stop": "停止",
+      "stopAria": "停止生成",
+      "commands": "可用斜杠命令",
+      "fileSearchError": "文件搜索失败",
+      "imageTooLarge": "图片过大（{{size}} MiB），最大支持 {{max}} MiB。",
+      "imageType": "仅支持 PNG、JPEG、GIF 或 WebP 图片。",
+      "imageRead": "图片读取失败，请重新选择。",
+      "closeAttachmentNotice": "关闭附件提示",
+      "removeAttachment": "移除附件",
+      "addImage": "添加图片"
+    },
+    "message": {
+      "branching": "正在创建分支",
+      "branch": "从此处分支",
+      "copied": "已复制",
+      "copy": "复制消息",
+      "you": "你",
+      "agent": "智能体"
+    },
+    "new": "新建",
+    "newSession": "新建会话",
+    "closeBranchError": "关闭分支错误",
+    "branchError": "创建会话分支失败",
+    "latest": "查看最新消息",
+    "toolsRun": "已执行 {{count}} 个工具",
+    "reasoning": "推理过程",
+    "agent": "智能体",
+    "workspace": "AI 工作区",
+    "workspaceHint": "从常用任务开始，或直接描述你要完成的工作",
+    "unavailable": "等待本地服务",
+    "queued": "已排队 · {{count}}",
+    "examples": {
+      "understand": {
+        "label": "了解项目",
+        "text": "分析这个项目的结构、技术栈和核心模块。"
+      },
+      "build": {
+        "label": "开发功能",
+        "text": "根据现有代码风格实现一个新功能，并补充必要测试。"
+      },
+      "debug": {
+        "label": "排查问题",
+        "text": "检查当前项目中可能导致运行失败的问题并定位原因。"
+      },
+      "review": {
+        "label": "审查代码",
+        "text": "审查最近的代码改动，重点检查缺陷、安全和性能风险。"
+      }
+    },
+    "cmd": {
+      "clear": {
+        "done": "对话已清空。"
+      },
+      "help": {
+        "title": "**可用命令：**",
+        "clear": "`/clear` — 清空对话历史",
+        "help": "`/help` — 查看帮助信息",
+        "compact": "`/compact` — 压缩对话历史（桌面端自动管理）",
+        "mode": "`/mode` — 查看/切换执行模式 (plan/build/auto/yolo)",
+        "model": "`/model` — 查看/切换模型（支持 provider/model 格式）",
+        "bg": "`/bg <任务>` — 后台执行任务（CLI 专属）",
+        "distill": "`/distill` — 自动技能提炼（CLI 专属）",
+        "webui": "`/webui` — 在浏览器中打开 WebUI",
+        "createModule": "`/create-module <名称>` — 创建 DTCloud 模块",
+        "deleteModule": "`/delete-module <名称>` — 删除 DTCloud 模块",
+        "listModules": "`/list-modules` — 列出所有 DTCloud 模块"
+      },
+      "webui": {
+        "done": "已在浏览器中打开 WebUI。"
+      },
+      "model": {
+        "current": "**当前模型:** {{model}}",
+        "availableTitle": "**可用提供商及模型：**",
+        "usage": "用法: `/model <提供商/模型>` 切换",
+        "fetchFailed": "获取模型信息失败: {{error}}",
+        "switched": "✓ {{result}}"
+      },
+      "listModules": {
+        "title": "**DTCloud 模块列表：**",
+        "empty": "暂无模块",
+        "noDesc": "无描述",
+        "fetchFailed": "获取模块列表失败: {{error}}"
+      },
+      "createModule": {
+        "usage": "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`",
+        "frameworkMissing": "⚠ DTCloud 框架未安装，无法创建模块。\n\n请先调用 `setup_dtcloud_framework` 命令：\n- 已有框架：`setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- 自动安装：`setup_dtcloud_framework(mode=\"auto\")`\n- 暂时跳过：`setup_dtcloud_framework(mode=\"skip\")`",
+        "created": "✓ {{result}}",
+        "createFailed": "创建模块失败: {{error}}"
+      },
+      "deleteModule": {
+        "usage": "用法: `/delete-module <模块技术名>`",
+        "deleted": "✓ {{result}}",
+        "deleteFailed": "删除模块失败: {{error}}"
+      }
+    }
+  },
+  "markdown": {
+    "copy": "复制",
+    "copyCode": "复制代码"
+  }
+}

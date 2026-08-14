@@ -1,17 +1,18 @@
 import { memo, useEffect, useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import type { Message } from "../../types";
+import type { Message } from "../../types/chat";
 import { renderMarkdown } from "../../lib/markdown";
-import { Icon } from "../common/Icons";
+import { Icon } from "../Icons";
 
-interface Props {
+export interface MessageBubbleProps {
   message: Message;
+  /** 消息级分支入口（webui）；端无分支能力时不传，按钮不渲染。 */
   onBranch?: (seq: number) => void;
   branching?: boolean;
 }
 
 /**
- * Memoized historical message bubble.
+ * Memoized historical message bubble（两端共享）。
  *
  * Without `React.memo`, every parent re-render (and there are plenty —
  * each streaming delta triggers one) re-runs `MessageBubble` for every
@@ -24,7 +25,7 @@ interface Props {
  * still re-render if any field on `message` changed. Since `id` and
  * `content` are the only fields we render, keying on those is enough.
  */
-function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
+function MessageBubbleInner({ message, onBranch, branching = false }: MessageBubbleProps) {
   const { t } = useTranslation();
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
@@ -107,7 +108,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
   }, [message.content]);
 
   // 操作区放在气泡内部右上角，三种气泡共用复制能力；只有具备稳定
-  // 持久化序号的用户/助手历史消息才显示分支入口。
+  // 持久化序号的用户/助手历史消息才显示分支入口（端未注入 onBranch 时不渲染）。
   const actions = (
     <span className="msg-actions">
       {onBranch && branchSeq !== undefined && message.branchable !== false && (
@@ -115,8 +116,8 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
           type="button"
           onClick={() => onBranch(branchSeq)}
           disabled={branching}
-          aria-label={t(branching ? "message.branching" : "message.branch")}
-          title={t(branching ? "message.branching" : "message.branch")}
+          aria-label={t(branching ? "chat.message.branching" : "chat.message.branch")}
+          title={t(branching ? "chat.message.branching" : "chat.message.branch")}
           className="msg-action-btn"
         >
           <Icon name={branching ? "loading" : "branch"} size={12} className={branching ? "animate-spin" : ""} />
@@ -125,8 +126,8 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
       <button
         type="button"
         onClick={handleCopy}
-        aria-label={t(copied ? "message.copied" : "message.copy")}
-        title={t(copied ? "message.copied" : "message.copy")}
+        aria-label={t(copied ? "chat.message.copied" : "chat.message.copy")}
+        title={t(copied ? "chat.message.copied" : "chat.message.copy")}
         className={`msg-action-btn ${copied ? "copied" : ""}`}
       >
         <Icon name={copied ? "check" : "copy"} size={12} />
@@ -149,7 +150,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
     <article className={`msg-bubble py-4 ${isUser ? "bg-surface-2/55" : "bg-base"}`}>
       <div className="relative mx-auto w-full max-w-[880px] px-5">
         <div className={`mb-2 text-[11px] font-semibold ${isUser ? "text-brand" : "text-content-3"}`}>
-          {t(isUser ? "message.you" : "message.agent")}
+          {t(isUser ? "chat.message.you" : "chat.message.agent")}
         </div>
         {actions}
         {isUser ? (
@@ -158,7 +159,14 @@ function MessageBubbleInner({ message, onBranch, branching = false }: Props) {
           <div
             ref={mdRef}
             className="md-content max-w-none text-content-2"
-            dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
+            dangerouslySetInnerHTML={{
+              __html: renderMarkdown(message.content, {
+                codeCopy: {
+                  label: t("markdown.copy"),
+                  ariaLabel: t("markdown.copyCode"),
+                },
+              }),
+            }}
           />
         )}
       </div>
