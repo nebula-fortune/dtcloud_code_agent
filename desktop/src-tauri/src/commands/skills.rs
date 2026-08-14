@@ -123,8 +123,7 @@ fn parse_skill_description(content: &str) -> String {
     // 第一段非空行作为描述
     content
         .lines()
-        .skip_while(|l| l.trim().is_empty() || l.starts_with("---"))
-        .next()
+        .find(|l| !l.trim().is_empty() && !l.starts_with("---"))
         .unwrap_or("")
         .trim_start_matches("# ")
         .to_string()

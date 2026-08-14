@@ -36,45 +36,45 @@ fn validate_agent_name(name: &str) -> Result<(), String> {
 /// 列出所有 Agent（内置 + 自定义）。
 #[tauri::command]
 pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
-    let mut agents = Vec::new();
-
     // 内置 agents
-    agents.push(AgentInfo {
-        name: "build".into(),
-        description: "全权限构建模式 — 读写文件、运行命令".into(),
-        model: None,
-        provider: None,
-        system_prompt: "Full-access build agent.".into(),
-        is_builtin: true,
-        is_subagent: false,
-    });
-    agents.push(AgentInfo {
-        name: "plan".into(),
-        description: "只读规划模式 — 探查代码并生成计划".into(),
-        model: None,
-        provider: None,
-        system_prompt: "Read-only plan agent.".into(),
-        is_builtin: true,
-        is_subagent: false,
-    });
-    agents.push(AgentInfo {
-        name: "general".into(),
-        description: "通用助手 — 回答问题、提供建议".into(),
-        model: None,
-        provider: None,
-        system_prompt: "General assistant.".into(),
-        is_builtin: true,
-        is_subagent: false,
-    });
-    agents.push(AgentInfo {
-        name: "explore".into(),
-        description: "代码探索 — 快速浏览项目结构".into(),
-        model: None,
-        provider: None,
-        system_prompt: "Code explorer subagent.".into(),
-        is_builtin: true,
-        is_subagent: true,
-    });
+    let mut agents = vec![
+        AgentInfo {
+            name: "build".into(),
+            description: "全权限构建模式 — 读写文件、运行命令".into(),
+            model: None,
+            provider: None,
+            system_prompt: "Full-access build agent.".into(),
+            is_builtin: true,
+            is_subagent: false,
+        },
+        AgentInfo {
+            name: "plan".into(),
+            description: "只读规划模式 — 探查代码并生成计划".into(),
+            model: None,
+            provider: None,
+            system_prompt: "Read-only plan agent.".into(),
+            is_builtin: true,
+            is_subagent: false,
+        },
+        AgentInfo {
+            name: "general".into(),
+            description: "通用助手 — 回答问题、提供建议".into(),
+            model: None,
+            provider: None,
+            system_prompt: "General assistant.".into(),
+            is_builtin: true,
+            is_subagent: false,
+        },
+        AgentInfo {
+            name: "explore".into(),
+            description: "代码探索 — 快速浏览项目结构".into(),
+            model: None,
+            provider: None,
+            system_prompt: "Code explorer subagent.".into(),
+            is_builtin: true,
+            is_subagent: true,
+        },
+    ];
 
     // 自定义 agents（从 .dtcloud-code/agents/ 加载）
     let home = home_str();
@@ -90,23 +90,23 @@ pub async fn list_agents() -> Result<Vec<AgentInfo>, String> {
             let dir_path = Path::new(&dir);
             if let Ok(entries) = std::fs::read_dir(dir_path) {
                 for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !name.ends_with(".md") {
-                    continue;
-                }
-                let agent_name = name.trim_end_matches(".md").to_string();
-                let content = std::fs::read_to_string(&path).unwrap_or_default();
-                let (desc, model, provider, prompt) = parse_agent_md(&content);
-                found.push(AgentInfo {
-                    name: agent_name,
-                    description: desc,
-                    model,
-                    provider,
-                    system_prompt: prompt,
-                    is_builtin: false,
-                    is_subagent: false,
-                });
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".md") {
+                        continue;
+                    }
+                    let agent_name = name.trim_end_matches(".md").to_string();
+                    let content = std::fs::read_to_string(&path).unwrap_or_default();
+                    let (desc, model, provider, prompt) = parse_agent_md(&content);
+                    found.push(AgentInfo {
+                        name: agent_name,
+                        description: desc,
+                        model,
+                        provider,
+                        system_prompt: prompt,
+                        is_builtin: false,
+                        is_subagent: false,
+                    });
                 }
             }
             found
