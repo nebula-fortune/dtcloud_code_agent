@@ -172,7 +172,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
                     ? "var(--color-danger)"
                     : turnStatus === "cancelled"
                       ? "var(--content-4)"
-                      : activeTool ? "var(--color-warning, #f59e0b)" : "var(--color-success)",
+                      : activeTool ? "var(--color-warning)" : "var(--color-success)",
                 }}
               />
               <span className={activeTool ? "text-content-2" : ""}>

@@ -17,7 +17,7 @@ export function ErrorBoundary({ children, fallback, name }: Props) {
       fallback={(error, reset) => fallback ? fallback(error, reset, t) : (
         <div className="flex items-center justify-center h-full p-6" role="alert">
           <div className="text-center space-y-3 max-w-sm">
-            <div className="w-14 h-14 rounded-full mx-auto flex items-center justify-center" style={{ background: "rgba(220,53,69,0.15)" }} aria-hidden="true">
+            <div className="w-14 h-14 rounded-full mx-auto flex items-center justify-center" style={{ background: "var(--color-danger-light)" }} aria-hidden="true">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--color-danger)" strokeWidth={2}>
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="8" x2="12" y2="12" />

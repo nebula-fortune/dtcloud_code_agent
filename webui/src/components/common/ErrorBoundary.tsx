@@ -9,7 +9,7 @@ export function ErrorBoundary({ children }: { children: ReactNode }) {
       fallback={(error) => (
         <div className="flex items-center justify-center h-full p-8" role="alert">
           <div className="text-center space-y-4 max-w-md">
-            <div className="w-16 h-16 rounded-full mx-auto flex items-center justify-center" style={{ background: "rgba(220,53,69,0.15)" }} aria-hidden="true">
+            <div className="w-16 h-16 rounded-full mx-auto flex items-center justify-center" style={{ background: "var(--color-danger-light)" }} aria-hidden="true">
               <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--color-danger)" strokeWidth={2}>
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="8" x2="12" y2="12" />

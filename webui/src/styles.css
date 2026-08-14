@@ -4,17 +4,6 @@
 @tailwind components;
 @tailwind utilities;
 
-:root,
-[data-theme="dark"] {
-  --content-3: #90999e;
-  --content-4: #879196;
-}
-
-[data-theme="light"] {
-  --content-3: #596469;
-  --content-4: #626d72;
-}
-
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body, #app { height: 100%; }
 body {

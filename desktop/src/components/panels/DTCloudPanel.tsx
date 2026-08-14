@@ -132,7 +132,7 @@ export function DTCloudPanel() {
       {/* 环境状态条：未安装时显示一键安装按钮，引导用户而非让他们看错误提示 */}
       {env && !env.dtcloud_installed && (
         <div className="flex items-center gap-2 px-3 py-2 border-b border-border text-xs"
-          style={{ background: "var(--color-warning-light, rgba(255,193,7,0.1))" }}>
+          style={{ background: "var(--color-warning-light)" }}>
           <span style={{ color: "var(--color-warning)" }}>⚠</span>
           <span className="text-content-2 flex-1">{t("dtcloud.envNotInstalled")}</span>
           <button
