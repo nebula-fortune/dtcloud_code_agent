@@ -8,12 +8,29 @@
 //!
 //! ## Concurrency model
 //!
-//! The pool is an `Arc<Mutex<HashMap<PoolKey, Entry>>>`: a single Tokio
-//! mutex around the whole map is fine because the protected operation
-//! (an `LspClient::start_*` spawn) is itself tens of seconds — a concurrent
-//! sharded design would not save anything measurable. The mutex is held
-//! only for the map lookup and the optional `start_*`; queries are made
-//! through the cloned `LspClient` after the lock is dropped.
+//! The map lock is held only for lookups/inserts/removals — never across a
+//! cold start. Each key owns a `tokio::sync::OnceCell`: the first caller
+//! for a key runs `LspClient::start_with_server` *outside* the lock while
+//! concurrent callers for the same key await the same cell, so exactly one
+//! server boots per key and slow handshakes don't serialise unrelated
+//! queries.
+//!
+//! ## Bounding memory: capacity + idle eviction
+//!
+//! A pooled rust-analyzer can hold ~1 GB resident, so the pool is bounded
+//! two ways:
+//!
+//! - **Capacity**: at most [`DEFAULT_MAX_ENTRIES`] entries. Inserting past
+//!   the cap evicts the least-recently-used entry.
+//! - **Idle timeout**: a background sweeper (started lazily with the first
+//!   insert, exits when the pool drains) evicts entries idle for longer
+//!   than [`DEFAULT_IDLE_TIMEOUT`].
+//!
+//! Eviction removes the entry from the map and politely shuts the server
+//! down on a background task (`shutdown` → `exit`, then `kill_on_drop`
+//! reaps the child once the last `LspClient` clone drops). A client still
+//! borrowed by an in-flight query is not killed out from under it — the
+//! child dies when that query releases its clone.
 //!
 //! ## Health tracking
 //!
@@ -29,8 +46,18 @@ use crate::detect::{self, LanguageServer};
 use dtcloud_code_core::error::{CoreError, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, OnceCell};
+
+/// 池容量上限：rust-analyzer 单实例常驻约 1 GB，4 个已覆盖
+/// 「单项目多语言 / 多项目单语言」的常见工作集。
+const DEFAULT_MAX_ENTRIES: usize = 4;
+/// 空闲超时：超过该时长未使用的服务器由 sweeper 淘汰回收内存。
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// sweeper 巡检间隔。
+const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Pool key: one server child per `(language-server, project-root)` pair.
 ///
@@ -44,13 +71,28 @@ pub struct PoolKey {
     pub root: PathBuf,
 }
 
-/// One pooled client plus its health flag.
-struct Entry {
-    client: LspClient,
+/// One map slot: the per-key cold-start cell plus bookkeeping that is only
+/// touched while the map lock is held.
+struct Slot {
+    /// Cold-start rendezvous for this key. The client is produced outside
+    /// the map lock; concurrent callers share exactly one start.
+    cell: Arc<OnceCell<LspClient>>,
+    /// Last time a caller acquired this slot (for LRU + idle eviction).
+    last_used: Instant,
     /// False after a query errored with an I/O / EOF condition. The next
     /// `get_or_start` evicts and respawns when this is false. Initialized
     /// to `true` (a freshly-started client is healthy by definition).
     healthy: bool,
+}
+
+struct PoolInner {
+    map: Mutex<HashMap<PoolKey, Slot>>,
+    max_entries: usize,
+    idle_timeout: Duration,
+    sweep_interval: Duration,
+    /// True while the background idle-sweeper task is alive. Set under the
+    /// map lock by the first insert / cleared by the sweeper before exit.
+    sweeper_running: AtomicBool,
 }
 
 /// Shared, process-global pool.
@@ -60,9 +102,15 @@ struct Entry {
 /// pool instead, which is what the LSP crate's existing thread-safety
 /// story (the client is `Arc`-cloned and the read pump runs in a Tokio
 /// task) already assumes.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct LspClientPool {
-    inner: Arc<Mutex<HashMap<PoolKey, Entry>>>,
+    inner: Arc<PoolInner>,
+}
+
+impl Default for LspClientPool {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl std::fmt::Debug for LspClientPool {
@@ -73,11 +121,47 @@ impl std::fmt::Debug for LspClientPool {
     }
 }
 
+/// Evict a slot's cell: politely shut the server down on a background task
+/// so eviction never blocks the caller holding (or about to take) the map
+/// lock. If the cell was never initialized the pending start completes
+/// without an owner and `kill_on_drop` reaps the child.
+fn evict_cell(cell: Arc<OnceCell<LspClient>>) {
+    tokio::spawn(async move {
+        if let Some(client) = cell.get() {
+            client.shutdown().await;
+        }
+        drop(cell);
+    });
+}
+
 impl LspClientPool {
-    /// New, empty pool.
+    /// New, empty pool with the default capacity and idle timeout.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self::with_limits(
+            DEFAULT_MAX_ENTRIES,
+            DEFAULT_IDLE_TIMEOUT,
+            DEFAULT_SWEEP_INTERVAL,
+        )
+    }
+
+    /// Pool with explicit bounds. Primarily for tests; production code
+    /// should use [`LspClientPool::new`].
+    #[must_use]
+    pub fn with_limits(
+        max_entries: usize,
+        idle_timeout: Duration,
+        sweep_interval: Duration,
+    ) -> Self {
+        Self {
+            inner: Arc::new(PoolInner {
+                map: Mutex::new(HashMap::new()),
+                max_entries,
+                idle_timeout,
+                sweep_interval,
+                sweeper_running: AtomicBool::new(false),
+            }),
+        }
     }
 
     /// Get or start an LSP client for `server`, anchored at `anchor_path`.
@@ -94,7 +178,7 @@ impl LspClientPool {
 
         // Resolve the project root OUTSIDE the lock — walking the FS can be
         // expensive on deep trees and we don't want to hold the pool over
-        // it. The actual start happens under the lock.
+        // it. The actual start also happens outside the lock (see below).
         let root = detect::find_project_root(&anchor_path, server.root_markers)
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("."));
@@ -103,45 +187,113 @@ impl LspClientPool {
             root: root.clone(),
         };
 
-        let mut guard = self.inner.lock().await;
-        if let Some(entry) = guard.get(&key) {
-            if entry.healthy {
-                return Ok(entry.client.clone());
+        let mut evicted: Vec<Arc<OnceCell<LspClient>>> = Vec::new();
+        let cell = {
+            let mut guard = self.inner.map.lock().await;
+            match guard.get_mut(&key) {
+                Some(slot) if slot.healthy => {
+                    slot.last_used = Instant::now();
+                    slot.cell.clone()
+                }
+                Some(_) => {
+                    // Unhealthy: drop and replace.
+                    let old = guard.remove(&key).unwrap_or_else(|| unreachable!());
+                    evicted.push(old.cell);
+                    self.insert_fresh_locked(&mut guard, key.clone(), &mut evicted)
+                }
+                None => self.insert_fresh_locked(&mut guard, key.clone(), &mut evicted),
             }
-            // Unhealthy: drop and replace.
-            guard.remove(&key);
+        };
+        // Kill evicted children outside the lock — shutdown does I/O.
+        for cell in evicted {
+            evict_cell(cell);
         }
-        // Miss or evicted: spawn fresh. We inline the resolve-and-start path
-        // so the new entry hits the map atomically (no window where two
-        // callers both start a server concurrently).
-        let client = LspClient::start_with_server(server.clone(), &anchor_path).await?;
+
+        // Cold start OUTSIDE the map lock. `get_or_try_init` guarantees one
+        // initializer per cell: concurrent callers for this key wait on the
+        // same start instead of booting duplicate servers, and callers for
+        // other keys are never blocked on this handshake.
+        match cell
+            .get_or_try_init(|| LspClient::start_with_server(server, &anchor_path))
+            .await
+        {
+            Ok(client) => Ok(client.clone()),
+            Err(e) => {
+                // 启动失败：移除我们插入的条目（若仍是我们那个 cell），避免
+                // 一个永远无法初始化的毒化条目占据池容量。
+                let mut guard = self.inner.map.lock().await;
+                if guard
+                    .get(&key)
+                    .is_some_and(|slot| Arc::ptr_eq(&slot.cell, &cell))
+                {
+                    guard.remove(&key);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Insert a fresh slot for `key`, evicting LRU victims first when the
+    /// pool is at capacity. Caller must hold the map lock; evicted cells
+    /// are pushed to `evicted` for shutdown after the lock is dropped.
+    fn insert_fresh_locked(
+        &self,
+        guard: &mut HashMap<PoolKey, Slot>,
+        key: PoolKey,
+        evicted: &mut Vec<Arc<OnceCell<LspClient>>>,
+    ) -> Arc<OnceCell<LspClient>> {
+        while guard.len() >= self.inner.max_entries {
+            let Some(victim) = guard
+                .iter()
+                .max_by_key(|(_, slot)| slot.last_used.elapsed())
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(old) = guard.remove(&victim) {
+                evicted.push(old.cell);
+            }
+        }
+        let cell = Arc::new(OnceCell::new());
         guard.insert(
-            key.clone(),
-            Entry {
-                client: client.clone(),
+            key,
+            Slot {
+                cell: cell.clone(),
+                last_used: Instant::now(),
                 healthy: true,
             },
         );
-        Ok(client)
+        self.ensure_sweeper();
+        cell
     }
 
-    /// Mark the entry under `key` as unhealthy. The next `get_or_start`
-    /// will evict it and spawn a replacement.
+    /// Start the idle sweeper if it isn't running. Must be called while the
+    /// map lock is held so the running flag can't race with the sweeper's
+    /// exit check.
+    fn ensure_sweeper(&self) {
+        if self.inner.sweeper_running.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        tokio::spawn(sweeper_loop(inner));
+    }
+
+    /// Mark the entry under `key` as unhealthy and evict it. The next
+    /// `get_or_start` spawns a replacement.
     ///
     /// Safe to call when the key isn't present — a no-op. Returned `Result`
     /// is for symmetry with future DB-backed pools; today there's nothing
     /// that can fail.
     pub async fn invalidate(&self, key: &PoolKey) -> Result<()> {
-        let mut guard = self.inner.lock().await;
-        if let Some(entry) = guard.get_mut(key) {
-            entry.healthy = false;
-            let client = entry.client.clone();
-            // Drop outside the lock — `shutdown` does I/O and we don't want
-            // to serialise the whole pool on every failure.
-            drop(guard);
-            client.mark_dead().await;
-            let mut guard = self.inner.lock().await;
-            guard.remove(key);
+        let cell = self.inner.map.lock().await.remove(key).map(|s| s.cell);
+        if let Some(cell) = cell {
+            // Mark + shutdown outside the lock — both do (or may lead to)
+            // I/O and we don't want to serialise the whole pool on every
+            // failure.
+            if let Some(client) = cell.get() {
+                client.mark_dead().await;
+                client.shutdown().await;
+            }
         }
         Ok(())
     }
@@ -168,6 +320,39 @@ impl LspClientPool {
             ))
         })?;
         self.get_or_start(&server, Path::new(file_path)).await
+    }
+}
+
+/// Background idle-eviction loop. Sleeps `sweep_interval`, then drops every
+/// entry idle for longer than `idle_timeout`. Exits (and clears the running
+/// flag) once the pool is empty; the next insert starts it again.
+async fn sweeper_loop(inner: Arc<PoolInner>) {
+    loop {
+        tokio::time::sleep(inner.sweep_interval).await;
+        let mut evicted = Vec::new();
+        let empty = {
+            let mut guard = inner.map.lock().await;
+            let now = Instant::now();
+            let idle_timeout = inner.idle_timeout;
+            guard.retain(|_, slot| {
+                if now.duration_since(slot.last_used) >= idle_timeout {
+                    evicted.push(slot.cell.clone());
+                    return false;
+                }
+                true
+            });
+            let empty = guard.is_empty();
+            if empty {
+                inner.sweeper_running.store(false, Ordering::Release);
+            }
+            empty
+        };
+        for cell in evicted {
+            evict_cell(cell);
+        }
+        if empty {
+            return;
+        }
     }
 }
 
@@ -217,12 +402,12 @@ mod tests {
             server_name: "rust-analyzer".into(),
             root: PathBuf::from("/some/proj"),
         };
-        // We can't construct an `Entry` from outside this module; the live
+        // We can't construct a `Slot` from outside this module; the live
         // test path needs a real rust-analyzer and is gated by the binary
         // being on PATH. Here we just verify the public path is a no-op on
         // an absent entry — covers the "the pool ends up empty" invariant.
         pool.invalidate(&key).await.unwrap();
-        let guard = pool.inner.lock().await;
+        let guard = pool.inner.map.lock().await;
         assert!(
             guard.is_empty(),
             "pool must be empty after invalidate of missing key"
@@ -240,22 +425,6 @@ mod tests {
             Err(e) => e.to_string(),
         };
         assert!(msg.contains("no LSP server"), "got: {msg}");
-    }
-
-    // -----------------------------------------------------------------
-    // Live pool tests against a mock LSP server (a tiny bash/shell
-    // script). These prove the structural promise — one cold start per
-    // `(server, root)`, an unhealthy client is respawned next call — by
-    // counting log lines on a temp file. They are gated by `bash` being
-    // on PATH (it is on every CI and dev box we ship on).
-    // -----------------------------------------------------------------
-
-    /// Path to a mock LSP server that we drop into a tempdir and call via
-    /// `bash`. Currently unused (full integration test deferred) but
-    /// retained as scaffolding for the eventual in-process pool smoke test.
-    #[allow(dead_code)]
-    fn mock_lsp_path() -> std::path::PathBuf {
-        std::path::PathBuf::from("/dev/null")
     }
 
     /// Sanity: `key_for` and `invalidate` are stable across calls when the
@@ -285,5 +454,296 @@ mod tests {
         // Invalidating a never-inserted key must NOT crash (prevents the
         // pool from accidentally poisoning itself with stale keys).
         assert!(pool.invalidate(&k1).await.is_ok());
+    }
+
+    // -----------------------------------------------------------------
+    // Live pool tests against a mock LSP server: a tiny bash script that
+    // speaks Content-Length framing and replies `{"result":{}}` to any
+    // request carrying an id. Each spawned copy records its pid and bumps
+    // a start counter, letting tests observe evictions and dedup.
+    // Gated on `bash` being on PATH.
+    // -----------------------------------------------------------------
+
+    struct MockLsp {
+        dir: PathBuf,
+        script: PathBuf,
+        pid_file: PathBuf,
+        count_file: PathBuf,
+    }
+
+    impl MockLsp {
+        /// Write the mock server script into a fresh tempdir. `startup_sleep`
+        /// (seconds) delays the script before it starts answering, simulating
+        /// rust-analyzer's cold index build.
+        fn new(tag: &str, startup_sleep: u64) -> Option<Self> {
+            // `require_on_path` shells out to `which bash`; skip when absent.
+            let which = std::process::Command::new("which")
+                .arg("bash")
+                .output()
+                .ok()?;
+            if !which.status.success() {
+                return None;
+            }
+            let dir = std::env::temp_dir().join(format!(
+                "lsp-pool-test-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&dir).ok()?;
+            let script = dir.join("mock-lsp.sh");
+            let pid_file = dir.join("pid");
+            let count_file = dir.join("starts");
+            // 用拼接而非 format!：脚本里 brace 太多，转义容易出错。
+            let mut body = String::new();
+            body.push_str("#!/usr/bin/env bash\n");
+            body.push_str(&format!("echo $$ >> {}\n", pid_file.display()));
+            body.push_str(&format!("echo start >> {}\n", count_file.display()));
+            if startup_sleep > 0 {
+                body.push_str(&format!("sleep {startup_sleep}\n"));
+            }
+            body.push_str(
+                r#"while true; do
+  length=""
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    [ -z "$line" ] && break
+    case "$line" in Content-Length:*) length="${line#Content-Length: }";; esac
+  done
+  [ -z "$length" ] && exit 0
+  msg="$(head -c "$length")"
+  rid="$(printf '%s' "$msg" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')"
+  if [ -n "$rid" ]; then
+    resp="{\"jsonrpc\":\"2.0\",\"id\":$rid,\"result\":{\"capabilities\":{}}}"
+    printf 'Content-Length: %d\r\n\r\n%s' "${#resp}" "$resp"
+  fi
+done
+"#,
+            );
+            std::fs::write(&script, body).ok()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).ok()?;
+            }
+            Some(Self {
+                dir,
+                script,
+                pid_file,
+                count_file,
+            })
+        }
+
+        fn server(&self, name: &'static str) -> (LanguageServer, PathBuf) {
+            let anchor = self.dir.join("main.rs");
+            std::fs::write(&anchor, "fn main() {}\n").unwrap();
+            let script = self.script.to_string_lossy().into_owned();
+            // `LanguageServer` borrows `&'static str`; leak the small arg
+            // string/slice — test-scoped, freed at process exit.
+            let script_static: &'static str = Box::leak(script.into_boxed_str());
+            let args: &'static [&'static str] = Box::leak(Box::new([script_static]));
+            (
+                LanguageServer {
+                    name,
+                    command: "bash",
+                    args,
+                    root_markers: &[],
+                    install_hint: "",
+                },
+                anchor,
+            )
+        }
+
+        fn start_count(&self) -> usize {
+            std::fs::read_to_string(&self.count_file)
+                .map(|s| s.lines().count())
+                .unwrap_or(0)
+        }
+
+        fn pids(&self) -> Vec<i32> {
+            std::fs::read_to_string(&self.pid_file)
+                .map(|s| s.lines().filter_map(|l| l.parse().ok()).collect())
+                .unwrap_or_default()
+        }
+    }
+
+    impl Drop for MockLsp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Poll `cond` until it holds or `timeout` elapses. Test helper for
+    /// observing asynchronous eviction/kill without fixed sleeps.
+    async fn eventually(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if cond() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        cond()
+    }
+
+    fn pid_alive(pid: i32) -> bool {
+        // kill(pid, 0): existence probe, no signal delivered.
+        libc_kill0(pid)
+    }
+
+    #[cfg(unix)]
+    fn libc_kill0(pid: i32) -> bool {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        unsafe { kill(pid, 0) == 0 }
+    }
+
+    #[cfg(not(unix))]
+    fn libc_kill0(_pid: i32) -> bool {
+        true // can't probe on non-unix; treat as alive (test asserts skip)
+    }
+
+    /// Capacity bound: inserting past `max_entries` evicts the LRU entry
+    /// and its child process is reaped.
+    #[tokio::test]
+    async fn capacity_evicts_lru_and_kills_child() {
+        let Some(mock) = MockLsp::new("capacity", 0) else {
+            eprintln!("bash not on PATH; skipping");
+            return;
+        };
+        let pool =
+            LspClientPool::with_limits(2, Duration::from_secs(3600), Duration::from_secs(3600));
+
+        let (sa, anchor_a) = mock.server("mock-a");
+        let (sb, anchor_b) = mock.server("mock-b");
+        let (sc, anchor_c) = mock.server("mock-c");
+
+        let ca = pool.get_or_start(&sa, &anchor_a).await.unwrap();
+        let _cb = pool.get_or_start(&sb, &anchor_b).await.unwrap();
+        let pid_a = mock.pids().first().copied().expect("mock-a pid recorded");
+        // Release our clone so eviction is the last owner of mock-a's client.
+        drop(ca);
+
+        // Third distinct key overflows capacity=2 → evicts LRU (mock-a).
+        let _cc = pool.get_or_start(&sc, &anchor_c).await.unwrap();
+
+        assert_eq!(
+            pool.inner.map.lock().await.len(),
+            2,
+            "pool must stay at capacity"
+        );
+        assert!(
+            eventually(Duration::from_secs(5), || !pid_alive(pid_a)).await,
+            "evicted mock-a child (pid {pid_a}) must be reaped"
+        );
+        let keys: Vec<String> = pool
+            .inner
+            .map
+            .lock()
+            .await
+            .keys()
+            .map(|k| k.server_name.clone())
+            .collect();
+        assert!(
+            !keys.contains(&"mock-a".to_string()),
+            "LRU victim must be mock-a: {keys:?}"
+        );
+    }
+
+    /// Idle timeout: the sweeper evicts an entry untouched for longer than
+    /// the timeout and its child exits.
+    #[tokio::test]
+    async fn idle_timeout_evicts_entry() {
+        let Some(mock) = MockLsp::new("idle", 0) else {
+            eprintln!("bash not on PATH; skipping");
+            return;
+        };
+        let pool =
+            LspClientPool::with_limits(8, Duration::from_millis(150), Duration::from_millis(50));
+        let (server, anchor) = mock.server("mock-idle");
+        let client = pool.get_or_start(&server, &anchor).await.unwrap();
+        let pid = mock.pids().first().copied().expect("pid recorded");
+        drop(client);
+
+        assert!(
+            eventually(Duration::from_secs(5), || {
+                // 锁外读 len 足够判断淘汰是否发生
+                pool.inner
+                    .map
+                    .try_lock()
+                    .map(|g| g.is_empty())
+                    .unwrap_or(false)
+            })
+            .await,
+            "sweeper must evict the idle entry"
+        );
+        assert!(
+            eventually(Duration::from_secs(5), || !pid_alive(pid)).await,
+            "idle-evicted child (pid {pid}) must be reaped"
+        );
+    }
+
+    /// Per-key once semantics: N concurrent cold starts for the same key
+    /// boot exactly one server, and a *different* key is not blocked behind
+    /// a slow start (no global-lock cold start).
+    #[tokio::test]
+    async fn concurrent_starts_dedup_and_dont_block_other_keys() {
+        let Some(mock) = MockLsp::new("dedup", 0) else {
+            eprintln!("bash not on PATH; skipping");
+            return;
+        };
+        let Some(slow_mock) = MockLsp::new("slow", 3) else {
+            eprintln!("bash not on PATH; skipping");
+            return;
+        };
+        let pool =
+            LspClientPool::with_limits(8, Duration::from_secs(3600), Duration::from_secs(3600));
+
+        // 10 concurrent callers, same key → exactly one bash child boots.
+        let (server, anchor) = mock.server("mock-dedup");
+        let mut joins = Vec::new();
+        for _ in 0..10 {
+            let pool = pool.clone();
+            let server = server.clone();
+            let anchor = anchor.clone();
+            joins.push(tokio::spawn(async move {
+                pool.get_or_start(&server, &anchor).await
+            }));
+        }
+        for j in joins {
+            j.await.unwrap().unwrap();
+        }
+        assert_eq!(
+            mock.start_count(),
+            1,
+            "concurrent cold starts must share a single server boot"
+        );
+
+        // A slow cold start on one key must not block another key: with the
+        // start inlined under a global lock this would take ~3s.
+        let (slow_server, slow_anchor) = slow_mock.server("mock-slow");
+        let pool2 = pool.clone();
+        let slow_handle = tokio::spawn(async move {
+            pool2
+                .get_or_start(&slow_server, &slow_anchor)
+                .await
+                .unwrap()
+        });
+        // Yield so the slow start is in flight before we query the fast key.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (fast_server, fast_anchor) = mock.server("mock-fast");
+        let fast = tokio::time::timeout(
+            Duration::from_secs(2),
+            pool.get_or_start(&fast_server, &fast_anchor),
+        )
+        .await;
+        assert!(
+            fast.is_ok(),
+            "fast key must not wait behind another key's cold start"
+        );
+        slow_handle.await.unwrap();
     }
 }
