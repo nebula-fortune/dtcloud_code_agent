@@ -10,5 +10,12 @@ import dtcloudConfig from "@dtcloud/design-tokens/tailwind.config";
 /** @type {import('tailwindcss').Config} */
 export default {
   ...dtcloudConfig,
-  content: ["./index.html", "./src/**/*.{jsx,tsx}", "./src/App.tsx"],
+  // 必须包含 shared-ui 源文件：聊天组件的 Tailwind 类只在 shared-ui 中出现，
+  // 漏扫会导致 sr-only 等类不生成。
+  content: [
+    "./index.html",
+    "./src/**/*.{jsx,tsx}",
+    "./src/App.tsx",
+    "../packages/shared-ui/src/**/*.{ts,tsx}",
+  ],
 };

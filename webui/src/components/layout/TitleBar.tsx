@@ -72,7 +72,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
 
       {/* Model badge */}
       {model && (
-        <span className="shrink-0 rounded border border-border-1 bg-base px-2 py-0.5 font-mono text-[11px] text-content-3">
+        <span className="shrink-0 rounded border border-border-1 bg-base px-2 py-0.5 font-mono text-xs text-content-3">
           {model}
         </span>
       )}
@@ -85,7 +85,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       >
         <Icon name="search" size={15} />
         <span className="truncate">{t("commands.openHint")}</span>
-        <kbd className="ml-auto rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-content-4">Ctrl K</kbd>
+        <kbd className="ml-auto rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-content-4">Ctrl K</kbd>
       </button>
 
       {/* Theme toggle */}

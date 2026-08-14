@@ -45,7 +45,7 @@ export function StatusBar({ mode }: StatusBarProps) {
   }, []);
 
   return (
-    <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border bg-base px-3 text-[11px] text-muted">
+    <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-border bg-base px-3 text-xs text-muted">
       <span className="flex items-center gap-1.5">
         <span
           className="inline-block h-1.5 w-1.5 rounded-full"

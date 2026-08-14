@@ -116,7 +116,7 @@ export function CommandPalette({ onClose, ...actions }: Props) {
             <Icon name="close" size={14} />
           </button>
         </div>
-        <div className="flex h-8 items-center border-b border-border-1 bg-base px-3 text-[11px] font-medium text-content-3">{t("commands.section")}</div>
+        <div className="flex h-8 items-center border-b border-border-1 bg-base px-3 text-xs font-medium text-content-3">{t("commands.section")}</div>
         <div ref={resultsRef} id="command-palette-results" role="listbox" className="max-h-72 min-h-14 overflow-y-auto py-1.5">
           {filtered.map((cmd, i) => (
             <button
@@ -132,9 +132,9 @@ export function CommandPalette({ onClose, ...actions }: Props) {
               {i === selected && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-brand" />}
               <Icon name={cmd.icon} size={15} className={i === selected ? "text-brand" : "text-content-3"} />
               <span className="flex-1 text-left font-medium">{cmd.label}</span>
-              <span className="text-[11px] text-content-3">{cmd.category}</span>
+              <span className="text-xs text-content-3">{cmd.category}</span>
               {cmd.shortcut && (
-                <kbd className="rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-content-4">{cmd.shortcut}</kbd>
+                <kbd className="rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-content-4">{cmd.shortcut}</kbd>
               )}
             </button>
           ))}

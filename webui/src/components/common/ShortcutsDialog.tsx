@@ -54,7 +54,7 @@ export function ShortcutsDialog({ onClose }: Props) {
           {ROWS.map((row) => (
             <li key={row.labelKey} className="flex h-9 items-center justify-between gap-4 text-sm">
               <span className="text-content-2">{t(row.labelKey)}</span>
-              <kbd className="shrink-0 rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-content-3">
+              <kbd className="shrink-0 rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-content-3">
                 {row.keys}
               </kbd>
             </li>

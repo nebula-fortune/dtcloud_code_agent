@@ -36,7 +36,7 @@ export function ConfirmActionDialog({
   });
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-sticky flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]">
       <div
         ref={dialogRef}
         role="dialog"

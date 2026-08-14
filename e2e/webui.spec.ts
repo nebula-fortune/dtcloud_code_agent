@@ -12,7 +12,7 @@ async function expectNoA11yViolations(page: Page, context: string) {
 test.beforeEach(async ({ page }) => {
   await installWebApiMock(page);
   await page.goto("/");
-  await expect(page.getByPlaceholder("输入需求，Enter 发送")).toBeEnabled();
+  await expect(page.getByPlaceholder("输入消息... (Shift+Enter 换行，输入 / 查看命令)")).toBeEnabled();
 });
 
 test("supports command navigation, queued requests, and persistent themes", async ({ page }) => {
@@ -41,13 +41,15 @@ test("switches and persists the interface language", async ({ page }) => {
   await page.getByRole("button", { name: "English" }).click();
 
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
-  await expect(page.getByText("DTCloud Coding Agent")).toBeVisible();
+  await expect(page.locator(".workspace-brand")).toContainText("DTCloud");
+  await expect(page.locator(".workspace-product")).toHaveText("Coding Agent");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
-  await expect(page.getByText("DTCloud Coding Agent")).toBeVisible();
-  await expect(page.getByPlaceholder("Describe what you need; press Enter to send")).toBeEnabled();
+  await expect(page.locator(".workspace-brand")).toContainText("DTCloud");
+  await expect(page.locator(".workspace-product")).toHaveText("Coding Agent");
+  await expect(page.getByPlaceholder("Type a message... (Shift+Enter for newline, type / for commands)")).toBeEnabled();
   await page.getByRole("button", { name: "Sessions" }).click();
   await expect(page.getByText("Sessions (0)")).toBeVisible();
   await expect(page.getByText("No active sessions")).toBeVisible();

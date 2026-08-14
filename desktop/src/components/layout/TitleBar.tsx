@@ -95,7 +95,7 @@ export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCom
       </div>
 
       {currentModel && !compact && (
-        <span className="max-w-64 shrink-0 truncate rounded border border-border bg-base px-2 py-0.5 font-mono text-[11px] text-muted" title={currentModel}>
+        <span className="max-w-64 shrink-0 truncate rounded border border-border bg-base px-2 py-0.5 font-mono text-xs text-muted" title={currentModel}>
           {currentModel}
         </span>
       )}
@@ -108,7 +108,7 @@ export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCom
         >
           <Icon name="search" size={15} />
           <span className="truncate">{t("app.commandHint")}</span>
-          <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px]">Ctrl P</kbd>
+          <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs">Ctrl P</kbd>
         </button>
       )}
 

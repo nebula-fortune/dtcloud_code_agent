@@ -223,7 +223,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             <Icon name="close" size={15} />
           </button>
         </div>
-        <div className="flex h-8 items-center border-b border-border bg-base px-3 text-[11px] font-medium uppercase text-muted">
+        <div className="flex h-8 items-center border-b border-border bg-base px-3 text-xs font-medium uppercase text-muted">
           {t(mode === "file" ? "commandPalette.filesSection" : "commandPalette.commandsSection")}
         </div>
         <div ref={resultsRef} id="command-palette-results" role="listbox" className="max-h-80 min-h-14 overflow-y-auto py-1.5">
@@ -249,7 +249,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   <Icon name="file" size={15} className={i === selectedIdx ? "shrink-0 text-primary" : "shrink-0 text-muted"} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{pathBasename(file.path)}</span>
-                    <span className="mt-0.5 block truncate font-mono text-[11px] text-muted">{pathDirname(file.path)}</span>
+                    <span className="mt-0.5 block truncate font-mono text-xs text-muted">{pathDirname(file.path)}</span>
                   </span>
                 </button>
               ))
@@ -272,7 +272,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
                   <Icon name={cmd.icon} size={15} className={i === selectedIdx ? "text-primary" : "text-muted"} />
                   <span className="font-medium">{t(cmd.labelKey)}</span>
                   {cmd.shortcut && (
-                    <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">{cmd.shortcut}</kbd>
+                    <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted">{cmd.shortcut}</kbd>
                   )}
                 </button>
               ))}

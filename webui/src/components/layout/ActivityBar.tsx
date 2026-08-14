@@ -13,7 +13,7 @@ const DESKTOP_PRIMARY_ITEMS: Array<{ id: SidebarPanel | "chat"; icon: IconName }
   { id: "chat", icon: "chat" },
   { id: "explorer", icon: "files" },
   { id: "search", icon: "search" },
-  { id: "sessions", icon: "chat" },
+  { id: "sessions", icon: "history" },
   { id: "git", icon: "git" },
   { id: "settings", icon: "settings" },
 ];
@@ -21,7 +21,7 @@ const DESKTOP_PRIMARY_ITEMS: Array<{ id: SidebarPanel | "chat"; icon: IconName }
 const MOBILE_ITEMS: Array<{ id: SidebarPanel | "chat" | "more"; icon: IconName }> = [
   { id: "chat", icon: "chat" },
   { id: "explorer", icon: "files" },
-  { id: "sessions", icon: "chat" },
+  { id: "sessions", icon: "history" },
   { id: "more", icon: "tools" },
 ];
 
@@ -75,7 +75,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
             title={t(`panel.${panel.id}`)}
             aria-label={t(`panel.${panel.id}`)}
             aria-pressed={isActive}
-            className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] transition-colors ${
+            className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-xs transition-colors ${
               isActive
                 ? "bg-brand-subtle text-content-1"
                 : "text-content-3 hover:bg-surface-2 hover:text-content-1"
@@ -96,7 +96,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
         onClick={() => setMoreOpen((open) => !open)}
         aria-label={t("navigation.moreFeatures")}
         aria-expanded={moreOpen}
-        className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] transition-colors ${moreOpen ? "bg-brand-subtle text-content-1" : "text-content-3 hover:bg-surface-2 hover:text-content-1"}`}
+        className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-xs transition-colors ${moreOpen ? "bg-brand-subtle text-content-1" : "text-content-3 hover:bg-surface-2 hover:text-content-1"}`}
       >
         <Icon name="tools" size={18} />
         <div>{t("panel.more")}</div>
