@@ -40,17 +40,47 @@ esac
 
 # 尝试使用预编译二进制（如果 release 里有）
 ARCHIVE="${APP_NAME}-${TARGET}.tar.gz"
-RELEASE_URL="${ATOMGIT_BASE}/${REPO}/releases/latest/download/${ARCHIVE}"
+SUMS="SHA-256SUMS"
+RELEASE_BASE="${ATOMGIT_BASE}/${REPO}/releases/latest/download"
 ARCHIVE_PATH="/tmp/${ARCHIVE}"
+SUMS_PATH="/tmp/${APP_NAME}-${SUMS}"
+# 只允许 HTTPS + TLS 1.2+，拒绝降级到明文或旧协议
+CURL_OPTS=(--proto "=https" --tlsv1.2 -fsSL)
 
-if curl -fsSL -o "$ARCHIVE_PATH" "$RELEASE_URL" 2>/dev/null \
-    && tar tzf "$ARCHIVE_PATH" "${APP_NAME}" >/dev/null 2>&1; then
+# sha256sum 在 macOS 上默认缺失，退回 shasum
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+checksum_fail() {
+    echo -e "${RED}✖${NC} $1" >&2
+    rm -f "$ARCHIVE_PATH" "$SUMS_PATH"
+    exit 1
+}
+
+if curl "${CURL_OPTS[@]}" -o "$ARCHIVE_PATH" "${RELEASE_BASE}/${ARCHIVE}" 2>/dev/null; then
+    # 二进制已下载：必须完成 SHA-256 校验，任何一步失败都明确报错退出，
+    # 不允许静默安装未校验的产物。
+    curl "${CURL_OPTS[@]}" -o "$SUMS_PATH" "${RELEASE_BASE}/${SUMS}" 2>/dev/null \
+        || checksum_fail "Failed to download ${SUMS}; refusing to install unverified binary"
+    EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f {print $1}' "$SUMS_PATH")"
+    [ -n "$EXPECTED" ] || checksum_fail "${ARCHIVE} not listed in ${SUMS}; refusing to install"
+    ACTUAL="$(sha256_of "$ARCHIVE_PATH")"
+    [ "$EXPECTED" = "$ACTUAL" ] \
+        || checksum_fail "SHA-256 mismatch for ${ARCHIVE}: expected ${EXPECTED}, got ${ACTUAL}"
+    echo -e "${GREEN}✔${NC} Checksum verified"
+    tar tzf "$ARCHIVE_PATH" "${APP_NAME}" >/dev/null 2>&1 \
+        || checksum_fail "Archive ${ARCHIVE} does not contain ${APP_NAME}"
     echo -e "${GREEN}✔${NC} Downloaded pre-built binary"
     tar xzf "$ARCHIVE_PATH" -C /tmp/
     mv /tmp/${APP_NAME} "${INSTALL_DIR}/${APP_NAME}"
-    rm -f "$ARCHIVE_PATH"
+    rm -f "$ARCHIVE_PATH" "$SUMS_PATH"
 else
-    rm -f "$ARCHIVE_PATH"
+    rm -f "$ARCHIVE_PATH" "$SUMS_PATH"
     # 没有预编译二进制 → 从源码构建
     echo -e "${BLUE}==>${NC} No pre-built binary found. Building from source…"
     echo -e "${BLUE}==>${NC} This requires Rust to be installed: https://rustup.rs"

@@ -1,0 +1,56 @@
+# 行尾约定：源码与脚本统一 LF（Windows autocrlf=true 下也保证
+# cargo fmt --check 等工具在干净工作区通过）；Windows 脚本显式 CRLF。
+# 存量文件需执行一次 `git add --renormalize .` 才会被规范化。
+
+* text=auto
+
+# Rust / 构建配置
+*.rs        text eol=lf
+*.toml      text eol=lf
+*.lock      text eol=lf
+
+# Shell / CI
+*.sh        text eol=lf
+*.bash      text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+
+# Windows 脚本
+*.ps1       text eol=crlf
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# 前端
+*.js        text eol=lf
+*.mjs       text eol=lf
+*.cjs       text eol=lf
+*.jsx       text eol=lf
+*.ts        text eol=lf
+*.tsx       text eol=lf
+*.css       text eol=lf
+*.scss      text eol=lf
+*.html      text eol=lf
+*.json      text eol=lf
+*.md        text eol=lf
+
+# 二进制（禁止行尾转换与 diff）
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.ico       binary
+*.icns      binary
+*.webp      binary
+*.woff      binary
+*.woff2     binary
+*.ttf       binary
+*.eot       binary
+*.zip       binary
+*.gz        binary
+*.7z        binary
+*.exe       binary
+*.dll       binary
+*.so        binary
+*.dylib     binary
+*.sig       binary
+*.snap      text eol=lf

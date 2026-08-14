@@ -32,7 +32,7 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **Self-verify.** After editing files, agent automatically runs build/check/compile commands to verify changes before declaring completion.
 - **Cross-batch loop guard.** Detects a model emitting the same `(tool, arguments)` pair across many sequential LLM batches with no progress — the stuck-agent spam pattern. Hard cap (6 identical-key repeats) + soft cap (3 identical repeats) + intervening state-change resets.
 - **Runaway detector.** Monitors streaming reasoning content for self-repetition loops; emits an error and breaks the stream to save tokens.
-- **Hook system.** PreToolUse and PostToolUse hooks automate actions (format, lint, test, block sensitive files). Configured in `.atomcode/settings.json`.
+- **Hook system.** PreToolUse and PostToolUse hooks automate actions (format, lint, test, block sensitive files). Configured in `~/.dtcloud-code/hooks.json` (user-global) and `<project>/.dtcloud-code/hooks.json` (project-level, appended after global) — Claude Code–compatible format.
 - **Token Efficient Mode.** bash output sanitization pipeline (ANSI/OSC strip, progress-bar fold, secret redaction, long-line compression) — never-worse guard keeps original if sanitization doesn't shrink.
 - **Remote workspace.** `--remote ssh://[user@]host[:port]` proxies `bash` + 7 FileSystem tools over SSH (档A+B); reuses user's `~/.ssh/config`.
 - **Project instructions.** Multi-layer `AGENTS.md` (global `~/.dtcloud-code/AGENTS.md` + workspace `AGENTS.md`→`CLAUDE.md`→`.dtcloud-code.md`), ecology-standard compatible (Codex/Cursor/Cline/ZCode/OpenCode).
@@ -373,6 +373,12 @@ cargo test --workspace     # run tests
 cargo build --release      # release binary (7MB)
 cargo clippy --workspace   # lint
 ```
+
+End-to-end tests live in `e2e/` (`npm run test:e2e`, Playwright). The
+screenshot baselines (`e2e/*-snapshots/`) are generated on Linux only —
+visual regression tests are expected to run in CI / on Linux; on other
+platforms the screenshot comparisons do not match the checked-in
+baselines.
 
 ## Quota Tracking (optional)
 

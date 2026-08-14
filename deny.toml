@@ -27,6 +27,8 @@ registries = []
 db-path = "$CARGO_HOME/advisory-dbs"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 ignore = [
+    # 复审于 2026-08（cargo-deny 0.20.2）：以下 ignore 对应的传递依赖版本与
+    # 无 safe upgrade 的结论在 Cargo.lock 中仍然成立，逐条保留。
     # ratatui 0.29 依赖的 paste 旧版 RUSTSEC，无 safe upgrade，等上游修
     { id = "RUSTSEC-2024-0436", reason = "no safe upgrade available; ratatui upstream; tracked in /docs/REMAINING_TECH_DEBT.md" },
     # syntect（语法高亮）拖入的 bincode 1.3.3 已停止维护，但 syntect 无替代
@@ -43,11 +45,11 @@ ignore = [
 ]
 
 [bans]
-# Multiple-versions surfaced as warning, not error, so we see the
-# duplicates without breaking CI for transitive deps that pin a
-# specific minor. Add an `ignore` block below to silence known-safe
-# duplicates (e.g. `windows-sys` vs `windows-sys0` when both target
-# different features).
+# 2026-08 复审：当前依赖树存在 31 组重复版本（reqwest 0.12/0.13、
+# quick-xml 0.38/0.41、hashbrown、windows-sys 等传递依赖），全部是上游
+# 钉版导致、无法在本仓库消除，因此维持 warn 而非 deny——改 deny 会直接
+# 让门禁全红。重复项收敛依赖上游升级（self_update、reqwest 生态等），
+# 收敛后此处可收紧为 deny。
 multiple-versions = "warn"
 wildcards = "allow"
 highlight = "all"
