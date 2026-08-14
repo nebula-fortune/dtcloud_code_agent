@@ -88,8 +88,19 @@ function AppShell() {
 
   useEffect(() => {
     if (!sessionId) return;
-    fetchMode(sessionId).then(setMode).catch(() => {});
-  }, [sessionId]);
+    let cancelled = false;
+    fetchMode(sessionId)
+      .then((m) => {
+        if (!cancelled) setMode(m);
+      })
+      .catch(() => {
+        // 拉取失败保留当前 mode（不重置界面状态），并提示显示可能与服务端不一致。
+        if (!cancelled) toast(t("app.modeFetchError"), "error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, t, toast]);
 
   const handleModeChange = async (next: AppMode) => {
     if (!sessionId || next === mode || modeBusy) return;
@@ -198,9 +209,9 @@ function AppShell() {
 
         <div className="flex flex-1 min-h-0">
           {sidebar.mode !== "hidden" && (
+            // 不用 key 强制重建：切换面板仅更新 props，高亮由各按钮的
+            // aria-pressed/条件 class 驱动，键盘焦点得以保留。
             <ActivityBar
-              // 侧栏状态切换时强制重建活动栏，避免条件渲染的活动指示线被复用后残留。
-              key={`${sidebar.mode}:${sidebar.panel}`}
               activePanel={sidebarFull ? sidebar.panel : null}
               onPanelClick={selectPanel}
               onChatClick={collapseSidebar}
@@ -211,7 +222,6 @@ function AppShell() {
             <>
             <button className="mobile-sidebar-backdrop" onClick={collapseSidebar} aria-label={t("app.closeSidebar")} />
             <aside
-              key={`${sidebar.mode}:${sidebar.panel}`}
               className="web-sidebar flex w-72 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface max-md:w-[min(88vw,340px)]"
               aria-label={t("app.sidebar")}
             >

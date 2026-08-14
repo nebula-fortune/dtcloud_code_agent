@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { fetchMode, newSession } from "../lib/api";
 import i18n from "../i18n";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
@@ -78,7 +78,13 @@ export function useSession() {
     };
   }, [sessionId, retry]);
 
+  // in-flight 守卫：快速连点/快捷键连按时只保留第一次请求，避免产生无人
+  // 引用的孤儿会话（第二次及以后的调用直接返回 false）。
+  const startingRef = useRef(false);
+
   const startNew = useCallback(async () => {
+    if (startingRef.current) return false;
+    startingRef.current = true;
     try {
       const id = await newSession();
       localStorage.setItem(STORAGE_KEY, id);
@@ -91,6 +97,8 @@ export function useSession() {
       setError(e instanceof Error ? e.message : i18n.t("runtime.newSessionFailed"));
       setConnectionState("offline");
       return false;
+    } finally {
+      startingRef.current = false;
     }
   }, []);
 

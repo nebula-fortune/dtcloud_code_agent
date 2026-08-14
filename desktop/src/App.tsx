@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
@@ -8,6 +7,7 @@ import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
 import { UnsavedChangesDialog, type UnsavedChangesResult } from "./components/common/UnsavedChangesDialog";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { TitleBar } from "./components/layout/TitleBar";
+import { ResizeHandle } from "./components/layout/ResizeHandle";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
 import { BottomPanelBar } from "./components/layout/BottomPanelBar";
@@ -50,56 +50,6 @@ import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetri
 import { useAppUpdate } from "./hooks/useAppUpdate";
 
 const SAVE_ERR_MSG_KEY = "app.saveFailed";
-
-// 面板拖拽调整大小的手柄：horizontal = 左右拖（列宽），vertical = 上下拖（行高）
-function ResizeHandle({ onResize, direction }: { onResize: (delta: number) => void; direction: "horizontal" | "vertical" }) {
-  const { t } = useTranslation();
-  const startRef = useRef(0);
-
-  const handleMouseDown = useCallback((e: ReactMouseEvent) => {
-    e.preventDefault();
-    const startPos = direction === "horizontal" ? e.clientX : e.clientY;
-    startRef.current = startPos;
-
-    const handleMouseMove = (e: globalThis.MouseEvent) => {
-      const current = direction === "horizontal" ? e.clientX : e.clientY;
-      onResize(current - startRef.current);
-      startRef.current = current;
-    };
-
-    const handleMouseUp = () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-    document.body.style.cursor = direction === "horizontal" ? "col-resize" : "row-resize";
-    document.body.style.userSelect = "none";
-  }, [direction, onResize]);
-
-  return (
-    <div
-      onMouseDown={handleMouseDown}
-      onKeyDown={(e) => {
-        const negative = direction === "horizontal" ? e.key === "ArrowLeft" : e.key === "ArrowUp";
-        const positive = direction === "horizontal" ? e.key === "ArrowRight" : e.key === "ArrowDown";
-        if (!negative && !positive) return;
-        e.preventDefault();
-        onResize(negative ? -12 : 12);
-      }}
-      role="separator"
-      aria-label={direction === "horizontal" ? t("app.resizeHorizontal") : t("app.resizeVertical")}
-      aria-orientation={direction === "horizontal" ? "vertical" : "horizontal"}
-      tabIndex={0}
-      className={`shrink-0 bg-border transition-colors hover:bg-primary focus-visible:bg-primary ${
-        direction === "horizontal" ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize"
-      }`}
-    />
-  );
-}
 
 function AppContent() {
   const { t } = useTranslation();
@@ -334,7 +284,6 @@ function AppContent() {
         <TitleBar
           mode={mode}
           onModeChange={setMode}
-          model="DeepSeek"
           compact={compactLayout}
           onOpenCommandPalette={() => {
             setPaletteMode("command");

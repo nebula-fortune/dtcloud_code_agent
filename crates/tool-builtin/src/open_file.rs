@@ -2,7 +2,9 @@
 //!
 //! Cross-platform dispatch mirroring `commands/login.rs`:
 //! - macOS → `open`
-//! - Windows → `cmd /C start "" <path>`
+//! - Windows → `explorer.exe <path>`（直接 argv 传参，不经 `cmd /C` 整行拼接：
+//!   `cmd /C start "" <path>` 会把 argv 重新拼接成一行再解析，路径里的 `&`
+//!   或引号可注入任意命令；explorer 直接收 argv，无 shell 再解析环节）
 //! - Linux/BSD → `xdg-open` (WSL users get `wslview` if present, else `xdg-open`)
 //!
 //! The opener is spawned **detached** (std spawn + detached), so the tool
@@ -35,7 +37,7 @@ pub fn opener_program() -> &'static str {
     }
     #[cfg(target_os = "windows")]
     {
-        "cmd"
+        "explorer"
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -63,14 +65,22 @@ fn is_wsl() -> bool {
 /// Exposed so tests can assert the exact argv shape without spawning.
 #[must_use]
 pub fn opener_argv(path: &str) -> Vec<String> {
-    #[cfg(target_os = "windows")]
-    {
-        vec!["/C".into(), "start".into(), "".into(), path.into()]
+    // Windows: pass the path straight to explorer.exe as one argv element —
+    // no `cmd /C` re-parse, so `&`/quotes in the path stay inert. Other
+    // platforms already pass the path as a single argv element.
+    vec![path.into()]
+}
+
+/// Reject paths containing control characters: they are never valid in real
+/// file names and are the classic vector for smuggling shell/terminal escape
+/// sequences into opener command lines.
+fn validate_path_chars(path: &str) -> Result<()> {
+    if path.chars().any(|c| c.is_control()) {
+        return Err(CoreError::ToolError(
+            "file_path contains control characters".to_string(),
+        ));
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        vec![path.into()]
-    }
+    Ok(())
 }
 
 #[async_trait]
@@ -110,6 +120,8 @@ impl Tool for OpenFile {
         let args: Args = serde_json::from_value(args)
             .map_err(|e| CoreError::ToolError(format!("invalid args: {e}")))?;
 
+        validate_path_chars(&args.file_path)?;
+
         let path = Path::new(&args.file_path);
         if !path.exists() {
             return Err(CoreError::ToolError(format!(
@@ -145,7 +157,7 @@ impl Tool for OpenFile {
                 Err(CoreError::ToolError(format!(
                     "no opener binary found: '{program}' is not installed. \
                  On Linux install `xdg-utils` (xdg-open) or `wslu` (wslview); \
-                 macOS ships `open`; Windows ships `cmd`."
+                 macOS ships `open`; Windows ships `explorer`."
                 )))
             }
             Err(e) => Err(CoreError::ToolError(format!(
@@ -179,7 +191,7 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert_eq!(prog, "open");
         #[cfg(target_os = "windows")]
-        assert_eq!(prog, "cmd");
+        assert_eq!(prog, "explorer");
         #[cfg(all(unix, not(target_os = "macos")))]
         assert!(
             prog == "xdg-open" || prog == "wslview",
@@ -189,11 +201,28 @@ mod tests {
 
     #[test]
     fn opener_argv_shape_is_stable() {
+        // Every platform now passes the path as a single argv element with
+        // no shell wrapper (the old Windows `cmd /C start "" <path>` form
+        // re-parsed the line and allowed `&`-injection).
         let argv = opener_argv("/tmp/foo.html");
-        #[cfg(target_os = "windows")]
-        assert_eq!(argv, vec!["/C", "start", "", "/tmp/foo.html"]);
-        #[cfg(not(target_os = "windows"))]
         assert_eq!(argv, vec!["/tmp/foo.html"]);
+    }
+
+    #[test]
+    fn validate_path_chars_rejects_control_characters() {
+        assert!(validate_path_chars("normal/path & file.txt").is_ok());
+        for bad in ["a\nb", "a\rb", "a\u{7}b", "a\0b"] {
+            assert!(validate_path_chars(bad).is_err(), "should reject: {bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn open_file_rejects_control_chars_before_touching_fs() {
+        let err = OpenFile
+            .execute(serde_json::json!({ "file_path": "foo\n& calc" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("control characters"), "got: {err}");
     }
 
     #[tokio::test]

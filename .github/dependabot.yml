@@ -1,0 +1,25 @@
+# Dependabot 周更：GitHub Actions（保持 SHA pin 指向最新稳定版）、
+# Rust 依赖（主 workspace 与独立的 desktop/src-tauri workspace）、npm workspaces。
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+
+  # desktop/src-tauri 是独立 Rust workspace（独立 Cargo.lock）
+  - package-ecosystem: cargo
+    directory: "/desktop/src-tauri"
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly

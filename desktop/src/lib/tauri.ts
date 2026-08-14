@@ -323,8 +323,28 @@ export function onSoloEvent(handler: (data: { event_type: string; data: string }
   return listen<{ event_type: string; data: string }>("solo-event", (e) => handler(e.payload));
 }
 
-export function onTaskEvent(handler: (event: PanelStreamEvent) => void): Promise<UnlistenFn> {
-  return listen<PanelStreamEvent>("task-event", (e) => handler(e.payload));
+/**
+ * Tasks 事件负载的运行时校验：契约是扁平对象 {"event_type","id","status",...}
+ * （见上方注释），但事件来自后端 emit，字段缺失时必须显式忽略而不是静默吞掉。
+ */
+export interface TaskEventPayload {
+  event_type: string;
+  id: string;
+  status: string;
+}
+
+export function isTaskEventPayload(value: unknown): value is TaskEventPayload {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.event_type === "string" &&
+    typeof record.id === "string" && record.id.length > 0 &&
+    typeof record.status === "string" && record.status.length > 0
+  );
+}
+
+export function onTaskEvent(handler: (event: unknown) => void): Promise<UnlistenFn> {
+  return listen<unknown>("task-event", (e) => handler(e.payload));
 }
 
 export function onSubagentEvent(handler: (data: string) => void): Promise<UnlistenFn> {

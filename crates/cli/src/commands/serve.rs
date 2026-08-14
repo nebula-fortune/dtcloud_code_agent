@@ -1008,13 +1008,21 @@ async fn chat_stream_handler(
         return Ok(axum::response::Sse::new(stream));
     }
 
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    // Agent 侧 chunk sender 类型由 core 固定为 unbounded；这里在 agent 与 SSE
+    // 响应之间加一段有界转发：慢客户端积压超过 SSE_CHANNEL_CAPACITY 条事件后
+    // 断连（前端按 SSE 惯例重连），agent 后续 emit 因接收端被丢弃成为 no-op，
+    // 内存不再随慢客户端无界增长。
+    let (agent_tx, agent_rx) =
+        tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    let (sse_tx, sse_rx) =
+        tokio::sync::mpsc::channel::<dtcloud_code_core::agent::StreamEvent>(SSE_CHANNEL_CAPACITY);
+    spawn_sse_forwarder(agent_rx, sse_tx, session_id.clone());
     let sid = session_id.clone();
     let handle = tokio::spawn(async move {
         let mut agent = agent.lock().await;
         // 立即释放上一条流的发送端，避免同一会话重入时旧 SSE 连接
         // 一直等到新一轮结束才关闭。
-        drop(agent.swap_chunk_sender(Some(tx)));
+        drop(agent.swap_chunk_sender(Some(agent_tx)));
         // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
         let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
         let (clean_input, image_paths) = extract_image_paths_from(&message, &image_exts);
@@ -1048,7 +1056,7 @@ async fn chat_stream_handler(
                 + Send,
         >,
     > = Box::pin(
-        tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|event| {
+        tokio_stream::wrappers::ReceiverStream::new(sse_rx).map(|event| {
             let (event_type, data) = stream_event_to_sse(&event);
             Ok(axum::response::sse::Event::default()
                 .event(event_type)
@@ -1056,6 +1064,38 @@ async fn chat_stream_handler(
         }),
     );
     Ok(axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default()))
+}
+
+/// SSE 每客户端有界缓冲容量（事件条数）。TextDelta 粒度的 1024 条对正常
+/// 客户端足够；超出即视为慢客户端并断连。
+const SSE_CHANNEL_CAPACITY: usize = 1024;
+
+/// 把 agent 的 unbounded 事件流转发进有界 SSE 通道。
+///
+/// 策略：通道满（慢客户端）时记录 warn 并退出任务 —— `sse_tx` 随任务释放，
+/// SSE body 结束，客户端断连重连；`agent_rx` 同时被丢弃，agent 继续 emit
+/// 会因接收端关闭立即失败（core 的 `emit` 忽略该错误），内存有界。
+fn spawn_sse_forwarder(
+    mut agent_rx: tokio::sync::mpsc::UnboundedReceiver<dtcloud_code_core::agent::StreamEvent>,
+    sse_tx: tokio::sync::mpsc::Sender<dtcloud_code_core::agent::StreamEvent>,
+    session_id: String,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(event) = agent_rx.recv().await {
+            match sse_tx.try_send(event) {
+                Ok(()) => {}
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        capacity = SSE_CHANNEL_CAPACITY,
+                        "SSE client too slow; closing stream"
+                    );
+                    break;
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => break,
+            }
+        }
+    })
 }
 
 /// Cancel the currently-running agent turn, if any.
@@ -1395,5 +1435,64 @@ mod tests {
             Arc::ptr_eq(attached, &quota_log),
             "factory must share the same Arc<UsageLog> handle"
         );
+    }
+
+    /// Slow-client policy: once the bounded SSE channel is full, the
+    /// forwarder exits, the agent-facing receiver is dropped, and further
+    /// `send`s fail immediately instead of queueing without bound.
+    #[tokio::test]
+    async fn sse_forwarder_disconnects_slow_client() {
+        let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
+        let (sse_tx, mut sse_rx) = tokio::sync::mpsc::channel::<StreamEvent>(2);
+        let handle = spawn_sse_forwarder(agent_rx, sse_tx, "test-session".into());
+
+        // Flood without draining: the forwarder must give up after the
+        // bounded channel fills, not buffer everything upstream.
+        for _ in 0..100 {
+            if agent_tx.send(StreamEvent::TextDelta("x".into())).is_err() {
+                break;
+            }
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(2), handle)
+            .await
+            .expect("forwarder must exit once the bounded channel is full")
+            .unwrap();
+        assert!(
+            agent_tx.send(StreamEvent::Done).is_err(),
+            "receiver must be dropped so no further backlog accumulates"
+        );
+
+        // Exactly the bounded capacity remains buffered — nothing more.
+        let mut buffered = 0usize;
+        while let Ok(Some(_)) =
+            tokio::time::timeout(std::time::Duration::from_millis(100), sse_rx.recv()).await
+        {
+            buffered += 1;
+        }
+        assert_eq!(buffered, 2, "backlog must be capped at channel capacity");
+    }
+
+    /// Healthy path: events below capacity are all forwarded, and dropping
+    /// the agent sender ends the SSE stream cleanly.
+    #[tokio::test]
+    async fn sse_forwarder_forwards_and_ends_on_close() {
+        let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
+        let (sse_tx, mut sse_rx) = tokio::sync::mpsc::channel::<StreamEvent>(8);
+        let handle = spawn_sse_forwarder(agent_rx, sse_tx, "test-session".into());
+
+        for i in 0..3 {
+            agent_tx
+                .send(StreamEvent::TextDelta(format!("chunk-{i}")))
+                .unwrap();
+        }
+        agent_tx.send(StreamEvent::Done).unwrap();
+        drop(agent_tx);
+
+        let mut received = Vec::new();
+        while let Some(ev) = sse_rx.recv().await {
+            received.push(ev);
+        }
+        assert_eq!(received.len(), 4, "all events must pass through in order");
+        handle.await.unwrap();
     }
 }

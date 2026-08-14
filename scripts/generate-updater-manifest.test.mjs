@@ -46,6 +46,45 @@ test("prefers NSIS when Tauri emits both Windows installer formats", () => {
   assert.match(updaterPlatforms(files)["windows-x86_64"].name, /\.nsis\.zip$/);
 });
 
+test("rejects a signature file without its artifact", () => {
+  const root = mkdtempSync(join(tmpdir(), "dtcloud-orphan-sig-"));
+  const orphan = join(root, "DTCloud_0.7.0_amd64.AppImage.tar.gz.sig");
+  writeFileSync(orphan, "signature-without-artifact");
+  assert.throws(() => updaterPlatforms([orphan]), /without matching artifact/);
+});
+
+test("rejects an empty signature file", () => {
+  const root = mkdtempSync(join(tmpdir(), "dtcloud-empty-sig-"));
+  const artifact = join(root, "DTCloud_0.7.0_amd64.AppImage.tar.gz");
+  writeFileSync(artifact, "bundle");
+  writeFileSync(`${artifact}.sig`, "   \n");
+  assert.throws(() => updaterPlatforms([artifact, `${artifact}.sig`]), /empty updater signature/);
+});
+
+test("rejects duplicate NSIS artifacts instead of silently picking one", () => {
+  const root = mkdtempSync(join(tmpdir(), "dtcloud-dup-nsis-"));
+  const files = [];
+  for (const name of ["DTCloud_0.7.0_x64-setup.nsis.zip", "DTCloud_0.7.0_x64-setup-2.nsis.zip"]) {
+    const path = join(root, name);
+    writeFileSync(path, "bundle");
+    writeFileSync(`${path}.sig`, `signature-${name}`);
+    files.push(path, `${path}.sig`);
+  }
+  assert.throws(() => updaterPlatforms(files), /multiple NSIS updater artifacts/);
+});
+
+test("rejects multiple MSI artifacts when no NSIS build exists", () => {
+  const root = mkdtempSync(join(tmpdir(), "dtcloud-dup-msi-"));
+  const files = [];
+  for (const name of ["DTCloud_0.7.0_x64_en-US.msi.zip", "DTCloud_0.7.0_x64_zh-CN.msi.zip"]) {
+    const path = join(root, name);
+    writeFileSync(path, "bundle");
+    writeFileSync(`${path}.sig`, `signature-${name}`);
+    files.push(path, `${path}.sig`);
+  }
+  assert.throws(() => updaterPlatforms(files), /multiple Windows updater artifacts without NSIS/);
+});
+
 test("builds release download URLs and strips the version prefix", () => {
   const manifest = buildManifest({
     version: "v0.7.0",

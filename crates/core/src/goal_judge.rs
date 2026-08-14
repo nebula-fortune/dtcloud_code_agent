@@ -26,6 +26,7 @@ use crate::goal::{Checkpoint, Goal};
 use crate::message::Message;
 use crate::provider::{Provider, Request};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 /// The judge's verdict on whether a goal is complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +69,11 @@ pub async fn judge_goal_satisfied(
         model: None,
         reasoning_effort: None,
     };
-    let resp = provider.complete(request).await?;
+    // The judge has no caller-provided cancel source; pass a never-cancelled
+    // token (the coordinator treats judge failure as "no verdict" anyway).
+    let resp = provider
+        .complete(request, &CancellationToken::default())
+        .await?;
     parse_verdict(&resp.text)
 }
 

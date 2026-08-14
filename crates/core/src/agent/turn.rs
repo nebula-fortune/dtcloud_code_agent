@@ -263,6 +263,10 @@ impl Agent {
             }
 
             let (text, tool_calls) = self.drain_stream(&mut rx).await?;
+            // drain_stream 内的 quota append 走异步 log batcher；下面的
+            // QuotaEnforcer 把 usage.jsonl 当唯一事实源，检查前必须先
+            // flush，保证本轮 entry 已落盘（语义同旧的同步 append）。
+            crate::log_batch::flush().await;
             if self
                 .quota_enforcer
                 .as_ref()

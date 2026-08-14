@@ -12,6 +12,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { joinPath, pathBasename, pathDirname } from "../../lib/path";
+import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { useToast } from "../common/useToast";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -128,19 +129,34 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
     }
   };
 
-  useEffect(() => {
-    tauriGetProjectPath()
-      .then(async (p) => {
-        if (p) {
-          setRootPath(p);
-          const nodes = await loadDir(p);
-          setTree(nodes);
-          setExpanded(new Set([p]));
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
+  // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载根目录。
+  // 同根刷新时保留已展开目录已加载的子节点，避免每次聚焦都折叠整棵树；
+  // 根路径变化（打开新项目）时整棵树重建。
+  const loadRoot = async () => {
+    try {
+      const p = await tauriGetProjectPath();
+      if (!p) return;
+      const nodes = await loadDir(p);
+      if (p !== rootPath) {
+        setRootPath(p);
+        setTree(nodes);
+        setExpanded(new Set([p]));
+        return;
+      }
+      setTree((prev) => {
+        const prevByPath = new Map(prev.map((node) => [node.path, node]));
+        return nodes.map((node) => {
+          const old = prevByPath.get(node.path);
+          return old && expanded.has(node.path) && old.children ? { ...node, children: old.children } : node;
+        });
+      });
+    } catch {
+      // 刷新失败保持现有树，不打扰用户
+    } finally {
+      setLoading(false);
+    }
+  };
+  usePanelRefresh(loadRoot);
 
   useEffect(() => {
     const items = Array.from(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []);
@@ -372,14 +388,24 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
         <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("explorer.title")}</span>
-        <button
-          onClick={openProject}
-          className="text-xs text-muted hover:text-content"
-          title={t("explorer.openProject")}
-          aria-label={t("explorer.openProject")}
-        >
-          <Icon name="folder" size={16} />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => void loadRoot()}
+            className="text-xs text-muted hover:text-content"
+            title={t("explorer.refresh")}
+            aria-label={t("explorer.refresh")}
+          >
+            <Icon name="refresh" size={16} />
+          </button>
+          <button
+            onClick={openProject}
+            className="text-xs text-muted hover:text-content"
+            title={t("explorer.openProject")}
+            aria-label={t("explorer.openProject")}
+          >
+            <Icon name="folder" size={16} />
+          </button>
+        </div>
       </div>
       <div ref={treeRef} className="flex-1 overflow-y-auto py-1" role="tree" aria-label={t("explorer.title")}>
         {loading ? (

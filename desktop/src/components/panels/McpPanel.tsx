@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriListMcpServers, tauriInstallMcpServer, tauriUninstallMcpServer, type McpServer } from "../../lib/tauri";
+import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
@@ -16,7 +17,8 @@ export function McpPanel() {
     try { setServers(await tauriListMcpServers()); } catch {}
   };
 
-  useEffect(() => { load(); }, []);
+  // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
+  usePanelRefresh(load);
 
   const handleInstall = async () => {
     if (!url.trim()) return;

@@ -59,6 +59,9 @@ pub struct Bash {
     /// - false → 继承父进程完整环境（逃生门）。极少数真的依赖父环境
     ///   （如某些用户脚本硬编码 `$DEEPSEEK_API_KEY`）可显式关掉。
     safe_env: bool,
+    /// `change_dir` 写入的工作目录覆盖：模型未显式传 `workdir` 时作为
+    /// 子进程 cwd。进程全局 cwd 永不被修改（serve 多会话漂移修复）。
+    workdir_override: Option<crate::change_dir::SharedWorkdir>,
 }
 
 impl Bash {
@@ -68,6 +71,7 @@ impl Bash {
         Self {
             remote: None,
             safe_env: true,
+            workdir_override: None,
         }
     }
 
@@ -85,6 +89,13 @@ impl Bash {
     #[must_use]
     pub fn with_safe_env(mut self, safe: bool) -> Self {
         self.safe_env = safe;
+        self
+    }
+
+    /// Attach the shared workdir-override cell written by `change_dir`.
+    #[must_use]
+    pub fn with_workdir_override(mut self, shared: crate::change_dir::SharedWorkdir) -> Self {
+        self.workdir_override = Some(shared);
         self
     }
 }
@@ -322,7 +333,12 @@ impl Tool for Bash {
         }
 
         // workdir（可选）：仅作用于本次子进程，不改进程全局 cwd。
-        let workdir = resolve_workdir(&args.workdir)?;
+        // 未显式传 workdir 时回退到 change_dir 写入的共享覆盖。
+        let workdir = resolve_workdir(&args.workdir)?.or_else(|| {
+            self.workdir_override
+                .as_ref()
+                .and_then(|cell| cell.read().ok().and_then(|g| g.clone()))
+        });
 
         // 档A remote workspace: route over SSH to the remote host. We reuse the
         // system `ssh` client (no SSH library) so the user's `~/.ssh/config`
@@ -728,6 +744,50 @@ mod tests {
             "pwd must report the workdir: {out}"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn bash_falls_back_to_change_dir_override() {
+        let dir = std::env::temp_dir().join(format!("dtcloud-bash-ovr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let shared = crate::change_dir::new_shared_workdir();
+        crate::change_dir::ChangeDir::new(Arc::clone(&shared))
+            .execute(serde_json::json!({ "path": dir.to_string_lossy() }))
+            .await
+            .unwrap();
+
+        let out = Bash::new()
+            .with_workdir_override(Arc::clone(&shared))
+            .execute(serde_json::json!({ "command": "pwd", "timeout_seconds": 5 }))
+            .await
+            .unwrap();
+        let canon = dir.canonicalize().unwrap();
+        assert!(
+            out.contains(&canon.display().to_string()),
+            "pwd must report the change_dir override: {out}"
+        );
+
+        // An explicit `workdir` arg wins over the override.
+        let other = std::env::temp_dir().join(format!("dtcloud-bash-ovr2-{}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        let out = Bash::new()
+            .with_workdir_override(shared)
+            .execute(serde_json::json!({
+                "command": "pwd",
+                "timeout_seconds": 5,
+                "workdir": other.to_string_lossy(),
+            }))
+            .await
+            .unwrap();
+        let other_canon = other.canonicalize().unwrap();
+        assert!(
+            out.contains(&other_canon.display().to_string()),
+            "explicit workdir must win: {out}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&other).ok();
     }
 
     #[tokio::test]

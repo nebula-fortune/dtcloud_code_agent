@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent } from "../../lib/tauri";
+import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent, isTaskEventPayload } from "../../lib/tauri";
+import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
@@ -28,18 +29,23 @@ export function TasksPanel() {
     catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
   };
 
+  // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
+  usePanelRefresh(load);
+
   useEffect(() => {
-    load();
     // cancelled 标志：onTaskEvent 是 Promise，若组件在 resolve 前卸载，
     // 必须保证后续拿到的 unlisten 立刻被调用，避免监听器永久残留。
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     onTaskEvent((event) => {
       // 契约：后端 emit 扁平对象 {"event_type","id","status":"running|done|error",...}
-      const payload = event as unknown as { id?: string; status?: string };
-      if (!payload.id || !payload.status) return;
+      // 负载不符合契约时记录并忽略，不用类型断言硬转（字段缺失会静默吞更新）。
+      if (!isTaskEventPayload(event)) {
+        console.warn("[TasksPanel] 忽略非法 task-event 负载:", event);
+        return;
+      }
       // 注意：map 回调参数命名避免与 i18n 的 t 同名遮蔽
-      setTasks((prev) => prev.map((task) => (task.id === payload.id ? { ...task, status: payload.status! } : task)));
+      setTasks((prev) => prev.map((task) => (task.id === event.id ? { ...task, status: event.status } : task)));
     }).then((un) => {
       if (cancelled) {
         un();
@@ -50,7 +56,6 @@ export function TasksPanel() {
       // 监听注册失败：忽略，任务列表仍可通过手动刷新加载
     });
     return () => { cancelled = true; unlisten?.(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: 仅在挂载时加载一次
   }, []);
 
   const handleCreate = async () => {

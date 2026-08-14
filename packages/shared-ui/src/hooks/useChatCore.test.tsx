@@ -566,6 +566,51 @@ describe("useChatCore streaming throttle", () => {
     expect(result.current.messages.at(-1)?.content).toContain("chunk-99 ");
   });
 
+  it("accumulates streamed chunks across multiple frame commits", async () => {
+    const transport = createMockTransport();
+    let releaseMore: () => void = () => {};
+    let releaseDone: () => void = () => {};
+    const moreReady = new Promise<void>((resolve) => { releaseMore = resolve; });
+    const doneReady = new Promise<void>((resolve) => { releaseDone = resolve; });
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "text", data: "a" };
+      await moreReady;
+      yield { type: "text", data: "b" };
+      yield { type: "text", data: "c" };
+      await doneReady;
+      yield { type: "done" };
+    })());
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    let turn!: Promise<void>;
+    act(() => { turn = result.current.send("hi"); });
+    await waitFor(() => expect(result.current.streaming).toBe(true));
+
+    // 第一帧提交首个 chunk。
+    await act(async () => {
+      const cbs = rafCallbacks;
+      rafCallbacks = [];
+      for (const cb of cbs) cb(performance.now());
+    });
+    expect(result.current.streamingContent).toBe("a");
+
+    // 后续 chunk 在下一帧基于已提交内容继续累积，而不是从空串重来。
+    await act(async () => { releaseMore(); });
+    await waitFor(() => expect(rafCallbacks.length).toBeGreaterThan(0));
+    await act(async () => {
+      const cbs = rafCallbacks;
+      rafCallbacks = [];
+      for (const cb of cbs) cb(performance.now());
+    });
+    expect(result.current.streamingContent).toBe("abc");
+
+    await act(async () => {
+      releaseDone();
+      await turn;
+    });
+    expect(result.current.messages.at(-1)?.content).toBe("abc");
+  });
+
   it("flushes buffered reasoning synchronously on error events", async () => {
     const transport = createMockTransport();
     transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {

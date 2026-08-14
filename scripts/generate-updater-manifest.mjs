@@ -34,9 +34,16 @@ export function updaterPlatforms(files) {
   const candidates = {};
   for (const signaturePath of files.filter((path) => path.endsWith(".sig")).sort()) {
     const artifactPath = signaturePath.slice(0, -4);
-    if (!files.includes(artifactPath)) continue;
+    // 签名必须与实际产物一一对应：孤儿 .sig 意味着上传清单漏了产物，
+    // 静默跳过会把不完整的发布推给用户。
+    if (!files.includes(artifactPath)) {
+      throw new Error(`updater signature without matching artifact: ${basename(signaturePath)}`);
+    }
     const name = basename(artifactPath);
     const signature = readFileSync(signaturePath, "utf8").trim();
+    if (!signature) {
+      throw new Error(`empty updater signature: ${basename(signaturePath)}`);
+    }
     let keys = [];
     if (/\.AppImage\.tar\.gz$/i.test(name)) keys = ["linux-x86_64"];
     else if (/\.app\.tar\.gz$/i.test(name)) {
@@ -50,13 +57,28 @@ export function updaterPlatforms(files) {
   const platforms = {};
   for (const [key, matches] of Object.entries(candidates)) {
     if (key === "windows-x86_64") {
-      platforms[key] = matches.find(({ name }) => /\.nsis\.zip$/i.test(name)) ?? matches[0];
+      platforms[key] = selectWindowsArtifact(matches);
     } else {
       if (matches.length > 1) throw new Error(`multiple updater artifacts for ${key}`);
       platforms[key] = matches[0];
     }
   }
   return platforms;
+}
+
+// Windows 平台策略（显式）：Tauri 可能同时产出 msi 与 nsis 两种安装器，
+// updater 固定优先 nsis（自动更新体验更完整）。没有 nsis 时仅当 msi 恰好
+// 一份才退回 msi；其余“多份同平台产物”一律视为发布配置错误，直接报错。
+function selectWindowsArtifact(matches) {
+  const nsis = matches.filter(({ name }) => /\.nsis\.zip$/i.test(name));
+  if (nsis.length > 1) {
+    throw new Error(`multiple NSIS updater artifacts for windows-x86_64: ${nsis.map((m) => m.name).join(", ")}`);
+  }
+  if (nsis.length === 1) return nsis[0];
+  if (matches.length > 1) {
+    throw new Error(`multiple Windows updater artifacts without NSIS: ${matches.map((m) => m.name).join(", ")}`);
+  }
+  return matches[0];
 }
 
 export function cliPlatforms(files) {

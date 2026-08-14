@@ -44,9 +44,10 @@ use std::sync::Arc;
 /// 档B additionally attaches it to the 7 file-system built-ins
 /// (`read_file` / `write_file` / `edit_file` / `ls` / `glob` / `grep` /
 /// `move_file`) so they read/write the远端 host instead of local. Other
-/// built-ins (`open_file` GUI / `read_image` binary / `change_dir` process
-/// cwd / `search_replace` multi-file walk / `auto_fix` / `code_review` /
-/// `use_skill` / `memory_*` / `todowrite` / `apply_patch` / `subagent`)
+/// built-ins (`open_file` GUI / `read_image` binary / `change_dir` workdir
+/// override cell / `search_replace` multi-file walk / `auto_fix` /
+/// `code_review` / `use_skill` / `memory_*` / `todowrite` / `apply_patch` /
+/// `subagent`)
 /// intentionally stay local — they're either not FileSystem operations or
 /// too heavy for one-shot SSH (留档C). Tool count: 23 (`plan_exit` added 档B).
 #[must_use]
@@ -84,9 +85,17 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Ar
     // safe_env: 来自 [permissions].bash_safe_env，控制 bash 子进程是否
     // env_clear + 透传安全子集（防止 agent 跑 `Bash: env` / `echo $KEY`
     // 直接泄父进程 API key）。详见 `core::util::safe_env_subset`。
+    // change_dir 的目录覆盖与 Bash 共享一个 cell：change_dir 不再改进程
+    // 全局 cwd（serve 多会话漂移修复），Bash 未传 workdir 时读取该覆盖。
+    let workdir_override = change_dir::new_shared_workdir();
     let bash = match remote {
-        Some(t) => bash::Bash::new().with_remote(t).with_safe_env(safe_env),
-        None => bash::Bash::new().with_safe_env(safe_env),
+        Some(t) => bash::Bash::new()
+            .with_remote(t)
+            .with_safe_env(safe_env)
+            .with_workdir_override(Arc::clone(&workdir_override)),
+        None => bash::Bash::new()
+            .with_safe_env(safe_env)
+            .with_workdir_override(Arc::clone(&workdir_override)),
     };
     vec![
         Arc::new(read_file),
@@ -98,7 +107,7 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Ar
         Arc::new(grep),
         Arc::new(move_file),
         Arc::new(search_replace::SearchReplace),
-        Arc::new(change_dir::ChangeDir),
+        Arc::new(change_dir::ChangeDir::new(Arc::clone(&workdir_override))),
         Arc::new(auto_fix::AutoFix),
         Arc::new(code_review::CodeReview),
         Arc::new(use_skill::UseSkill),

@@ -63,6 +63,26 @@ function scrollElementToBottom(el: HTMLDivElement) {
   }
 }
 
+/** 与 useChatCore 同款的帧调度：无 rAF 的环境（SSR/部分测试环境）退化为宏任务。 */
+function scheduleScrollFrame(idRef: { current: number | null }, flush: () => void) {
+  if (idRef.current !== null) return;
+  if (typeof requestAnimationFrame === "function") {
+    idRef.current = requestAnimationFrame(flush);
+  } else {
+    idRef.current = setTimeout(flush, 16) as unknown as number;
+  }
+}
+
+function cancelScrollFrame(idRef: { current: number | null }) {
+  if (idRef.current === null) return;
+  if (typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(idRef.current);
+  } else {
+    clearTimeout(idRef.current);
+  }
+  idRef.current = null;
+}
+
 /**
  * 两端共享的聊天面板骨架：消息窗口、turn 状态/工具时间线、turn 摘要、
  * 流式输出、排队消息预览。端特有区块全部走 slot/props 注入。
@@ -115,20 +135,37 @@ export function ChatPanel({
   } = useMessageWindow(messages);
 
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
+  // 帧间隙内的最新跟随意图：handleScroll 同步写入，帧回调执行前复查，
+  // 保证"用户已上翻"能拦住已排队的自动滚动。
+  const followOutputRef = useRef(followOutput);
+  const scrollFrameRef = useRef<number | null>(null);
+
+  // 滚动跟随：rAF 合帧，流式期间每帧最多一次 scrollTo（原先每个 length 变化都
+  // 立即 smooth scroll，动画连续排队、互相重定向）。仅 followOutput（用户贴近
+  // 底部）时跟随；帧回调前复查 ref，用户在帧间隙上翻则丢弃本次滚动。
   useEffect(() => {
-    if (!chatRef.current || !followOutput) return;
-    scrollElementToBottom(chatRef.current);
+    if (!followOutput || !chatRef.current) return;
+    scheduleScrollFrame(scrollFrameRef, () => {
+      scrollFrameRef.current = null;
+      const el = chatRef.current;
+      if (el && followOutputRef.current) scrollElementToBottom(el);
+    });
   }, [lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length, followOutput]);
+
+  useEffect(() => () => cancelScrollFrame(scrollFrameRef), []);
 
   const handleScroll = () => {
     const el = chatRef.current;
     if (!el) return;
-    setFollowOutput(el.scrollHeight - el.scrollTop - el.clientHeight < 96);
+    const follow = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+    followOutputRef.current = follow;
+    setFollowOutput(follow);
   };
 
   const scrollToBottom = () => {
     const el = chatRef.current;
     if (!el) return;
+    followOutputRef.current = true;
     setFollowOutput(true);
     scrollElementToBottom(el);
   };

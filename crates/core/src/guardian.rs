@@ -18,6 +18,7 @@ use crate::message::{Message, Role};
 use crate::provider::{Provider, Request};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 /// Risk level assigned by the guardian model (Codex `RiskLevel`).
 /// Ordering matters: `Low < Medium < High < Critical`, so threshold checks
@@ -125,10 +126,15 @@ pub async fn assess_command(
         model: None,
         reasoning_effort: None,
     };
-    let resp = tokio::time::timeout(ASSESS_TIMEOUT, provider.complete(request))
-        .await
-        .map_err(|_| "guardian assessment timed out".to_string())?
-        .map_err(|e| format!("guardian assessment failed: {e}"))?;
+    // Guardian is bounded by ASSESS_TIMEOUT rather than a caller token; pass
+    // a never-cancelled token for the underlying stream.
+    let resp = tokio::time::timeout(
+        ASSESS_TIMEOUT,
+        provider.complete(request, &CancellationToken::default()),
+    )
+    .await
+    .map_err(|_| "guardian assessment timed out".to_string())?
+    .map_err(|e| format!("guardian assessment failed: {e}"))?;
     RiskLevel::from_response(&resp.text)
         .ok_or_else(|| format!("guardian reply unparseable: {:?}", resp.text))
 }

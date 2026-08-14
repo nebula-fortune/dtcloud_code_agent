@@ -78,36 +78,75 @@ impl Tool for ReadFile {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
+        let offset = args.offset.unwrap_or(1).max(1) - 1; // convert 1-based to 0-based
+
         // 档B remote workspace: route the read over SSH. `cat` streams the
         // file to stdout; we reuse the local line-number rendering afterward
         // so offset/limit keep working and the LLM-facing shape is unchanged.
         // NB: raw variant — the bytes ARE the file's source, so we must NOT
         // run secret-redaction (an `api_key=` in a config we just read would
         // be corrupted in the LLM's view of the file).
-        let content = if let Some(remote) = &self.remote {
+        if let Some(remote) = &self.remote {
             let cmd = format!("cat {}", crate::remote_fs::shell_quote(&args.path));
-            let out = crate::remote_fs::execute_ssh_raw(remote, &cmd).await?;
-            out
-        } else {
-            tokio::fs::read_to_string(&args.path).await.map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to read {}: {}",
-                    args.path, e
-                ))
-            })?
-        };
+            let content = crate::remote_fs::execute_ssh_raw(remote, &cmd).await?;
+            let lines: Vec<&str> = content.lines().collect();
+            let limit = args.limit.unwrap_or(lines.len());
+            let selected: Vec<String> = lines
+                .iter()
+                .skip(offset)
+                .take(limit)
+                .enumerate()
+                .map(|(i, line)| format!("{:>6}\t{}", offset + i + 1, line))
+                .collect();
+            return Ok(selected.join("\n"));
+        }
 
-        let lines: Vec<&str> = content.lines().collect();
-        let offset = args.offset.unwrap_or(1).max(1) - 1; // convert 1-based to 0-based
-        let limit = args.limit.unwrap_or(lines.len());
-
-        let selected: Vec<String> = lines
-            .iter()
-            .skip(offset)
-            .take(limit)
-            .enumerate()
-            .map(|(i, line)| format!("{:>6}\t{}", offset + i + 1, line))
-            .collect();
+        // 本地分支：行级流式读取，按需跳过 offset 行、最多保留 limit 行。
+        // 不再整读再切片——schema 宣称 offset/limit 面向大文件，整读会让
+        // 百 MB 文件白白进内存。`lines()` 按 \n / \r\n 切分并处理 UTF-8
+        // 边界（非法 UTF-8 直接报错，不会切出半个字符）。
+        let file = tokio::fs::File::open(&args.path).await.map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!(
+                "failed to read {}: {}",
+                args.path, e
+            ))
+        })?;
+        let mut reader = tokio::io::BufReader::new(file);
+        let mut selected: Vec<String> = Vec::new();
+        let mut line_buf = String::new();
+        let mut idx = 0usize; // 0-based current line index
+        loop {
+            line_buf.clear();
+            let n = tokio::io::AsyncBufReadExt::read_line(&mut reader, &mut line_buf)
+                .await
+                .map_err(|e| {
+                    dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "failed to read {}: {}",
+                        args.path, e
+                    ))
+                })?;
+            if n == 0 {
+                break; // EOF
+            }
+            if idx >= offset {
+                // read_line 保留换行符，剥掉一个行尾 \n 及可选 \r，
+                // 与原 `str::lines` 的输出形状完全一致。
+                let mut line = line_buf.as_str();
+                if let Some(stripped) = line.strip_suffix('\n') {
+                    line = stripped;
+                    if let Some(stripped) = line.strip_suffix('\r') {
+                        line = stripped;
+                    }
+                }
+                selected.push(format!("{:>6}\t{}", idx + 1, line));
+                if let Some(limit) = args.limit {
+                    if selected.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            idx += 1;
+        }
 
         Ok(selected.join("\n"))
     }
@@ -194,6 +233,72 @@ mod tests {
         // global active target exists from a sibling test — we hold no Arc.
         let tool = ReadFile::default();
         assert!(tool.remote.is_none(), "default must be local-only");
+    }
+
+    #[tokio::test]
+    async fn read_large_file_streams_offset_window() {
+        // 100k lines: big enough that整读 vs 流式的行为差异可观察（结果必须
+        // 仍是精确的行窗口），又不至于拖慢测试。
+        let total = 100_000usize;
+        let body: String = (1..=total).map(|i| format!("line-{i}\n")).collect();
+        let p = write_tmp("large.txt", &body).await;
+
+        let out = ReadFile::new()
+            .execute(serde_json::json!({
+                "path": p.to_str().unwrap(),
+                "offset": 99_998,
+                "limit": 3,
+            }))
+            .await
+            .unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 3, "got: {out}");
+        assert!(lines[0].contains("99998\tline-99998"), "got: {}", lines[0]);
+        assert!(
+            lines[2].contains("100000\tline-100000"),
+            "got: {}",
+            lines[2]
+        );
+        let _ = tokio::fs::remove_file(&p).await;
+    }
+
+    #[tokio::test]
+    async fn read_offset_beyond_eof_returns_empty() {
+        let p = write_tmp("short.txt", "only\n").await;
+        let out = ReadFile::new()
+            .execute(serde_json::json!({ "path": p.to_str().unwrap(), "offset": 50 }))
+            .await
+            .unwrap();
+        assert!(out.is_empty(), "got: {out}");
+        let _ = tokio::fs::remove_file(&p).await;
+    }
+
+    #[tokio::test]
+    async fn read_multibyte_utf8_lines_intact() {
+        // CJK + emoji：确认行级读取不切断 UTF-8 边界。
+        let p = write_tmp("utf8.txt", "中文行一\némoji 🦀 行\n尾部\n").await;
+        let out = ReadFile::new()
+            .execute(serde_json::json!({
+                "path": p.to_str().unwrap(),
+                "offset": 2,
+                "limit": 1,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("2\témoji 🦀 行"), "got: {out}");
+        assert!(!out.contains("中文行一"));
+        let _ = tokio::fs::remove_file(&p).await;
+    }
+
+    #[tokio::test]
+    async fn read_crlf_file_strips_line_endings() {
+        let p = write_tmp("crlf.txt", "a\r\nb\r\nc\r\n").await;
+        let out = ReadFile::new()
+            .execute(serde_json::json!({ "path": p.to_str().unwrap(), "offset": 2, "limit": 1 }))
+            .await
+            .unwrap();
+        assert_eq!(out.trim_end(), "     2\tb");
+        let _ = tokio::fs::remove_file(&p).await;
     }
 
     #[test]

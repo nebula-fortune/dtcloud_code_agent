@@ -10,6 +10,7 @@
     "loadingChat": "Loading chat…",
     "closeNotice": "Close notification",
     "modeError": "Could not switch mode",
+    "modeFetchError": "Could not load the session mode; the displayed mode may be out of date",
     "branchCreated": "Session branch created; the original session is unchanged",
     "clearHint": "Start a new session to clear the workspace without deleting server history",
     "fileContext": "Please review @{{path}} "

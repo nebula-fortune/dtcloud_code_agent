@@ -29,6 +29,7 @@ pub mod goal_judge;
 pub mod guardian;
 pub mod hook;
 pub mod json_repair;
+pub(crate) mod log_batch;
 pub mod loop_guard;
 pub mod loop_mode;
 

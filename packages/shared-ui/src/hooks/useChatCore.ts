@@ -169,9 +169,11 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
   const sidRef = useRef(sessionId);
   sidRef.current = sessionId;
   const msgId = useRef(0);
-  // rAF 合帧：pending 为上一帧以来累积的文本；committed 为最近一次提交的快照，
-  // 用于跳过无变化帧的 setState。
-  const pendingTextRef = useRef("");
+  // rAF 合帧：text delta 以 chunk 粒度 O(1) push 进 chunks 缓冲，flush 时一次性
+  // join——避免长流 `text += chunk` 的 O(n²) 拼接。committedChunkCount/committedText
+  // 是最近一次提交的快照，用于跳过无变化帧的 setState。
+  const textChunksRef = useRef<string[]>([]);
+  const committedChunkCountRef = useRef(0);
   const committedTextRef = useRef("");
   const pendingReasoningRef = useRef("");
   const committedReasoningRef = useRef("");
@@ -221,10 +223,11 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     // 竞态修复：卸载（如流式中点击 New Session）后已排队的 rAF 仍可能执行，
     // 此时任何 setState 都必须 no-op。
     if (!isMountedRef.current) return;
-    const pending = pendingTextRef.current;
-    if (pending !== committedTextRef.current) {
-      committedTextRef.current = pending;
-      setStreamingContent(pending);
+    const chunks = textChunksRef.current;
+    if (chunks.length !== committedChunkCountRef.current) {
+      committedChunkCountRef.current = chunks.length;
+      committedTextRef.current = chunks.join("");
+      setStreamingContent(committedTextRef.current);
     }
     const pendingReasoning = pendingReasoningRef.current;
     if (pendingReasoning !== committedReasoningRef.current) {
@@ -237,9 +240,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     scheduleFrameCallback(rafIdRef, flushFrame);
   }, [flushFrame]);
 
-  /** text delta 合帧：同一帧内多个 chunk 合并成一次 setStreamingContent。 */
-  const scheduleFlush = useCallback((next: string) => {
-    pendingTextRef.current = next;
+  /** text delta 合帧：chunk 已入缓冲，同一帧内多个 chunk 合并成一次 setStreamingContent。 */
+  const scheduleFlush = useCallback(() => {
     scheduleFrame();
   }, [scheduleFrame]);
 
@@ -259,7 +261,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
   }, []);
 
   const resetStreamingBuffers = useCallback(() => {
-    pendingTextRef.current = "";
+    textChunksRef.current = [];
+    committedChunkCountRef.current = 0;
     committedTextRef.current = "";
     pendingReasoningRef.current = "";
     committedReasoningRef.current = "";
@@ -436,7 +439,6 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       };
 
       const runTurn = async () => {
-        let assistantText = "";
         let reasoningText = "";
         let reachedTerminalEvent = false;
 
@@ -449,8 +451,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
             switch (event.type) {
               case "text":
                 performanceTrackerRef.current.recordFirstToken();
-                assistantText += event.data;
-                scheduleFlush(assistantText);
+                textChunksRef.current.push(event.data);
+                scheduleFlush();
                 break;
               case "reasoning":
                 reasoningText += event.data;
@@ -492,7 +494,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
               case "turn_summary":
                 setTurnSummary(event.data);
                 break;
-              case "done":
+              case "done": {
                 reachedTerminalEvent = true;
                 // done 前 <1 帧到达的工具 tick 先强制提交，再按分叉开关 settle，
                 // 避免面板"丢掉"最后一条工具记录。
@@ -500,6 +502,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
                 if (behavior.settleToolsOnDone) {
                   settleRunningTools(textOptions.toolIncomplete?.() ?? "");
                 }
+                // 最终文本一次性 join；流式期间的增量提交不影响这里的结果。
+                const assistantText = textChunksRef.current.join("");
                 optionsRef.current.onTurnDone?.(assistantText, meta);
                 if (assistantText.trim()) {
                   setMessages((prev) => [
@@ -514,6 +518,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
                 abortRef.current = null;
                 stopTimer();
                 break;
+              }
               case "error":
                 reachedTerminalEvent = true;
                 cancelAnnotationsCommit();
@@ -631,7 +636,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     setTurnStatus("cancelled");
     // 取最近一次已提交帧（webui）或未合帧的全量缓冲（desktop），由分叉开关决定。
     const finalText = optionsRef.current.behavior.captureUnflushedTextOnStop
-      ? pendingTextRef.current
+      ? textChunksRef.current.join("")
       : committedTextRef.current;
     if (finalText.trim()) {
       appendMessage("assistant", finalText + textOptions.cancelledSuffix(), "a");

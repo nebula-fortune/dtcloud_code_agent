@@ -248,12 +248,17 @@ impl UsageLog {
         Ok(())
     }
 
-    /// Best-effort append. Logs a `warn!` on failure and returns silently. Use
-    /// this in the LLM call path so quota logging never blocks the model.
+    /// Best-effort append. Enqueues the entry onto the process-global async
+    /// log batcher (`crate::log_batch`) so the LLM call path never blocks on
+    /// file I/O; failures are `warn!`-ed and dropped. Without a Tokio runtime
+    /// (synchronous tests) it writes directly. Callers that immediately
+    /// re-read the log (quota enforcement, tests) must await
+    /// `crate::log_batch::flush()` first.
     pub fn append_quiet(&self, entry: &UsageEntry) {
-        if let Err(e) = self.append_strict(entry) {
-            warn!("quota_log append failed: {e}");
-        }
+        crate::log_batch::send(crate::log_batch::LogAppend::Quota(
+            self.clone(),
+            entry.clone(),
+        ));
     }
 
     /// Strict append. Returns the I/O error so tests can assert failure

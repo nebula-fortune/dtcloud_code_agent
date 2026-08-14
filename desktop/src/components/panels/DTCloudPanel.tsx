@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriDtcloudCreateModule,
@@ -10,6 +10,7 @@ import {
   type DtcloudEnvironment,
 } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
+import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
@@ -70,10 +71,11 @@ export function DTCloudPanel() {
     setLoading(false);
   };
 
-  useEffect(() => {
-    loadModules();
-    loadEnv();
-  }, []);
+  // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
+  usePanelRefresh(() => {
+    void loadModules();
+    void loadEnv();
+  });
 
   const handleCreate = async () => {
     if (!moduleName.trim()) return;

@@ -29,6 +29,10 @@ npm run test:coverage
 npm run check:bundle
 npm run test:e2e
 
+# JS 生产依赖漏洞扫描。npmmirror 镜像的 audit endpoint 返回 404，
+# 固定走官方 registry，保证本机与 CI 行为一致。
+npm audit --omit=dev --registry=https://registry.npmjs.org
+
 if ! command -v cargo-deny >/dev/null 2>&1; then
     echo "cargo-deny is required for full/release checks; install it with 'cargo install cargo-deny'" >&2
     exit 127

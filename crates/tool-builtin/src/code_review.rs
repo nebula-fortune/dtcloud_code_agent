@@ -52,6 +52,42 @@ impl Scope {
     }
 }
 
+/// Validate the user-supplied `base` git ref before it lands in a git argv.
+///
+/// `code_review` is `read_only()`, so the permission gate auto-approves it —
+/// but the base ref is interpolated into `git diff <base>...HEAD`, and a value
+/// like `--output=/tmp/x` would be parsed by git as a flag (arbitrary file
+/// write via a "read-only" tool). Accept only characters that are valid in
+/// real refs (`[A-Za-z0-9._/-]`), forbid a leading `-` (option injection) and
+/// any `..` (would corrupt the `<base>...HEAD` range we build ourselves).
+fn validate_base_ref(base: &str) -> Result<()> {
+    let reject = |reason: &str| {
+        dtcloud_code_core::error::CoreError::ToolError(format!(
+            "invalid base ref '{base}': {reason}"
+        ))
+    };
+    if base.is_empty() {
+        return Err(reject("must not be empty"));
+    }
+    if base.starts_with('-') {
+        return Err(reject(
+            "must not start with '-' (would be parsed as a git flag)",
+        ));
+    }
+    if base.contains("..") {
+        return Err(reject("must not contain '..'"));
+    }
+    if !base
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+    {
+        return Err(reject(
+            "only [A-Za-z0-9._/-] characters are allowed (no whitespace, control chars, or shell metacharacters)",
+        ));
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl Tool for CodeReview {
     fn name(&self) -> &'static str {
@@ -89,6 +125,12 @@ impl Tool for CodeReview {
         let args: Args = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
+
+        // Validate the base ref up front: it is interpolated into git argv
+        // and this tool bypasses the permission gate (read_only).
+        if let (Scope::SinceBase, Some(base)) = (&args.scope, &args.base) {
+            validate_base_ref(base)?;
+        }
 
         // Build the `git diff` argv. We use --no-pager to avoid hanging on a tty,
         // and --no-color so the output is clean for the model to parse.
@@ -152,16 +194,18 @@ impl Tool for CodeReview {
         if !args.paths.is_empty() {
             stat_cmd.args(&args.paths);
         }
-        let stat_out = stat_cmd.output().await.ok();
-        let stat = stat_out
-            .and_then(|o| {
-                if o.status.success() {
-                    Some(String::from_utf8_lossy(&o.stdout).to_string())
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_default();
+        // Keep the failure mode explicit: a failed `git diff --stat` used to
+        // collapse to an empty string, making a broken repo/ref look like
+        // "no changed files" in the report.
+        let stat: std::result::Result<String, String> = match stat_cmd.output().await {
+            Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
+            Ok(o) => Err(format!(
+                "git diff --stat exited with {}: {}",
+                o.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => Err(format!("failed to run git diff --stat: {e}")),
+        };
 
         let scope_name = args.scope.as_str();
         let diff_text = if stdout.trim().is_empty() {
@@ -181,10 +225,18 @@ impl Tool for CodeReview {
             report.push_str(&format!(", paths = `{}`", args.paths.join("`, `")));
         }
         report.push_str("\n\n");
-        if !stat.trim().is_empty() {
-            report.push_str("## Changed files\n\n```text\n");
-            report.push_str(stat.trim());
-            report.push_str("\n```\n\n");
+        match &stat {
+            Ok(s) if !s.trim().is_empty() => {
+                report.push_str("## Changed files\n\n```text\n");
+                report.push_str(s.trim());
+                report.push_str("\n```\n\n");
+            }
+            Ok(_) => {}
+            Err(e) => {
+                report.push_str(&format!(
+                    "> Note: could not collect the changed-file summary ({e}). The diff below is still authoritative.\n\n"
+                ));
+            }
         }
         report.push_str("## Review framework (apply in priority order)\n\n");
         report.push_str("Review the diff below using this prioritized lens. ");
@@ -230,6 +282,61 @@ mod tests {
     #[test]
     fn code_review_is_read_only() {
         assert!(CodeReview.read_only());
+    }
+
+    #[test]
+    fn validate_base_ref_accepts_real_refs() {
+        for ok in [
+            "HEAD",
+            "main",
+            "origin/main",
+            "feature/foo-bar_baz",
+            "v1.2.3",
+            "9fceb02d0ae598e95dc970b74767f19372d61af8",
+        ] {
+            assert!(validate_base_ref(ok).is_ok(), "should accept: {ok}");
+        }
+    }
+
+    #[test]
+    fn validate_base_ref_rejects_option_injection_and_metacharacters() {
+        for bad in [
+            "--output=/tmp/pwned",
+            "-o/tmp/pwned",
+            "-",
+            "",
+            "main..HEAD",
+            "foo..bar",
+            "main; rm -rf /",
+            "main && id",
+            "main | tee /tmp/x",
+            "main$(id)",
+            "main`id`",
+            "main branch",
+            "main\t--output=/tmp/x",
+            "main\u{7}",
+            "../etc/passwd",
+        ] {
+            assert!(validate_base_ref(bad).is_err(), "should reject: {bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn code_review_rejects_flag_like_base_before_running_git() {
+        // The dangerous case: read-only tool + `--output=...` reaching git
+        // argv = arbitrary file write. Must fail validation, not run git.
+        let err = CodeReview
+            .execute(serde_json::json!({
+                "scope": "base",
+                "base": "--output=/tmp/dtcloud-cr-pwn"
+            }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid base ref"), "got: {err}");
+        assert!(
+            !std::path::Path::new("/tmp/dtcloud-cr-pwn").exists(),
+            "git must never run with the injected flag"
+        );
     }
 
     #[test]
