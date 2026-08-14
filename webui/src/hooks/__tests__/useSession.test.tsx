@@ -31,6 +31,36 @@ describe("useSession", () => {
     expect(localStorage.getItem("dtcode_session_id")).toBe("new-session");
   });
 
+  it("ignores re-entrant startNew calls while a creation is in flight", async () => {
+    let resolveCreation: (id: string) => void = () => {};
+    vi.mocked(newSession).mockImplementation(
+      () => new Promise<string>((resolve) => { resolveCreation = resolve; })
+    );
+    const { result } = renderHook(() => useSession());
+    await flushProbe(); // mount 探测（已有会话 existing）落定，不占用 newSession
+
+    let first!: Promise<boolean>;
+    act(() => { first = result.current.startNew(); });
+
+    // 第一次请求未落地时的连点直接返回 false，不产生第二个会话。
+    let second = true;
+    await act(async () => { second = await result.current.startNew(); });
+    expect(second).toBe(false);
+    expect(newSession).toHaveBeenCalledTimes(1);
+
+    await act(async () => { resolveCreation("created-once"); });
+    expect(await first).toBe(true);
+    expect(result.current.sessionId).toBe("created-once");
+    expect(localStorage.getItem("dtcode_session_id")).toBe("created-once");
+
+    // 落地后守卫解除，后续调用可再次创建。
+    vi.mocked(newSession).mockResolvedValue("created-again");
+    let third = false;
+    await act(async () => { third = await result.current.startNew(); });
+    expect(third).toBe(true);
+    expect(newSession).toHaveBeenCalledTimes(2);
+  });
+
   it("returns false and exposes a retryable offline state on failure", async () => {
     vi.mocked(newSession).mockRejectedValue(new Error("server unavailable"));
     const { result } = renderHook(() => useSession());

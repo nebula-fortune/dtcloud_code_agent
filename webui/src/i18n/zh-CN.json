@@ -10,6 +10,7 @@
     "loadingChat": "正在加载对话…",
     "closeNotice": "关闭提示",
     "modeError": "模式切换失败",
+    "modeFetchError": "获取会话模式失败，当前显示的模式可能不是最新",
     "branchCreated": "已创建会话分支，原会话保持不变",
     "clearHint": "清空会话请使用“新建会话”，避免误删服务端历史",
     "fileContext": "请查看文件 @{{path}} "

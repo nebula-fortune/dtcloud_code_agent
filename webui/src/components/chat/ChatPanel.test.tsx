@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "./ChatPanel";
 import { useChat } from "../../hooks/useChat";
@@ -47,6 +47,83 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "查看最新消息" }));
 
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 1000, behavior: "smooth" });
+  });
+
+  it("coalesces streaming follow-scrolls into at most one scrollTo per frame", async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: scrollTo });
+    const { rerender } = render(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+
+    // 挂载后的首次跟随滚动落定后再统计增量。
+    await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+    scrollTo.mockClear();
+
+    for (const content of ["新消息 1", "新消息 12", "新消息 123"]) {
+      vi.mocked(useChat).mockReturnValue({
+        messages: [{ id: "m1", role: "assistant", content: "历史消息" }],
+        turnStatus: "running",
+        turnSummary: null,
+        streaming: true,
+        streamingContent: content,
+        toolAnnotations: [],
+        activeTool: null,
+        reasoning: "",
+        elapsed: 1,
+        formatElapsed: () => "00:01",
+        pendingQueue: [],
+        removeFromQueue: vi.fn(),
+        retryLastTurn: vi.fn(),
+        send: vi.fn(),
+        stop: vi.fn(),
+      });
+      rerender(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+    }
+
+    // 同一帧内的多次内容更新只排一次滚动，且不再同步触发 scrollTo。
+    expect(scrollTo).not.toHaveBeenCalled();
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+  });
+
+  it("stops follow-scrolling during streaming once the user scrolls up", async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: scrollTo });
+    const { rerender } = render(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+    await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+    scrollTo.mockClear();
+
+    // 用户上翻（离底 500px > 96px 阈值）。
+    const scroller = screen.getByRole("log");
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 1000 },
+      clientHeight: { configurable: true, value: 400 },
+      scrollTop: { configurable: true, writable: true, value: 100 },
+    });
+    fireEvent.scroll(scroller);
+
+    vi.mocked(useChat).mockReturnValue({
+      messages: [{ id: "m1", role: "assistant", content: "历史消息" }],
+      turnStatus: "running",
+      turnSummary: null,
+      streaming: true,
+      streamingContent: "更新后的新消息",
+      toolAnnotations: [],
+      activeTool: null,
+      reasoning: "",
+      elapsed: 1,
+      formatElapsed: () => "00:01",
+      pendingQueue: [],
+      removeFromQueue: vi.fn(),
+      retryLastTurn: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+    });
+    rerender(<ChatPanel sessionId="session" onNewSession={vi.fn()} connected />);
+
+    // 等待数帧，确认流式更新不再触发自动滚动。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it("limits long histories and reveals earlier messages on demand", () => {

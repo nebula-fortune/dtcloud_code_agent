@@ -70,6 +70,14 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: "close palette" })).not.toBeInTheDocument();
   });
 
+  it("keeps the previous mode and surfaces a toast when fetchMode fails", async () => {
+    mocks.fetchMode.mockRejectedValueOnce(new Error("network down"));
+    render(<App />);
+
+    // 拉取失败不再静默：保留现有 mode 状态并提示用户。
+    expect(await screen.findByRole("alert")).toHaveTextContent("获取会话模式失败");
+  });
+
   it("exposes connection recovery and mode failures", async () => {
     mocks.session.connectionState = "disconnected";
     mocks.session.error = "service unavailable";
