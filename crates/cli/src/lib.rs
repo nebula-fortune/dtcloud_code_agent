@@ -1,4 +1,4 @@
-//! `DTCloud Code Agent` CLI — library crate.
+//! `DTCode` CLI — library crate.
 //!
 //! The binary in `src/main.rs` is the user-facing entry point; this library
 //! exposes the same modules so integration tests in `tests/` and downstream

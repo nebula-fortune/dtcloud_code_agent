@@ -23,6 +23,7 @@ import type { FileNode } from "../../types";
 interface FileExplorerProps {
   onFileOpen: (path: string, name: string, content: string) => void;
   onFileIntent?: () => void;
+  onProjectChange?: (path: string) => void;
 }
 
 // 单目录渲染上限：超出时仅展示前 N 项并提示，避免大目录卡顿
@@ -45,7 +46,7 @@ function sanitizeFileName(raw: string): string | null {
   return name;
 }
 
-export function FileExplorer({ onFileOpen, onFileIntent }: FileExplorerProps) {
+export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: FileExplorerProps) {
   const { t } = useTranslation();
   const [rootPath, setRootPath] = useState("");
   const [tree, setTree] = useState<FileNode[]>([]);
@@ -119,6 +120,7 @@ export function FileExplorer({ onFileOpen, onFileIntent }: FileExplorerProps) {
         setRootPath(root);
         setTree(nodes);
         setExpanded(new Set([root]));
+        onProjectChange?.(root);
         toast(t("explorer.projectSwitched", { path: root }), "success");
       }
     } catch {

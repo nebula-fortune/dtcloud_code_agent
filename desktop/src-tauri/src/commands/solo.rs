@@ -63,7 +63,7 @@ async fn run_solo_planning(
 
     // SOLO 系统提示
     let solo_prompt = format!(
-        "You are DTCloud 编程智能体 in SOLO mode. \
+        "You are DTCode in SOLO mode. \
          The user wants: {prompt}\n\n\
          Analyze the request and create a detailed execution plan. \
          Output the plan in Markdown format with:\n\

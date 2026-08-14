@@ -121,7 +121,7 @@ pub async fn login(
         }),
     );
 
-    eprintln!("\x1b[1mDTCloud 编程智能体 login — {}\x1b[0m", cfg.name);
+    eprintln!("\x1b[1mDTCode login — {}\x1b[0m", cfg.name);
     eprintln!("回调监听中: http://127.0.0.1:{local_port}");
 
     // 4. Open the browser (best-effort). If we can't, print the URL.
@@ -232,7 +232,7 @@ async fn handle_callback(
         (html, Err(format!("issuer error: {err} — {desc}")))
     } else if let (Some(code), Some(state)) = (q.code.clone(), q.state.clone()) {
         if state == expected_state {
-            let html = "<html><body><h2>Authorized ✓</h2><p>You can close this tab and return to DTCloud 编程智能体.</p></body></html>".to_string();
+            let html = "<html><body><h2>Authorized ✓</h2><p>You can close this tab and return to DTCode.</p></body></html>".to_string();
             (html, Ok((code, state)))
         } else {
             let html = "<html><body><h2>State mismatch</h2><p>CSRF check failed. Aborting.</p></body></html>".to_string();

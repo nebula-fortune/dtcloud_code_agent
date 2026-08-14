@@ -3,7 +3,7 @@ pub(super) fn handle_app() {
     let default_port = 18787u16;
 
     let url = format!("http://{local_ip}:{default_port}");
-    eprintln!("\x1b[1;36m♻ DTCloud Code Agent 移动端访问\x1b[0m");
+    eprintln!("\x1b[1;36m♻ DTCode 移动端访问\x1b[0m");
     eprintln!("  \x1b[90m在手机浏览器中打开以下地址，即可实时查看当前 session:\x1b[0m");
     eprintln!("\n  \x1b[1;32m{url}\x1b[0m\n");
 

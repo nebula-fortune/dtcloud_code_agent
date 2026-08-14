@@ -179,7 +179,7 @@ fn render_entry(
         }
         ChatEntry::Assistant { content, ts } => {
             lines.push(message_header(
-                "DTCloud 编程智能体小助手",
+                "DTCode 小助手",
                 ts,
                 theme::role_assistant(),
                 inner_width,

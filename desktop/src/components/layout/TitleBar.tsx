@@ -19,9 +19,11 @@ interface TitleBarProps {
   model?: string;
   compact?: boolean;
   onOpenCommandPalette?: () => void;
+  onToggleChat?: () => void;
+  chatVisible?: boolean;
 }
 
-export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCommandPalette }: TitleBarProps) {
+export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCommandPalette, onToggleChat, chatVisible = true }: TitleBarProps) {
   const { t } = useTranslation();
   const { resolvedTheme, toggleTheme } = useTheme();
   const [projectName, setProjectName] = useState("");
@@ -63,8 +65,10 @@ export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCom
     >
       {/* Logo */}
       <div className="flex min-w-0 shrink-0 items-center gap-2" data-tauri-drag-region>
-        <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-xs font-bold text-white">D</span>
-        <span className="text-sm font-semibold text-content" data-tauri-drag-region>DTCloud</span>
+        <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-white">
+          <Icon name="dtcode" size={18} />
+        </span>
+        <span className="text-sm font-semibold text-content" data-tauri-drag-region>DTCode</span>
         {projectName && !compact && (
           <span className="max-w-48 truncate border-l border-border pl-2 text-xs text-muted" data-tauri-drag-region>
             {projectName}
@@ -112,8 +116,19 @@ export function TitleBar({ mode, onModeChange, model, compact = false, onOpenCom
         </button>
       )}
 
-      {/* Right side: theme + window controls */}
+      {/* Right side: chat toggle + theme + window controls */}
       <div className="ml-auto flex items-center gap-1">
+        {onToggleChat && !compact && (
+          <button
+            onClick={onToggleChat}
+            className={`grid h-8 w-8 place-items-center rounded-md ${chatVisible ? "bg-primary-light text-primary" : "text-muted hover:bg-surface-3 hover:text-content"}`}
+            title={chatVisible ? t("titleBar.hideChat") : t("titleBar.showChat")}
+            aria-label={chatVisible ? t("titleBar.hideChat") : t("titleBar.showChat")}
+            aria-pressed={chatVisible}
+          >
+            <Icon name="chat" size={18} />
+          </button>
+        )}
         <button
           onClick={toggleTheme}
           className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-surface-3 hover:text-content"

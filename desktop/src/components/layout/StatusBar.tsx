@@ -1,24 +1,21 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { tauriGitInfo, tauriGetProjectPath } from "../../lib/tauri";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { tauriGitInfo } from "../../lib/tauri";
+import { Icon } from "../common/Icons";
 import type { AppMode } from "../../types";
 
 interface StatusBarProps {
   mode: AppMode;
+  projectPath?: string;
 }
 
-export function StatusBar({ mode }: StatusBarProps) {
+export function StatusBar({ mode, projectPath }: StatusBarProps) {
   const { t } = useTranslation();
   const [branch, setBranch] = useState("");
-  const [projectDir, setProjectDir] = useState("");
   const modeColor = mode === "build" ? "var(--color-success)" : "var(--color-warning)";
   const modeLabel = mode === "build" ? t("app.mode.build") : t("app.mode.plan");
 
   useEffect(() => {
-    // projectDir 在会话期间几乎不变，只在挂载时拉一次，避免每 5s 重复 IPC
-    tauriGetProjectPath().catch(() => "").then(setProjectDir);
-
     // branch 轮询：每 10s 一次（statusbar 只显示分支名，无需高频）
     const refreshBranch = async () => {
       try {
@@ -59,7 +56,7 @@ export function StatusBar({ mode }: StatusBarProps) {
           <span>{branch}</span>
         </span>
       )}
-      {projectDir && <span className="ml-auto hidden max-w-[45%] truncate font-mono sm:inline" title={projectDir}>{projectDir}</span>}
+      {projectPath && <span className="ml-auto hidden max-w-[45%] truncate font-mono sm:inline" title={projectPath}>{projectPath}</span>}
     </footer>
   );
 }

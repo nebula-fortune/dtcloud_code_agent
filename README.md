@@ -1,4 +1,4 @@
-# DTCloud Code Agent (Rust)
+# DTCode (Rust)
 
 A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 

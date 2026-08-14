@@ -102,7 +102,7 @@ pub async fn webui(
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     let serve_url = format!("http://{bind_addr}/?token={token}");
 
-    eprintln!("\x1b[1mDTCloud 编程智能体 WebUI\x1b[0m");
+    eprintln!("\x1b[1mDTCode WebUI\x1b[0m");
     eprintln!("  监听:   \x1b[33mhttp://{bind_addr}\x1b[0m");
     eprintln!("  打开:   \x1b[1;36m{serve_url}\x1b[0m");
     if !is_loopback {

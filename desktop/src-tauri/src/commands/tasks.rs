@@ -71,7 +71,7 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
         };
 
         let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-            "You are DTCloud 编程智能体. Complete the assigned task efficiently.",
+            "You are DTCode. Complete the assigned task efficiently.",
         );
 
         let agent_config = dtcloud_code_core::agent::AgentConfig {

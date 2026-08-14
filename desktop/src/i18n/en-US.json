@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "DTCloud Coding Agent",
+    "name": "DTCode",
     "resizeHorizontal": "Resize panel width",
     "resizeVertical": "Resize panel height",
     "primaryNavigation": "Primary navigation",
@@ -24,6 +24,9 @@
       "discard": "Don't Save",
       "saving": "Saving..."
     }
+  },
+  "chat": {
+    "close": "Close AI chat"
   },
   "sidebar": {
     "explorer": "Explorer",
@@ -122,6 +125,8 @@
   },
   "titleBar": {
     "toggleTheme": "Toggle theme",
+    "hideChat": "Hide AI chat",
+    "showChat": "Show AI chat",
     "minimize": "Minimize",
     "maximize": "Maximize",
     "close": "Close"

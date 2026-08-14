@@ -40,7 +40,7 @@ const AgentPanel = lazy(() => import("./components/panels/AgentPanel").then(m =>
 const BrowserPanel = lazy(() => import("./components/panels/BrowserPanel").then(m => ({ default: m.BrowserPanel })));
 const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m => ({ default: m.FigmaPanel })));
 
-import { tauriReadFile, tauriWriteFile } from "./lib/tauri";
+import { tauriGetProjectPath, tauriReadFile, tauriWriteFile } from "./lib/tauri";
 import { formatError, getLanguage } from "./lib/utils";
 import type { AppMode, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
@@ -113,15 +113,18 @@ function AppContent() {
     setActiveBottomPanel,
     sidebarWidth,
     chatWidth,
+    chatVisible,
     bottomPanelHeight,
     handlePanelClick,
     resizeSidebar,
     resizeChat,
     resizeBottomPanel,
+    toggleChat,
   } = useWorkspaceLayout();
   const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const [projectPath, setProjectPath] = useState("");
   const [revealPosition, setRevealPosition] = useState<{ path: string; line: number; column: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<"file" | "command">("file");
@@ -131,6 +134,11 @@ function AppContent() {
 
   useEffect(() => {
     recordPerformanceMetric("app.ready_ms", performance.now(), { surface: "desktop" });
+  }, []);
+
+  // 项目根目录：FileExplorer 切换后同步到 StatusBar
+  useEffect(() => {
+    tauriGetProjectPath().then(setProjectPath).catch(() => {});
   }, []);
 
   // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
@@ -332,6 +340,8 @@ function AppContent() {
             setPaletteMode("command");
             setPaletteOpen(true);
           }}
+          onToggleChat={toggleChat}
+          chatVisible={chatVisible}
         />
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -357,7 +367,7 @@ function AppContent() {
                   <Suspense fallback={<LoadingSkeleton />}>
                     {(() => {
                       switch (activeSidebar) {
-                        case "explorer": return <FileExplorer onFileOpen={handleFileOpen} onFileIntent={loadCodeEditor} />;
+                        case "explorer": return <FileExplorer onFileOpen={handleFileOpen} onFileIntent={loadCodeEditor} onProjectChange={setProjectPath} />;
                         case "search": return <SearchPanel onFileOpen={handleSearchFileOpen} />;
                         case "git": return <GitPanel />;
                         case "skills": return <SkillsPanel />;
@@ -441,27 +451,32 @@ function AppContent() {
             )}
           </main>
 
-          {/* 编辑器与聊天面板之间的拖拽手柄 */}
-          <ResizeHandle direction="horizontal" onResize={resizeChat} />
+          {chatVisible && (
+            <>
+              {/* 编辑器与聊天面板之间的拖拽手柄 */}
+              <ResizeHandle direction="horizontal" onResize={resizeChat} />
 
-          {/* AI 聊天面板 */}
-          <aside
-            className="bg-surface border-l border-border shrink-0 min-w-0"
-            style={{ width: compactLayout ? Math.min(chatWidth, 340) : chatWidth }}
-            data-testid="chat-panel"
-          >
-            <ErrorBoundary name="ChatPanel">
-              <ChatPanel
-                onSendReady={handleSendReady}
-                onOpenChangeView={handleOpenChangeView}
-                mode={mode}
-                onModeChange={setMode}
-              />
-            </ErrorBoundary>
-          </aside>
+              {/* AI 聊天面板 */}
+              <aside
+                className="bg-surface border-l border-border shrink-0 min-w-0"
+                style={{ width: compactLayout ? Math.min(chatWidth, 340) : chatWidth }}
+                data-testid="chat-panel"
+              >
+                <ErrorBoundary name="ChatPanel">
+                  <ChatPanel
+                    onSendReady={handleSendReady}
+                    onOpenChangeView={handleOpenChangeView}
+                    mode={mode}
+                    onModeChange={setMode}
+                    onClose={toggleChat}
+                  />
+                </ErrorBoundary>
+              </aside>
+            </>
+          )}
         </div>
 
-        <StatusBar mode={mode} />
+        <StatusBar mode={mode} projectPath={projectPath} />
 
         {/* 自更新提示横幅：发现新版本时显示在底部状态栏上方 */}
         {updateInfo?.available && !updateDismissed && (

@@ -1,4 +1,4 @@
-//! DTCloud Code Agent 桌面版 — Tauri 后端入口。
+//! DTCode 桌面版 — Tauri 后端入口。
 
 mod commands;
 
@@ -13,6 +13,10 @@ pub fn run() {
         // 自更新插件（仅桌面端：Linux / Windows / macOS）
         // mobile 平台（Android / iOS）走应用商店通道，不编译此插件。
         .setup(|app| {
+            // 启动时恢复上次打开的项目路径（在 desktop/mobile 都执行，
+            // 实际写入只在 set_project_path 时发生）。
+            commands::restore_last_project_path();
+
             #[cfg(desktop)]
             {
                 use tauri_plugin_updater::UpdaterExt;

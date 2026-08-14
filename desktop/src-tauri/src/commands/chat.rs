@@ -310,7 +310,7 @@ pub async fn chat_send(
         tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
 
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
-        "你是 DTCloud 编程智能体，一个企业级 AI 编码助手。\
+        "你是 DTCode，一个企业级 AI 编码助手。\
          使用可用工具来读写、编辑、搜索文件以及运行命令，完成用户的任务。\
          请始终使用中文回复，除非用户明确要求使用英文。\
          使用表情符号让回复更清晰（🎯 目标，✅ 完成，📝 备注，⚠️ 警告，💡 提示，🔧 修复，🚀 特性，📖 文档）。\

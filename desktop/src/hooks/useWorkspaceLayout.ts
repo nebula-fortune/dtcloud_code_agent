@@ -51,6 +51,7 @@ export function useWorkspaceLayout() {
   const [activeBottomPanel, setActiveBottomPanel] = useState<BottomPanelTab | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(() => readPersistedSize("sidebarWidth"));
   const [chatWidth, setChatWidth] = useState(() => readPersistedSize("chatWidth"));
+  const [chatVisible, setChatVisible] = useState(true);
   const [bottomPanelHeight, setBottomPanelHeight] = useState(() => readPersistedSize("bottomPanelHeight"));
   const previousCompactLayout = useRef(compactLayout);
 
@@ -65,6 +66,9 @@ export function useWorkspaceLayout() {
 
   const handlePanelClick = useCallback((panel: SidebarPanel) => {
     setActiveSidebar((current) => current === panel ? null : panel);
+  }, []);
+  const toggleChat = useCallback(() => {
+    setChatVisible((current) => !current);
   }, []);
   const resizeSidebar = useCallback((delta: number) => {
     setSidebarWidth((width) => clamp(width + delta, LAYOUT_SIZE_LIMITS.sidebarWidth.min, LAYOUT_SIZE_LIMITS.sidebarWidth.max));
@@ -84,10 +88,12 @@ export function useWorkspaceLayout() {
     setActiveBottomPanel,
     sidebarWidth,
     chatWidth,
+    chatVisible,
     bottomPanelHeight,
     handlePanelClick,
     resizeSidebar,
     resizeChat,
     resizeBottomPanel,
+    toggleChat,
   };
 }

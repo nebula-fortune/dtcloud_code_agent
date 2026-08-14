@@ -1,20 +1,62 @@
 //! 项目环境命令。
 
+use dtcloud_code_core::util::{dtcloud_data_dir, normalize_display_path};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const LAST_PROJECT_PATH_FILE: &str = "last_project_path";
+
+/// 返回保存上次项目路径的文件路径（`~/.dtcloud-code/last_project_path`）。
+fn last_project_path_file() -> Option<PathBuf> {
+    dtcloud_data_dir().map(|d| d.join(LAST_PROJECT_PATH_FILE))
+}
+
+/// 持久化上次成功打开的项目路径，下次启动时自动恢复。
+async fn save_last_project_path(path: &str) {
+    if let Some(file) = last_project_path_file() {
+        if let Some(parent) = file.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        let _ = tokio::fs::write(&file, path).await;
+    }
+}
+
+/// 读取上次成功打开的项目路径（同步版本，供启动恢复使用）。
+fn load_last_project_path_sync() -> Option<String> {
+    let file = last_project_path_file()?;
+    let bytes = std::fs::read(&file).ok()?;
+    let path = String::from_utf8(bytes).ok()?;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// 启动时尝试恢复上次打开的项目路径。
+/// 仅在当前工作目录无法识别为有效项目目录时执行（避免覆盖 CLI/脚本显式指定的 cwd）。
+pub fn restore_last_project_path() {
+    if let Some(path) = load_last_project_path_sync() {
+        if std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false) {
+            let _ = std::env::set_current_dir(&path);
+        }
+    }
+}
+
 /// 获取当前工作目录（用于 # 上下文引用）。
+/// 返回前经 `normalize_display_path` 去掉 Windows `\\?\` verbatim 前缀，
+/// 否则切换过项目后状态栏/资源管理器会显示 `\\?\D:\...` 的怪路径。
 #[tauri::command]
 pub async fn get_project_path() -> Result<String, String> {
     std::env::current_dir()
-        .map(|p| p.display().to_string())
+        .map(|p| normalize_display_path(&p))
         .map_err(|e| format!("无法获取工作目录: {e}"))
 }
 
 /// 切换项目根目录（资源管理器「打开项目」）：校验后把进程工作目录切到所选路径。
 /// agent 沙箱 / chat / solo / # 上下文引用都在构建时惰性读 current_dir()，
-/// 切换后下一条消息起自动锚定到新项目；返回规范化后的新根路径。
+/// 切换后下一条消息起自动锚定到新项目；返回去掉 verbatim 前缀的新根路径。
 #[tauri::command]
 pub async fn set_project_path(path: String) -> Result<String, String> {
     let meta = tokio::fs::metadata(&path)
@@ -27,7 +69,9 @@ pub async fn set_project_path(path: String) -> Result<String, String> {
         .await
         .map_err(|e| format!("解析路径失败 {path}: {e}"))?;
     std::env::set_current_dir(&canonical).map_err(|e| format!("切换工作目录失败: {e}"))?;
-    Ok(canonical.display().to_string())
+    let display = normalize_display_path(&canonical);
+    save_last_project_path(&display).await;
+    Ok(display)
 }
 
 /// 生成当前工作区的内容指纹，供 Plan -> Build 交接前检测上下文是否过期。
