@@ -437,10 +437,12 @@ impl Agent {
             if self.capabilities_config.calibration_enabled && self.total_turns.is_multiple_of(20) {
                 if let Some(log_path) = crate::capability_log::CapabilityLog::default_path() {
                     let min_samples = self.capabilities_config.calibration_min_samples;
-                    // 异步跑校准——不阻塞当前 turn 返回。用 tokio::spawn
+                    // 后台跑校准——不阻塞当前 turn 返回。校准是全量读 JSONL +
+                    // 写回 preset_overrides 的同步重 I/O，必须用 spawn_blocking
+                    // 推到阻塞线程池，tokio::spawn 会卡住异步 worker。
                     // fire-and-forget，校准本身的错误只 log。
                     let log_path = log_path.clone();
-                    tokio::spawn(async move {
+                    tokio::task::spawn_blocking(move || {
                         match crate::capability_log::run_auto_calibration(&log_path, min_samples) {
                             Ok(n) if n > 0 => {
                                 tracing::info!(patches_applied = n, "后台自动校准完成");
@@ -514,6 +516,10 @@ impl Agent {
                 });
             }
         }
+
+        // 本 turn 排队的 quota/capability 日志（异步 log batcher）落盘后再
+        // 返回——调用方在 run() 返回后即可读到日志，语义同旧的同步 append。
+        crate::log_batch::flush().await;
 
         result
     }
@@ -796,6 +802,7 @@ impl Agent {
             &*self.provider,
             &config,
             Some(&self.config.session_id),
+            &self.cancel,
         )
         .await
     }

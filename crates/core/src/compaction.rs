@@ -132,12 +132,16 @@ mod tests {
 
 /// Perform compaction on a session.
 /// Returns the number of messages that were folded.
+///
+/// `cancel` is plumbed into the LLM summarize call so Ctrl-C during
+/// compaction aborts the provider request instead of hanging.
 pub async fn compact(
     session: &mut Session,
     provider: &dyn Provider,
     config: &CompactionConfig,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<u32> {
-    compact_with_session_id(session, provider, config, None).await
+    compact_with_session_id(session, provider, config, None, cancel).await
 }
 
 /// Configuration used by the manual `/compact` slash command: forces
@@ -228,16 +232,27 @@ pub async fn plan_and_archive(
     }
     let partition_len = messages.len();
 
-    // Archive the folded messages.
+    // Archive the folded messages. `archive_messages_batch` is a synchronous
+    // rusqlite big-transaction call — push it off the async worker.
     if let Some(sid) = session_id {
-        match crate::session_store::archive_messages_batch(sid, &to_fold) {
-            Ok(()) => {
+        let sid_owned = sid.to_string();
+        let archived = to_fold.clone();
+        let archive_result = tokio::task::spawn_blocking(move || {
+            crate::session_store::archive_messages_batch(&sid_owned, &archived)
+        })
+        .await;
+        match archive_result {
+            Ok(Ok(())) => {
                 tracing::debug!(session_id = %sid, "archived {} messages to SQLite", to_fold.len());
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 // SQLite archive is best-effort; fall back to .jsonl so compaction
                 // never fails just because the DB is unwritable.
                 tracing::warn!(error = %e, "SQLite archive failed, falling back to .jsonl");
+                archive_messages(&to_fold, &config.archive_dir).await?;
+            }
+            Err(join_err) => {
+                tracing::warn!(error = %join_err, "SQLite archive task failed, falling back to .jsonl");
                 archive_messages(&to_fold, &config.archive_dir).await?;
             }
         }
@@ -256,8 +271,14 @@ pub async fn plan_and_archive(
 /// Phase 2 (**no agent lock**): summarize the folded messages via the provider.
 /// This is the slow LLM call; running it lock-free lets concurrent callers
 /// (`/bg`, serve) proceed instead of freezing for the whole turn.
-pub async fn summarize_folded(plan: &CompactionPlan, provider: &dyn Provider) -> Result<String> {
-    summarize(&plan.to_fold, provider, plan.max_summary_tokens).await
+///
+/// `cancel` aborts the provider request (Ctrl-C during a `/compact`).
+pub async fn summarize_folded(
+    plan: &CompactionPlan,
+    provider: &dyn Provider,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<String> {
+    summarize(&plan.to_fold, provider, plan.max_summary_tokens, cancel).await
 }
 
 /// Phase 3 (hold the agent lock): replace the folded prefix with a digest.
@@ -299,11 +320,12 @@ pub async fn compact_with_session_id(
     provider: &dyn Provider,
     config: &CompactionConfig,
     session_id: Option<&str>,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<u32> {
     let Some(plan) = plan_and_archive(session, config, session_id).await? else {
         return Ok(0);
     };
-    let summary = summarize_folded(&plan, provider).await?;
+    let summary = summarize_folded(&plan, provider, cancel).await?;
     Ok(apply_plan(session, &plan, summary))
 }
 
@@ -327,6 +349,7 @@ async fn summarize(
     messages: &[Message],
     provider: &dyn Provider,
     max_summary_tokens: u32,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<String> {
     let context: Vec<String> = messages
         .iter()
@@ -357,7 +380,7 @@ async fn summarize(
         reasoning_effort: None,
     };
 
-    let response = provider.complete(request).await?;
+    let response = provider.complete(request, cancel).await?;
     let text = response.text;
 
     // Truncate summary if it exceeds budget (rough estimate: 4 chars ≈ 1 token).

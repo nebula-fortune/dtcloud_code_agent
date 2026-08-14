@@ -381,8 +381,8 @@ mod safe_env_subset_tests {
 /// 纯字符串逻辑，跨平台可测。
 #[cfg(test)]
 mod normalize_display_path_tests {
-    use super::super::paths::strip_verbatim_prefix;
     use super::super::normalize_display_path;
+    use super::super::paths::strip_verbatim_prefix;
     use std::path::Path;
 
     #[test]
@@ -413,7 +413,10 @@ mod normalize_display_path_tests {
     #[test]
     fn normalize_display_path_round_trips_through_path() {
         let verbatim = Path::new(r"\\?\D:\码云专用同步文件夹\dtcloud_code");
-        assert_eq!(normalize_display_path(verbatim), r"D:\码云专用同步文件夹\dtcloud_code");
+        assert_eq!(
+            normalize_display_path(verbatim),
+            r"D:\码云专用同步文件夹\dtcloud_code"
+        );
         assert_eq!(
             normalize_display_path(Path::new("/home/user/proj")),
             "/home/user/proj"

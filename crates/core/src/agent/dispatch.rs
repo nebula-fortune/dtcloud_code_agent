@@ -362,6 +362,7 @@ impl Agent {
             &*self.provider,
             &compaction_cfg,
             Some(&self.config.session_id),
+            &self.cancel,
         )
         .await?;
         // 折叠上下文后，下一轮 provider 会汇报更小的 prompt_tokens，

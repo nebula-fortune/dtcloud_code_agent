@@ -31,7 +31,6 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tracing::warn;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -192,10 +191,14 @@ impl CapabilityLog {
     }
 
     /// 静默 append（失败只 warn，不阻断 agent 主流程）。
+    /// 走进程级异步 log batcher（`crate::log_batch`），热路径不做文件 I/O；
+    /// 无 Tokio runtime（同步测试）时直接同步写。需要在写后立刻读日志的
+    /// 调用方先 await `crate::log_batch::flush()`。
     pub fn append_quiet(&self, sample: &CapabilitySample) {
-        if let Err(e) = self.append_strict(sample) {
-            warn!(error = %e, "capability_log append failed");
-        }
+        crate::log_batch::send(crate::log_batch::LogAppend::Capability(
+            self.clone(),
+            sample.clone(),
+        ));
     }
 
     /// 严格 append（返回 io::Result）。

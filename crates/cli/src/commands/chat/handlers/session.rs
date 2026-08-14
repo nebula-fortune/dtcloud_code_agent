@@ -69,10 +69,10 @@ pub(super) async fn handle_compact(ctx: &SlashCtx<'_>) -> SlashCommandResult {
             return SlashCommandResult::Continue;
         }
     };
-    let (plan, provider) = {
+    let (plan, provider, cancel) = {
         let agent = agent.lock().await;
         match agent.compact_plan().await {
-            Ok(Some(plan)) => (plan, agent.provider().clone()),
+            Ok(Some(plan)) => (plan, agent.provider().clone(), agent.cancel_token()),
             Ok(None) => {
                 eprintln!("\x1b[33m没有可压缩的消息（消息太少或已是摘要）。\x1b[0m");
                 return SlashCommandResult::Continue;
@@ -83,13 +83,14 @@ pub(super) async fn handle_compact(ctx: &SlashCtx<'_>) -> SlashCommandResult {
             }
         }
     };
-    let summary = match dtcloud_code_core::compaction::summarize_folded(&plan, &*provider).await {
-        Ok(summary) => summary,
-        Err(e) => {
-            eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
-            return SlashCommandResult::Continue;
-        }
-    };
+    let summary =
+        match dtcloud_code_core::compaction::summarize_folded(&plan, &*provider, &cancel).await {
+            Ok(summary) => summary,
+            Err(e) => {
+                eprintln!("\x1b[31m压缩失败: {e}\x1b[0m");
+                return SlashCommandResult::Continue;
+            }
+        };
     let (folded, messages, tokens) = {
         let mut agent = agent.lock().await;
         let folded = agent.compact_apply(&plan, summary);

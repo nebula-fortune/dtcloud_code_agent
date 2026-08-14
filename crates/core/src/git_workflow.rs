@@ -11,6 +11,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// Outcome of an auto-commit attempt.
 #[derive(Debug, Clone)]
@@ -41,9 +43,12 @@ pub struct LogEntry {
 #[derive(Debug, Clone)]
 pub struct GitWorkflow {
     cwd: PathBuf,
-    /// Whether auto-commit is on. Toggled by the user or disabled when the
-    /// repo is not in a state we can commit to (e.g. mid-merge).
-    auto_commit: bool,
+    /// Whether auto-commit is on. Toggled by the user, disabled when the
+    /// repo is not in a state we can commit to (e.g. mid-merge), and
+    /// auto-disabled when `git add` starts failing (staging errors make
+    /// auto-commit untrustworthy). Interior-mutable because `commit_auto`
+    /// runs through a shared `Arc<GitWorkflow>` (`&self`).
+    auto_commit: Arc<AtomicBool>,
 }
 
 impl GitWorkflow {
@@ -56,7 +61,7 @@ impl GitWorkflow {
     pub fn open(cwd: &Path) -> Self {
         let wf = Self {
             cwd: cwd.to_path_buf(),
-            auto_commit: true,
+            auto_commit: Arc::new(AtomicBool::new(true)),
         };
         wf.ensure_repo();
         wf
@@ -69,14 +74,14 @@ impl GitWorkflow {
     pub fn disabled(cwd: &Path) -> Self {
         Self {
             cwd: cwd.to_path_buf(),
-            auto_commit: false,
+            auto_commit: Arc::new(AtomicBool::new(false)),
         }
     }
 
     /// Whether auto-commit is currently active.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
-        self.auto_commit
+        self.auto_commit.load(Ordering::Relaxed)
     }
 
     /// Idempotently make `cwd` a git work tree. Errors are swallowed: the
@@ -113,7 +118,7 @@ impl GitWorkflow {
         paths: &[PathBuf],
         summary: Option<&str>,
     ) -> CommitResult {
-        if !self.auto_commit {
+        if !self.is_enabled() {
             return CommitResult::Skipped("auto-commit disabled".into());
         }
         if !self.in_work_tree() {
@@ -128,8 +133,9 @@ impl GitWorkflow {
         if rel_paths.is_empty() {
             // Fall back to `git add -A` so e.g. a `bash` deletion still gets
             // captured. If even that yields no changes, we report Clean.
-            if self.git(&["add", "-A"]).is_err() {
-                return CommitResult::Skipped("git add -A failed".into());
+            if let Err(e) = self.git(&["add", "-A"]) {
+                tracing::warn!(tool, error = %e, "auto-commit: git add -A failed");
+                return CommitResult::Skipped(format!("git add -A failed: {e}"));
             }
         } else {
             let mut add_args = vec!["add".to_string()];
@@ -137,10 +143,21 @@ impl GitWorkflow {
                 add_args.push(p.clone());
             }
             let add_refs: Vec<&str> = add_args.iter().map(String::as_str).collect();
-            // Best-effort stage; a missing path (e.g. already-deleted) should
-            // not abort the commit, so we ignore failures here and let the
-            // commit step decide.
-            let _ = self.git(&add_refs);
+            // A staging failure means the index no longer reflects what the
+            // tool wrote, so any commit we make now would be silently
+            // incomplete. Surface it (warn + Skipped) and degrade auto-commit
+            // to disabled — a repo whose `git add` is failing (corrupt index,
+            // mid-merge, …) will keep failing, and quiet half-commits are
+            // worse than none.
+            if let Err(e) = self.git(&add_refs) {
+                tracing::warn!(
+                    tool,
+                    error = %e,
+                    "auto-commit: git add failed; disabling auto-commit"
+                );
+                self.auto_commit.store(false, Ordering::Relaxed);
+                return CommitResult::Skipped(format!("git add failed: {e}; auto-commit disabled"));
+            }
         }
 
         // Subject: prefer the model-generated summary (first sentence, capped);
@@ -229,10 +246,25 @@ impl GitWorkflow {
             let files = self
                 .git(&["ls-tree", "-r", "--name-only", "HEAD"])
                 .unwrap_or_default();
-            let _ = self.git(&["update-ref", "-d", "HEAD"]);
-            let _ = self.git(&["read-tree", "--empty"]);
+            // If the ref deletion failed the undo did not happen — reporting
+            // "Undid ..." would be a lie. Warn and bail like the other
+            // failure branches.
+            if let Err(e) = self.git(&["update-ref", "-d", "HEAD"]) {
+                tracing::warn!(error = %e, "undo: failed to delete HEAD ref");
+                return None;
+            }
+            if let Err(e) = self.git(&["read-tree", "--empty"]) {
+                tracing::warn!(error = %e, "undo: failed to empty the index");
+            }
             for line in files.lines() {
-                let _ = std::fs::remove_file(self.cwd.join(line));
+                let path = self.cwd.join(line);
+                if let Err(e) = std::fs::remove_file(&path) {
+                    tracing::warn!(
+                        error = %e,
+                        path = %path.display(),
+                        "undo: failed to remove committed file"
+                    );
+                }
             }
         }
         Some(format!("Undid {head_short}: {head_subject}"))
@@ -579,6 +611,29 @@ mod tests {
         let (_d, wf) = fresh_repo();
         assert!(wf.in_work_tree());
         assert!(wf.is_enabled());
+    }
+
+    #[test]
+    fn add_failure_disables_auto_commit() {
+        let (_d, wf) = fresh_repo();
+        // Staging a path that does not exist makes `git add` fail
+        // ("pathspec did not match"); the failure must surface as Skipped
+        // and degrade auto-commit to disabled instead of silently producing
+        // incomplete commits.
+        let missing = _d.0.join("never-created.txt");
+        match wf.commit_auto("write_file", std::slice::from_ref(&missing), None) {
+            CommitResult::Skipped(msg) => assert!(msg.contains("git add failed")),
+            other => panic!("expected Skipped, got {other:?}"),
+        }
+        assert!(
+            !wf.is_enabled(),
+            "auto-commit must be disabled after add failure"
+        );
+        // Subsequent attempts short-circuit as disabled.
+        match wf.commit_auto("write_file", std::slice::from_ref(&missing), None) {
+            CommitResult::Skipped(msg) => assert!(msg.contains("disabled")),
+            other => panic!("expected Skipped, got {other:?}"),
+        }
     }
 
     #[test]

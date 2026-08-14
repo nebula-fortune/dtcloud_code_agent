@@ -233,8 +233,18 @@ pub trait Provider: Send + Sync {
     ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>>;
 
     /// Non-streaming convenience: collect the full response.
-    async fn complete(&self, request: Request) -> Result<CompleteResponse> {
-        let mut rx = self.stream(request, CancellationToken::default()).await?;
+    ///
+    /// `cancel` is plumbed into [`Provider::stream`] so a caller holding the
+    /// agent's cancellation token (auto-compaction, `/compact`) aborts the
+    /// underlying HTTP read on Ctrl-C instead of hanging until the summary
+    /// finishes. Callers without a token may pass
+    /// `&CancellationToken::default()` (never cancelled).
+    async fn complete(
+        &self,
+        request: Request,
+        cancel: &CancellationToken,
+    ) -> Result<CompleteResponse> {
+        let mut rx = self.stream(request, cancel.clone()).await?;
         let mut text = String::new();
         let mut tool_calls = Vec::new();
         let mut usage = (0u32, 0u32, 0u32);
