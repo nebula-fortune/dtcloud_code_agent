@@ -76,7 +76,8 @@ export type IconName =
   | "trash"
   | "helpCircle"
   | "compress"
-  | "panelLeft";
+  | "panelLeft"
+  | "dtcode";
 
 const icons: Record<IconName, React.ReactNode> = {
   files: (
@@ -387,6 +388,13 @@ const icons: Record<IconName, React.ReactNode> = {
     <>
       <rect x="3" y="3" width="18" height="18" rx="2" />
       <line x1="9" y1="3" x2="9" y2="21" />
+    </>
+  ),
+  dtcode: (
+    <>
+      <polyline points="16 6 10 12 16 18" />
+      <line x1="20" y1="5" x2="14" y2="21" />
+      <polyline points="8 6 14 12 8 18" />
     </>
   ),
 };
