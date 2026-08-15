@@ -383,8 +383,10 @@ mod tests {
             "worktree must not inherit uncommitted changes"
         );
         // The worktree shows up in `git worktree list`.
+        // Windows 下 git 输出正斜杠路径，统一分隔符后再比较。
         let list = run_git(&repo.0, &["worktree", "list"]);
-        assert!(list.contains(&*wt.path().to_string_lossy()));
+        let wt_path = wt.path().to_string_lossy().replace('\\', "/");
+        assert!(list.contains(&wt_path), "worktree list must contain {wt_path}, got: {list}");
         // Clean up explicitly so the TempDir drop doesn't race with git locks.
         let _ = run_git(
             &repo.0,

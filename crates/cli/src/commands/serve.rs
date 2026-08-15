@@ -557,6 +557,15 @@ async fn file_name_search_handler(
     Ok(axum::Json(serde_json::json!({ "results": results })))
 }
 
+/// 相对路径统一为正斜杠分隔（Windows/POSIX 行为一致）。
+/// fuzzy_path_score 的 basename 拆分依赖 '/'，且该路径会作为 JSON 结果直接返回给前端。
+fn to_portable_relative(path: &std::path::Path, cwd: &std::path::Path) -> String {
+    path.strip_prefix(cwd)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
     const MAX_SCANNED_FILES: usize = 20_000;
     const MAX_RESULTS: usize = 50;
@@ -587,11 +596,7 @@ fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
             if scanned > MAX_SCANNED_FILES {
                 break;
             }
-            let relative = path
-                .strip_prefix(cwd)
-                .unwrap_or(&path)
-                .display()
-                .to_string();
+            let relative = to_portable_relative(&path, cwd);
             if let Some(score) = fuzzy_path_score(&relative.to_lowercase(), &query) {
                 scored.push((score, relative));
             }
@@ -672,12 +677,7 @@ fn search_project_files(cwd: &std::path::Path, needle: &str) -> Vec<String> {
                 continue;
             };
             if matcher.is_match(&text) {
-                results.push(
-                    path.strip_prefix(cwd)
-                        .unwrap_or(&path)
-                        .display()
-                        .to_string(),
-                );
+                results.push(to_portable_relative(&path, cwd));
                 if results.len() >= MAX_RESULTS {
                     break;
                 }
