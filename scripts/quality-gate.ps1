@@ -8,12 +8,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# 原生命令不会触发 $ErrorActionPreference，统一检查 $LASTEXITCODE
+# 原生命令不会触发 $ErrorActionPreference，统一检查退出码。
+# Windows PowerShell 5.1 对 native stderr 的管道重定向不可靠（会抛 NativeCommandError），
+# 因此用 Start-Process 把 stdout/stderr 重定向到 TEMP 文件；失败时回显日志尾部。pwsh 7 下同样适用。
 function Invoke-Step {
     param([string]$Exe, [string[]]$Arguments)
-    & $Exe @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "quality gate step failed: $Exe $($Arguments -join ' ') (exit $LASTEXITCODE)"
+    $outFile = Join-Path $env:TEMP "quality-gate-step.out.log"
+    $errFile = Join-Path $env:TEMP "quality-gate-step.err.log"
+    $proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -Wait -NoNewWindow `
+        -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    if ($proc.ExitCode -ne 0) {
+        Get-Content $outFile, $errFile -ErrorAction SilentlyContinue | Select-Object -Last 20
+        throw "quality gate step failed: $Exe $($Arguments -join ' ') (exit $($proc.ExitCode))"
     }
 }
 
