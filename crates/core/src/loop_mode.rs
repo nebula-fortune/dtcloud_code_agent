@@ -119,10 +119,7 @@ impl LoopHandle {
     }
 
     pub fn get(&self) -> Option<Arc<LoopState>> {
-        self.state
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        self.state.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     pub fn request_stop(&self) {
