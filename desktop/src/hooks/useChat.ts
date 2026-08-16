@@ -49,7 +49,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
       // 机器可读的码只留给 onTurnFailed 的状态判定。
       formatErrorMessage: (error) =>
         t("chat.errorPrefix", { error: error.replace(/^\[[a-z_]+\]\s*/i, "") }),
-      describeError: formatError,
+      describeError: (error) => formatError(error, t("error.operationFailed")),
       cancelledSuffix: () => `\n\n${t("chat.cancelled")}`,
       toolCallLabel: () => t("chat.streaming.toolCall"),
       toolResultLabel: () => t("chat.streaming.toolResult"),
@@ -102,7 +102,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
               "sys",
             );
           } catch (e) {
-            helpers.appendMessage("assistant", t("chat.cmd.model.fetchFailed", { error: formatError(e) }), "sys");
+            helpers.appendMessage("assistant", t("chat.cmd.model.fetchFailed", { error: formatError(e, t("error.operationFailed")) }), "sys");
           }
           return true;
         }
@@ -110,7 +110,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
           const result = await tauriSwitchModel(arg);
           helpers.appendMessage("assistant", t("chat.cmd.model.switched", { result }), "sys");
         } catch (e) {
-          helpers.appendMessage("assistant", formatError(e), "sys");
+          helpers.appendMessage("assistant", formatError(e, t("error.operationFailed")), "sys");
         }
         return true;
       }
@@ -120,7 +120,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
           const list = modules.map((m) => `- ${m.name} (${m.description || t("chat.cmd.listModules.noDesc")})`).join("\n") || t("chat.cmd.listModules.empty");
           helpers.appendMessage("assistant", `${t("chat.cmd.listModules.title")}\n\n${list}`, "sys");
         } catch (e) {
-          helpers.appendMessage("assistant", t("chat.cmd.listModules.fetchFailed", { error: formatError(e) }), "sys");
+          helpers.appendMessage("assistant", t("chat.cmd.listModules.fetchFailed", { error: formatError(e, t("error.operationFailed")) }), "sys");
         }
         return true;
       }
@@ -144,7 +144,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
           const result = await tauriDtcloudCreateModule(name);
           helpers.appendMessage("assistant", t("chat.cmd.createModule.created", { result }), "sys");
         } catch (e) {
-          helpers.appendMessage("assistant", t("chat.cmd.createModule.createFailed", { error: formatError(e) }), "sys");
+          helpers.appendMessage("assistant", t("chat.cmd.createModule.createFailed", { error: formatError(e, t("error.operationFailed")) }), "sys");
         }
         return true;
       }
@@ -158,7 +158,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
           const result = await tauriDtcloudDeleteModule(name);
           helpers.appendMessage("assistant", t("chat.cmd.deleteModule.deleted", { result }), "sys");
         } catch (e) {
-          helpers.appendMessage("assistant", t("chat.cmd.deleteModule.deleteFailed", { error: formatError(e) }), "sys");
+          helpers.appendMessage("assistant", t("chat.cmd.deleteModule.deleteFailed", { error: formatError(e, t("error.operationFailed")) }), "sys");
         }
         return true;
       }
@@ -207,7 +207,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
           planFingerprintRef.current = await tauriWorkspaceFingerprint();
           setPlanArtifact(null);
         } catch (e) {
-          helpers.appendMessage("assistant", t("chat.plan.snapshotFailed", { error: formatError(e) }), "e");
+          helpers.appendMessage("assistant", t("chat.plan.snapshotFailed", { error: formatError(e, t("error.operationFailed")) }), "e");
           return null;
         }
       } else {
@@ -290,6 +290,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     toolAnnotations: core.toolAnnotations,
     turnSummary: core.turnSummary,
     planArtifact,
+    activeTool: core.activeTool,
     elapsed: core.elapsed,
     formatElapsed: core.formatElapsed,
     pendingQueue: core.pendingQueue,

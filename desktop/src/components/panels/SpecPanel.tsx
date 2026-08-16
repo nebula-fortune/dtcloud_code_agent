@@ -34,7 +34,7 @@ export function SpecPanel() {
       if (parsed) {
         setSpecResult(t(parsed.i18nKey, parsed.params ?? {}));
       } else {
-        setSpecResult(t("spec.failed", { error: formatError(e) }));
+        setSpecResult(t("spec.failed", { error: formatError(e, t("error.operationFailed")) }));
       }
     } finally {
       setSpecRunning(false);

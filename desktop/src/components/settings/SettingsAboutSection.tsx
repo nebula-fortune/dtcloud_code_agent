@@ -36,7 +36,7 @@ export function SettingsAboutSection() {
       }
     } catch (error) {
       setMessageStatus("error");
-      setMessage(formatError(error));
+      setMessage(formatError(error, t("error.operationFailed")));
     } finally {
       setChecking(false);
     }
@@ -51,7 +51,7 @@ export function SettingsAboutSection() {
       setMessage(t("settings.about.installed"));
     } catch (error) {
       setMessageStatus("error");
-      setMessage(formatError(error));
+      setMessage(formatError(error, t("error.operationFailed")));
     } finally {
       setUpdating(false);
     }

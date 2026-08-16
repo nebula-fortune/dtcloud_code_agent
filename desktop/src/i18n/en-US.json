@@ -232,7 +232,8 @@
     "openTerminals": "Open terminals",
     "tabLabel": "Terminal {{id}}",
     "close": "Close terminal",
-    "newTerminal": "New terminal"
+    "newTerminal": "New terminal",
+    "welcome": "DTCloud terminal ready"
   },
   "dtcloud": {
     "title": "DTCloud modules",

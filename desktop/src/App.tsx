@@ -127,7 +127,7 @@ function AppContent() {
       await handleFileOpen(path, name, content);
     } catch (e) {
       // 文件读失败给用户反馈，避免"点了没反应"
-      toast(t("app.openFileFailed", { error: formatError(e) }), "error");
+      toast(t("app.openFileFailed", { error: formatError(e, t("error.operationFailed")) }), "error");
     }
   }, [handleFileOpen, toast, t]);
 

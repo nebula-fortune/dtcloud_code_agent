@@ -1,11 +1,12 @@
 /**
- * 将任意错误（Error / Tauri 字符串 / 未知对象）归一化为用户可读的中文文案。
+ * 将任意错误（Error / Tauri 字符串 / 未知对象）归一化为用户可读文案。
  *
  * Tauri 后端抛出的错误通常是字符串（Rust 端 `Err(String)`）或 `{ message }` 对象。
  * 这里统一处理，避免各面板各自拼接 `${e}` 把原始异常对象渲染到 UI。
  *
  * @param e 任意 catch 到的值
- * @param fallback 没有可读信息时的兜底文案
+ * @param fallback 没有可读信息时的兜底文案（必填——调用方传 t("error.operationFailed")
+ *   等本地化文案；本层是纯函数无法访问 i18n，不提供英文硬编码默认值）
  */
 import type { IconName } from "@dtcloud/shared-ui/components/Icons";
 // Tauri 运行时不可用时（纯浏览器、开发调试）的友好兜底文案。
@@ -13,7 +14,7 @@ import type { IconName } from "@dtcloud/shared-ui/components/Icons";
 const RUNTIME_UNAVAILABLE_TEXT =
   "桌面运行时不可用，请在 DTCloud Code 桌面应用中打开此页面 / Desktop runtime unavailable — open in the DTCloud Code desktop app";
 
-export function formatError(e: unknown, fallback = "Operation failed"): string {
+export function formatError(e: unknown, fallback: string): string {
   // 优先识别 Tauri 运行时缺失（code 标记），给出统一友好提示而非裸露内部错误
   if (e && typeof e === "object" && (e as { code?: unknown }).code === "RUNTIME_UNAVAILABLE") {
     return RUNTIME_UNAVAILABLE_TEXT;

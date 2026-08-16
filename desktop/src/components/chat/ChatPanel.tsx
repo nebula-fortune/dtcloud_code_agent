@@ -131,7 +131,7 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
         streamingContent: chat.currentAssistant,
         toolAnnotations: chat.toolAnnotations,
         turnSummary: chat.turnSummary,
-        activeTool: null,
+        activeTool: chat.activeTool,
         reasoning: chat.reasoning,
         elapsed: chat.elapsed,
         formatElapsed: chat.formatElapsed,

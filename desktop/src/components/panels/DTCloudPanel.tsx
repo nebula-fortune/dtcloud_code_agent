@@ -53,7 +53,7 @@ export function DTCloudPanel() {
       setResultStatus("success");
       await loadEnv(); // 重新检测
     } catch (e) {
-      setResult(t("dtcloud.envInstallFailed", { error: formatError(e) }));
+      setResult(t("dtcloud.envInstallFailed", { error: formatError(e, t("error.operationFailed")) }));
       setResultStatus("error");
     } finally {
       setSetupRunning(false);
@@ -87,7 +87,7 @@ export function DTCloudPanel() {
       setModuleName("");
       loadModules();
     } catch (e) {
-      setResult(t("dtcloud.createFailed", { error: formatError(e) }));
+      setResult(t("dtcloud.createFailed", { error: formatError(e, t("error.operationFailed")) }));
       setResultStatus("error");
     }
     setLoading(false);
@@ -108,7 +108,7 @@ export function DTCloudPanel() {
       }
     } catch (e) {
       console.warn("[DTCloudPanel] delete module failed", name, e);
-      setResult(t("dtcloud.deleteFailed", { error: formatError(e) }));
+      setResult(t("dtcloud.deleteFailed", { error: formatError(e, t("error.operationFailed")) }));
       setResultStatus("error");
     }
   };
