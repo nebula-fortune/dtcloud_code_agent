@@ -60,7 +60,9 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             .join("tasks");
 
     let task_path = tasks_dir.join(format!("{task_id}.json"));
-    let content = std::fs::read_to_string(&task_path)
+    let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(&task_path))
+        .await
+        .map_err(|e| anyhow::anyhow!("task file read join failed: {e}"))?
         .map_err(|e| anyhow::anyhow!("Failed to read task file: {e}"))?;
     let task: serde_json::Value = serde_json::from_str(&content)
         .map_err(|e| anyhow::anyhow!("Failed to parse task file: {e}"))?;
@@ -79,15 +81,31 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("Invalid tasks directory"))?
         .join("inbox")
         .join(parent_task_id);
-    std::fs::create_dir_all(&inbox_dir)
-        .map_err(|e| anyhow::anyhow!("Failed to create inbox directory: {e}"))?;
+    tokio::task::spawn_blocking({
+        let inbox_dir = inbox_dir.clone();
+        move || std::fs::create_dir_all(&inbox_dir)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("inbox dir join failed: {e}"))?
+    .map_err(|e| anyhow::anyhow!("Failed to create inbox directory: {e}"))?;
 
     // Update registry status to running
     let Some(conn) = init_registry_until_cancelled(Arc::clone(&cancelled)).await? else {
         return Ok(());
     };
-    dtcloud_code_core::task_registry::update_status(&conn, task_id, "running")
-        .map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
+    let task_id_owned = task_id.to_string();
+    let (conn, status_res) =
+        tokio::task::spawn_blocking(move || {
+            let res = dtcloud_code_core::task_registry::update_status(
+                &conn,
+                &task_id_owned,
+                "running",
+            );
+            (conn, res)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("update status join failed: {e}"))?;
+    status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
 
     // Load config (non-interactive; fail loud if no API key) + shared agent
     // prelude (see `commands::setup_provider_and_registry`). Detached task
@@ -166,11 +184,23 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
                 "task_id": task_id,
                 "parent_task_id": parent_task_id,
                 "result": { "message": "Task completed successfully" }
-            });
-            std::fs::write(&event_path, event.to_string())
-                .map_err(|e| anyhow::anyhow!("Failed to write done event: {e}"))?;
-            dtcloud_code_core::task_registry::update_status(&conn, task_id, "done")
-                .map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
+            })
+            .to_string();
+            let task_id_owned = task_id.to_string();
+            let (write_res, status_res) =
+                tokio::task::spawn_blocking(move || {
+                    let write_res = std::fs::write(&event_path, event);
+                    let status_res = dtcloud_code_core::task_registry::update_status(
+                        &conn,
+                        &task_id_owned,
+                        "done",
+                    );
+                    (write_res, status_res)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("done event join failed: {e}"))?;
+            write_res.map_err(|e| anyhow::anyhow!("Failed to write done event: {e}"))?;
+            status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
             eprintln!("✅ Task {task_id} completed successfully");
         }
         Err(e) => {
@@ -183,11 +213,23 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
                 "parent_task_id": parent_task_id,
                 "reason": e.to_string(),
                 "blocked_at": chrono::Utc::now().to_rfc3339()
-            });
-            std::fs::write(&event_path, event.to_string())
-                .map_err(|e| anyhow::anyhow!("Failed to write blocked event: {e}"))?;
-            dtcloud_code_core::task_registry::update_status(&conn, task_id, "blocked")
-                .map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
+            })
+            .to_string();
+            let task_id_owned = task_id.to_string();
+            let (write_res, status_res) =
+                tokio::task::spawn_blocking(move || {
+                    let write_res = std::fs::write(&event_path, event);
+                    let status_res = dtcloud_code_core::task_registry::update_status(
+                        &conn,
+                        &task_id_owned,
+                        "blocked",
+                    );
+                    (write_res, status_res)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("blocked event join failed: {e}"))?;
+            write_res.map_err(|e| anyhow::anyhow!("Failed to write blocked event: {e}"))?;
+            status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
             eprintln!("⚠️  Task {task_id} blocked for user intervention: {e}");
             // Return Ok to avoid double-logging; the orchestrator receives the blocked
             // event via TaskWatcher and handles escalation (timeout → hard error)
