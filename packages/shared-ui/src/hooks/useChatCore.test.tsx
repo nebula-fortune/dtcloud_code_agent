@@ -41,7 +41,7 @@ const webuiBehavior: ChatCoreBehavior = {
   awaitTurnCompletion: true,
 };
 
-/** desktop 风格：即时提交 + stop 丢弃未完结工具 + 本地命令后排空 + 推送后台循环。 */
+/** 即时提交组合（coalesce=false 分支的回归覆盖；生产两端均已开启合帧）。 */
 const desktopBehavior: ChatCoreBehavior = {
   settleToolsOnDone: false,
   dropRunningToolsOnStop: true,

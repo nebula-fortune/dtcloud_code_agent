@@ -215,6 +215,9 @@ describe("useChat - 流式消息合并", () => {
     const now = vi.spyOn(Date, "now");
     now.mockReturnValueOnce(1_000);
     const { result } = renderHook(() => useChat());
+    const nextFrame = () => act(async () => {
+      await new Promise((r) => requestAnimationFrame(r));
+    });
 
     await act(async () => {
       await result.current.send("运行测试");
@@ -223,6 +226,8 @@ describe("useChat - 流式消息合并", () => {
     await act(async () => {
       capturedChatHandler!({ event_type: "tool_call", data: JSON.stringify({ id: "call-1", name: "shell" }) });
     });
+    // 工具注释走 rAF 合帧，flush 一帧后才可读。
+    await nextFrame();
     expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
       id: "call-1",
       label: "shell",
@@ -237,6 +242,7 @@ describe("useChat - 流式消息合并", () => {
         data: JSON.stringify({ id: "call-1", name: "shell", success: false, summary: "测试失败" }),
       });
     });
+    await nextFrame();
     expect(result.current.toolAnnotations).toHaveLength(1);
     expect(result.current.toolAnnotations[0]).toEqual(expect.objectContaining({
       id: "call-1",
@@ -249,8 +255,31 @@ describe("useChat - 流式消息合并", () => {
     await act(async () => {
       capturedChatHandler!({ event_type: "done", data: "" });
     });
+    // done 会同步提交权威快照：紧邻 done 的最后一帧工具结果不丢。
     expect(result.current.toolAnnotations).toHaveLength(1);
     now.mockRestore();
+  });
+
+  it("紧邻 done 的工具结果在合帧模式下不丢失", async () => {
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      await result.current.send("运行测试");
+    });
+    await act(async () => {
+      capturedChatHandler!({ event_type: "tool_call", data: JSON.stringify({ id: "call-final", name: "shell" }) });
+      capturedChatHandler!({
+        event_type: "tool_result",
+        data: JSON.stringify({ id: "call-final", name: "shell", success: true, summary: "ok" }),
+      });
+      // 不等任何帧，立刻 done——挂起的合帧提交必须被 done 的同步提交接管。
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+    expect(result.current.toolAnnotations).toEqual([expect.objectContaining({
+      id: "call-final",
+      type: "result",
+      success: true,
+      summary: "ok",
+    })]);
   });
 });
 
@@ -446,5 +475,29 @@ describe("useChat - Plan 到 Build 交接", () => {
       "build",
       "workspace-v1",
     );
+  });
+
+  it("后端返回 plan_stale 错误码时标记产物过期", async () => {
+    const onModeChange = vi.fn();
+    const { result } = renderHook(() => useChat("plan", onModeChange));
+    await act(async () => {
+      await result.current.send("设计登录流程");
+    });
+    await act(async () => {
+      capturedChatHandler!({ event_type: "text", data: "计划内容" });
+      capturedChatHandler!({ event_type: "done", data: "" });
+    });
+    // 模拟应用时后端指纹校验失败：错误携带结构化错误码前缀。
+    chatSendMock.mockRejectedValueOnce(new Error("[plan_stale] 计划上下文已过期：工作区已变化"));
+
+    await act(async () => {
+      await result.current.applyPlan();
+    });
+    await waitFor(() => expect(result.current.planArtifact?.status).toBe("stale"));
+    // 错误消息走了 error 展示路径（测试环境 t() 返回 key 本身，不插值），
+    // 剥离逻辑保证错误码不外露。
+    const last = result.current.messages.at(-1);
+    expect(last?.content).toContain("chat.errorPrefix");
+    expect(last?.content).not.toContain("[plan_stale]");
   });
 });

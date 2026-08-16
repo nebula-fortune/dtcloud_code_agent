@@ -65,7 +65,7 @@ export interface ChatCoreBehavior {
   settleToolsOnDone: boolean;
   /** stop 时丢弃未完结工具而非标记失败（desktop；webui 标记失败）。 */
   dropRunningToolsOnStop: boolean;
-  /** 工具注释按 rAF 合帧提交（webui 防 O(n²) 克隆风暴；desktop 逐事件即时提交）。 */
+  /** 工具注释按 rAF 合帧提交（防 O(n²) 克隆风暴；两端统一开启，false 仅保留给即时模式测试）。 */
   coalesceAnnotations: boolean;
   /** 本地命令（不经过流）结束后也触发队列排空（desktop idleVersion；webui 无）。 */
   drainAfterLocalCommands: boolean;
@@ -501,6 +501,11 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
                 cancelAnnotationsCommit();
                 if (behavior.settleToolsOnDone) {
                   settleRunningTools(textOptions.toolIncomplete?.() ?? "");
+                } else {
+                  // settle 分支内部会同步提交；不 settle 的端也必须同步提交
+                  // 权威快照——合帧模式下 done 会取消挂起帧，若不同步补交，
+                  // 紧邻 done 的 tool_result 会永久丢失（即时模式下幂等）。
+                  setToolAnnotations([...annotationsRef.current]);
                 }
                 // 最终文本一次性 join；流式期间的增量提交不影响这里的结果。
                 const assistantText = textChunksRef.current.join("");
