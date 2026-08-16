@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite.workspace = true
 serde = { workspace = true }
 tracing = { workspace = true }
 dtcloud-code-core = { workspace = true }

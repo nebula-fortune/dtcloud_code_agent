@@ -38,7 +38,9 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
         <div className="flex h-7 w-7 items-center justify-center rounded-md bg-brand text-xs font-bold text-white">
           D
         </div>
-        <span className="text-sm font-semibold text-content-1">DTCloud</span>
+        {/* 品牌名走 app.name（"DTCode"）——此前硬编码 DTCloud，与 i18n 定义
+            和 e2e 语言切换断言不一致（AtomGit CI 未跑过所以一直未暴露）。 */}
+        <span className="text-sm font-semibold text-content-1">{t("app.name")}</span>
         <span className="workspace-product text-xs text-content-3">{t("app.product")}</span>
       </div>
 
