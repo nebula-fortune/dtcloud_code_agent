@@ -175,8 +175,10 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
   const textChunksRef = useRef<string[]>([]);
   const committedChunkCountRef = useRef(0);
   const committedTextRef = useRef("");
-  const pendingReasoningRef = useRef("");
-  const committedReasoningRef = useRef("");
+  // reasoning 与 text 同模式：chunk 粒度 O(1) push，flush 时一次性 join，
+  // 避免长推理流 `+=` 逐块拼接的 O(n²) 字符拷贝。
+  const reasoningChunksRef = useRef<string[]>([]);
+  const committedReasoningLenRef = useRef(0);
   const rafIdRef = useRef<number | null>(null);
   // 工具注释：ref 持有权威列表（事件循环内以 provider 速度写入），state 按
   // behavior.coalesceAnnotations 决定每帧快照还是逐事件同步。
@@ -229,10 +231,10 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       committedTextRef.current = chunks.join("");
       setStreamingContent(committedTextRef.current);
     }
-    const pendingReasoning = pendingReasoningRef.current;
-    if (pendingReasoning !== committedReasoningRef.current) {
-      committedReasoningRef.current = pendingReasoning;
-      setReasoning(pendingReasoning);
+    const reasoningChunks = reasoningChunksRef.current;
+    if (reasoningChunks.length !== committedReasoningLenRef.current) {
+      committedReasoningLenRef.current = reasoningChunks.length;
+      setReasoning(reasoningChunks.join(""));
     }
   }, []);
 
@@ -245,18 +247,12 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     scheduleFrame();
   }, [scheduleFrame]);
 
-  /** reasoning delta 与 text 共用同一帧。 */
-  const scheduleReasoningFlush = useCallback((next: string) => {
-    pendingReasoningRef.current = next;
-    scheduleFrame();
-  }, [scheduleFrame]);
-
   /** 流终结路径（error/stop/中断）同步提交缓冲的 reasoning，避免滞留在 ref。 */
   const flushReasoningSync = useCallback(() => {
-    const pending = pendingReasoningRef.current;
-    if (pending !== committedReasoningRef.current) {
-      committedReasoningRef.current = pending;
-      setReasoning(pending);
+    const reasoningChunks = reasoningChunksRef.current;
+    if (reasoningChunks.length !== committedReasoningLenRef.current) {
+      committedReasoningLenRef.current = reasoningChunks.length;
+      setReasoning(reasoningChunks.join(""));
     }
   }, []);
 
@@ -264,8 +260,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     textChunksRef.current = [];
     committedChunkCountRef.current = 0;
     committedTextRef.current = "";
-    pendingReasoningRef.current = "";
-    committedReasoningRef.current = "";
+    reasoningChunksRef.current = [];
+    committedReasoningLenRef.current = 0;
     cancelFrameCallback(rafIdRef);
   }, []);
 
@@ -439,7 +435,6 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       };
 
       const runTurn = async () => {
-        let reasoningText = "";
         let reachedTerminalEvent = false;
 
         try {
@@ -455,8 +450,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
                 scheduleFlush();
                 break;
               case "reasoning":
-                reasoningText += event.data;
-                scheduleReasoningFlush(reasoningText);
+                reasoningChunksRef.current.push(event.data);
+                scheduleFrame();
                 break;
               case "tool_call": {
                 const now = Date.now();
@@ -596,7 +591,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       commitAnnotations,
       scheduleActiveToolCommit,
       scheduleFlush,
-      scheduleReasoningFlush,
+      scheduleFrame,
       flushReasoningSync,
       resetStreamingBuffers,
       settleRunningTools,
