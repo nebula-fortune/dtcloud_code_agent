@@ -10,7 +10,9 @@ const budgets = [
     maxChunk: 275 * KB,
     // Marked + DOMPurify live in the lazy chat surface; keep the entry chunk
     // capped separately while accounting for the audited parser payload.
-    maxTotal: 380 * KB,
+    // 2026-08 UI 架构重组（见 entry 注释）同时推高总量 380 → 381.1 KiB，
+    // 当时只重定了 entry 基线、漏了总量。总量基线 390 KiB，余量刻意收紧。
+    maxTotal: 390 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
