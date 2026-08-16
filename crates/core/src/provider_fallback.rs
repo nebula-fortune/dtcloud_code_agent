@@ -501,6 +501,13 @@ impl FallbackProvider {
         for (i, entry) in self.chain.iter().enumerate() {
             let name = entry.provider.name();
 
+            // 取消快速通道：token 已取消时不再尝试任何 provider——否则每个
+            // provider 都立刻返回 Cancelled，被记成普通失败污染熔断统计，
+            // 无辜 provider 可能被误熔断。
+            if cancel.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+
             // 熔断检查：跳过 Open 态，但末尾兜底位除外（防"全熔断→无模型"死锁）
             if i < n - 1 && self.is_circuit_open(name) {
                 info!(provider = name, "降级链：provider 熔断中，跳过");
@@ -539,6 +546,11 @@ impl FallbackProvider {
                     return Ok(rx);
                 }
                 Err(err) => {
+                    // 取消不是 provider 失败：不记熔断、不触发降级，直接透传，
+                    // 由上层按 Cancelled 语义终止本轮 turn。
+                    if matches!(err, CoreError::Cancelled) {
+                        return Err(err);
+                    }
                     // 从结构化错误里提取 Retry-After（商汤 5h 窗口场景），
                     // 传给 record_failure 让熔断器动态冷却。
                     let retry_after = match &err {
@@ -794,6 +806,67 @@ mod tests {
             1,
             "首选应被调用 1 次"
         );
+    }
+
+    #[tokio::test]
+    async fn cancelled_token_returns_cancelled_without_calling_providers() {
+        // 取消快速通道：token 已取消 → 不触碰任何 provider，直接返回
+        // Cancelled（修复前会逐个尝试并把 Cancelled 记成普通失败）。
+        let primary = Arc::new(MockProvider::new_ok("primary"));
+        let primary_calls = Arc::clone(&primary);
+        let backup = Arc::new(MockProvider::new_ok("backup"));
+        let backup_calls = Arc::clone(&backup);
+        let fp = make_chain_with_handles(
+            vec![primary, backup],
+            vec![64_000, 64_000],
+            FallbackConfig {
+                enabled: true,
+                ..Default::default()
+            },
+        );
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let err = fp.stream_ref(simple_request(), cancel).await.unwrap_err();
+        assert!(matches!(err, CoreError::Cancelled));
+        assert_eq!(primary_calls.call_count.load(Ordering::SeqCst), 0);
+        assert_eq!(backup_calls.call_count.load(Ordering::SeqCst), 0);
+        assert_eq!(fp.failed_over_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelled_error_from_provider_is_passed_through_not_recorded() {
+        // provider 返回 Cancelled（内层等待中被用户取消）：不记熔断、
+        // 不降级到下一个 provider，直接透传由上层按取消语义终止 turn。
+        let primary = Arc::new(MockProvider {
+            name: "primary".to_string(),
+            model: "primary-model".to_string(),
+            fail_with: Arc::new(|| Some(CoreError::Cancelled)),
+            call_count: AtomicU32::new(0),
+        });
+        let primary_calls = Arc::clone(&primary);
+        let backup = Arc::new(MockProvider::new_ok("backup"));
+        let backup_calls = Arc::clone(&backup);
+        let fp = make_chain_with_handles(
+            vec![primary, backup],
+            vec![64_000, 64_000],
+            FallbackConfig {
+                enabled: true,
+                ..Default::default()
+            },
+        );
+        let err = fp
+            .stream_ref(simple_request(), CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Cancelled));
+        assert_eq!(primary_calls.call_count.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            backup_calls.call_count.load(Ordering::SeqCst),
+            0,
+            "取消不得触发降级"
+        );
+        assert_eq!(fp.failed_over_count(), 0);
+        assert!(!fp.is_circuit_open("primary"), "取消不得记入熔断统计");
     }
 
     #[tokio::test]

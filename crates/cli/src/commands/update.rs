@@ -23,22 +23,27 @@ pub async fn run(
     for c in &targets {
         // 匹配顺序：pin 优先（`Some(sha)`），其次 check_only 与 update。
         // 这样 `--check --pin X` 走 pin；想「只 check」→ 不带 `--pin`。
+        // dtcloud 同步模块内部是 git 子进程链 + 同步 I/O（AGENTS.md：异步
+        // 路径不得直接执行阻塞调用），统一经 run_blocking 移到阻塞线程——
+        // 与 commands/mod.rs 对 build_dtcloud_context 的处理同一约定。
         let result: anyhow::Result<UpdateReport> = match (*c, check_only, &pin) {
             ("dtcloud", _, Some(sha)) => {
-                pin_dtcloud(sha, project_root).map_err(|e| anyhow::anyhow!("{e}"))
+                let sha = sha.to_string();
+                let root = project_root.map(Path::to_path_buf);
+                run_blocking(move || pin_dtcloud(&sha, root.as_deref())).await
             }
-            ("dtcloud", true, None) => {
-                check_dtcloud_update(strict).map_err(|e| anyhow::anyhow!("{e}"))
-            }
-            ("dtcloud", false, None) => update_dtcloud(strict).map_err(|e| anyhow::anyhow!("{e}")),
+            ("dtcloud", true, None) => run_blocking(move || check_dtcloud_update(strict)).await,
+            ("dtcloud", false, None) => run_blocking(move || update_dtcloud(strict)).await,
             ("company-ai-rules", _, Some(sha)) => {
-                pin_company_ai_rules(sha, project_root).map_err(|e| anyhow::anyhow!("{e}"))
+                let sha = sha.to_string();
+                let root = project_root.map(Path::to_path_buf);
+                run_blocking(move || pin_company_ai_rules(&sha, root.as_deref())).await
             }
             ("company-ai-rules", true, None) => {
-                check_company_ai_rules_update(strict).map_err(|e| anyhow::anyhow!("{e}"))
+                run_blocking(move || check_company_ai_rules_update(strict)).await
             }
             ("company-ai-rules", false, None) => {
-                update_company_ai_rules(strict).map_err(|e| anyhow::anyhow!("{e}"))
+                run_blocking(move || update_company_ai_rules(strict)).await
             }
             (other, _, _) => {
                 eprintln!("⚠ 未知组件: {other}（仅支持 dtcloud / company-ai-rules）");
@@ -66,6 +71,18 @@ pub async fn run(
         std::process::exit(2);
     }
     Ok(())
+}
+
+/// 把同步的 dtcloud 子命令调用移到阻塞线程执行。
+/// Join 失败（panic/取消）与业务错误统一折叠为 anyhow。
+async fn run_blocking<F>(f: F) -> anyhow::Result<UpdateReport>
+where
+    F: FnOnce() -> Result<UpdateReport, UpdateError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| anyhow::anyhow!("background task join failed: {e}"))?
+        .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 fn print_report(r: &UpdateReport) {

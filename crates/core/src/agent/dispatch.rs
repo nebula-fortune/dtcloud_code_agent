@@ -411,10 +411,13 @@ impl Agent {
             return self.execute_subagent(&args).await;
         }
 
-        if let Err(reason) = self
-            .check_permission(tool.name(), tool.read_only(), &args)
-            .await
-        {
+        // 审批等待必须可取消（AGENTS.md 取消传播约定）：serve 多会话下取消
+        // 会话后，gate 内 approver 的无限期 prompt 等待会让本次工具调用悬挂。
+        let permission = tokio::select! {
+            r = self.check_permission(tool.name(), tool.read_only(), &args) => r,
+            () = self.cancel.cancelled() => return Err(CoreError::Cancelled),
+        };
+        if let Err(reason) = permission {
             return Err(CoreError::ToolError(format!("Permission denied: {reason}")));
         }
 
