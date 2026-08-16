@@ -52,3 +52,9 @@ dtcode-v*-windows-*.zip
 
 # ZCode agent local workspace (plans, session caches)
 .zcode/
+
+# 代码评审生成的 HTML 报告（scripts/评审工具产物，本地文件）
+code-review-report.html
+
+# tauri build 自动生成的 ACL/能力 schema（tauri build 会再生，约 1.4MB）
+desktop/src-tauri/gen/schemas/
