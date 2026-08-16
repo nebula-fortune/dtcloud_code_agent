@@ -568,7 +568,9 @@ mod tests {
     async fn live_http_session_stream_mode_and_branch_contract() {
         let (base_url, server) = spawn_live_server(make_state()).await;
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
+            // 本机回环正常毫秒级；30s 只是安全网——quality:full 全量编译
+            // 高负载下调度延迟曾使 5s 预算偶发超时（test flake）。
+            .timeout(Duration::from_secs(30))
             .build()
             .unwrap();
         let cookie = session_cookie();
@@ -670,7 +672,8 @@ mod tests {
         let (session_id, _) = state.manager.create_new().await.unwrap();
         let (base_url, server) = spawn_live_server(state).await;
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
+            // 同上：安全网放宽到 30s，避免高负载下偶发超时（test flake）。
+            .timeout(Duration::from_secs(30))
             .build()
             .unwrap();
         let cookie = session_cookie();
