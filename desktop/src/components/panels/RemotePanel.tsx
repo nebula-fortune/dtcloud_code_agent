@@ -42,7 +42,7 @@ export function RemotePanel() {
       setSshResult(t("remote.success", { result }));
       setSshStatus("success");
     } catch (e) {
-      setSshResult(t("remote.failed", { error: formatError(e) }));
+      setSshResult(t("remote.failed", { error: formatError(e, t("error.operationFailed")) }));
       setSshStatus("error");
     } finally { setSshTesting(false); }
   };
@@ -56,7 +56,7 @@ export function RemotePanel() {
       // 明示：保存的连接不含密码（出于安全），密码仅本次会话用于测试
       toast(t("remote.savedNoPassword"), "info");
     } catch (e) {
-      toast(formatError(e, t("remote.saveFailed", { error: formatError(e) })), "error");
+      toast(formatError(e, t("remote.saveFailed", { error: formatError(e, t("error.operationFailed")) })), "error");
     }
   };
 

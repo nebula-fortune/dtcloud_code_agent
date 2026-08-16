@@ -69,7 +69,7 @@ export function TerminalPanel() {
     term.loadAddon(fitAddon);
     term.open(element);
     fitAddon.fit();
-    term.writeln("\x1b[36mDTCloud Terminal\x1b[0m");
+    term.writeln(`\x1b[36m${t("terminal.welcome")}\x1b[0m`);
 
     // Create PTY and wire up I/O once we have its id
     tauriTerminalCreate()

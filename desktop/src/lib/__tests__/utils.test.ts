@@ -56,7 +56,7 @@ describe("utils", () => {
 
   describe("formatError", () => {
     it("字符串错误直接返回", () => {
-      expect(formatError("网络错误")).toBe("网络错误");
+      expect(formatError("网络错误", "兜底")).toBe("网络错误");
     });
 
     it("空字符串走兜底", () => {
@@ -64,11 +64,11 @@ describe("utils", () => {
     });
 
     it("Error 对象取 message", () => {
-      expect(formatError(new Error("boom"))).toBe("boom");
+      expect(formatError(new Error("boom"), "兜底")).toBe("boom");
     });
 
     it("带 message 的对象取 message", () => {
-      expect(formatError({ message: "tauri error" })).toBe("tauri error");
+      expect(formatError({ message: "tauri error" }, "兜底")).toBe("tauri error");
     });
 
     it("普通对象用 String 兜底", () => {
@@ -81,15 +81,11 @@ describe("utils", () => {
       expect(formatError(undefined, "默认")).toBe("默认");
     });
 
-    it("不传 fallback 默认为 Operation failed", () => {
-      expect(formatError(null)).toBe("Operation failed");
-    });
-
     it("RUNTIME_UNAVAILABLE code 返回友好兜底文案", () => {
       // 模拟 tauri.ts 在无 Tauri 壳时抛出的带 code 标记错误
       const err: Error & { code?: string } = new Error("Tauri runtime unavailable");
       err.code = "RUNTIME_UNAVAILABLE";
-      const result = formatError(err);
+      const result = formatError(err, "兜底");
       // 应返回中英双语友好提示，而非裸露的英文 message
       expect(result).toContain("桌面运行时不可用");
       expect(result).toContain("Desktop runtime unavailable");

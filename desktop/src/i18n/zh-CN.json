@@ -232,7 +232,8 @@
     "openTerminals": "已打开终端",
     "tabLabel": "终端 {{id}}",
     "close": "关闭终端",
-    "newTerminal": "新建终端"
+    "newTerminal": "新建终端",
+    "welcome": "DTCloud 终端已就绪"
   },
   "dtcloud": {
     "title": "DTCloud 模块",

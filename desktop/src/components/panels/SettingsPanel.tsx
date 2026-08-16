@@ -168,7 +168,7 @@ export function SettingsPanel() {
       // 保存后从后端重新加载，使内存状态与磁盘保持一致，避免往返字段差异导致 dirty。
       await loadModelConfig();
     } catch (e) {
-      setTestResult(t("settings.saveFailed", { error: formatError(e) }));
+      setTestResult(t("settings.saveFailed", { error: formatError(e, t("error.operationFailed")) }));
       setTestStatus("error");
     } finally {
       setSaving(false);
@@ -185,7 +185,7 @@ export function SettingsPanel() {
       setTestResult(t("settings.switched", { result }));
       setTestStatus("success");
     } catch (e) {
-      setTestResult(t("settings.switchFailed", { error: formatError(e) }));
+      setTestResult(t("settings.switchFailed", { error: formatError(e, t("error.operationFailed")) }));
       setTestStatus("error");
     } finally {
       setTesting(false);
