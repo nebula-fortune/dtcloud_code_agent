@@ -82,8 +82,21 @@ sha2 = "0.10"
 
 # Cross-process task chain dependencies
 notify = { version = "6", default-features = false }
-chrono = "0.4"
+# cli 是唯一使用者且要求精简 feature 集（default-features 关闭，只留 clock）；
+# default-features 只能在 workspace 定义处声明（Cargo 语义：成员侧不可覆盖），
+# 故按使用方的最窄需求定义。
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 uuid = { version = "1", features = ["v4"] }
+
+# Persistence & misc（成员 crate 经 workspace = true 引用，版本单一来源）
+rusqlite = { version = "0.31", features = ["bundled"] }
+# rust-embed 各使用方 features 不同（core: interpolate-folder-path，
+# cli: mime-guess），根只定版本，features 由成员叠加。
+rust-embed = "8"
+tempfile = "3"
+glob = "0.3"
+# 仅 provider 单测使用（dev-dependencies）
+wiremock = "0.6"
 
 # Internal crates (must be in workspace.dependencies for workspace=true to work).
 dtcloud-code-core = { path = "crates/core" }
