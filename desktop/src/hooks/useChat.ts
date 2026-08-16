@@ -45,7 +45,10 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     transport,
     perfScope: "desktop",
     text: {
-      formatErrorMessage: (error) => t("chat.errorPrefix", { error }),
+      // 后端结构化错误带 `[code] ` 前缀（如 plan_stale），展示层剥离，
+      // 机器可读的码只留给 onTurnFailed 的状态判定。
+      formatErrorMessage: (error) =>
+        t("chat.errorPrefix", { error: error.replace(/^\[[a-z_]+\]\s*/i, "") }),
       describeError: formatError,
       cancelledSuffix: () => `\n\n${t("chat.cancelled")}`,
       toolCallLabel: () => t("chat.streaming.toolCall"),
@@ -55,7 +58,7 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     behavior: {
       settleToolsOnDone: false,
       dropRunningToolsOnStop: true,
-      coalesceAnnotations: false,
+      coalesceAnnotations: true,
       drainAfterLocalCommands: true,
       cancelOnUnmount: false,
       captureUnflushedTextOnStop: true,
@@ -229,9 +232,11 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     },
     onTurnFailed: (error, meta, source) => {
       if (!meta?.expectedWorkspaceFingerprint) return;
+      // 结构化错误码（chat_send 的 `[plan_stale]` 前缀）判定计划过期，
+      // 不再匹配报错文案本身——文案改写/本地化不会破坏状态判定。
       setPlanArtifact((current) => current ? {
         ...current,
-        status: source === "exception" && error.includes("计划上下文已过期") ? "stale" : "ready",
+        status: source === "exception" && error.includes("[plan_stale]") ? "stale" : "ready",
       } : current);
     },
     onStop: () => {

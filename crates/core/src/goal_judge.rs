@@ -26,7 +26,13 @@ use crate::goal::{Checkpoint, Goal};
 use crate::message::Message;
 use crate::provider::{Provider, Request};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+
+/// Upper bound for one judge call. The judge runs after every goal turn; a
+/// hung HTTP response must never stall the goal loop indefinitely (the
+/// coordinator falls back to trusting the agent on `Err`).
+const JUDGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The judge's verdict on whether a goal is complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,10 +60,14 @@ Respond with ONLY a single JSON object on the last line, no prose before it:\n\
 /// Returns `Err` on any provider or parse failure (caller falls back to
 /// trusting the agent). Returns `Ok(GoalJudgement{ satisfied: false, .. })`
 /// only when the model explicitly and successfully said "not satisfied".
+///
+/// 判定调用必须有界且可取消：挂起的判定响应不能卡死 goal 轮转，
+/// 会话取消（Ctrl-C / shutdown）也必须能立即打断。
 pub async fn judge_goal_satisfied(
     provider: &Arc<dyn Provider>,
     goal: &Goal,
     checkpoints: &[Checkpoint],
+    cancel: &CancellationToken,
 ) -> Result<GoalJudgement> {
     let user_prompt = build_user_prompt(goal, checkpoints);
     let request = Request {
@@ -69,11 +79,9 @@ pub async fn judge_goal_satisfied(
         model: None,
         reasoning_effort: None,
     };
-    // The judge has no caller-provided cancel source; pass a never-cancelled
-    // token (the coordinator treats judge failure as "no verdict" anyway).
-    let resp = provider
-        .complete(request, &CancellationToken::default())
-        .await?;
+    let resp = tokio::time::timeout(JUDGE_TIMEOUT, provider.complete(request, cancel))
+        .await
+        .map_err(|_| CoreError::ToolError("goal judge timed out".into()))??;
     parse_verdict(&resp.text)
 }
 
@@ -176,6 +184,73 @@ fn extract_last_json_object(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::{Chunk, Provider};
+    use async_trait::async_trait;
+
+    /// A provider whose stream never yields — simulates a hung judge HTTP
+    /// response. Drops the sender once cancelled so the cancel path also
+    /// terminates promptly.
+    struct HangingProvider {
+        cancel_on_stream: bool,
+    }
+
+    #[async_trait]
+    impl Provider for HangingProvider {
+        fn name(&self) -> &str {
+            "hanging"
+        }
+        fn model(&self) -> &str {
+            "m"
+        }
+        async fn stream(
+            &self,
+            _request: crate::provider::Request,
+            cancel: CancellationToken,
+        ) -> Result<tokio::sync::mpsc::Receiver<Result<Chunk>>> {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            if self.cancel_on_stream {
+                cancel.cancel();
+            }
+            tokio::spawn(async move {
+                cancel.cancelled().await;
+                drop(tx);
+            });
+            Ok(rx)
+        }
+    }
+
+    fn sample_goal() -> Goal {
+        Goal {
+            id: "g1".into(),
+            description: "obj".into(),
+            status: crate::goal::GoalStatus::Active,
+            created_at: "t".into(),
+        }
+    }
+
+    // start_paused 冻结 tokio 虚拟时钟：60s 的 JUDGE_TIMEOUT 立即触发，
+    // 无需真实等待。
+    #[tokio::test(start_paused = true)]
+    async fn judge_times_out_on_hung_provider() {
+        let provider: Arc<dyn Provider> = Arc::new(HangingProvider {
+            cancel_on_stream: false,
+        });
+        let err = judge_goal_satisfied(&provider, &sample_goal(), &[], &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("timed out"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn judge_cancelled_token_returns_promptly() {
+        let provider: Arc<dyn Provider> = Arc::new(HangingProvider {
+            cancel_on_stream: true,
+        });
+        // 会话取消后判定必须立即失败（Err），而不是等满 60s 超时。
+        let res =
+            judge_goal_satisfied(&provider, &sample_goal(), &[], &CancellationToken::new()).await;
+        assert!(res.is_err());
+    }
 
     #[test]
     fn parse_clean_json_satisfied() {

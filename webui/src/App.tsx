@@ -181,17 +181,18 @@ function AppShell() {
         toggleTheme();
       }
       if (e.key === "Escape") {
-        // Esc 优先级:先关命令面板,否则收起侧栏。
+        // Esc 优先级：命令面板 > 快捷键对话框（各自 trap 也会关）> 收起侧栏。
+        // 模态打开时绝不作用侧栏，避免“关对话框同时收起侧栏”。
         if (showCommandPalette) {
           setShowCommandPalette(false);
-        } else {
+        } else if (!showShortcuts) {
           collapseSidebar();
         }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [handleNewSession, cycleSidebarMode, collapseSidebar, showCommandPalette, toggleTheme]);
+  }, [handleNewSession, cycleSidebarMode, collapseSidebar, showCommandPalette, showShortcuts, toggleTheme]);
 
   return (
     <ErrorBoundary>

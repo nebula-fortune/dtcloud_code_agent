@@ -112,12 +112,14 @@ impl LoopHandle {
             prev.request_stop();
         }
         let ls = Arc::new(LoopState::new(prompt, max_iterations));
-        *self.state.write().unwrap() = Some(Arc::clone(&ls));
+        // 中毒恢复（into_inner）：写锁内只有一次 Option 赋值，中毒后恢复
+        // 比级联 panic 更安全（/loop 句柄不该因一次 panic 永久不可用）。
+        *self.state.write().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&ls));
         ls
     }
 
     pub fn get(&self) -> Option<Arc<LoopState>> {
-        self.state.read().unwrap().clone()
+        self.state.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     pub fn request_stop(&self) {

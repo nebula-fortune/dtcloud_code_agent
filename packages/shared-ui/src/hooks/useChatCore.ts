@@ -65,7 +65,7 @@ export interface ChatCoreBehavior {
   settleToolsOnDone: boolean;
   /** stop 时丢弃未完结工具而非标记失败（desktop；webui 标记失败）。 */
   dropRunningToolsOnStop: boolean;
-  /** 工具注释按 rAF 合帧提交（webui 防 O(n²) 克隆风暴；desktop 逐事件即时提交）。 */
+  /** 工具注释按 rAF 合帧提交（防 O(n²) 克隆风暴；两端统一开启，false 仅保留给即时模式测试）。 */
   coalesceAnnotations: boolean;
   /** 本地命令（不经过流）结束后也触发队列排空（desktop idleVersion；webui 无）。 */
   drainAfterLocalCommands: boolean;
@@ -175,8 +175,10 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
   const textChunksRef = useRef<string[]>([]);
   const committedChunkCountRef = useRef(0);
   const committedTextRef = useRef("");
-  const pendingReasoningRef = useRef("");
-  const committedReasoningRef = useRef("");
+  // reasoning 与 text 同模式：chunk 粒度 O(1) push，flush 时一次性 join，
+  // 避免长推理流 `+=` 逐块拼接的 O(n²) 字符拷贝。
+  const reasoningChunksRef = useRef<string[]>([]);
+  const committedReasoningLenRef = useRef(0);
   const rafIdRef = useRef<number | null>(null);
   // 工具注释：ref 持有权威列表（事件循环内以 provider 速度写入），state 按
   // behavior.coalesceAnnotations 决定每帧快照还是逐事件同步。
@@ -229,10 +231,10 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       committedTextRef.current = chunks.join("");
       setStreamingContent(committedTextRef.current);
     }
-    const pendingReasoning = pendingReasoningRef.current;
-    if (pendingReasoning !== committedReasoningRef.current) {
-      committedReasoningRef.current = pendingReasoning;
-      setReasoning(pendingReasoning);
+    const reasoningChunks = reasoningChunksRef.current;
+    if (reasoningChunks.length !== committedReasoningLenRef.current) {
+      committedReasoningLenRef.current = reasoningChunks.length;
+      setReasoning(reasoningChunks.join(""));
     }
   }, []);
 
@@ -245,18 +247,12 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     scheduleFrame();
   }, [scheduleFrame]);
 
-  /** reasoning delta 与 text 共用同一帧。 */
-  const scheduleReasoningFlush = useCallback((next: string) => {
-    pendingReasoningRef.current = next;
-    scheduleFrame();
-  }, [scheduleFrame]);
-
   /** 流终结路径（error/stop/中断）同步提交缓冲的 reasoning，避免滞留在 ref。 */
   const flushReasoningSync = useCallback(() => {
-    const pending = pendingReasoningRef.current;
-    if (pending !== committedReasoningRef.current) {
-      committedReasoningRef.current = pending;
-      setReasoning(pending);
+    const reasoningChunks = reasoningChunksRef.current;
+    if (reasoningChunks.length !== committedReasoningLenRef.current) {
+      committedReasoningLenRef.current = reasoningChunks.length;
+      setReasoning(reasoningChunks.join(""));
     }
   }, []);
 
@@ -264,8 +260,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     textChunksRef.current = [];
     committedChunkCountRef.current = 0;
     committedTextRef.current = "";
-    pendingReasoningRef.current = "";
-    committedReasoningRef.current = "";
+    reasoningChunksRef.current = [];
+    committedReasoningLenRef.current = 0;
     cancelFrameCallback(rafIdRef);
   }, []);
 
@@ -439,7 +435,6 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       };
 
       const runTurn = async () => {
-        let reasoningText = "";
         let reachedTerminalEvent = false;
 
         try {
@@ -455,8 +450,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
                 scheduleFlush();
                 break;
               case "reasoning":
-                reasoningText += event.data;
-                scheduleReasoningFlush(reasoningText);
+                reasoningChunksRef.current.push(event.data);
+                scheduleFrame();
                 break;
               case "tool_call": {
                 const now = Date.now();
@@ -501,6 +496,11 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
                 cancelAnnotationsCommit();
                 if (behavior.settleToolsOnDone) {
                   settleRunningTools(textOptions.toolIncomplete?.() ?? "");
+                } else {
+                  // settle 分支内部会同步提交；不 settle 的端也必须同步提交
+                  // 权威快照——合帧模式下 done 会取消挂起帧，若不同步补交，
+                  // 紧邻 done 的 tool_result 会永久丢失（即时模式下幂等）。
+                  setToolAnnotations([...annotationsRef.current]);
                 }
                 // 最终文本一次性 join；流式期间的增量提交不影响这里的结果。
                 const assistantText = textChunksRef.current.join("");
@@ -591,7 +591,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       commitAnnotations,
       scheduleActiveToolCommit,
       scheduleFlush,
-      scheduleReasoningFlush,
+      scheduleFrame,
       flushReasoningSync,
       resetStreamingBuffers,
       settleRunningTools,

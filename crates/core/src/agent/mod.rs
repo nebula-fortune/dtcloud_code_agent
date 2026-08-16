@@ -465,9 +465,15 @@ impl Agent {
             if self.capabilities_config.router_enabled && self.total_turns.is_multiple_of(100) {
                 let provider = std::sync::Arc::clone(&self.provider);
                 let mut candidates = self.capability_candidates.clone();
+                // 探测消耗付费 API 调用；会话取消后必须停止，
+                // 否则 shutdown 后还在烧配额。
+                let session_cancel = self.cancel.clone();
                 tokio::spawn(async move {
                     let mut total_upgraded = 0usize;
                     for (name, caps) in candidates.iter_mut() {
+                        if session_cancel.is_cancelled() {
+                            break;
+                        }
                         // probe_capability_upgrade 需要 &dyn Provider，但 Agent 持有的
                         // 是 FallbackProvider（对外是首选名）。这里只对首选模型探测——
                         // 候选列表里的其他模型没有独立 provider 句柄，跳过。
@@ -475,12 +481,16 @@ impl Agent {
                         if name != provider.name() {
                             continue;
                         }
-                        match crate::capability_probe::probe_capability_upgrade(
+                        let probe = crate::capability_probe::probe_capability_upgrade(
                             provider.as_ref(),
                             caps,
-                        )
-                        .await
-                        {
+                            &session_cancel,
+                        );
+                        let outcome = tokio::select! {
+                            outcome = probe => outcome,
+                            () = session_cancel.cancelled() => break,
+                        };
+                        match outcome {
                             Ok(n) => total_upgraded += n,
                             Err(e) => {
                                 tracing::warn!(
@@ -491,25 +501,31 @@ impl Agent {
                             }
                         }
                     }
-                    if total_upgraded > 0 {
+                    if total_upgraded > 0 && !session_cancel.is_cancelled() {
                         tracing::info!(
                             upgraded = total_upgraded,
                             "后台能力升级探测完成，部分能力位可能已恢复"
                         );
-                        // 把探测后的能力卡写回 preset_overrides，让恢复生效
-                        let mut overrides = crate::capabilities::preset_overrides_path()
-                            .and_then(|p| std::fs::read_to_string(&p).ok())
-                            .and_then(|s| {
-                                serde_json::from_str::<crate::capabilities::PresetOverrides>(&s)
-                                    .ok()
-                            })
-                            .unwrap_or_default();
-                        for (name, caps) in &candidates {
-                            overrides.overrides.insert(name.clone(), caps.clone());
-                        }
-                        overrides.source = "capability_upgrade_probe".into();
-                        overrides.updated_at = Some(chrono::Utc::now());
-                        if let Err(e) = crate::capabilities::save_preset_overrides(&overrides) {
+                        // 把探测后的能力卡写回 preset_overrides，让恢复生效。
+                        // 读改写是同步 JSON 文件 I/O，放 spawn_blocking。
+                        let result = tokio::task::spawn_blocking(move || {
+                            let mut overrides = crate::capabilities::preset_overrides_path()
+                                .and_then(|p| std::fs::read_to_string(&p).ok())
+                                .and_then(|s| {
+                                    serde_json::from_str::<crate::capabilities::PresetOverrides>(&s)
+                                        .ok()
+                                })
+                                .unwrap_or_default();
+                            for (name, caps) in &candidates {
+                                overrides.overrides.insert(name.clone(), caps.clone());
+                            }
+                            overrides.source = "capability_upgrade_probe".into();
+                            overrides.updated_at = Some(chrono::Utc::now());
+                            crate::capabilities::save_preset_overrides(&overrides)
+                        })
+                        .await;
+                        if let Err(e) = result.unwrap_or_else(|je| Err(format!("join error: {je}")))
+                        {
                             tracing::warn!(error = %e, "能力升级探测：写 preset_overrides 失败");
                         }
                     }

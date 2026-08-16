@@ -45,6 +45,8 @@
   },
   "status": {
     "sidebar": "Sidebar: {{mode}}",
+    "build": "Build",
+    "plan": "Plan",
     "full": "Full",
     "compact": "Icons",
     "hidden": "Hidden",

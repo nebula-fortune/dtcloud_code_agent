@@ -43,6 +43,17 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+/// 取锁策略：panic 中毒后恢复守卫（`into_inner`）。这两个锁只保护简单
+/// 状态字段、从不跨 await 持有，中毒最多意味着熔断/降级状态短暂过期；
+/// 反之 `.unwrap()` 会让持有锁时的一次 panic 级联成之后所有 provider
+/// 调用永久 panic，比短暂脏状态更糟。
+fn lock_unpoisoned<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match lock.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// 降级链的配置（从 `[fallback]` 配置段加载，阶段 10）。
 #[derive(Debug, Clone)]
 pub struct FallbackConfig {
@@ -251,7 +262,7 @@ impl FallbackProvider {
             return;
         };
         let now_epoch = chrono::Utc::now().timestamp();
-        let mut guard = self.health.lock().unwrap();
+        let mut guard = lock_unpoisoned(&self.health);
         for (name, snap) in &persisted.providers {
             if let Some(h) = guard.get_mut(name) {
                 h.consecutive_failures = snap.consecutive_failures;
@@ -288,7 +299,7 @@ impl FallbackProvider {
         let Some(path) = Self::persisted_path() else {
             return;
         };
-        let guard = self.health.lock().unwrap();
+        let guard = lock_unpoisoned(&self.health);
         let now_epoch = chrono::Utc::now().timestamp();
         let mut providers = HashMap::new();
         for (name, h) in guard.iter() {
@@ -346,12 +357,12 @@ impl FallbackProvider {
     /// `StreamEvent::Failover` 供 UI 展示。
     #[must_use]
     pub fn take_last_failover(&self) -> Option<FailoverInfo> {
-        self.last_failover.lock().unwrap().take()
+        lock_unpoisoned(&self.last_failover).take()
     }
 
     /// 该 provider 当前是否被熔断（Open 态，冷却中）。
     fn is_circuit_open(&self, name: &str) -> bool {
-        let guard = self.health.lock().unwrap();
+        let guard = lock_unpoisoned(&self.health);
         guard
             .get(name)
             .and_then(|h| h.circuit_open_until)
@@ -360,7 +371,7 @@ impl FallbackProvider {
 
     /// 记录一次成功：清零连续失败计数，关闭熔断（HalfOpen → Closed）。
     fn record_success(&self, name: &str) {
-        let mut guard = self.health.lock().unwrap();
+        let mut guard = lock_unpoisoned(&self.health);
         let state_changed = if let Some(h) = guard.get_mut(name) {
             // 只有熔断曾打开或此前有连续失败，状态才真正变化；
             // 稳态下的每次成功不必再写盘。
@@ -386,7 +397,7 @@ impl FallbackProvider {
     /// Retry-After=18000 → 熔断 5 小时，而非默认 60s，避免每分钟白试一次）；
     /// None 时用配置默认值 `circuit_cooldown_secs`。
     fn record_failure(&self, name: &str, retry_after_secs: Option<u64>) {
-        let mut guard = self.health.lock().unwrap();
+        let mut guard = lock_unpoisoned(&self.health);
         let tripped = if let Some(h) = guard.get_mut(name) {
             h.consecutive_failures += 1;
             h.failure_count += 1;
@@ -523,7 +534,7 @@ impl FallbackProvider {
                             to: name.to_string(),
                             reason: last_fail_kind.unwrap_or(ProviderErrorKind::Unknown),
                         };
-                        *self.last_failover.lock().unwrap() = Some(info);
+                        *lock_unpoisoned(&self.last_failover) = Some(info);
                     }
                     return Ok(rx);
                 }
@@ -639,7 +650,7 @@ impl Provider for FallbackProvider {
 
     /// 阶段 45：覆盖默认实现，暴露最近一次降级信息给 Agent（take 语义）。
     fn take_last_failover(&self) -> Option<FailoverInfo> {
-        self.last_failover.lock().unwrap().take()
+        lock_unpoisoned(&self.last_failover).take()
     }
 }
 

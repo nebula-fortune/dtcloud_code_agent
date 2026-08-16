@@ -216,24 +216,27 @@ impl Agent {
             finished_at: None,
         };
 
-        let conn = task_registry::init_registry()
-            .map_err(|e| CoreError::ToolError(format!("registry init failed: {e}")))?;
-        task_registry::create_task(&conn, &task_record)
-            .map_err(|e| CoreError::ToolError(format!("create task failed: {e}")))?;
-
-        // Also write to tasks/ directory for inotify dispatcher
+        // 注册表建表 + SQLite 插入 + 任务 JSON 落盘都是同步 I/O，且在工具
+        // 执行热路径上；整体移入 spawn_blocking，避免阻塞 async worker。
         let tasks_dir = task_dispatcher::get_tasks_dir();
         let task_path = tasks_dir.join(format!("{task_id}.json"));
-        std::fs::write(
-            &task_path,
-            serde_json::json!({
-                "id": task_id,
-                "status": "pending",
-                "payload": task_record.payload,
-                "parent_id": task_record.parent_id,
-            })
-            .to_string(),
-        )
+        let write_payload = serde_json::json!({
+            "id": task_id.clone(),
+            "status": "pending",
+            "payload": task_record.payload,
+            "parent_id": task_record.parent_id,
+        })
+        .to_string();
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let conn = task_registry::init_registry()
+                .map_err(|e| std::io::Error::other(format!("registry init failed: {e}")))?;
+            task_registry::create_task(&conn, &task_record)
+                .map_err(|e| std::io::Error::other(format!("create task failed: {e}")))?;
+            // Also write to tasks/ directory for inotify dispatcher
+            std::fs::write(&task_path, write_payload)
+        })
+        .await
+        .map_err(|e| CoreError::ToolError(format!("registry task join failed: {e}")))?
         .map_err(|e| CoreError::ToolError(format!("write task file failed: {e}")))?;
 
         // Start watcher to receive done/error/blocked events

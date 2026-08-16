@@ -188,10 +188,20 @@ impl Coordinator {
             return Err(CoreError::Cancelled);
         }
 
-        let goal = crate::goal::load_goal(goal_id).ok_or_else(|| {
+        // goals.db 是同步 rusqlite；goal 轮转每回合都要走这里，必须放到
+        // spawn_blocking 上，避免阻塞 serve 模式下并发 agent 的 async worker。
+        let goal_id_owned = goal_id.to_string();
+        let (goal, checkpoints) = tokio::task::spawn_blocking(move || {
+            let goal = crate::goal::load_goal(&goal_id_owned);
+            let checkpoints = crate::goal::load_checkpoints(&goal_id_owned);
+            (goal, checkpoints)
+        })
+        .await
+        .map_err(|e| CoreError::ToolError(format!("goal store unavailable: {e}")))?;
+        let goal = goal.ok_or_else(|| {
             CoreError::ToolError(format!("goal '{goal_id}' not found in goal store"))
         })?;
-        let checkpoints = crate::goal::load_checkpoints(goal_id)
+        let checkpoints = checkpoints
             .map_err(|e| CoreError::ToolError(format!("failed to load checkpoints: {e}")))?;
         let goal_context = crate::goal::render_goal_context(&goal, &checkpoints);
 
@@ -249,7 +259,14 @@ impl Coordinator {
         if let Some(summary) = self.last_assistant_content(&self.executor) {
             let trimmed = summary.trim();
             if !trimmed.is_empty() {
-                if let Err(e) = crate::goal::append_checkpoint(goal_id, trimmed) {
+                let append_goal_id = goal_id.to_string();
+                let append_summary = trimmed.to_string();
+                let append_result = tokio::task::spawn_blocking(move || {
+                    crate::goal::append_checkpoint(&append_goal_id, &append_summary)
+                })
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(format!("join error: {e}"))));
+                if let Err(e) = append_result {
                     tracing::warn!(error = %e, "failed to persist goal checkpoint");
                 } else {
                     new_checkpoint_summary = Some(trimmed.to_string());
@@ -264,7 +281,7 @@ impl Coordinator {
         // from progressing on a transient network/parse error).
         if let Some(judge) = self.judge_provider.clone() {
             if new_checkpoint_summary.is_some() {
-                match Self::evaluate_goal(&judge, &goal).await {
+                match Self::evaluate_goal(&judge, &goal, &self.cancel).await {
                     Ok(GoalJudgement {
                         satisfied: true,
                         reason,
@@ -279,8 +296,19 @@ impl Coordinator {
                                 }
                             );
                         }
-                        let _ =
-                            crate::goal::set_goal_status(goal_id, crate::goal::GoalStatus::Done);
+                        let status_goal_id = goal_id.to_string();
+                        let set_result = tokio::task::spawn_blocking(move || {
+                            crate::goal::set_goal_status(
+                                &status_goal_id,
+                                crate::goal::GoalStatus::Done,
+                            )
+                        })
+                        .await;
+                        if let Err(e) = set_result.unwrap_or_else(|je| {
+                            Err(std::io::Error::other(format!("join error: {je}")))
+                        }) {
+                            tracing::warn!(error = %e, "failed to mark goal done");
+                        }
                         tracing::info!(goal_id, reason, "goal judged complete");
                     }
                     Ok(GoalJudgement {
@@ -318,10 +346,15 @@ impl Coordinator {
     async fn evaluate_goal(
         judge: &Arc<dyn Provider>,
         goal: &crate::goal::Goal,
+        cancel: &CancellationToken,
     ) -> Result<GoalJudgement> {
-        let checkpoints = crate::goal::load_checkpoints(&goal.id)
-            .map_err(|e| CoreError::ToolError(format!("judge: load checkpoints: {e}")))?;
-        goal_judge::judge_goal_satisfied(judge, goal, &checkpoints).await
+        let goal_id = goal.id.clone();
+        let checkpoints =
+            tokio::task::spawn_blocking(move || crate::goal::load_checkpoints(&goal_id))
+                .await
+                .map_err(|e| CoreError::ToolError(format!("judge: store unavailable: {e}")))?
+                .map_err(|e| CoreError::ToolError(format!("judge: load checkpoints: {e}")))?;
+        goal_judge::judge_goal_satisfied(judge, goal, &checkpoints, cancel).await
     }
 
     /// Extract the last assistant message's text from an agent's session.

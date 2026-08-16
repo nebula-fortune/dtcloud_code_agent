@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriSearchFiles, tauriGetProjectPath } from "../../lib/tauri";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
 import type { FileNode } from "../../types";
 import { pathBasename, pathDirname } from "../../lib/path";
 
@@ -33,15 +34,17 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   // 项目根路径缓存：每次打开面板时重置（「打开项目」可能已切换根），一次打开周期内只取一次
   const projectPathRef = useRef<string | null>(null);
   // 搜索序号：丢弃过期的响应（旧 query 的结果晚到时不能覆盖新结果）
   const searchSeq = useRef(0);
 
+  // 焦点陷阱/归还/Esc 统一走共享 useFocusTrap——此前内联实现遗漏了
+  // 「焦点落在结果按钮上时 Esc 关不掉面板」的场景（Esc 只挂在输入框上）。
+  useFocusTrap(dialogRef, { active: open, onEscape: onClose });
+
   useEffect(() => {
     if (open) {
-      previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setSelectedIdx(0);
       setFileSearchError(false);
@@ -50,9 +53,6 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
       const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 10);
       return () => window.clearTimeout(focusTimer);
     }
-    const previousFocus = previousFocusRef.current;
-    if (previousFocus?.isConnected) previousFocus.focus();
-    previousFocusRef.current = null;
     return undefined;
   }, [open]);
 
@@ -110,26 +110,6 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const items = mode === "file" ? filteredFiles : filteredCommands;
   const maxIdx = items.length - 1;
 
-  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
-    const focusable = Array.from(
-      dialogRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    );
-    if (focusable.length < 2) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-
   useEffect(() => {
     setSelectedIdx((idx) => Math.min(Math.max(idx, 0), Math.max(maxIdx, 0)));
   }, [maxIdx]);
@@ -159,9 +139,8 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
         onCommand?.(filteredCommands[selectedIdx].id);
         onClose();
       }
-    } else if (e.key === "Escape") {
-      onClose();
     }
+    // Escape 由 useFocusTrap 的 onEscape 统一处理（任意焦点位置可关）。
   };
 
   return (
@@ -175,7 +154,6 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
         className="w-full max-w-xl overflow-hidden rounded-md border border-border-light bg-surface"
         style={{ boxShadow: "var(--shadow-md)" }}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleDialogKeyDown}
         role="dialog"
         aria-modal="true"
         aria-label={mode === "file" ? t("commandPalette.jumpToFile") : t("commandPalette.commandPalette")}

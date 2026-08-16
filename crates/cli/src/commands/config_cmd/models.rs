@@ -98,6 +98,9 @@ async fn add_model_interactive(config: &dtcloud_code_config::Config) -> anyhow::
             probe_provider.as_ref(),
             &model,
             Some(&base_url),
+            // 交互式一次性查询：无上层取消源，用永不取消的令牌
+            // （进程级 Ctrl-C 由 CLI 入口处理）。
+            &tokio_util::sync::CancellationToken::new(),
         )
         .await
         {

@@ -40,11 +40,13 @@
     "./types/chat": "./src/types/chat.ts",
     "./i18n/zh-CN": "./src/i18n/zh-CN.json",
     "./i18n/en-US": "./src/i18n/en-US.json",
-    "./i18n/mergeResources": "./src/i18n/mergeResources.ts"
+    "./i18n/mergeResources": "./src/i18n/mergeResources.ts",
+    "./i18n/createAppI18n": "./src/i18n/createAppI18n.ts"
   },
   "peerDependencies": {
     "react": "^18.0.0",
-    "react-i18next": "^17.0.0"
+    "react-i18next": "^17.0.0",
+    "i18next": "^26.3.6"
   },
   "dependencies": {
     "dompurify": "^3.4.13",
