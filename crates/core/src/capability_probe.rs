@@ -160,6 +160,7 @@ pub async fn probe_via_llm(
     probe_llm: &dyn Provider,
     new_model_name: &str,
     new_model_endpoint: Option<&str>,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<ProbedCapabilities> {
     let endpoint_hint = new_model_endpoint.unwrap_or("（未知）");
     let prompt = format!(
@@ -206,11 +207,17 @@ pub async fn probe_via_llm(
         reasoning_effort: None,
     };
 
-    let mut rx = probe_llm
-        .stream(request, tokio_util::sync::CancellationToken::new())
-        .await?;
+    let mut rx = probe_llm.stream(request, cancel.clone()).await?;
     let mut text = String::new();
-    while let Some(chunk) = rx.recv().await {
+    loop {
+        // 接收循环必须可取消：挂起的查询流不能让调用方永久等待。
+        let chunk = tokio::select! {
+            chunk = rx.recv() => chunk,
+            () = cancel.cancelled() => {
+                return Err(CoreError::Cancelled);
+            }
+        };
+        let Some(chunk) = chunk else { break };
         if let Ok(Chunk::TextDelta(delta)) = chunk {
             text.push_str(&delta);
         }
@@ -375,8 +382,8 @@ pub async fn verify_with_probes(new_provider: &dyn Provider) -> Result<VerifiedC
 pub async fn probe_capability_upgrade(
     provider: &dyn Provider,
     caps: &mut ModelCapabilities,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<usize> {
-    let cancel = tokio_util::sync::CancellationToken::new();
     let mut upgraded = 0usize;
 
     // 找出"当前 false 且曾被翻转过"的能力位
@@ -415,8 +422,8 @@ pub async fn probe_capability_upgrade(
 
     for key in candidates {
         let outcome = match key {
-            CapabilityKey::Vision => probe_vision(provider, &cancel).await,
-            CapabilityKey::ToolUse => probe_tool_use(provider, &cancel).await,
+            CapabilityKey::Vision => probe_vision(provider, cancel).await,
+            CapabilityKey::ToolUse => probe_tool_use(provider, cancel).await,
             // reasoning/audio/code_interpreter/long_context 没有轻量探针，
             // 跳过（留给运行时自然验证）。
             _ => continue,
@@ -756,7 +763,9 @@ mod tests {
             response: r#"{"vision": true, "tool_use": true, "reasoning": false, "long_context": false, "context_window": 64000, "max_output": 4000, "strengths": ["code"], "max_tier": "standard", "cost_tier": 2, "confidence": 0.85, "uncertain_fields": []}"#.into(),
             error: None,
         };
-        let result = probe_via_llm(&fake, "test-model", None).await.unwrap();
+        let result = probe_via_llm(&fake, "test-model", None, &CancellationToken::new())
+            .await
+            .unwrap();
         assert!(result.vision);
         assert!(result.tool_use);
         assert_eq!(result.context_window, 64_000);
@@ -770,7 +779,9 @@ mod tests {
             response: "```json\n{\"vision\": false, \"tool_use\": true, \"reasoning\": false, \"long_context\": false, \"context_window\": 8000, \"max_output\": 2000, \"strengths\": [\"explain\"], \"max_tier\": \"trivial\", \"cost_tier\": 1, \"confidence\": 0.7, \"uncertain_fields\": [\"context_window\"]}\n```".into(),
             error: None,
         };
-        let result = probe_via_llm(&fake, "glm-flash", None).await.unwrap();
+        let result = probe_via_llm(&fake, "glm-flash", None, &CancellationToken::new())
+            .await
+            .unwrap();
         assert!(!result.vision);
         assert_eq!(result.max_tier, "trivial");
         assert!(result
@@ -785,7 +796,7 @@ mod tests {
             response: "I cannot help with that.".into(),
             error: None,
         };
-        let result = probe_via_llm(&fake, "unknown-model", None).await;
+        let result = probe_via_llm(&fake, "unknown-model", None, &CancellationToken::new()).await;
         assert!(result.is_err(), "无法解析的响应应返回错误");
     }
 
