@@ -1,0 +1,85 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ShortcutsDialogShell } from "./ShortcutsDialogShell";
+import { ToastViewport } from "./Toast";
+
+describe("ShortcutsDialogShell", () => {
+  const rows = [
+    { id: "commands.newSession", label: "New session", keys: "Ctrl+N" },
+    { id: "commands.toggleSidebar", label: "Toggle sidebar", keys: "Ctrl+B" },
+  ];
+
+  it("renders title, translated rows and the close affordance", () => {
+    render(
+      <ShortcutsDialogShell
+        onClose={() => {}}
+        title="Keyboard shortcuts"
+        closeLabel="Close"
+        rows={rows}
+      />,
+    );
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    expect(screen.getByText("New session")).toBeVisible();
+    expect(screen.getByText("Ctrl+N")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+  });
+
+  it("closes via the close button, Escape and overlay click", () => {
+    const onClose = vi.fn();
+    const { container, unmount } = render(
+      <ShortcutsDialogShell onClose={onClose} title="t" closeLabel="Close" rows={rows} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    // 遮罩自身点击关闭；点击对话框内部不关闭。
+    const overlay = container.firstElementChild as HTMLElement;
+    fireEvent.click(overlay);
+    expect(onClose).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("dialog"));
+    expect(onClose).toHaveBeenCalledTimes(3);
+    unmount();
+  });
+});
+
+describe("ToastViewport", () => {
+  const noop = () => {};
+
+  it("renders queued items with role by severity and the close label", () => {
+    render(
+      <ToastViewport
+        items={[
+          { id: 1, type: "error", message: "boom", count: 1 },
+          { id: 2, type: "info", message: "hi again", count: 3 },
+        ]}
+        dismiss={noop}
+        pause={noop}
+        resume={noop}
+        closeLabel="Close notice"
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("boom");
+    expect(screen.getByRole("status")).toHaveTextContent("hi again");
+    // 重复计数徽标渲染聚合次数
+    expect(screen.getByRole("status")).toHaveTextContent("3");
+    expect(screen.getAllByRole("button", { name: "Close notice" })).toHaveLength(2);
+  });
+
+  it("invokes dismiss when the per-item close button is clicked", () => {
+    const dismiss = vi.fn();
+    render(
+      <ToastViewport
+        items={[{ id: 7, type: "success", message: "done", count: 1 }]}
+        dismiss={dismiss}
+        pause={noop}
+        resume={noop}
+        closeLabel="Close"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(dismiss).toHaveBeenCalledWith(7);
+  });
+});
