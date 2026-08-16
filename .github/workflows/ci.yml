@@ -8,12 +8,19 @@ on:
 permissions:
   contents: read
 
+# 同一分支的新推送取消旧运行；job 级超时防止挂死占满 runner。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   quality:
-    # 与 `npm run quality:quick`（scripts/quality-gate.sh quick）对齐的 PR/push 门禁
+    # 门禁基线（scripts/quality-gate.sh quick）之上的全量测试：额外跑
+    # cargo test --workspace 全 target 与 JS build，覆盖 doc/bin 测试。
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -44,11 +51,18 @@ jobs:
       - name: Rust format
         run: cargo fmt --all --check
 
+      # desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
+      - name: Desktop backend format
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --all --check
+
       - name: Rust lints
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Rust tests
         run: cargo test --workspace
+
+      - name: Tauri backend format and lints
+        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Tauri backend check
         run: cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets

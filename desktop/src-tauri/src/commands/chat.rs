@@ -71,7 +71,10 @@ pub async fn chat_send(
         if current != expected {
             // `[plan_stale]` 是给前端的机器可读错误码（useChat.onTurnFailed
             // 据此标记计划过期）；文案本身可自由改写/本地化。
-            return Err("[plan_stale] 计划上下文已过期：工作区在规划后发生了变化，请重新规划后再应用".into());
+            return Err(
+                "[plan_stale] 计划上下文已过期：工作区在规划后发生了变化，请重新规划后再应用"
+                    .into(),
+            );
         }
     }
     // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。

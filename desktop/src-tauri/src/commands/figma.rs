@@ -131,8 +131,8 @@ async fn run_figma_to_code(
         &api_key,
         &body,
     )
-        .await
-        .map_err(|e| format!("请求失败: {e}"))?;
+    .await
+    .map_err(|e| format!("请求失败: {e}"))?;
 
     let json: serde_json::Value = resp.json().await.map_err(|e| format!("解析失败: {e}"))?;
 

@@ -17,7 +17,9 @@ fn ssh_config_dir() -> Result<std::path::PathBuf, String> {
     if home.is_empty() {
         return Err("无法确定用户主目录（$HOME / %USERPROFILE% 均未设置）".into());
     }
-    Ok(std::path::PathBuf::from(home).join(".dtcloud-code").join("ssh"))
+    Ok(std::path::PathBuf::from(home)
+        .join(".dtcloud-code")
+        .join("ssh"))
 }
 
 /// 校验配置名，防止路径穿越（`../`、绝对路径等）。

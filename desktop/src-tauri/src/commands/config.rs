@@ -33,7 +33,9 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
             .map(|p| {
                 let has_plain = !p.api_key.is_empty();
                 let env_resolved = !p.api_key_env.is_empty()
-                    && std::env::var(&p.api_key_env).map(|v| !v.is_empty()).unwrap_or(false);
+                    && std::env::var(&p.api_key_env)
+                        .map(|v| !v.is_empty())
+                        .unwrap_or(false);
                 serde_json::json!({
                     "name": p.name,
                     "kind": p.kind,
@@ -198,7 +200,11 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
                     }
                 }
             }
-            if p["apiKeyEnv"].as_str().map(|s| s.is_empty()).unwrap_or(true) {
+            if p["apiKeyEnv"]
+                .as_str()
+                .map(|s| s.is_empty())
+                .unwrap_or(true)
+            {
                 if let Some(name) = p["name"].as_str() {
                     if let Some(env) = existing_envs.get(name) {
                         if !env.is_empty() {
@@ -277,7 +283,11 @@ pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, 
         };
 
         if let Some(model_id) = &model_id {
-            if let Some(provider) = config.providers.iter_mut().find(|p| p.name == provider_name) {
+            if let Some(provider) = config
+                .providers
+                .iter_mut()
+                .find(|p| p.name == provider_name)
+            {
                 provider.model = model_id.clone();
             }
         }
@@ -338,8 +348,14 @@ mod tests {
         assert!(out.contains("[[providers]]"), "缺 [[providers]] 头: {out}");
         assert!(out.contains("name = \"deepseek\""), "name 行错误: {out}");
         assert!(out.contains("base_url = \"https://api.deepseek.com\""));
-        assert!(out.contains("api_key = \"sk-test-123\""), "api_key 未写入: {out}");
-        assert!(out.contains("\"deepseek-chat\", \"deepseek-reasoner\""), "models 列表错误: {out}");
+        assert!(
+            out.contains("api_key = \"sk-test-123\""),
+            "api_key 未写入: {out}"
+        );
+        assert!(
+            out.contains("\"deepseek-chat\", \"deepseek-reasoner\""),
+            "models 列表错误: {out}"
+        );
     }
 
     #[test]
@@ -393,19 +409,27 @@ allow_all = false
         // 注释与无关段落保留
         assert!(out.contains("# 顶部用户注释"), "顶部注释丢失: {out}");
         assert!(out.contains("# tools 段注释"), "tools 注释丢失: {out}");
-        assert!(out.contains("# default_model = \"commented-out\""), "注释行被误改: {out}");
+        assert!(
+            out.contains("# default_model = \"commented-out\""),
+            "注释行被误改: {out}"
+        );
         assert!(out.contains("[tools]"), "tools 段丢失: {out}");
         assert!(out.contains("shell = true"), "tools 段内容丢失: {out}");
         assert!(out.contains("[permissions]"), "permissions 段丢失: {out}");
         // 旧 provider 被整体替换
-        assert!(!out.contains("old.example.com"), "旧 provider 未替换: {out}");
+        assert!(
+            !out.contains("old.example.com"),
+            "旧 provider 未替换: {out}"
+        );
 
         // 结构化解析回读：键值落在正确位置（行为兼容 load_or_auto 的读取路径）
         let doc = out.parse::<toml_edit::Document>().unwrap();
         assert_eq!(doc["default_model"].as_str(), Some("deepseek"));
         assert_eq!(doc["tools"]["shell"].as_bool(), Some(true));
         assert_eq!(doc["permissions"]["allow_all"].as_bool(), Some(false));
-        let arr = doc["providers"].as_array_of_tables().expect("providers 应为表数组");
+        let arr = doc["providers"]
+            .as_array_of_tables()
+            .expect("providers 应为表数组");
         assert_eq!(arr.len(), 1);
         let p = arr.get(0).unwrap();
         assert_eq!(p["name"].as_str(), Some("deepseek"));
@@ -445,13 +469,27 @@ allow_all = false
         let result = write_config_toml("deepseek", &providers);
         // 恢复环境变量
         unsafe {
-            if let Some(h) = prev_home { std::env::set_var("HOME", h); }
-            if let Some(u) = prev_userprofile { std::env::set_var("USERPROFILE", u); }
+            if let Some(h) = prev_home {
+                std::env::set_var("HOME", h);
+            }
+            if let Some(u) = prev_userprofile {
+                std::env::set_var("USERPROFILE", u);
+            }
         }
         assert!(result.is_ok(), "write_config_toml 失败: {:?}", result.err());
-        let written = std::fs::read_to_string(tmp.path().join(".dtcloud-code/config.toml")).unwrap();
-        assert!(written.contains("default_model = \"deepseek\""), "缺 default_model: {written}");
-        assert!(written.contains("[[providers]]"), "缺 providers 块: {written}");
-        assert!(written.contains("api_key = \"sk-real-key\""), "缺 api_key: {written}");
+        let written =
+            std::fs::read_to_string(tmp.path().join(".dtcloud-code/config.toml")).unwrap();
+        assert!(
+            written.contains("default_model = \"deepseek\""),
+            "缺 default_model: {written}"
+        );
+        assert!(
+            written.contains("[[providers]]"),
+            "缺 providers 块: {written}"
+        );
+        assert!(
+            written.contains("api_key = \"sk-real-key\""),
+            "缺 api_key: {written}"
+        );
     }
 }

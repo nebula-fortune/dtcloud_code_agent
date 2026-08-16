@@ -10,6 +10,8 @@ fi
 node scripts/check-release-version.mjs
 node --test scripts/*.test.mjs
 cargo fmt --all --check
+# desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
+cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
 npm run lint
@@ -38,6 +40,10 @@ if ! command -v cargo-deny >/dev/null 2>&1; then
     exit 127
 fi
 cargo deny check advisories licenses bans sources
+# desktop 锁文件含全部 tauri 插件依赖，advisories/licenses 需单独扫描；
+# 配置用 desktop 专属 deny.toml（含 gtk-rs unmaintained 家族 ignore 与
+# LLVM-exception 许可，与根配置的差异见该文件头注释）。
+cargo deny --manifest-path desktop/src-tauri/Cargo.toml --config desktop/src-tauri/deny.toml check advisories licenses bans sources
 
 if [[ "$MODE" == "release" ]]; then
     for command in cargo-machete codespell; do

@@ -156,7 +156,11 @@ mod tests {
         let r = &results[0];
         assert_eq!(r.column, 6, "列号应为字符偏移+1（4 个汉字 + 空格后）");
         assert_eq!(r.before, "你好世界 ");
-        assert!(r.after.starts_with("target"), "after 应从匹配处开始: {}", r.after);
+        assert!(
+            r.after.starts_with("target"),
+            "after 应从匹配处开始: {}",
+            r.after
+        );
     }
 
     #[test]
@@ -177,7 +181,9 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         std::fs::write(tmp.path().join("a.txt"), "anything\n").unwrap();
         let root = tmp.path().to_string_lossy().to_string();
-        let err = run_search(tmp.path(), &root, "([", true, true).err().unwrap();
+        let err = run_search(tmp.path(), &root, "([", true, true)
+            .err()
+            .unwrap();
         assert!(err.contains("正则表达式无效"), "错误信息不符: {err}");
     }
 

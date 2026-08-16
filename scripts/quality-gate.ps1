@@ -34,6 +34,8 @@ function Require-Command {
 Invoke-Step node @("scripts/check-release-version.mjs")
 Invoke-Step node @("--test", "scripts/*.test.mjs")
 Invoke-Step cargo @("fmt", "--all", "--check")
+# desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
+Invoke-Step cargo @("fmt", "--manifest-path", "desktop/src-tauri/Cargo.toml", "--all", "--check")
 Invoke-Step cargo @("clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings")
 Invoke-Step cargo @("check", "--manifest-path", "desktop/src-tauri/Cargo.toml", "--all-targets")
 Invoke-Step npm @("run", "lint")
@@ -59,6 +61,10 @@ Invoke-Step npm @("audit", "--omit=dev", "--registry=https://registry.npmjs.org"
 
 Require-Command cargo-deny "install it with 'cargo install cargo-deny'"
 Invoke-Step cargo @("deny", "check", "advisories", "licenses", "bans", "sources")
+# desktop 锁文件含全部 tauri 插件依赖，advisories/licenses 需单独扫描；
+# 配置用 desktop 专属 deny.toml（含 gtk-rs unmaintained 家族 ignore 与
+# LLVM-exception 许可，与根配置的差异见该文件头注释）。
+Invoke-Step cargo @("deny", "--manifest-path", "desktop/src-tauri/Cargo.toml", "--config", "desktop/src-tauri/deny.toml", "check", "advisories", "licenses", "bans", "sources")
 
 if ($Mode -eq "release") {
     Require-Command cargo-machete "install it with 'cargo install cargo-machete'"

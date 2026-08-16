@@ -4,7 +4,8 @@ use super::config::home_str;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-const PROJECT_RULE_FILES: [&str; 4] = ["AGENTS.md", "CLAUDE.md", ".cursorrules", ".dtcloud-code.md"];
+const PROJECT_RULE_FILES: [&str; 4] =
+    ["AGENTS.md", "CLAUDE.md", ".cursorrules", ".dtcloud-code.md"];
 
 fn is_project_rule(path: &str) -> bool {
     PROJECT_RULE_FILES.contains(&path)

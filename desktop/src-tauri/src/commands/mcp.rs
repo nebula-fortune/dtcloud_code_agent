@@ -43,47 +43,47 @@ pub async fn list_mcp_servers() -> Result<Vec<McpServer>, String> {
         if tokio::fs::try_exists(dir_path).await.unwrap_or(false) {
             if let Ok(mut entries) = tokio::fs::read_dir(dir_path).await {
                 while let Ok(Some(entry)) = entries.next_entry().await {
-                let path = entry.path();
-                if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().to_string();
-                // 检查是否有 manifest.json 或 plugin.json
-                let manifest = path.join("manifest.json");
-                let plugin_json = path.join("plugin.json");
-                let config_file = if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
-                    manifest
-                } else if tokio::fs::try_exists(&plugin_json).await.unwrap_or(false) {
-                    plugin_json
-                } else {
-                    continue;
-                };
-
-                if let Ok(content) = tokio::fs::read_to_string(&config_file).await {
-                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
-                        let command = json
-                            .get("command")
-                            .and_then(|c| c.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let args: Vec<String> = json
-                            .get("args")
-                            .and_then(|a| a.as_array())
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|v| v.as_str().map(String::from))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        servers.push(McpServer {
-                            name,
-                            command,
-                            args,
-                            env: std::collections::HashMap::new(),
-                            source: source.to_string(),
-                        });
+                    let path = entry.path();
+                    if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+                        continue;
                     }
-                }
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    // 检查是否有 manifest.json 或 plugin.json
+                    let manifest = path.join("manifest.json");
+                    let plugin_json = path.join("plugin.json");
+                    let config_file = if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
+                        manifest
+                    } else if tokio::fs::try_exists(&plugin_json).await.unwrap_or(false) {
+                        plugin_json
+                    } else {
+                        continue;
+                    };
+
+                    if let Ok(content) = tokio::fs::read_to_string(&config_file).await {
+                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
+                            let command = json
+                                .get("command")
+                                .and_then(|c| c.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let args: Vec<String> = json
+                                .get("args")
+                                .and_then(|a| a.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|v| v.as_str().map(String::from))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            servers.push(McpServer {
+                                name,
+                                command,
+                                args,
+                                env: std::collections::HashMap::new(),
+                                source: source.to_string(),
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -134,10 +134,7 @@ pub async fn uninstall_mcp_server(name: String) -> Result<(), String> {
     validate_plugin_name(&name)?;
     let targets = [
         format!(".dtcloud-code/plugins/{name}"),
-        format!(
-            "{}/.dtcloud-code/plugins/{name}",
-            home_str()
-        ),
+        format!("{}/.dtcloud-code/plugins/{name}", home_str()),
     ];
 
     for target in &targets {

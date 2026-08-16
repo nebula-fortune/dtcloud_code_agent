@@ -139,8 +139,8 @@ async fn run_code_review(app: &AppHandle, paths: &[String]) -> Result<(), String
         &api_key,
         &body,
     )
-        .await
-        .map_err(|e| format!("审查请求失败: {e}"))?;
+    .await
+    .map_err(|e| format!("审查请求失败: {e}"))?;
 
     let json: serde_json::Value = resp
         .json()
