@@ -469,17 +469,32 @@ async fn list_modes_handler() -> axum::Json<serde_json::Value> {
 async fn files_handler(
     _state: axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> axum::Json<serde_json::Value> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let root = query
-        .get("path")
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let cwd = std::env::current_dir()
+        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
+    let root_param = query.get("path").cloned();
+    // read_dir/canonicalize/is_dir 都是同步 FS 系统调用，WebUI 并发请求下
+    // 不能阻塞 axum worker（与 search_handler 同一模式）。
+    let files = tokio::task::spawn_blocking(move || {
+        list_project_files(&cwd, root_param.as_deref())
+    })
+    .await
+    .map_err(|error| internal_api_error("项目文件列表任务异常", error))?;
+    Ok(axum::Json(serde_json::json!({ "files": files })))
+}
+
+fn list_project_files(
+    cwd: &std::path::Path,
+    root_param: Option<&str>,
+) -> Vec<serde_json::Value> {
+    let root = root_param
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| cwd.clone());
+        .unwrap_or_else(|| cwd.to_path_buf());
     let root = root
         .canonicalize()
         .ok()
-        .filter(|path| path.starts_with(&cwd))
-        .unwrap_or_else(|| cwd.clone());
+        .filter(|path| path.starts_with(cwd))
+        .unwrap_or_else(|| cwd.to_path_buf());
     let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&root) {
         // Only surface the top-level entries; deep tree via recursive listing
@@ -491,7 +506,7 @@ async fn files_handler(
                 if name.starts_with('.') || name == "target" || name == "node_modules" {
                     continue;
                 }
-                let rel = path.strip_prefix(&cwd).unwrap_or(&path);
+                let rel = path.strip_prefix(cwd).unwrap_or(&path);
                 files.push(serde_json::json!({
                     "name": name,
                     "path": rel.display().to_string(),
@@ -510,7 +525,7 @@ async fn files_handler(
                 .cmp(b["name"].as_str().unwrap_or(""))
         })
     });
-    axum::Json(serde_json::json!({ "files": files }))
+    files
 }
 
 /// Search text in a bounded set of project files for the WebUI sidebar.
@@ -692,7 +707,16 @@ fn search_project_files(cwd: &std::path::Path, needle: &str) -> Vec<String> {
 }
 
 /// List loaded skills for the WebUI skills sidebar panel.
-async fn skills_handler(_state: axum::extract::State<AppState>) -> axum::Json<serde_json::Value> {
+async fn skills_handler(
+    _state: axum::extract::State<AppState>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let skills = tokio::task::spawn_blocking(list_skill_names)
+        .await
+        .map_err(|error| internal_api_error("技能列表任务异常", error))?;
+    Ok(axum::Json(serde_json::json!({ "skills": skills })))
+}
+
+fn list_skill_names() -> Vec<serde_json::Value> {
     let mut skills = Vec::new();
     // Standard skill directories。HOME 无法解析时只保留 cwd 相对目录，
     // 不再回退 `./.dtcloud-code/skills` 冒充 home 下的目录。
@@ -719,7 +743,7 @@ async fn skills_handler(_state: axum::extract::State<AppState>) -> axum::Json<se
             }
         }
     }
-    axum::Json(serde_json::json!({ "skills": skills }))
+    skills
 }
 
 /// List configured MCP plugins.
