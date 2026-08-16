@@ -46,8 +46,8 @@ export function CommandPalette({ onClose, ...actions }: Props) {
     inputRef.current?.focus();
   }, []);
 
-  // Esc 由输入框的 handleKeyDown 处理，这里只管 Tab 陷阱与关闭后的焦点归还
-  useFocusTrap(dialogRef);
+  // Tab 陷阱、焦点归还与 Esc（任意焦点位置可关）都由 useFocusTrap 统一处理
+  useFocusTrap(dialogRef, { onEscape: onClose });
 
   useEffect(() => {
     setSelected(0);
@@ -78,8 +78,6 @@ export function CommandPalette({ onClose, ...actions }: Props) {
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (filtered[selected]) execute(filtered[selected]);
-    } else if (e.key === "Escape") {
-      onClose();
     }
   };
 
