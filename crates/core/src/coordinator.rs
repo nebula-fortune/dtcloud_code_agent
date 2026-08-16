@@ -191,14 +191,13 @@ impl Coordinator {
         // goals.db 是同步 rusqlite；goal 轮转每回合都要走这里，必须放到
         // spawn_blocking 上，避免阻塞 serve 模式下并发 agent 的 async worker。
         let goal_id_owned = goal_id.to_string();
-        let (goal, checkpoints) =
-            tokio::task::spawn_blocking(move || {
-                let goal = crate::goal::load_goal(&goal_id_owned);
-                let checkpoints = crate::goal::load_checkpoints(&goal_id_owned);
-                (goal, checkpoints)
-            })
-            .await
-            .map_err(|e| CoreError::ToolError(format!("goal store unavailable: {e}")))?;
+        let (goal, checkpoints) = tokio::task::spawn_blocking(move || {
+            let goal = crate::goal::load_goal(&goal_id_owned);
+            let checkpoints = crate::goal::load_checkpoints(&goal_id_owned);
+            (goal, checkpoints)
+        })
+        .await
+        .map_err(|e| CoreError::ToolError(format!("goal store unavailable: {e}")))?;
         let goal = goal.ok_or_else(|| {
             CoreError::ToolError(format!("goal '{goal_id}' not found in goal store"))
         })?;
@@ -299,10 +298,15 @@ impl Coordinator {
                         }
                         let status_goal_id = goal_id.to_string();
                         let set_result = tokio::task::spawn_blocking(move || {
-                            crate::goal::set_goal_status(&status_goal_id, crate::goal::GoalStatus::Done)
+                            crate::goal::set_goal_status(
+                                &status_goal_id,
+                                crate::goal::GoalStatus::Done,
+                            )
                         })
                         .await;
-                        if let Err(e) = set_result.unwrap_or_else(|je| Err(std::io::Error::other(format!("join error: {je}")))) {
+                        if let Err(e) = set_result.unwrap_or_else(|je| {
+                            Err(std::io::Error::other(format!("join error: {je}")))
+                        }) {
                             tracing::warn!(error = %e, "failed to mark goal done");
                         }
                         tracing::info!(goal_id, reason, "goal judged complete");
@@ -345,10 +349,11 @@ impl Coordinator {
         cancel: &CancellationToken,
     ) -> Result<GoalJudgement> {
         let goal_id = goal.id.clone();
-        let checkpoints = tokio::task::spawn_blocking(move || crate::goal::load_checkpoints(&goal_id))
-            .await
-            .map_err(|e| CoreError::ToolError(format!("judge: store unavailable: {e}")))?
-            .map_err(|e| CoreError::ToolError(format!("judge: load checkpoints: {e}")))?;
+        let checkpoints =
+            tokio::task::spawn_blocking(move || crate::goal::load_checkpoints(&goal_id))
+                .await
+                .map_err(|e| CoreError::ToolError(format!("judge: store unavailable: {e}")))?
+                .map_err(|e| CoreError::ToolError(format!("judge: load checkpoints: {e}")))?;
         goal_judge::judge_goal_satisfied(judge, goal, &checkpoints, cancel).await
     }
 

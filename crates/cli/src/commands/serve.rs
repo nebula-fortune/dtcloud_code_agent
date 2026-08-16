@@ -475,18 +475,14 @@ async fn files_handler(
     let root_param = query.get("path").cloned();
     // read_dir/canonicalize/is_dir 都是同步 FS 系统调用，WebUI 并发请求下
     // 不能阻塞 axum worker（与 search_handler 同一模式）。
-    let files = tokio::task::spawn_blocking(move || {
-        list_project_files(&cwd, root_param.as_deref())
-    })
-    .await
-    .map_err(|error| internal_api_error("项目文件列表任务异常", error))?;
+    let files =
+        tokio::task::spawn_blocking(move || list_project_files(&cwd, root_param.as_deref()))
+            .await
+            .map_err(|error| internal_api_error("项目文件列表任务异常", error))?;
     Ok(axum::Json(serde_json::json!({ "files": files })))
 }
 
-fn list_project_files(
-    cwd: &std::path::Path,
-    root_param: Option<&str>,
-) -> Vec<serde_json::Value> {
+fn list_project_files(cwd: &std::path::Path, root_param: Option<&str>) -> Vec<serde_json::Value> {
     let root = root_param
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| cwd.to_path_buf());

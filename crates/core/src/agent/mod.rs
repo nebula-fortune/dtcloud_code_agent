@@ -509,16 +509,13 @@ impl Agent {
                         // 把探测后的能力卡写回 preset_overrides，让恢复生效。
                         // 读改写是同步 JSON 文件 I/O，放 spawn_blocking。
                         let result = tokio::task::spawn_blocking(move || {
-                            let mut overrides =
-                                crate::capabilities::preset_overrides_path()
-                                    .and_then(|p| std::fs::read_to_string(&p).ok())
-                                    .and_then(|s| {
-                                        serde_json::from_str::<
-                                            crate::capabilities::PresetOverrides,
-                                        >(&s)
+                            let mut overrides = crate::capabilities::preset_overrides_path()
+                                .and_then(|p| std::fs::read_to_string(&p).ok())
+                                .and_then(|s| {
+                                    serde_json::from_str::<crate::capabilities::PresetOverrides>(&s)
                                         .ok()
-                                    })
-                                    .unwrap_or_default();
+                                })
+                                .unwrap_or_default();
                             for (name, caps) in &candidates {
                                 overrides.overrides.insert(name.clone(), caps.clone());
                             }
@@ -527,9 +524,8 @@ impl Agent {
                             crate::capabilities::save_preset_overrides(&overrides)
                         })
                         .await;
-                        if let Err(e) = result.unwrap_or_else(|je| Err(format!(
-                            "join error: {je}"
-                        ))) {
+                        if let Err(e) = result.unwrap_or_else(|je| Err(format!("join error: {je}")))
+                        {
                             tracing::warn!(error = %e, "能力升级探测：写 preset_overrides 失败");
                         }
                     }

@@ -94,17 +94,12 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         return Ok(());
     };
     let task_id_owned = task_id.to_string();
-    let (conn, status_res) =
-        tokio::task::spawn_blocking(move || {
-            let res = dtcloud_code_core::task_registry::update_status(
-                &conn,
-                &task_id_owned,
-                "running",
-            );
-            (conn, res)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("update status join failed: {e}"))?;
+    let (conn, status_res) = tokio::task::spawn_blocking(move || {
+        let res = dtcloud_code_core::task_registry::update_status(&conn, &task_id_owned, "running");
+        (conn, res)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("update status join failed: {e}"))?;
     status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
 
     // Load config (non-interactive; fail loud if no API key) + shared agent
@@ -187,18 +182,14 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             })
             .to_string();
             let task_id_owned = task_id.to_string();
-            let (write_res, status_res) =
-                tokio::task::spawn_blocking(move || {
-                    let write_res = std::fs::write(&event_path, event);
-                    let status_res = dtcloud_code_core::task_registry::update_status(
-                        &conn,
-                        &task_id_owned,
-                        "done",
-                    );
-                    (write_res, status_res)
-                })
-                .await
-                .map_err(|e| anyhow::anyhow!("done event join failed: {e}"))?;
+            let (write_res, status_res) = tokio::task::spawn_blocking(move || {
+                let write_res = std::fs::write(&event_path, event);
+                let status_res =
+                    dtcloud_code_core::task_registry::update_status(&conn, &task_id_owned, "done");
+                (write_res, status_res)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("done event join failed: {e}"))?;
             write_res.map_err(|e| anyhow::anyhow!("Failed to write done event: {e}"))?;
             status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
             eprintln!("✅ Task {task_id} completed successfully");
@@ -216,18 +207,17 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             })
             .to_string();
             let task_id_owned = task_id.to_string();
-            let (write_res, status_res) =
-                tokio::task::spawn_blocking(move || {
-                    let write_res = std::fs::write(&event_path, event);
-                    let status_res = dtcloud_code_core::task_registry::update_status(
-                        &conn,
-                        &task_id_owned,
-                        "blocked",
-                    );
-                    (write_res, status_res)
-                })
-                .await
-                .map_err(|e| anyhow::anyhow!("blocked event join failed: {e}"))?;
+            let (write_res, status_res) = tokio::task::spawn_blocking(move || {
+                let write_res = std::fs::write(&event_path, event);
+                let status_res = dtcloud_code_core::task_registry::update_status(
+                    &conn,
+                    &task_id_owned,
+                    "blocked",
+                );
+                (write_res, status_res)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("blocked event join failed: {e}"))?;
             write_res.map_err(|e| anyhow::anyhow!("Failed to write blocked event: {e}"))?;
             status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
             eprintln!("⚠️  Task {task_id} blocked for user intervention: {e}");

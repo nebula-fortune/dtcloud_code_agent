@@ -247,8 +247,8 @@ mod tests {
             cancel_on_stream: true,
         });
         // 会话取消后判定必须立即失败（Err），而不是等满 60s 超时。
-        let res = judge_goal_satisfied(&provider, &sample_goal(), &[], &CancellationToken::new())
-            .await;
+        let res =
+            judge_goal_satisfied(&provider, &sample_goal(), &[], &CancellationToken::new()).await;
         assert!(res.is_err());
     }
 
