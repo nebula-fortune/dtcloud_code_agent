@@ -45,6 +45,8 @@
   },
   "status": {
     "sidebar": "侧栏：{{mode}}",
+    "build": "构建",
+    "plan": "规划",
     "full": "全屏",
     "compact": "图标",
     "hidden": "隐藏",

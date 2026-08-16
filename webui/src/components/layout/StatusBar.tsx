@@ -12,7 +12,7 @@ interface Props {
 export function StatusBar({ mode, sidebarMode, connectionState = "connected" }: Props) {
   const { t } = useTranslation();
   const modeColor = mode === "build" ? "var(--color-success)" : "var(--color-warning)";
-  const modeLabel = mode === "build" ? "Build" : "Plan";
+  const modeLabel = t(`status.${mode}`);
   const sidebarLabel = t(`status.${sidebarMode ?? "compact"}`);
 
   return (
