@@ -1,0 +1,76 @@
+# desktop/src-tauri 独立 workspace 的 cargo-deny 配置。策略与根 deny.toml
+# 保持一致，差异仅两处，均为 tauri 桌面生态特有：
+#   1. gtk-rs GTK3 unmaintained 家族——webkit2gtk 在 Linux 的必经传递依赖，
+#      无 safe upgrade，tauri 官方模板同样忽略；
+#   2. target-lexicon 的 Apache-2.0 WITH LLVM-exception（宽松许可）。
+# 根工作区没有这些依赖，写进根 deny.toml 会产生 unmatched allowance 噪声，
+# 因此独立成文件，由 quality-gate 通过 --config 显式指定。
+
+[licenses]
+# 与根 deny.toml 的 allow 列表同步维护。
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    # notify 6.x 的 license（CC0 = 公有领域赠予，无约束）
+    "CC0-1.0",
+    # option-ext（MPL-2.0，弱传染——只对修改后的源码本身，不影响使用方）
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = false
+registries = []
+
+[advisories]
+db-path = "$CARGO_HOME/advisory-dbs"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+ignore = [
+    # gtk-rs GTK3 bindings 全家族 unmaintained（2024-09 批量登记）。
+    # webkit2gtk 4.1 → gtk3，tauri 2.x 在 Linux 的硬依赖，无替代实现；
+    # 等 tauri 切到 webkitgtk6/gtk4-rs 后整组移除。
+    { id = "RUSTSEC-2024-0411", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0412", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0413", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0414", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0415", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0416", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0417", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0418", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0419", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    { id = "RUSTSEC-2024-0420", reason = "gtk-rs GTK3 unmaintained; transitive via webkit2gtk (tauri Linux); no replacement until gtk4 migration" },
+    # proc-macro-error：旧一代宏 crate 广泛传递依赖（tauri 生态），仅信息级
+    # unmaintained 公告，无漏洞；等上游宏 crate 迁移到 proc-macro-error2。
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained; transitive via tauri macro crates; informational, no vulnerability" },
+    # unic-* 五件套：pulldown-cmark 的传递依赖（markdown 渲染），上游未迁移。
+    { id = "RUSTSEC-2025-0075", reason = "unic-char-range unmaintained; transitive via pulldown-cmark (tauri); informational" },
+    { id = "RUSTSEC-2025-0080", reason = "unic-common unmaintained; transitive via pulldown-cmark (tauri); informational" },
+    { id = "RUSTSEC-2025-0081", reason = "unic-char-property unmaintained; transitive via pulldown-cmark (tauri); informational" },
+    { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version unmaintained; transitive via pulldown-cmark (tauri); informational" },
+    { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident unmaintained; transitive via pulldown-cmark (tauri); informational" },
+]
+
+[bans]
+# 与根 deny.toml 同策略：上游钉版导致的多版本重复无法在本仓库消除，warn。
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow-workspace = false
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[graph]
+all-features = false

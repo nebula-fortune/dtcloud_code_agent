@@ -1,0 +1,79 @@
+# AtomGit 流水线入口。AtomGit 只识别 .atomgit/workflows/ 目录（语法与
+# GitHub Actions 兼容），.github/workflows/ 在本平台不会执行——两个文件
+# 需同步维护，检查项以 scripts/quality-gate.sh 为准。
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  quality:
+    # 门禁基线（scripts/quality-gate.sh quick）之上的全量测试：额外跑
+    # cargo test --workspace 全 target 与 JS build，覆盖 doc/bin 测试。
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # 不用第三方 action 安装工具链（AtomGit 的 action 解析能力未验证）；
+      # rustup 预装于 runner，rust-toolchain.toml 锁定 1.88.0。
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.88.0
+
+      - name: Install desktop system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Check scripts and release version
+        run: |
+          node scripts/check-release-version.mjs
+          node --test scripts/*.test.mjs
+
+      - name: Rust format
+        run: cargo fmt --all --check
+
+      # desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
+      - name: Desktop backend format
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --all --check
+
+      - name: Rust lints
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --workspace
+
+      - name: Tauri backend format and lints
+        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Tauri backend check
+        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
+
+      - name: JS tests
+        run: npm test
+
+      - name: JS lint
+        run: npm run lint
+
+      - name: JS build
+        run: npm run build
