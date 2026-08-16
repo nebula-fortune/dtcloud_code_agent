@@ -19,6 +19,7 @@
     "./components/Icons": "./src/components/Icons.tsx",
     "./components/LoadingSkeleton": "./src/components/LoadingSkeleton.tsx",
     "./components/Toast": "./src/components/Toast.tsx",
+    "./components/ShortcutsDialogShell": "./src/components/ShortcutsDialogShell.tsx",
     "./components/chat/MessageBubble": "./src/components/chat/MessageBubble.tsx",
     "./components/chat/InputArea": "./src/components/chat/InputArea.tsx",
     "./components/chat/ChatPanel": "./src/components/chat/ChatPanel.tsx",
