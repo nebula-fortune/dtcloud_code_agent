@@ -127,8 +127,15 @@ static WEBUI_TOKEN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::n
 /// process-global `WEBUI_TOKEN` and `SESSIONS` don't get clobbered by
 /// a parallel-running test that calls `clear_token`. Production code
 /// never takes this lock.
+///
+/// tokio（而非 std）Mutex：异步测试必须**跨 `.await` 全程持锁**——只在
+/// 生成 token 时短持的话，`webui_root` 往返期间并行的同步测试可能
+/// `consume_token()` 清空全局集合，让交换失败（曾致
+/// `bootstrap_token_exchanges_once` 偶发 flaky）。同步测试用
+/// `blocking_lock()`（无 runtime 上下文，不会 panic）。
 #[cfg(test)]
-pub(super) static AUTH_TEST_LOCK: Mutex<()> = Mutex::new(());
+pub(super) static AUTH_TEST_LOCK: LazyLock<tokio::sync::Mutex<()>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 /// Live sessions: a UUID-token the browser presents as a cookie.
 ///
@@ -574,9 +581,7 @@ mod tests {
 
     #[test]
     fn token_consumed_after_use() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         let t = generate_token();
         assert!(is_valid_token(&t));
         consume_token();
@@ -585,9 +590,7 @@ mod tests {
 
     #[test]
     fn clear_removes_token() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         generate_token();
         clear_token();
         assert!(WEBUI_TOKEN.lock().unwrap().is_empty());
@@ -595,18 +598,14 @@ mod tests {
 
     #[test]
     fn wrong_token_is_invalid() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         let _boot = generate_token();
         assert!(!is_valid_token("not-the-token"));
     }
 
     #[test]
     fn no_token_means_invalid() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         let _boot = generate_token();
         consume_token();
         assert!(!is_valid_token("anything"));
@@ -614,9 +613,7 @@ mod tests {
 
     #[test]
     fn extract_session_from_authorization_header() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         let t = mint_session_token();
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -632,9 +629,7 @@ mod tests {
 
     #[test]
     fn extract_session_from_cookie() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         let t = mint_session_token();
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -656,9 +651,7 @@ mod tests {
 
     #[test]
     fn extract_session_with_unknown_cookie_returns_none() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
@@ -676,9 +669,7 @@ mod tests {
 
     #[test]
     fn bootstrap_token_does_not_double_as_session() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         // Bootstrap is one-time; session-store validation must NOT
         // accept bootstrap tokens even before consumption — those are
         // a separate credential type. We don't clear_sessions() here
@@ -753,9 +744,7 @@ mod tests {
     /// invalidate the others.
     #[test]
     fn mint_session_yields_independently_valid_tokens() {
-        let _guard = super::AUTH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
         let a = mint_session_token();
         let b = mint_session_token();
         assert_ne!(a, b);
@@ -773,19 +762,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn api_requires_session_cookie() {
         use crate::commands::serve::AppState;
-        // The std-Mutex guard must be dropped before any `.await`. We
-        // grab it just long enough to clear the bootstrap (`generate_token`
-        // would otherwise leave an unconsumed token that another
-        // parallel-running test might race on), then release.
-        {
-            let _guard = super::AUTH_TEST_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            // Belt-and-suspenders: ensure no stale bootstrap is sitting
-            // around from another test by minting one we won't use.
-            let _ = super::generate_token();
-            super::consume_token();
-        }
+        // 全程持锁（tokio Mutex 可跨 `.await`）：middleware 往返期间并行的
+        // 测试可能轮换/清空全局 bootstrap，干扰本测试对 401 的确定性断言。
+        let _guard = super::AUTH_TEST_LOCK.lock().await;
+        // Belt-and-suspenders: ensure no stale bootstrap is sitting
+        // around from another test by minting one we won't use.
+        let _ = super::generate_token();
+        super::consume_token();
 
         // Local no-op factory: the test doesn't need a real agent —
         // middleware rejection happens before the handler body runs.
@@ -838,19 +821,15 @@ mod tests {
     /// second session).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn bootstrap_token_exchanges_once() {
-        // std-Mutex guard held only for the sync portion; dropped
-        // before any `.await` below.
-        let bootstrap = {
-            let _g = super::AUTH_TEST_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let b = super::generate_token();
-            assert!(
-                super::is_valid_token(&b),
-                "freshly generated bootstrap must validate"
-            );
-            b
-        };
+        // 全程持锁（tokio Mutex 可跨 `.await`）：两次 webui_root 往返期间，
+        // 并行的同步测试可能 consume_token() 清空全局 bootstrap 集合，导致
+        // 交换失败、响应无 Set-Cookie（偶发 flaky 的根因）。
+        let _guard = super::AUTH_TEST_LOCK.lock().await;
+        let bootstrap = super::generate_token();
+        assert!(
+            super::is_valid_token(&bootstrap),
+            "freshly generated bootstrap must validate"
+        );
         // First exchange: must mint a session and consume bootstrap.
         let r1 = webui_root(
             HeaderMap::new(),
@@ -909,22 +888,17 @@ mod tests {
     /// user-pasted URL exchange.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn asset_route_accepts_unconsumed_bootstrap() {
-        // Sync portion only; the std-Mutex guard cannot be held across
-        // an `.await`.
-        {
-            let _guard = super::AUTH_TEST_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let bootstrap = super::generate_token();
-            assert!(
-                super::is_valid_token(&bootstrap),
-                "freshly generated bootstrap must validate"
-            );
-            super::consume_token();
-            assert!(
-                !super::is_valid_token(&bootstrap),
-                "bootstrap must NOT validate after consume"
-            );
-        }
+        // 全程持锁（tokio Mutex 可跨 `.await`），与其他 auth 测试互斥。
+        let _guard = super::AUTH_TEST_LOCK.lock().await;
+        let bootstrap = super::generate_token();
+        assert!(
+            super::is_valid_token(&bootstrap),
+            "freshly generated bootstrap must validate"
+        );
+        super::consume_token();
+        assert!(
+            !super::is_valid_token(&bootstrap),
+            "bootstrap must NOT validate after consume"
+        );
     }
 }
