@@ -52,11 +52,7 @@ pub(crate) fn git_readonly() -> tokio::process::Command {
 /// 跑 git 子进程并返回 stdout（失败/非零退出返回 None）。
 /// 用 tokio::process 避免阻塞 async worker（git_info 每 5 秒轮询一次）。
 async fn git_output(args: &[&str]) -> Option<String> {
-    let o = git_readonly()
-        .args(args)
-        .output()
-        .await
-        .ok()?;
+    let o = git_readonly().args(args).output().await.ok()?;
     if o.status.success() {
         Some(String::from_utf8_lossy(&o.stdout).to_string())
     } else {

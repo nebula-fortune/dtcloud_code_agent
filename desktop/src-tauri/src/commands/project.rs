@@ -38,7 +38,10 @@ fn load_last_project_path_sync() -> Option<String> {
 /// 仅在当前工作目录无法识别为有效项目目录时执行（避免覆盖 CLI/脚本显式指定的 cwd）。
 pub fn restore_last_project_path() {
     if let Some(path) = load_last_project_path_sync() {
-        if std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false) {
+        if std::fs::metadata(&path)
+            .map(|m| m.is_dir())
+            .unwrap_or(false)
+        {
             let _ = std::env::set_current_dir(&path);
         }
     }

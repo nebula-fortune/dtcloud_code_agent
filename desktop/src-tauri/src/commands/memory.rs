@@ -77,9 +77,7 @@ fn migrate_legacy_memory_table() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let _ = conn.execute_batch(&format!(
-        "ALTER TABLE memory RENAME TO memory_legacy_{ts};"
-    ));
+    let _ = conn.execute_batch(&format!("ALTER TABLE memory RENAME TO memory_legacy_{ts};"));
     eprintln!("[memory] migrated {migrated} legacy entries into entries table");
 }
 

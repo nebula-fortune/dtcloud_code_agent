@@ -62,7 +62,10 @@ static SYMBOL_PATTERNS: once_cell::sync::Lazy<
             "java",
             &[
                 (r"^\s*(public|private|protected)?\s*class\s+(\w+)", "class"),
-                (r"^\s*(public|private|protected)?\s*.*\s+(\w+)\s*\(", "method"),
+                (
+                    r"^\s*(public|private|protected)?\s*.*\s+(\w+)\s*\(",
+                    "method",
+                ),
             ],
         ),
     ];

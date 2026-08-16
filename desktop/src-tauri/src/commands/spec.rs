@@ -177,7 +177,8 @@ pub async fn spec_generate(app: AppHandle, requirement: String) -> Result<(), St
         }
 
         let status = resp.status();
-        let retry_after_ms = dtcloud_code_core::provider_retry::parse_retry_after_ms(resp.headers());
+        let retry_after_ms =
+            dtcloud_code_core::provider_retry::parse_retry_after_ms(resp.headers());
         let text = tokio::time::timeout(std::time::Duration::from_secs(30), resp.text())
             .await
             .ok()
@@ -191,7 +192,8 @@ pub async fn spec_generate(app: AppHandle, requirement: String) -> Result<(), St
         }
 
         tokio::time::sleep(std::time::Duration::from_millis(
-            retry_after_ms.unwrap_or_else(|| dtcloud_code_core::provider_retry::retry_backoff_ms(attempt)),
+            retry_after_ms
+                .unwrap_or_else(|| dtcloud_code_core::provider_retry::retry_backoff_ms(attempt)),
         ))
         .await;
     };

@@ -76,10 +76,7 @@ pub async fn terminal_create(app: AppHandle, cwd: Option<String>) -> Result<u32,
         // terminal_kill 路径会清理）。此后 terminal_kill 对该 id 是 no-op。
         if TERMINAL_PROCESSES.write().await.remove(&id_clone).is_some() {
             let _ = child_clone.lock().await.wait().await;
-            let _ = app_clone.emit(
-                "terminal-exit",
-                serde_json::json!({ "id": id_clone }),
-            );
+            let _ = app_clone.emit("terminal-exit", serde_json::json!({ "id": id_clone }));
         }
     });
 

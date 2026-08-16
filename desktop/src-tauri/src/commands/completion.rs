@@ -81,8 +81,8 @@ pub async fn code_completion(
         &api_key,
         &body,
     )
-        .await
-        .map_err(|e| format!("补全请求失败: {e}"))?;
+    .await
+    .map_err(|e| format!("补全请求失败: {e}"))?;
 
     let json: serde_json::Value = resp
         .json()
