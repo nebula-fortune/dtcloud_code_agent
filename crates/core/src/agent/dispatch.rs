@@ -180,8 +180,9 @@ impl Agent {
                     serde_json::from_str(&executed_arguments).unwrap_or(serde_json::Value::Null)
                 };
                 // Apply managed-output storage and to_model_output projection.
-                let model_content =
-                    self.apply_output_pipeline(&tc.name, &args_value, &content, &tc.id);
+                let model_content = self
+                    .apply_output_pipeline(&tc.name, &args_value, &content, &tc.id)
+                    .await;
                 for path in crate::agent_utils::extract_write_paths(&tc.name, &args_value) {
                     let path = path.to_string_lossy().to_string();
                     if !self.files_edited_this_turn.contains(&path) {
@@ -510,7 +511,10 @@ impl Agent {
     /// 1. `to_model_output` — project domain output to model-facing content
     /// 2. Managed storage — if the output exceeds the configured threshold,
     ///    save it to disk and return a summary (head + stats + path).
-    pub(crate) fn apply_output_pipeline(
+    ///
+    /// 超限输出恰是系统里最大的载荷，落盘必须放到 spawn_blocking，
+    /// 不能在工具循环的 async worker 上同步写。
+    pub(crate) async fn apply_output_pipeline(
         &self,
         tool_name: &str,
         args: &serde_json::Value,
@@ -540,10 +544,25 @@ impl Agent {
             threshold_bytes: threshold,
             output_dir,
         };
+        let session_id = self.config.session_id.clone();
+        let call_id = call_id.to_string();
+        // String → Arc<str> 只转移堆缓冲所有权，不拷贝；调用方还要继续用
+        // 原始 content（loop_guard.record / 返回值），不能按值转移。
+        let projected = std::sync::Arc::from(projected);
 
-        match crate::tool::manage_output(&projected, call_id, &self.config.session_id, &mc) {
-            crate::tool::ManagedResult::Inline(s) => s,
-            crate::tool::ManagedResult::Stored { summary, .. } => summary,
+        match tokio::task::spawn_blocking(move || {
+            crate::tool::manage_output(&projected, &call_id, &session_id, &mc)
+        })
+        .await
+        {
+            Ok(crate::tool::ManagedResult::Inline(s)) => s,
+            Ok(crate::tool::ManagedResult::Stored { summary, .. }) => summary,
+            // spawn_blocking 只在闭包 panic 时 JoinError（manage_output 内部
+            // 自行处理 fs 错误）；此时保守返回占位说明，不静默丢事件。
+            Err(join_err) => {
+                tracing::warn!("managed_output worker panicked: {join_err}; returning inline");
+                format!("[Managed output storage unavailable: {join_err}]")
+            }
         }
     }
 }
