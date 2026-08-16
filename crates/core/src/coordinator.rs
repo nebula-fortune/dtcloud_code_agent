@@ -264,7 +264,7 @@ impl Coordinator {
         // from progressing on a transient network/parse error).
         if let Some(judge) = self.judge_provider.clone() {
             if new_checkpoint_summary.is_some() {
-                match Self::evaluate_goal(&judge, &goal).await {
+                match Self::evaluate_goal(&judge, &goal, &self.cancel).await {
                     Ok(GoalJudgement {
                         satisfied: true,
                         reason,
@@ -318,10 +318,11 @@ impl Coordinator {
     async fn evaluate_goal(
         judge: &Arc<dyn Provider>,
         goal: &crate::goal::Goal,
+        cancel: &CancellationToken,
     ) -> Result<GoalJudgement> {
         let checkpoints = crate::goal::load_checkpoints(&goal.id)
             .map_err(|e| CoreError::ToolError(format!("judge: load checkpoints: {e}")))?;
-        goal_judge::judge_goal_satisfied(judge, goal, &checkpoints).await
+        goal_judge::judge_goal_satisfied(judge, goal, &checkpoints, cancel).await
     }
 
     /// Extract the last assistant message's text from an agent's session.
