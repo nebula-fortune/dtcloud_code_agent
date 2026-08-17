@@ -496,7 +496,10 @@ impl Agent {
                     .iter()
                     .rev()
                     .find(|m| m.role == crate::message::Role::Assistant)
-                    .map(|m| m.content.clone());
+                    // git_workflow::summarize_from 只消费首行——这里只取
+                    // 首行，避免为一条 commit 摘要 clone 整条助手消息
+                    // （可能数千 token，每个写工具调用都会发生）。
+                    .map(|m| m.content.lines().next().unwrap_or("").to_string());
                 // commit_auto 同步跑多次 git 子进程（fork+exec+wait）。
                 // 放到 spawn_blocking 上，避免阻塞 tokio worker 运行时——这在
                 // serve 多 agent 并发时尤其关键。
