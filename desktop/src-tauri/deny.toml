@@ -49,6 +49,9 @@ ignore = [
     # proc-macro-error：旧一代宏 crate 广泛传递依赖（tauri 生态），仅信息级
     # unmaintained 公告，无漏洞；等上游宏 crate 迁移到 proc-macro-error2。
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained; transitive via tauri macro crates; informational, no vulnerability" },
+    # instant：core 的 notify 7（inotify 后端）传递依赖随 path 依赖进入
+    # desktop 树；信息级 unmaintained，无漏洞，与根 deny.toml 同步忽略。
+    { id = "RUSTSEC-2024-0384", reason = "instant unmaintained; transitive via notify 7 (core path dep, inotify backend); informational, no vulnerability" },
     # unic-* 五件套：pulldown-cmark 的传递依赖（markdown 渲染），上游未迁移。
     { id = "RUSTSEC-2025-0075", reason = "unic-char-range unmaintained; transitive via pulldown-cmark (tauri); informational" },
     { id = "RUSTSEC-2025-0080", reason = "unic-common unmaintained; transitive via pulldown-cmark (tauri); informational" },

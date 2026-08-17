@@ -36,7 +36,7 @@ futures = { workspace = true }
 tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
 ctrlc = "3"
-axum = "0.7"
+axum.workspace = true
 tower-http = { version = "0.6", features = ["cors"] }
 rust-embed = { workspace = true, features = ["mime-guess"] }
 mime_guess = "2"
