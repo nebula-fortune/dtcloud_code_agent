@@ -8,7 +8,6 @@ use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::provider::{
     strip_model_date_suffix, Chunk, Provider, ProviderConfig, Request,
 };
-use dtcloud_code_core::util::base64_encode;
 // redact_secrets 已下沉到 provider_error_classify，本文件不再直接调用。
 use reqwest::Client;
 
@@ -195,6 +194,7 @@ impl OpenAiProvider {
 ///
 /// - `http://` / `https://` URL → 直接返回（OpenAI 原生支持 URL）
 /// - 本地文件路径 → 读文件 + base64 编码 → `data:image/<ext>;base64,<...>`
+///   （mime 推断与读取在 core 的 `read_image_base64`，与 claude provider 共享）
 /// - 文件不存在/读取失败 → 返回 None（该附件被静默跳过，不阻断请求）
 #[allow(dead_code)] // 暂未在 production 路径触发（探针/路由只用元信息），保留供后续
 fn resolve_image_for_openai(path: &str) -> Option<String> {
@@ -203,33 +203,8 @@ fn resolve_image_for_openai(path: &str) -> Option<String> {
         return Some(path.to_string());
     }
     // 本地文件 → base64 data URL
-    let p = std::path::Path::new(path);
-    if !p.exists() {
-        tracing::warn!(path = path, "图片附件文件不存在，跳过");
-        return None;
-    }
-    let bytes = match std::fs::read(p) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!(path = path, error = %e, "读取图片附件失败，跳过");
-            return None;
-        }
-    };
-    // 扩展名 → mime（默认 png）
-    let ext = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_else(|| "png".into());
-    let mime = match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        _ => "image/png", // 未知扩展名保守用 png
-    };
-    let b64 = base64_encode(&bytes);
-    Some(format!("data:{mime};base64,{b64}"))
+    dtcloud_code_core::util::read_image_base64(path)
+        .map(|data| format!("data:{};base64,{}", data.mime, data.b64))
 }
 
 impl Provider for OpenAiProvider {

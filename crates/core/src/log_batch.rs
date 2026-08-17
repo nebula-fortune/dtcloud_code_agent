@@ -22,12 +22,9 @@
 //! a direct synchronous write so the old behavior is preserved.
 
 use std::sync::OnceLock;
-use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-/// Flush triggers: 32 items OR 50 ms, whichever first.
-const BATCH_THRESHOLD: usize = 32;
-const BATCH_INTERVAL_MS: u64 = 50;
+use crate::batch_drain::{spawn_drain_loop, BatchCmd};
 
 /// One queued log append. Carries the log handle (path + cache) so the
 /// blocking writer goes through the same `append_strict` path (file mode,
@@ -58,15 +55,8 @@ impl LogAppend {
     }
 }
 
-enum Cmd {
-    Append(LogAppend),
-    /// Round-trip marker: the drain task flushes everything queued before it
-    /// and then signals the sender.
-    Flush(oneshot::Sender<()>),
-}
-
 struct Batcher {
-    tx: mpsc::UnboundedSender<Cmd>,
+    tx: mpsc::UnboundedSender<BatchCmd<LogAppend>>,
 }
 
 static BATCHER: OnceLock<Batcher> = OnceLock::new();
@@ -80,11 +70,17 @@ pub(crate) fn send(item: LogAppend) {
         return;
     }
     let b = BATCHER.get_or_init(|| {
-        let (tx, rx) = mpsc::unbounded_channel::<Cmd>();
-        spawn_drain(rx);
+        let (tx, rx) = mpsc::unbounded_channel::<BatchCmd<LogAppend>>();
+        // 进程级任务，无取消 owner——token 仅作为生命周期钩子随循环空挂
+        // （见 batch_drain 模块文档）。flush 闭包逐条走 append_strict。
+        spawn_drain_loop(rx, tokio_util::sync::CancellationToken::new(), |items| {
+            for item in items {
+                item.write();
+            }
+        });
         Batcher { tx }
     });
-    if b.tx.send(Cmd::Append(item)).is_err() {
+    if b.tx.send(BatchCmd::Item(item)).is_err() {
         // Receiver dropped — only at process exit.
         tracing::warn!("log batcher channel closed; entry dropped");
     }
@@ -98,115 +94,21 @@ pub(crate) async fn flush() {
         return;
     };
     let (tx, rx) = oneshot::channel();
-    if b.tx.send(Cmd::Flush(tx)).is_err() {
+    if b.tx.send(BatchCmd::Flush(tx)).is_err() {
         return;
     }
     let _ = rx.await;
 }
 
-/// Spawn the background drain task.
-///
-/// Production: spawned on the caller's runtime (`#[tokio::main]` in
-/// main.rs), which lives for the whole process.
-#[cfg(not(test))]
-fn spawn_drain(rx: mpsc::UnboundedReceiver<Cmd>) {
-    tokio::spawn(drain_loop(rx));
-}
-
-/// Tests: `#[tokio::test]` gives every test its own runtime and tears it
-/// down at test end. A drain task spawned on the first sender's runtime
-/// would die with it, silently closing the channel for every later test.
-/// Spawn on a dedicated runtime that lives for the whole test process
-/// instead (same trap as `agent::batcher`).
-#[cfg(test)]
-fn spawn_drain(rx: mpsc::UnboundedReceiver<Cmd>) {
-    static TEST_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    let rt = TEST_RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("test log-batcher runtime must build")
-    });
-    rt.spawn(drain_loop(rx));
-}
-
-/// The drain loop: buffer incoming appends and flush on the threshold or the
-/// tick, whichever fires first. A `Flush` command forces an immediate flush
-/// and acknowledges once the writes are done.
-async fn drain_loop(mut rx: mpsc::UnboundedReceiver<Cmd>) {
-    let mut buffer: Vec<LogAppend> = Vec::with_capacity(BATCH_THRESHOLD);
-    let mut interval = tokio::time::interval(Duration::from_millis(BATCH_INTERVAL_MS));
-    // Skip catches up if the runtime falls behind — better to coalesce than
-    // to fire in a tight loop.
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        tokio::select! {
-            // Bias: prefer receiving over ticking so a flood of appends
-            // doesn't starve the timer.
-            biased;
-            maybe = rx.recv() => {
-                match maybe {
-                    Some(Cmd::Append(item)) => {
-                        buffer.push(item);
-                        // Drain anything else already queued before
-                        // scheduling a flush — bounded so a long idle period
-                        // can't drain forever. A queued Flush is honoured
-                        // inline so its ack stays ordered after the items
-                        // that preceded it.
-                        while buffer.len() < BATCH_THRESHOLD {
-                            match rx.try_recv() {
-                                Ok(Cmd::Append(item)) => buffer.push(item),
-                                Ok(Cmd::Flush(ack)) => {
-                                    flush_buffer(&mut buffer).await;
-                                    let _ = ack.send(());
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                        if buffer.len() >= BATCH_THRESHOLD {
-                            flush_buffer(&mut buffer).await;
-                        }
-                    }
-                    Some(Cmd::Flush(ack)) => {
-                        flush_buffer(&mut buffer).await;
-                        let _ = ack.send(());
-                    }
-                    None => {
-                        // Sender side closed — process is exiting. Flush
-                        // whatever's left and stop.
-                        flush_buffer(&mut buffer).await;
-                        break;
-                    }
-                }
-            }
-            _ = interval.tick() => {
-                flush_buffer(&mut buffer).await;
-            }
-        }
-    }
-}
-
-/// Flush the buffer via `spawn_blocking` — the underlying `append_strict`
-/// calls are synchronous file I/O.
-async fn flush_buffer(buffer: &mut Vec<LogAppend>) {
-    if buffer.is_empty() {
-        return;
-    }
-    let items = std::mem::take(buffer);
-    let join = tokio::task::spawn_blocking(move || {
-        for item in items {
-            item.write();
-        }
-    });
-    let _ = join.await;
-}
+// drain 循环、测试专用 runtime 与阈值/间隔常量统一在 crate::batch_drain
+// （与 agent::batcher 共享同一实现）；本模块只保留通道元素与 flush 语义。
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::capability_log::{CapabilityLog, CapabilitySample};
     use crate::quota_log::{UsageEntry, UsageLog};
+    use std::time::Duration;
 
     fn usage_entry() -> UsageEntry {
         UsageEntry {

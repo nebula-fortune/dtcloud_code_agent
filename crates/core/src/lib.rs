@@ -11,6 +11,7 @@ tokio::task_local! {
 pub mod agent;
 pub mod agent_utils;
 pub mod auth;
+mod batch_drain;
 pub mod bg_session;
 pub mod builtin_skills;
 pub mod capabilities;
