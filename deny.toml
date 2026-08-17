@@ -42,6 +42,9 @@ ignore = [
     # 升级后移除这两条 ignore。
     { id = "RUSTSEC-2026-0194", reason = "transitive via self_update 0.44 (quick-xml ^0.38); XML 输入来自可信 AtomGit release API; 等 self_update stable 升级" },
     { id = "RUSTSEC-2026-0195", reason = "同上：self_update 0.44 传递依赖，无 safe stable upgrade" },
+    # notify 7 的 inotify 后端传递依赖 instant（作者推荐 web-time，信息级
+    # unmaintained 公告，无漏洞、无安全升级路径）；等 notify 上游移除。
+    { id = "RUSTSEC-2024-0384", reason = "instant unmaintained; transitive via notify 7 (inotify backend); informational, no vulnerability" },
 ]
 
 [bans]

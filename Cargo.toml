@@ -62,7 +62,7 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 toml = "0.8"
 toml_edit = "0.22"
-thiserror = "1"
+thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -81,7 +81,7 @@ memchr = "2"
 sha2 = "0.10"
 
 # Cross-process task chain dependencies
-notify = { version = "6", default-features = false }
+notify = { version = "7", default-features = false }
 # cli 是唯一使用者且要求精简 feature 集（default-features 关闭，只留 clock）；
 # default-features 只能在 workspace 定义处声明（Cargo 语义：成员侧不可覆盖），
 # 故按使用方的最窄需求定义。
