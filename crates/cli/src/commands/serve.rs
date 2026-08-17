@@ -1090,11 +1090,18 @@ async fn chat_stream_handler(
 /// 客户端足够；超出即视为慢客户端并断连。
 const SSE_CHANNEL_CAPACITY: usize = 1024;
 
+/// 慢客户端截断通知的最长投递等待。通道已满时普通 send 会被绕过，
+/// 截断事件用 `send().await` 等容量——客户端还活着（只是慢）就能送达；
+/// 超时说明客户端已死，放弃并退出。
+const SSE_TRUNCATION_NOTICE_TIMEOUT_SECS: u64 = 2;
+
 /// 把 agent 的 unbounded 事件流转发进有界 SSE 通道。
 ///
-/// 策略：通道满（慢客户端）时记录 warn 并退出任务 —— `sse_tx` 随任务释放，
-/// SSE body 结束，客户端断连重连；`agent_rx` 同时被丢弃，agent 继续 emit
-/// 会因接收端关闭立即失败（core 的 `emit` 忽略该错误），内存有界。
+/// 策略：通道满（慢客户端）时记录 warn，尽力投递一条显式
+/// `Error("stream truncated: ...")` 再退出任务——否则客户端无法区分
+/// "正常结束"与"被截断"。`sse_tx` 随任务释放，SSE body 结束，客户端
+/// 断连重连；`agent_rx` 同时被丢弃，agent 继续 emit 会因接收端关闭
+/// 立即失败（core 的 `emit` 忽略该错误），内存有界。
 fn spawn_sse_forwarder(
     mut agent_rx: tokio::sync::mpsc::UnboundedReceiver<dtcloud_code_core::agent::StreamEvent>,
     sse_tx: tokio::sync::mpsc::Sender<dtcloud_code_core::agent::StreamEvent>,
@@ -1110,6 +1117,21 @@ fn spawn_sse_forwarder(
                         capacity = SSE_CHANNEL_CAPACITY,
                         "SSE client too slow; closing stream"
                     );
+                    let notice = dtcloud_code_core::agent::StreamEvent::Error(
+                        "stream truncated: client too slow".into(),
+                    );
+                    if tokio::time::timeout(
+                        std::time::Duration::from_secs(SSE_TRUNCATION_NOTICE_TIMEOUT_SECS),
+                        sse_tx.send(notice),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        tracing::warn!(
+                            session_id = %session_id,
+                            "截断事件投递超时（客户端已停止读取），放弃"
+                        );
+                    }
                     break;
                 }
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => break,
@@ -1458,8 +1480,9 @@ mod tests {
     }
 
     /// Slow-client policy: once the bounded SSE channel is full, the
-    /// forwarder exits, the agent-facing receiver is dropped, and further
-    /// `send`s fail immediately instead of queueing without bound.
+    /// forwarder delivers an explicit truncation notice (`Error`), exits,
+    /// and drops the agent-facing receiver so further `send`s fail
+    /// immediately instead of queueing without bound.
     #[tokio::test]
     async fn sse_forwarder_disconnects_slow_client() {
         let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
@@ -1473,7 +1496,29 @@ mod tests {
                 break;
             }
         }
-        tokio::time::timeout(std::time::Duration::from_secs(2), handle)
+
+        // Drain slowly (a slow-but-alive client): the truncation notice must
+        // arrive after the buffered backlog, before the stream ends.
+        let mut saw_notice = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while let Ok(Some(event)) =
+            tokio::time::timeout(std::time::Duration::from_millis(200), sse_rx.recv()).await
+        {
+            if matches!(&event, StreamEvent::Error(msg) if msg.contains("truncated")) {
+                saw_notice = true;
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "truncation notice must arrive within the notice timeout"
+            );
+        }
+        assert!(
+            saw_notice,
+            "slow client must see an explicit truncation error"
+        );
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), handle)
             .await
             .expect("forwarder must exit once the bounded channel is full")
             .unwrap();
@@ -1481,15 +1526,6 @@ mod tests {
             agent_tx.send(StreamEvent::Done).is_err(),
             "receiver must be dropped so no further backlog accumulates"
         );
-
-        // Exactly the bounded capacity remains buffered — nothing more.
-        let mut buffered = 0usize;
-        while let Ok(Some(_)) =
-            tokio::time::timeout(std::time::Duration::from_millis(100), sse_rx.recv()).await
-        {
-            buffered += 1;
-        }
-        assert_eq!(buffered, 2, "backlog must be capped at channel capacity");
     }
 
     /// Healthy path: events below capacity are all forwarded, and dropping
