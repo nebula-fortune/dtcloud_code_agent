@@ -988,22 +988,14 @@ async fn list_sessions_handler(
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.
+/// axum 0.8：`Sse::keep_alive` 返回 `Sse<KeepAliveStream<_>>` 包装类型，
+/// 统一以 `Response` 返回（`.into_response()`），签名不再钉死内部流类型。
 async fn chat_stream_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
-) -> Result<
-    axum::response::Sse<
-        std::pin::Pin<
-            Box<
-                dyn futures::Stream<
-                        Item = Result<axum::response::sse::Event, std::convert::Infallible>,
-                    > + Send,
-            >,
-        >,
-    >,
-    (axum::http::StatusCode, axum::Json<serde_json::Value>),
-> {
+) -> Result<axum::response::Response, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    use axum::response::IntoResponse;
     use futures::StreamExt;
 
     let message = body
@@ -1025,7 +1017,7 @@ async fn chat_stream_handler(
                 .event("error")
                 .data("empty message"),
         )]));
-        return Ok(axum::response::Sse::new(stream));
+        return Ok(axum::response::Sse::new(stream).into_response());
     }
 
     // Agent 侧 chunk sender 类型由 core 固定为 unbounded；这里在 agent 与 SSE
@@ -1083,7 +1075,9 @@ async fn chat_stream_handler(
                 .data(data))
         }),
     );
-    Ok(axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default()))
+    Ok(axum::response::Sse::new(stream)
+        .keep_alive(axum::response::sse::KeepAlive::default())
+        .into_response())
 }
 
 /// SSE 每客户端有界缓冲容量（事件条数）。TextDelta 粒度的 1024 条对正常

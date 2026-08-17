@@ -359,18 +359,24 @@ pub async fn require_session(
 /// keeping it makes the very first page load (before the redirect) work.
 pub async fn require_session_or_bootstrap(
     headers: HeaderMap,
-    query: Option<Query<HashMap<String, String>>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     if extract_session(&headers).is_some() {
         return next.run(request).await;
     }
-    if let Some(Query(q)) = query {
-        if let Some(t) = q.get("token") {
-            if is_valid_token(t) {
-                return next.run(request).await;
-            }
+    // axum 0.8：from_fn 中间件签名收敛为 (提取器…, Request, Next)，
+    // Option<Query> 提取器与 Request 的组合不再匹配——改为直接从 URI
+    // 解析 token（bootstrap token 是 UUID，URL-safe，无需百分号解码）。
+    let bootstrap_token = request.uri().query().and_then(|q| {
+        q.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key == "token").then(|| value.to_string())
+        })
+    });
+    if let Some(t) = bootstrap_token {
+        if is_valid_token(&t) {
+            return next.run(request).await;
         }
     }
     (

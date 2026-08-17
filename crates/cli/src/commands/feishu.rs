@@ -409,9 +409,7 @@ fn extract_response_url<B>(req: &axum::http::Request<B>) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-use async_trait::async_trait;
-
-#[async_trait]
+// axum 0.8：FromRequest 是原生 async trait（AFIT），不再走 #[async_trait]。
 impl<S> axum::extract::FromRequest<S> for FeishuMessage
 where
     S: Send + Sync,
