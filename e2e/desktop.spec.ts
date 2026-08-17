@@ -11,7 +11,7 @@ test("opens a project, edits a file, saves it, and confirms deletion", async ({ 
     .filter((entry) => entry.name.includes("monaco-editor")).length);
   expect(initialMonacoRequests).toBe(0);
 
-  await page.getByRole("button", { name: "打开项目", exact: true }).click();
+  await page.getByRole("button", { name: /^打开项目$|^Open project$/ }).click();
   await expect(page.getByRole("treeitem", { name: /README\.md/ })).toBeVisible();
 
   await page.getByRole("treeitem", { name: /README\.md/ }).click();
@@ -30,25 +30,25 @@ test("opens a project, edits a file, saves it, and confirms deletion", async ({ 
   ))).toBe(true);
 
   await page.getByRole("treeitem", { name: /README\.md/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "删除" }).click();
+  await page.getByRole("menuitem", { name: /^删除$|^Delete$/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("README.md");
-  await dialog.getByRole("button", { name: "确定" }).click();
+  await dialog.getByRole("button", { name: /^确定$|^OK$/ }).click();
   await expect.poll(async () => (await tauriCalls(page)).some((call) => call.cmd === "delete_file")).toBe(true);
 });
 
 test("queues a second AI request and switches theme", async ({ page }) => {
   const input = page.getByRole("combobox");
   await input.fill("检查当前项目");
-  await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect(input).toHaveAttribute("placeholder", /回答生成中/);
+  await page.getByRole("button", { name: /^发送$|^Send$/ }).click();
+  await expect(input).toHaveAttribute("placeholder", /回答生成中|Response in progress/);
 
   await input.fill("然后运行测试");
-  await page.getByRole("button", { name: "加入队列", exact: true }).click();
-  await expect(page.getByText("已排队 1 条", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^加入队列$|^Queue$/ }).click();
+  await expect(page.getByText(/^已排队 1 条$|^1 messages queued$/)).toBeVisible();
 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "切换主题" }).click();
+  await page.getByRole("button", { name: /^切换主题$|^Toggle theme$/ }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
@@ -60,9 +60,9 @@ test("keeps the editor usable in the minimum desktop window", async ({ page }) =
   const chatBox = await page.getByTestId("chat-panel").boundingBox();
   expect(chatBox?.width).toBeLessThanOrEqual(340);
 
-  await page.getByRole("button", { name: "资源管理器" }).click();
+  await page.getByRole("button", { name: /^资源管理器$|^Explorer$/ }).click();
   await expect(page.getByTestId("sidebar-panel")).toBeVisible();
-  await page.getByRole("button", { name: "打开项目", exact: true }).click();
+  await page.getByRole("button", { name: /^打开项目$|^Open project$/ }).click();
   await page.getByRole("treeitem", { name: /README\.md/ }).click();
   await expect(page.getByTestId("sidebar-panel")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /README\.md/ })).toBeVisible();
