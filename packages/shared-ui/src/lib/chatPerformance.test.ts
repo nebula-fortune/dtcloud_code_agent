@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createChatPerformanceTracker } from "@dtcloud/shared-ui/lib/chatPerformance";
-import { clearPerformanceMetrics, readPerformanceMetrics } from "@dtcloud/shared-ui/lib/performanceMetrics";
+import { createChatPerformanceTracker } from "./chatPerformance";
+import { clearPerformanceMetrics, readPerformanceMetrics } from "./performanceMetrics";
 
 afterEach(clearPerformanceMetrics);
 
