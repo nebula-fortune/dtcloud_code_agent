@@ -17,7 +17,6 @@ use dtcloud_code_core::message::{Message, Role};
 use dtcloud_code_core::provider::{
     strip_model_date_suffix, Chunk, Provider, ProviderConfig, Request,
 };
-use dtcloud_code_core::util::base64_encode;
 // redact_secrets 已下沉到 provider_error_classify，本文件不再直接调用。
 use reqwest::Client;
 
@@ -288,25 +287,11 @@ impl Turn {
 
 /// 阶段 26：把图片路径解析成 Anthropic image block 需要的 (media_type, base64_data)。
 ///
-/// Anthropic 不接受图片 URL（只接受 base64 source），所以 http URL 也需要
-/// 先下载再编码。文件不存在/读取失败/下载失败 → 返回 None（静默跳过）。
+/// Anthropic 不接受图片 URL（只接受 base64 source）。URL → None（静默跳过，
+/// 见下方权衡注释）；本地文件的 mime 推断与读取在 core 的 `read_image_base64`
+/// （与 openai provider 共享）。文件不存在/读取失败 → None（静默跳过）。
 fn resolve_image_for_claude(path: &str) -> Option<(String, String)> {
-    let p = std::path::Path::new(path);
-    // 扩展名 → media_type（默认 image/png）
-    let media_type = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| match s.to_ascii_lowercase().as_str() {
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "gif" => "image/gif",
-            "webp" => "image/webp",
-            _ => "image/png",
-        })
-        .unwrap_or("image/png")
-        .to_string();
-
-    let bytes = if path.starts_with("http://") || path.starts_with("https://") {
+    if path.starts_with("http://") || path.starts_with("https://") {
         // Anthropic 不支持 URL——必须下载转 base64。但本 crate 的 reqwest
         // 没开 blocking feature，异步下载又需要 runtime 句柄（build_body 是
         // 同步函数）。权衡：URL 图片场景罕见（Claude 附件几乎都是本地路径），
@@ -316,16 +301,8 @@ fn resolve_image_for_claude(path: &str) -> Option<(String, String)> {
             "Claude provider 暂不支持 URL 图片（需先下载到本地）；已跳过"
         );
         return None;
-    } else {
-        match std::fs::read(p) {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::warn!(path = path, error = %e, "读取图片附件失败，跳过");
-                return None;
-            }
-        }
-    };
-    Some((media_type, base64_encode(&bytes)))
+    }
+    dtcloud_code_core::util::read_image_base64(path).map(|data| (data.mime, data.b64))
 }
 
 impl Provider for ClaudeProvider {

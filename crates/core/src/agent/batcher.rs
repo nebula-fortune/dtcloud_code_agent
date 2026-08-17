@@ -18,17 +18,13 @@
 //! in-memory `Session` is the source of truth for the live process, and
 //! the SQLite store is a durability backstop for crash recovery.
 
+use crate::batch_drain::{spawn_drain_loop, BatchCmd};
 use crate::message::Message;
 use std::sync::OnceLock;
-use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// Flush triggers: 32 messages OR 50 ms, whichever first.
-const BATCH_THRESHOLD: usize = 32;
-const BATCH_INTERVAL_MS: u64 = 50;
-
 struct Batcher {
-    tx: mpsc::UnboundedSender<(String, Message, String)>,
+    tx: mpsc::UnboundedSender<BatchCmd<(String, Message, String)>>,
 }
 
 static BATCHER: OnceLock<Batcher> = OnceLock::new();
@@ -50,7 +46,7 @@ pub(crate) fn send(session_id: String, msg: Message, model: String) {
         let _ = crate::session_store::append_messages_batch(&[(session_id, msg, model)]);
         return;
     };
-    if b.tx.send((session_id, msg, model)).is_err() {
+    if b.tx.send(BatchCmd::Item((session_id, msg, model))).is_err() {
         // Receiver dropped — only happens at process exit. The in-memory
         // session is still authoritative for the live process; loss of the
         // last few messages is the documented best-effort trade-off.
@@ -75,113 +71,34 @@ pub(crate) fn init() {
         return;
     }
     let _ = BATCHER.get_or_init(|| {
-        let (tx, rx) = mpsc::unbounded_channel::<(String, Message, String)>();
-        spawn_drain(rx);
+        let (tx, rx) = mpsc::unbounded_channel::<BatchCmd<(String, Message, String)>>();
+        // 进程级任务，无取消 owner——token 仅作为生命周期钩子随循环空挂
+        // （见 batch_drain 模块文档）。flush 单事务批量写 SQLite。
+        spawn_drain_loop(
+            rx,
+            tokio_util::sync::CancellationToken::new(),
+            |items: Vec<(String, Message, String)>| {
+                if let Err(e) = crate::session_store::append_messages_batch(&items) {
+                    tracing::warn!(
+                        error = %e, count = items.len(),
+                        "batched session_store write failed"
+                    );
+                }
+            },
+        );
         Batcher { tx }
     });
 }
 
-/// Spawn the background drain task.
-///
-/// Production: spawned on the caller's runtime (`#[tokio::main]` in
-/// main.rs), which lives for the whole process.
-#[cfg(not(test))]
-fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message, String)>) {
-    tokio::spawn(drain_loop(rx));
-}
-
-/// Tests: `#[tokio::test]` gives every test its own runtime and tears it
-/// down when that one test ends. A drain task spawned on whichever runtime
-/// happened to call `init()` first would be aborted as soon as that test
-/// finished; every later `send` then hits a closed channel and silently
-/// drops the message (deadline-style persistence tests time out at 10s).
-/// Spawn the drain on a dedicated runtime that lives for the whole test
-/// process instead.
-#[cfg(test)]
-fn spawn_drain(rx: mpsc::UnboundedReceiver<(String, Message, String)>) {
-    static TEST_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    let rt = TEST_RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("test batcher runtime must build")
-    });
-    rt.spawn(drain_loop(rx));
-}
-
-/// The drain loop: buffer incoming messages and flush on the 32-message
-/// threshold or the 50 ms tick, whichever fires first.
-async fn drain_loop(mut rx: mpsc::UnboundedReceiver<(String, Message, String)>) {
-    let mut buffer: Vec<(String, Message, String)> = Vec::with_capacity(BATCH_THRESHOLD);
-    let mut interval = tokio::time::interval(Duration::from_millis(BATCH_INTERVAL_MS));
-    // Skip catches up if the runtime falls behind — better to
-    // coalesce more than to fire in a tight loop.
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        tokio::select! {
-            // Bias: prefer receiving over ticking so a flood of
-            // sends doesn't starve the timer.
-            biased;
-            maybe = rx.recv() => {
-                match maybe {
-                    Some(item) => {
-                        buffer.push(item);
-                        // Drain anything else already queued before
-                        // bothering to schedule a flush — bounded so
-                        // a long idle period can't drain forever.
-                        while buffer.len() < BATCH_THRESHOLD {
-                            match rx.try_recv() {
-                                Ok(item) => buffer.push(item),
-                                Err(_) => break,
-                            }
-                        }
-                        if buffer.len() >= BATCH_THRESHOLD {
-                            flush(&mut buffer).await;
-                        }
-                    }
-                    None => {
-                        // Sender side closed — process is exiting.
-                        // Flush whatever's left and stop.
-                        if !buffer.is_empty() {
-                            flush(&mut buffer).await;
-                        }
-                        break;
-                    }
-                }
-            }
-            _ = interval.tick() => {
-                if !buffer.is_empty() {
-                    flush(&mut buffer).await;
-                }
-            }
-        }
-    }
-}
-
-/// Flush the buffer to SQLite in a single transaction. Runs on
-/// `spawn_blocking` because `append_messages_batch` is a synchronous SQLite
-/// call (the cached connection is `!Send`).
-async fn flush(buffer: &mut Vec<(String, Message, String)>) {
-    if buffer.is_empty() {
-        return;
-    }
-    let items = std::mem::take(buffer);
-    let join = tokio::task::spawn_blocking(move || {
-        if let Err(e) = crate::session_store::append_messages_batch(&items) {
-            tracing::warn!(error = %e, count = items.len(), "batched session_store write failed");
-        }
-    });
-    // Detach: a slow disk shouldn't stall the next batch. Errors are
-    // already logged inside the spawn_blocking closure.
-    let _ = join.await;
-}
+// drain 循环、测试专用 runtime 与阈值/间隔常量统一在 crate::batch_drain
+// （与 log_batch 共享同一实现）；本模块只保留通道元素与 flush 语义。
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::message::{Message, Role};
     use crate::session_store;
+    use std::time::Duration;
 
     fn unique_sid(prefix: &str) -> String {
         format!("{}-batcher-{}", prefix, session_store::new_session_id())
