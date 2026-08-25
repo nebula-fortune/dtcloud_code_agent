@@ -304,6 +304,7 @@ mod tests {
             auto_mode: false,
             quota: dtcloud_code_config::quota::QuotaConfig::default(),
             guardian: Default::default(),
+            verify: Default::default(),
         }
     }
 

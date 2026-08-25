@@ -46,6 +46,7 @@ impl AgentFactory for ChatAgentFactory {
             auto_mode: self.auto_mode,
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
+            verify: Default::default(),
         };
         let agent = super::assemble_agent(
             self.provider.clone(),
@@ -286,6 +287,7 @@ pub async fn chat_tui(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota: config.quota.clone(),
+        verify: Default::default(),
         guardian: config.guardian.clone(),
     };
 

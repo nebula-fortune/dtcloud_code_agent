@@ -11,6 +11,7 @@ pub(super) enum Slash {
     Plugin(String),
     Skill(String),
     Bg(String),
+    Checkpoint(String),
     Undo,
     Diff,
     Changes,
@@ -50,6 +51,7 @@ pub(super) fn parse_slash(input: &str) -> Option<Slash> {
         s if s.starts_with("/bg") => Slash::Bg(command_args(s, "/bg")),
         "/undo" => Slash::Undo,
         "/diff" => Slash::Diff,
+        s if s.starts_with("/checkpoint") => Slash::Checkpoint(command_args(s, "/checkpoint")),
         "/changes" => Slash::Changes,
         s if s == "/discard" || s.starts_with("/discard ") => {
             Slash::Discard(command_args(s, "/discard"))
@@ -115,6 +117,7 @@ pub(super) async fn run_slash(slash: Slash, ctx: &mut SlashCtx<'_>) -> SlashComm
         }
         Slash::Undo => handle_undo(ctx).await,
         Slash::Diff => handle_diff(ctx).await,
+        Slash::Checkpoint(args) => handle_checkpoint(ctx, &args).await,
         Slash::Changes => handle_changes(ctx).await,
         Slash::Discard(path) => handle_discard(&path, ctx).await,
         Slash::Cost => handle_cost(ctx).await,
@@ -161,8 +164,8 @@ use plugins::handle_plugin_args;
 use session::{handle_compact, handle_context, handle_distill, handle_resume, handle_sessions};
 use skills::{handle_image_args, handle_skill_args};
 use workflow::{
-    handle_changes, handle_clear, handle_cost, handle_diff, handle_discard, handle_status,
-    handle_undo, handle_usage,
+    handle_changes, handle_checkpoint, handle_clear, handle_cost, handle_diff, handle_discard,
+    handle_status, handle_undo, handle_usage,
 };
 
 #[cfg(test)]

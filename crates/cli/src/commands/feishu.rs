@@ -67,6 +67,7 @@ impl AgentFactory for FeishuAgentFactory {
             auto_mode: self.auto_mode,
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
+            verify: Default::default(),
         };
         let agent = super::assemble_agent(
             self.provider.clone(),

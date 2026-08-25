@@ -64,6 +64,81 @@ pub(super) async fn handle_diff(ctx: &SlashCtx<'_>) -> SlashCommandResult {
     SlashCommandResult::Continue
 }
 
+/// `/checkpoint [new <摘要>|list|restore <id>]`：任务级恢复点。
+///
+/// 依赖 git_workflow 的自动提交：checkpoint 只打轻量 tag + 记元数据，
+/// restore 即 `git reset --hard <tag>`（跨多步回滚；`/undo` 只回一步）。
+pub(super) async fn handle_checkpoint(_ctx: &SlashCtx<'_>, args: &str) -> SlashCommandResult {
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(e) => {
+            eprintln!("\x1b[31m无法获取当前目录：{e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    let args = args.trim();
+    let cwd2 = cwd.clone();
+    if args.is_empty() || args == "list" {
+        let entries = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::checkpoint::list_checkpoints(&cwd2)
+        })
+        .await
+        .unwrap_or_default();
+        if entries.is_empty() {
+            eprintln!(
+                "\x1b[33m没有恢复点。用法：/checkpoint new <摘要>、/checkpoint restore <id>\x1b[0m"
+            );
+        } else {
+            eprintln!("\x1b[36m恢复点（新→旧）：\x1b[0m");
+            for (i, e) in entries.iter().enumerate() {
+                eprintln!(
+                    "  {}. [{:?}] {} @ {}\x1b[2m {}\x1b[0m",
+                    i + 1,
+                    e.id,
+                    e.ts,
+                    e.head,
+                    e.summary
+                );
+            }
+            eprintln!("\x1b[2m恢复：/checkpoint restore <id>（丢弃该点之后的提交）\x1b[0m");
+        }
+        return SlashCommandResult::Continue;
+    }
+    if let Some(rest) = args.strip_prefix("restore ") {
+        let id = rest.trim().to_string();
+        let cwd2 = cwd.clone();
+        match tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::checkpoint::restore_checkpoint(&cwd2, &id)
+        })
+        .await
+        {
+            Ok(Ok(entry)) => eprintln!(
+                "\x1b[36m已回滚到恢复点 {}（{}）——之后的所有提交已丢弃。\x1b[0m",
+                entry.id, entry.summary
+            ),
+            Ok(Err(e)) => eprintln!("\x1b[31m{e}\x1b[0m"),
+            Err(_) => eprintln!("\x1b[31m回滚任务异常终止。\x1b[0m"),
+        }
+        return SlashCommandResult::Continue;
+    }
+    // 其余参数视为"新建恢复点"的摘要（兼容 `new ` 前缀）。
+    let summary = args.strip_prefix("new ").unwrap_or(args).to_string();
+    let cwd2 = cwd.clone();
+    match tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::checkpoint::create_checkpoint(&cwd2, &summary)
+    })
+    .await
+    {
+        Ok(Ok(entry)) => eprintln!(
+            "\x1b[36m已创建恢复点 {}：{}（当前 HEAD {}）\x1b[0m",
+            entry.id, entry.summary, entry.head
+        ),
+        Ok(Err(e)) => eprintln!("\x1b[31m{e}\x1b[0m"),
+        Err(_) => eprintln!("\x1b[31m创建恢复点任务异常终止。\x1b[0m"),
+    }
+    SlashCommandResult::Continue
+}
+
 pub(super) async fn handle_changes(ctx: &SlashCtx<'_>) -> SlashCommandResult {
     let workflow = match foreground_workflow(ctx).await {
         Ok(workflow) => workflow,

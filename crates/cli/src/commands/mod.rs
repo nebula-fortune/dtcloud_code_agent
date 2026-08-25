@@ -173,6 +173,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         auto_mode: auto || config.agent.auto_mode,
         quota: config.quota.clone(),
         guardian: config.guardian.clone(),
+        verify: Default::default(),
     };
 
     // Create agent via the shared assembly entry. yolo skips the *permission*
@@ -215,6 +216,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             context_window: config.agent.context_window,
             auto_mode: false,
             quota: config.quota.clone(),
+            verify: Default::default(),
             guardian: config.guardian.clone(),
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
@@ -225,6 +227,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
             auto_mode: false,
+            verify: Default::default(),
             quota: config.quota.clone(),
             guardian: config.guardian.clone(),
         };
