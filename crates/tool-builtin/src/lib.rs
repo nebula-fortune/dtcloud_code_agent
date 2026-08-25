@@ -5,6 +5,7 @@ mod apply_patch;
 mod ask_user;
 mod auto_fix;
 mod bash;
+mod browser_tool;
 mod change_dir;
 mod check_quota;
 mod code_review;
@@ -116,6 +117,7 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Ar
         Arc::new(memory_tools::Forget),
         Arc::new(read_image::ReadImage),
         Arc::new(todowrite::TodoWrite),
+        Arc::new(browser_tool::Browser),
         Arc::new(apply_patch::ApplyPatch),
         Arc::new(subagent::Subagent),
         Arc::new(open_file::OpenFile),
@@ -135,7 +137,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins(None, true);
-        assert_eq!(tools.len(), 27);
+        assert_eq!(tools.len(), 28);
     }
 
     #[test]

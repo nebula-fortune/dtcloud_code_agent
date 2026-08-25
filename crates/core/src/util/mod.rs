@@ -9,7 +9,7 @@
 //! single, well-tested primitive.
 
 mod atomic;
-mod base64;
+pub mod base64;
 mod env;
 mod image;
 mod paths;
