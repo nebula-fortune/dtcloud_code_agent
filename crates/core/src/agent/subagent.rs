@@ -115,11 +115,13 @@ impl Agent {
             // Inherit the parent's context window so sub-agent tool output is
             // truncated under the same budget as the parent (对标 parent clamp).
             context_window: self.config.context_window,
-            // Inherit auto_mode so sub-agents also self-evaluate when needed.
+            // 继承 auto_mode 使子代理同样自我评估；不继承系统验证配置
+            // （子代理任务多为一次性，不跑重复验证，父代理收尾时统一验证）。
             auto_mode: self.config.auto_mode,
             quota: self.config.quota.clone(),
             // 子代理继承 guardian 配置（bash 风险评估对子代理同样生效）。
             guardian: self.config.guardian.clone(),
+            verify: crate::agent::types::VerifyConfig::default(),
         };
 
         let mut sub_agent = Agent::new(provider, registry, sub_config);

@@ -283,6 +283,40 @@ pub struct AgentConfig {
     pub quota: dtcloud_code_config::quota::QuotaConfig,
     /// Guardian（LLM 命令风险审查器）配置；默认关闭。
     pub guardian: dtcloud_code_config::GuardianConfig,
+    /// 系统级验证闭环配置（模型结束 turn 前强制跑验证命令并自动修复）。
+    pub verify: VerifyConfig,
+}
+
+/// 系统级验证闭环（system verify）配置。
+///
+/// 模型在一轮 turn 内编辑过文件、但未跑过成功的构建/验证命令就要结束时，
+/// 系统代替模型执行验证命令（比"提示模型自查"的 nudge 更可靠）：
+/// 失败则把输出回灌给模型继续修复，直至通过或达到 `max_rounds` 上限。
+/// 无可用验证命令（既未显式配置、也无法从工作区推断）时，自动降级为
+/// 原有的提示式 verify nudge，行为与未启用时一致。
+#[derive(Clone, Debug)]
+pub struct VerifyConfig {
+    /// 是否启用系统级验证。默认 true；无可用命令时无副作用。
+    pub enabled: bool,
+    /// 最大验证-修复轮数。默认 3；达到上限后注入"报告失败"指令并结束。
+    pub max_rounds: u32,
+    /// 单次验证命令超时秒数，超时视为失败。默认 180。
+    pub timeout_secs: u64,
+    /// 显式验证命令（每个元素一条完整 shell 命令行，多条按顺序串联执行，
+    /// 任一失败即停）。空 = 按工作区自动推断（Cargo.toml → `cargo check
+    /// --workspace`；package.json 含 typecheck/check 脚本时对应 npm run）。
+    pub commands: Vec<String>,
+}
+
+impl Default for VerifyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_rounds: 3,
+            timeout_secs: 180,
+            commands: Vec::new(),
+        }
+    }
 }
 
 impl Default for AgentConfig {
@@ -298,6 +332,7 @@ impl Default for AgentConfig {
             auto_mode: false,
             quota: dtcloud_code_config::quota::QuotaConfig::default(),
             guardian: dtcloud_code_config::GuardianConfig::default(),
+            verify: VerifyConfig::default(),
         }
     }
 }
@@ -399,6 +434,13 @@ pub struct Agent {
     /// `discipline_state.verify_injected`). Cleared at every user-message
     /// boundary.
     pub(crate) verify_injected: bool,
+    /// 系统级验证闭环状态（每 turn 重置，见 turn.rs 边界清理）：
+    /// - `system_verify_rounds`：本轮已执行的系统验证次数（≤ max_rounds）。
+    /// - `system_verify_passed`：最近一次系统验证通过，模型可以直接收尾。
+    /// - `verify_giveup_injected`：达到轮次上限后已注入"报告失败"指令（只注一次）。
+    pub(crate) system_verify_rounds: u32,
+    pub(crate) system_verify_passed: bool,
+    pub(crate) verify_giveup_injected: bool,
     /// Optional hook executor: gates every tool call (PreToolUse Block/Deny
     /// short-circuits with synthetic ToolResult; PostToolUse fire-and-forget)
     /// and user-message boundary (UserPromptSubmit Block/Inject). 对标参仓

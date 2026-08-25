@@ -385,6 +385,7 @@ mod tests {
                 auto_mode: false,
                 quota: Default::default(),
                 guardian: Default::default(),
+                verify: Default::default(),
             },
             executor_config: AgentConfig {
                 max_steps: 10,
@@ -395,6 +396,7 @@ mod tests {
                 auto_mode: false,
                 quota: Default::default(),
                 guardian: Default::default(),
+                verify: Default::default(),
             },
             permission_gate: None,
             sandbox: None,
@@ -467,6 +469,7 @@ mod tests {
                 auto_mode: false,
                 quota: Default::default(),
                 guardian: Default::default(),
+                verify: Default::default(),
             },
             executor_config: AgentConfig {
                 max_steps: 1,
@@ -477,6 +480,7 @@ mod tests {
                 auto_mode: false,
                 quota: Default::default(),
                 guardian: Default::default(),
+                verify: Default::default(),
             },
             permission_gate: None,
             sandbox: None,

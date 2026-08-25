@@ -139,12 +139,10 @@ mod tests {
             expand_file_references("检查 @a.rs #a.rs 和 @{dir with spaces/b.txt}", tmp.path());
 
         assert_eq!(result.matches("--- a.rs ---").count(), 1);
-        // Windows 下路径分隔符为反斜杠，用系统分隔符构造预期值保证跨平台。
-        let expected = format!(
-            "--- {} ---",
-            std::path::Path::new("dir with spaces/b.txt").display()
-        );
-        assert!(result.contains(&expected));
+        // Windows 下文件系统路径用反斜杠（display 输出），统一归一到正斜杠
+        // 后断言，保证跨平台（Linux 原生就是正斜杠）。
+        let normalized = result.replace('\\', "/");
+        assert!(normalized.contains("--- dir with spaces/b.txt ---"));
         assert!(result.contains("fn main() {}"));
     }
 

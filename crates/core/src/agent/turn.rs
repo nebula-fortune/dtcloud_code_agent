@@ -109,6 +109,10 @@ impl Agent {
             self.commands_executed_this_turn.clear();
             self.verify_injected = false;
             self.auto_eval_injected = false;
+            // 系统级验证闭环同样按 turn 重置，避免上一轮的结果污染本轮。
+            self.system_verify_rounds = 0;
+            self.system_verify_passed = false;
+            self.verify_giveup_injected = false;
             // Per-turn boundary: reset the runaway detector so
             // autoregressive-repeats from the prior turn don't bleed in.
             self.runaway_detector.reset();
@@ -286,17 +290,69 @@ impl Agent {
             self.maybe_compact().await?;
 
             if tool_calls.is_empty() {
-                // Turn-end verify nudge: if the model edited files this turn
-                // but never ran a successful bash/build command afterwards, ask
-                // it to verify its work before declaring success. Mirrors the
-                // reference agent `should_verify` + `inject_verify_prompt`
-                // invariant — prevents the "edit then immediately stop" pattern
-                // that leaves type errors / missing imports uncaught. The nudge
-                // is injected as a user message so the model sees it and runs
-                // another LLM round to act on it; we only inject once per turn.
+                // ── 系统级验证闭环 ──
+                // 模型要结束、但本轮编辑过文件且未跑成功验证（should_verify）时：
+                // 1) 若可用系统验证命令 → 系统强制执行（比提示模型自查可靠）：
+                //    失败回灌输出让模型修复再验证，轮次上限由 max_rounds 钳制；
+                //    通过后让模型收尾总结；达上限后注入"报告失败"并结束。
+                // 2) 无验证命令 → 回退到原有提示式 nudge（模型自行验证）。
                 if self.should_verify(step) {
-                    self.inject_verify_prompt();
-                    continue;
+                    if self.config.verify.enabled {
+                        if self.system_verify_passed {
+                            // 已验证通过，本轮是模型的收尾总结——正常结束。
+                        } else if self.system_verify_rounds < self.config.verify.max_rounds {
+                            if let Some(command) = self.current_verify_command() {
+                                self.system_verify_rounds += 1;
+                                let timeout = std::time::Duration::from_secs(
+                                    self.config.verify.timeout_secs.max(1),
+                                );
+                                match crate::system_verify::execute_verify_command(
+                                    &command, timeout,
+                                )
+                                .await
+                                {
+                                    Ok(outcome) => {
+                                        if outcome.passed {
+                                            self.system_verify_passed = true;
+                                        }
+                                        if self.chunk_tx.is_none() {
+                                            eprintln!(
+                                                "\x1b[2m[{}/{}] 系统验证 {}: {}\x1b[0m",
+                                                self.system_verify_rounds,
+                                                self.config.verify.max_rounds,
+                                                if outcome.passed { "通过" } else { "失败" },
+                                                command
+                                            );
+                                        }
+                                        self.inject_verify_result(
+                                            outcome.passed,
+                                            &command,
+                                            &outcome.output_tail,
+                                        );
+                                        continue;
+                                    }
+                                    Err(e) => {
+                                        // 命令无法启动（如推测的运行时缺失）→
+                                        // 降级为提示式 nudge，不阻断 turn。
+                                        tracing::warn!(
+                                            error = %e,
+                                            "system verify spawn failed; fallback to nudge"
+                                        );
+                                        self.inject_verify_prompt();
+                                        continue;
+                                    }
+                                }
+                            }
+                        } else if !self.verify_giveup_injected {
+                            // 已达轮次上限且仍在失败——提醒模型如实报告，随后结束。
+                            self.inject_verify_give_up();
+                            continue;
+                        }
+                    } else {
+                        // 用户显式禁用系统验证 → 保留原有 nudge 行为。
+                        self.inject_verify_prompt();
+                        continue;
+                    }
                 }
                 let msg = Message::assistant(&text);
                 self.persist_message(&msg);
