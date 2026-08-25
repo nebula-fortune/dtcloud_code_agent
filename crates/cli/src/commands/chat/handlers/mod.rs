@@ -12,6 +12,7 @@ pub(super) enum Slash {
     Skill(String),
     Bg(String),
     Checkpoint(String),
+    Watch(String),
     Undo,
     Diff,
     Changes,
@@ -52,6 +53,7 @@ pub(super) fn parse_slash(input: &str) -> Option<Slash> {
         "/undo" => Slash::Undo,
         "/diff" => Slash::Diff,
         s if s.starts_with("/checkpoint") => Slash::Checkpoint(command_args(s, "/checkpoint")),
+        s if s.starts_with("/watch") => Slash::Watch(command_args(s, "/watch")),
         "/changes" => Slash::Changes,
         s if s == "/discard" || s.starts_with("/discard ") => {
             Slash::Discard(command_args(s, "/discard"))
@@ -118,6 +120,7 @@ pub(super) async fn run_slash(slash: Slash, ctx: &mut SlashCtx<'_>) -> SlashComm
         Slash::Undo => handle_undo(ctx).await,
         Slash::Diff => handle_diff(ctx).await,
         Slash::Checkpoint(args) => handle_checkpoint(ctx, &args).await,
+        Slash::Watch(args) => handle_watch(ctx, &args).await,
         Slash::Changes => handle_changes(ctx).await,
         Slash::Discard(path) => handle_discard(&path, ctx).await,
         Slash::Cost => handle_cost(ctx).await,
@@ -154,6 +157,7 @@ mod loop_cmd;
 mod plugins;
 mod session;
 mod skills;
+mod watch;
 mod workflow;
 
 use app::handle_app;
@@ -163,6 +167,7 @@ use loop_cmd::handle_loop;
 use plugins::handle_plugin_args;
 use session::{handle_compact, handle_context, handle_distill, handle_resume, handle_sessions};
 use skills::{handle_image_args, handle_skill_args};
+use watch::handle_watch;
 use workflow::{
     handle_changes, handle_checkpoint, handle_clear, handle_cost, handle_diff, handle_discard,
     handle_status, handle_undo, handle_usage,
