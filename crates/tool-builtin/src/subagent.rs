@@ -18,7 +18,7 @@ impl Tool for Subagent {
     }
 
     fn description(&self) -> &'static str {
-        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (general|explore|scout|reviewer), 'task' (the prompt), 'mode' (inline|cross_process), and optional 'bg' (true to run in background). The sub-agent shares recent conversation context and returns results. Background sub-agents return a tracking ID."
+        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (general|explore|scout|reviewer|tester|architect), 'task' (the prompt), 'mode' (inline|cross_process), and optional 'bg' (true to run in background). The sub-agent shares recent conversation context and returns results. Background sub-agents return a tracking ID."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -27,8 +27,8 @@ impl Tool for Subagent {
             "properties": {
                 "role": {
                     "type": "string",
-                    "enum": ["general", "explore", "scout", "reviewer"],
-                    "description": "Sub-agent role: explore (survey codebase), scout (quick pattern scan), reviewer (code review), general (default)"
+                    "enum": ["general", "explore", "scout", "reviewer", "tester", "architect"],
+                    "description": "Sub-agent role: explore (survey codebase), scout (quick pattern scan), reviewer (code review), tester (write tests), architect (architecture review), general (default)"
                 },
                 "task": {
                     "type": "string",
