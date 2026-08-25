@@ -604,3 +604,33 @@ fn migrate_add_column_propagates_unexpected_error() {
     assert!(error.contains("ghost"));
     assert!(error.contains("no such table"));
 }
+
+#[test]
+fn pending_turn_roundtrip_and_clear() {
+    let _db = temp_db();
+    assert!(pending_turn("s-pending-1").unwrap().is_none());
+    mark_turn_pending("s-pending-1", "fix the bug", "2026-08-25T00:00:00+08:00").unwrap();
+    let (input, started_at) = pending_turn("s-pending-1")
+        .unwrap()
+        .expect("pending must exist");
+    assert_eq!(input, "fix the bug");
+    assert_eq!(started_at, "2026-08-25T00:00:00+08:00");
+    // 同会话新 turn 覆盖旧标记。
+    mark_turn_pending("s-pending-1", "second attempt", "2026-08-25T00:01:00+08:00").unwrap();
+    let (input, _) = pending_turn("s-pending-1")
+        .unwrap()
+        .expect("overwritten pending");
+    assert_eq!(input, "second attempt");
+    // clear 后消失。
+    clear_turn_pending("s-pending-1").unwrap();
+    assert!(pending_turn("s-pending-1").unwrap().is_none());
+}
+
+#[test]
+fn pending_turn_is_scoped_per_session() {
+    let _db = temp_db();
+    mark_turn_pending("s-a", "task a", "now").unwrap();
+    assert!(pending_turn("s-b").unwrap().is_none());
+    clear_turn_pending("s-b").unwrap(); // 清不存在的会话是 no-op
+    assert!(pending_turn("s-a").unwrap().is_some());
+}
