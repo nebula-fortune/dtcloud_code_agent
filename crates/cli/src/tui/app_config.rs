@@ -28,6 +28,7 @@ pub(crate) fn build_background_agent(
         quota: (*quota_config).clone(),
         // 后台 distill agent 无 config 在作用域；guardian 默认关闭（非交互场景）。
         guardian: Default::default(),
+        verify: Default::default(),
     };
     dtcloud_code_core::agent::Agent::new(provider, registry, cfg).with_quota_log(quota_log)
 }

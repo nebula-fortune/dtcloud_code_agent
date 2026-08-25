@@ -12,7 +12,7 @@ mod atomic;
 pub mod base64;
 mod env;
 mod image;
-mod paths;
+pub mod paths;
 mod redact;
 
 pub use atomic::{atomic_write, atomic_write_with_mode};

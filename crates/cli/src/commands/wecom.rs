@@ -36,6 +36,7 @@ impl AgentFactory for WecomAgentFactory {
             auto_mode: self.auto_mode,
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
+            verify: Default::default(),
         };
         // 与 feishu/serve 入口一致：权限 gate（非交互，ask 一律拒绝）
         // + 文件沙箱 + 网络沙箱 + subagent 能力 + webhooks 通知。

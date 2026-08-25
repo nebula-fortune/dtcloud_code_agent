@@ -18,6 +18,7 @@ pub mod capabilities;
 pub mod capability_log;
 pub mod capability_probe;
 pub mod capability_router;
+pub mod checkpoint;
 pub mod compaction;
 pub mod coordinator;
 pub mod distill;
