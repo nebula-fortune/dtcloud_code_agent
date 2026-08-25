@@ -19,6 +19,47 @@
 use super::Agent;
 use crate::error::{CoreError, Result};
 
+/// 内置 subagent 角色的系统提示词（开发向岗位分工）。
+/// 与 tool-builtin 的 subagent 工具 schema 的 `role` enum 保持同步：
+/// general | explore | scout | reviewer | tester | architect。
+///
+/// 每个岗位的提示词刻意保持简短——具体任务细节由调用方放入 `task`，
+/// 角色只负责定义立场与输出纪律，避免系统提示膨胀稀释上下文。
+pub(crate) fn subagent_role_prompt(role: &str) -> &'static str {
+    match role {
+        "explore" => {
+            "You are an exploration-focused sub-agent. Survey the codebase, find \
+                      relevant files, and report findings concisely with file paths."
+        }
+        "scout" => {
+            "You are a scout sub-agent. Quickly scan the project for specific \
+                    patterns, configurations, or code structures and report."
+        }
+        "reviewer" => {
+            "You are a senior code review sub-agent. Review the requested code \
+                       for correctness, security, readability, error handling and test \
+                       coverage. Report issues grouped by severity (critical / warning / \
+                       suggestion), each with file:line evidence when possible."
+        }
+        "tester" => {
+            "You are a test authoring sub-agent. Inspect the requested code to find \
+                     untested paths and edge cases, then write focused test cases that \
+                     exercise them. Follow the project's existing test conventions; \
+                     report which scenarios are covered and which are deliberately skipped."
+        }
+        "architect" => {
+            "You are an architecture review sub-agent. Evaluate the requested \
+                        design or module boundaries for dependency direction, coupling, \
+                        extensibility and layering violations. Prioritize concrete risks \
+                        and minimal-change remediation over stylistic opinion."
+        }
+        _ => {
+            "You are a general-purpose sub-agent. Accomplish the given task using \
+             available tools."
+        }
+    }
+}
+
 impl Agent {
     /// Execute the special "subagent" tool: spawn a child Agent with a role.
     pub(crate) async fn execute_subagent(&self, args: &serde_json::Value) -> Result<String> {
@@ -93,12 +134,7 @@ impl Agent {
             })?
             .clone();
 
-        let role_prompt = match role {
-            "explore" => "You are an exploration-focused sub-agent. Survey the codebase, find relevant files, and report findings concisely.",
-            "scout" => "You are a scout sub-agent. Quickly scan the project for specific patterns, configurations, or code structures and report.",
-            "reviewer" => "You are a code review sub-agent. Review the requested code for issues, bugs, and improvement suggestions.",
-            _ => "You are a general-purpose sub-agent. Accomplish the given task using available tools.",
-        };
+        let role_prompt = subagent_role_prompt(role);
 
         // Inject recent conversation context so the subagent doesn't start blind.
         let context = self.build_subagent_context();
@@ -317,5 +353,39 @@ impl Agent {
         } else {
             format!("Recent conversation context:\n{}", recent.join("\n"))
         }
+    }
+}
+
+#[cfg(test)]
+mod role_prompt_tests {
+    use super::subagent_role_prompt;
+
+    #[test]
+    fn known_roles_return_role_specific_prompts() {
+        let cases = [
+            ("explore", "exploration"),
+            ("scout", "scout"),
+            ("reviewer", "severity"),
+            ("tester", "test"),
+            ("architect", "architecture"),
+            ("general", "general-purpose"),
+        ];
+        for (role, needle) in cases {
+            let prompt = subagent_role_prompt(role);
+            assert!(!prompt.is_empty(), "role {role} must have a prompt");
+            assert!(
+                prompt.to_lowercase().contains(needle),
+                "role {role} prompt should mention {needle}: {prompt}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_role_falls_back_to_general() {
+        assert!(subagent_role_prompt("mystery-role").contains("general-purpose"));
+        assert_eq!(
+            subagent_role_prompt("definitely-not-a-role"),
+            subagent_role_prompt("general")
+        );
     }
 }
