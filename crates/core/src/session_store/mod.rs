@@ -148,7 +148,12 @@ fn init_db(conn: &rusqlite::Connection) -> Result<(), String> {
             is_error    INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (session_id, seq)
         );
-        CREATE INDEX IF NOT EXISTS idx_archived_session ON archived_messages(session_id);",
+        CREATE INDEX IF NOT EXISTS idx_archived_session ON archived_messages(session_id);
+        CREATE TABLE IF NOT EXISTS pending_turns (
+            session_id TEXT PRIMARY KEY,
+            input      TEXT NOT NULL,
+            started_at TEXT NOT NULL
+        );",
     )
     .map_err(|e| format!("init schema failed: {e}"))?;
     // Verify WAL actually took effect. `PRAGMA journal_mode` returns the
@@ -432,6 +437,54 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
     })
     .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(())
+}
+
+/// 记录一个正在执行的 turn（会话级，INSERT OR REPLACE——同一会话的新 turn
+/// 覆盖旧的 pending 标记）。turn 被中断/取消时**不**清除，供恢复时提示
+/// “上一轮可能已执行部分操作”。正常完成的 turn 由调用方 `clear_turn_pending`。
+pub fn mark_turn_pending(id: &str, input: &str, started_at: &str) -> std::io::Result<()> {
+    with_db(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO pending_turns (session_id, input, started_at)
+             VALUES (?1, ?2, ?3)",
+            rusqlite::params![id, input, started_at],
+        )?;
+        Ok(())
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(())
+}
+
+/// 清除 pending 标记（turn 正常完成时调用）。
+pub fn clear_turn_pending(id: &str) -> std::io::Result<()> {
+    with_db(|conn| {
+        conn.execute(
+            "DELETE FROM pending_turns WHERE session_id = ?1",
+            rusqlite::params![id],
+        )?;
+        Ok(())
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(())
+}
+
+/// 读取 pending turn（输入 + 开始时间），无则 None。
+/// 返回 `(input, started_at)`。
+pub fn pending_turn(id: &str) -> std::io::Result<Option<(String, String)>> {
+    let row: Option<(String, String)> = with_db(|conn| {
+        let result = conn.query_row(
+            "SELECT input, started_at FROM pending_turns WHERE session_id = ?1",
+            rusqlite::params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        );
+        match result {
+            Ok(v) => Ok(Some(v)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e),
+        }
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(row)
 }
 
 /// Append a batch of `(session_id, message, model)` tuples in a single SQLite

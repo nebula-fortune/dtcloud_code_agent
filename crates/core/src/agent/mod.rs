@@ -262,6 +262,21 @@ impl Agent {
         );
     }
 
+    /// turn 正常完成时清除 pending 标记（中断/取消时不清，供恢复提示）。
+    async fn clear_turn_pending(&self) {
+        if self.config.session_id.is_empty() {
+            return;
+        }
+        let session_id = self.config.session_id.clone();
+        if let Err(e) = tokio::task::spawn_blocking(move || {
+            crate::session_store::clear_turn_pending(&session_id)
+        })
+        .await
+        {
+            tracing::warn!(error = %e, "clear_turn_pending join failed");
+        }
+    }
+
     /// Reject a tool call with a synthetic error ToolResult.
     ///
     /// Shared by the loop-guard, skill-ACL, and PreToolUse-hook block paths:

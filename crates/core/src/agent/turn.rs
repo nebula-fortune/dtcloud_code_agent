@@ -119,6 +119,22 @@ impl Agent {
         }
         let mut step = 0u32;
 
+        // ── 记录 pending turn（中断/取消后供恢复提示）──
+        // 低频单条 SQLite upsert，spawn_blocking 隔离异步 worker；
+        // 写失败只 warn（不影响 turn 主流程）。
+        if !self.config.session_id.is_empty() {
+            let session_id = self.config.session_id.clone();
+            let input_snapshot = input.chars().take(200).collect::<String>();
+            let started_at = chrono::Utc::now().to_rfc3339();
+            if let Err(e) = tokio::task::spawn_blocking(move || {
+                crate::session_store::mark_turn_pending(&session_id, &input_snapshot, &started_at)
+            })
+            .await
+            {
+                tracing::warn!(error = %e, "mark_turn_pending join failed");
+            }
+        }
+
         loop {
             if self.cancel.is_cancelled() {
                 return Err(CoreError::Cancelled);
@@ -383,6 +399,7 @@ impl Agent {
                                 ),
                             );
                             self.emit(StreamEvent::Done);
+                            self.clear_turn_pending().await;
                             return Ok(());
                         }
                         // NO (or unparseable): model should keep working. Clear
@@ -417,6 +434,7 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                     ),
                 );
                 self.emit(StreamEvent::Done);
+                self.clear_turn_pending().await;
                 return Ok(());
             }
 

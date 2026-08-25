@@ -161,6 +161,36 @@ pub(super) async fn handle_resume(id: &str, ctx: &SlashCtx<'_>) -> SlashCommandR
                 "\x1b[36m已切换到会话 {}（历史将按需载入）。\x1b[0m",
                 id.chars().take(16).collect::<String>()
             );
+            // ── turn 级恢复提示 ──
+            // 若该会话有未完成的 turn（中断/取消留下的 pending 标记），
+            // 注入一条持久化 user 消息：模型恢复后先检查现状再决定继续。
+            let id_owned = id.to_string();
+            let pending = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::session_store::pending_turn(&id_owned)
+            })
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+            .unwrap_or(None);
+            if let Some((input, started_at)) = pending {
+                match ctx.state.fg_agent().await {
+                    Ok(agent) => {
+                        let mut agent = agent.lock().await;
+                        // 历史未载入时先拉取，保证注入消息落在真实会话末尾。
+                        if agent.session().messages().len() <= 1 {
+                            let _ = agent.restore_session();
+                        }
+                        let note = format!(
+                            "[SYSTEM: 上一个 turn（开始于 {started_at}，输入：{input}）\
+                             未完成（进程中断/取消），可能已执行部分工具调用。\
+                             请先检查当前工作区与对话状态：改动若已部分生效，\
+                             确认现状后继续；如有疑问，询问用户是否重试原任务。]"
+                        );
+                        agent.push_user_message(dtcloud_code_core::message::Message::user(&note));
+                        eprintln!("\x1b[33m注意：该会话有未完成的 turn，已注入恢复提示。\x1b[0m");
+                    }
+                    Err(e) => eprintln!("\x1b[31m恢复提示注入失败: {e}\x1b[0m"),
+                }
+            }
         }
         Err(e) => eprintln!("\x1b[31m恢复会话失败: {e}\x1b[0m"),
     }
