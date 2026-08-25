@@ -385,9 +385,14 @@ mod tests {
         // The worktree shows up in `git worktree list`.
         // Windows 下 git 输出正斜杠路径，统一分隔符后再比较。
         let list = run_git(&repo.0, &["worktree", "list"]);
-        let wt_path = wt.path().to_string_lossy().replace('\\', "/");
+        let list_norm = list.replace('\\', "/").to_lowercase();
+        let wt_path = wt
+            .path()
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase();
         assert!(
-            list.contains(&wt_path),
+            list_norm.contains(&wt_path),
             "worktree list must contain {wt_path}, got: {list}"
         );
         // Clean up explicitly so the TempDir drop doesn't race with git locks.

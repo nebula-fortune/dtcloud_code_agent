@@ -16,6 +16,7 @@ fn make_agent(max_subagent_depth: u32, current_depth: u32) -> Agent {
         auto_mode: false,
         quota: Default::default(),
         guardian: Default::default(),
+        verify: Default::default(),
     };
     let mut agent = Agent::new(provider, registry, config).with_subagent_capability(
         Arc::new(MockProvider::new("mock", "mock-model")),

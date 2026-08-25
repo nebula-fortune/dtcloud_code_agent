@@ -281,6 +281,7 @@ mod tests {
                 auto_mode: false,
                 quota: Default::default(),
                 guardian: Default::default(),
+                verify: Default::default(),
             };
             Ok(Agent::new(provider, registry, config))
         }

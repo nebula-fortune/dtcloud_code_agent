@@ -676,6 +676,56 @@ impl Agent {
         self.verify_injected = true;
     }
 
+    /// 当前 turn 可用的系统验证命令：显式配置优先，否则按工作区推断。
+    /// 推断基于进程当前工作目录（与 bash 工具一致，change_dir 切换后即生效）。
+    fn current_verify_command(&self) -> Option<String> {
+        if !self.config.verify.commands.is_empty() {
+            return Some(self.config.verify.commands.join(" && "));
+        }
+        let cwd = std::env::current_dir().ok()?;
+        crate::system_verify::infer_verify_command(&cwd)
+    }
+
+    /// 把系统验证结果注入会话（transient，不持久化，同 verify nudge）。
+    /// 失败时输出尾部回灌给模型驱动修复；通过时让模型收尾总结。
+    fn inject_verify_result(&mut self, passed: bool, command: &str, tail: &str) {
+        let msg = if passed {
+            format!(
+                "[SYSTEM: Automated verification PASSED (`{command}`). \
+                 Summarize the result for the user and finish.]"
+            )
+        } else {
+            let tail = if tail.trim().is_empty() {
+                "(no output)".to_string()
+            } else {
+                tail.trim().to_string()
+            };
+            format!(
+                "[SYSTEM: Automated verification FAILED (`{command}`). \
+                 Output (truncated):\n{tail}\n\
+                 Fix the errors, then continue. Verification will re-run \
+                 automatically when you finish — do not claim success until \
+                 it passes.]"
+            )
+        };
+        tracing::info!(passed, command = %command, "system verify result injected");
+        // transient steering message，仅对下一轮 LLM 可见（对标 nudge 不落库）。
+        self.session.push(Message::user(&msg));
+    }
+
+    /// 达到验证轮次上限后注入"停止修复、如实报告"指令（每 turn 只注一次）。
+    fn inject_verify_give_up(&mut self) {
+        let rounds = self.config.verify.max_rounds;
+        let msg = format!(
+            "[SYSTEM: Automated verification is still failing after {rounds} \
+             attempts. Stop fixing now and clearly report the failure to the \
+             user — do not claim the task is complete.]"
+        );
+        tracing::warn!(rounds, "system verify gave up after max rounds");
+        self.session.push(Message::user(&msg));
+        self.verify_giveup_injected = true;
+    }
+
     /// Files edited during the current turn (tracked for the turn-end verify
     /// nudge). Cleared at every user-message boundary.
     pub fn files_edited_this_turn(&self) -> &[String] {
