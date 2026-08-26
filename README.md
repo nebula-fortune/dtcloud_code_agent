@@ -157,6 +157,18 @@ deny  = ["Bash(rm:*)", "Bash(git push:*)"]
 allow = []
 ```
 
+**验证闭环（默认开启）**：模型改完文件准备收尾时，系统会代跑验证命令并
+自动修复——命令按工作区推断（`Cargo.toml` → `cargo check --workspace`；
+`package.json` 含 `typecheck`/`check` 脚本 → 对应 `npm run`），失败回灌
+输出驱动修复（默认最多 3 轮），通过后才收尾总结。当前 `verify.commands`
+等自定义项仅在代码层可配（`AgentConfig.verify`），尚未映射到本 TOML。
+
+**/checkpoint（任务级恢复点）**：`/checkpoint new <摘要>` 打一个恢复点，
+`/checkpoint list` 查看，`/checkpoint restore <id>` 回滚（丢弃其后提交，
+跨多步，区别于 `/undo` 的单步回滚）。**/watch <命令>**：监听工作区文件
+变更，去抖后自动执行命令（如 `/watch cargo test`），`/watch off` 停止。
+
+
 Resolution order: **flag > `./dtcloud-code.toml` > `~/.dtcloud-code/config.toml` > built-in defaults**.
 
 Optional `[agent]` section (controls truncation + subagent depth):
@@ -373,6 +385,12 @@ cargo test --workspace     # run tests
 cargo build --release      # release binary (7MB)
 cargo clippy --workspace   # lint
 ```
+
+**Windows 开发环境要求**：Rust 单测中的 hook/skills 相关用例依赖真实
+`bash`（不是 WindowsApps 的 WSL 存根）——需要 **Git Bash 在 PATH** 中
+（通常为 `C:\Program Files\Git\usr\bin` 或 `d:\Program Files\Git\usr\bin`）。
+缺失时 `cargo test` 会出现一批 `bash: program not found` 类失败，属环境
+问题而非代码问题。
 
 End-to-end tests live in `e2e/` (`npm run test:e2e`, Playwright). The
 screenshot baselines (`e2e/*-snapshots/`) are generated on Linux only —
