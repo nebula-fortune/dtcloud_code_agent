@@ -379,14 +379,13 @@ pub fn new_session_id() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = dur.as_secs();
-    let nanos = dur.subsec_nanos() as u64;
     let seq = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
-    // Combine nanos and seq with a bit-mix to spread values across the
-    // 32-bit suffix space. XOR alone can collide when nanos and seq happen
-    // to match (e.g. nanos=100, seq=0 → 100; seq=100 → 0). The mix below
-    // is invertible so uniqueness is preserved modulo the suffix width.
-    let mixed = (nanos.wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ seq;
-    let suffix = mixed & 0xFFFF_FFFF;
+    // 32 位 suffix = 进程号（高 16 位）| 全局单调序号（低 16 位）。
+    // - 同进程同秒：低 16 位 seq 单调 → 唯一（同一秒内 65535 个新会话内安全）。
+    // - 跨进程：高 16 位 pid 区分，即使同秒同 seq 也不撞。
+    // 历史实现用 nanos 混合，在"同秒大量生成"（如测试循环）时因 32 位
+    // 截断 + 时钟精度问题存在生日悖论碰撞；seq 单调从根上消除同进程碰撞。
+    let suffix = ((std::process::id() as u64 & 0xFFFF) << 16) | (seq & 0xFFFF);
     format!("{secs}-{suffix:08x}")
 }
 
