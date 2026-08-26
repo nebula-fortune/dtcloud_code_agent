@@ -472,6 +472,24 @@ impl Agent {
             Vec::new()
         };
 
+        // ── 并行写入冲突锁 ──
+        // 非只读工具且确有待写路径时，执行前获取进程内文件锁；已被其他
+        // 会话/任务占用的文件直接返回冲突错误（模型可见，可协调重试）。
+        // RAII guard 在函数返回（含取消/错误）时自动释放。
+        let _lock_guard = if !write_paths.is_empty() {
+            let owner = self.config.session_id.clone();
+            match crate::file_locks::LockGuard::acquire(
+                crate::file_locks::global(),
+                &owner,
+                write_paths.clone(),
+            ) {
+                Ok(guard) => Some(guard),
+                Err(conflict) => return Err(CoreError::ToolError(conflict)),
+            }
+        } else {
+            None
+        };
+
         let result = tokio::select! {
             result = tool.execute(args) => result,
             () = self.cancel.cancelled() => return Err(CoreError::Cancelled),
