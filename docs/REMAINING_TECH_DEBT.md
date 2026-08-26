@@ -282,3 +282,20 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   取消键暂不支持。
 - turn 期间输入的文字按键会被丢弃（改动前是堆在通道里 turn 后回放成新输入，
   该行为本就未定义；如需保留输入需另做输入缓冲设计）。
+
+## 8. 2026-08-25 审查轮（browser/verify/checkpoint/watch/turn-resume）遗留项
+
+- **browser 工具 SSRF 覆盖缺口**：`browser_tool.rs` 的 URL 校验只拒绝
+  scheme 白名单外的协议与**字面量**内网/回环地址（localhost、127.0.0.0/8、
+  10/8、172.16/12、192.168/16、169.254/16、::1、fc00::/7）。主机名经 DNS
+  解析指向内网 IP 的场景未覆盖——`web_http`（tool-codegraph）有完整 SSRF
+  防护（DNS 解析 + 逐跳校验），browser 侧为控制依赖面暂未接入；后续可下沉
+  `validate_url_ssrf` 供两侧复用。
+- **VerifyConfig 未暴露为 TOML 配置**：系统级验证闭环默认开启并按工作区
+  自动推断命令（Cargo.toml → cargo check；package.json → typecheck/check），
+  但 `verify.commands / max_rounds / timeout_secs` 只在代码层可配（AgentConfig
+  builder），尚未映射到 `dtcloud-code.toml`。需要自定义验证命令的项目只能改码。
+- **/checkpoint、/watch 为 CLI 专用命令**：未加入 slash_catalog（遵循"各端
+  只展示可用命令"原则）；serve/WebUI 如需同能力需另行接线。
+- **turn 恢复目前仅覆盖 REPL `/resume`**：serve 多会话场景的"中断 turn
+  提示"依赖各宿主自行读取 `pending_turn`，尚未统一接入 serve 恢复流程。
