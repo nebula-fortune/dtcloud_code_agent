@@ -252,6 +252,7 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
         auto_mode: false,
         quota: Default::default(),
         guardian: Default::default(),
+        verify: Default::default(),
     };
 
     let (tx, mut rx) =
