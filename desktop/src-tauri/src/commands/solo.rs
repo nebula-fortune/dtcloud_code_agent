@@ -91,6 +91,7 @@ async fn run_solo_planning(
         auto_mode: false,
         quota: Default::default(),
         guardian: Default::default(),
+        verify: Default::default(),
     };
 
     // 创建事件 channel

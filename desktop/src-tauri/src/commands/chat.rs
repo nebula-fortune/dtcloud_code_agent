@@ -362,6 +362,7 @@ pub async fn chat_send(
         auto_mode: false,
         quota: Default::default(),
         guardian: Default::default(),
+        verify: Default::default(),
     };
 
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)

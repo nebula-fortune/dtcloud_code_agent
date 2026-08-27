@@ -83,6 +83,7 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
             auto_mode: false,
             quota: Default::default(),
             guardian: Default::default(),
+            verify: Default::default(),
         };
 
         let (tx, mut rx) =
