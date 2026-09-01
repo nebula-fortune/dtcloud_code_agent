@@ -4,6 +4,9 @@
 > §2 session_id 竞态、§3 同步阻塞 sweep）已全部完成**（§1/§3：2026-07-17；§2 残留于 2026-08-01 彻底清零）。
 > 下面保留各项的完成记录 + 仍待处理的低优先级后续（多为人工验证项或需外部联调的增强）。
 > 详见各节内的 ✅ 标记与「残留/后续」说明。
+>
+> 剩余大项（跨端能力对齐、e2e 补齐、巨型文件拆分等）已排期至
+> [docs/plans/tech_debt_batch2_schedule.md](plans/tech_debt_batch2_schedule.md)。
 
 ## 1. ~~`tokio::Mutex<Agent>` 跨整轮持锁~~ — ✅ 全部解决（`/compact` 解冻 + SessionManager 全运行时接线 P1-P4）
 
