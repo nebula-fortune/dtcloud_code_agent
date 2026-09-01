@@ -88,6 +88,8 @@ fn init_dtcloud(force: bool) -> anyhow::Result<()> {
     eprintln!("   • 检测/克隆 DTCloud 框架（https://gitee.com/dtcloud360/dtcloud.git）");
     eprintln!("   • 检测/克隆企业级 AI 开发规范");
     eprintln!("   • 设置 Python 虚拟环境并安装依赖");
+    // 内含 git clone / 系统包安装（可能 30s+），放 spawn_blocking 避免阻塞 executor。
+    // 本函数由同步 `init` 调用（无 executor），保持同步执行即可。
     let dtcloud_ready = dtcloud_code_core::dtcloud::ensure_dtcloud_environment()
         .map_err(|e| anyhow::anyhow!("DTCloud 环境准备失败: {e}"))?;
 

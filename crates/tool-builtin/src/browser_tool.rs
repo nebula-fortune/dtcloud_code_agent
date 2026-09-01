@@ -11,10 +11,9 @@
 //! 用 `tokio-tungstenite`（default-features=false + connect，无 TLS 依赖）。
 //!
 //! 安全：
-//! - URL 仅允许 http/https scheme，并拒绝字面内网/回环地址（localhost、
-//!   127.0.0.0/8、10/8、172.16/12、192.168/16、169.254/16、::1、fc00::/7）。
-//!   主机名经 DNS 解析指向内网的场景未覆盖（与 web_http 的完整 SSRF 防护
-//!   有差距，登记为技术债，见 docs/REMAINING_TECH_DEBT.md 对应条目）。
+//! - URL 仅允许 http/https scheme，并做完整 SSRF 校验（IP 字面量内网/回环
+//!   拒绝 + DNS 解析指向内网拒绝），与 web_fetch/web_http 共用
+//!   `dtcloud_code_core::ssrf::validate_url_ssrf`。
 //! - 工具只读（不写工作区文件，截图存系统临时目录并返回路径）。
 //! - 浏览器进程用完即 kill，user-data-dir 用系统临时目录，随 temp 清理。
 
@@ -65,37 +64,12 @@ pub(crate) fn find_browser() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// 轻量 URL 校验：scheme + 字面内网/回环拒绝（见模块注释的安全说明）。
-fn validate_browser_url(raw: &str) -> CdpResult<reqwest::Url> {
-    let url = reqwest::Url::parse(raw)
-        .map_err(|e| format!("browser: URL 无法解析（{e}），仅支持 http/https 地址"))?;
-    if url.scheme() != "http" && url.scheme() != "https" {
-        return Err(format!(
-            "browser: 仅支持 http/https 地址（收到 scheme: {}）",
-            url.scheme()
-        ));
-    }
-    if let Some(host) = url.host_str() {
-        let host_lower = host.to_lowercase();
-        let blocked = host_lower == "localhost"
-            || host_lower.starts_with("127.")
-            || host_lower.starts_with("10.")
-            || host_lower.starts_with("192.168.")
-            || host_lower.starts_with("169.254.")
-            || host_lower.starts_with("172.")
-                && host_lower
-                    .split('.')
-                    .nth(1)
-                    .and_then(|octet| octet.parse::<u8>().ok())
-                    .is_some_and(|o| (16..=31).contains(&o))
-            || host_lower == "::1"
-            || host_lower.starts_with("fc")
-            || host_lower.starts_with("fd");
-        if blocked {
-            return Err(format!("browser: 拒绝访问内网/回环地址（{host}）"));
-        }
-    }
-    Ok(url)
+/// URL 校验：scheme + 完整 SSRF 防护（IP 字面量拒绝 + DNS 解析指向内网拒绝），
+/// 与 web_fetch/web_http 共用 [`dtcloud_code_core::ssrf::validate_url_ssrf`]。
+async fn validate_browser_url(raw: &str) -> CdpResult<reqwest::Url> {
+    dtcloud_code_core::ssrf::validate_url_ssrf(raw)
+        .await
+        .map_err(|e| format!("browser: {e}"))
 }
 
 /// CDP WebSocket 会话：按消息 id 匹配响应，事件消息丢弃。
@@ -345,7 +319,9 @@ impl Tool for Browser {
         let args: BrowserArgs = serde_json::from_value(input)
             .map_err(|e| CoreError::ToolError(format!("browser: 参数解析失败（{e}）")))?;
 
-        let url = validate_browser_url(&args.url).map_err(CoreError::ToolError)?;
+        let url = validate_browser_url(&args.url)
+            .await
+            .map_err(CoreError::ToolError)?;
 
         let browser = find_browser().ok_or_else(|| {
             CoreError::ToolError(
@@ -472,8 +448,8 @@ async fn run_browser_flow(
 mod tests {
     use super::*;
 
-    #[test]
-    fn validate_rejects_internal_addresses() {
+    #[tokio::test]
+    async fn validate_rejects_internal_addresses() {
         for bad in [
             "http://localhost:8000/",
             "http://127.0.0.1:9000/x",
@@ -484,14 +460,20 @@ mod tests {
             "data:text/html,hi",
             "http://172.16.3.4/",
         ] {
-            assert!(validate_browser_url(bad).is_err(), "must reject {bad}");
+            assert!(
+                validate_browser_url(bad).await.is_err(),
+                "must reject {bad}"
+            );
         }
     }
 
-    #[test]
-    fn validate_accepts_public_https() {
-        let url = validate_browser_url("https://example.com/path?q=1").unwrap();
-        assert_eq!(url.host_str(), Some("example.com"));
+    #[tokio::test]
+    async fn validate_accepts_public_https() {
+        // 用公网 IP 字面量，避免依赖 DNS 的离线 flaky。
+        let url = validate_browser_url("https://8.8.8.8/path?q=1")
+            .await
+            .unwrap();
+        assert_eq!(url.host_str(), Some("8.8.8.8"));
     }
 
     /// 真实环境冒烟：驱动本机 headless 浏览器打开 example.com 并提取文本。

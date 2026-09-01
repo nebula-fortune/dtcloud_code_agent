@@ -160,8 +160,8 @@ allow = []
 **验证闭环（默认开启）**：模型改完文件准备收尾时，系统会代跑验证命令并
 自动修复——命令按工作区推断（`Cargo.toml` → `cargo check --workspace`；
 `package.json` 含 `typecheck`/`check` 脚本 → 对应 `npm run`），失败回灌
-输出驱动修复（默认最多 3 轮），通过后才收尾总结。当前 `verify.commands`
-等自定义项仅在代码层可配（`AgentConfig.verify`），尚未映射到本 TOML。
+输出驱动修复（默认最多 3 轮），通过后才收尾总结。自定义项通过
+`dtcloud-code.toml` 的 `[verify]` 段配置（`enabled`/`max_rounds`/`timeout_secs`/`commands`）。
 
 **/checkpoint（任务级恢复点）**：`/checkpoint new <摘要>` 打一个恢复点，
 `/checkpoint list` 查看，`/checkpoint restore <id>` 回滚（丢弃其后提交，
@@ -248,7 +248,6 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 | `web_fetch` | Fetch URL → Markdown | ✅ |
 | `lsp_query` | LSP queries (definition/hover/references/call_hierarchy/diagnostic) | ✅ |
 | `repo_map` | Repo structure map (tree-sitter AST + PageRank + token budget) | ✅ |
-| `repo_map` | Repo outline via tree-sitter + PageRank (token-budgeted) | ✅ |
 | `lsp_query` | LSP stdio client: definition/hover/references/call_hierarchy/diagnostic | ✅ |
 
 ### Slash Commands (in `chat`)

@@ -21,7 +21,19 @@ pub(super) async fn handle_plugin_args(rest: &str) {
 }
 
 pub(super) async fn handle_plugin_install(url: &str) {
-    match dtcloud_code_core::plugin_install::install(url) {
+    // install 内含同步 git clone + fs 操作，放 spawn_blocking 避免阻塞 executor。
+    let url = url.to_string();
+    let install_result =
+        match tokio::task::spawn_blocking(move || dtcloud_code_core::plugin_install::install(&url))
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("[31mInstall task failed:[0m {e}");
+                return;
+            }
+        };
+    match install_result {
         Ok(_) => {
             eprintln!("技能和命令已加载到 ~/.dtcloud-code/，下次会话生效。");
             // HOME 无法解析时不拼路径（`unwrap_or_default` 会得到根路径

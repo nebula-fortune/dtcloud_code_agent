@@ -91,6 +91,53 @@ impl Default for AgentConfig {
     }
 }
 
+/// 系统级验证闭环（system verify）配置，来自 `dtcloud-code.toml` 的 `[verify]` 段。
+///
+/// 模型在一轮 turn 内编辑过文件、但未跑过成功的构建/验证命令就要结束时，
+/// 系统代替模型执行验证命令：失败则把输出回灌给模型继续修复，直至通过
+/// 或达到 `max_rounds` 上限。无可用验证命令（既未显式配置、也无法从工作区
+/// 推断）时，自动降级为提示式 verify nudge，行为与未启用时一致。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifyConfig {
+    /// 是否启用系统级验证。默认 true；无可用命令时无副作用。
+    #[serde(default = "default_verify_enabled")]
+    pub enabled: bool,
+    /// 最大验证-修复轮数。默认 3；达到上限后注入"报告失败"指令并结束。
+    #[serde(default = "default_verify_max_rounds")]
+    pub max_rounds: u32,
+    /// 单次验证命令超时秒数，超时视为失败。默认 180。
+    #[serde(default = "default_verify_timeout_secs")]
+    pub timeout_secs: u64,
+    /// 显式验证命令（每个元素一条完整 shell 命令行，多条按顺序串联执行，
+    /// 任一失败即停）。空 = 按工作区自动推断（Cargo.toml → `cargo check
+    /// --workspace`；package.json 含 typecheck/check 脚本时对应 npm run）。
+    #[serde(default)]
+    pub commands: Vec<String>,
+}
+
+fn default_verify_enabled() -> bool {
+    true
+}
+
+fn default_verify_max_rounds() -> u32 {
+    3
+}
+
+fn default_verify_timeout_secs() -> u64 {
+    180
+}
+
+impl Default for VerifyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_verify_enabled(),
+            max_rounds: default_verify_max_rounds(),
+            timeout_secs: default_verify_timeout_secs(),
+            commands: Vec::new(),
+        }
+    }
+}
+
 /// Guardian configuration (Codex `GuardianAssessment`): 执行 bash 前由模型
 /// 评估命令风险等级，达到阈值即阻止自动执行。
 #[derive(Debug, Clone, Serialize, Deserialize)]

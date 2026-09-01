@@ -79,6 +79,16 @@ deny_paths       = []           # explicit deny: no read AND no write in EVERY m
 # enabled  = false
 # block_at = "high"             # "high" = high+critical 阻止; "critical" = 仅 critical
 
+# 系统级验证闭环: 模型编辑过文件但未跑过成功的构建/验证就要收尾时，
+# 系统代替模型执行验证命令，失败则回灌输出继续修复，直至通过或达轮数上限。
+# commands 留空 = 按工作区自动推断（Cargo.toml → cargo check --workspace；
+# package.json 含 typecheck/check 脚本时对应 npm run）。
+# [verify]
+# enabled     = true
+# max_rounds  = 3               # 最大验证-修复轮数
+# timeout_secs = 180            # 单条验证命令超时
+# commands    = []              # 显式验证命令，如 ["cargo test --workspace"]
+
 # Hooks: shell commands fired on agent lifecycle events, configured via
 # ~/.dtcloud-code/hooks.json and/or <project>/.dtcloud-code/hooks.json:
 # {
