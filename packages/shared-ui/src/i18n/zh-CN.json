@@ -188,6 +188,11 @@
         "deleted": "✓ {{result}}",
         "deleteFailed": "删除模块失败: {{error}}"
       }
+    },
+    "pendingTurn": {
+      "title": "检测到未完成的任务（进程中断/取消），可注入恢复提示让模型先检查现状。",
+      "resume": "恢复",
+      "resuming": "恢复中…"
     }
   },
   "markdown": {

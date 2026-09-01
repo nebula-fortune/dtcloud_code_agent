@@ -646,3 +646,46 @@ describe("useChatCore streaming throttle", () => {
     await turn.catch(() => {});
   });
 });
+
+describe("pending turn resume", () => {
+  it("loads pending turn on mount and clears it after resume", async () => {
+    const transport = createMockTransport();
+    transport.loadPendingTurn = vi.fn().mockResolvedValue({ input: "修复登录", started_at: "2026-09-02T10:00:00Z" });
+    transport.resumeTurn = vi.fn().mockResolvedValue(true);
+    transport.loadHistory.mockResolvedValue([{ role: "user", content: "[SYSTEM: …]", id: "h1" }]);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+    await waitFor(() => {
+      expect(result.current.pendingTurn?.input).toBe("修复登录");
+    });
+    await act(async () => {
+      await result.current.resumePendingTurn();
+    });
+    expect(transport.resumeTurn).toHaveBeenCalledWith("s1");
+    expect(result.current.pendingTurn).toBeNull();
+    // 恢复后刷新历史以显示注入的恢复提示消息。
+    await waitFor(() => {
+      expect(result.current.messages.some((m) => m.content.includes("[SYSTEM:"))).toBe(true);
+    });
+  });
+
+  it("keeps the banner when resume returns false", async () => {
+    const transport = createMockTransport();
+    transport.loadPendingTurn = vi.fn().mockResolvedValue({ input: "x", started_at: "t" });
+    transport.resumeTurn = vi.fn().mockResolvedValue(false);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+    await waitFor(() => {
+      expect(result.current.pendingTurn).not.toBeNull();
+    });
+    await act(async () => {
+      await result.current.resumePendingTurn();
+    });
+    expect(result.current.pendingTurn).not.toBeNull();
+  });
+
+  it("stays null when transport lacks pending support", async () => {
+    const transport = createMockTransport();
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+    expect(result.current.pendingTurn).toBeNull();
+    expect(transport.loadPendingTurn).toBeUndefined();
+  });
+});

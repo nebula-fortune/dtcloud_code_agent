@@ -485,6 +485,15 @@ pub fn pending_turn(id: &str) -> std::io::Result<Option<(String, String)>> {
     .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(row)
 }
+/// 未完成 turn 的恢复提示文案（REPL /resume、serve /api/chat/resume、
+/// desktop chat_resume_turn 三端共用）：注入为持久化 user 消息，模型
+/// 恢复后先检查现状再决定继续。
+#[must_use]
+pub fn resume_note(input: &str, started_at: &str) -> String {
+    format!(
+        "[SYSTEM: 上一个 turn（开始于 {started_at}，输入：{input}）未完成（进程中断/取消），可能已执行部分工具调用。请先检查当前工作区与对话状态：改动若已部分生效，确认现状后继续；如有疑问，询问用户是否重试原任务。]"
+    )
+}
 
 /// Append a batch of `(session_id, message, model)` tuples in a single SQLite
 /// transaction. The caller must pre-group by session id (the batch writer

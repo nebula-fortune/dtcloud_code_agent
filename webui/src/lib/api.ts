@@ -203,6 +203,27 @@ export async function* streamChat(
   }
 }
 
+/** 查询当前会话是否有未完成的 turn（中断/取消留下的 pending 标记）。 */
+export async function fetchPendingTurn(
+  sessionId: string,
+): Promise<{ input: string; started_at: string } | null> {
+  const res = await fetch("/api/chat/pending", { headers: { [SESSION_HEADER]: sessionId } });
+  if (!res.ok) throw new Error(`pending turn: HTTP ${res.status}`);
+  const data = (await res.json()) as { pending?: { input: string; started_at: string } | null };
+  return data.pending ?? null;
+}
+
+/** 注入与 REPL /resume 等价的恢复提示消息；返回是否确实注入。 */
+export async function resumeTurn(sessionId: string): Promise<boolean> {
+  const res = await fetch("/api/chat/resume", {
+    method: "POST",
+    headers: { [SESSION_HEADER]: sessionId },
+  });
+  if (!res.ok) throw new Error(`resume turn: HTTP ${res.status}`);
+  const data = (await res.json().catch(() => ({}))) as { resumed?: boolean };
+  return data.resumed === true;
+}
+
 export async function cancelChat(sessionId: string): Promise<void> {
   await fetch("/api/chat/cancel", {
     method: "POST",

@@ -5,6 +5,7 @@ import type { Message, ToolAnnotation } from "../../types/chat";
 import type { TurnStatus, TurnSummary } from "../../types/turn";
 import { Icon } from "../Icons";
 import { MessageBubble } from "./MessageBubble";
+import { PendingTurnBanner } from "./PendingTurnBanner";
 
 /** desktop 变更视图类型；webui 不使用。 */
 export type ChangeView = "diff" | "review" | "git";
@@ -24,6 +25,10 @@ export interface ChatPanelChatState {
   pendingQueue: string[];
   removeFromQueue: (index: number) => void;
   retryLastTurn: () => void;
+  /** 未完成 turn 的恢复提示（有 pending 标记且传输层支持时非空）。 */
+  pendingTurn?: import("../../types/chat").PendingTurnInfo | null;
+  /** 注入恢复提示消息（REPL /resume 等价物）。 */
+  resumePendingTurn?: () => Promise<void>;
 }
 
 /** 透传给每条 MessageBubble 的端差异 props（webui 注入分支能力）。 */
@@ -218,6 +223,12 @@ export function ChatPanel({
     <div className="flex flex-col flex-1 min-h-0 h-full">
       {toolbar}
       {banner}
+      {chat.pendingTurn && chat.resumePendingTurn ? (
+        <PendingTurnBanner
+          pendingTurn={chat.pendingTurn}
+          onResume={chat.resumePendingTurn}
+        />
+      ) : null}
 
       <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" aria-live="polite" role="log">
         {hiddenBefore > 0 && (

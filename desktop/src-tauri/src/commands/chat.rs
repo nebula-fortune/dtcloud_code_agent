@@ -476,6 +476,57 @@ pub async fn chat_cancel(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// 未完成 turn 查询：桌面端会话 id 在 AppState（隐式单会话），直接查
+/// session_store 的 pending 标记（进程中断/取消留下）。
+#[tauri::command]
+pub async fn chat_pending_turn(
+    state: State<'_, AppState>,
+) -> Result<Option<serde_json::Value>, String> {
+    let session_id = state.session_id.lock().await.clone();
+    if session_id.is_empty() {
+        return Ok(None);
+    }
+    let pending = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::pending_turn(&session_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(pending.map(|(input, started_at)| {
+        serde_json::json!({ "input": input, "started_at": started_at })
+    }))
+}
+
+/// 注入恢复提示：与 REPL `/resume` / serve `/api/chat/resume` 同一份提示
+/// 文案，直接落库为持久化 user 消息（agent 每次 chat_send 按 session_id
+/// 重建并载入历史，注入消息自然进入下一轮上下文）。
+#[tauri::command]
+pub async fn chat_resume_turn(state: State<'_, AppState>) -> Result<bool, String> {
+    let session_id = state.session_id.lock().await.clone();
+    if session_id.is_empty() {
+        return Ok(false);
+    }
+    let resume_session_id = session_id.clone();
+    let pending = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::pending_turn(&session_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let Some((input, started_at)) = pending else {
+        return Ok(false);
+    };
+    let note = dtcloud_code_core::session_store::resume_note(&input, &started_at);
+    let msg = dtcloud_code_core::message::Message::user(&note);
+    tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::append_message(&resume_session_id, &msg)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -188,6 +188,11 @@
         "deleted": "✓ {{result}}",
         "deleteFailed": "Failed to delete module: {{error}}"
       }
+    },
+    "pendingTurn": {
+      "title": "An unfinished turn was detected (interrupted/cancelled). Inject a resume note so the model inspects the current state first.",
+      "resume": "Resume",
+      "resuming": "Resuming…"
     }
   },
   "markdown": {
