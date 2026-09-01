@@ -276,25 +276,20 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   OpenAI/Claude 两个 provider 已接线，并有暂停时钟回归测试。
 - TUI turn 外（主循环空闲时）Ctrl-C 仍无行为（`handle_ctrl_key` 的 `'c'` 落
   `_ => {}`）；是否 turn 外 Ctrl-C 退出程序属产品决策。
-- TUI turn 外（主循环空闲时）Ctrl-C 仍无行为（`handle_ctrl_key` 的 `'c'` 落
-  `_ => {}`）；是否 turn 外 Ctrl-C 退出程序属产品决策。
-- `/skill` 路径（commands.rs::cmd_skill）仍走无 select 的 `run_turn_with_ui`，
-  取消键暂不支持。
+- ~~`/skill` 路径（commands.rs::cmd_skill）仍走无 select 的 `run_turn_with_ui`，
+  取消键不支持~~（已解决，2026-09-01：取消接线已下沉到 `run_turn_with_ui`
+  本体，`/skill` 与普通输入共用，Esc/Ctrl-C 均可取消）。
 - turn 期间输入的文字按键会被丢弃（改动前是堆在通道里 turn 后回放成新输入，
   该行为本就未定义；如需保留输入需另做输入缓冲设计）。
 
 ## 8. 2026-08-25 审查轮（browser/verify/checkpoint/watch/turn-resume）遗留项
 
-- **browser 工具 SSRF 覆盖缺口**：`browser_tool.rs` 的 URL 校验只拒绝
-  scheme 白名单外的协议与**字面量**内网/回环地址（localhost、127.0.0.0/8、
-  10/8、172.16/12、192.168/16、169.254/16、::1、fc00::/7）。主机名经 DNS
-  解析指向内网 IP 的场景未覆盖——`web_http`（tool-codegraph）有完整 SSRF
-  防护（DNS 解析 + 逐跳校验），browser 侧为控制依赖面暂未接入；后续可下沉
-  `validate_url_ssrf` 供两侧复用。
-- **VerifyConfig 未暴露为 TOML 配置**：系统级验证闭环默认开启并按工作区
-  自动推断命令（Cargo.toml → cargo check；package.json → typecheck/check），
-  但 `verify.commands / max_rounds / timeout_secs` 只在代码层可配（AgentConfig
-  builder），尚未映射到 `dtcloud-code.toml`。需要自定义验证命令的项目只能改码。
+- ~~**browser 工具 SSRF 覆盖缺口**~~（已解决，2026-09-01）：`validate_url_ssrf`
+  已下沉到 `dtcloud-code-core::ssrf`，`web_http` 与 `browser_tool` 共用完整
+  SSRF 防护（IP 字面量拒绝 + DNS 解析指向内网拒绝）。
+- ~~**VerifyConfig 未暴露为 TOML 配置**~~（已解决，2026-09-01）：`VerifyConfig`
+  移至 `dtcloud-code-config` 并以 `[verify]` 段暴露（`enabled`/`max_rounds`/
+  `timeout_secs`/`commands`），CLI 各入口已接线。
 - **/checkpoint、/watch 为 CLI 专用命令**：未加入 slash_catalog（遵循"各端
   只展示可用命令"原则）；serve/WebUI 如需同能力需另行接线。
 - **turn 恢复目前仅覆盖 REPL `/resume`**：serve 多会话场景的"中断 turn

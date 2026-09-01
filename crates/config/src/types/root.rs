@@ -47,6 +47,10 @@ pub struct Config {
     #[serde(default)]
     pub guardian: GuardianConfig,
 
+    /// 系统级验证闭环（system verify）settings。
+    #[serde(default)]
+    pub verify: VerifyConfig,
+
     /// Network egress settings (independent of the file sandbox).
     #[serde(default)]
     pub network: NetworkConfig,

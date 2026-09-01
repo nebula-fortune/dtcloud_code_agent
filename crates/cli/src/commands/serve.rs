@@ -42,7 +42,7 @@ impl AgentFactory for ServeAgentFactory {
             auto_mode: self.auto_mode,
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
-            verify: Default::default(),
+            verify: self.config.verify.clone(),
         };
         let agent = super::assemble_agent(
             self.provider.clone(),

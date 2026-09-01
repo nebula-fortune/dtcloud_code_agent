@@ -24,7 +24,7 @@ pub(crate) async fn update_preset_overrides() {
     eprintln!("  覆盖文件: {}", path.display());
 
     // 读当前覆盖
-    let current = match std::fs::read_to_string(&path) {
+    let current = match tokio::fs::read_to_string(&path).await {
         Ok(content) => {
             serde_json::from_str::<capabilities::PresetOverrides>(&content).unwrap_or_default()
         }
@@ -130,7 +130,7 @@ pub(crate) async fn update_preset_overrides() {
         }
         1 => {
             eprintln!("\n\x1b[36m当前覆盖文件内容：\x1b[0m");
-            match std::fs::read_to_string(&path) {
+            match tokio::fs::read_to_string(&path).await {
                 Ok(content) => eprintln!("{content}"),
                 Err(_) => eprintln!("  （文件不存在）"),
             }

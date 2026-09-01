@@ -289,35 +289,9 @@ pub struct AgentConfig {
 
 /// 系统级验证闭环（system verify）配置。
 ///
-/// 模型在一轮 turn 内编辑过文件、但未跑过成功的构建/验证命令就要结束时，
-/// 系统代替模型执行验证命令（比"提示模型自查"的 nudge 更可靠）：
-/// 失败则把输出回灌给模型继续修复，直至通过或达到 `max_rounds` 上限。
-/// 无可用验证命令（既未显式配置、也无法从工作区推断）时，自动降级为
-/// 原有的提示式 verify nudge，行为与未启用时一致。
-#[derive(Clone, Debug)]
-pub struct VerifyConfig {
-    /// 是否启用系统级验证。默认 true；无可用命令时无副作用。
-    pub enabled: bool,
-    /// 最大验证-修复轮数。默认 3；达到上限后注入"报告失败"指令并结束。
-    pub max_rounds: u32,
-    /// 单次验证命令超时秒数，超时视为失败。默认 180。
-    pub timeout_secs: u64,
-    /// 显式验证命令（每个元素一条完整 shell 命令行，多条按顺序串联执行，
-    /// 任一失败即停）。空 = 按工作区自动推断（Cargo.toml → `cargo check
-    /// --workspace`；package.json 含 typecheck/check 脚本时对应 npm run）。
-    pub commands: Vec<String>,
-}
-
-impl Default for VerifyConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_rounds: 3,
-            timeout_secs: 180,
-            commands: Vec::new(),
-        }
-    }
-}
+/// 定义在 `dtcloud_code_config`（`dtcloud-code.toml` 的 `[verify]` 段），
+/// 此处 re-export 保持 `types::VerifyConfig` 路径稳定。
+pub use dtcloud_code_config::VerifyConfig;
 
 impl Default for AgentConfig {
     fn default() -> Self {

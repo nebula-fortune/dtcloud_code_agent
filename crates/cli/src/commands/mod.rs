@@ -173,7 +173,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         auto_mode: auto || config.agent.auto_mode,
         quota: config.quota.clone(),
         guardian: config.guardian.clone(),
-        verify: Default::default(),
+        verify: config.verify.clone(),
     };
 
     // Create agent via the shared assembly entry. yolo skips the *permission*
@@ -216,7 +216,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             context_window: config.agent.context_window,
             auto_mode: false,
             quota: config.quota.clone(),
-            verify: Default::default(),
+            verify: config.verify.clone(),
             guardian: config.guardian.clone(),
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
@@ -227,7 +227,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
             auto_mode: false,
-            verify: Default::default(),
+            verify: config.verify.clone(),
             quota: config.quota.clone(),
             guardian: config.guardian.clone(),
         };
@@ -376,8 +376,12 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
     eprintln!("   • 检测/克隆 DTCloud 框架（https://gitee.com/dtcloud360/dtcloud.git）");
     eprintln!("   • 检测/克隆企业级 AI 开发规范");
     eprintln!("   • 设置 Python 虚拟环境并安装依赖");
-    let dtcloud_ready = dtcloud_code_core::dtcloud::ensure_dtcloud_environment()
-        .map_err(|e| anyhow::anyhow!("DTCloud 环境准备失败: {e}"))?;
+    // 内含 git clone / 系统包安装（可能 30s+），放 spawn_blocking 避免阻塞 executor。
+    let dtcloud_ready =
+        tokio::task::spawn_blocking(dtcloud_code_core::dtcloud::ensure_dtcloud_environment)
+            .await
+            .map_err(|e| anyhow::anyhow!("DTCloud 环境准备任务失败: {e}"))?
+            .map_err(|e| anyhow::anyhow!("DTCloud 环境准备失败: {e}"))?;
 
     if !dtcloud_ready {
         eprintln!("⚠ 用户选择跳过 DTCloud 环境设置。");
@@ -390,7 +394,8 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
     eprintln!("   将生成 AGENTS.md（含 DTCloud 技术栈、命令、代码规范）");
     let agents_content = dtcloud_code_core::dtcloud::generate_dtcloud_agents_md();
     let agents_path = project_dir.join("AGENTS.md");
-    std::fs::write(&agents_path, &agents_content)
+    tokio::fs::write(&agents_path, &agents_content)
+        .await
         .map_err(|e| anyhow::anyhow!("写入 AGENTS.md 失败: {e}"))?;
     eprintln!("   ✅ 已生成: {}", agents_path.display());
 
@@ -403,7 +408,13 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
         eprintln!("   • views/ — 视图定义（菜单、表单、列表、搜索）");
         eprintln!("   • security/ — 权限配置");
         eprintln!("   • tests/ — 测试用例");
-        create_dtcloud_module_skeleton(&project_dir, n)?;
+        let skeleton_dir = project_dir.clone();
+        let skeleton_name = n.to_string();
+        tokio::task::spawn_blocking(move || {
+            create_dtcloud_module_skeleton(&skeleton_dir, &skeleton_name)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("模块骨架创建任务失败: {e}"))??;
     } else {
         eprintln!("\n🏗️  步骤 3/3: 跳过模块骨架创建（未指定项目名）");
         eprintln!("   如需创建模块骨架，请运行: dtcode new dtcloud <module_name>");
@@ -424,12 +435,16 @@ async fn new_dtcloud_project(name: Option<&str>) -> anyhow::Result<()> {
     }
 
     eprintln!();
-    // 检测 dtcode 是否在 PATH 上
-    let dtcode_on_path = std::process::Command::new("which")
-        .arg("dtcode")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    // 检测 dtcode 是否在 PATH 上（spawn 子进程，放 spawn_blocking）
+    let dtcode_on_path = tokio::task::spawn_blocking(|| {
+        std::process::Command::new("which")
+            .arg("dtcode")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
     let self_path = std::env::current_exe().ok();
 
     if dtcode_on_path {

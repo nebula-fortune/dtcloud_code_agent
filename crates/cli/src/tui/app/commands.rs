@@ -653,7 +653,7 @@ impl TuiRuntime {
             s if s.starts_with("/resume ") => self.cmd_resume(s).await,
             s if s.starts_with("/distill") => self.cmd_distill(s),
             s if s.starts_with("/bg ") => self.cmd_bg(s),
-            s if s.starts_with("/plugin") => Self::cmd_plugin(s),
+            s if s.starts_with("/plugin") => Self::cmd_plugin(s).await,
             s if s.starts_with("/image") => Self::cmd_image(s),
             "/" => Self::slash_menu_text(),
             _ => {
@@ -852,7 +852,7 @@ impl TuiRuntime {
         }
     }
 
-    fn cmd_plugin(s: &str) -> String {
+    async fn cmd_plugin(s: &str) -> String {
         let rest = s.strip_prefix("/plugin").unwrap_or("").trim();
         let mut parts = rest.split_whitespace();
         match parts.next().unwrap_or("") {
@@ -860,13 +860,21 @@ impl TuiRuntime {
                 "用法: /plugin install <git-url> | /plugin list | /plugin remove <name>".to_string()
             }
             "install" => {
-                let url = parts.next().unwrap_or("");
+                let url = parts.next().unwrap_or("").to_string();
                 if url.is_empty() {
                     "用法: /plugin install <git-url>".to_string()
                 } else {
-                    match dtcloud_code_core::plugin_install::install(url) {
-                        Ok(_) => format!("插件 {url} 安装成功"),
-                        Err(e) => format!("安装失败: {e}"),
+                    // install 内含同步 git clone + fs 操作，放 spawn_blocking
+                    // 避免 git clone 阻塞异步 executor。
+                    let url_clone = url.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        dtcloud_code_core::plugin_install::install(&url_clone)
+                    })
+                    .await
+                    {
+                        Ok(Ok(_)) => format!("插件 {url} 安装成功"),
+                        Ok(Err(e)) => format!("安装失败: {e}"),
+                        Err(e) => format!("安装任务异常: {e}"),
                     }
                 }
             }

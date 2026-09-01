@@ -130,7 +130,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         auto_mode: false,
         quota: config.quota.clone(),
         guardian: config.guardian.clone(),
-        verify: Default::default(),
+        verify: config.verify.clone(),
     };
 
     // Wire sandbox / permission gate / network sandbox (non-interactive, like

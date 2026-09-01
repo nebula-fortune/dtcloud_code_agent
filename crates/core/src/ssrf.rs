@@ -1,0 +1,219 @@
+//! 共享 SSRF 防护：URL 解析 + 内网/保留地址拒绝。
+//!
+//! 由 `web_fetch`/`web_http` 与 `browser` 工具共用：阻止 agent 被
+//! prompt-injection 诱导访问内网/云元数据地址。校验分两层：
+//! - IP 字面量直接判定（[`is_private_or_reserved`]）；
+//! - 域名经 DNS 解析得到全部 A/AAAA 记录，任一落入禁止范围即拒绝
+//!   （防 DNS 解析指向内网的绕过）。
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use crate::error::{CoreError, Result};
+
+/// 判断一个 IP 是否属于内网/保留/链路本地等 agent 不应访问的范围。
+///
+/// 拒绝范围：
+/// - 回环：`127.0.0.0/8`、`::1`
+/// - 链路本地：`169.254.0.0/16`（含云元数据 `169.254.169.254`）、`fe80::/10`
+/// - 私网：`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`
+/// - 唯一本地地址（ULA）：`fc00::/7`
+/// - 未指定地址、广播、多播、`0.0.0.0/8`、文档用途地址等
+/// - IPv4 映射的 IPv6 地址（`::ffff:a.b.c.d`）按其内嵌 IPv4 判定
+#[must_use]
+pub fn is_private_or_reserved(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_v4_private_or_reserved(v4),
+        IpAddr::V6(v6) => is_v6_private_or_reserved(&v6),
+    }
+}
+
+fn is_v4_private_or_reserved(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    ip.is_loopback() // 127.0.0.0/8
+        || ip.is_private() // 10/8、172.16/12、192.168/16
+        || ip.is_link_local() // 169.254/16（云元数据）
+        || ip.is_unspecified() // 0.0.0.0
+        || ip.is_broadcast() // 255.255.255.255
+        || ip.is_documentation()
+        || o[0] == 0 // 0.0.0.0/8 "this network"
+}
+
+fn is_v6_private_or_reserved(ip: &Ipv6Addr) -> bool {
+    let s = ip.segments();
+    if ip.is_loopback() // ::1
+        || ip.is_unspecified() // ::
+        || ip.is_multicast() // ff00::/8
+        || (s[0] & 0xffc0) == 0xfe80 // fe80::/10 链路本地
+        || (s[0] & 0xfe00) == 0xfc00
+    // fc00::/7 ULA
+    {
+        return true;
+    }
+    // IPv4-mapped (::ffff:a.b.c.d)：按内嵌的 IPv4 判定。
+    let o = ip.octets();
+    let is_v4_mapped = o[0] == 0
+        && o[1] == 0
+        && o[2] == 0
+        && o[3] == 0
+        && o[4] == 0
+        && o[5] == 0
+        && o[6] == 0
+        && o[7] == 0
+        && o[8] == 0
+        && o[9] == 0
+        && o[10] == 0xff
+        && o[11] == 0xff;
+    if is_v4_mapped {
+        return is_v4_private_or_reserved(Ipv4Addr::new(o[12], o[13], o[14], o[15]));
+    }
+    false
+}
+
+/// 对原始 URL 做解析与 SSRF 校验，返回校验通过的 [`reqwest::Url`]。
+///
+/// 校验内容：
+/// - 协议必须为 `http`/`https`（否则返回与历史一致的 "Only http/https" 错误）。
+/// - 主机若为 IP 字面量，直接判定；否则解析 DNS 得到全部 A/AAAA 记录，
+///   任一落入 [`is_private_or_reserved`] 的禁止范围即拒绝（防 DNS rebinding
+///   到内网/元数据）。DNS 解析通过 `spawn_blocking` 调用同步
+///   `ToSocketAddrs`，避免阻塞异步运行时。
+pub async fn validate_url_ssrf(raw: &str) -> Result<reqwest::Url> {
+    let url =
+        reqwest::Url::parse(raw).map_err(|e| CoreError::ToolError(format!("invalid URL: {e}")))?;
+
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(CoreError::ToolError(
+            "Only http/https URLs are allowed".to_string(),
+        ));
+    }
+
+    let host = url
+        .host_str()
+        .ok_or_else(|| CoreError::ToolError("URL has no host".to_string()))?;
+
+    // IP 字面量：直接判定，无需 DNS。
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_private_or_reserved(ip) {
+            return Err(CoreError::ToolError(format!(
+                "URL host {ip} is a private/loopback/link-local address; access denied"
+            )));
+        }
+        return Ok(url);
+    }
+
+    // 域名：解析全部 A/AAAA 记录，任一落入禁止范围即拒绝。
+    let port = url.port_or_known_default().unwrap_or(80);
+    let lookup = format!("{host}:{port}");
+    let resolved = tokio::task::spawn_blocking(move || {
+        std::net::ToSocketAddrs::to_socket_addrs(lookup.as_str())
+    })
+    .await
+    .map_err(|e| CoreError::ToolError(format!("DNS resolution task failed: {e}")))?
+    .map_err(|e| CoreError::ToolError(format!("DNS resolution failed for {host}: {e}")))?;
+
+    let mut any = false;
+    for sa in resolved {
+        any = true;
+        if is_private_or_reserved(sa.ip()) {
+            return Err(CoreError::ToolError(format!(
+                "{host} resolves to private/loopback/link-local address {}; access denied",
+                sa.ip()
+            )));
+        }
+    }
+    if !any {
+        return Err(CoreError::ToolError(format!(
+            "DNS resolution returned no addresses for {host}"
+        )));
+    }
+    Ok(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_and_private_ranges_blocked() {
+        assert!(is_private_or_reserved("127.0.0.1".parse().unwrap()));
+        assert!(is_private_or_reserved("127.255.255.254".parse().unwrap()));
+    }
+
+    #[test]
+    fn link_local_and_private_ranges_blocked() {
+        assert!(is_private_or_reserved("169.254.169.254".parse().unwrap()));
+        assert!(is_private_or_reserved("169.254.0.1".parse().unwrap()));
+        assert!(is_private_or_reserved("10.0.0.1".parse().unwrap()));
+        assert!(is_private_or_reserved("10.255.255.255".parse().unwrap()));
+        assert!(is_private_or_reserved("172.16.0.1".parse().unwrap()));
+        assert!(is_private_or_reserved("172.31.255.254".parse().unwrap()));
+        assert!(is_private_or_reserved("192.168.1.1".parse().unwrap()));
+        assert!(is_private_or_reserved("192.168.0.0".parse().unwrap()));
+    }
+
+    #[test]
+    fn ipv4_misc_reserved_blocked() {
+        assert!(is_private_or_reserved("0.0.0.0".parse().unwrap()));
+        assert!(is_private_or_reserved("0.1.2.3".parse().unwrap())); // 0.0.0.0/8
+        assert!(is_private_or_reserved("255.255.255.255".parse().unwrap()));
+    }
+
+    #[test]
+    fn ipv6_special_blocked() {
+        assert!(is_private_or_reserved(IpAddr::V6(Ipv6Addr::LOCALHOST))); // ::1
+        assert!(is_private_or_reserved(IpAddr::V6(Ipv6Addr::UNSPECIFIED))); // ::
+        assert!(is_private_or_reserved("fe80::1".parse().unwrap())); // 链路本地
+        assert!(is_private_or_reserved("fc00::1".parse().unwrap())); // ULA
+        assert!(is_private_or_reserved("fd00::1".parse().unwrap())); // ULA
+        assert!(is_private_or_reserved("ff02::1".parse().unwrap())); // 多播
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_blocked() {
+        // ::ffff:127.0.0.1 必须按内嵌 IPv4 判定为禁止。
+        let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+        assert!(is_private_or_reserved(mapped));
+        let mapped_meta: IpAddr = "::ffff:169.254.169.254".parse().unwrap();
+        assert!(is_private_or_reserved(mapped_meta));
+    }
+
+    #[test]
+    fn public_addresses_allowed() {
+        // 8.8.8.8（Google DNS）、1.1.1.1（Cloudflare）等公网地址不应被拦截。
+        assert!(!is_private_or_reserved("8.8.8.8".parse().unwrap()));
+        assert!(!is_private_or_reserved("1.1.1.1".parse().unwrap()));
+        assert!(!is_private_or_reserved("172.15.0.1".parse().unwrap())); // 紧邻私网边界外侧
+        assert!(!is_private_or_reserved("172.32.0.1".parse().unwrap())); // 紧邻私网边界外侧
+        assert!(!is_private_or_reserved("11.0.0.1".parse().unwrap()));
+        // 公网 IPv6（Cloudflare 2606:4700::）。
+        assert!(!is_private_or_reserved("2606:4700::1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn validate_rejects_non_http_scheme() {
+        let err = validate_url_ssrf("ftp://example.com/x").await.unwrap_err();
+        assert!(err.to_string().contains("Only http/https"), "{err}");
+        let err = validate_url_ssrf("file:///etc/passwd").await.unwrap_err();
+        assert!(err.to_string().contains("Only http/https"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn validate_blocks_ip_literal_loopback() {
+        let err = validate_url_ssrf("http://127.0.0.1/").await.unwrap_err();
+        assert!(err.to_string().contains("access denied"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn validate_blocks_ip_literal_metadata() {
+        let err = validate_url_ssrf("http://169.254.169.254/latest/meta-data/")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("access denied"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn validate_blocks_ipv6_loopback_literal() {
+        let err = validate_url_ssrf("http://[::1]/").await.unwrap_err();
+        assert!(err.to_string().contains("access denied"), "{err}");
+    }
+}
