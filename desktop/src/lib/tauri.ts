@@ -81,6 +81,12 @@ export const tauriWorkspaceFingerprint = () =>
 export const tauriChatCancel = () =>
   invoke<void>("chat_cancel");
 
+export const tauriChatPendingTurn = () =>
+  invoke<{ input: string; started_at: string } | null>("chat_pending_turn");
+
+export const tauriChatResumeTurn = () =>
+  invoke<boolean>("chat_resume_turn");
+
 // ── Terminal ──
 export const tauriTerminalCreate = (cwd?: string) =>
   invoke<number>("terminal_create", { cwd: cwd ?? null });

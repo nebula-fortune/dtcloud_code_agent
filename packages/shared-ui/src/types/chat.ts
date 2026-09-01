@@ -57,6 +57,14 @@ export interface ChatSendContext<TMeta = unknown> {
   signal: AbortSignal;
 }
 
+/** 未完成 turn 的恢复提示（进程中断/取消留下的 pending 标记）。 */
+export interface PendingTurnInfo {
+  /** 原输入（后端截断前 200 字符）。 */
+  input: string;
+  /** 开始时间（RFC3339）。 */
+  started_at: string;
+}
+
 /**
  * 聊天传输层抽象：useChatCore 只面向该接口，两端各提供适配器
  * （webui 封装 SSE fetch，desktop 封装 Tauri IPC + 事件桥接）。
@@ -70,4 +78,8 @@ export interface ChatTransport<TMeta = unknown> {
   cancel: (sessionId?: string) => Promise<void>;
   /** 清空会话历史（/clear）；无服务端清空的端可不实现。 */
   clear?: (sessionId?: string) => Promise<void>;
+  /** 查询未完成的 turn（恢复提示条）；无持久化标记的端可不实现。 */
+  loadPendingTurn?: (sessionId?: string) => Promise<PendingTurnInfo | null>;
+  /** 注入恢复提示消息（REPL /resume 等价物）；返回是否确实注入。 */
+  resumeTurn?: (sessionId?: string) => Promise<boolean>;
 }

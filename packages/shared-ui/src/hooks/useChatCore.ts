@@ -10,6 +10,7 @@ import {
 import type {
   ChatTransport,
   Message,
+  PendingTurnInfo,
   ToolAnnotation,
   ToolEventData,
 } from "../types/chat";
@@ -349,6 +350,41 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     void loadHistory();
     return () => stopTimer();
   }, [loadHistory, stopTimer]);
+  // ── 未完成 turn 恢复提示（仅实现 loadPendingTurn 的传输层） ──
+
+  const [pendingTurn, setPendingTurn] = useState<PendingTurnInfo | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      if (!transport.loadPendingTurn) return;
+      try {
+        const pending = await transport.loadPendingTurn(sessionId);
+        if (!cancelled) setPendingTurn(pending);
+      } catch {
+        // 查询失败不打扰主流程：提示条缺位是可接受的降级。
+      }
+    };
+    setPendingTurn(null);
+    void check();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, transport]);
+
+  /** 注入恢复提示（REPL /resume 等价物）并刷新历史以显示该消息。 */
+  const resumePendingTurn = useCallback(async () => {
+    if (!transport.resumeTurn || !pendingTurn) return;
+    try {
+      const resumed = await transport.resumeTurn(sessionId);
+      if (resumed) {
+        setPendingTurn(null);
+        await loadHistory();
+      }
+    } catch {
+      // 注入失败保留提示条，用户可重试。
+    }
+  }, [loadHistory, pendingTurn, sessionId, transport]);
 
   // 卸载清理：中断本地流、取消未执行的合帧；按分叉开关通知后端取消 turn。
   // isMountedRef 是竞态修复：已排队的 rAF 回调在卸载后仍可能触发。
@@ -703,6 +739,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     pendingQueue,
     removeFromQueue,
     retryLastTurn,
+    pendingTurn,
+    resumePendingTurn,
     send,
     stop,
   };

@@ -1,5 +1,12 @@
 import type { ChatTransport } from "@dtcloud/shared-ui/types/chat";
-import { cancelChat, clearChat, fetchHistory, streamChat } from "./api";
+import {
+  cancelChat,
+  clearChat,
+  fetchHistory,
+  fetchPendingTurn,
+  resumeTurn,
+  streamChat,
+} from "./api";
 
 /**
  * webui 的 SSE 传输适配器：封装 lib/api 的 REST + SSE 实现为 ChatTransport。
@@ -15,5 +22,7 @@ export function createSseChatTransport(): ChatTransport {
     },
     cancel: (sessionId) => (sessionId ? cancelChat(sessionId) : Promise.resolve()),
     clear: (sessionId) => (sessionId ? clearChat(sessionId) : Promise.resolve()),
+    loadPendingTurn: (sessionId) => (sessionId ? fetchPendingTurn(sessionId) : Promise.resolve(null)),
+    resumeTurn: (sessionId) => (sessionId ? resumeTurn(sessionId) : Promise.resolve(false)),
   };
 }

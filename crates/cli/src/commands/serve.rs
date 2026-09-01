@@ -357,6 +357,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/session/new", post(new_session_handler))
         .route("/api/session/branch", post(branch_session_handler))
         .route("/api/chat/history", get(history_handler))
+        .route("/api/chat/pending", get(pending_turn_handler))
+        .route("/api/chat/resume", post(resume_turn_handler))
         .route("/api/sessions", get(list_sessions_handler))
         .route("/api/tools", get(tools_handler))
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
@@ -986,6 +988,81 @@ async fn list_sessions_handler(
         }
     }
     Ok(axum::Json(serde_json::json!({ "sessions": sessions })))
+}
+
+/// turn 级恢复查询：返回当前会话是否有未完成的 turn（中断/取消留下的
+/// pending 标记）。WebUI 在载入会话时调用，用于展示"恢复"提示条。
+async fn pending_turn_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
+    let session_id = require_session_id(&headers)?;
+    require_existing_agent(&state, &session_id).await?;
+    let lookup_id = session_id.clone();
+    let pending = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::pending_turn(&lookup_id)
+    })
+    .await
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?;
+    let pending = pending
+        .map(|(input, started_at)| serde_json::json!({ "input": input, "started_at": started_at }));
+    Ok(axum::Json(
+        serde_json::json!({ "session_id": session_id, "pending": pending }),
+    ))
+}
+
+/// turn 级恢复执行：注入与 REPL `/resume` 相同的持久化恢复提示消息，
+/// 模型恢复后先检查现状再决定继续。pending 标记不在此清除——下一个
+/// turn 正常完成时由 core 统一清除（与 REPL 行为一致）。
+async fn resume_turn_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
+    let session_id = require_session_id(&headers)?;
+    let agent = require_existing_agent(&state, &session_id).await?;
+    let lookup_id = session_id.clone();
+    let pending = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::pending_turn(&lookup_id)
+    })
+    .await
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?;
+    let Some((input, started_at)) = pending else {
+        return Ok(axum::Json(serde_json::json!({ "resumed": false })));
+    };
+    let mut agent = agent.lock().await;
+    // 历史未载入时先拉取，保证注入消息落在真实会话末尾（与 REPL 一致）。
+    if agent.session().messages().len() <= 1 {
+        let _ = agent.restore_session();
+    }
+    let note = dtcloud_code_core::session_store::resume_note(&input, &started_at);
+    agent.push_user_message(dtcloud_code_core::message::Message::user(&note));
+    Ok(axum::Json(
+        serde_json::json!({ "resumed": true, "note": note }),
+    ))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.

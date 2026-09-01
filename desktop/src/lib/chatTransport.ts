@@ -4,7 +4,13 @@ import type {
 } from "@dtcloud/shared-ui/types/chat";
 import type { TurnSummary } from "@dtcloud/shared-ui/types/turn";
 import type { AppMode, ChatEvent } from "../types";
-import { onChatEvent, tauriChatCancel, tauriChatSend } from "./tauri";
+import {
+  onChatEvent,
+  tauriChatCancel,
+  tauriChatPendingTurn,
+  tauriChatResumeTurn,
+  tauriChatSend,
+} from "./tauri";
 
 /** desktop 端特有元数据：对话模式与 plan 应用时的工作区基线指纹。 */
 export interface DesktopChatMeta {
@@ -92,5 +98,8 @@ export function createTauriChatTransport(
       }
     },
     cancel: () => tauriChatCancel(),
+    // 恢复提示：desktop 后端按 AppState 的隐式会话 id 查询/注入。
+    loadPendingTurn: () => tauriChatPendingTurn(),
+    resumeTurn: () => tauriChatResumeTurn(),
   };
 }

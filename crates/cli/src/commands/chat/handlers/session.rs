@@ -179,12 +179,8 @@ pub(super) async fn handle_resume(id: &str, ctx: &SlashCtx<'_>) -> SlashCommandR
                         if agent.session().messages().len() <= 1 {
                             let _ = agent.restore_session();
                         }
-                        let note = format!(
-                            "[SYSTEM: 上一个 turn（开始于 {started_at}，输入：{input}）\
-                             未完成（进程中断/取消），可能已执行部分工具调用。\
-                             请先检查当前工作区与对话状态：改动若已部分生效，\
-                             确认现状后继续；如有疑问，询问用户是否重试原任务。]"
-                        );
+                        let note =
+                            dtcloud_code_core::session_store::resume_note(&input, &started_at);
                         agent.push_user_message(dtcloud_code_core::message::Message::user(&note));
                         eprintln!("\x1b[33m注意：该会话有未完成的 turn，已注入恢复提示。\x1b[0m");
                     }

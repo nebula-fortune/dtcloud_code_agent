@@ -634,3 +634,13 @@ fn pending_turn_is_scoped_per_session() {
     clear_turn_pending("s-b").unwrap(); // 清不存在的会话是 no-op
     assert!(pending_turn("s-a").unwrap().is_some());
 }
+
+#[test]
+fn resume_note_contains_context() {
+    let note = super::resume_note("修复登录 bug", "2026-09-02T10:00:00Z");
+    assert!(note.starts_with("[SYSTEM:"), "{note}");
+    assert!(note.contains("修复登录 bug"));
+    assert!(note.contains("2026-09-02T10:00:00Z"));
+    assert!(note.contains("未完成"));
+    assert!(note.ends_with("]"));
+}
