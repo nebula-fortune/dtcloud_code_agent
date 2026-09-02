@@ -123,14 +123,11 @@ struct Scratch {
 }
 impl Scratch {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-e2e-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        // 唯一性必须靠计数器：Windows 的 SystemTime 粒度约 15ms，两个并行
+        // 测试同刻启动会拿到相同 nanos → 同一临时目录 → git 仓库互相污染。
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("agent-e2e-{}-{seq}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Self { dir }
     }

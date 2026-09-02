@@ -339,29 +339,46 @@ mod tests {
         assert_eq!(language_id("README"), "plaintext");
     }
 
+    /// 平台相关的绝对路径示例：unix 用根路径，Windows 用盘符路径
+    /// （根路径在 Windows 是"当前盘相对"，会产生 file://D:/... 形态）。
+    fn sample_abs(suffix: &str) -> String {
+        #[cfg(unix)]
+        {
+            format!("/a/{suffix}")
+        }
+        #[cfg(windows)]
+        {
+            format!("C:/a/{suffix}")
+        }
+    }
+
     #[test]
     fn file_uri_absolute() {
-        let uri = file_uri("/a/b/c.rs");
+        let uri = file_uri(&sample_abs("b/c.rs"));
+        #[cfg(unix)]
         assert_eq!(uri, "file:///a/b/c.rs");
+        #[cfg(windows)]
+        assert_eq!(uri, "file://C:/a/b/c.rs");
     }
 
     #[test]
     fn file_uri_encodes_space_and_special() {
-        let uri = file_uri("/a b/c#.rs");
-        assert_eq!(uri, "file:///a%20b/c%23.rs");
+        let uri = file_uri(&sample_abs("b c#.rs"));
+        assert!(uri.ends_with("/a/b%20c%23.rs"), "got {uri}");
+        assert!(uri.starts_with("file://"), "got {uri}");
     }
 
     #[test]
     fn file_uri_encodes_utf8_multibyte() {
-        let uri = file_uri("/a/文件.rs");
+        let uri = file_uri(&sample_abs("文件.rs"));
         // %E6%96%87 is the UTF-8 of 文 (U+6587).
-        assert!(uri.starts_with("file:///a/%E6%96%87"));
+        assert!(uri.contains("/%E6%96%87"), "got {uri}");
     }
 
     #[test]
     fn uri_to_path_roundtrip() {
-        let p = "/a b/c.rs";
-        assert_eq!(uri_to_path(&file_uri(p)), p);
+        let p = sample_abs("b c.rs");
+        assert_eq!(uri_to_path(&file_uri(&p)), p);
     }
 
     #[test]
@@ -391,8 +408,12 @@ mod tests {
 
     #[test]
     fn workspace_folder_shape() {
-        let v = workspace_folder(Path::new("/x/myproj"));
-        assert_eq!(v["uri"], "file:///x/myproj");
+        #[cfg(unix)]
+        let (input, expected) = (Path::new("/x/myproj"), "file:///x/myproj");
+        #[cfg(windows)]
+        let (input, expected) = (Path::new("C:/x/myproj"), "file://C:/x/myproj");
+        let v = workspace_folder(input);
+        assert_eq!(v["uri"], expected);
         assert_eq!(v["name"], "myproj");
     }
 

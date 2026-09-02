@@ -60,6 +60,9 @@ test("has no detectable WCAG A or AA violations", async ({ page }) => {
     if (theme === "light") {
       await page.keyboard.press("Control+t");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      // 主题切换带 transition-colors：不等过渡结束，axe 会在动画中途
+      // 采样到过渡色（对比度误报，慢机器上偶发）。等一拍让颜色落定。
+      await page.waitForTimeout(400);
     }
     await expectNoA11yViolations(page, `${theme} theme`);
   }

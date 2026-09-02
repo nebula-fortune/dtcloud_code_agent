@@ -76,12 +76,16 @@ impl WritableRoot {
         let root = self
             .root
             .canonicalize()
+            .map(|p| strip_verbatim(&p))
             .unwrap_or_else(|_| self.root.clone());
         if !resolved.starts_with(&root) {
             return None;
         }
         for ro in &self.read_only_subpaths {
-            let ro = ro.canonicalize().unwrap_or_else(|_| ro.clone());
+            let ro = ro
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or_else(|_| ro.clone());
             if resolved.starts_with(&ro) {
                 return Some(FileSystemAccessMode::Read);
             }
@@ -134,7 +138,10 @@ impl Sandbox {
         let normalize = |s: &String| -> PathBuf { normalize_config_path(Path::new(s)) };
 
         Self {
-            workspace_root: workspace_root.canonicalize().unwrap_or(workspace_root),
+            workspace_root: workspace_root
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or(workspace_root),
             // Normalize entries that don't exist on disk so a relative `..`
             // in an allow/forbid/read-only path can't defeat `starts_with`.
             allow_write: allow_write.iter().map(normalize).collect(),
@@ -171,7 +178,10 @@ impl Sandbox {
     /// Whether `resolved` falls under the explicit deny ACL.
     fn match_deny(&self, resolved: &Path) -> Option<PathBuf> {
         for d in &self.deny_paths {
-            let d_resolved = d.canonicalize().unwrap_or_else(|_| d.clone());
+            let d_resolved = d
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or_else(|_| d.clone());
             if resolved.starts_with(&d_resolved) {
                 return Some(d.clone());
             }
@@ -208,7 +218,10 @@ impl Sandbox {
         // user can review/approve before switching to build mode.
         if matches!(self.mode, SandboxMode::ReadOnly) {
             let plans_dir = self.workspace_root.join(".dtcloud-code").join("plans");
-            let plans_resolved = plans_dir.canonicalize().unwrap_or(plans_dir);
+            let plans_resolved = plans_dir
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or(plans_dir);
             if resolved.starts_with(&plans_resolved) {
                 return Ok(());
             }
@@ -246,7 +259,10 @@ impl Sandbox {
 
         // Check extra allowed dirs.
         for allowed in &self.allow_write {
-            let allowed_resolved = allowed.canonicalize().unwrap_or_else(|_| allowed.clone());
+            let allowed_resolved = allowed
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or_else(|_| allowed.clone());
             if resolved.starts_with(&allowed_resolved) {
                 // ACL applies inside allow_write dirs too.
                 if let Some(blocked) = self.match_read_only(&resolved) {
@@ -300,7 +316,10 @@ impl Sandbox {
     /// once it appears on disk.
     fn match_read_only(&self, resolved: &Path) -> Option<PathBuf> {
         for ro in &self.read_only_paths {
-            let ro_resolved = ro.canonicalize().unwrap_or_else(|_| ro.clone());
+            let ro_resolved = ro
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or_else(|_| ro.clone());
             if resolved.starts_with(&ro_resolved) {
                 return Some(ro.clone());
             }
@@ -324,6 +343,7 @@ impl Sandbox {
         for forbidden in &self.forbid_read {
             let forbidden_resolved = forbidden
                 .canonicalize()
+                .map(|p| strip_verbatim(&p))
                 .unwrap_or_else(|_| forbidden.clone());
             if resolved.starts_with(&forbidden_resolved) {
                 return Err(format!(
@@ -350,7 +370,7 @@ impl Sandbox {
     fn resolve_path(&self, path: &Path) -> PathBuf {
         // Try canonicalize (resolves symlinks and ..).
         if let Ok(canonical) = path.canonicalize() {
-            return canonical;
+            return strip_verbatim(&canonical);
         }
 
         // Path doesn't exist yet — normalize lexically so `..` segments are
@@ -362,6 +382,19 @@ impl Sandbox {
             self.workspace_root.join(path)
         };
         normalize_lexical(&joined)
+    }
+}
+
+/// 统一剥掉 Windows canonicalize 产生的 `\\?\` verbatim 前缀：
+/// 词法归一化的路径没有该前缀，混比会让 starts_with 恒 false（新文件
+/// 写入被误拒），两侧都过本函数再比较。
+fn strip_verbatim(path: &Path) -> PathBuf {
+    let s = path.as_os_str().to_string_lossy();
+    const VERBATIM: &str = "\\\\?\\";
+    if let Some(rest) = s.strip_prefix(VERBATIM) {
+        PathBuf::from(rest.to_string())
+    } else {
+        path.to_path_buf()
     }
 }
 
@@ -426,7 +459,10 @@ impl Default for Sandbox {
     fn default() -> Self {
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
-            workspace_root: workspace_root.canonicalize().unwrap_or(workspace_root),
+            workspace_root: workspace_root
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or(workspace_root),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
             read_only_paths: Vec::new(),
@@ -474,7 +510,10 @@ mod tests {
 
     fn sandbox_in(root: &Path) -> Sandbox {
         Sandbox {
-            workspace_root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+            workspace_root: root
+                .canonicalize()
+                .map(|p| strip_verbatim(&p))
+                .unwrap_or_else(|_| root.to_path_buf()),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
             read_only_paths: Vec::new(),
@@ -529,7 +568,7 @@ mod tests {
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::create_dir_all(&extra).unwrap();
         let sb = Sandbox {
-            workspace_root: ws.canonicalize().unwrap(),
+            workspace_root: ws.canonicalize().map(|p| strip_verbatim(&p)).unwrap(),
             allow_write: vec![extra.canonicalize().unwrap()],
             forbid_read: Vec::new(),
             read_only_paths: Vec::new(),
@@ -557,7 +596,7 @@ mod tests {
         let secret = tmp.join("secrets");
         std::fs::create_dir_all(&secret).unwrap();
         let sb = Sandbox {
-            workspace_root: tmp.canonicalize().unwrap(),
+            workspace_root: tmp.canonicalize().map(|p| strip_verbatim(&p)).unwrap(),
             allow_write: Vec::new(),
             forbid_read: vec![secret.canonicalize().unwrap()],
             read_only_paths: Vec::new(),
@@ -787,10 +826,10 @@ mod tests {
         let lockfile = tmp.join("Cargo.lock");
         std::fs::write(&lockfile, "# lock").unwrap();
         let sb = Sandbox {
-            workspace_root: tmp.canonicalize().unwrap(),
+            workspace_root: tmp.canonicalize().map(|p| strip_verbatim(&p)).unwrap(),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
-            read_only_paths: vec![lockfile.canonicalize().unwrap()],
+            read_only_paths: vec![lockfile.canonicalize().map(|p| strip_verbatim(&p)).unwrap()],
             writable_roots: Vec::new(),
             deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,
@@ -809,10 +848,10 @@ mod tests {
         let target = tmp.join("target");
         std::fs::create_dir_all(&target).unwrap();
         let sb = Sandbox {
-            workspace_root: tmp.canonicalize().unwrap(),
+            workspace_root: tmp.canonicalize().map(|p| strip_verbatim(&p)).unwrap(),
             allow_write: Vec::new(),
             forbid_read: Vec::new(),
-            read_only_paths: vec![target.canonicalize().unwrap()],
+            read_only_paths: vec![target.canonicalize().map(|p| strip_verbatim(&p)).unwrap()],
             writable_roots: Vec::new(),
             deny_paths: Vec::new(),
             mode: SandboxMode::WorkspaceWrite,

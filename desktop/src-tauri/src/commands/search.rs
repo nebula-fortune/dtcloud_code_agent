@@ -116,6 +116,8 @@ mod tests {
 
         let out = search_files_blocking(tmp.path().to_str().unwrap(), "myfile").unwrap();
         assert_eq!(out.len(), 1);
-        assert!(out[0].path.ends_with("src/MyFile.ts"));
+        // 分隔符平台无关：Windows 路径为反斜杠。
+        let expected = format!("src{}MyFile.ts", std::path::MAIN_SEPARATOR);
+        assert!(out[0].path.ends_with(&expected), "got {}", out[0].path);
     }
 }

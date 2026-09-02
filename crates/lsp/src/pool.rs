@@ -476,6 +476,21 @@ mod tests {
         /// (seconds) delays the script before it starts answering, simulating
         /// rust-analyzer's cold index build.
         fn new(tag: &str, startup_sleep: u64) -> Option<Self> {
+            // mock 服务器是 bash shebang 脚本：Windows 的 CreateProcess 不解析
+            // shebang/.sh，跳过（各调用方见 None 即 skip）。
+            #[cfg(windows)]
+            {
+                let _ = (tag, startup_sleep);
+                None
+            }
+            #[cfg(not(windows))]
+            {
+                Self::new_posix(tag, startup_sleep)
+            }
+        }
+
+        #[cfg(not(windows))]
+        fn new_posix(tag: &str, startup_sleep: u64) -> Option<Self> {
             // `require_on_path` shells out to `which bash`; skip when absent.
             let which = std::process::Command::new("which")
                 .arg("bash")
