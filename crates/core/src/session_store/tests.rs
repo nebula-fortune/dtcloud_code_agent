@@ -1,7 +1,8 @@
 //! session_store 单元测试：会话追加/加载/列表/归档/清理/迁移。
 
+use super::schema::{effective_db_path, migrate_add_column, purge_old_sessions, set_test_db_path};
 use super::*;
-use crate::message::Role;
+use crate::message::{Message, Role};
 
 /// Per-test 隔离库：把本测试线程的 session_store 调用指到一个新建
 /// TempDir，drop 时还原为进程共享的临时库 fallback。Rust 测试 harness

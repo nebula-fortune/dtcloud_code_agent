@@ -35,13 +35,18 @@
 
 use crate::error::{CoreError, ProviderErrorKind};
 use crate::provider::{Chunk, Provider, Request};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+
+mod types;
+
+pub use types::{FailoverInfo, FallbackConfig};
+#[allow(clippy::redundant_pub_crate)]
+use types::{PersistedHealth, ProviderEntry, ProviderHealth, ProviderHealthSnapshot};
 
 /// 取锁策略：panic 中毒后恢复守卫（`into_inner`）。这两个锁只保护简单
 /// 状态字段、从不跨 await 持有，中毒最多意味着熔断/降级状态短暂过期；
@@ -54,86 +59,6 @@ fn lock_unpoisoned<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T
     }
 }
 
-/// 降级链的配置（从 `[fallback]` 配置段加载，阶段 10）。
-#[derive(Debug, Clone)]
-pub struct FallbackConfig {
-    /// 是否启用降级链。默认 false——保持旧行为（阶段 10 配置层开启）。
-    pub enabled: bool,
-    /// 熔断阈值：连续失败 N 次后熔断该 provider。
-    pub circuit_threshold: u32,
-    /// 熔断冷却时长（秒）。
-    pub circuit_cooldown_secs: u64,
-}
-
-impl Default for FallbackConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            circuit_threshold: 3,
-            circuit_cooldown_secs: 60,
-        }
-    }
-}
-
-/// 降级链的运行时健康统计 + 熔断状态。每个 provider 独立一份。
-#[derive(Debug, Clone, Default)]
-struct ProviderHealth {
-    /// 连续失败计数（成功后清零）。达 `circuit_threshold` 触发熔断。
-    consecutive_failures: u32,
-    /// 熔断到期时间（`Some` = Open 态，冷却中；`None` = Closed 态）。
-    circuit_open_until: Option<Instant>,
-    /// 本次熔断实际使用的冷却时长（秒，可能来自 Retry-After 或配置默认）。
-    /// 诊断/日志用，不影响决策。
-    last_cooldown_secs: u64,
-    /// 累计成功调用次数（统计用，不影响决策）。
-    success_count: u64,
-    /// 累计失败调用次数。
-    failure_count: u64,
-}
-
-/// 阶段 33：ProviderHealth 的可序列化快照（Instant 不可序列化，用 epoch 秒替代）。
-/// 持久化到 `~/.dtcloud-code/provider_health.json`，跨进程保留熔断状态。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ProviderHealthSnapshot {
-    consecutive_failures: u32,
-    /// 熔断到期时间（Unix epoch 秒）。None = Closed 态。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    circuit_open_until_epoch: Option<i64>,
-    last_cooldown_secs: u64,
-    success_count: u64,
-    failure_count: u64,
-}
-
-/// 阶段 33：持久化的健康状态文件结构。
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct PersistedHealth {
-    /// 文件格式版本（向后兼容）。
-    #[serde(default)]
-    version: u32,
-    /// 写入时间（Unix epoch 秒）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    saved_at_epoch: Option<i64>,
-    /// provider name → 健康快照。
-    #[serde(default)]
-    providers: HashMap<String, ProviderHealthSnapshot>,
-}
-
-/// 降级链的一项：provider + 它的能力卡上下文窗口（用于兼容校验）。
-struct ProviderEntry {
-    provider: std::sync::Arc<dyn Provider>,
-    /// 该 provider 的上下文窗口（用于降级前的兼容校验）。
-    /// 0 = 未知，跳过校验（保守允许，让模型自己报 ContextTooLong 再降级）。
-    context_window: u32,
-}
-
-/// 降级链 provider。包装多个底层 provider，对外透明实现 `Provider` trait。
-///
-/// 构造时传入降级顺序（首选在前）。调用 [`Self::stream_ref`] 时按顺序尝试，
-/// 失败按 `ProviderErrorKind::should_failover()` 决定是否换下一个。
-///
-/// **接入方式**：在 `provider_setup.rs` 构造 agent 时，把单 provider 换成
-/// `FallbackProvider`（阶段 9）。`Agent` 持有 `Arc<dyn Provider>`，降级链
-/// 作为 `Provider` trait 实现者透明注入。
 pub struct FallbackProvider {
     /// 降级链，首选在前。
     chain: Vec<ProviderEntry>,
@@ -148,17 +73,6 @@ pub struct FallbackProvider {
     /// 读取并 emit `StreamEvent::Failover`，让 UI 展示"换了模型 + 为什么换"。
     /// 用 Mutex<Option> 而非原子——信息是复合结构，且只在流建立边界读一次。
     last_failover: Mutex<Option<FailoverInfo>>,
-}
-
-/// 阶段 45：一次降级的信息（供 UI 展示）。
-#[derive(Debug, Clone)]
-pub struct FailoverInfo {
-    /// 失败的首选 provider 名。
-    pub from: String,
-    /// 接管的备选 provider 名。
-    pub to: String,
-    /// 降级原因（ProviderErrorKind，用于展示）。
-    pub reason: crate::error::ProviderErrorKind,
 }
 
 impl FallbackProvider {
