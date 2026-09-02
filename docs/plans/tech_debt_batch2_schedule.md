@@ -57,10 +57,11 @@ Desktop 三端消费者并补协议测试；B4 纯结构重构不改行为，放
 
 每条一个独立 spec；视觉回归基线仅在新增截图时生成。
 
-## B4：巨型文件拆分（2026-09-22 ~ 09-26）——✅ B4-1/B4-2 已于 2026-09-02 完成（PR #45）
+## B4：巨型文件拆分（2026-09-22 ~ 09-26）——✅ 已于 2026-09-02 全部完成（PR #45/#47）
 
-> session_store 三模块 + provider_fallback 类型下沉；B4-3（capabilities
-> 三兄弟划界）涉及接口重设计，单独排期。
+> B4-1 session_store 三模块、B4-2 provider_fallback 类型下沉（PR #45）；
+> B4-3 capabilities 数据模型下沉 capabilities/types.rs（PR #47），
+> probe/log 边界维持现状（进一步划界收益低于接口 churn 成本）。
 
 纯行为保持重构，按依赖顺序：
 - `session_store/mod.rs`（980 行）→ 拆 `schema.rs` / `persistence.rs` / `query.rs`。
