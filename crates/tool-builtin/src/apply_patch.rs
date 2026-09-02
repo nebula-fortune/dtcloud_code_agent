@@ -55,7 +55,10 @@ fn default_fuzzy() -> bool {
 /// sandbox type.
 fn check_patch_body_paths(patch: &str, primary_path: &str) -> IResult<()> {
     for p in extract_apply_patch_body_paths(patch) {
-        if p.is_absolute() {
+        // has_root() 而非 is_absolute()：Windows 上 '/etc/passwd' 因无盘符
+        // 不算 is_absolute，会逃过检查（补丁走私的真实漏洞，非测试问题）。
+        // has_root() 对盘符绝对路径和 '/' 开头的 rooted 路径都为 true。
+        if p.has_root() {
             return Err(format!(
                 "sandbox violation: apply_patch body path '{}' is absolute; only paths inside the working tree are allowed (primary path: '{}')",
                 p.display(),

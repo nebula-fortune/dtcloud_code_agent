@@ -57,7 +57,10 @@ Desktop 三端消费者并补协议测试；B4 纯结构重构不改行为，放
 
 每条一个独立 spec；视觉回归基线仅在新增截图时生成。
 
-## B4：巨型文件拆分（2026-09-22 ~ 09-26）
+## B4：巨型文件拆分（2026-09-22 ~ 09-26）——✅ B4-1/B4-2 已于 2026-09-02 完成（PR #45）
+
+> session_store 三模块 + provider_fallback 类型下沉；B4-3（capabilities
+> 三兄弟划界）涉及接口重设计，单独排期。
 
 纯行为保持重构，按依赖顺序：
 - `session_store/mod.rs`（980 行）→ 拆 `schema.rs` / `persistence.rs` / `query.rs`。
@@ -68,7 +71,10 @@ Desktop 三端消费者并补协议测试；B4 纯结构重构不改行为，放
 验收：`cargo test --workspace` 行为不变、公开 API 不变（无下游 break）、
 clippy 零 warning。单独 PR per 文件，review 负担可控。
 
-## B5：环境与测试卫生（2026-09-29 ~ 09-30）
+## B5：环境与测试卫生（2026-09-29 ~ 09-30）——✅ 已于 2026-09-02 完成（PR #46）
+
+> 含一处产品级修复：apply_patch 的绝对路径检查在 Windows 用 has_root()
+> （原 is_absolute() 对无盘符的 /etc/passwd 不成立，属走私漏洞）。
 
 - tool-builtin bash 测试 Windows 失败（`/tmp` unix 路径假设，
   `bash_workdir_runs_command_in_given_dir` 等 5 个）：temp dir 改用

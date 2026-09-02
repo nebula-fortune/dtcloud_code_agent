@@ -24,6 +24,9 @@ export default tseslint.config(
         { allowConstantExport: true },
       ],
       "no-empty": ["error", { allowEmptyCatch: true }],
+      // 强制为零的卫生基线开规则（B5）：console 残留与 any 滥用直接报错。
+      "no-console": ["error", { allow: ["error", "warn", "debug"] }],
+      "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-unused-vars": [
         "warn",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
