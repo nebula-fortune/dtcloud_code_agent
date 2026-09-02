@@ -67,3 +67,20 @@ test("keeps the editor usable in the minimum desktop window", async ({ page }) =
   await expect(page.getByTestId("sidebar-panel")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /README\.md/ })).toBeVisible();
 });
+
+test("git panel shows branch/history and commits with a message", async ({ page }) => {
+  await page.getByRole("button", { name: "源代码管理" }).click();
+  const panel = page.getByTestId("sidebar-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("分支");
+  await expect(panel).toContainText("master");
+  await expect(panel).toContainText("a1b2c3d");
+  await expect(panel).toContainText("初始提交");
+
+  const box = panel.getByPlaceholder("提交信息（Ctrl/Cmd+Enter 提交）");
+  await box.fill("e2e: 测试提交");
+  await panel.getByRole("button", { name: "提交", exact: true }).click();
+  await expect.poll(async () => (await tauriCalls(page)).some((call) => (
+    call.cmd === "git_commit" && String(call.args.message).includes("e2e: 测试提交")
+  ))).toBe(true);
+});
