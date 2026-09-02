@@ -74,6 +74,17 @@
     ]
   },
   {
+    "name": "/watch",
+    "aliases": [],
+    "usage": "/watch <命令> | /watch off | /watch status",
+    "descriptionZh": "监听工作区文件变更，去抖后自动执行命令（如 /watch cargo test）",
+    "descriptionEn": "Watch workspace files and auto-run a command on changes (e.g. /watch cargo test)",
+    "clients": [
+      "web",
+      "repl"
+    ]
+  },
+  {
     "name": "/diff",
     "aliases": [],
     "usage": "/diff",

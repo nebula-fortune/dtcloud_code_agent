@@ -66,4 +66,5 @@ pub mod tool;
 pub mod truncate;
 pub mod util;
 pub mod vision;
+pub mod watch;
 pub mod worktree;

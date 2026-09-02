@@ -264,6 +264,46 @@ export async function restoreCheckpoint(sessionId: string, id: string, confirm: 
   return data.checkpoint;
 }
 
+export interface WatchRun {
+  seq: number;
+  command: string;
+  passed: boolean | null;
+  elapsed_secs: number;
+  output_tail: string;
+  error: string | null;
+}
+
+export interface WatchStatus {
+  active: boolean;
+  command: string;
+  runs: WatchRun[];
+}
+
+/** 启动 watch（文件变更自动执行 command）；已有 watch 会被替换。 */
+export async function startWatch(sessionId: string, command: string): Promise<{ active: boolean; command: string; replaced: boolean }> {
+  const res = await fetch("/api/watch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
+    body: JSON.stringify({ command }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { active?: boolean; command?: string; replaced?: boolean; error?: string };
+  if (!res.ok) throw new Error(data.error || `watch: HTTP ${res.status}`);
+  return { active: data.active ?? true, command: data.command ?? command, replaced: data.replaced ?? false };
+}
+
+/** 查询 watch 状态（命令 + 最近执行记录）。 */
+export async function watchStatus(): Promise<WatchStatus> {
+  const res = await fetch("/api/watch");
+  if (!res.ok) throw new Error(`watch status: HTTP ${res.status}`);
+  const data = (await res.json()) as WatchStatus;
+  return { active: data.active, command: data.command, runs: data.runs ?? [] };
+}
+
+/** 停止 watch（幂等）。 */
+export async function stopWatch(sessionId: string): Promise<void> {
+  await fetch("/api/watch/off", { method: "POST", headers: { [SESSION_HEADER]: sessionId } });
+}
+
 export async function cancelChat(sessionId: string): Promise<void> {
   await fetch("/api/chat/cancel", {
     method: "POST",

@@ -29,7 +29,7 @@ pub(super) async fn handle_plugin_install(url: &str) {
         {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("[31mInstall task failed:[0m {e}");
+                eprintln!("\x1b[31mInstall task failed:\x1b[0m {e}");
                 return;
             }
         };

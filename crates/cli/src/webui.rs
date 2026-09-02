@@ -800,6 +800,7 @@ mod tests {
             registry: std::sync::Arc::new(dtcloud_code_core::tool::Registry::new()),
             config: std::sync::Arc::new(dtcloud_code_config::Config::default()),
             modes: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            watch: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         };
         let app = _test_exports::build_gated_api_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

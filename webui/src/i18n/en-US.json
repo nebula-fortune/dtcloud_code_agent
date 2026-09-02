@@ -142,7 +142,14 @@
     "checkpointRestoreHint": "Restore: /checkpoint restore <id> (discards commits after it)",
     "checkpointEmpty": "No checkpoints. Usage: /checkpoint new <summary>, /checkpoint restore <id>",
     "checkpointRestored": "Rolled back to checkpoint {{id}} ({{summary}}) — later commits were discarded.",
-    "checkpointCreated": "Checkpoint {{id}} created: {{summary}}"
+    "checkpointCreated": "Checkpoint {{id}} created: {{summary}}",
+    "watchStarted": "Watch started: auto-run `{{command}}` on file changes (/watch off to stop, /watch status for state)",
+    "watchReplaced": "Stopped previous watch and started a new one: `{{command}}`",
+    "watchStopped": "Watch stopped.",
+    "watchActive": "Watch running: `{{command}}`, recent runs:",
+    "watchIdle": "No watch running. Usage: /watch <command>",
+    "watchRun": "- #{{seq}} {{status}} ({{secs}}s)",
+    "watchRunError": "- #{{seq}} failed: {{error}}"
   },
   "settings": {
     "title": "Settings",
