@@ -34,7 +34,7 @@ export default defineConfig({
     },
     {
       name: "webui-chromium",
-      testMatch: /webui\.spec\.ts/,
+      testMatch: /webui\.(spec|recovery)\.ts/,
       use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:4191" },
     },
     {

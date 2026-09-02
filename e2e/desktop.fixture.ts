@@ -63,6 +63,16 @@ export async function installTauriMock(page: Page) {
             ];
           }
           if (cmd === "read_file") return "# Demo project\n\nInitial content.\n";
+          if (cmd === "git_info") {
+            return {
+              branch: "master",
+              commits: [
+                { hash: "a1b2c3d", message: "初始提交", author: "e2e", date: "2026-09-01" },
+              ],
+            };
+          }
+          if (cmd === "git_commit") return null;
+          if (cmd === "chat_pending_turn") return null;
           if (cmd === "get_model_config") return { defaultModel: "", providers: [] };
           if (cmd === "qa_lookup") return null;
           if (cmd === "workspace_fingerprint") return "e2e-workspace";
