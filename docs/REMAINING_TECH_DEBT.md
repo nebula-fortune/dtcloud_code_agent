@@ -277,8 +277,8 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
 - ~~等响应头与重试退避不可取消~~ — ✅ 已解决：`send_with_retries` 接收
   `CancellationToken`，等待响应头、读取错误 body 和重试退避均通过 `select!` 即时取消；
   OpenAI/Claude 两个 provider 已接线，并有暂停时钟回归测试。
-- TUI turn 外（主循环空闲时）Ctrl-C 仍无行为（`handle_ctrl_key` 的 `'c'` 落
-  `_ => {}`）；是否 turn 外 Ctrl-C 退出程序属产品决策。
+- ~~TUI turn 外（主循环空闲时）Ctrl-C 仍无行为~~（已解决，2026-09-02：
+  空闲时 Ctrl-C 双击退出——第一次提示，2 秒内再按退出；Ctrl-D 保持直接退出）。
 - ~~`/skill` 路径（commands.rs::cmd_skill）仍走无 select 的 `run_turn_with_ui`，
   取消键不支持~~（已解决，2026-09-01：取消接线已下沉到 `run_turn_with_ui`
   本体，`/skill` 与普通输入共用，Esc/Ctrl-C 均可取消）。

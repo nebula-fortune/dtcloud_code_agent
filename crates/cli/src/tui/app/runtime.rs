@@ -55,6 +55,8 @@ pub(crate) struct TuiRuntime {
     /// Shift+Tab 权限 preset 循环（plan → build → auto → yolo）的当前下标。
     /// 从初始 sandbox mode 推导；/mode 与 Shift+Tab 都会同步更新它。
     pub(crate) current_preset_idx: usize,
+    /// 空闲时 Ctrl-C 双击退出的第一次按下时间（None = 未在双击窗口内）。
+    pub(crate) last_idle_ctrl_c: Option<std::time::Instant>,
 }
 
 impl TuiRuntime {
@@ -106,6 +108,7 @@ impl TuiRuntime {
             extra_dirs,
             current_sandbox_mode,
             current_preset_idx,
+            last_idle_ctrl_c: None,
         }
     }
 
@@ -276,6 +279,29 @@ impl TuiRuntime {
             }
             KeyCode::Char('v') => {
                 self.paste_from_clipboard();
+            }
+            KeyCode::Char('c') => {
+                // 空闲时 Ctrl-C 双击退出（Windows 终端惯例）。turn 进行期间
+                // 主循环不消费按键（取消由 run_turn_with_ui 的 select 处理）；
+                // 审批模态活跃时忽略，避免误退出。
+                if self.pause.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                if self.app.turn_status.as_ref().is_some_and(|s| s.is_active()) {
+                    return;
+                }
+                let now = std::time::Instant::now();
+                match self.last_idle_ctrl_c {
+                    Some(t) if now.duration_since(t) < std::time::Duration::from_secs(2) => {
+                        self.app.should_quit = true;
+                    }
+                    _ => {
+                        self.last_idle_ctrl_c = Some(now);
+                        self.app.entries.push(ChatEntry::System(
+                            "再按一次 Ctrl-C 退出（Ctrl-D 直接退出）。".to_string(),
+                        ));
+                    }
+                }
             }
             _ => {}
         }
