@@ -358,6 +358,11 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/session/branch", post(branch_session_handler))
         .route("/api/chat/history", get(history_handler))
         .route("/api/chat/pending", get(pending_turn_handler))
+        .route(
+            "/api/checkpoint",
+            get(list_checkpoints_handler).post(create_checkpoint_handler),
+        )
+        .route("/api/checkpoint/restore", post(restore_checkpoint_handler))
         .route("/api/chat/resume", post(resume_turn_handler))
         .route("/api/sessions", get(list_sessions_handler))
         .route("/api/tools", get(tools_handler))
@@ -1063,6 +1068,127 @@ async fn resume_turn_handler(
     Ok(axum::Json(
         serde_json::json!({ "resumed": true, "note": note }),
     ))
+}
+
+/// checkpoint（任务级恢复点）serve 侧接线：核心逻辑在 core::checkpoint
+/// （git tag + 元数据），这里只做 HTTP 适配；git 子进程与 jsonl 读写
+/// 全部放 spawn_blocking。restore 是破坏性操作（git reset --hard），
+/// 要求 body 显式携带 `confirm: true`，并受会话 cookie 中间件保护。
+async fn create_checkpoint_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    let _agent = require_existing_agent(&state, &session_id).await?;
+    let summary = body
+        .get("summary")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let cwd = std::env::current_dir()
+        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
+    let entry = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::checkpoint::create_checkpoint(&cwd, &summary)
+    })
+    .await
+    .map_err(|error| internal_api_error("恢复点创建任务异常", error))?
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({ "error": error })),
+        )
+    })?;
+    Ok(axum::Json(serde_json::json!({
+        "checkpoint": {
+            "id": entry.id,
+            "ts": entry.ts,
+            "cwd": entry.cwd,
+            "head": entry.head,
+            "summary": entry.summary,
+        }
+    })))
+}
+
+async fn list_checkpoints_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    let _agent = require_existing_agent(&state, &session_id).await?;
+    let cwd = std::env::current_dir()
+        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
+    let entries =
+        tokio::task::spawn_blocking(move || dtcloud_code_core::checkpoint::list_checkpoints(&cwd))
+            .await
+            .map_err(|error| internal_api_error("恢复点列表任务异常", error))?;
+    let checkpoints: Vec<serde_json::Value> = entries
+        .into_iter()
+        .map(|entry| {
+            serde_json::json!({
+                "id": entry.id,
+                "ts": entry.ts,
+                "cwd": entry.cwd,
+                "head": entry.head,
+                "summary": entry.summary,
+            })
+        })
+        .collect();
+    Ok(axum::Json(
+        serde_json::json!({ "checkpoints": checkpoints }),
+    ))
+}
+
+async fn restore_checkpoint_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    let _agent = require_existing_agent(&state, &session_id).await?;
+    let id = body
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if id.is_empty() {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": "missing checkpoint id" })),
+        ));
+    }
+    // 破坏性操作（丢弃恢复点之后的所有提交）要求显式确认。
+    if body.get("confirm").and_then(|v| v.as_bool()) != Some(true) {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(
+                serde_json::json!({ "error": "restore requires confirm: true (discards commits after the checkpoint)" }),
+            ),
+        ));
+    }
+    let cwd = std::env::current_dir()
+        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
+    let entry = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::checkpoint::restore_checkpoint(&cwd, &id)
+    })
+    .await
+    .map_err(|error| internal_api_error("恢复点回滚任务异常", error))?
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({ "error": error })),
+        )
+    })?;
+    Ok(axum::Json(serde_json::json!({
+        "restored": true,
+        "checkpoint": {
+            "id": entry.id,
+            "ts": entry.ts,
+            "cwd": entry.cwd,
+            "head": entry.head,
+            "summary": entry.summary,
+        }
+    })))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.

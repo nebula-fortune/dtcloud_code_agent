@@ -1,36 +1,388 @@
 [
-  { "name": "/help", "aliases": ["/h"], "usage": "/help", "descriptionZh": "显示当前端可用命令", "descriptionEn": "Show commands available in this client", "clients": ["desktop", "web", "tui", "repl"] },
-  { "name": "/clear", "aliases": [], "usage": "/clear", "descriptionZh": "清空当前对话历史", "descriptionEn": "Clear the current conversation", "clients": ["desktop", "web", "tui", "repl"] },
-  { "name": "/quit", "aliases": ["/q", "/exit"], "usage": "/quit", "descriptionZh": "退出交互会话", "descriptionEn": "Exit the interactive session", "clients": ["repl"] },
-  { "name": "/new", "aliases": [], "usage": "/new", "descriptionZh": "开启新会话", "descriptionEn": "Start a new session", "clients": ["tui", "repl"] },
-  { "name": "/undo", "aliases": [], "usage": "/undo", "descriptionZh": "撤销上一次自动提交", "descriptionEn": "Undo the last automatic commit", "clients": ["tui", "repl"] },
-  { "name": "/diff", "aliases": [], "usage": "/diff", "descriptionZh": "查看当前工作区差异", "descriptionEn": "Show the current workspace diff", "clients": ["tui", "repl"] },
-  { "name": "/changes", "aliases": [], "usage": "/changes", "descriptionZh": "查看最近的自动提交", "descriptionEn": "Show recent automatic commits", "clients": ["tui", "repl"] },
-  { "name": "/discard", "aliases": [], "usage": "/discard [path]", "descriptionZh": "列出或回滚单个文件", "descriptionEn": "List or discard one changed file", "clients": ["tui", "repl"] },
-  { "name": "/mode", "aliases": [], "usage": "/mode [name]", "descriptionZh": "查看或切换执行模式", "descriptionEn": "View or switch execution mode", "clients": ["tui", "repl"] },
-  { "name": "/agent", "aliases": [], "usage": "/agent [name]", "descriptionZh": "查看或切换智能体身份", "descriptionEn": "View or switch agent identity", "clients": ["repl"] },
-  { "name": "/plan", "aliases": [], "usage": "/plan [task]", "descriptionZh": "进入 Plan/Build 双阶段工作流", "descriptionEn": "Enter the Plan/Build workflow", "clients": ["repl"] },
-  { "name": "/model", "aliases": [], "usage": "/model [name]", "descriptionZh": "查看或切换模型", "descriptionEn": "View or switch model", "clients": ["desktop", "tui", "repl"] },
-  { "name": "/effort", "aliases": [], "usage": "/effort [level]", "descriptionZh": "调整推理强度", "descriptionEn": "Adjust reasoning effort", "clients": ["repl"] },
-  { "name": "/add-dir", "aliases": [], "usage": "/add-dir [path]", "descriptionZh": "添加额外可写目录", "descriptionEn": "Add an extra writable directory", "clients": ["tui", "repl"] },
-  { "name": "/webui", "aliases": [], "usage": "/webui", "descriptionZh": "打开 WebUI", "descriptionEn": "Open the WebUI", "clients": ["desktop", "tui"] },
-  { "name": "/cost", "aliases": [], "usage": "/cost", "descriptionZh": "显示累计 token 使用", "descriptionEn": "Show cumulative token usage", "clients": ["tui", "repl"] },
-  { "name": "/usage", "aliases": [], "usage": "/usage", "descriptionZh": "显示模型额度与窗口用量", "descriptionEn": "Show model quota and window usage", "clients": ["tui", "repl"] },
-  { "name": "/status", "aliases": [], "usage": "/status", "descriptionZh": "显示能力运行状态", "descriptionEn": "Show capability runtime status", "clients": ["tui", "repl"] },
-  { "name": "/compact", "aliases": [], "usage": "/compact", "descriptionZh": "压缩当前会话上下文", "descriptionEn": "Compact the current conversation context", "clients": ["tui", "repl"] },
-  { "name": "/distill", "aliases": [], "usage": "/distill [focus]", "descriptionZh": "提炼高置信度工作流为技能", "descriptionEn": "Distill high-confidence workflows into skills", "clients": ["tui", "repl"] },
-  { "name": "/skill", "aliases": [], "usage": "/skill [name] [args]", "descriptionZh": "列出或调用技能", "descriptionEn": "List or invoke a skill", "clients": ["tui", "repl"] },
-  { "name": "/context", "aliases": [], "usage": "/context", "descriptionZh": "显示当前上下文占用", "descriptionEn": "Show current context usage", "clients": ["tui", "repl"] },
-  { "name": "/image", "aliases": [], "usage": "/image <path>", "descriptionZh": "读取图片作为对话上下文", "descriptionEn": "Read an image into conversation context", "clients": ["tui", "repl"] },
-  { "name": "/sessions", "aliases": [], "usage": "/sessions", "descriptionZh": "列出已保存会话", "descriptionEn": "List saved sessions", "clients": ["tui", "repl"] },
-  { "name": "/resume", "aliases": [], "usage": "/resume <id>", "descriptionZh": "恢复指定会话", "descriptionEn": "Resume a saved session", "clients": ["tui", "repl"] },
-  { "name": "/bg", "aliases": [], "usage": "/bg <prompt>", "descriptionZh": "在后台执行任务", "descriptionEn": "Run a task in the background", "clients": ["tui", "repl"] },
-  { "name": "/loop", "aliases": [], "usage": "/loop <prompt>", "descriptionZh": "循环执行任务直到完成或达到上限", "descriptionEn": "Loop a task until completion or limit", "clients": ["tui", "repl"] },
-  { "name": "/route", "aliases": [], "usage": "/route [model]", "descriptionZh": "查看或调整模型路由", "descriptionEn": "View or adjust model routing", "clients": ["tui"] },
-  { "name": "/app", "aliases": [], "usage": "/app", "descriptionZh": "显示移动端访问地址", "descriptionEn": "Show the mobile access address", "clients": ["tui", "repl"] },
-  { "name": "/plugin", "aliases": [], "usage": "/plugin <action>", "descriptionZh": "安装、列出或移除插件", "descriptionEn": "Install, list, or remove plugins", "clients": ["tui", "repl"] },
-  { "name": "/sidebar", "aliases": [], "usage": "/sidebar [mode]", "descriptionZh": "调整 TUI 侧栏显示模式", "descriptionEn": "Adjust the TUI sidebar mode", "clients": ["tui"] },
-  { "name": "/create-module", "aliases": [], "usage": "/create-module <name>", "descriptionZh": "创建 DTCloud 模块", "descriptionEn": "Create a DTCloud module", "clients": ["desktop"] },
-  { "name": "/delete-module", "aliases": [], "usage": "/delete-module <name>", "descriptionZh": "删除 DTCloud 模块", "descriptionEn": "Delete a DTCloud module", "clients": ["desktop"] },
-  { "name": "/list-modules", "aliases": [], "usage": "/list-modules", "descriptionZh": "列出 DTCloud 模块", "descriptionEn": "List DTCloud modules", "clients": ["desktop"] }
+  {
+    "name": "/help",
+    "aliases": [
+      "/h"
+    ],
+    "usage": "/help",
+    "descriptionZh": "显示当前端可用命令",
+    "descriptionEn": "Show commands available in this client",
+    "clients": [
+      "desktop",
+      "web",
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/clear",
+    "aliases": [],
+    "usage": "/clear",
+    "descriptionZh": "清空当前对话历史",
+    "descriptionEn": "Clear the current conversation",
+    "clients": [
+      "desktop",
+      "web",
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/quit",
+    "aliases": [
+      "/q",
+      "/exit"
+    ],
+    "usage": "/quit",
+    "descriptionZh": "退出交互会话",
+    "descriptionEn": "Exit the interactive session",
+    "clients": [
+      "repl"
+    ]
+  },
+  {
+    "name": "/new",
+    "aliases": [],
+    "usage": "/new",
+    "descriptionZh": "开启新会话",
+    "descriptionEn": "Start a new session",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/undo",
+    "aliases": [],
+    "usage": "/undo",
+    "descriptionZh": "撤销上一次自动提交",
+    "descriptionEn": "Undo the last automatic commit",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/checkpoint",
+    "aliases": [],
+    "usage": "/checkpoint [new <摘要>|list|restore <id>]",
+    "descriptionZh": "任务级恢复点：打 git tag 跨多步回滚（REPL/serve 均可创建/列出/回滚）",
+    "descriptionEn": "Task-level checkpoint: git tag for multi-step rollback (serve/WebUI via API)",
+    "clients": [
+      "web",
+      "repl"
+    ]
+  },
+  {
+    "name": "/diff",
+    "aliases": [],
+    "usage": "/diff",
+    "descriptionZh": "查看当前工作区差异",
+    "descriptionEn": "Show the current workspace diff",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/changes",
+    "aliases": [],
+    "usage": "/changes",
+    "descriptionZh": "查看最近的自动提交",
+    "descriptionEn": "Show recent automatic commits",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/discard",
+    "aliases": [],
+    "usage": "/discard [path]",
+    "descriptionZh": "列出或回滚单个文件",
+    "descriptionEn": "List or discard one changed file",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/mode",
+    "aliases": [],
+    "usage": "/mode [name]",
+    "descriptionZh": "查看或切换执行模式",
+    "descriptionEn": "View or switch execution mode",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/agent",
+    "aliases": [],
+    "usage": "/agent [name]",
+    "descriptionZh": "查看或切换智能体身份",
+    "descriptionEn": "View or switch agent identity",
+    "clients": [
+      "repl"
+    ]
+  },
+  {
+    "name": "/plan",
+    "aliases": [],
+    "usage": "/plan [task]",
+    "descriptionZh": "进入 Plan/Build 双阶段工作流",
+    "descriptionEn": "Enter the Plan/Build workflow",
+    "clients": [
+      "repl"
+    ]
+  },
+  {
+    "name": "/model",
+    "aliases": [],
+    "usage": "/model [name]",
+    "descriptionZh": "查看或切换模型",
+    "descriptionEn": "View or switch model",
+    "clients": [
+      "desktop",
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/effort",
+    "aliases": [],
+    "usage": "/effort [level]",
+    "descriptionZh": "调整推理强度",
+    "descriptionEn": "Adjust reasoning effort",
+    "clients": [
+      "repl"
+    ]
+  },
+  {
+    "name": "/add-dir",
+    "aliases": [],
+    "usage": "/add-dir [path]",
+    "descriptionZh": "添加额外可写目录",
+    "descriptionEn": "Add an extra writable directory",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/webui",
+    "aliases": [],
+    "usage": "/webui",
+    "descriptionZh": "打开 WebUI",
+    "descriptionEn": "Open the WebUI",
+    "clients": [
+      "desktop",
+      "tui"
+    ]
+  },
+  {
+    "name": "/cost",
+    "aliases": [],
+    "usage": "/cost",
+    "descriptionZh": "显示累计 token 使用",
+    "descriptionEn": "Show cumulative token usage",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/usage",
+    "aliases": [],
+    "usage": "/usage",
+    "descriptionZh": "显示模型额度与窗口用量",
+    "descriptionEn": "Show model quota and window usage",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/status",
+    "aliases": [],
+    "usage": "/status",
+    "descriptionZh": "显示能力运行状态",
+    "descriptionEn": "Show capability runtime status",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/compact",
+    "aliases": [],
+    "usage": "/compact",
+    "descriptionZh": "压缩当前会话上下文",
+    "descriptionEn": "Compact the current conversation context",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/distill",
+    "aliases": [],
+    "usage": "/distill [focus]",
+    "descriptionZh": "提炼高置信度工作流为技能",
+    "descriptionEn": "Distill high-confidence workflows into skills",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/skill",
+    "aliases": [],
+    "usage": "/skill [name] [args]",
+    "descriptionZh": "列出或调用技能",
+    "descriptionEn": "List or invoke a skill",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/context",
+    "aliases": [],
+    "usage": "/context",
+    "descriptionZh": "显示当前上下文占用",
+    "descriptionEn": "Show current context usage",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/image",
+    "aliases": [],
+    "usage": "/image <path>",
+    "descriptionZh": "读取图片作为对话上下文",
+    "descriptionEn": "Read an image into conversation context",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/sessions",
+    "aliases": [],
+    "usage": "/sessions",
+    "descriptionZh": "列出已保存会话",
+    "descriptionEn": "List saved sessions",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/resume",
+    "aliases": [],
+    "usage": "/resume <id>",
+    "descriptionZh": "恢复指定会话",
+    "descriptionEn": "Resume a saved session",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/bg",
+    "aliases": [],
+    "usage": "/bg <prompt>",
+    "descriptionZh": "在后台执行任务",
+    "descriptionEn": "Run a task in the background",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/loop",
+    "aliases": [],
+    "usage": "/loop <prompt>",
+    "descriptionZh": "循环执行任务直到完成或达到上限",
+    "descriptionEn": "Loop a task until completion or limit",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/route",
+    "aliases": [],
+    "usage": "/route [model]",
+    "descriptionZh": "查看或调整模型路由",
+    "descriptionEn": "View or adjust model routing",
+    "clients": [
+      "tui"
+    ]
+  },
+  {
+    "name": "/app",
+    "aliases": [],
+    "usage": "/app",
+    "descriptionZh": "显示移动端访问地址",
+    "descriptionEn": "Show the mobile access address",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/plugin",
+    "aliases": [],
+    "usage": "/plugin <action>",
+    "descriptionZh": "安装、列出或移除插件",
+    "descriptionEn": "Install, list, or remove plugins",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
+    "name": "/sidebar",
+    "aliases": [],
+    "usage": "/sidebar [mode]",
+    "descriptionZh": "调整 TUI 侧栏显示模式",
+    "descriptionEn": "Adjust the TUI sidebar mode",
+    "clients": [
+      "tui"
+    ]
+  },
+  {
+    "name": "/create-module",
+    "aliases": [],
+    "usage": "/create-module <name>",
+    "descriptionZh": "创建 DTCloud 模块",
+    "descriptionEn": "Create a DTCloud module",
+    "clients": [
+      "desktop"
+    ]
+  },
+  {
+    "name": "/delete-module",
+    "aliases": [],
+    "usage": "/delete-module <name>",
+    "descriptionZh": "删除 DTCloud 模块",
+    "descriptionEn": "Delete a DTCloud module",
+    "clients": [
+      "desktop"
+    ]
+  },
+  {
+    "name": "/list-modules",
+    "aliases": [],
+    "usage": "/list-modules",
+    "descriptionZh": "列出 DTCloud 模块",
+    "descriptionEn": "List DTCloud modules",
+    "clients": [
+      "desktop"
+    ]
+  }
 ]

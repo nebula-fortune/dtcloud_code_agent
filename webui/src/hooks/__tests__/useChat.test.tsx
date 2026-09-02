@@ -2,13 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { useChat } from "../useChat";
-import { clearChat, streamChat } from "../../lib/api";
+import { clearChat, createCheckpoint, listCheckpoints, streamChat } from "../../lib/api";
 
 vi.mock("../../lib/api", () => ({
   fetchHistory: vi.fn().mockResolvedValue([]),
   streamChat: vi.fn(),
   cancelChat: vi.fn().mockResolvedValue(undefined),
   clearChat: vi.fn().mockResolvedValue(undefined),
+  createCheckpoint: vi.fn(),
+  listCheckpoints: vi.fn(),
+  restoreCheckpoint: vi.fn(),
 }));
 
 describe("useChat", () => {
@@ -93,6 +96,37 @@ describe("useChat", () => {
 
     expect(streamChat).not.toHaveBeenCalled();
     expect(result.current.messages[result.current.messages.length - 1]?.content).toContain("/clear");
+  });
+
+  it("handles /checkpoint list locally without sending it to the model", async () => {
+    vi.mocked(listCheckpoints).mockResolvedValue([
+      { id: "1756110000123", ts: "2026-09-02T10:00:00Z", cwd: "/repo", head: "abc1234", summary: "重构前" },
+    ]);
+    const { result } = renderHook(() => useChat("test-sid"));
+    await act(async () => {
+      await result.current.send("/checkpoint list");
+    });
+
+    expect(listCheckpoints).toHaveBeenCalledWith("test-sid");
+    expect(streamChat).not.toHaveBeenCalled();
+    const last = result.current.messages[result.current.messages.length - 1];
+    expect(last?.content).toContain("1756110000123");
+    expect(last?.content).toContain("重构前");
+  });
+
+  it("creates a checkpoint via /checkpoint new", async () => {
+    vi.mocked(createCheckpoint).mockResolvedValue({
+      id: "1756110000999", ts: "2026-09-02T10:01:00Z", cwd: "/repo", head: "def5678", summary: "发布前",
+    });
+    const { result } = renderHook(() => useChat("test-sid"));
+    await act(async () => {
+      await result.current.send("/checkpoint new 发布前");
+    });
+
+    expect(createCheckpoint).toHaveBeenCalledWith("test-sid", "发布前");
+    expect(streamChat).not.toHaveBeenCalled();
+    const last = result.current.messages[result.current.messages.length - 1];
+    expect(last?.content).toContain("1756110000999");
   });
 
   it("clears both server and local conversation state", async () => {

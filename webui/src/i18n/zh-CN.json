@@ -137,7 +137,12 @@
     "connectFailed": "无法连接本地服务",
     "newSessionFailed": "新建会话失败",
     "branchHttp": "创建分支失败: HTTP {{status}}",
-    "branchMissingId": "创建分支失败：服务端未返回会话 ID"
+    "branchMissingId": "创建分支失败：服务端未返回会话 ID",
+    "checkpointListTitle": "恢复点（新→旧）：",
+    "checkpointRestoreHint": "恢复：/checkpoint restore <id>（丢弃该点之后的提交）",
+    "checkpointEmpty": "没有恢复点。用法：/checkpoint new <摘要>、/checkpoint restore <id>",
+    "checkpointRestored": "已回滚到恢复点 {{id}}（{{summary}}）——之后的所有提交已丢弃。",
+    "checkpointCreated": "已创建恢复点 {{id}}：{{summary}}"
   },
   "settings": {
     "title": "设置",
