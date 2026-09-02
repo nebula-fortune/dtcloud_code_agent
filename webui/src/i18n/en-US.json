@@ -137,7 +137,12 @@
     "connectFailed": "Could not connect to the local service",
     "newSessionFailed": "Could not create a new session",
     "branchHttp": "Could not create branch: HTTP {{status}}",
-    "branchMissingId": "Could not create branch: the server returned no session ID"
+    "branchMissingId": "Could not create branch: the server returned no session ID",
+    "checkpointListTitle": "Checkpoints (newest first):",
+    "checkpointRestoreHint": "Restore: /checkpoint restore <id> (discards commits after it)",
+    "checkpointEmpty": "No checkpoints. Usage: /checkpoint new <summary>, /checkpoint restore <id>",
+    "checkpointRestored": "Rolled back to checkpoint {{id}} ({{summary}}) — later commits were discarded.",
+    "checkpointCreated": "Checkpoint {{id}} created: {{summary}}"
   },
   "settings": {
     "title": "Settings",

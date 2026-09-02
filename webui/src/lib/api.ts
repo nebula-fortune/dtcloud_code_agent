@@ -224,6 +224,46 @@ export async function resumeTurn(sessionId: string): Promise<boolean> {
   return data.resumed === true;
 }
 
+export interface CheckpointEntry {
+  id: string;
+  ts: string;
+  cwd: string;
+  head: string;
+  summary: string;
+}
+
+/** 创建任务级恢复点（git tag + 元数据）。 */
+export async function createCheckpoint(sessionId: string, summary: string): Promise<CheckpointEntry> {
+  const res = await fetch("/api/checkpoint", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
+    body: JSON.stringify({ summary }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { checkpoint?: CheckpointEntry; error?: string };
+  if (!res.ok || !data.checkpoint) throw new Error(data.error || `checkpoint: HTTP ${res.status}`);
+  return data.checkpoint;
+}
+
+/** 列出当前仓库的恢复点（新→旧）。 */
+export async function listCheckpoints(sessionId: string): Promise<CheckpointEntry[]> {
+  const res = await fetch("/api/checkpoint", { headers: { [SESSION_HEADER]: sessionId } });
+  const data = (await res.json().catch(() => ({}))) as { checkpoints?: CheckpointEntry[] };
+  if (!res.ok) throw new Error(`checkpoint list: HTTP ${res.status}`);
+  return data.checkpoints ?? [];
+}
+
+/** 回滚到恢复点（丢弃其后的所有提交）；confirm 必须显式为 true。 */
+export async function restoreCheckpoint(sessionId: string, id: string, confirm: boolean): Promise<CheckpointEntry> {
+  const res = await fetch("/api/checkpoint/restore", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
+    body: JSON.stringify({ id, confirm }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { checkpoint?: CheckpointEntry; error?: string };
+  if (!res.ok || !data.checkpoint) throw new Error(data.error || `checkpoint restore: HTTP ${res.status}`);
+  return data.checkpoint;
+}
+
 export async function cancelChat(sessionId: string): Promise<void> {
   await fetch("/api/chat/cancel", {
     method: "POST",

@@ -66,5 +66,9 @@ mod tests {
         let repl = render_help("repl", false);
         assert!(repl.contains("/plan"));
         assert!(!repl.contains("/sidebar"));
+        // /checkpoint 自 B2-2 起三端（web/tui/repl）进目录。
+        let web = render_help("web", false);
+        assert!(web.contains("/checkpoint"));
+        assert!(repl.contains("/checkpoint"));
     }
 }
