@@ -184,7 +184,8 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             .to_string();
             let task_id_owned = task_id.to_string();
             let (write_res, status_res) = tokio::task::spawn_blocking(move || {
-                let write_res = std::fs::write(&event_path, event);
+                let write_res =
+                    dtcloud_code_core::task_dispatcher::write_event_atomic(&event_path, &event);
                 let status_res =
                     dtcloud_code_core::task_registry::update_status(&conn, &task_id_owned, "done");
                 (write_res, status_res)
@@ -209,7 +210,8 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             .to_string();
             let task_id_owned = task_id.to_string();
             let (write_res, status_res) = tokio::task::spawn_blocking(move || {
-                let write_res = std::fs::write(&event_path, event);
+                let write_res =
+                    dtcloud_code_core::task_dispatcher::write_event_atomic(&event_path, &event);
                 let status_res = dtcloud_code_core::task_registry::update_status(
                     &conn,
                     &task_id_owned,

@@ -1,11 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useMessageWindow } from "../../hooks/useMessageWindow";
 import type { Message, ToolAnnotation } from "../../types/chat";
 import type { TurnStatus, TurnSummary } from "../../types/turn";
 import { Icon } from "../Icons";
 import { MessageBubble } from "./MessageBubble";
-import { PendingTurnBanner } from "./PendingTurnBanner";
+
+// 恢复提示条极少出现（仅会话有 pending 标记时），懒加载以保住
+// ChatPanel 分块的 bundle 预算。
+const PendingTurnBanner = lazy(() =>
+  import("./PendingTurnBanner").then((m) => ({ default: m.PendingTurnBanner })),
+);
 
 /** desktop 变更视图类型；webui 不使用。 */
 export type ChangeView = "diff" | "review" | "git";
@@ -224,10 +229,12 @@ export function ChatPanel({
       {toolbar}
       {banner}
       {chat.pendingTurn && chat.resumePendingTurn ? (
-        <PendingTurnBanner
-          pendingTurn={chat.pendingTurn}
-          onResume={chat.resumePendingTurn}
-        />
+        <Suspense fallback={null}>
+          <PendingTurnBanner
+            pendingTurn={chat.pendingTurn}
+            onResume={chat.resumePendingTurn}
+          />
+        </Suspense>
       ) : null}
 
       <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" aria-live="polite" role="log">

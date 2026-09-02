@@ -54,7 +54,22 @@ fn is_new_file_event(event: &NotifyEvent) -> bool {
 }
 
 fn read_event_file(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path).ok()
+    let content = std::fs::read_to_string(path).ok()?;
+    // 空/半截内容（写方未完成时的竞态读取）：跳过，等写方原子 rename 后
+    // 的下一个事件。返回 None 让 watcher 不发送空事件。
+    if content.trim().is_empty() {
+        None
+    } else {
+        Some(content)
+    }
+}
+
+/// 事件文件原子写：写 temp 后 rename 进 inbox，保证 Create 事件触发时
+/// 内容已完整可见。
+pub fn write_event_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, content)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// TaskDispatcher: singleton inotify watcher on tasks/ directory,
@@ -117,7 +132,9 @@ fn report_spawn_error(task_id: &str, parent_task_id: &str, reason: &str) {
         "error": reason,
     });
     let event_path = inbox_dir.join(format!("error-{task_id}.json"));
-    if let Err(e) = std::fs::write(&event_path, event.to_string()) {
+    // 原子写（temp + rename）：watcher 在 Create 事件即读文件，非原子
+    // fs::write 会让它读到空/半截内容（Windows 上尤为明显）。
+    if let Err(e) = write_event_atomic(&event_path, &event.to_string()) {
         warn!("Failed to write task error event {:?}: {e}", event_path);
     }
 }
@@ -335,7 +352,9 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let inbox = get_base_dir().join(INBOX_DIR).join(&parent_id);
         let event_path = inbox.join("done-abc.json");
-        std::fs::write(&event_path, r#"{"type":"done","task_id":"abc"}"#).unwrap();
+        // 原子写（与生产写入方一致）：Create 事件触发时内容必已完整，
+        // 避免 watcher 读到空/半截文件后丢事件。
+        write_event_atomic(&event_path, r#"{"type":"done","task_id":"abc"}"#).unwrap();
 
         let event = watcher
             .poll_event(std::time::Duration::from_secs(5))

@@ -30,8 +30,20 @@ const SAFE_ENV_KEYS: &[&str] = &[
     "TZ",
 ];
 
+/// Windows 无 /bin/sh（MSYS 路径 CreateProcess 不可见）；用 PATH 上的 sh。
+fn sh_path() -> &'static str {
+    #[cfg(unix)]
+    {
+        "/bin/sh"
+    }
+    #[cfg(windows)]
+    {
+        "sh"
+    }
+}
+
 async fn spawn_sh_with_safe_env() -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new("/bin/sh");
+    let mut cmd = tokio::process::Command::new(sh_path());
     cmd.args(["-c", &format!("printf '%s' \"${{{SENTINEL:-}}}\"")])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -53,7 +65,7 @@ async fn env_clear_blocks_parent_env_from_subprocess() {
     // 但本测试通过裸 spawn_sh_with_safe_env 复用同一 env_clear+safe_subset
     // 调用顺序来端到端验证（StdioTransport 是 JSON-RPC 层不便裸读 stdout）。
     let _cfg = StdioConfig {
-        command: "/bin/sh".to_string(),
+        command: sh_path().to_string(),
         args: vec![
             "-c".to_string(),
             format!("printf '%s' \"${{{SENTINEL:-}}}\""),
@@ -82,7 +94,7 @@ async fn env_clear_does_not_remove_non_sensitive_parent_vars_unnecessarily() {
     if std::env::var("HOME").is_err() {
         return; // 无 HOME 的系统跳过（Docker 极简镜像等）
     }
-    let out = tokio::process::Command::new("/bin/sh")
+    let out = tokio::process::Command::new(sh_path())
         .args(["-c", "printf '%s' \"${HOME:-}\""])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -110,7 +122,7 @@ async fn inherit_parent_env_true_allows_specific_var() {
     // 正向对照：手工 cmd.env(SENTINEL, FAKE_KEY) 后子进程能看到。
     // 这是文档承诺——`inherit_parent_env=true` 是逃生门。
     std::env::set_var(SENTINEL, FAKE_KEY);
-    let out = tokio::process::Command::new("/bin/sh")
+    let out = tokio::process::Command::new(sh_path())
         .args(["-c", &format!("printf '%s' \"${{{SENTINEL:-}}}\"")])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
