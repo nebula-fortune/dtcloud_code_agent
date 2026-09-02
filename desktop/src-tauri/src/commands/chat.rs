@@ -492,9 +492,8 @@ pub async fn chat_pending_turn(
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
-    Ok(pending.map(|(input, started_at)| {
-        serde_json::json!({ "input": input, "started_at": started_at })
-    }))
+    Ok(pending
+        .map(|(input, started_at)| serde_json::json!({ "input": input, "started_at": started_at })))
 }
 
 /// 注入恢复提示：与 REPL `/resume` / serve `/api/chat/resume` 同一份提示
