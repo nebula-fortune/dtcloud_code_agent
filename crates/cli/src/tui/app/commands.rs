@@ -443,6 +443,7 @@ impl TuiRuntime {
                 registry: self.registry.clone(),
                 config: Arc::new(self.config.clone()),
                 modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+                watch: Arc::new(tokio::sync::Mutex::new(None)),
             }
         };
 

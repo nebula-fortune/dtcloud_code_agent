@@ -69,6 +69,7 @@ mod tests {
         // /checkpoint 自 B2-2 起三端（web/tui/repl）进目录。
         let web = render_help("web", false);
         assert!(web.contains("/checkpoint"));
+        assert!(web.contains("/watch"));
         assert!(repl.contains("/checkpoint"));
     }
 }

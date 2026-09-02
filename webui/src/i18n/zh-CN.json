@@ -142,7 +142,14 @@
     "checkpointRestoreHint": "恢复：/checkpoint restore <id>（丢弃该点之后的提交）",
     "checkpointEmpty": "没有恢复点。用法：/checkpoint new <摘要>、/checkpoint restore <id>",
     "checkpointRestored": "已回滚到恢复点 {{id}}（{{summary}}）——之后的所有提交已丢弃。",
-    "checkpointCreated": "已创建恢复点 {{id}}：{{summary}}"
+    "checkpointCreated": "已创建恢复点 {{id}}：{{summary}}",
+    "watchStarted": "watch 已启动：文件变更自动执行 `{{command}}`（/watch off 停止，/watch status 查看状态）",
+    "watchReplaced": "已停止旧 watch，启动新 watch：`{{command}}`",
+    "watchStopped": "已停止 watch。",
+    "watchActive": "watch 运行中：`{{command}}`，最近执行：",
+    "watchIdle": "没有运行中的 watch。用法：/watch <命令>",
+    "watchRun": "- #{{seq}} {{status}}（{{secs}}s）",
+    "watchRunError": "- #{{seq}} 执行失败：{{error}}"
   },
   "settings": {
     "title": "设置",

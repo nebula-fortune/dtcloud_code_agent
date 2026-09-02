@@ -26,6 +26,8 @@ describe("ChatPanel", () => {
       pendingQueue: [],
       removeFromQueue: vi.fn(),
       retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -73,6 +75,8 @@ describe("ChatPanel", () => {
         pendingQueue: [],
         removeFromQueue: vi.fn(),
         retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
         send: vi.fn(),
         stop: vi.fn(),
       });
@@ -114,6 +118,8 @@ describe("ChatPanel", () => {
       pendingQueue: [],
       removeFromQueue: vi.fn(),
       retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -141,6 +147,8 @@ describe("ChatPanel", () => {
       pendingQueue: [],
       removeFromQueue: vi.fn(),
       retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -171,6 +179,8 @@ describe("ChatPanel", () => {
       pendingQueue: ["alpha", "beta"],
       removeFromQueue,
       retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -209,6 +219,8 @@ describe("ChatPanel", () => {
       pendingQueue: [],
       removeFromQueue: vi.fn(),
       retryLastTurn,
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -241,6 +253,8 @@ describe("ChatPanel", () => {
       pendingQueue: [],
       removeFromQueue: vi.fn(),
       retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -268,6 +282,8 @@ describe("ChatPanel", () => {
       pendingQueue: [],
       removeFromQueue: vi.fn(),
       retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });
@@ -310,6 +326,8 @@ describe("ChatPanel", () => {
       pendingQueue: [],
       removeFromQueue: vi.fn(),
       retryLastTurn: vi.fn(),
+      pendingTurn: null,
+      resumePendingTurn: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
     });

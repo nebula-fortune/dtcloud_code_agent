@@ -75,6 +75,17 @@ pub struct AppState {
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
     pub config: Arc<dtcloud_code_config::Config>,
     pub modes: Arc<AsyncMutex<HashMap<String, String>>>,
+    /// serve 级唯一活跃 watch（/watch 服务化）：句柄 + 最近执行记录，
+    /// 供 WebUI 轮询状态。
+    pub watch: Arc<AsyncMutex<Option<ActiveWatch>>>,
+}
+
+/// 活跃的 watch 会话：取消句柄 + 命令 + 最近的执行记录（环形截断）。
+pub struct ActiveWatch {
+    pub handle: dtcloud_code_core::watch::WatchHandle,
+    pub command: String,
+    /// 最近执行记录（聚合任务写入，保留最近 20 条；status handler 读取）。
+    pub runs: Arc<AsyncMutex<Vec<dtcloud_code_core::watch::WatchRun>>>,
 }
 
 async fn prune_session_modes(modes: &AsyncMutex<HashMap<String, String>>, active_ids: &[String]) {
@@ -310,6 +321,7 @@ pub async fn serve(
         registry,
         config: Arc::new(config),
         modes: Arc::new(AsyncMutex::new(HashMap::new())),
+        watch: Arc::new(AsyncMutex::new(None)),
     };
 
     // Build the HTTP app.
@@ -363,6 +375,11 @@ pub fn build_app(state: AppState) -> axum::Router {
             get(list_checkpoints_handler).post(create_checkpoint_handler),
         )
         .route("/api/checkpoint/restore", post(restore_checkpoint_handler))
+        .route(
+            "/api/watch",
+            get(watch_status_handler).post(watch_start_handler),
+        )
+        .route("/api/watch/off", post(watch_off_handler))
         .route("/api/chat/resume", post(resume_turn_handler))
         .route("/api/sessions", get(list_sessions_handler))
         .route("/api/tools", get(tools_handler))
@@ -1189,6 +1206,107 @@ async fn restore_checkpoint_handler(
             "summary": entry.summary,
         }
     })))
+}
+
+/// `/watch` serve 侧接线（核心循环在 core::watch）：启动后文件变更自动
+/// 执行命令，执行记录聚合在 AppState 供 WebUI 轮询。
+async fn watch_start_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    let _agent = require_existing_agent(&state, &session_id).await?;
+    let command = body
+        .get("command")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if command.is_empty() {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": "missing command" })),
+        ));
+    }
+    let cwd = std::env::current_dir()
+        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
+    let (handle, mut rx) =
+        dtcloud_code_core::watch::spawn_watch(cwd, command.clone()).map_err(|error| {
+            (
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({ "error": error })),
+            )
+        })?;
+
+    let mut watch = state.watch.lock().await;
+    // 已有运行中的 watch：先停旧的再启动新的（serve 场景无交互终端，
+    // 直接替换并在响应中告知）。
+    let replaced = watch.is_some();
+    if let Some(old) = watch.as_ref() {
+        old.handle.stop();
+    }
+    // 聚合任务：把执行记录追加进共享环形缓冲（保留最近 20 条）。
+    let runs: Arc<AsyncMutex<Vec<dtcloud_code_core::watch::WatchRun>>> =
+        Arc::new(AsyncMutex::new(Vec::new()));
+    let sink = Arc::clone(&runs);
+    tokio::spawn(async move {
+        while let Some(run) = rx.recv().await {
+            let mut buf = sink.lock().await;
+            if buf.len() >= 20 {
+                buf.remove(0);
+            }
+            buf.push(run);
+        }
+    });
+    *watch = Some(ActiveWatch {
+        handle,
+        command: command.clone(),
+        runs,
+    });
+    Ok(axum::Json(serde_json::json!({
+        "active": true,
+        "command": command,
+        "replaced": replaced,
+    })))
+}
+
+/// 当前 watch 状态：是否活跃、命令、最近执行记录。
+async fn watch_status_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let watch = state.watch.lock().await;
+    match watch.as_ref() {
+        None => Ok(axum::Json(
+            serde_json::json!({ "active": false, "command": "", "runs": [] }),
+        )),
+        Some(active) => {
+            let runs = active.runs.lock().await;
+            Ok(axum::Json(serde_json::json!({
+                "active": !active.handle.is_stopped(),
+                "command": active.command,
+                "runs": *runs,
+            })))
+        }
+    }
+}
+
+/// 停止 watch（幂等）。
+async fn watch_off_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    let _agent = require_existing_agent(&state, &session_id).await?;
+    let mut watch = state.watch.lock().await;
+    let stopped = watch.is_some();
+    if let Some(active) = watch.as_ref() {
+        active.handle.stop();
+    }
+    *watch = None;
+    Ok(axum::Json(
+        serde_json::json!({ "active": false, "stopped": stopped }),
+    ))
 }
 
 /// SSE streaming chat handler. Returns `text/event-stream` with agent events.

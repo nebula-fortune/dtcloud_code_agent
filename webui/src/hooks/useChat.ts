@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useChatCore } from "@dtcloud/shared-ui/hooks/useChatCore";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { createSseChatTransport } from "../lib/chatTransport";
-import { createCheckpoint, listCheckpoints, restoreCheckpoint } from "../lib/api";
+import { createCheckpoint, listCheckpoints, restoreCheckpoint, startWatch, stopWatch, watchStatus } from "../lib/api";
 import i18n from "../i18n";
 
 // 工具输出可能很长；时间线只需要足够定位问题的单行摘要。
@@ -68,6 +68,36 @@ export function useChat(sessionId: string) {
             text = i18n.t("runtime.checkpointCreated", { id: entry.id, summary: entry.summary });
           }
           helpers.appendMessage("assistant", text, "cp");
+        } catch (error) {
+          helpers.appendMessage("assistant", i18n.t("runtime.error", { detail: String(error) }), "e");
+        }
+        return true;
+      }
+      if (trimmed === "/watch" || trimmed.startsWith("/watch ")) {
+        // /watch <命令> | /watch off | /watch status：本地命令直调 API。
+        const args = trimmed.slice("/watch".length).trim();
+        try {
+          let text: string;
+          if (args === "off") {
+            await stopWatch(sessionId);
+            text = i18n.t("runtime.watchStopped");
+          } else if (args === "" || args === "status") {
+            const status = await watchStatus();
+            text = status.active
+              ? [i18n.t("runtime.watchActive", { command: status.command }),
+                  ...status.runs.map((r) =>
+                    r.error
+                      ? i18n.t("runtime.watchRunError", { seq: r.seq, error: r.error })
+                      : i18n.t("runtime.watchRun", { seq: r.seq, status: r.passed ? "✅" : "❌", secs: r.elapsed_secs.toFixed(1) })),
+                ].join("\n")
+              : i18n.t("runtime.watchIdle");
+          } else {
+            const started = await startWatch(sessionId, args);
+            text = started.replaced
+              ? i18n.t("runtime.watchReplaced", { command: started.command })
+              : i18n.t("runtime.watchStarted", { command: started.command });
+          }
+          helpers.appendMessage("assistant", text, "wt");
         } catch (error) {
           helpers.appendMessage("assistant", i18n.t("runtime.error", { detail: String(error) }), "e");
         }

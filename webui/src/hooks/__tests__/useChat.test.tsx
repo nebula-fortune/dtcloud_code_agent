@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { useChat } from "../useChat";
-import { clearChat, createCheckpoint, listCheckpoints, streamChat } from "../../lib/api";
+import { clearChat, createCheckpoint, listCheckpoints, startWatch, streamChat } from "../../lib/api";
 
 vi.mock("../../lib/api", () => ({
   fetchHistory: vi.fn().mockResolvedValue([]),
@@ -12,6 +12,9 @@ vi.mock("../../lib/api", () => ({
   createCheckpoint: vi.fn(),
   listCheckpoints: vi.fn(),
   restoreCheckpoint: vi.fn(),
+  startWatch: vi.fn(),
+  watchStatus: vi.fn(),
+  stopWatch: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("useChat", () => {
@@ -112,6 +115,17 @@ describe("useChat", () => {
     const last = result.current.messages[result.current.messages.length - 1];
     expect(last?.content).toContain("1756110000123");
     expect(last?.content).toContain("重构前");
+  });
+
+  it("starts and stops watch via /watch", async () => {
+    vi.mocked(startWatch).mockResolvedValue({ active: true, command: "cargo test", replaced: false });
+    const { result } = renderHook(() => useChat("test-sid"));
+    await act(async () => {
+      await result.current.send("/watch cargo test");
+    });
+    expect(startWatch).toHaveBeenCalledWith("test-sid", "cargo test");
+    expect(streamChat).not.toHaveBeenCalled();
+    expect(result.current.messages[result.current.messages.length - 1]?.content).toContain("cargo test");
   });
 
   it("creates a checkpoint via /checkpoint new", async () => {
