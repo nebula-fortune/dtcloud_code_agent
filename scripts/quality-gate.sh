@@ -16,6 +16,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
 npm run lint
 npm run typecheck --workspaces --if-present
+npm run check:i18n
 
 if [[ "$MODE" == "quick" ]]; then
     cargo test --workspace --lib

@@ -21,6 +21,7 @@
     "check:bundle": "node scripts/check-bundle-budget.mjs",
     "check:version": "node scripts/check-release-version.mjs",
     "test:scripts": "node --test scripts/*.test.mjs",
+    "check:i18n": "node scripts/check-i18n-unused.mjs",
     "quality:quick": "bash scripts/quality-gate.sh quick",
     "quality:full": "bash scripts/quality-gate.sh full",
     "quality:release": "bash scripts/quality-gate.sh release",

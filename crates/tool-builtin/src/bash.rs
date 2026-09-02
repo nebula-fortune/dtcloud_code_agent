@@ -738,11 +738,25 @@ mod tests {
             }))
             .await
             .unwrap();
-        let canon = dir.canonicalize().unwrap();
+        // Windows/MSYS 的 pwd 输出 POSIX 风格路径（/c/Users/...），与
+        // canonicalize 的 \?\C:\... 无法直接比对；统一断言目录名 +
+        // 非_WINDOWS 下额外比对 canonical 全路径。
+        let file_name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         assert!(
-            out.contains(&canon.display().to_string()),
+            out.contains(&file_name),
             "pwd must report the workdir: {out}"
         );
+        #[cfg(not(windows))]
+        {
+            let canon = dir.canonicalize().unwrap();
+            assert!(
+                out.contains(&canon.display().to_string()),
+                "pwd must report the workdir: {out}"
+            );
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -762,11 +776,18 @@ mod tests {
             .execute(serde_json::json!({ "command": "pwd", "timeout_seconds": 5 }))
             .await
             .unwrap();
-        let canon = dir.canonicalize().unwrap();
         assert!(
-            out.contains(&canon.display().to_string()),
+            out.contains(dir.file_name().unwrap().to_string_lossy().as_ref()),
             "pwd must report the change_dir override: {out}"
         );
+        #[cfg(not(windows))]
+        {
+            let canon = dir.canonicalize().unwrap();
+            assert!(
+                out.contains(&canon.display().to_string()),
+                "pwd must report the change_dir override: {out}"
+            );
+        }
 
         // An explicit `workdir` arg wins over the override.
         let other = std::env::temp_dir().join(format!("dtcloud-bash-ovr2-{}", std::process::id()));
@@ -780,11 +801,18 @@ mod tests {
             }))
             .await
             .unwrap();
-        let other_canon = other.canonicalize().unwrap();
         assert!(
-            out.contains(&other_canon.display().to_string()),
+            out.contains(other.file_name().unwrap().to_string_lossy().as_ref()),
             "explicit workdir must win: {out}"
         );
+        #[cfg(not(windows))]
+        {
+            let other_canon = other.canonicalize().unwrap();
+            assert!(
+                out.contains(&other_canon.display().to_string()),
+                "explicit workdir must win: {out}"
+            );
+        }
 
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(&other).ok();
@@ -870,6 +898,10 @@ mod tests {
     /// Skipped when the local `ssh` binary is missing so CI without it stays
     /// green.
     #[tokio::test]
+    #[cfg_attr(
+        windows,
+        ignore = "fake ssh 依赖 POSIX shebang；Windows 的 Command::new 不解析 .cmd"
+    )]
     async fn bash_remote_wraps_command_in_single_quotes() {
         use std::io::Write;
         #[cfg(unix)]
@@ -901,7 +933,10 @@ mod tests {
         let bin_dir = tmp.path().join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
         let dump_path = tmp.path().join("argv.txt");
-        let script = bin_dir.join("ssh");
+        #[cfg(unix)]
+        let (script, path_sep) = (bin_dir.join("ssh"), ':');
+        #[cfg(windows)]
+        let (script, path_sep) = (bin_dir.join("ssh.cmd"), ';');
         {
             let mut f = std::fs::OpenOptions::new()
                 .create(true)
@@ -922,7 +957,7 @@ mod tests {
 
         let prev_path = std::env::var_os("PATH");
         let new_path = match &prev_path {
-            Some(p) => format!("{}:{}", bin_dir.display(), p.to_string_lossy()),
+            Some(p) => format!("{}{}{}", bin_dir.display(), path_sep, p.to_string_lossy()),
             None => bin_dir.display().to_string(),
         };
         std::env::set_var("PATH", &new_path);
