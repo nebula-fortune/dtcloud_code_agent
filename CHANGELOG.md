@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-09-02
+
+### Security
+
+- **browser tool SSRF gap**: URL validation only blocked literal intranet addresses; hostnames resolving to intranet IPs slipped through. `validate_url_ssrf` moved into `core::ssrf` (literal + full DNS resolution checks), shared by browser and web_fetch/web_http
+- **apply_patch Windows sandbox escape**: absolute-path check used `is_absolute()`, which is false for drive-less `/etc/passwd` on Windows — a `+++ b//etc/passwd` header could smuggle past the sandbox. Now `has_root()`
+- **permission sandbox wrongly denied writes on Windows**: canonicalize yields `\?\`-prefixed paths that never match lexically-normalized ones; new-file writes inside the workspace were rejected. Unified via `strip_verbatim`
+- **h2 advisory**: 0.4.15 → 0.4.19 (RUSTSEC-2026-0258)
+
+### Features: cross-end parity (B2)
+
+- **serve turn resume**: `GET /api/chat/pending` / `POST /api/chat/resume`; the resume note is consolidated into `session_store::resume_note` shared by REPL /resume, serve and desktop; WebUI shows a resume banner on session load
+- **/checkpoint over serve**: create/list/rollback endpoints (rollback requires explicit confirm); WebUI `/checkpoint` local command
+- **/watch over serve**: extracted `core::watch` (fully cancellable via CancellationToken), serve start/status/stop endpoints (last 20 runs), WebUI `/watch` command; CLI now reuses core
+- **`[verify]` TOML section**: `verify.enabled/max_rounds/timeout_secs/commands` exposed in `dtcloud-code.toml`
+- **/skill is cancellable**: Esc/Ctrl-C wiring moved into `run_turn_with_ui`, shared with normal input
+
+### Fixes
+
+- **task event loss race**: inbox event files now written atomically (temp+rename); watcher skips empty reads — Create events no longer race half-written files
+- **desktop useChat passes through pendingTurn/resumePendingTurn** (caught by typecheck; vitest does not type-check)
+- **async callers of plugin_install / DTCloud env setup now wrap their sync git clone / fs / subprocess work in spawn_blocking**
+
+### Engineering
+
+- **giant-file splits**: session_store (980 lines) → schema/persistence/query; provider_fallback and capabilities data types extracted into types submodules; public APIs unchanged
+- **e2e coverage**: pending-turn resume flow, /checkpoint, /watch, SSE interruption recovery, offline reconnect, desktop Git panel (+7 cases); WCAG test waits for theme transitions to settle
+- **Windows full-gate cleanup**: `quality:full` runs green on Windows for the first time; fixed platform-assuming tests (bash /tmp, MSYS pwd, /bin/sh, path separators) and two genuine flakes (temp-dir nanosecond collisions, axe sampling mid-transition colors)
+- **lint enforcement**: `no-console`/`no-explicit-any` promoted to error across all three frontends; unused-i18n-key detection added to the quality gate
+- **desktop Cargo.lock refresh**: browser-tool deps (tokio-tungstenite etc.) were never locked in the desktop workspace
+
 ### 功能：desktop「打开项目」切换真正的项目根（2026-08-09）
 
 此前资源管理器的「打开项目」只改前端文件树的显示根，AI agent 沙箱/工具调用仍锚定在应用启动目录。现新增 `set_project_path` Tauri 命令：校验目录后切换进程工作目录（agent 沙箱 / chat / solo / `#` 上下文引用均惰性读 `current_dir()`，下一条消息起自动锚定新项目），FileExplorer 接线并在切换成功时 toast 提示（中英 i18n）；CommandPalette 每次打开重新取项目根（消除缓存根在切换后过时）。+2 后端单测（错误路径）

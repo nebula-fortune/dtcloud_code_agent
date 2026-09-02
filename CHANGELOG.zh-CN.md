@@ -4,6 +4,37 @@
 
 ## [未发布]
 
+## [0.7.0] — 2026-09-02
+
+### 安全修复
+
+- **browser 工具 SSRF 缺口**：URL 校验只拦字面内网地址，DNS 解析指向内网的场景可绕过。`validate_url_ssrf` 下沉到 `core::ssrf`（IP 字面量 + DNS 解析全量校验），browser 与 web_fetch/web_http 共用一份实现
+- **apply_patch Windows 沙箱走私**：绝对路径检查用 `is_absolute()`，Windows 上无盘符的 `/etc/passwd` 不算绝对路径，`+++ b//etc/passwd` 可逃过沙箱。改 `has_root()`
+- **permission 沙箱 Windows 误拒写入**：canonicalize 产生 `\?\` 前缀路径与词法归一化路径混比，工作区内新文件写入被误拒。统一 `strip_verbatim`
+- **h2 依赖漏洞**：0.4.15 → 0.4.19（RUSTSEC-2026-0258）
+
+### 功能：跨端能力对齐（B2）
+
+- **serve turn 恢复**：`GET /api/chat/pending` / `POST /api/chat/resume`；恢复提示文案三端（REPL /resume、serve、desktop）收敛到 `session_store::resume_note`；WebUI 会话载入时展示恢复提示条，点击注入恢复消息
+- **/checkpoint 服务化**：serve 创建/列出/回滚恢复点端点（回滚要求显式 confirm），WebUI `/checkpoint` 本地命令直调 API
+- **/watch 服务化**：抽出 `core::watch`（CancellationToken 全程可取消），serve 启停/状态端点（最近 20 条执行记录），WebUI `/watch` 命令；CLI 复用 core 删除重复实现
+- **`[verify]` TOML 配置段**：`verify.enabled/max_rounds/timeout_secs/commands` 暴露到 `dtcloud-code.toml`
+- **/skill 可取消**：Esc/Ctrl-C 取消接线下沉到 `run_turn_with_ui`，与普通输入共用
+
+### 修复
+
+- **任务事件丢失竞态**：inbox 事件文件改原子写（temp+rename），watcher 读侧跳过空内容——Create 事件不再读到半截文件丢事件
+- **desktop useChat 透传 pendingTurn/resumePendingTurn**（typecheck 漏网，vitest 不做类型检查）
+- **plugin_install / DTCloud 环境准备等 async 调用方的同步 git clone / fs / 子进程统一 spawn_blocking**，不再阻塞 executor
+
+### 工程
+
+- **巨型文件拆分**：session_store（980 行）→ schema/persistence/query 三模块；provider_fallback 与 capabilities 数据类型下沉 types 子模块；公开 API 均保持不变
+- **e2e 补齐**：pending-turn 恢复流、/checkpoint、/watch、SSE 中断恢复、离线重连、desktop Git 面板（+7 用例）；WCAG 测试等主题过渡落定后再扫
+- **Windows 全量门禁清障**：本机首次完整跑通 `quality:full`；修复一批平台假设测试（bash /tmp、MSYS pwd、/bin/sh、路径分隔符）与两处真 flaky（temp 目录纳秒碰撞、axe 采样过渡色）
+- **lint 强制**：三端 `no-console`/`no-explicit-any` 升为 error；新增 i18n 未使用 key 检测并入质量门禁
+- **桌面 Cargo.lock 补锁**：browser 工具依赖（tokio-tungstenite 等）此前未在桌面 workspace 锁定
+
 ### 功能：desktop「打开项目」切换真正的项目根（2026-08-09）
 
 此前资源管理器的「打开项目」只改前端文件树的显示根，AI agent 沙箱/工具调用仍锚定在应用启动目录。现新增 `set_project_path` Tauri 命令：校验目录后切换进程工作目录（agent 沙箱 / chat / solo / `#` 上下文引用均惰性读 `current_dir()`，下一条消息起自动锚定新项目），FileExplorer 接线并在切换成功时 toast 提示（中英 i18n）；CommandPalette 每次打开重新取项目根（消除缓存根在切换后过时）。+2 后端单测（错误路径）
