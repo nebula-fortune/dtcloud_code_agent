@@ -27,7 +27,7 @@ edition = "2021"
 #   - PATCH: backward-compatible bug fix
 #   - MAJOR: breaking API change (only on first stable 1.0.0 release commitment)
 # 0.5.0: 跨平台自更新（Desktop Tauri updater + CLI self_update）
-version = "0.6.0"
+version = "0.7.0"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://atomgit.com/zyfsz/dtcloud_code_agent"
