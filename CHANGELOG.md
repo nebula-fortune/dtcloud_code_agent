@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### lsp_query gains `diagnostic` (schedule C3)
+
+`textDocument/diagnostic` (LSP 3.17 pull model) — the agent can pull diagnostics
+(severity/line/source/message) straight from the language server after editing,
+instead of shelling out to cargo check. Servers without pull support get a clear
+fallback hint; `documentSymbol` turned out to be already implemented (ROADMAP
+wording corrected). Client capabilities now advertise diagnostic support.
+
 
 ### New tool: `ast_search` (schedule C2)
 

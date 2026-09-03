@@ -70,7 +70,7 @@ impl Tool for LspQuery {
         "Query a Language Server for code intelligence. Query types: \
          'definition' (go-to-definition), 'typeDefinition', 'implementation', \
          'references' (find all references), 'hover' (type/doc on hover), \
-         'documentSymbol' (top-level symbols in a file), 'workspaceSymbol' \
+         'documentSymbol' (top-level symbols in a file), 'diagnostic' (pull diagnostics for a file from the language server), 'workspaceSymbol' \
          (project-wide symbol search — requires symbol_query), \
          'incomingCalls' (callers of symbol at cursor), 'outgoingCalls' \
          (callees of symbol at cursor). \
@@ -270,6 +270,53 @@ impl Tool for LspQuery {
                         let mut out = Vec::new();
                         flatten_symbols(&syms, 0, &mut out);
                         Ok(out.join("\n"))
+                    }
+                }
+                "diagnostic" => {
+                    let (items, supported) = client.diagnostics(&file_path).await?;
+                    if !supported {
+                        Ok(format!(
+                            "language server '{}' does not support pull diagnostics (textDocument/diagnostic); run the compiler/linter via bash instead.",
+                            client.server_name()
+                        ))
+                    } else if items.is_empty() {
+                        Ok("No diagnostics: file is clean.".to_string())
+                    } else {
+                        let lines: Vec<String> = items
+                            .iter()
+                            .map(|d| {
+                                let range_line = d
+                                    .get("range")
+                                    .and_then(|r| r.get("start"))
+                                    .and_then(|p| p.get("line"))
+                                    .and_then(serde_json::Value::as_u64)
+                                    .map(|l| l + 1)
+                                    .unwrap_or(0);
+                                let severity = match d.get("severity").and_then(|v| v.as_u64()) {
+                                    Some(1) => "error",
+                                    Some(2) => "warning",
+                                    Some(3) => "info",
+                                    Some(4) => "hint",
+                                    _ => "msg",
+                                };
+                                let source = d
+                                    .get("source")
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("");
+                                let msg = d
+                                    .get("message")
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("");
+                                format!("L{range_line} [{severity}] {source} {msg}")
+                            })
+                            .collect();
+                        Ok(format!(
+                            "{} diagnostics:
+{}",
+                            lines.len(),
+                            lines.join("
+")
+                        ))
                     }
                 }
                 "workspaceSymbol" => {
