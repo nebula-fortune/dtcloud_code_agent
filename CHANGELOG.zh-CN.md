@@ -4,6 +4,21 @@
 
 ## [未发布]
 
+### 新工具：`ast_search`（排期 C2）
+
+tree-sitter Query（S-expression）结构化代码搜索——ast-grep 式"按 pattern 搜代码"
+（P0 遗留 ast_grep 的空缺半边）：如 `(call_expression function: (identifier)
+@callee)` 找全部函数调用并 capture 被调名。支持 Rust/Python/JS/TS/Go；
+extensions 过滤、limit 截断（上限 200）、跨语言 pattern 校验。
+
+### 修复：TaskWatcher Windows 丢事件（根因）
+
+inbox 事件 watcher 只认 Create 事件，而 Windows 的原子写 rename 在
+ReadDirectoryChangesW 上报 **Modify(Rename)**——事件被过滤导致跨进程子代理等待
+超时（此前"偶发"实为读到 .tmp 中间态的竞态侥幸）。现接受 Create+Modify、只认
+.json 终态、按 path 去重（写一次语义）。
+
+
 ### 工具能力：codegraph tree-sitter 化（排期 C1）
 
 `list_symbols`/`read_symbol`/`find_references`/`trace_callers`/`trace_callees`/`trace_chain`

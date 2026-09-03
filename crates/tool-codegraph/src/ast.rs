@@ -12,7 +12,7 @@ use std::path::Path;
 use streaming_iterator::StreamingIterator;
 
 /// tree-sitter 支持的语言（有 grammar + TAGS_QUERY）。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Lang {
     Rust,
     Python,
@@ -346,6 +346,74 @@ fn callee_name<'a>(source: &'a str, node: &tree_sitter::Node<'_>) -> Option<&'a 
     }
     None
 }
+
+/// 一次 tree-sitter Query 命中：行号 + 该行片段 + capture 名值对。
+#[derive(Debug, Clone)]
+pub struct QueryHit {
+    /// 1-based 行号（match 首节点所在行）。
+    pub line: usize,
+    /// 命中节点的行文本（供模型直接看上下文）。
+    pub snippet: String,
+    /// capture 名 → 文本（同组查询可有多个 capture）。
+    pub captures: Vec<(String, String)>,
+}
+
+/// 对单文件执行 tree-sitter Query（S-expression pattern）。
+/// `query_src` 按 tree-sitter Query 语法书写，例如：
+/// `(call_expression function: (identifier) @callee (#eq? @callee "unwrap"))`。
+pub fn run_query(
+    source: &str,
+    lang: Lang,
+    query_src: &str,
+) -> std::result::Result<Vec<QueryHit>, String> {
+    let language = lang.language_and_query().0;
+    let query =
+        tree_sitter::Query::new(&language, query_src).map_err(|e| format!("invalid query: {e}"))?;
+    Ok(run_compiled_query(source, lang, &query))
+}
+
+/// 对单文件执行**已编译**的查询（ast_search 每语言编译一次后复用）。
+pub fn run_compiled_query(source: &str, lang: Lang, query: &tree_sitter::Query) -> Vec<QueryHit> {
+    let Some(tree) = parse(source, lang) else {
+        return Vec::new();
+    };
+    let cap_names: Vec<&str> = query.capture_names().to_vec();
+    let mut cursor = tree_sitter::QueryCursor::new();
+    let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+    let lines: Vec<&str> = source.lines().collect();
+    let mut line_starts: Vec<usize> = vec![0];
+    for (i, b) in source.bytes().enumerate() {
+        if b == b'\n' {
+            line_starts.push(i + 1);
+        }
+    }
+    let byte_line = |byte: usize| -> usize {
+        match line_starts.binary_search(&byte) {
+            Ok(idx) => idx + 1,
+            Err(idx) => idx,
+        }
+    };
+    let mut out = Vec::new();
+    while let Some(m) = matches.next() {
+        let Some(first) = m.captures.first() else {
+            continue;
+        };
+        let line = byte_line(first.node.start_byte());
+        let snippet = lines.get(line - 1).copied().unwrap_or("").to_string();
+        let mut captures = Vec::new();
+        for cap in m.captures {
+            let name = cap_names[cap.index as usize].to_string();
+            let text = source[cap.node.start_byte()..cap.node.end_byte()].to_string();
+            captures.push((name, text));
+        }
+        out.push(QueryHit {
+            line,
+            snippet,
+            captures,
+        });
+    }
+    out
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +511,32 @@ fn b() {
         let calls = call_sites(src, Lang::Python);
         assert_eq!(calls.len(), 1, "got: {calls:?}");
         assert_eq!(calls[0].0, "helper");
+    }
+
+    #[test]
+    fn run_query_finds_unwrap_calls() {
+        let src = "fn a() { let x = maybe().unwrap(); }
+fn b() { let y = 1; }
+";
+        let hits = run_query(
+            src,
+            Lang::Rust,
+            "(call_expression function: (identifier) @callee)",
+        )
+        .unwrap();
+        let callees: Vec<&str> = hits
+            .iter()
+            .flat_map(|h| h.captures.iter().map(|(n, t)| (n.as_str(), t.as_str())))
+            .filter(|(n, _)| *n == "callee")
+            .map(|(_, t)| t)
+            .collect();
+        assert!(callees.contains(&"maybe"), "got: {callees:?}");
+    }
+
+    #[test]
+    fn run_query_invalid_pattern_errors() {
+        let err = run_query("fn a() {}", Lang::Rust, "(not_a_node").unwrap_err();
+        assert!(err.contains("invalid query"), "got: {err}");
     }
     #[test]
     fn lang_for_path_known_and_unknown() {

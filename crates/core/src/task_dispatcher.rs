@@ -53,6 +53,17 @@ fn is_new_file_event(event: &NotifyEvent) -> bool {
     matches!(event.kind, notify::EventKind::Create(_))
 }
 
+/// inbox 事件文件的候选事件：Create 或 Modify。只认 Create 会漏掉
+/// Windows 的 rename（`write_event_atomic` 的 temp+rename 在
+/// ReadDirectoryChangesW 上报 Modify(Rename) 而非 Create）；
+/// path 级 `.json` 过滤与去重由调用方负责。
+fn is_inbox_candidate_event(event: &NotifyEvent) -> bool {
+    matches!(
+        event.kind,
+        notify::EventKind::Create(_) | notify::EventKind::Modify(_)
+    )
+}
+
 fn read_event_file(path: &Path) -> Option<String> {
     let content = std::fs::read_to_string(path).ok()?;
     // 空/半截内容（写方未完成时的竞态读取）：跳过，等写方原子 rename 后
@@ -295,13 +306,25 @@ impl TaskWatcher {
                                     // 本线程必须在有限时间内退出——tokio runtime drop 会等待 blocking
                                     // 线程池，死循环会挂死测试进程，且每个用完的 watcher 都泄漏一个
                                     // 永久阻塞的线程。
+            let mut seen: std::collections::HashSet<std::path::PathBuf> =
+                std::collections::HashSet::new();
             loop {
                 match notify_rx.recv_timeout(std::time::Duration::from_millis(500)) {
                     Ok(event) => {
-                        if !is_new_file_event(&event) {
+                        if !is_inbox_candidate_event(&event) {
                             continue;
                         }
                         for path in event.paths {
+                            // 只认 .json 终态文件：原子写的 .json.tmp 中间态
+                            // 不是事件；写入未完成时读侧的空内容跳过兜底。
+                            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                                continue;
+                            }
+                            // 去重：同一文件 Create+Modify 会各来一次事件，
+                            // inbox 事件是写一次语义，只送首个成功读取。
+                            if !seen.insert(path.clone()) {
+                                continue;
+                            }
                             if let Some(content) = read_event_file(&path) {
                                 let _ = tx.send(content);
                             }
@@ -349,7 +372,9 @@ mod tests {
         let mut watcher = TaskWatcher::new(&parent_id).expect("create watcher");
 
         // Let the watch register, then drop an event file into the inbox.
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        // Windows ReadDirectoryChangesW 注册在测试进程高并行负载下可能远
+        // 慢于 200ms（写早了 Create 事件就丢），放宽到 1s。
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
         let inbox = get_base_dir().join(INBOX_DIR).join(&parent_id);
         let event_path = inbox.join("done-abc.json");
         // 原子写（与生产写入方一致）：Create 事件触发时内容必已完整，
