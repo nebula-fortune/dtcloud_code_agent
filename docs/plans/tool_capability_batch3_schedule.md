@@ -14,7 +14,7 @@
 | C2 | `ast_search` 工具（ast-grep 式 pattern 搜索） | 3-4 天 | 低（纯新增只读工具） | quality:quick |
 | C3 | lsp_query 补 documentSymbol + diagnostic | 2-3 天 | 低（新增查询类型） | quality:quick |
 
-## C1：codegraph tree-sitter 化（2026-09-04 ~ 09-10）
+## C1：codegraph tree-sitter 化（2026-09-04 ~ 09-10）——✅ 已于 2026-09-03 完成（PR #55）
 
 **现状与问题**：`list_symbols` / `read_symbol` / `find_references` /
 `trace_callers` / `trace_callees` / `trace_chain` / `blast_radius` 全部是
@@ -38,7 +38,7 @@ tree-sitter）。tree-sitter + 5 语言 grammar（Rust/Python/JS/TS/Go）**已�
       快照测试；精度回归用例（注释/字符串中的假符号、同名 shadow）；
       workspace 全测过 + 新增 AST 层单测 ≥ 20
 
-## C2：`ast_search` 工具（2026-09-11 ~ 09-15）
+## C2：`ast_search` 工具（2026-09-11 ~ 09-15）——✅ 已于 2026-09-03 完成（PR #56，附 TaskWatcher Windows 根因修复）
 
 **背景**：P0 待办 `ast_grep` 当年以 repo_map 替代结项（看结构 vs 按
 pattern 搜代码是两件事），"按结构 pattern 搜代码"至今空缺——模型想找
@@ -51,7 +51,7 @@ pattern 搜代码是两件事），"按结构 pattern 搜代码"至今空缺—�
 - [ ] 只读工具，注册 `all_builtins`；schema 描述含 3 个 few-shot 示例
 - [ ] 验收：Rust/Python 各 ≥ 5 个 pattern 用例（含通配）；空结果语义清晰
 
-## C3：lsp_query 补 documentSymbol + diagnostic（2026-09-16 ~ 09-18）
+## C3：lsp_query 补 documentSymbol + diagnostic（2026-09-16 ~ 09-18）——✅ 已于 2026-09-03 完成（PR #57；documentSymbol 核对后确认本已实现）
 
 **背景**：lsp_query 现有 definition/hover/references/callHierarchy。
 ROADMAP 称"含 diagnostic"**与实现不符**（`crates/lsp` 只被动收

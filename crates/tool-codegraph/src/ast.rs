@@ -379,7 +379,7 @@ pub fn run_compiled_query(source: &str, lang: Lang, query: &tree_sitter::Query) 
     };
     let cap_names: Vec<&str> = query.capture_names().to_vec();
     let mut cursor = tree_sitter::QueryCursor::new();
-    let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+    let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
     let lines: Vec<&str> = source.lines().collect();
     let mut line_starts: Vec<usize> = vec![0];
     for (i, b) in source.bytes().enumerate() {

@@ -309,6 +309,30 @@ impl LspClient {
         Ok(symbols)
     }
 
+    /// `textDocument/diagnostic`（LSP 3.17 pull 模型）——按文件主动拉诊断。
+    ///
+    /// 返回 `(items, supported)`：服务器不支持 pull（MethodNotFound 等错误）
+    /// 时返回 `(vec![], false)`，调用方给出可读提示（本客户端不缓存
+    /// publishDiagnostics 推送——reader pump 只跳过通知）。
+    pub async fn diagnostics(&self, file_path: &str) -> Result<(Vec<serde_json::Value>, bool)> {
+        self.open_document(file_path).await?;
+        let params = serde_json::json!({
+            "textDocument": { "uri": detect::file_uri(file_path) }
+        });
+        match self.request_raw("textDocument/diagnostic", params).await {
+            Ok(r) => {
+                // 完整报告格式 {kind, items}；防御性取 items 数组。
+                let items = r
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                Ok((items, true))
+            }
+            Err(_) => Ok((Vec::new(), false)),
+        }
+    }
+
     /// `workspace/symbol` — project-wide symbol search by (fuzzy) query.
     pub async fn workspace_symbols(&self, query: &str) -> Result<Vec<protocol::SymbolInformation>> {
         let params = serde_json::json!({ "query": query });
@@ -725,7 +749,8 @@ fn client_capabilities() -> serde_json::Value {
             "hover": { "contentFormat": ["markdown", "plaintext"] },
             "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
             "callHierarchy": { "dynamicRegistration": false },
-            "synchronization": { "didSave": true }
+            "synchronization": { "didSave": true },
+            "diagnostic": { "dynamicRegistration": false }
         },
         "workspace": {
             "symbol": {},

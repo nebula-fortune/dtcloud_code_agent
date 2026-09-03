@@ -28,7 +28,7 @@
 
 | # | 特性 | AtomCode | 我们 | 价值说明 |
 |---|------|----------|------|----------|
-| 1 | **代码图谱工具 (8个)** | `list_symbols` `read_symbol` `find_references` `trace_callers` `trace_callees` `trace_chain` `file_deps` `blast_radius` | ✅ | `crates/tool-codegraph/`，8 工具全注册，含 lsp_query(definition/hover/references/callHierarchy/diagnostic) |
+| 1 | **代码图谱工具 (8个)** | `list_symbols` `read_symbol` `find_references` `trace_callers` `trace_callees` `trace_chain` `file_deps` `blast_radius` | ✅ | `crates/tool-codegraph/`，8 工具全注册，含 lsp_query(definition/hover/references/callHierarchy/diagnostic)——diagnostic 为 2026-09-03 Batch 3 C3 补真（此前文档声称有而实现无，已修正） |
 | 2 | **Web 工具 (2个)** | `web_search` `web_fetch` | ✅ | `crates/tool-builtin/src/web_fetch.rs` + `web_search.rs`，工具注册于 `all_builtins` |
 | 3 | **Session 持久化** | SQLite 持久化，`/resume` `/undo` `/compact` `/clear` `/cost` `/sessions` | ✅ | `crates/core/src/session_store.rs`(SQLite), 所有 slash 命令在 `cli/commands/chat/handlers.rs` |
 | 4 | **search_replace 工具** | 批量多行多站点替换 | ✅ | `crates/tool-builtin/src/search_replace.rs`，工具注册于 `all_builtins` |

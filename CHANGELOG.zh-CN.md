@@ -3,6 +3,13 @@
 本文件记录了本项目所有值得注意的变更。
 
 ## [未发布]
+### lsp_query 补 `diagnostic` 查询（排期 C3）
+
+`textDocument/diagnostic`（LSP 3.17 pull 模型）——agent 改完文件可直接向语言
+服务器拉取诊断（severity/行号/来源/消息），不再只能 bash 跑 cargo check。
+服务器不支持 pull 时返回可读提示；`documentSymbol` 经核对本已实现（ROADMAP
+相关失实文案已修正）。client capabilities 增 diagnostic 声明。
+
 
 ### 新工具：`ast_search`（排期 C2）
 
