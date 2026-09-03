@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Tooling: codegraph goes tree-sitter (schedule C1)
+
+`list_symbols`/`read_symbol`/`find_references`/`trace_callers`/`trace_callees`/`trace_chain`
+upgraded from regex/line-text matching to tree-sitter AST extraction (new shared
+`ast.rs`: grammar registry, symbol definitions, identifier references, function
+ranges, call sites) — fake symbols/calls inside comments and string literals no
+longer produce false hits; grammar-less languages (Java/C/C++) fall back to regex.
+`blast_radius` is import/file-dependency based and unaffected.
+Fulfills the ROADMAP doc-debt note: README wording now matches the (AST) reality.
+
 ## [0.7.0] — 2026-09-02
 
 ### Security

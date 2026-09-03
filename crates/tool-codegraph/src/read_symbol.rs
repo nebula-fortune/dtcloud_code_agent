@@ -194,11 +194,22 @@ impl Tool for ReadSymbol {
         let lines: Vec<&str> = content.lines().collect();
 
         // Find the line where the symbol is defined.
-        // 优先匹配定义行：行中存在 `关键字 ... name`，且 name 为单词边界、
-        // 且不紧跟在 `.` 之后（排除方法调用）。这样能跳过文件中更靠前的调用处。
-        let start_line = lines
-            .iter()
-            .position(|l| is_definition_line(l, &args.symbol_name));
+        // AST 优先：有 grammar 的语言用 tree-sitter 定义提取精确定位
+        // （regex 关键字启发会漏 Rust `impl` 方法、误命中注释/字符串）。
+        let start_line = crate::ast::lang_for_path(std::path::Path::new(&args.file_path))
+            .and_then(|lang| {
+                crate::ast::definitions(&content, lang)
+                    .into_iter()
+                    .find(|d| d.name == args.symbol_name)
+                    .map(|d| d.line - 1)
+            })
+            .or_else(|| {
+                // 旧启发式回退：行中存在 `关键字 ... name`，且 name 为单词
+                // 边界、且不紧跟在 `.` 之后（排除方法调用）。
+                lines
+                    .iter()
+                    .position(|l| is_definition_line(l, &args.symbol_name))
+            });
 
         // 实在找不到定义关键字行时，回退到原始子串匹配（保持兜底行为）。
         let start_line = start_line.or_else(|| {

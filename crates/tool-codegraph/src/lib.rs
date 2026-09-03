@@ -7,6 +7,7 @@
 //! symbol/call-graph tools (`list_symbols`, `trace_callers`, `trace_callees`,
 //! `blast_radius`) remain regex-based — `repo_map` does not migrate them.
 
+pub mod ast;
 pub mod blast_radius;
 pub mod file_deps;
 pub mod find_references;

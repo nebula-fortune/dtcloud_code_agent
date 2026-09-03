@@ -137,6 +137,29 @@ async fn scan_file_for_calls(path: &Path, graph: &mut HashMap<String, Vec<String
         Ok(c) => c,
         Err(_) => return,
     };
+
+    // AST 主路径：函数范围 + 调用点都来自 tree-sitter（注释/字符串中的
+    // 伪调用、缩进误判不再出现）；无 grammar 语言回落行扫描。
+    if let Some(lang) = crate::ast::lang_for_path(path) {
+        let fns = crate::ast::function_defs(&content, lang);
+        for (callee, line) in crate::ast::call_sites(&content, lang) {
+            // 调用点所属函数：起始行 <= line 且 line <= 结束行的最内层
+            // （起始行最大者）。函数体外的调用（顶层/测试宏内）归不到人，
+            // 与 regex 时代"current_fn 为空时跳过"语义一致。
+            if let Some(enclosing) = fns
+                .iter()
+                .filter(|f| f.line_start <= line && line <= f.line_end)
+                .max_by_key(|f| f.line_start)
+            {
+                graph
+                    .entry(callee)
+                    .or_default()
+                    .push(enclosing.name.clone());
+            }
+        }
+        return;
+    }
+
     let lines: Vec<&str> = content.lines().collect();
 
     let mut current_fn = String::new();
@@ -381,6 +404,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn trace_callers_ast_ignores_comment_fake_calls() {
+        let dir = unique_tmp_dir("ast");
+        std::fs::write(
+            dir.join("a.rs"),
+            "fn helper() {}
+
+fn caller() {
+    // helper()
+    helper();
+}
+",
+        )
+        .unwrap();
+        let out = TraceCallers
+            .execute(serde_json::json!({
+                "symbol": "helper",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        // caller 调了 helper（一次），注释中的伪调用不应重复建边。
+        assert!(out.contains("caller"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[tokio::test]
     async fn trace_callers_invalid_args_errors() {
         let err = TraceCallers

@@ -284,7 +284,7 @@ Phase 4 落地后发现若干子系统已实现但未完全联调，或体验可
 | ~~TUI/UX 全面重设计~~ | ✅ **已完成 2026-07-26**（commits `e4ca6cfd`/`e1198ea6`）：鼠标支持（点击标签页/面板/模式切换）；快捷键栏（VS Code 风格底部状态栏）；语法高亮（syntect，100+ 语言）；可折叠文件树（↑↓ Enter @搜索）；底部面板实时数据（Bash输出→Terminal，工具结果→Output/Problems）；浅/深色独立色板重映射；斜杠命令补齐（`/loop` `/app` `/usage`）；帮助面板更新。WebUI 重构（移除死编辑区、10个实际侧栏面板、底部面板、命令面板 Ctrl+P、引导空状态）。三端统一设计令牌。 | TUI: `app.rs` `ui.rs` `theme.rs` `markdown.rs` `event.rs` `widgets.rs` `state.rs`; WebUI: `App.tsx` `ChatPanel.tsx` `CommandPalette.tsx` `SidebarPanel.tsx` `BottomPanel.tsx` `StatusBar.tsx` `styles.css`; Design: `tokens.json` `globals.css` `tailwind.config.ts` |
 | ~~企业微信集成~~ | ✅ **已完成 2026-07-26**（commit `9b8c0e32`）：`dtcode wecom` 子命令，复用 SessionManager 架构，企微群机器人消息→Agent处理→webhook回复，`WECOM_WEBHOOK_URL` 环境变量。 | `crates/cli/src/commands/wecom.rs` |
 
-> **文档债纠正**：此前 README/ROADMAP/CHANGELOG 三处称 `list_symbols` 是 "tree-sitter AST" 实现——**不实**。实际 `list_symbols`/`trace_callers`/`trace_callees`/`blast_radius` 全是 regex/文本匹配，本仓此前**从未引入 tree-sitter**。第 4 档 `repo_map` 是首个真实 tree-sitter 使用点。README/CHANGELOG 文案将随后续档期统一修正，暂不动以免冲淡本轮 commit。
+> **文档债纠正**：此前 README/ROADMAP/CHANGELOG 三处称 `list_symbols` 是 "tree-sitter AST" 实现——当时**不实**（全为 regex/文本匹配，`repo_map` 是首个真实 tree-sitter 使用点）。**已兑现（2026-09-03，Batch 3 C1）**：list_symbols/read_symbol/find_references/trace_callers/trace_callees/trace_chain 全部升级为 tree-sitter AST 精确提取（共享 `ast.rs` 层），README/CHANGELOG 文案同步修正，至此文档与实现一致。
 
 ### 🔴 分级安全模型（对标 Codex v3 源码核对 + ZCode）
 

@@ -134,6 +134,26 @@ async fn scan_file(path: &Path, graph: &mut HashMap<String, Vec<String>>) {
         Ok(c) => c,
         Err(_) => return,
     };
+
+    // AST 主路径（与 trace_callers 同一机制）：函数范围 + 调用点取自
+    // tree-sitter；无 grammar 语言回落行扫描。
+    if let Some(lang) = crate::ast::lang_for_path(path) {
+        let fns = crate::ast::function_defs(&content, lang);
+        for (callee, line) in crate::ast::call_sites(&content, lang) {
+            if let Some(enclosing) = fns
+                .iter()
+                .filter(|f| f.line_start <= line && line <= f.line_end)
+                .max_by_key(|f| f.line_start)
+            {
+                graph
+                    .entry(enclosing.name.clone())
+                    .or_default()
+                    .push(callee);
+            }
+        }
+        return;
+    }
+
     let lines: Vec<&str> = content.lines().collect();
     let mut current_fn = String::new();
 

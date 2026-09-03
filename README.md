@@ -236,7 +236,7 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 
 | Tool | Description | Read-only |
 |------|-------------|-----------|
-| `list_symbols` | List symbols in a file (regex/text matching) | ✅ |
+| `list_symbols` | List symbols in a file (tree-sitter AST; regex fallback for Java/C/C++) | ✅ |
 | `read_symbol` | Read a single symbol's full source | ✅ |
 | `find_references` | Find all references to a symbol | ✅ |
 | `trace_callers` | Reverse call graph BFS | ✅ |
