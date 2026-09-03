@@ -8,6 +8,7 @@
 //! `blast_radius`) remain regex-based — `repo_map` does not migrate them.
 
 pub mod ast;
+pub mod ast_search;
 pub mod blast_radius;
 pub mod file_deps;
 pub mod find_references;
@@ -41,6 +42,7 @@ pub fn all_codegraph_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(web_fetch::WebFetch),
         Arc::new(lsp_query::LspQuery),
         Arc::new(repo_map::RepoMap),
+        Arc::new(ast_search::AstSearch),
     ]
 }
 
@@ -51,7 +53,7 @@ mod tests {
     #[test]
     fn test_all_codegraph_tools_count() {
         let tools = all_codegraph_tools();
-        assert_eq!(tools.len(), 12);
+        assert_eq!(tools.len(), 13);
     }
 
     #[test]

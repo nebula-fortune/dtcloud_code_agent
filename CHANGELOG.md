@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### New tool: `ast_search` (schedule C2)
+
+Structural code search via tree-sitter Query (S-expressions) — the ast-grep-style
+"search code by pattern" half the original ast_grep P0 item never got: e.g.
+`(call_expression function: (identifier) @callee)` finds every call with the callee
+captured. Rust/Python/JS/TS/Go; extension filter, limit (max 200), cross-language
+pattern validation.
+
+### Fix: TaskWatcher dropped events on Windows (root cause)
+
+The inbox watcher only accepted Create events, but an atomic rename on Windows is
+reported as **Modify(Rename)** — the event was filtered out and cross-process
+subagents timed out (previous "flakiness" was racing the .tmp intermediate file).
+Now accepts Create+Modify, only .json finals, deduped per path (write-once).
+
+
 ### Tooling: codegraph goes tree-sitter (schedule C1)
 
 `list_symbols`/`read_symbol`/`find_references`/`trace_callers`/`trace_callees`/`trace_chain`
