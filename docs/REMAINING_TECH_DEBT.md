@@ -6,7 +6,10 @@
 > 详见各节内的 ✅ 标记与「残留/后续」说明。
 >
 > 剩余大项（跨端能力对齐、e2e 补齐、巨型文件拆分等）已排期至
-> [docs/plans/tech_debt_batch2_schedule.md](plans/tech_debt_batch2_schedule.md)。
+> [docs/plans/tech_debt_batch2_schedule.md](plans/tech_debt_batch2_schedule.md)
+> 并全部完成（PR #40-#47）。下一轮（codegraph tree-sitter 化 / ast_search /
+> lsp diagnostic）排期见
+> [docs/plans/tool_capability_batch3_schedule.md](plans/tool_capability_batch3_schedule.md)。
 
 ## 1. ~~`tokio::Mutex<Agent>` 跨整轮持锁~~ — ✅ 全部解决（`/compact` 解冻 + SessionManager 全运行时接线 P1-P4）
 
