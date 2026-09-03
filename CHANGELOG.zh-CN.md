@@ -4,6 +4,15 @@
 
 ## [未发布]
 
+### 工具能力：codegraph tree-sitter 化（排期 C1）
+
+`list_symbols`/`read_symbol`/`find_references`/`trace_callers`/`trace_callees`/`trace_chain`
+从 regex/行文本匹配升级为 tree-sitter AST 精确提取（新增 `ast.rs` 共享层：
+grammar 注册、符号定义、标识符引用、函数范围、调用点）——注释/字符串字面量
+中的伪符号与伪调用不再误报；无 grammar 语言（Java/C/C++）回落 regex。
+`blast_radius` 基于 import 文件依赖图，与符号精度无关，维持现状。
+同步兑现 ROADMAP 文档债：README 文案按实际实现（AST）重写。
+
 ## [0.7.0] — 2026-09-02
 
 ### 安全修复

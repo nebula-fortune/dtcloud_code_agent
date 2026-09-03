@@ -1,4 +1,8 @@
 //! `list_symbols`: list functions, classes, structs, methods in a source file.
+//!
+//! 有 tree-sitter grammar 的语言（Rust/Python/JS/TS/TSX/Go）走 AST 精确
+//! 提取（`ast::definitions`，注释/字符串中的伪符号不会误报）；其余语言
+//! （Java/C/C++ 等）回落 regex 行匹配。
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -185,7 +189,7 @@ impl Tool for ListSymbols {
         "list_symbols"
     }
     fn description(&self) -> &'static str {
-        "List functions, classes, structs, methods and other symbols defined in a source file. Supports Rust, Python, TS/JS, Go, Java, C/C++."
+        "List functions, classes, structs, methods and other symbols defined in a source file. Rust/Python/TS/JS/Go use tree-sitter AST (exact); Java/C/C++ fall back to line regex."
     }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
@@ -214,6 +218,41 @@ impl Tool for ListSymbols {
                 ))
             })?;
 
+        // AST 主路径：有 grammar 的语言用 tree-sitter 定义提取（精确）。
+        let path = std::path::Path::new(&args.file_path);
+        if let Some(lang) = crate::ast::lang_for_path(path) {
+            let symbols: Vec<Symbol> = crate::ast::definitions(&content, lang)
+                .into_iter()
+                .map(|d| Symbol {
+                    kind: d.kind,
+                    name: d.name,
+                    line: d.line,
+                })
+                .collect();
+            if symbols.is_empty() {
+                return Ok(format!("No symbols found in {}", args.file_path));
+            }
+            let max_kind_len = symbols.iter().map(|s| s.kind.len()).max().unwrap_or(0);
+            let result: Vec<String> = symbols
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{:>width$} {}():{}  {}",
+                        s.kind,
+                        s.name,
+                        s.line,
+                        "",
+                        width = max_kind_len
+                    )
+                })
+                .collect();
+            return Ok(result.join(
+                "
+",
+            ));
+        }
+
+        // regex 回落：无 grammar 的语言（Java/C/C++...）。
         let lang = detect_lang(&args.file_path);
         let patterns = match symbol_patterns(lang) {
             Some(p) => p,
@@ -378,6 +417,26 @@ mod tests {
         let _ = std::fs::remove_file(&p);
     }
 
+    #[tokio::test]
+    async fn list_symbols_ast_ignores_comment_and_string_fakes() {
+        let p = unique_tmp_path("fakes").with_extension("rs");
+        std::fs::write(
+            &p,
+            "// fn fake_in_comment() {}
+const S: &str = \"fn fake_in_string() {}\";
+struct Real;
+",
+        )
+        .unwrap();
+        let out = ListSymbols
+            .execute(serde_json::json!({ "file_path": p.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert!(out.contains("Real"), "got: {out}");
+        assert!(!out.contains("fake_in_comment"), "comment leaked: {out}");
+        assert!(!out.contains("fake_in_string"), "string leaked: {out}");
+        let _ = std::fs::remove_file(&p);
+    }
     #[tokio::test]
     async fn list_symbols_missing_file_errors() {
         let err = ListSymbols

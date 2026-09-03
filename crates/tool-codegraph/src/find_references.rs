@@ -1,4 +1,8 @@
 //! `find_references`: find all references to a symbol across the project.
+//!
+//! 有 tree-sitter grammar 的语言走**标识符级**匹配（`ast::identifier_lines`）：
+//! 只命中真正的标识符节点，注释/字符串字面量中的同名文本不再误报；
+//! 其余语言回落全词 regex 行匹配。
 
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
@@ -28,7 +32,7 @@ impl Tool for FindReferences {
         "find_references"
     }
     fn description(&self) -> &'static str {
-        "Find all references to a symbol (function/class/variable) across the project as whole-word matches. Returns file:line: content."
+        "Find all references to a symbol across the project. Tree-sitter languages match at identifier level (comments/strings excluded); others fall back to whole-word regex. Returns file:line: content."
     }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
@@ -60,7 +64,14 @@ impl Tool for FindReferences {
         let base_path = Path::new(&base);
 
         let mut results = Vec::new();
-        search_dir(base_path, &re, args.context, &mut results).await;
+        search_dir(
+            base_path,
+            &re,
+            args.context,
+            &mut results,
+            Some(&args.symbol),
+        )
+        .await;
 
         if results.is_empty() {
             Ok(format!("No references found for '{}'", args.symbol))
@@ -70,7 +81,13 @@ impl Tool for FindReferences {
     }
 }
 
-async fn search_dir(dir: &Path, re: &Regex, context: usize, results: &mut Vec<String>) {
+async fn search_dir(
+    dir: &Path,
+    re: &Regex,
+    context: usize,
+    results: &mut Vec<String>,
+    symbol: Option<&str>,
+) {
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(e) => e,
         Err(_) => return,
@@ -93,7 +110,7 @@ async fn search_dir(dir: &Path, re: &Regex, context: usize, results: &mut Vec<St
             {
                 continue;
             }
-            Box::pin(search_dir(&path, re, context, results)).await;
+            Box::pin(search_dir(&path, re, context, results, symbol)).await;
         } else if ft.is_file() {
             // Only search source files.
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -115,28 +132,45 @@ async fn search_dir(dir: &Path, re: &Regex, context: usize, results: &mut Vec<St
             ) {
                 continue;
             }
-            search_file(&path, re, context, results).await;
+            search_file(&path, re, context, results, symbol).await;
         }
     }
 }
 
-async fn search_file(path: &Path, re: &Regex, context: usize, results: &mut Vec<String>) {
+async fn search_file(
+    path: &Path,
+    re: &Regex,
+    context: usize,
+    results: &mut Vec<String>,
+    symbol: Option<&str>,
+) {
     let content = match tokio::fs::read_to_string(path).await {
         Ok(c) => c,
         Err(_) => return,
     };
     let lines: Vec<&str> = content.lines().collect();
 
-    for (i, line) in lines.iter().enumerate() {
-        if re.is_match(line) {
-            results.push(format!("{}:{}", path.display(), i + 1));
-            let start = i.saturating_sub(context);
-            let end = (i + context + 1).min(lines.len());
-            for (j, line) in lines[start..end].iter().enumerate() {
-                let line_num = start + j;
-                let prefix = if line_num == i { ">" } else { " " };
-                results.push(format!("  {}{:>4}\t{}", prefix, line_num + 1, line));
-            }
+    // 命中行集合：AST 语言用标识符级匹配（注释/字符串不误报），
+    // 其余走 regex 行匹配。统一以 1-based 行号收集。
+    let matched_lines: Vec<usize> = match symbol.and_then(|_| crate::ast::lang_for_path(path)) {
+        Some(lang) => crate::ast::identifier_lines(&content, symbol.unwrap(), lang),
+        None => lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| re.is_match(l))
+            .map(|(i, _)| i + 1)
+            .collect(),
+    };
+
+    for line_no in matched_lines {
+        let i = line_no - 1;
+        results.push(format!("{}:{}", path.display(), i + 1));
+        let start = i.saturating_sub(context);
+        let end = (i + context + 1).min(lines.len());
+        for (j, line) in lines[start..end].iter().enumerate() {
+            let line_num = start + j;
+            let prefix = if line_num == i { ">" } else { " " };
+            results.push(format!("  {}{:>4}	{}", prefix, line_num + 1, line));
         }
     }
 }
@@ -226,6 +260,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn find_references_ast_ignores_comment_and_string_mentions() {
+        let dir = unique_tmp_dir("ast");
+        std::fs::write(
+            dir.join("a.rs"),
+            "// alpha mentioned in comment
+let s = \"alpha in string\";
+fn alpha() {}
+fn call() { alpha(); }
+",
+        )
+        .unwrap();
+        let out = FindReferences
+            .execute(serde_json::json!({
+                "symbol": "alpha",
+                "path": dir.to_str().unwrap(),
+                "context": 0,
+            }))
+            .await
+            .unwrap();
+        // 只有 def 行与调用处命中；注释/字符串中的提及不算引用。
+        assert!(out.contains("fn alpha()"), "got: {out}");
+        assert!(out.contains("alpha();"), "got: {out}");
+        assert!(!out.contains("in comment"), "comment leaked: {out}");
+        assert!(!out.contains("in string"), "string leaked: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[tokio::test]
     async fn find_references_invalid_args_errors() {
         let err = FindReferences
