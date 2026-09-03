@@ -2,7 +2,6 @@
   "common": {
     "loading": "加载中...",
     "retry": "重试",
-    "reload": "重新加载",
     "cancel": "取消",
     "confirm": "确定",
     "save": "保存",
@@ -17,10 +16,7 @@
   },
   "chat": {
     "title": "AI 对话",
-    "userAvatar": "你",
-    "loadingHistory": "加载历史记录...",
     "thinking": "思考中 {{time}}",
-    "thinkingProcess": "思考过程 ▸",
     "turnStatus": {
       "queued": "已排队",
       "running": "运行中 {{time}}",
@@ -84,14 +80,11 @@
       "placeholder": "输入消息... (Shift+Enter 换行，输入 / 查看命令)",
       "streamingPlaceholder": "回答生成中，Enter 将消息加入队列",
       "offlinePlaceholder": "连接本地服务后即可开始对话",
-      "attachFile": "引用文件",
       "referenceListAria": "可引用文件",
       "referencedFilesAria": "已引用文件",
       "removeReferenceAria": "移除引用文件 {{path}}",
       "send": "发送",
-      "sendAria": "发送消息",
       "enqueue": "加入队列",
-      "enqueueAria": "加入消息队列",
       "queueHint": "当前回答结束后顺序发送 · 已排队 {{count}} 条",
       "queuedCount": "已排队 {{count}} 条",
       "stop": "停止",

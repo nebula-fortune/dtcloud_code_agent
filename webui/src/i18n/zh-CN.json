@@ -169,7 +169,6 @@
     "metricReconnectAttempt": "连接重试",
     "metricOther": "{{name}}",
     "metricSamples": "{{count}} 个样本",
-    "metricAverage": "平均 {{value}}",
     "metricCount": "{{value}} 次",
     "metricPercentiles": "P50 {{p50}} · P95 {{p95}}"
   },

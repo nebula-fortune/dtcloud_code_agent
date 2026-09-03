@@ -2,7 +2,6 @@
   "common": {
     "loading": "Loading...",
     "retry": "Retry",
-    "reload": "Reload",
     "cancel": "Cancel",
     "confirm": "OK",
     "save": "Save",
@@ -17,10 +16,7 @@
   },
   "chat": {
     "title": "AI Chat",
-    "userAvatar": "Me",
-    "loadingHistory": "Loading history...",
     "thinking": "Thinking {{time}}",
-    "thinkingProcess": "Thinking process ▸",
     "turnStatus": {
       "queued": "Queued",
       "running": "Running {{time}}",
@@ -84,14 +80,11 @@
       "placeholder": "Type a message... (Shift+Enter for newline, type / for commands)",
       "streamingPlaceholder": "Response in progress; Enter adds this message to the queue",
       "offlinePlaceholder": "Connect to the local service to start chatting",
-      "attachFile": "Reference file",
       "referenceListAria": "Files available to reference",
       "referencedFilesAria": "Referenced files",
       "removeReferenceAria": "Remove referenced file {{path}}",
       "send": "Send",
-      "sendAria": "Send message",
       "enqueue": "Queue",
-      "enqueueAria": "Add message to queue",
       "queueHint": "Sends after the current response · {{count}} queued",
       "queuedCount": "{{count}} messages queued",
       "stop": "Stop",
