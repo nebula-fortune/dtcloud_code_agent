@@ -276,7 +276,7 @@ impl Tool for LspQuery {
                     let (items, supported) = client.diagnostics(&file_path).await?;
                     if !supported {
                         Ok(format!(
-                            "language server '{}' does not support pull diagnostics (textDocument/diagnostic); run the compiler/linter via bash instead.",
+                            "diagnostics not ready: language server '{}' did not report for this file within the wait window (cold-start cargo check can take longer); retry the query, or run the compiler via bash.",
                             client.server_name()
                         ))
                     } else if items.is_empty() {

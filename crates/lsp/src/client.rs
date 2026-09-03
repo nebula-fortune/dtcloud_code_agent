@@ -49,6 +49,9 @@ struct Inner {
     /// 最近一次 publishDiagnostics 推送（URI → items）。rust-analyzer 等服务
     /// 器的 pull 诊断只含 flycheck 结果，native 诊断只有推送——两边都收。
     published_diagnostics: Mutex<HashMap<String, Vec<serde_json::Value>>>,
+    /// 收到过推送的 URI（含空数组——空推送代表"分析过且干净"，用于
+    /// 区分"真 clean"与"还没算完"）。
+    published_uris: Mutex<std::collections::HashSet<String>>,
     next_id: AtomicU64,
     /// True while the server is healthy. Flipped to `false` by the
     /// reader pump on EOF/parse failure and by `request_raw` on write
@@ -108,6 +111,7 @@ impl LspClient {
             stdin: Mutex::new(stdin),
             pending: Mutex::new(HashMap::new()),
             published_diagnostics: Mutex::new(HashMap::new()),
+            published_uris: Mutex::new(std::collections::HashSet::new()),
             next_id: AtomicU64::new(1),
             healthy: AtomicBool::new(true),
             _child: Mutex::new(child),
@@ -332,58 +336,55 @@ impl LspClient {
     /// publishDiagnostics 推送——reader pump 只跳过通知）。
     pub async fn diagnostics(&self, file_path: &str) -> Result<(Vec<serde_json::Value>, bool)> {
         self.open_document(file_path).await?;
-        // rust-analyzer 的 pull 诊断只含 flycheck（cargo check）结果：
-        // 先 didSave 触发检查，再拉取。诊断就绪需要几秒（首次冷启动更久），
-        // 由调用方决定等待/重试节奏。
+        // rust-analyzer 的 pull 诊断只含 flycheck（cargo check）结果，
+        // native 诊断走 publishDiagnostics 推送——两边都等。
         self.save_document(file_path).await?;
-        let params = serde_json::json!({
-            "textDocument": { "uri": detect::file_uri(file_path) }
-        });
         let uri = detect::file_uri(file_path).to_string();
-        let pulled = match self.request_raw("textDocument/diagnostic", params).await {
-            Ok(r) => r
-                .get("items")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        if !pulled.is_empty() {
-            return Ok((pulled, true));
-        }
-        // push 缓存兜底：rust-analyzer 的 pull 只报 flycheck，native 诊断
-        // （类型错误等）走 publishDiagnostics 推送，pump 已缓存。
         let key = normalize_uri_key(&uri);
-        let pushed = {
-            let cache = self.inner.published_diagnostics.lock().await;
-            cache.get(&key).cloned().unwrap_or_default()
-        };
-        if !pushed.is_empty() {
-            return Ok((pushed, true));
-        }
-        // 两者皆空：无法区分"真干净"与"服务器不推也不查"。didSave 后稍候
-        // 重试一次 pull（flycheck 冷启动需要时间），仍空则报 clean。
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let retry = match self
-            .request_raw(
-                "textDocument/diagnostic",
-                serde_json::json!({ "textDocument": { "uri": uri } }),
-            )
-            .await
-        {
-            Ok(r) => r
-                .get("items")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        if retry.is_empty() {
-            let cache = self.inner.published_diagnostics.lock().await;
-            let pushed2 = cache.get(&key).cloned().unwrap_or_default();
-            Ok((pushed2, true))
-        } else {
-            Ok((retry, true))
+
+        // 就绪感知轮询：服务器计算诊断需要时间（冷启动 cargo check 可达
+        // 十几秒）。结束条件：pull 或推送缓存非空（有结果）；或该 URI 收到
+        // 过推送且当前推送为空（分析完成且确实干净）。超时未就绪返回
+        // supported=false，让上层报 "not ready" 而不是误报 clean。
+        const WAIT_MS: u64 = 500;
+        const MAX_WAIT_MS: u64 = 15_000;
+        let mut waited = 0u64;
+        loop {
+            let pulled = match self
+                .request_raw(
+                    "textDocument/diagnostic",
+                    serde_json::json!({ "textDocument": { "uri": uri } }),
+                )
+                .await
+            {
+                Ok(r) => r
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default(),
+                Err(_) => Vec::new(),
+            };
+            if !pulled.is_empty() {
+                return Ok((pulled, true));
+            }
+            let (pushed, seen) = {
+                let cache = self.inner.published_diagnostics.lock().await;
+                let items = cache.get(&key).cloned().unwrap_or_default();
+                let seen = self.inner.published_uris.lock().await.contains(&key);
+                (items, seen)
+            };
+            if !pushed.is_empty() {
+                return Ok((pushed, true));
+            }
+            // 服务器推过空数组且 pull 也空：分析已完成，真干净。
+            if seen {
+                return Ok((Vec::new(), true));
+            }
+            if waited >= MAX_WAIT_MS {
+                return Ok((Vec::new(), false));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(WAIT_MS)).await;
+            waited += WAIT_MS;
         }
     }
 
@@ -716,8 +717,12 @@ async fn dispatch(inner: &Inner, msg: Message) {
                     .cloned()
                     .unwrap_or_default();
                 if !uri.is_empty() {
+                    let key = normalize_uri_key(&uri);
+                    let mut seen = inner.published_uris.lock().await;
+                    seen.insert(key.clone());
+                    drop(seen);
                     let mut cache = inner.published_diagnostics.lock().await;
-                    cache.insert(normalize_uri_key(&uri), items);
+                    cache.insert(key, items);
                 }
             } else {
                 tracing::debug!(%method, "LSP notification (ignored)");

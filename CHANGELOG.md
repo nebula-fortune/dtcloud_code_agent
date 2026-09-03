@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Fix: lsp diagnostic reported false "clean" while not ready (live-verified)
+
+A real agent session (DeepSeek + rust-analyzer) showed RA's cold-start cargo
+check takes 10+s; the fixed 300ms retry window saw empty pull and empty push
+cache and misreported "not computed yet" as "file is clean". Now a
+readiness-aware poll (500ms interval, 15s cap): return as soon as pull/push is
+non-empty; only report clean when the URI has received a push (possibly empty)
+and pull stays empty; on timeout return a not-ready hint (retry or use bash)
+instead of a false clean. Live-verified: the agent correctly reported the
+injected L13 type error (expected i32, found &str).
+
 ### lsp_query gains `diagnostic` (schedule C3)
 
 `textDocument/diagnostic` (LSP 3.17 pull model) — the agent can pull diagnostics

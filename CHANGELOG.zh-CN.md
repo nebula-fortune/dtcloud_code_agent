@@ -3,6 +3,15 @@
 本文件记录了本项目所有值得注意的变更。
 
 ## [未发布]
+### 修复：lsp diagnostic 未就绪误报 clean（真机验证第三轮）
+
+真实 agent 会话（DeepSeek + rust-analyzer）发现：RA 冷启动跑 cargo check
+需十几秒，此前的固定 300ms 重试窗口内 pull 与推送缓存均空 → 把"还没算完"
+误报成 "No diagnostics: file is clean"。现改为就绪感知轮询（500ms 间隔、
+上限 15s）：pull/推送非空即返回；该 URI 收到过（含空）推送且 pull 为空才判
+真干净；超时未就绪返回 not-ready 提示（建议重试或走 bash），绝不误报。
+真机验证：agent 精确报出注入的 L13 类型错误（expected i32, found &str）。
+
 ### lsp_query 补 `diagnostic` 查询（排期 C3）
 
 `textDocument/diagnostic`（LSP 3.17 pull 模型）——agent 改完文件可直接向语言
