@@ -46,6 +46,9 @@ struct Inner {
     stdin: Mutex<tokio::process::ChildStdin>,
     /// Map from request `id` → oneshot sender awaiting its response.
     pending: Mutex<HashMap<u64, oneshot::Sender<serde_json::Value>>>,
+    /// 最近一次 publishDiagnostics 推送（URI → items）。rust-analyzer 等服务
+    /// 器的 pull 诊断只含 flycheck 结果，native 诊断只有推送——两边都收。
+    published_diagnostics: Mutex<HashMap<String, Vec<serde_json::Value>>>,
     next_id: AtomicU64,
     /// True while the server is healthy. Flipped to `false` by the
     /// reader pump on EOF/parse failure and by `request_raw` on write
@@ -104,6 +107,7 @@ impl LspClient {
             root: root.clone(),
             stdin: Mutex::new(stdin),
             pending: Mutex::new(HashMap::new()),
+            published_diagnostics: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             healthy: AtomicBool::new(true),
             _child: Mutex::new(child),
@@ -309,6 +313,18 @@ impl LspClient {
         Ok(symbols)
     }
 
+    /// `textDocument/didSave`——触发服务器的 flycheck（rust-analyzer 的
+    /// check-on-save）。pull 诊断在 RA 上只报 flycheck 结果，不 didSave
+    /// 就永远拿不到编译错误。
+    pub async fn save_document(&self, file_path: &str) -> Result<()> {
+        let uri = detect::file_uri(file_path);
+        self.notify(Notification::new(
+            "textDocument/didSave",
+            serde_json::json!({ "textDocument": { "uri": uri } }),
+        ))
+        .await
+    }
+
     /// `textDocument/diagnostic`（LSP 3.17 pull 模型）——按文件主动拉诊断。
     ///
     /// 返回 `(items, supported)`：服务器不支持 pull（MethodNotFound 等错误）
@@ -316,20 +332,58 @@ impl LspClient {
     /// publishDiagnostics 推送——reader pump 只跳过通知）。
     pub async fn diagnostics(&self, file_path: &str) -> Result<(Vec<serde_json::Value>, bool)> {
         self.open_document(file_path).await?;
+        // rust-analyzer 的 pull 诊断只含 flycheck（cargo check）结果：
+        // 先 didSave 触发检查，再拉取。诊断就绪需要几秒（首次冷启动更久），
+        // 由调用方决定等待/重试节奏。
+        self.save_document(file_path).await?;
         let params = serde_json::json!({
             "textDocument": { "uri": detect::file_uri(file_path) }
         });
-        match self.request_raw("textDocument/diagnostic", params).await {
-            Ok(r) => {
-                // 完整报告格式 {kind, items}；防御性取 items 数组。
-                let items = r
-                    .get("items")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                Ok((items, true))
-            }
-            Err(_) => Ok((Vec::new(), false)),
+        let uri = detect::file_uri(file_path).to_string();
+        let pulled = match self.request_raw("textDocument/diagnostic", params).await {
+            Ok(r) => r
+                .get("items")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        if !pulled.is_empty() {
+            return Ok((pulled, true));
+        }
+        // push 缓存兜底：rust-analyzer 的 pull 只报 flycheck，native 诊断
+        // （类型错误等）走 publishDiagnostics 推送，pump 已缓存。
+        let key = normalize_uri_key(&uri);
+        let pushed = {
+            let cache = self.inner.published_diagnostics.lock().await;
+            cache.get(&key).cloned().unwrap_or_default()
+        };
+        if !pushed.is_empty() {
+            return Ok((pushed, true));
+        }
+        // 两者皆空：无法区分"真干净"与"服务器不推也不查"。didSave 后稍候
+        // 重试一次 pull（flycheck 冷启动需要时间），仍空则报 clean。
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let retry = match self
+            .request_raw(
+                "textDocument/diagnostic",
+                serde_json::json!({ "textDocument": { "uri": uri } }),
+            )
+            .await
+        {
+            Ok(r) => r
+                .get("items")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        if retry.is_empty() {
+            let cache = self.inner.published_diagnostics.lock().await;
+            let pushed2 = cache.get(&key).cloned().unwrap_or_default();
+            Ok((pushed2, true))
+        } else {
+            Ok((retry, true))
         }
     }
 
@@ -605,6 +659,36 @@ where
 
 /// Dispatch one inbound message: responses go to the waiting request; server
 /// notifications are logged at debug and otherwise dropped.
+/// 归一化 file URI 作缓存 key：服务器与 file_uri() 的形态可能不同
+/// （`file:///c:/...` vs `file://C:/...`）——统一去协议头、小写盘符、
+/// 单一正斜杠后比较。
+fn normalize_uri_key(uri: &str) -> String {
+    let path = uri
+        .strip_prefix("file:///")
+        .or_else(|| uri.strip_prefix("file://"))
+        .or_else(|| uri.strip_prefix("file:"))
+        .unwrap_or(uri);
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for c in path.chars() {
+        let c = if c == '\\' { '/' } else { c };
+        if c == '/' {
+            if prev_slash {
+                continue;
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+        // 盘符（单字母后跟 ':'）小写。
+        if c == ':' && out.len() == 1 {
+            out.make_ascii_lowercase();
+        }
+        out.push(c);
+    }
+    out
+}
+
 async fn dispatch(inner: &Inner, msg: Message) {
     match msg {
         Message::Response { id, result, error } => {
@@ -619,8 +703,25 @@ async fn dispatch(inner: &Inner, msg: Message) {
             }
         }
         Message::Notification { method, params } => {
-            tracing::debug!(%method, "LSP notification (ignored)");
-            let _ = params;
+            if method == "textDocument/publishDiagnostics" {
+                // 缓存最近一拨推送（含空数组——清零语义）。
+                let uri = params
+                    .get("uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let items = params
+                    .get("diagnostics")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if !uri.is_empty() {
+                    let mut cache = inner.published_diagnostics.lock().await;
+                    cache.insert(normalize_uri_key(&uri), items);
+                }
+            } else {
+                tracing::debug!(%method, "LSP notification (ignored)");
+            }
         }
     }
 }
