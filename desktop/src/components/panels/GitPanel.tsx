@@ -1,10 +1,13 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriGitInfo, tauriGitCommit, tauriGitStatus, tauriGitStage, tauriGitDiscard,
   tauriGitPush, tauriGitPull, tauriGitUnstage, tauriGitDiff,
 } from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
+import { useLatestRequest } from "@dtcloud/shared-ui/hooks/useLatestRequest";
+import { gitStatusMeta, GIT_STATUS_KIND_LABEL_KEYS } from "@dtcloud/shared-ui/lib/gitStatus";
+import { DiffText } from "@dtcloud/shared-ui/components/panels/DiffText";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
@@ -12,27 +15,6 @@ import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { PanelHeader } from "./PanelPrimitives";
 import type { GitFile, GitInfo } from "../../types";
-
-/** porcelain 状态字母 → 展示文案与颜色的映射。
- *  GitFile.status 是单字母（M/A/D/R/?...），未知字母统一灰色。 */
-function statusMeta(status: string): { label: string; color: string } {
-  switch (status) {
-    case "M": return { label: "M", color: "var(--color-warning)" };
-    case "A": return { label: "A", color: "var(--color-success)" };
-    case "D": return { label: "D", color: "var(--color-danger)" };
-    case "R": return { label: "R", color: "var(--color-warning)" };
-    case "?": return { label: "?", color: "var(--color-muted, gray)" };
-    default: return { label: status, color: "var(--color-muted, gray)" };
-  }
-}
-
-const STATUS_LABEL_KEYS: Record<string, string> = {
-  M: "git.statusModified",
-  A: "git.statusAdded",
-  D: "git.statusDeleted",
-  R: "git.statusRenamed",
-  "?": "git.statusUntracked",
-};
 
 export function GitPanel() {
   const { t } = useTranslation();
@@ -43,35 +25,35 @@ export function GitPanel() {
   const [committing, setCommitting] = useState(false);
   const [pushing, setPushing] = useState(false);
   const [pulling, setPulling] = useState(false);
+  // stage/unstage/stageAll 共用一个 busy：防止连点重复打后端
+  const [fileOpBusy, setFileOpBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // 展开的 diff：path 为 null 表示全部收起；diffSeq 防慢响应覆盖后展开的文件
+  // 展开的 diff：path 为 null 表示全部收起
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [diffText, setDiffText] = useState("");
   const [diffLoading, setDiffLoading] = useState(false);
-  const loadSeq = useRef(0);
-  const diffSeq = useRef(0);
+  const loadReq = useLatestRequest();
+  const diffReq = useLatestRequest();
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const loadGit = async () => {
-    const seq = ++loadSeq.current;
+    const seq = loadReq.begin();
     setLoading(true);
     setLoadError(null);
     try {
       const [info, status] = await Promise.all([tauriGitInfo(), tauriGitStatus()]);
-      if (seq === loadSeq.current) {
-        setGitInfo(info);
-        setFiles(status.files);
-        setLoadError(null);
-      }
+      if (!loadReq.isCurrent(seq)) return;
+      setGitInfo(info);
+      setFiles(status.files);
+      setLoadError(null);
     } catch (e) {
-      if (seq === loadSeq.current) {
-        const message = formatError(e, t("error.loadFailed"));
-        setLoadError(message);
-        toast(message, "error");
-      }
+      if (!loadReq.isCurrent(seq)) return;
+      const message = formatError(e, t("error.loadFailed"));
+      setLoadError(message);
+      toast(message, "error");
     } finally {
-      if (seq === loadSeq.current) setLoading(false);
+      if (loadReq.isCurrent(seq)) setLoading(false);
     }
   };
 
@@ -79,20 +61,28 @@ export function GitPanel() {
   usePanelRefresh(loadGit);
 
   const handleStage = async (path: string) => {
+    if (fileOpBusy) return;
+    setFileOpBusy(true);
     try {
       await tauriGitStage([path]);
       await loadGit();
     } catch (e) {
       toast(formatError(e, t("git.stageFailed")), "error");
+    } finally {
+      setFileOpBusy(false);
     }
   };
 
   const handleUnstage = async (path: string) => {
+    if (fileOpBusy) return;
+    setFileOpBusy(true);
     try {
       await tauriGitUnstage([path]);
       await loadGit();
     } catch (e) {
       toast(formatError(e, t("git.unstageFailed")), "error");
+    } finally {
+      setFileOpBusy(false);
     }
   };
 
@@ -104,27 +94,30 @@ export function GitPanel() {
       setDiffText("");
       return;
     }
-    const seq = ++diffSeq.current;
+    const seq = diffReq.begin();
     setDiffPath(file.path);
     setDiffText("");
     setDiffLoading(true);
     try {
       const text = await tauriGitDiff(file.path);
-      if (seq === diffSeq.current) setDiffText(text);
+      if (diffReq.isCurrent(seq)) setDiffText(text);
     } catch (e) {
-      if (seq === diffSeq.current) setDiffText(formatError(e, t("git.diffFailed")));
+      if (diffReq.isCurrent(seq)) setDiffText(formatError(e, t("git.diffFailed")));
     } finally {
-      if (seq === diffSeq.current) setDiffLoading(false);
+      if (diffReq.isCurrent(seq)) setDiffLoading(false);
     }
   };
 
   const handleStageAll = async () => {
-    if (files.length === 0) return;
+    if (fileOpBusy || files.length === 0) return;
+    setFileOpBusy(true);
     try {
       await tauriGitStage(files.map((f) => f.path));
       await loadGit();
     } catch (e) {
       toast(formatError(e, t("git.stageFailed")), "error");
+    } finally {
+      setFileOpBusy(false);
     }
   };
 
@@ -179,6 +172,8 @@ export function GitPanel() {
     try {
       await tauriGitPull();
       toast(t("git.pulled"), "success");
+      // pull 改变工作区与历史，成功后立即刷新列表（push 不改本地，无需）
+      await loadGit();
     } catch (e) {
       toast(formatError(e, t("git.pullFailed")), "error");
     } finally {
@@ -270,8 +265,8 @@ export function GitPanel() {
             </div>
             <ul>
               {files.map((file) => {
-                const meta = statusMeta(file.status);
-                const labelKey = STATUS_LABEL_KEYS[file.status] ?? "git.statusOther";
+                const meta = gitStatusMeta(file.status);
+                const labelKey = GIT_STATUS_KIND_LABEL_KEYS[meta.kind];
                 const fullyStaged = file.staged && !file.has_unstaged;
                 const isDiffOpen = diffPath === file.path;
                 return (
@@ -281,7 +276,7 @@ export function GitPanel() {
                         type="button"
                         onClick={() => handleToggleDiff(file)}
                         disabled={file.untracked}
-                        aria-expanded={isDiffOpen || undefined}
+                        aria-expanded={isDiffOpen}
                         title={file.untracked ? t("git.statusUntracked") : t("git.showDiff")}
                         aria-label={`${t("git.showDiff")} ${file.path}`}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
@@ -301,18 +296,20 @@ export function GitPanel() {
                       {fullyStaged ? (
                         <button
                           onClick={() => handleUnstage(file.path)}
+                          disabled={fileOpBusy}
                           title={t("git.unstage")}
                           aria-label={`${t("git.unstage")} ${file.path}`}
-                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary"
+                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary disabled:opacity-50"
                         >
                           −
                         </button>
                       ) : (
                         <button
                           onClick={() => handleStage(file.path)}
+                          disabled={fileOpBusy}
                           title={t("git.stage")}
                           aria-label={`${t("git.stage")} ${file.path}`}
-                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary"
+                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary disabled:opacity-50"
                         >
                           +
                         </button>
@@ -331,7 +328,7 @@ export function GitPanel() {
                         {diffLoading ? (
                           <p className="text-xs text-muted">{t("common.loading")}</p>
                         ) : diffText ? (
-                          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-base p-2 font-mono text-[11px] leading-relaxed text-content-2">{diffText}</pre>
+                          <DiffText text={diffText} wrap className="max-h-64 rounded bg-base p-2 text-[11px]" />
                         ) : (
                           <p className="text-xs text-muted">{t("git.diffEmpty")}</p>
                         )}

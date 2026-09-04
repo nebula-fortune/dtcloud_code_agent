@@ -2,10 +2,14 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitDiscard, tauriGitDiff, tauriGitStage, tauriGitStatus } from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
+import { useLatestRequest } from "@dtcloud/shared-ui/hooks/useLatestRequest";
+import { gitStatusMeta } from "@dtcloud/shared-ui/lib/gitStatus";
+import { DiffText } from "@dtcloud/shared-ui/components/panels/DiffText";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { ConfirmActionDialog } from "../common/ConfirmActionDialog";
 import type { GitFile } from "../../types";
 
 interface DiffPanelProps {
@@ -18,12 +22,19 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
   const [changes, setChanges] = useState<GitFile[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diff, setDiff] = useState("");
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
   const [operating, setOperating] = useState(false);
-  const [pendingDiscard, setPendingDiscard] = useState<string[] | null>(null);
+  // load 与单文件 diff 各自独立防竞态：快速切换文件/刷新时旧慢响应不得覆盖新状态
+  const loadReq = useLatestRequest();
+  const diffReq = useLatestRequest();
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
+    const seq = loadReq.begin();
     try {
       const status = await tauriGitStatus();
+      if (!loadReq.isCurrent(seq)) return;
       setChanges(status.files);
       // 首次加载或当前选中文件已不在变更列表里时，选第一个；不再读闭包里的 selectedFile
       setSelectedFile((cur) => {
@@ -36,27 +47,31 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
       });
       if (status.files.length === 0) setDiff("");
     } catch (e) {
-      toast(formatError(e, t("error.loadFailed")), "error");
+      if (loadReq.isCurrent(seq)) toast(formatError(e, t("error.loadFailed")), "error");
     }
   };
 
   // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载；
   // preferredPaths 变化（切换变更集）时也重载
-  usePanelRefresh(load, [preferredPaths]);
+  usePanelRefresh(load, [preferredPaths, t, loadReq]);
 
   useEffect(() => {
     if (!selectedFile) return;
-    tauriGitDiff(selectedFile).then(setDiff).catch(() => setDiff(""));
-  }, [selectedFile]);
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "M": return "var(--color-warning)";
-      case "A": return "var(--color-success)";
-      case "D": return "var(--color-danger)";
-      default: return "var(--text-muted)";
-    }
-  };
+    const seq = diffReq.begin();
+    setDiffLoading(true);
+    setDiffError(null);
+    tauriGitDiff(selectedFile)
+      .then((text) => {
+        if (diffReq.isCurrent(seq)) setDiff(text);
+      })
+      .catch((e: unknown) => {
+        // diff 拉取失败必须可见，不能静默当空 diff 处理
+        if (diffReq.isCurrent(seq)) setDiffError(formatError(e, t("git.diffFailed")));
+      })
+      .finally(() => {
+        if (diffReq.isCurrent(seq)) setDiffLoading(false);
+      });
+  }, [selectedFile, t, diffReq]);
 
   const scopeChanges = preferredPaths.length > 0
     ? changes.filter((file) => preferredPaths.includes(file.path))
@@ -76,16 +91,26 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
     }
   };
 
-  const discard = async () => {
-    if (operating || !pendingDiscard?.length) return;
+  const discard = async (paths: string[]) => {
+    if (operating || paths.length === 0) return;
+    const ok = await confirm({
+      message: t(paths.length > 1 ? "diff.confirmTurnTitle" : "diff.confirmFileTitle"),
+      description: t("diff.confirmDescription", {
+        count: paths.length,
+        untracked: changes.filter((file) => paths.includes(file.path) && file.untracked).length,
+      }),
+      items: paths,
+      confirmText: t("diff.confirmDiscard"),
+      danger: true,
+    });
+    if (!ok) return;
     setOperating(true);
     try {
-      const result = await tauriGitDiscard(pendingDiscard);
+      const result = await tauriGitDiscard(paths);
       toast(t("diff.discarded", {
         restored: result.restored.length,
         deleted: result.deleted_untracked.length,
       }), "success");
-      setPendingDiscard(null);
       await load();
     } catch (e) {
       toast(formatError(e, t("error.operationFailed")), "error");
@@ -113,7 +138,7 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
             <button
               type="button"
               disabled={operating}
-              onClick={() => setPendingDiscard(scopeChanges.map((file) => file.path))}
+              onClick={() => discard(scopeChanges.map((file) => file.path))}
               className="inline-flex items-center gap-1 rounded border border-danger/50 px-2 py-1 text-xs text-danger hover:bg-danger/10 disabled:opacity-50"
             >
               <Icon name="trash" size={12} />
@@ -139,7 +164,7 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
                 onClick={() => setSelectedFile(file.path)}
                 className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left outline-none focus-visible:bg-surface-3"
               >
-                <span className="font-mono text-xs w-4 shrink-0" style={{ color: getStatusColor(file.status) }}>{file.status}</span>
+                <span className="font-mono text-xs w-4 shrink-0" style={{ color: gitStatusMeta(file.status).color }}>{gitStatusMeta(file.status).label}</span>
                 <span className="truncate text-content-2">{file.path}</span>
               </button>
               <button
@@ -155,7 +180,7 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
               <button
                 type="button"
                 disabled={operating}
-                onClick={() => setPendingDiscard([file.path])}
+                onClick={() => discard([file.path])}
                 aria-label={t("diff.discardFile", { path: file.path })}
                 title={t("diff.discardFile", { path: file.path })}
                 className="mr-1 p-1 text-muted hover:text-danger disabled:opacity-50"
@@ -172,37 +197,20 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
 
         {/* Diff content */}
         <div className="flex-1 overflow-auto bg-base">
-          {diff ? (
-            <pre className="p-2 text-xs font-mono whitespace-pre">
-              {diff.split("\n").map((line, i) => (
-                <div key={`${i}:${line.slice(0, 16)}`} className={
-                  line.startsWith("+") ? "text-success" :
-                  line.startsWith("-") ? "" :
-                  line.startsWith("@@") ? "text-primary" : "text-content-2"
-                } style={
-                  line.startsWith("-") ? { color: "var(--color-danger)" } : undefined
-                }>{line || " "}</div>
-              ))}
-            </pre>
+          {diffLoading ? (
+            <p className="flex items-center justify-center h-full text-muted text-sm" role="status">{t("common.loading")}</p>
+          ) : diffError ? (
+            <p className="flex items-center justify-center h-full text-sm text-danger" role="alert">{diffError}</p>
           ) : (
-            <p className="flex items-center justify-center h-full text-muted text-sm">{t("diff.selectFile")}</p>
+            <DiffText
+              text={diff}
+              className="p-2 text-xs"
+              empty={<p className="flex items-center justify-center h-full text-muted text-sm">{t("diff.selectFile")}</p>}
+            />
           )}
         </div>
       </div>
-      {pendingDiscard && (
-        <ConfirmActionDialog
-          title={t(pendingDiscard.length > 1 ? "diff.confirmTurnTitle" : "diff.confirmFileTitle")}
-          description={t("diff.confirmDescription", {
-            count: pendingDiscard.length,
-            untracked: changes.filter((file) => pendingDiscard.includes(file.path) && file.untracked).length,
-          })}
-          items={pendingDiscard}
-          confirmLabel={t("diff.confirmDiscard")}
-          busy={operating}
-          onConfirm={discard}
-          onCancel={() => setPendingDiscard(null)}
-        />
-      )}
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

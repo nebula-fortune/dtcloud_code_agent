@@ -323,6 +323,7 @@
     "matchCase": "Match case",
     "useRegex": "Use regular expression",
     "failed": "Search failed. Check the query and try again.",
+    "rootFailed": "Failed to resolve the project root. Open a project first.",
     "noResults": "No results",
     "results": "{{count}} results",
     "truncated": " (showing first 500)"

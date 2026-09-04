@@ -1,30 +1,28 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
 import { joinPath } from "../../lib/path";
+import { groupSearchResults, matchSegments } from "@dtcloud/shared-ui/lib/searchGrouping";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { PanelHeader } from "./PanelPrimitives";
 import type { SearchResult } from "../../types";
 
-function highlightMatch(text: string, query: string, caseSensitive: boolean): ReactNode {
-  if (!query.trim()) return text;
-  const flags = caseSensitive ? "g" : "gi";
-  try {
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(${escaped})`, flags);
-    const parts = text.split(regex);
-    return parts.map((part, i) => {
-      const isMatch = caseSensitive ? part === query : part.toLowerCase() === query.toLowerCase();
-      return isMatch ? (
-        <mark key={i} style={{ background: "var(--color-primary-light)", color: "var(--color-primary)", borderRadius: "2px", padding: "0 1px" }}>{part}</mark>
-      ) : (
-        part
-      );
-    });
-  } catch {
-    return text;
-  }
+const MAX_RESULTS = 500;
+
+/** 命中片段 <mark> 高亮（纯展示层，切分逻辑在 shared-ui matchSegments） */
+function Highlighted({ text, query, caseSensitive, regexMode }: {
+  text: string; query: string; caseSensitive: boolean; regexMode: boolean;
+}) {
+  return (
+    <>
+      {matchSegments(text, query, { caseSensitive, regexMode }).map((segment, i) =>
+        segment.match ? (
+          <mark key={i} style={{ background: "var(--color-primary-light)", color: "var(--color-primary)", borderRadius: "2px", padding: "0 1px" }}>{segment.text}</mark>
+        ) : (
+          <span key={i}>{segment.text}</span>
+        ))}
+    </>
+  );
 }
 
 interface SearchPanelProps {
@@ -34,7 +32,6 @@ interface SearchPanelProps {
 export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const { t } = useTranslation();
   const searchFailedMessage = t("search.failed");
-  const MAX_RESULTS = 500;
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regexMode, setRegexMode] = useState(false);
@@ -46,32 +43,23 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const resultRefs = useRef<Array<HTMLDivElement | null>>([]);
   // rootPath 用 state：就绪后会触发搜索 effect 重跑，避免"用户在 rootPath 拿到前输入永远无结果"
   const [rootPath, setRootPath] = useState("");
+  // rootPath 拉取失败时面板功能整体不可用，必须显式提示而不是静默空结果
+  const [rootFailed, setRootFailed] = useState(false);
 
   const visibleResults = results.slice(0, MAX_RESULTS);
   const truncated = results.length > MAX_RESULTS;
 
   // 渲染层按文件分组；ref/焦点仍用扁平全局索引，键盘导航与 Enter 打开逻辑不受影响
-  const groupedResults = useMemo(() => {
-    const groups: Array<{ file: string; items: Array<{ result: SearchResult; index: number }> }> = [];
-    const byFile = new Map<string, { file: string; items: Array<{ result: SearchResult; index: number }> }>();
-    visibleResults.forEach((result, index) => {
-      let group = byFile.get(result.file);
-      if (!group) {
-        group = { file: result.file, items: [] };
-        byFile.set(result.file, group);
-        groups.push(group);
-      }
-      group.items.push({ result, index });
-    });
-    return groups;
-  }, [visibleResults]);
+  const groupedResults = useMemo(() => groupSearchResults(visibleResults), [visibleResults]);
 
   useEffect(() => {
     setFocusedResultIndex((index) => Math.min(index, Math.max(visibleResults.length - 1, 0)));
   }, [visibleResults.length]);
 
   useEffect(() => {
-    tauriGetProjectPath().then(setRootPath).catch(() => {});
+    tauriGetProjectPath()
+      .then(setRootPath)
+      .catch(() => setRootFailed(true));
   }, []);
 
   // debounce 用 ref 持有 timer（之前每次渲染新建 debounce 实例，旧 timer
@@ -161,7 +149,9 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
             </button>
           )}
         </div>
-        {error && <p className="text-xs text-danger" role="alert">{error}</p>}
+        {(error || rootFailed) && (
+          <p className="text-xs text-danger" role="alert">{rootFailed ? t("search.rootFailed") : error}</p>
+        )}
         <div className="flex items-center gap-2 text-xs">
           <button
             onClick={() => setCaseSensitive(!caseSensitive)}
@@ -228,7 +218,9 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
                 }}
               >
                 <div className="text-xs text-muted">:{result.line}</div>
-                <div className="mt-0.5 truncate font-mono text-sm text-content-2">{highlightMatch(result.text.trim(), query, caseSensitive)}</div>
+                <div className="mt-0.5 truncate font-mono text-sm text-content-2">
+                  <Highlighted text={result.text.trim()} query={query} caseSensitive={caseSensitive} regexMode={regexMode} />
+                </div>
               </div>
             ))}
           </div>

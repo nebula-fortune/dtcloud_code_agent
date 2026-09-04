@@ -1,5 +1,5 @@
 import { renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { usePanelRefresh } from "./usePanelRefresh";
 
 function dispatchVisible() {
@@ -8,17 +8,34 @@ function dispatchVisible() {
 }
 
 describe("usePanelRefresh", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("loads once on mount (panel activation)", () => {
     const load = vi.fn();
     renderHook(() => usePanelRefresh(load));
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it("reloads when the window regains focus or becomes visible again", () => {
+  it("deduplicates focus + visibilitychange fired by a single window restore", () => {
+    vi.useFakeTimers();
+    const load = vi.fn();
+    renderHook(() => usePanelRefresh(load));
+    // 窗口从最小化恢复：focus 与 visibilitychange 接连触发，只应加载一次
+    window.dispatchEvent(new Event("focus"));
+    dispatchVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads again once the dedup window has passed", () => {
+    vi.useFakeTimers();
     const load = vi.fn();
     renderHook(() => usePanelRefresh(load));
     window.dispatchEvent(new Event("focus"));
     dispatchVisible();
+    vi.setSystemTime(Date.now() + 500);
+    window.dispatchEvent(new Event("focus"));
     expect(load).toHaveBeenCalledTimes(3);
   });
 
