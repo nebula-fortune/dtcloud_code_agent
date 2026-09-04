@@ -265,6 +265,24 @@ pub async fn git_stage(paths: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// 取消暂存：把已进 index 的改动退回工作区（文件内容不动，
+/// 只重置 index 到 HEAD），新暂存的文件回到未跟踪/未暂存状态。
+#[tauri::command]
+pub async fn git_unstage(paths: Vec<String>) -> Result<(), String> {
+    let paths = resolve_git_paths(&paths).await?;
+    let mut command = tokio::process::Command::new("git");
+    command.args(["restore", "--staged", "--"]);
+    command.args(paths.iter().map(|path| &path.relative));
+    let output = command
+        .output()
+        .await
+        .map_err(|e| format!("git restore --staged 失败: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    Ok(())
+}
+
 /// 丢弃指定文件的全部未提交改动。未跟踪/新暂存文件会从磁盘删除。
 #[tauri::command]
 pub async fn git_discard(paths: Vec<String>) -> Result<GitDiscardResult, String> {
