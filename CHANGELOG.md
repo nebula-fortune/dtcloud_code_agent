@@ -3,6 +3,9 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+
+## [0.8.0 — 2026-09-03]
+
 ### Fix: lsp diagnostic reported false "clean" while not ready (live-verified)
 
 A real agent session (DeepSeek + rust-analyzer) showed RA's cold-start cargo

@@ -1,6 +1,6 @@
 [package]
 name = "dtcloud-code-desktop"
-version = "0.7.0"
+version = "0.8.0"
 description = "DTCode — 桌面版 AI 编程智能体"
 authors = ["DTCloud"]
 license = "MIT"
