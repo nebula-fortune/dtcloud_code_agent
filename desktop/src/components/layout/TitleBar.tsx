@@ -66,9 +66,8 @@ export function TitleBar({ mode, onModeChange, compact = false, onOpenCommandPal
     >
       {/* Logo */}
       <div className="flex min-w-0 shrink-0 items-center gap-2" data-tauri-drag-region>
-        <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-white">
-          <Icon name="dtcode" size={18} />
-        </span>
+        {/* 与任务栏/安装包共用同一份品牌图标（public/icons/icon.png，源自 src-tauri/icons） */}
+        <img src="/icons/icon.png" alt="" aria-hidden="true" className="h-7 w-7" />
         <span className="text-sm font-semibold text-content" data-tauri-drag-region>DTCode</span>
         {projectName && !compact && (
           <span className="max-w-48 truncate border-l border-border pl-2 text-xs text-muted" data-tauri-drag-region>
