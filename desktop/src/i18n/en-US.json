@@ -342,7 +342,6 @@
     "changes": "Changes ({{count}})",
     "stage": "Stage",
     "stageAll": "Stage all",
-    "staged": "Staged",
     "stagedCount": "{{count}} staged",
     "discard": "Discard",
     "discardConfirm": "Discard all uncommitted changes in {{name}}? This cannot be undone.",
@@ -362,7 +361,12 @@
     "statusRenamed": "Renamed",
     "statusUntracked": "Untracked",
     "statusOther": "Changed",
-    "commitHint": "Commit staged changes (Ctrl+Enter)"
+    "commitHint": "Commit staged changes (Ctrl+Enter)",
+    "unstage": "Unstage",
+    "unstageFailed": "Unstage failed",
+    "showDiff": "Show diff",
+    "diffEmpty": "No diff content",
+    "diffFailed": "Failed to load diff"
   },
   "review": {
     "header": "AI Code Review",
@@ -479,7 +483,8 @@
     "installFailed": "Install failed: {{error}}",
     "uninstalled": "Uninstalled {{name}}",
     "uninstall": "Uninstall {{name}}",
-    "installing": "Installing..."
+    "installing": "Installing...",
+    "commandLine": "Command line"
   },
   "contextPicker": {
     "placeholder": "Search files...",

@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriGitInfo, tauriGitCommit, tauriGitStatus, tauriGitStage, tauriGitDiscard,
-  tauriGitPush, tauriGitPull,
+  tauriGitPush, tauriGitPull, tauriGitUnstage, tauriGitDiff,
 } from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
@@ -45,7 +45,12 @@ export function GitPanel() {
   const [pulling, setPulling] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // 展开的 diff：path 为 null 表示全部收起；diffSeq 防慢响应覆盖后展开的文件
+  const [diffPath, setDiffPath] = useState<string | null>(null);
+  const [diffText, setDiffText] = useState("");
+  const [diffLoading, setDiffLoading] = useState(false);
   const loadSeq = useRef(0);
+  const diffSeq = useRef(0);
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const loadGit = async () => {
@@ -79,6 +84,37 @@ export function GitPanel() {
       await loadGit();
     } catch (e) {
       toast(formatError(e, t("git.stageFailed")), "error");
+    }
+  };
+
+  const handleUnstage = async (path: string) => {
+    try {
+      await tauriGitUnstage([path]);
+      await loadGit();
+    } catch (e) {
+      toast(formatError(e, t("git.unstageFailed")), "error");
+    }
+  };
+
+  // untracked 文件在 index 里没有 diff，不提供展开
+  const handleToggleDiff = async (file: GitFile) => {
+    if (file.untracked) return;
+    if (diffPath === file.path) {
+      setDiffPath(null);
+      setDiffText("");
+      return;
+    }
+    const seq = ++diffSeq.current;
+    setDiffPath(file.path);
+    setDiffText("");
+    setDiffLoading(true);
+    try {
+      const text = await tauriGitDiff(file.path);
+      if (seq === diffSeq.current) setDiffText(text);
+    } catch (e) {
+      if (seq === diffSeq.current) setDiffText(formatError(e, t("git.diffFailed")));
+    } finally {
+      if (seq === diffSeq.current) setDiffLoading(false);
     }
   };
 
@@ -237,39 +273,70 @@ export function GitPanel() {
                 const meta = statusMeta(file.status);
                 const labelKey = STATUS_LABEL_KEYS[file.status] ?? "git.statusOther";
                 const fullyStaged = file.staged && !file.has_unstaged;
+                const isDiffOpen = diffPath === file.path;
                 return (
-                  <li key={file.path} className="group flex items-center gap-2 rounded px-1.5 py-1.5 hover:bg-surface-2">
-                    <span
-                      className="w-4 shrink-0 text-center font-mono text-xs font-semibold"
-                      style={{ color: meta.color }}
-                      title={t(labelKey)}
-                      aria-label={t(labelKey)}
-                    >
-                      {meta.label}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-content-2" title={file.path}>
-                      {file.path}
-                    </span>
-                    {fullyStaged ? (
-                      <span className="shrink-0 text-xs" style={{ color: "var(--color-success)" }} title={t("git.staged")}>✓</span>
-                    ) : (
+                  <li key={file.path} className="group rounded">
+                    <div className="flex items-center gap-2 px-1.5 py-1.5">
                       <button
-                        onClick={() => handleStage(file.path)}
-                        title={t("git.stage")}
-                        aria-label={`${t("git.stage")} ${file.path}`}
-                        className="shrink-0 rounded px-1 text-xs text-muted opacity-0 transition-opacity hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
+                        type="button"
+                        onClick={() => handleToggleDiff(file)}
+                        disabled={file.untracked}
+                        aria-expanded={isDiffOpen || undefined}
+                        title={file.untracked ? t("git.statusUntracked") : t("git.showDiff")}
+                        aria-label={`${t("git.showDiff")} ${file.path}`}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
                       >
-                        +
+                        <span
+                          className="w-4 shrink-0 text-center font-mono text-xs font-semibold"
+                          style={{ color: meta.color }}
+                          title={t(labelKey)}
+                          aria-label={t(labelKey)}
+                        >
+                          {meta.label}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-content-2" title={file.path}>
+                          {file.path}
+                        </span>
                       </button>
+                      {fullyStaged ? (
+                        <button
+                          onClick={() => handleUnstage(file.path)}
+                          title={t("git.unstage")}
+                          aria-label={`${t("git.unstage")} ${file.path}`}
+                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary"
+                        >
+                          −
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleStage(file.path)}
+                          title={t("git.stage")}
+                          aria-label={`${t("git.stage")} ${file.path}`}
+                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary"
+                        >
+                          +
+                        </button>
+                      )}
+                      <button
+                        onClick={() => handleDiscard(file)}
+                        aria-label={`${t("git.discard")} ${file.path}`}
+                        title={t("git.discard")}
+                        className="shrink-0 p-0.5 text-muted hover:text-danger"
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </div>
+                    {isDiffOpen && (
+                      <div className="border-t border-border/60 px-2 py-1.5">
+                        {diffLoading ? (
+                          <p className="text-xs text-muted">{t("common.loading")}</p>
+                        ) : diffText ? (
+                          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-base p-2 font-mono text-[11px] leading-relaxed text-content-2">{diffText}</pre>
+                        ) : (
+                          <p className="text-xs text-muted">{t("git.diffEmpty")}</p>
+                        )}
+                      </div>
                     )}
-                    <button
-                      onClick={() => handleDiscard(file)}
-                      aria-label={`${t("git.discard")} ${file.path}`}
-                      title={t("git.discard")}
-                      className="shrink-0 p-0.5 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      <Icon name="close" size={12} />
-                    </button>
                   </li>
                 );
               })}

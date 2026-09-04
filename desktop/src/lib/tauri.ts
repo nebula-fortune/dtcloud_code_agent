@@ -151,6 +151,9 @@ export const tauriGitStatus = () =>
 export const tauriGitStage = (paths: string[]) =>
   invoke<void>("git_stage", { paths });
 
+export const tauriGitUnstage = (paths: string[]) =>
+  invoke<void>("git_unstage", { paths });
+
 export const tauriGitDiscard = (paths: string[]) =>
   invoke<import("../types").GitDiscardResult>("git_discard", { paths });
 

@@ -15,6 +15,7 @@ export function McpPanel() {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [url, setUrl] = useState("");
   const [installing, setInstalling] = useState(false);
+  const [expandedName, setExpandedName] = useState<string | null>(null);
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
@@ -64,24 +65,44 @@ export function McpPanel() {
           <PanelEmptyState>{t("mcp.empty")}</PanelEmptyState>
         ) : (
           <ul className="space-y-1">
-            {servers.map((s) => (
-              <li key={s.name} className="group flex items-center gap-2 rounded px-2 py-2 hover:bg-surface-2">
-                <Icon name="mcp" size={14} className="shrink-0 text-muted" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm text-content">{s.name}</div>
-                  <div className="truncate font-mono text-xs text-muted">{s.command} {s.args.join(" ")}</div>
+            {servers.map((s) => {
+              const isExpanded = expandedName === s.name;
+              return (
+              <li key={s.name} className="group rounded">
+                <div className="flex items-center gap-2 px-2 py-2 hover:bg-surface-2">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedName(isExpanded ? null : s.name)}
+                    aria-expanded={isExpanded}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <Icon name={isExpanded ? "chevronDown" : "chevronRight"} size={13} className="shrink-0 text-muted" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm text-content">{s.name}</div>
+                      <div className="truncate font-mono text-xs text-muted">{s.command} {s.args.join(" ")}</div>
+                    </div>
+                  </button>
+                  <span className="shrink-0 text-xs text-muted">{s.source}</span>
+                  <button
+                    onClick={() => handleUninstall(s.name)}
+                    aria-label={t("mcp.uninstall", { name: s.name })}
+                    title={t("mcp.uninstall", { name: s.name })}
+                    className="shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Icon name="trash" size={12} />
+                  </button>
                 </div>
-                <span className="shrink-0 text-xs text-muted">{s.source}</span>
-                <button
-                  onClick={() => handleUninstall(s.name)}
-                  aria-label={t("mcp.uninstall", { name: s.name })}
-                  title={t("mcp.uninstall", { name: s.name })}
-                  className="shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                >
-                  <Icon name="trash" size={12} />
-                </button>
+                {isExpanded && (
+                  <div className="border-t border-border/60 px-2 py-2 pl-7">
+                    <p className="mb-1 text-xs text-muted">{t("mcp.commandLine")}</p>
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-base p-2 font-mono text-xs text-content-2">
+                      {s.command}{s.args.length > 0 ? `\n${s.args.join("\n")}` : ""}
+                    </pre>
+                  </div>
+                )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>

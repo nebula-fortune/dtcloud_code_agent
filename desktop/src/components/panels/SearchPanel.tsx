@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
@@ -49,6 +49,22 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
 
   const visibleResults = results.slice(0, MAX_RESULTS);
   const truncated = results.length > MAX_RESULTS;
+
+  // 渲染层按文件分组；ref/焦点仍用扁平全局索引，键盘导航与 Enter 打开逻辑不受影响
+  const groupedResults = useMemo(() => {
+    const groups: Array<{ file: string; items: Array<{ result: SearchResult; index: number }> }> = [];
+    const byFile = new Map<string, { file: string; items: Array<{ result: SearchResult; index: number }> }>();
+    visibleResults.forEach((result, index) => {
+      let group = byFile.get(result.file);
+      if (!group) {
+        group = { file: result.file, items: [] };
+        byFile.set(result.file, group);
+        groups.push(group);
+      }
+      group.items.push({ result, index });
+    });
+    return groups;
+  }, [visibleResults]);
 
   useEffect(() => {
     setFocusedResultIndex((index) => Math.min(index, Math.max(visibleResults.length - 1, 0)));
@@ -174,37 +190,47 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {visibleResults.map((result, index) => (
-          <div
-            key={`${result.file}:${result.line}:${result.column}`}
-            ref={(element) => { resultRefs.current[index] = element; }}
-            className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
-            role={onFileOpen ? "button" : undefined}
-            tabIndex={onFileOpen ? (index === focusedResultIndex ? 0 : -1) : undefined}
-            onFocus={() => setFocusedResultIndex(index)}
-            onClick={() => onFileOpen?.(joinPath(rootPath, result.file), result.line, result.column)}
-            onKeyDown={(event) => {
-              if (onFileOpen && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-                const nextIndex = event.key === "Home"
-                  ? 0
-                  : event.key === "End"
-                    ? visibleResults.length - 1
-                    : event.key === "ArrowDown"
-                      ? Math.min(index + 1, visibleResults.length - 1)
-                      : Math.max(index - 1, 0);
-                event.preventDefault();
-                setFocusedResultIndex(nextIndex);
-                resultRefs.current[nextIndex]?.focus();
-                return;
-              }
-              if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
-                event.preventDefault();
-                onFileOpen(joinPath(rootPath, result.file), result.line, result.column);
-              }
-            }}
-          >
-            <div className="text-xs text-muted truncate">{result.file}:{result.line}</div>
-            <div className="text-sm text-content-2 font-mono truncate mt-0.5">{highlightMatch(result.text.trim(), query, caseSensitive)}</div>
+        {groupedResults.map((group) => (
+          <div key={group.file}>
+            <div className="flex items-center gap-2 border-y border-border/60 bg-surface-2 px-3 py-1 sticky top-0 z-10">
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={group.file}>{group.file}</span>
+              <span className="shrink-0 rounded-full px-1.5 text-[10px] text-muted/80">{group.items.length}</span>
+            </div>
+            {group.items.map(({ result, index }) => (
+              <div
+                key={`${result.file}:${result.line}:${result.column}`}
+                ref={(element) => { resultRefs.current[index] = element; }}
+                className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
+                role={onFileOpen ? "button" : undefined}
+                // 分组后行内只展示行号，完整 file:line 放进 accessible name
+                aria-label={`${result.file}:${result.line}`}
+                tabIndex={onFileOpen ? (index === focusedResultIndex ? 0 : -1) : undefined}
+                onFocus={() => setFocusedResultIndex(index)}
+                onClick={() => onFileOpen?.(joinPath(rootPath, result.file), result.line, result.column)}
+                onKeyDown={(event) => {
+                  if (onFileOpen && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                    const nextIndex = event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? visibleResults.length - 1
+                        : event.key === "ArrowDown"
+                          ? Math.min(index + 1, visibleResults.length - 1)
+                          : Math.max(index - 1, 0);
+                    event.preventDefault();
+                    setFocusedResultIndex(nextIndex);
+                    resultRefs.current[nextIndex]?.focus();
+                    return;
+                  }
+                  if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    onFileOpen(joinPath(rootPath, result.file), result.line, result.column);
+                  }
+                }}
+              >
+                <div className="text-xs text-muted">:{result.line}</div>
+                <div className="mt-0.5 truncate font-mono text-sm text-content-2">{highlightMatch(result.text.trim(), query, caseSensitive)}</div>
+              </div>
+            ))}
           </div>
         ))}
         {!loading && !error && results.length === 0 && query.trim() && rootPath && (

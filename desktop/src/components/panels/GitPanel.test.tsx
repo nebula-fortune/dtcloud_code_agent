@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitPanel } from "./GitPanel";
 import {
   tauriGitCommit, tauriGitInfo, tauriGitStatus, tauriGitStage,
-  tauriGitPush, tauriGitPull,
+  tauriGitPush, tauriGitPull, tauriGitUnstage, tauriGitDiff,
 } from "../../lib/tauri";
 import type { GitInfo, GitStatus } from "../../types";
 
@@ -12,6 +12,8 @@ vi.mock("../../lib/tauri", () => ({
   tauriGitCommit: vi.fn(),
   tauriGitStatus: vi.fn(),
   tauriGitStage: vi.fn(),
+  tauriGitUnstage: vi.fn(),
+  tauriGitDiff: vi.fn(),
   tauriGitDiscard: vi.fn(),
   tauriGitPush: vi.fn(),
   tauriGitPull: vi.fn(),
@@ -95,6 +97,8 @@ describe("GitPanel working copy changes", () => {
     vi.clearAllMocks();
     vi.mocked(tauriGitCommit).mockResolvedValue(undefined);
     vi.mocked(tauriGitStage).mockResolvedValue(undefined);
+    vi.mocked(tauriGitUnstage).mockResolvedValue(undefined);
+    vi.mocked(tauriGitDiff).mockResolvedValue("diff --git a/src/main.rs b/src/main.rs");
     vi.mocked(tauriGitPush).mockResolvedValue("done");
     vi.mocked(tauriGitPull).mockResolvedValue("done");
   });
@@ -119,7 +123,7 @@ describe("GitPanel working copy changes", () => {
     await waitFor(() => expect(tauriGitStage).toHaveBeenCalledWith(["src/main.rs"]));
   });
 
-  it("marks fully staged files instead of offering to stage again", async () => {
+  it("marks fully staged files with an unstage action instead of stage", async () => {
     vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
     vi.mocked(tauriGitStatus).mockResolvedValue({
       files: [
@@ -131,7 +135,26 @@ describe("GitPanel working copy changes", () => {
 
     await screen.findByText("src/staged.rs");
     expect(screen.queryByRole("button", { name: "git.stage src/staged.rs" })).not.toBeInTheDocument();
-    expect(screen.getByTitle("git.staged")).toBeInTheDocument();
+    const unstage = screen.getByRole("button", { name: "git.unstage src/staged.rs" });
+    fireEvent.click(unstage);
+    await waitFor(() => expect(tauriGitUnstage).toHaveBeenCalledWith(["src/staged.rs"]));
+  });
+
+  it("expands and collapses the diff of a tracked file", async () => {
+    vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
+    vi.mocked(tauriGitStatus).mockResolvedValue(dirtyStatus);
+    render(<GitPanel />);
+    await screen.findByText("src/main.rs");
+
+    fireEvent.click(screen.getByRole("button", { name: "git.showDiff src/main.rs" }));
+    expect(await screen.findByText(/diff --git a\/src\/main\.rs/)).toBeInTheDocument();
+    expect(tauriGitDiff).toHaveBeenCalledWith("src/main.rs");
+
+    // untracked 文件没有 index diff，展开按钮禁用
+    expect(screen.getByRole("button", { name: "git.showDiff src/new.rs" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "git.showDiff src/main.rs" }));
+    expect(screen.queryByText(/diff --git a\/src\/main\.rs/)).not.toBeInTheDocument();
   });
 
   it("pushes and pulls from the header actions", async () => {

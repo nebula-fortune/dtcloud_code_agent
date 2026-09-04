@@ -342,7 +342,6 @@
     "changes": "变更 ({{count}})",
     "stage": "暂存",
     "stageAll": "全部暂存",
-    "staged": "已暂存",
     "stagedCount": "已暂存 {{count}} 个文件",
     "discard": "丢弃",
     "discardConfirm": "丢弃 {{name}} 的所有未提交改动？此操作不可恢复。",
@@ -362,7 +361,12 @@
     "statusRenamed": "已重命名",
     "statusUntracked": "未跟踪",
     "statusOther": "变更",
-    "commitHint": "提交已暂存的改动（Ctrl+Enter）"
+    "commitHint": "提交已暂存的改动（Ctrl+Enter）",
+    "unstage": "取消暂存",
+    "unstageFailed": "取消暂存失败",
+    "showDiff": "查看差异",
+    "diffEmpty": "暂无差异内容",
+    "diffFailed": "获取差异失败"
   },
   "review": {
     "header": "AI 代码审查",
@@ -479,7 +483,8 @@
     "installFailed": "安装失败: {{error}}",
     "uninstalled": "已卸载 {{name}}",
     "uninstall": "卸载 {{name}}",
-    "installing": "安装中..."
+    "installing": "安装中...",
+    "commandLine": "启动命令"
   },
   "contextPicker": {
     "placeholder": "搜索文件...",
