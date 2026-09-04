@@ -3,6 +3,9 @@
 本文件记录了本项目所有值得注意的变更。
 
 ## [未发布]
+
+## [0.8.0 — 2026-09-03]
+
 ### 修复：lsp diagnostic 未就绪误报 clean（真机验证第三轮）
 
 真实 agent 会话（DeepSeek + rust-analyzer）发现：RA 冷启动跑 cargo check
