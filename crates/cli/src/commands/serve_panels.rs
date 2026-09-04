@@ -89,6 +89,14 @@ fn root_of<'a>(
 // ────────────────────────────── Git 数据与操作 ──────────────────────────────
 
 #[derive(Serialize, Clone)]
+pub struct GitCommitInfo {
+    pub hash: String,
+    pub message: String,
+    pub author: String,
+    pub date: String,
+}
+
+#[derive(Serialize, Clone)]
 pub struct GitFile {
     pub path: String,
     pub status: String,
@@ -178,6 +186,43 @@ fn parse_porcelain_line(line: &str) -> Option<GitFile> {
         has_unstaged,
         untracked,
     })
+}
+
+/// GET /api/git/info[?root=...] —— 当前分支 + 最近提交。
+pub async fn git_info_handler(
+    _state: State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let root = resolve_workspace_root(query.get("root").map(String::as_str))?;
+    let branch = git_output(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .await
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let log = git_output(
+        &root,
+        &["log", "--oneline", "--format=%H|%s|%an|%cr", "-20"],
+    )
+    .await
+    .unwrap_or_default();
+    let commits: Vec<GitCommitInfo> = log
+        .lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.splitn(4, '|').collect();
+            if parts.len() == 4 {
+                Some(GitCommitInfo {
+                    hash: parts[0].to_string(),
+                    message: parts[1].to_string(),
+                    author: parts[2].to_string(),
+                    date: parts[3].to_string(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+    Ok(axum::Json(
+        serde_json::json!({ "branch": branch, "commits": commits }),
+    ))
 }
 
 /// GET /api/git/status[?root=...]

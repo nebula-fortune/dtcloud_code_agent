@@ -15,6 +15,7 @@ import type { SidebarPanel as SP } from "../../types";
 
 const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ default: module.SearchPanel })));
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
+const GitPanel = lazy(() => import("./GitPanel").then((module) => ({ default: module.GitPanel })));
 
 function LazyPanel({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
@@ -37,7 +38,7 @@ export function SidebarPanel({ panel, onInsertContext }: Props) {
     case "search":
       return <LazyPanel><SearchPanel onInsertContext={onInsertContext} /></LazyPanel>;
     case "git":
-      return <GitPanel />;
+      return <LazyPanel><GitPanel /></LazyPanel>;
     case "skills":
       return <SkillsPanel />;
     case "rules":
@@ -285,11 +286,6 @@ function HelpPanel({ label, text, children }: { label: string; text: string; chi
       {children}
     </div>
   );
-}
-
-function GitPanel() {
-  const { t } = useTranslation();
-  return <EmptyPanel icon="git" title={t("panel.git")} description={t("sidebarPanel.gitEmpty")} />;
 }
 
 function RulesPanel() {

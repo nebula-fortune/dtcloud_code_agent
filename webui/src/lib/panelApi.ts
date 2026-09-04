@@ -1,0 +1,120 @@
+import type { GitInfo, GitStatus, GitDiscardResult } from "@dtcloud/shared-ui/types/git";
+import type { SearchResult } from "@dtcloud/shared-ui/types/search";
+import type { PanelStreamEvent } from "@dtcloud/shared-ui/types/review";
+import type { GitTransport } from "@dtcloud/shared-ui/components/panels/GitPanel";
+import type { DiffTransport } from "@dtcloud/shared-ui/components/panels/DiffPanel";
+import type { ReviewTransport } from "@dtcloud/shared-ui/components/panels/ReviewPanel";
+
+// 面板区 HTTP 适配层：与 desktop 的 Tauri 命令一一对应，
+// 共享面板组件（Git/Diff/Review）经 transport 注入复用。
+
+async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { credentials: "include", ...init });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error ?? `${url}: HTTP ${response.status}`);
+  }
+  return response.json() as Promise<T>;
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  return jsonFetch<T>(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export const httpGitTransport: GitTransport = {
+  info: () => jsonFetch<GitInfo>("/api/git/info"),
+  status: () => jsonFetch<GitStatus>("/api/git/status"),
+  diff: (path) =>
+    jsonFetch<{ diff: string }>(`/api/git/diff?path=${encodeURIComponent(path)}`)
+      .then((data) => data.diff ?? ""),
+  stage: (paths) => postJson("/api/git/stage", { paths }),
+  unstage: (paths) => postJson("/api/git/unstage", { paths }),
+  discard: (paths) => postJson<GitDiscardResult>("/api/git/discard", { paths }),
+  commit: (message) => postJson("/api/git/commit", { message }),
+  // push/pull 不提供：网络凭证不宜走 HTTP（desktop 专属）
+};
+
+export const httpDiffTransport: DiffTransport = {
+  status: httpGitTransport.status,
+  diff: httpGitTransport.diff,
+  stage: httpGitTransport.stage,
+  discard: httpGitTransport.discard,
+};
+
+/** 行级内容搜索（/api/search 行级端点）。 */
+export async function searchProjectContent(
+  query: string,
+  options: { caseSensitive?: boolean; regexMode?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<SearchResult[]> {
+  const params = new URLSearchParams({ q: query });
+  if (options.caseSensitive) params.set("case", "1");
+  if (options.regexMode) params.set("regex", "1");
+  const data = await jsonFetch<{ results?: SearchResult[] }>(
+    `/api/search?${params.toString()}`,
+    { signal },
+  );
+  return data.results ?? [];
+}
+
+/**
+ * AI 审查 SSE 适配：POST /api/review，解析 text/event-stream 帧并映射为
+ * PanelStreamEvent（与 desktop 的 review-event 契约一致）。
+ * 响应头到达即 resolve（返回清理函数）；事件流在后台消费，
+ * 中断/网络错误经 onEvent(error) 上报。清理函数中断请求——
+ * 服务端收到断开后经 CancellationToken 取消在途 LLM 调用。
+ */
+export async function startReviewStream(
+  paths: string[],
+  onEvent: (event: PanelStreamEvent) => void,
+): Promise<() => void> {
+  const controller = new AbortController();
+  const response = await fetch("/api/review", {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ paths }),
+    signal: controller.signal,
+  });
+  if (!response.ok || !response.body) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error ?? `review: HTTP ${response.status}`);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const pump = (async () => {
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        let eventType = "message";
+        const dataLines: string[] = [];
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) eventType = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
+        }
+        if (eventType !== "message" || dataLines.length > 0) {
+          onEvent({ event_type: eventType, data: dataLines.join("\n") });
+        }
+      }
+    }
+  })();
+  pump.catch((error: unknown) => {
+    if ((error as Error).name === "AbortError") return;
+    onEvent({ event_type: "error", data: (error as Error).message || "review stream aborted" });
+  });
+  return () => controller.abort();
+}
+
+export const httpReviewTransport: ReviewTransport = {
+  start: startReviewStream,
+};

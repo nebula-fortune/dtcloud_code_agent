@@ -56,7 +56,7 @@ describe("GitPanel loading state", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("repository unavailable"));
     expect(screen.queryByText("git.noCommits")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "git.retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "common.retry" })).toBeInTheDocument();
   });
 
   it("commits with the macOS keyboard shortcut", async () => {

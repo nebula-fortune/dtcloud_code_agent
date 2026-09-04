@@ -199,6 +199,24 @@ mod tests {
 
         let app = build_app(make_state());
 
+        // info 返回分支与基线提交
+        let response = app
+            .clone()
+            .oneshot(authed(
+                "GET",
+                &format!("/api/git/info?root={root}"),
+                Body::empty(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let info = body_json(response.into_body()).await;
+        assert!(
+            !info["branch"].as_str().unwrap_or("").is_empty(),
+            "branch must resolve: {info}"
+        );
+        assert_eq!(info["commits"].as_array().unwrap().len(), 1);
+
         // 修改已跟踪文件 → status 显示 M 且未暂存
         std::fs::write(repo.path().join("a.txt"), "baseline\nchanged\n").unwrap();
         let response = app

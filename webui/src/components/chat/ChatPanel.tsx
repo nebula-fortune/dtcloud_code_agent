@@ -6,6 +6,7 @@ import { InputArea } from "@dtcloud/shared-ui/components/chat/InputArea";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { useChat } from "../../hooks/useChat";
 import { branchSession } from "../../lib/api";
+import type { ChangeView } from "@dtcloud/shared-ui/components/chat/ChatPanel";
 
 interface Props {
   sessionId: string;
@@ -13,6 +14,8 @@ interface Props {
   onSessionBranched?: (sessionId: string) => void;
   draftRequest?: { id: number; text: string } | null;
   connected: boolean;
+  /** 聊天 turn 摘要的"查看变更/代码审查"入口（底部面板 + 侧栏 Git 面板） */
+  onOpenChangeView?: (view: ChangeView, files: string[]) => void;
 }
 
 const EXAMPLE_PROMPTS = [
@@ -40,7 +43,7 @@ async function searchFiles(query: string, signal: AbortSignal): Promise<string[]
  * 这里只保留端特有区块——工具栏（连接态 + 新建会话）、分支错误横幅、
  * launchpad 空态（示例 prompt 网格）、消息分支注入与输入区配置。
  */
-export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftRequest, connected }: Props) {
+export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftRequest, connected, onOpenChangeView }: Props) {
   const { t } = useTranslation();
   const chat = useChat(sessionId);
   const { send } = chat;
@@ -130,6 +133,7 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
         </div>
       ) : null}
       emptyState={emptyState}
+      onOpenChangeView={onOpenChangeView}
       bubbleProps={(msg) => ({
         onBranch: msg.seq !== undefined && msg.branchable !== false ? handleBranch : undefined,
         branching: branchingSeq === msg.seq,

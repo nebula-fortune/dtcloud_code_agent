@@ -395,6 +395,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/search", get(super::serve_panels::search_line_handler))
         .route("/api/skills", get(skills_handler))
         .route("/api/plugins", get(plugins_handler))
+        .route("/api/git/info", get(super::serve_panels::git_info_handler))
         .route(
             "/api/git/status",
             get(super::serve_panels::git_status_handler),
