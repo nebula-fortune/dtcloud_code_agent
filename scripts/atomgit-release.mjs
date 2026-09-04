@@ -74,30 +74,40 @@ async function getOrCreateRelease(options) {
   } });
 }
 
-async function upload(releaseId, path) {
-  const form = new FormData();
-  form.append("file", await openAsBlob(path), basename(path));
-  await request(`/releases/${releaseId}/attach_files`, { method: "POST", form });
-  console.log(`uploaded ${basename(path)}`);
+async function upload(tagName, path) {
+  // AtomGit/GitCode 平台 2025-06 后的附件上传流程：先按 tag + file_name 换
+  // 预签名 PUT 地址（带 OBS 回调头），PUT 成功后平台经回调自动把附件挂到
+  // release——不再有 /releases/{id}/attach_files 直传端点（已 404）。
+  const name = basename(path);
+  const info = JSON.parse(await request(
+    `/releases/${encodeURIComponent(tagName)}/upload_url?file_name=${encodeURIComponent(name)}`,
+  ));
+  if (!info.url) throw new Error(`upload_url response missing url for ${name}`);
+  const body = readFileSync(path);
+  const response = await fetch(info.url, { method: "PUT", headers: info.headers ?? {}, body });
+  if (!response.ok) {
+    throw new Error(`upload ${name} failed (${response.status}): ${(await response.text()).slice(0, 200)}`);
+  }
+  console.log(`uploaded ${name}`);
 }
 
 export async function main(args) {
   const options = parseArgs(args);
   const release = await getOrCreateRelease(options);
-  if (!release.id) throw new Error("Release API response is missing id");
-  const existing = new Map((release.assets ?? []).map((asset) => [asset.name, asset.id]));
+  // 平台 release 对象没有数字 id，附件上传与去重都按 tag/name 进行。
+  const existing = new Set((release.assets ?? []).map((asset) => asset.name));
   const paths = readdirSync(options.artifacts, { withFileTypes: true })
     .filter((entry) => entry.isFile()).map((entry) => join(options.artifacts, entry.name)).sort();
   if (paths.length === 0) throw new Error(`no release artifacts found in ${options.artifacts}`);
   for (const path of paths) {
     const name = basename(path);
     if (existing.has(name)) {
-      console.log(`skipped existing ${basename(path)}`);
+      console.log(`skipped existing ${name}`);
     } else {
-      await upload(release.id, path);
+      await upload(options.version, path);
     }
   }
-  console.log(`published ${options.version} to release ${release.id}`);
+  console.log(`published ${options.version}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
