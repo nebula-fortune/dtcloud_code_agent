@@ -72,7 +72,7 @@ mod tests {
         // and keeps tests hermetic.
         let quota_log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
         let factory = Arc::new(ServeAgentFactory {
-            provider,
+            provider: provider.clone(),
             registry: registry.clone(),
             config: config.clone(),
             system_prompt: String::new(),
@@ -92,6 +92,7 @@ mod tests {
             config,
             modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             watch: Arc::new(tokio::sync::Mutex::new(None)),
+            provider: provider.clone(),
         }
     }
 

@@ -20,6 +20,7 @@ futures = { workspace = true }
 tokio-util.workspace = true
 rusqlite.workspace = true
 reqwest = { workspace = true }
+regex = { workspace = true }
 rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
 notify = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }

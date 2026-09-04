@@ -2,7 +2,6 @@
 
 use dtcloud_code_core::error::Result as CoreResult;
 use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
-use regex::RegexBuilder;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
@@ -78,6 +77,9 @@ pub struct AppState {
     /// serve 级唯一活跃 watch（/watch 服务化）：句柄 + 最近执行记录，
     /// 供 WebUI 轮询状态。
     pub watch: Arc<AsyncMutex<Option<ActiveWatch>>>,
+    /// 审查（/api/review）等面板级 LLM 调用直接复用会话同款 provider，
+    /// 不再各自装配。
+    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
 }
 
 /// 活跃的 watch 会话：取消句柄 + 命令 + 最近的执行记录（环形截断）。
@@ -114,10 +116,10 @@ fn require_session_id(
         })
 }
 
-type ApiError = (axum::http::StatusCode, axum::Json<serde_json::Value>);
+pub type ApiError = (axum::http::StatusCode, axum::Json<serde_json::Value>);
 type ManagedAgent = Arc<tokio::sync::Mutex<dtcloud_code_core::agent::Agent>>;
 
-fn internal_api_error(context: &'static str, error: impl std::fmt::Display) -> ApiError {
+pub(crate) fn internal_api_error(context: &'static str, error: impl std::fmt::Display) -> ApiError {
     tracing::error!(%error, "{context}");
     (
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -322,6 +324,7 @@ pub async fn serve(
         config: Arc::new(config),
         modes: Arc::new(AsyncMutex::new(HashMap::new())),
         watch: Arc::new(AsyncMutex::new(None)),
+        provider,
     };
 
     // Build the HTTP app.
@@ -389,9 +392,31 @@ pub fn build_app(state: AppState) -> axum::Router {
         // WebUI sidebar panel endpoints
         .route("/api/files", get(files_handler))
         .route("/api/files/search", get(file_name_search_handler))
-        .route("/api/search", get(search_handler))
+        .route("/api/search", get(super::serve_panels::search_line_handler))
         .route("/api/skills", get(skills_handler))
         .route("/api/plugins", get(plugins_handler))
+        .route(
+            "/api/git/status",
+            get(super::serve_panels::git_status_handler),
+        )
+        .route("/api/git/diff", get(super::serve_panels::git_diff_handler))
+        .route(
+            "/api/git/stage",
+            post(super::serve_panels::git_stage_handler),
+        )
+        .route(
+            "/api/git/unstage",
+            post(super::serve_panels::git_unstage_handler),
+        )
+        .route(
+            "/api/git/discard",
+            post(super::serve_panels::git_discard_handler),
+        )
+        .route(
+            "/api/git/commit",
+            post(super::serve_panels::git_commit_handler),
+        )
+        .route("/api/review", post(super::serve_panels::review_handler))
         .layer(axum::middleware::from_fn(crate::webui::require_session));
 
     // Asset router — accepts EITHER a valid session cookie OR an
@@ -549,28 +574,6 @@ fn list_project_files(cwd: &std::path::Path, root_param: Option<&str>) -> Vec<se
     files
 }
 
-/// Search text in a bounded set of project files for the WebUI sidebar.
-async fn search_handler(
-    _state: axum::extract::State<AppState>,
-    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> Result<axum::Json<serde_json::Value>, ApiError> {
-    let needle = query
-        .get("q")
-        .map(String::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if needle.is_empty() {
-        return Ok(axum::Json(serde_json::json!({ "results": [] })));
-    }
-    let cwd = std::env::current_dir()
-        .map_err(|error| internal_api_error("无法读取当前工作目录", error))?;
-    let results = tokio::task::spawn_blocking(move || search_project_files(&cwd, &needle))
-        .await
-        .map_err(|error| internal_api_error("项目内容搜索任务异常", error))?;
-    Ok(axum::Json(serde_json::json!({ "results": results })))
-}
-
 /// 按文件名/路径模糊搜索，供聊天输入框的 @/# 引用选择器使用。
 async fn file_name_search_handler(
     _state: axum::extract::State<AppState>,
@@ -666,65 +669,6 @@ fn fuzzy_path_score(path: &str, query: &str) -> Option<usize> {
         cursor += offset + needle.len_utf8();
     }
     Some(200 + gaps)
-}
-
-/// 同步文件扫描放在阻塞线程池执行，避免占用处理聊天流的 Tokio worker。
-fn search_project_files(cwd: &std::path::Path, needle: &str) -> Vec<String> {
-    const MAX_RESULTS: usize = 100;
-    const MAX_SCANNED_FILES: usize = 10_000;
-    const MAX_FILE_SIZE: u64 = 512 * 1024;
-
-    let matcher = RegexBuilder::new(&regex::escape(needle))
-        .case_insensitive(true)
-        .build()
-        .ok();
-    let Some(matcher) = matcher else {
-        return Vec::new();
-    };
-
-    let mut results = Vec::new();
-    let mut scanned_files = 0;
-    let mut stack = vec![cwd.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name.starts_with('.') || matches!(name, "target" | "node_modules" | "dist") {
-                continue;
-            }
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            scanned_files += 1;
-            if scanned_files > MAX_SCANNED_FILES {
-                break;
-            }
-            let Ok(meta) = std::fs::metadata(&path) else {
-                continue;
-            };
-            if meta.len() > MAX_FILE_SIZE {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if matcher.is_match(&text) {
-                results.push(to_portable_relative(&path, cwd));
-                if results.len() >= MAX_RESULTS {
-                    break;
-                }
-            }
-        }
-        if results.len() >= MAX_RESULTS || scanned_files > MAX_SCANNED_FILES {
-            break;
-        }
-    }
-    results.sort();
-    results
 }
 
 /// List loaded skills for the WebUI skills sidebar panel.
@@ -1688,33 +1632,6 @@ mod tests {
         h2.insert("x-session-id", "  ".parse().unwrap());
         let err = require_session_id(&h2).expect_err("whitespace header must error");
         assert_eq!(err.0, axum::http::StatusCode::BAD_REQUEST);
-    }
-
-    #[test]
-    fn project_search_is_bounded_to_visible_project_files() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(temp.path().join("src")).unwrap();
-        std::fs::create_dir_all(temp.path().join(".git")).unwrap();
-        std::fs::create_dir_all(temp.path().join("target")).unwrap();
-        std::fs::write(temp.path().join("src/main.rs"), "Needle").unwrap();
-        std::fs::write(temp.path().join("src/other.rs"), "unrelated").unwrap();
-        std::fs::write(temp.path().join(".git/config"), "needle").unwrap();
-        std::fs::write(temp.path().join("target/output.txt"), "needle").unwrap();
-
-        let results = search_project_files(temp.path(), "needle");
-
-        assert_eq!(results, vec!["src/main.rs"]);
-    }
-
-    #[test]
-    fn project_search_is_case_insensitive() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(temp.path().join("src")).unwrap();
-        std::fs::write(temp.path().join("src/main.rs"), "Needle").unwrap();
-
-        let results = search_project_files(temp.path(), "needle");
-
-        assert_eq!(results, vec!["src/main.rs"]);
     }
 
     #[test]
