@@ -7,17 +7,30 @@ import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
-import { PanelHeader, PanelInput } from "./PanelPrimitives";
+import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton } from "./PanelPrimitives";
 
+/** 侧栏面板最窄 280px，双栏（列表+编辑器）会把编辑器压到 90px 以下，
+ *  因此采用单栏纵向布局：列表在上、选中规则的编辑卡在下。 */
 export function RulesPanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [rules, setRules] = useState<Array<{ path: string; name: string; content: string }>>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  // 选中规则加载时的原始内容，用于 dirty 检测；切换前有未保存修改要先确认
+  const [originalContent, setOriginalContent] = useState("");
   const [editContent, setEditContent] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
+  const [saving, setSaving] = useState(false);
   const { confirm, state: confirmState, handleResult } = useConfirm();
+
+  const isDirty = selected !== null && editContent !== originalContent;
+
+  const applySelection = (path: string, content: string) => {
+    setSelected(path);
+    setOriginalContent(content);
+    setEditContent(content);
+  };
 
   const load = async () => {
     try {
@@ -25,10 +38,7 @@ export function RulesPanel() {
       setRules(list);
       if (list.length > 0 && !selected) {
         const first = list[0];
-        if (first) {
-          setSelected(first.path);
-          setEditContent(first.content);
-        }
+        if (first) applySelection(first.path, first.content);
       }
     } catch (e) {
       toast(formatError(e, t("error.loadFailed")), "error");
@@ -38,18 +48,27 @@ export function RulesPanel() {
   // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
   usePanelRefresh(load);
 
-  const handleSelect = (path: string, content: string) => {
-    setSelected(path);
-    setEditContent(content);
+  const handleSelect = async (path: string, content: string) => {
+    if (path === selected) return;
+    if (isDirty) {
+      const ok = await confirm({ message: t("rules.discardConfirm"), danger: true, confirmText: t("rules.discard") });
+      if (!ok) return;
+    }
+    applySelection(path, content);
   };
 
   const handleSave = async () => {
-    if (!selected) return;
+    if (!selected || !isDirty || saving) return;
+    setSaving(true);
     try {
       await tauriSaveRule(selected, editContent);
+      setOriginalContent(editContent);
+      setRules((prev) => prev.map((r) => (r.path === selected ? { ...r, content: editContent } : r)));
       toast(t("rules.saved"), "success");
     } catch (e) {
       toast(formatError(e, t("error.updateFailed")), "error");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -66,10 +85,19 @@ export function RulesPanel() {
   };
 
   const handleDelete = async (path: string) => {
-    const name = rules.find((rule) => rule.path === path)?.name ?? path;
-    if (!await confirm({ message: t("error.deleteConfirm", { name }), confirmText: t("common.delete"), danger: true })) return;
+    const rule = rules.find((r) => r.path === path);
+    const name = rule?.name ?? path;
+    // 删除当前正在编辑且有未保存修改的规则时，一并提示丢弃
+    const discardingEdits = path === selected && isDirty;
+    const message = discardingEdits ? t("rules.discardDeleteConfirm", { name }) : t("error.deleteConfirm", { name });
+    if (!await confirm({ message, confirmText: t("common.delete"), danger: true })) return;
     try {
       await tauriDeleteRule(path);
+      if (path === selected) {
+        setSelected(null);
+        setOriginalContent("");
+        setEditContent("");
+      }
       load();
     } catch (e) {
       toast(formatError(e, t("error.deleteFailed")), "error");
@@ -83,55 +111,85 @@ export function RulesPanel() {
       <PanelHeader
         icon="rules"
         title={t("rules.title")}
-        action={<button onClick={() => setShowCreate(!showCreate)} className="h-7 rounded px-2 text-xs font-medium text-muted hover:bg-surface-3 hover:text-content">{showCreate ? t("common.cancel") : t("rules.newBtn")}</button>}
+        action={
+          <button
+            onClick={() => setShowCreate(!showCreate)}
+            className="h-7 rounded px-2 text-xs font-medium text-muted hover:bg-surface-3 hover:text-content"
+          >
+            {showCreate ? t("common.cancel") : t("rules.newBtn")}
+          </button>
+        }
       />
 
-      <div className="flex flex-1 min-h-0">
-        {/* Rule list */}
-        <div className="w-48 border-r border-border overflow-y-auto">
-          {showCreate && (
-            <div className="p-2 border-b border-border">
-              <PanelInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("rules.namePlaceholder")}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
-                className="h-8" />
-            </div>
-          )}
-          {rules.map((rule) => (
-            <div key={rule.path} className={`group flex items-center ${selected === rule.path ? "border-l-2 border-primary bg-surface-3" : "hover:bg-surface-2"}`}>
-              <button type="button" onClick={() => handleSelect(rule.path, rule.content)} aria-pressed={selected === rule.path} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left outline-none">
-                <Icon name="rules" size={14} className="shrink-0 text-muted" />
-                <span className="flex-1 truncate text-sm text-content-2">{rule.name}</span>
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
-                aria-label={t("common.delete")}
-                className="mr-2 shrink-0 text-muted opacity-0 hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100">
-                <Icon name="trash" size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
+      <div className="flex-1 overflow-y-auto p-3">
+        {showCreate && (
+          <PanelCreateForm>
+            <PanelInput
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder={t("rules.namePlaceholder")}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
+            />
+            <PanelPrimaryButton onClick={handleCreate} disabled={!newName.trim()}>{t("common.create")}</PanelPrimaryButton>
+          </PanelCreateForm>
+        )}
 
-        {/* Editor */}
-        <div className="flex-1 flex flex-col">
-          {selectedRule ? (
-            <>
-              <div className="flex items-center justify-between px-3 py-1.5 border-b border-border">
-                <span className="text-xs text-muted">{selectedRule.name}</span>
-                <button onClick={handleSave} className="text-xs text-muted hover:text-content flex items-center gap-1">
-                  <Icon name="save" size={14} /> {t("rules.save")}
+        {rules.map((rule) => (
+          <div
+            key={rule.path}
+            className={`group flex items-center rounded ${selected === rule.path ? "bg-surface-3" : "hover:bg-surface-2"}`}
+            style={selected === rule.path ? { borderLeft: "3px solid var(--color-primary)" } : { borderLeft: "3px solid transparent" }}
+          >
+            <button
+              type="button"
+              onClick={() => handleSelect(rule.path, rule.content)}
+              aria-pressed={selected === rule.path}
+              className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-2 pr-1 text-left outline-none"
+            >
+              <Icon name="rules" size={14} className="shrink-0 text-muted" />
+              <span className="flex-1 truncate text-sm text-content-2">{rule.name}</span>
+            </button>
+            <button
+              onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
+              aria-label={t("common.delete")}
+              title={t("common.delete")}
+              className="mr-2 shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100"
+            >
+              <Icon name="trash" size={12} />
+            </button>
+          </div>
+        ))}
+
+        {rules.length === 0 && !showCreate && <PanelEmptyState>{t("rules.empty")}</PanelEmptyState>}
+
+        {/* 选中规则的编辑卡：与列表同栏，dirty 就地提示 */}
+        {selectedRule && (
+          <section className="mt-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="min-w-0 truncate text-xs font-semibold uppercase tracking-wide text-muted">{selectedRule.name}</h4>
+              <div className="flex shrink-0 items-center gap-2">
+                {isDirty && (
+                  <span className="text-xs" style={{ color: "var(--color-warning)" }}>{t("rules.unsavedChanges")}</span>
+                )}
+                <button
+                  onClick={handleSave}
+                  disabled={!isDirty || saving}
+                  className="flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-muted transition-colors hover:text-content disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Icon name="save" size={13} />
+                  {saving ? t("common.loading") : t("rules.save")}
                 </button>
               </div>
-              <textarea
-                value={editContent}
-                onChange={(e) => setEditContent(e.target.value)}
-                className="flex-1 px-3 py-2 bg-base text-content text-sm font-mono outline-none resize-none"
-                placeholder={t("rules.contentPlaceholder")}
-              />
-            </>
-          ) : (
-            <div className="flex-1 flex items-center justify-center text-muted text-sm">{t("rules.selectPrompt")}</div>
-          )}
-        </div>
+            </div>
+            <textarea
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
+              placeholder={t("rules.contentPlaceholder")}
+              aria-label={`${selectedRule.name} ${t("rules.contentPlaceholder")}`}
+              className="h-72 w-full resize-none rounded border border-border bg-base px-3 py-2 text-sm text-content outline-none focus:border-primary"
+            />
+          </section>
+        )}
       </div>
       <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>

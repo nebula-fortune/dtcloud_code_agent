@@ -7,25 +7,24 @@ import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { useConfirm } from "../common/useConfirm";
+import { PanelHeader, PanelInput } from "./PanelPrimitives";
 
-/**
- * 远程连接面板（独立侧边栏项）。
- *
- * 从原 ToolsPanel 拆出。管理 SSH 远程连接：测试连通性、保存连接配置（不含密码）、
- * 删除已保存的连接。密码仅本次会话用于测试，不持久化。
- */
+/** 远程连接面板。窄侧栏下表单纵向排布（label 在上、控件全宽），
+ *  host/port/user 横排会把 host 压到 100px 以下。 */
 export function RemotePanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [sshHost, setSshHost] = useState("");
-  const [sshPort, setSshPort] = useState(22);
+  const [sshPort, setSshPort] = useState("22");
   const [sshUser, setSshUser] = useState("");
   const [sshPassword, setSshPassword] = useState("");
   const [sshName, setSshName] = useState("");
   const [sshList, setSshList] = useState<Array<{ name: string; host: string; port: number; user: string }>>([]);
   const [sshTesting, setSshTesting] = useState(false);
-  const [sshResult, setSshResult] = useState("");
-  const [sshStatus, setSshStatus] = useState<"success" | "error">("success");
+  const [showPassword, setShowPassword] = useState(false);
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const loadSsh = async () => {
     try { setSshList(await tauriSshList()); }
@@ -35,22 +34,26 @@ export function RemotePanel() {
   // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
   usePanelRefresh(loadSsh);
 
+  const portNumber = () => {
+    const parsed = parseInt(sshPort, 10);
+    return Number.isFinite(parsed) && parsed > 0 && parsed < 65536 ? parsed : 22;
+  };
+
   const handleSshTest = async () => {
-    setSshTesting(true); setSshResult(""); setSshStatus("success");
+    if (!sshHost.trim()) return;
+    setSshTesting(true);
     try {
-      const result = await tauriSshTest(sshHost, sshPort, sshUser, sshPassword || undefined);
-      setSshResult(t("remote.success", { result }));
-      setSshStatus("success");
+      const result = await tauriSshTest(sshHost, portNumber(), sshUser, sshPassword || undefined);
+      toast(t("remote.success", { result }), "success");
     } catch (e) {
-      setSshResult(t("remote.failed", { error: formatError(e, t("error.operationFailed")) }));
-      setSshStatus("error");
+      toast(t("remote.failed", { error: formatError(e, t("error.operationFailed")) }), "error");
     } finally { setSshTesting(false); }
   };
 
   const handleSshSave = async () => {
-    if (!sshName.trim()) return;
+    if (!sshName.trim() || !sshHost.trim()) return;
     try {
-      await tauriSshSave(sshName, sshHost, sshPort, sshUser);
+      await tauriSshSave(sshName, sshHost, portNumber(), sshUser);
       setSshName("");
       loadSsh();
       // 明示：保存的连接不含密码（出于安全），密码仅本次会话用于测试
@@ -61,6 +64,7 @@ export function RemotePanel() {
   };
 
   const handleSshDelete = async (name: string) => {
+    if (!await confirm({ message: t("error.deleteConfirm", { name }), confirmText: t("common.delete"), danger: true })) return;
     try {
       await tauriSshDelete(name);
       loadSsh();
@@ -71,52 +75,115 @@ export function RemotePanel() {
 
   const handleSshSelect = (config: { host: string; port: number; user: string }) => {
     setSshHost(config.host);
-    setSshPort(config.port);
+    setSshPort(String(config.port));
     setSshUser(config.user);
   };
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <Icon name="terminal" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("remote.title")}</span>
-      </div>
+      <PanelHeader icon="terminal" title={t("remote.title")} />
 
-      <div className="flex-1 overflow-y-auto p-4">
-        <div className="space-y-2">
-          <div className="flex gap-2">
-            <input value={sshHost} onChange={(e) => setSshHost(e.target.value)} placeholder={t("remote.host")} className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <input type="number" value={sshPort} onChange={(e) => setSshPort(parseInt(e.target.value) || 22)} className="w-20 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <input value={sshUser} onChange={(e) => setSshUser(e.target.value)} placeholder={t("remote.user")} className="w-28 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
+      <div className="flex-1 overflow-y-auto p-3">
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <label htmlFor="ssh-host" className="block text-xs font-medium text-content-2">{t("remote.host")}</label>
+            <PanelInput id="ssh-host" value={sshHost} onChange={(e) => setSshHost(e.target.value)} placeholder={t("remote.host")} className="!h-9" />
           </div>
           <div className="flex gap-2">
-            <input type="password" value={sshPassword} onChange={(e) => setSshPassword(e.target.value)} placeholder={t("remote.password")} className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
+            <div className="space-y-1">
+              <label htmlFor="ssh-port" className="block text-xs font-medium text-content-2">{t("remote.port")}</label>
+              <PanelInput
+                id="ssh-port"
+                type="number"
+                value={sshPort}
+                onChange={(e) => setSshPort(e.target.value)}
+                aria-label={t("remote.port")}
+                className="!h-9 w-20"
+              />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <label htmlFor="ssh-user" className="block text-xs font-medium text-content-2">{t("remote.user")}</label>
+              <PanelInput id="ssh-user" value={sshUser} onChange={(e) => setSshUser(e.target.value)} placeholder={t("remote.user")} className="!h-9" />
+            </div>
           </div>
-          <div className="flex gap-2 items-center">
-            <button onClick={handleSshTest} disabled={sshTesting}
-              className="px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
-              style={{ background: "var(--color-primary)" }}>
+          <div className="space-y-1">
+            <label htmlFor="ssh-password" className="block text-xs font-medium text-content-2">{t("remote.password")}</label>
+            <div className="relative">
+              <input
+                id="ssh-password"
+                type={showPassword ? "text" : "password"}
+                value={sshPassword}
+                onChange={(e) => setSshPassword(e.target.value)}
+                placeholder={t("remote.password")}
+                className="h-9 w-full rounded border border-border bg-base px-3 pr-9 text-sm text-content outline-none focus:border-primary"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? t("remote.hidePassword") : t("remote.showPassword")}
+                title={showPassword ? t("remote.hidePassword") : t("remote.showPassword")}
+                aria-pressed={showPassword}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 font-mono text-[10px] text-muted hover:text-content"
+              >
+                {showPassword ? "abc" : "***"}
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              onClick={handleSshTest}
+              disabled={sshTesting || !sshHost.trim()}
+              className="h-9 shrink-0 rounded border border-primary/40 px-3 text-xs text-primary transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+            >
               {sshTesting ? t("remote.testing") : t("remote.testConn")}
             </button>
-            <input value={sshName} onChange={(e) => setSshName(e.target.value)} placeholder={t("remote.saveName")} className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-            <button onClick={handleSshSave} className="px-3 py-1.5 rounded text-xs border border-border text-muted hover:text-content">{t("remote.save")}</button>
+            <PanelInput
+              value={sshName}
+              onChange={(e) => setSshName(e.target.value)}
+              placeholder={t("remote.saveName")}
+              aria-label={t("remote.saveName")}
+              className="!h-9 min-w-0 flex-1"
+            />
+            <button
+              onClick={handleSshSave}
+              disabled={!sshName.trim() || !sshHost.trim()}
+              className="h-9 shrink-0 rounded px-3 text-xs text-white disabled:opacity-50"
+              style={{ background: "var(--color-primary)" }}
+            >
+              {t("remote.save")}
+            </button>
           </div>
-          {sshResult && <p className="text-xs" style={{ color: sshStatus === "success" ? "var(--color-success)" : "var(--color-danger)" }}>{sshResult}</p>}
+
           {sshList.length > 0 && (
             <div className="mt-2">
-              <p className="text-xs text-muted mb-1">{t("remote.saved")}</p>
-              {sshList.map((s) => (
-                <div key={s.name} className="flex items-center justify-between text-xs px-2 py-1.5 bg-surface-2 rounded mb-1">
-                  <button onClick={() => handleSshSelect(s)} className="flex-1 text-left hover:text-primary">
-                    {s.name}: {s.user}@{s.host}:{s.port}
-                  </button>
-                  <button onClick={() => handleSshDelete(s.name)} aria-label={`${t("common.delete")} ${s.name}`} className="ml-2 text-danger hover:text-danger/80">{t("remote.delete")}</button>
-                </div>
-              ))}
+              <p className="mb-1 text-xs text-muted">{t("remote.saved")}</p>
+              <ul className="space-y-1">
+                {sshList.map((s) => (
+                  <li key={s.name} className="group flex items-center rounded bg-surface-2 px-2 py-1.5 text-xs">
+                    <button
+                      onClick={() => handleSshSelect(s)}
+                      className="min-w-0 flex-1 truncate text-left text-content-2 hover:text-primary"
+                      title={`${s.user}@${s.host}:${s.port}`}
+                    >
+                      <span className="text-content">{s.name}</span>
+                      <span className="text-muted"> · {s.user}@{s.host}:{s.port}</span>
+                    </button>
+                    <button
+                      onClick={() => handleSshDelete(s.name)}
+                      aria-label={t("error.deleteConfirm", { name: s.name })}
+                      title={t("common.delete")}
+                      className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <Icon name="trash" size={12} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </div>
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

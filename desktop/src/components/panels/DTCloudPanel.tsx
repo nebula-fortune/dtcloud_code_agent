@@ -13,7 +13,9 @@ import { formatError } from "../../lib/utils";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
+import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { PanelHeader } from "./PanelPrimitives";
 
 interface ModuleInfo {
   name: string;
@@ -24,14 +26,13 @@ interface ModuleInfo {
 
 export function DTCloudPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const { confirm, state: confirmState, handleResult } = useConfirm();
   const [moduleName, setModuleName] = useState("");
   const [modules, setModules] = useState<ModuleInfo[]>([]);
   const [selectedModule, setSelectedModule] = useState<ModuleInfo | null>(null);
   const [moduleDetail, setModuleDetail] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState("");
-  const [resultStatus, setResultStatus] = useState<"success" | "error">("success");
   // 环境状态：null=检测中，{dtcloud_installed:false}=未安装，{dtcloud_installed:true}=就绪
   const [env, setEnv] = useState<DtcloudEnvironment | null>(null);
   const [setupRunning, setSetupRunning] = useState(false);
@@ -49,12 +50,10 @@ export function DTCloudPanel() {
     setSetupRunning(true);
     try {
       await tauriSetupDtcloudFramework("auto");
-      setResult(t("dtcloud.envInstalledSuccess"));
-      setResultStatus("success");
+      toast(t("dtcloud.envInstalledSuccess"), "success");
       await loadEnv(); // 重新检测
     } catch (e) {
-      setResult(t("dtcloud.envInstallFailed", { error: formatError(e, t("error.operationFailed")) }));
-      setResultStatus("error");
+      toast(t("dtcloud.envInstallFailed", { error: formatError(e, t("error.operationFailed")) }), "error");
     } finally {
       setSetupRunning(false);
     }
@@ -63,8 +62,7 @@ export function DTCloudPanel() {
   const loadModules = async () => {
     setLoading(true);
     try {
-      const list = await tauriDtcloudListModules();
-      setModules(list);
+      setModules(await tauriDtcloudListModules());
     } catch (e) {
       console.warn("[DTCloudPanel] load modules failed", e);
     }
@@ -79,16 +77,14 @@ export function DTCloudPanel() {
 
   const handleCreate = async () => {
     if (!moduleName.trim()) return;
-    setLoading(true); setResult(""); setResultStatus("success");
+    setLoading(true);
     try {
       const path = await tauriDtcloudCreateModule(moduleName);
-      setResult(t("dtcloud.created", { path }));
-      setResultStatus("success");
+      toast(t("dtcloud.created", { path }), "success");
       setModuleName("");
       loadModules();
     } catch (e) {
-      setResult(t("dtcloud.createFailed", { error: formatError(e, t("error.operationFailed")) }));
-      setResultStatus("error");
+      toast(formatError(e, t("dtcloud.createFailed", { error: formatError(e, t("error.operationFailed")) })), "error");
     }
     setLoading(false);
   };
@@ -108,16 +104,14 @@ export function DTCloudPanel() {
       }
     } catch (e) {
       console.warn("[DTCloudPanel] delete module failed", name, e);
-      setResult(t("dtcloud.deleteFailed", { error: formatError(e, t("error.operationFailed")) }));
-      setResultStatus("error");
+      toast(formatError(e, t("dtcloud.deleteFailed", { error: formatError(e, t("error.operationFailed")) })), "error");
     }
   };
 
   const handleSelect = async (mod: ModuleInfo) => {
     setSelectedModule(mod);
     try {
-      const detail = await tauriDtcloudParseManifest(mod.path);
-      setModuleDetail(detail);
+      setModuleDetail(await tauriDtcloudParseManifest(mod.path));
     } catch (e) {
       console.warn("[DTCloudPanel] parse manifest failed", mod.path, e);
       setModuleDetail(null);
@@ -126,30 +120,27 @@ export function DTCloudPanel() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <Icon name="dtcloud" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("dtcloud.title")}</span>
-      </div>
+      <PanelHeader icon="dtcloud" title={t("dtcloud.title")} />
 
       {/* 环境状态条：未安装时显示一键安装按钮，引导用户而非让他们看错误提示 */}
       {env && !env.dtcloud_installed && (
-        <div className="flex items-center gap-2 px-3 py-2 border-b border-border text-xs"
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs"
           style={{ background: "var(--color-warning-light)" }}>
           <span aria-hidden="true" style={{ color: "var(--color-warning)" }}>
             <Icon name="alert" size={13} />
           </span>
-          <span className="text-content-2 flex-1">{t("dtcloud.envNotInstalled")}</span>
+          <span className="flex-1 text-content-2">{t("dtcloud.envNotInstalled")}</span>
           <button
             onClick={handleAutoSetup}
             disabled={setupRunning}
-            className="px-2 py-1 text-white rounded text-xs disabled:opacity-50"
+            className="rounded px-2 py-1 text-xs text-white disabled:opacity-50"
             style={{ background: "var(--color-primary)" }}>
             {setupRunning ? t("dtcloud.envInstalling") : t("dtcloud.envAutoInstall")}
           </button>
         </div>
       )}
       {env && env.dtcloud_installed && (
-        <div className="flex items-center gap-3 px-3 py-1.5 border-b border-border text-xs text-muted">
+        <div className="flex items-center gap-3 border-b border-border px-3 py-1.5 text-xs text-muted">
           <span style={{ color: "var(--color-success)" }}>{t("dtcloud.envOk")}</span>
           <span className="flex items-center gap-1">
             · {t("dtcloud.envDetailVenv")}:
@@ -168,37 +159,33 @@ export function DTCloudPanel() {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 space-y-4 overflow-y-auto p-4">
         {/* 创建新模块 */}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("dtcloud.createNew")}</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("dtcloud.createNew")}</h3>
           <div className="flex gap-2">
             <input
               value={moduleName}
               onChange={(e) => setModuleName(e.target.value)}
               placeholder={t("dtcloud.moduleNamePlaceholder")}
-              className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none"
+              aria-label={t("dtcloud.moduleNamePlaceholder")}
+              className="min-w-0 flex-1 rounded border border-border bg-base px-2 py-1.5 text-sm text-content outline-none focus:border-primary"
               onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
             />
             <button
               onClick={handleCreate}
               disabled={loading || !moduleName.trim()}
-              className="px-3 py-1.5 text-white rounded text-xs disabled:opacity-50"
+              className="rounded px-3 py-1.5 text-xs text-white disabled:opacity-50"
               style={{ background: "var(--color-primary)" }}
             >
               {t("common.create")}
             </button>
           </div>
-          {result && (
-            <p className="mt-2 text-xs" style={{ color: resultStatus === "success" ? "var(--color-success)" : "var(--color-danger)" }}>
-              {result}
-            </p>
-          )}
         </section>
 
         {/* 模块列表 */}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
             {t("dtcloud.existing", { count: modules.length })}
           </h3>
           {modules.length === 0 ? (
@@ -217,21 +204,22 @@ export function DTCloudPanel() {
                       handleSelect(mod);
                     }
                   }}
-                  className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-primary ${
+                  className={`group flex cursor-pointer items-center rounded px-2 py-1.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-primary ${
                     selectedModule?.name === mod.name ? "bg-surface-3" : "bg-surface-2 hover:bg-surface-3"
                   }`}
                   onClick={() => handleSelect(mod)}
                 >
-                  <div className="flex-1 min-w-0">
-                    <span className="text-content font-medium">{mod.name}</span>
+                  <div className="min-w-0 flex-1">
+                    <span className="text-content">{mod.name}</span>
                     {mod.version && <span className="ml-2 text-muted">v{mod.version}</span>}
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); handleDelete(mod.name); }}
-                    aria-label={`${t("common.delete")} ${mod.name}`}
-                    className="ml-2 text-danger hover:text-danger/80"
+                    aria-label={t("common.delete")}
+                    title={t("common.delete")}
+                    className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
                   >
-                    {t("dtcloud.deleteBtn")}
+                    <Icon name="trash" size={12} />
                   </button>
                 </div>
               ))}
@@ -242,15 +230,15 @@ export function DTCloudPanel() {
         {/* 模块详情 */}
         {selectedModule && (
           <section>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">{t("dtcloud.moduleDetail")}</h3>
-            <div className="bg-surface-2 rounded p-3 text-xs space-y-2">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("dtcloud.moduleDetail")}</h3>
+            <div className="space-y-2 rounded bg-surface-2 p-3 text-xs">
               <div>
                 <span className="text-muted">{t("dtcloud.name")}: </span>
                 <span className="text-content">{selectedModule.name}</span>
               </div>
               <div>
                 <span className="text-muted">{t("dtcloud.path")}: </span>
-                <span className="text-content break-all">{selectedModule.path}</span>
+                <span className="break-all text-content">{selectedModule.path}</span>
               </div>
               {moduleDetail && (
                 <>

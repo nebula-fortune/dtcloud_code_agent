@@ -1,15 +1,31 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitPanel } from "./GitPanel";
-import { tauriGitCommit, tauriGitInfo } from "../../lib/tauri";
-import type { GitInfo } from "../../types";
+import {
+  tauriGitCommit, tauriGitInfo, tauriGitStatus, tauriGitStage,
+  tauriGitPush, tauriGitPull,
+} from "../../lib/tauri";
+import type { GitInfo, GitStatus } from "../../types";
 
 vi.mock("../../lib/tauri", () => ({
   tauriGitInfo: vi.fn(),
   tauriGitCommit: vi.fn(),
+  tauriGitStatus: vi.fn(),
+  tauriGitStage: vi.fn(),
+  tauriGitDiscard: vi.fn(),
+  tauriGitPush: vi.fn(),
+  tauriGitPull: vi.fn(),
 }));
 
+const emptyStatus: GitStatus = { files: [], current_diff: "" };
+
 describe("GitPanel loading state", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(tauriGitStatus).mockResolvedValue(emptyStatus);
+    vi.mocked(tauriGitCommit).mockResolvedValue(undefined);
+  });
+
   it("does not show an empty history while Git information is loading", async () => {
     let resolveInfo: ((info: GitInfo) => void) | undefined;
     vi.mocked(tauriGitInfo).mockReturnValue(new Promise((resolve) => { resolveInfo = resolve; }));
@@ -26,6 +42,7 @@ describe("GitPanel loading state", () => {
 
     await waitFor(() => expect(screen.getByText("master")).toBeInTheDocument());
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    // 空提交历史（空仓库）显示 noCommits 而不是工作区的 noChanges
     expect(screen.getByText("git.noCommits")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "git.refresh" })).toBeEnabled();
   });
@@ -42,7 +59,6 @@ describe("GitPanel loading state", () => {
 
   it("commits with the macOS keyboard shortcut", async () => {
     vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
-    vi.mocked(tauriGitCommit).mockResolvedValue(undefined);
     render(<GitPanel />);
     const input = screen.getByPlaceholderText("git.commitPlaceholder");
 
@@ -71,5 +87,61 @@ describe("GitPanel loading state", () => {
     await act(async () => { resolveCommit?.(); });
 
     expect(input).toHaveValue("next commit");
+  });
+});
+
+describe("GitPanel working copy changes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(tauriGitCommit).mockResolvedValue(undefined);
+    vi.mocked(tauriGitStage).mockResolvedValue(undefined);
+    vi.mocked(tauriGitPush).mockResolvedValue("done");
+    vi.mocked(tauriGitPull).mockResolvedValue("done");
+  });
+
+  const dirtyStatus: GitStatus = {
+    files: [
+      { path: "src/main.rs", status: "M", additions: 0, deletions: 0, staged: false, has_unstaged: true, untracked: false },
+      { path: "src/new.rs", status: "?", additions: 0, deletions: 0, staged: false, has_unstaged: false, untracked: true },
+    ],
+    current_diff: "",
+  };
+
+  it("lists changed files and stages an individual file", async () => {
+    vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
+    vi.mocked(tauriGitStatus).mockResolvedValue(dirtyStatus);
+    render(<GitPanel />);
+
+    expect(await screen.findByText("git.changes", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("src/main.rs")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "git.stage src/main.rs" }));
+    await waitFor(() => expect(tauriGitStage).toHaveBeenCalledWith(["src/main.rs"]));
+  });
+
+  it("marks fully staged files instead of offering to stage again", async () => {
+    vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
+    vi.mocked(tauriGitStatus).mockResolvedValue({
+      files: [
+        { path: "src/staged.rs", status: "M", additions: 0, deletions: 0, staged: true, has_unstaged: false, untracked: false },
+      ],
+      current_diff: "",
+    });
+    render(<GitPanel />);
+
+    await screen.findByText("src/staged.rs");
+    expect(screen.queryByRole("button", { name: "git.stage src/staged.rs" })).not.toBeInTheDocument();
+    expect(screen.getByTitle("git.staged")).toBeInTheDocument();
+  });
+
+  it("pushes and pulls from the header actions", async () => {
+    vi.mocked(tauriGitInfo).mockResolvedValue({ branch: "master", commits: [] });
+    render(<GitPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "git.push" }));
+    await waitFor(() => expect(tauriGitPush).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "git.pull" }));
+    await waitFor(() => expect(tauriGitPull).toHaveBeenCalledTimes(1));
   });
 });

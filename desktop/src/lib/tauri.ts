@@ -104,6 +104,12 @@ export const tauriGitInfo = () =>
 export const tauriGitCommit = (message: string) =>
   invoke<void>("git_commit", { message });
 
+export const tauriGitPush = () =>
+  invoke<string>("git_push");
+
+export const tauriGitPull = () =>
+  invoke<string>("git_pull");
+
 // ── Code Completion ──
 export const tauriCodeCompletion = (
   filePath: string, prefix: string, suffix: string, language: string
@@ -194,7 +200,7 @@ export const tauriSubagentRun = (agentName: string, task: string) =>
 
 // ── Skills ──
 export const tauriListSkills = () =>
-  invoke<Array<{ name: string; description: string; source: string }>>("list_skills");
+  invoke<Array<{ name: string; description: string; source: string; content: string }>>("list_skills");
 
 export const tauriCreateSkill = (name: string, description: string, content: string) =>
   invoke<void>("create_skill", { name, description, content });

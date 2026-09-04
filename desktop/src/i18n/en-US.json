@@ -246,7 +246,6 @@
     "deleteConfirm": "Delete module \"{{name}}\"?",
     "existing": "Existing modules ({{count}})",
     "noModules": "No modules",
-    "deleteBtn": "Delete",
     "moduleDetail": "Module detail",
     "name": "Name",
     "path": "Path",
@@ -276,7 +275,10 @@
     "failed": "✗ {{error}}",
     "saveFailed": "✗ Save failed: {{error}}",
     "savedNoPassword": "Saved (without password: password is only used for testing this session; re-enter when reconnecting)",
-    "delete": "Delete"
+    "delete": "Delete",
+    "port": "Port",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password"
   },
   "spec": {
     "title": "Spec generator",
@@ -291,7 +293,12 @@
       "SPEC_NETWORK": "Network request failed: {{error}}",
       "SPEC_API_ERROR": "Model service error (HTTP {{status}}): {{detail}}",
       "SPEC_UNSUPPORTED_KIND": "The current provider is not OpenAI-compatible (e.g. native Claude API). Spec generation is not supported for it — switch the default model."
-    }
+    },
+    "stop": "Stop",
+    "stopping": "Stopping...",
+    "result": "Result",
+    "copied": "Copied to clipboard",
+    "copyFailed": "Copy failed"
   },
   "diff": {
     "title": "Git Diff",
@@ -331,7 +338,31 @@
     "retry": "Retry",
     "branch": "Branch",
     "commitHistory": "Commit history",
-    "noCommits": "No commits yet"
+    "noCommits": "No commits yet",
+    "changes": "Changes ({{count}})",
+    "stage": "Stage",
+    "stageAll": "Stage all",
+    "staged": "Staged",
+    "stagedCount": "{{count}} staged",
+    "discard": "Discard",
+    "discardConfirm": "Discard all uncommitted changes in {{name}}? This cannot be undone.",
+    "discarded": "Discarded {{name}}",
+    "stageFailed": "Stage failed",
+    "discardFailed": "Discard failed",
+    "push": "Push",
+    "pull": "Pull",
+    "pushed": "Pushed",
+    "pulled": "Pulled",
+    "pushFailed": "Push failed",
+    "pullFailed": "Pull failed",
+    "noChanges": "No changes",
+    "statusModified": "Modified",
+    "statusAdded": "Added",
+    "statusDeleted": "Deleted",
+    "statusRenamed": "Renamed",
+    "statusUntracked": "Untracked",
+    "statusOther": "Changed",
+    "commitHint": "Commit staged changes (Ctrl+Enter)"
   },
   "review": {
     "header": "AI Code Review",
@@ -411,29 +442,44 @@
     "contentPlaceholder": "Skill content (Markdown)",
     "empty": "No skills",
     "sourceGlobal": "Global",
-    "sourceProject": "Project"
+    "sourceProject": "Project",
+    "edit": "Edit",
+    "saved": "Saved",
+    "readonlyHint": "Built-in and global skills are read-only; only project skills can be edited",
+    "sourceBuiltin": "Built-in"
   },
   "rules": {
     "title": "Rules",
     "newBtn": "+ New",
     "namePlaceholder": "Rule name",
     "contentPlaceholder": "Rule content (Markdown)...",
-    "selectPrompt": "Select a rule",
     "save": "Save",
-    "saved": "Saved"
+    "saved": "Saved",
+    "empty": "No rules yet — create one above",
+    "discardConfirm": "Discard unsaved changes to this rule?",
+    "discard": "Discard",
+    "unsavedChanges": "Unsaved",
+    "discardDeleteConfirm": "Delete {{name}} and discard its unsaved changes?"
   },
   "memories": {
     "title": "Memories",
     "searchPlaceholder": "Search memories...",
     "keyPlaceholder": "Key",
     "valuePlaceholder": "Value",
-    "empty": "No memories"
+    "empty": "No memories",
+    "newBtn": "+ Add",
+    "noMatch": "No matching memories"
   },
   "mcp": {
     "title": "MCP servers",
     "installPlaceholder": "Git URL or npm package name",
     "install": "Install",
-    "empty": "No MCP servers installed"
+    "empty": "No MCP servers installed",
+    "installed": "Installed",
+    "installFailed": "Install failed: {{error}}",
+    "uninstalled": "Uninstalled {{name}}",
+    "uninstall": "Uninstall {{name}}",
+    "installing": "Installing..."
   },
   "contextPicker": {
     "placeholder": "Search files...",

@@ -34,7 +34,7 @@ const PANEL_GROUPS: Array<{ label: string; items: Array<{ id: SidebarPanel; icon
     label: "extensions",
     items: [
       { id: "mcp", icon: "mcp", labelKey: "sidebar.mcp" },
-      { id: "spec", icon: "files", labelKey: "sidebar.spec" },
+      { id: "spec", icon: "fileCode", labelKey: "sidebar.spec" },
       { id: "remote", icon: "terminal", labelKey: "sidebar.remote" },
     ],
   },

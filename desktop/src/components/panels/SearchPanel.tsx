@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
 import { joinPath } from "../../lib/path";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { PanelHeader } from "./PanelPrimitives";
 import type { SearchResult } from "../../types";
 
 function highlightMatch(text: string, query: string, caseSensitive: boolean): ReactNode {
@@ -109,10 +110,7 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-surface-2 px-3">
-        <Icon name="search" size={15} className="text-primary" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("search.title")}</span>
-      </div>
+      <PanelHeader icon="search" title={t("search.title")} />
       <div className="p-2 border-b border-border shrink-0 space-y-2">
         <div className="flex items-center gap-1">
           <input
@@ -122,7 +120,16 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
               setQuery(e.target.value);
               setFocusedResultIndex(0);
             }}
+            onKeyDown={(e) => {
+              // Enter 跳进结果列表（第一项），之后靠方向键/结果行内 Enter 导航
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && visibleResults.length > 0) {
+                e.preventDefault();
+                setFocusedResultIndex(0);
+                resultRefs.current[0]?.focus();
+              }
+            }}
             placeholder={t("search.placeholder")}
+            aria-label={t("search.placeholder")}
             className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary"
           />
           {loading && <Icon name="loading" size={16} className="animate-spin text-muted" />}
