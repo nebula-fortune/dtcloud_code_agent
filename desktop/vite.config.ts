@@ -14,6 +14,11 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    watch: {
+      // Windows 上 Rust 编译产物（target/debug/deps/*.dll）写入期间被文件锁占用，
+      // chokidar 对其建 watch 会抛 EBUSY 并拖垮 dev server；Rust 侧改动由 tauri CLI 自行监听。
+      ignored: ["**/src-tauri/**"],
+    },
   },
   optimizeDeps: {
     // 懒加载 Monaco 时避免开发服务器首次发现深层依赖后触发整页重载。
