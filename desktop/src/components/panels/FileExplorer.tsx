@@ -19,6 +19,7 @@ import { ConfirmDialog } from "../common/ConfirmDialog";
 import { TextInputDialog } from "../common/TextInputDialog";
 import { useConfirm } from "../common/useConfirm";
 import { getFileIcon, formatError } from "../../lib/utils";
+import { PanelHeader } from "./PanelPrimitives";
 import type { FileNode } from "../../types";
 
 interface FileExplorerProps {
@@ -63,10 +64,15 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
   const { toast } = useToast();
   const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
 
+  // nameDialog 的触发源有两处：树节点右键菜单、头部「新建文件」按钮（作用于根目录）
+  const openNameDialogFor = (kind: "file" | "directory" | "rename", path: string, isDir: boolean) => {
+    setNameDialog({ kind, path, isDir });
+    setContextMenu(null);
+  };
+
   const openNameDialog = (kind: "file" | "directory" | "rename") => {
     if (!contextMenu) return;
-    setNameDialog({ kind, path: contextMenu.path, isDir: contextMenu.isDir });
-    setContextMenu(null);
+    openNameDialogFor(kind, contextMenu.path, contextMenu.isDir);
   };
 
   const submitNameDialog = async (rawName: string) => {
@@ -386,27 +392,39 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">{t("explorer.title")}</span>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => void loadRoot()}
-            className="text-xs text-muted hover:text-content"
-            title={t("explorer.refresh")}
-            aria-label={t("explorer.refresh")}
-          >
-            <Icon name="refresh" size={16} />
-          </button>
-          <button
-            onClick={openProject}
-            className="text-xs text-muted hover:text-content"
-            title={t("explorer.openProject")}
-            aria-label={t("explorer.openProject")}
-          >
-            <Icon name="folder" size={16} />
-          </button>
-        </div>
-      </div>
+      <PanelHeader
+        icon="files"
+        title={t("explorer.title")}
+        action={
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => { if (rootPath) openNameDialogFor("file", rootPath, true); }}
+              disabled={!rootPath}
+              title={t("explorer.newFile")}
+              aria-label={t("explorer.newFile")}
+              className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content disabled:opacity-50"
+            >
+              <Icon name="file" size={15} />
+            </button>
+            <button
+              onClick={() => void loadRoot()}
+              className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
+              title={t("explorer.refresh")}
+              aria-label={t("explorer.refresh")}
+            >
+              <Icon name="refresh" size={15} />
+            </button>
+            <button
+              onClick={openProject}
+              className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
+              title={t("explorer.openProject")}
+              aria-label={t("explorer.openProject")}
+            >
+              <Icon name="folder" size={15} />
+            </button>
+          </div>
+        }
+      />
       <div ref={treeRef} className="flex-1 overflow-y-auto py-1" role="tree" aria-label={t("explorer.title")}>
         {loading ? (
           <LoadingSkeleton />

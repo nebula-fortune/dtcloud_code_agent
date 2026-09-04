@@ -237,7 +237,6 @@
     "deleteConfirm": "确定删除模块 \"{{name}}\"？",
     "existing": "已有模块 ({{count}})",
     "noModules": "暂无模块",
-    "deleteBtn": "删除",
     "moduleDetail": "模块详情",
     "name": "名称",
     "path": "路径",
@@ -267,7 +266,10 @@
     "failed": "✗ {{error}}",
     "saveFailed": "✗ 保存失败: {{error}}",
     "savedNoPassword": "已保存（不含密码：密码仅本次会话用于测试，重连需重新输入）",
-    "delete": "删除"
+    "delete": "删除",
+    "port": "端口",
+    "showPassword": "显示密码",
+    "hidePassword": "隐藏密码"
   },
   "spec": {
     "title": "Spec 规格生成器",
@@ -282,7 +284,12 @@
       "SPEC_NETWORK": "网络请求失败：{{error}}",
       "SPEC_API_ERROR": "模型服务返回错误（HTTP {{status}}）：{{detail}}",
       "SPEC_UNSUPPORTED_KIND": "当前 Provider 不是 OpenAI 兼容协议（如 Claude 原生 API），Spec 生成暂不支持，请切换默认模型"
-    }
+    },
+    "stop": "停止",
+    "stopping": "停止中...",
+    "result": "生成结果",
+    "copied": "已复制到剪贴板",
+    "copyFailed": "复制失败"
   },
   "diff": {
     "title": "Git Diff",
@@ -322,7 +329,31 @@
     "retry": "重试",
     "branch": "分支",
     "commitHistory": "提交历史",
-    "noCommits": "暂无提交记录"
+    "noCommits": "暂无提交记录",
+    "changes": "变更 ({{count}})",
+    "stage": "暂存",
+    "stageAll": "全部暂存",
+    "staged": "已暂存",
+    "stagedCount": "已暂存 {{count}} 个文件",
+    "discard": "丢弃",
+    "discardConfirm": "丢弃 {{name}} 的所有未提交改动？此操作不可恢复。",
+    "discarded": "已丢弃 {{name}}",
+    "stageFailed": "暂存失败",
+    "discardFailed": "丢弃失败",
+    "push": "推送",
+    "pull": "拉取",
+    "pushed": "已推送",
+    "pulled": "已拉取",
+    "pushFailed": "推送失败",
+    "pullFailed": "拉取失败",
+    "noChanges": "没有变更",
+    "statusModified": "已修改",
+    "statusAdded": "已新增",
+    "statusDeleted": "已删除",
+    "statusRenamed": "已重命名",
+    "statusUntracked": "未跟踪",
+    "statusOther": "变更",
+    "commitHint": "提交已暂存的改动（Ctrl+Enter）"
   },
   "review": {
     "header": "AI 代码审查",
@@ -402,29 +433,44 @@
     "contentPlaceholder": "技能内容 (Markdown)",
     "empty": "暂无技能",
     "sourceGlobal": "全局",
-    "sourceProject": "项目"
+    "sourceProject": "项目",
+    "edit": "编辑",
+    "saved": "已保存",
+    "readonlyHint": "内置/全局技能只读，仅项目技能支持编辑",
+    "sourceBuiltin": "内置"
   },
   "rules": {
     "title": "规则",
     "newBtn": "+ 新建",
     "namePlaceholder": "规则名称",
     "contentPlaceholder": "规则内容 (Markdown)...",
-    "selectPrompt": "选择一个规则",
     "save": "保存",
-    "saved": "已保存"
+    "saved": "已保存",
+    "empty": "还没有规则，点击右上角新建",
+    "discardConfirm": "当前规则有未保存的修改，放弃吗？",
+    "discard": "放弃修改",
+    "unsavedChanges": "未保存",
+    "discardDeleteConfirm": "删除 {{name}} 将同时丢弃未保存的修改，确定吗？"
   },
   "memories": {
     "title": "记忆",
     "searchPlaceholder": "搜索记忆...",
     "keyPlaceholder": "键",
     "valuePlaceholder": "值",
-    "empty": "暂无记忆"
+    "empty": "暂无记忆",
+    "newBtn": "+ 新增",
+    "noMatch": "没有匹配的记忆"
   },
   "mcp": {
     "title": "MCP 服务器",
     "installPlaceholder": "Git URL 或 npm 包名",
     "install": "安装",
-    "empty": "暂无已安装的 MCP 服务器"
+    "empty": "暂无已安装的 MCP 服务器",
+    "installed": "安装成功",
+    "installFailed": "安装失败: {{error}}",
+    "uninstalled": "已卸载 {{name}}",
+    "uninstall": "卸载 {{name}}",
+    "installing": "安装中..."
   },
   "contextPicker": {
     "placeholder": "搜索文件...",
