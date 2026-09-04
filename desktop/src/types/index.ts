@@ -2,6 +2,17 @@ export type { Message, ToolAnnotation } from "@dtcloud/shared-ui/types/chat";
 
 export type { TurnCommand, TurnSummary } from "@dtcloud/shared-ui/types/turn";
 
+export type {
+  GitInfo,
+  GitFile,
+  GitDiscardResult,
+  GitStatus,
+} from "@dtcloud/shared-ui/types/git";
+
+export type { SearchResult } from "@dtcloud/shared-ui/types/search";
+
+export type { PanelStreamEvent } from "@dtcloud/shared-ui/types/review";
+
 export type AppMode = "build" | "plan";
 
 export interface PlanArtifact {
@@ -52,41 +63,6 @@ export interface EditorTab {
 export interface ChatEvent {
   event_type: "text" | "reasoning" | "tool_call" | "tool_result" | "turn_summary" | "done" | "error" | "failover" | "routed";
   data: string;
-}
-
-export interface GitInfo {
-  branch: string;
-  commits: Array<{ hash: string; message: string; author: string; date: string }>;
-}
-
-export interface GitFile {
-  path: string;
-  status: string;
-  additions: number;
-  deletions: number;
-  staged: boolean;
-  has_unstaged: boolean;
-  untracked: boolean;
-}
-
-export interface GitDiscardResult {
-  restored: string[];
-  deleted_untracked: string[];
-}
-
-export interface GitStatus {
-  files: GitFile[];
-  current_diff: string;
-}
-
-// 与 src-tauri global_search.rs 的 SearchResult 字段一一对应。
-export interface SearchResult {
-  file: string;
-  line: number;
-  column: number;
-  text: string;
-  before: string;
-  after: string;
 }
 
 export interface ProviderConfig {
