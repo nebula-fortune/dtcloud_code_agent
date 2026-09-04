@@ -33,7 +33,9 @@ const budgets = [
     maxTotal: 3_800 * KB,
     chunks: [
       // 同上：架构重组后 desktop entry 195.0 → 215.7 KiB，新基线 225 KiB。
-      { label: "entry", match: /^index-.*\.js$/, max: 225 * KB },
+      // 2026-09 底部面板区改造（keep-alive 容器 + 共享 PanelTabBar 接入 App）：
+      // 220.2 → 227.5 KiB。新基线 230 KiB。
+      { label: "entry", match: /^index-.*\.js$/, max: 230 * KB },
       { label: "vendor", match: /^vendor-.*\.js$/, max: 150 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
       { label: "terminal", match: /^xterm-.*\.js$/, max: 300 * KB },

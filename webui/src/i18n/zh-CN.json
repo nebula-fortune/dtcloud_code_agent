@@ -97,7 +97,6 @@
     "noPlugins": "当前没有已配置插件",
     "searchPlaceholder": "搜索项目文件…",
     "searchLabel": "搜索项目文件内容",
-    "searching": "搜索中…",
     "searchFailed": "搜索失败，请稍后重试",
     "noResults": "未找到匹配内容",
     "addResult": "添加 {{path}} 到聊天",
