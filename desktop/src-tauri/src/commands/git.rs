@@ -386,6 +386,65 @@ pub async fn git_commit(message: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 合并 git 子进程的 stdout/stderr 作为给用户看的摘要。
+/// git push/pull 把进度写到 stderr，只有两者合并才是完整信息。
+fn summarize_git_output(
+    success: bool,
+    stdout: &[u8],
+    stderr: &[u8],
+    label: &str,
+) -> Result<String, String> {
+    let out = String::from_utf8_lossy(stdout).trim().to_string();
+    let err = String::from_utf8_lossy(stderr).trim().to_string();
+    let mut summary = out;
+    if !err.is_empty() {
+        if !summary.is_empty() {
+            summary.push('\n');
+        }
+        summary.push_str(&err);
+    }
+    if summary.is_empty() {
+        summary = format!("{label} 完成");
+    }
+    if success {
+        Ok(summary)
+    } else {
+        Err(format!("{label} 失败: {summary}"))
+    }
+}
+
+/// 推送当前分支到远端。凭证走 git 自身的 credential helper。
+#[tauri::command]
+pub async fn git_push() -> Result<String, String> {
+    let output = tokio::process::Command::new("git")
+        .args(["push"])
+        .output()
+        .await
+        .map_err(|e| format!("git push 失败: {e}"))?;
+    summarize_git_output(
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        "git push",
+    )
+}
+
+/// 拉取远端并合并到当前分支（--stat 附带变更文件摘要）。
+#[tauri::command]
+pub async fn git_pull() -> Result<String, String> {
+    let output = tokio::process::Command::new("git")
+        .args(["pull", "--stat"])
+        .output()
+        .await
+        .map_err(|e| format!("git pull 失败: {e}"))?;
+    summarize_git_output(
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        "git pull",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{join_file_diffs, parse_porcelain_line, resolve_git_paths, resolve_repo_path};
