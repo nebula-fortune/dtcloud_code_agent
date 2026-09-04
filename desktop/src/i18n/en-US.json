@@ -234,7 +234,9 @@
     "tabLabel": "Terminal {{id}}",
     "close": "Close terminal",
     "newTerminal": "New terminal",
-    "welcome": "DTCloud terminal ready"
+    "welcome": "DTCloud terminal ready",
+    "createFailed": "Failed to create terminal",
+    "writeFailed": "Terminal write failed; the session may be closed"
   },
   "dtcloud": {
     "title": "DTCloud modules",

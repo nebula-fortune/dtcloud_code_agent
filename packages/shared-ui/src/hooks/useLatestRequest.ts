@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
 /**
  * 面板数据请求的竞态防护：同一逻辑槽位内只有"最后一次发起"的请求允许落地。
@@ -26,5 +26,7 @@ export function useLatestRequest() {
   const invalidate = useCallback(() => {
     seqRef.current += 1;
   }, []);
-  return { begin, isCurrent, invalidate };
+  // 返回对象保持稳定引用：调用方会把它放进 effect 依赖，
+  // 不稳定引用会导致每次渲染重跑（无限重取）
+  return useMemo(() => ({ begin, isCurrent, invalidate }), [begin, isCurrent, invalidate]);
 }

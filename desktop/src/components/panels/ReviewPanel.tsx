@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriCodeReview, onReviewEvent } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { renderMarkdown } from "../../lib/markdown";
 
@@ -45,9 +46,11 @@ export function ReviewPanel({ paths = [] }: ReviewPanelProps) {
       });
       unlistenRef.current = unlisten;
       await tauriCodeReview(paths);
-    } catch {
-      // start 调用失败：已注册的监听器必须清理，否则下次重试会叠加
+    } catch (e) {
+      // start 调用失败：已注册的监听器必须清理，否则下次重试会叠加；
+      // 同时给出可见错误——此前失败后按钮弹回但页面无任何反馈
       if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
+      setError(formatError(e, t("error.operationFailed")));
       setRunning(false);
     }
   };
@@ -71,8 +74,11 @@ export function ReviewPanel({ paths = [] }: ReviewPanelProps) {
           </div>
         )}
         {error && (
-          <div className="mb-3 px-3 py-2 rounded text-sm"
-            style={{ background: "var(--color-danger-light)", color: "var(--color-danger)" }}>
+          <div
+            className="mb-3 px-3 py-2 rounded text-sm"
+            style={{ background: "var(--color-danger-light)", color: "var(--color-danger)" }}
+            role="alert"
+          >
             {error}
           </div>
         )}

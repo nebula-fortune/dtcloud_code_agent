@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitDiscard, tauriGitDiff, tauriGitStage, tauriGitStatus } from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
@@ -29,6 +29,10 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
   const loadReq = useLatestRequest();
   const diffReq = useLatestRequest();
   const { confirm, state: confirmState, handleResult } = useConfirm();
+  // t 引用不稳定（mock 与部分 i18n 配置下每次渲染都是新函数），
+  // 异步 catch 里经 ref 取最新 t，避免把 t 放进 effect 依赖引发重取循环
+  const tRef = useRef(t);
+  useEffect(() => { tRef.current = t; });
 
   const load = async () => {
     const seq = loadReq.begin();
@@ -52,8 +56,9 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
   };
 
   // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载；
-  // preferredPaths 变化（切换变更集）时也重载
-  usePanelRefresh(load, [preferredPaths, t, loadReq]);
+  // preferredPaths 变化（切换变更集）时也重载。
+  // load 经 usePanelRefresh 内部 ref 取最新闭包，t/toast 始终是最新值
+  usePanelRefresh(load, [preferredPaths]);
 
   useEffect(() => {
     if (!selectedFile) return;
@@ -66,12 +71,12 @@ export function DiffPanel({ preferredPaths = [] }: DiffPanelProps) {
       })
       .catch((e: unknown) => {
         // diff 拉取失败必须可见，不能静默当空 diff 处理
-        if (diffReq.isCurrent(seq)) setDiffError(formatError(e, t("git.diffFailed")));
+        if (diffReq.isCurrent(seq)) setDiffError(formatError(e, tRef.current("git.diffFailed")));
       })
       .finally(() => {
         if (diffReq.isCurrent(seq)) setDiffLoading(false);
       });
-  }, [selectedFile, t, diffReq]);
+  }, [selectedFile, diffReq]);
 
   const scopeChanges = preferredPaths.length > 0
     ? changes.filter((file) => preferredPaths.includes(file.path))

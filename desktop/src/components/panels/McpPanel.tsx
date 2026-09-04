@@ -38,8 +38,9 @@ export function McpPanel() {
       toast(t("mcp.installed"), "success");
       await load();
     } catch (e) {
-      // 安装来源不可达/清单不合法等失败此前被静默吞掉，用户无从判断
-      toast(formatError(e, t("mcp.installFailed", { error: formatError(e, t("error.operationFailed")) })), "error");
+      // 安装来源不可达/清单不合法等失败必须可见。t() 在外、formatError 在内——
+      // 此前 formatError 在外，e 带 message 时直接返回裸 message，翻译包装整体丢失
+      toast(t("mcp.installFailed", { error: formatError(e, t("error.operationFailed")) }), "error");
     } finally {
       setInstalling(false);
     }

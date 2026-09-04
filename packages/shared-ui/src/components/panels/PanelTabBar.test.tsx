@@ -57,6 +57,28 @@ describe("PanelTabBar", () => {
     expect(onSelect).toHaveBeenCalledWith("terminal");
   });
 
+  it("routes clicks through onTabClick and keyboard through onSelect", () => {
+    const onSelect = vi.fn();
+    const onTabClick = vi.fn();
+    render(
+      <PanelTabBar
+        tabs={TABS}
+        activeTab="terminal"
+        onSelect={onSelect}
+        onTabClick={onTabClick}
+        ariaLabel="面板工具"
+        panelId="test-bottom-panel"
+      />,
+    );
+    const tabs = screen.getAllByRole("tab");
+    fireEvent.click(tabs[1]!);
+    expect(onTabClick).toHaveBeenCalledWith("diff");
+    expect(onSelect).not.toHaveBeenCalled();
+    // 键盘导航始终走 onSelect（即使目标是已激活 tab）
+    fireEvent.keyDown(tabs[0]!, { key: "Home" });
+    expect(onSelect).toHaveBeenCalledWith("terminal");
+  });
+
   it("renders a close button with an accessible name when requested", () => {
     renderBar();
     expect(screen.getByRole("button", { name: "关闭面板" })).toBeInTheDocument();

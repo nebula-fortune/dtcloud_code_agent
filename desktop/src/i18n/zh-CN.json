@@ -234,7 +234,9 @@
     "tabLabel": "终端 {{id}}",
     "close": "关闭终端",
     "newTerminal": "新建终端",
-    "welcome": "DTCloud 终端已就绪"
+    "welcome": "DTCloud 终端已就绪",
+    "createFailed": "终端创建失败",
+    "writeFailed": "终端写入失败，会话可能已断开"
   },
   "dtcloud": {
     "title": "DTCloud 模块",
