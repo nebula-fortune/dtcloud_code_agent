@@ -42,6 +42,23 @@ fn flag_param(query: &std::collections::HashMap<String, String>, name: &str) -> 
     )
 }
 
+/// status 面板轮询携带的全量 diff 上限。
+const MAX_STATUS_DIFF_BYTES: usize = 256 * 1024;
+/// 审查 prompt 携带的 diff 总上限，防止超大变更撑爆模型上下文。
+const MAX_REVIEW_DIFF_BYTES: usize = 96 * 1024;
+
+/// 按 UTF-8 字符边界截断字符串；发生截断时在末尾追加 note。
+fn truncate_with_note(text: &str, max_bytes: usize, note: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n{}", &text[..end], note)
+}
+
 // ────────────────────────────── 行级内容搜索 ──────────────────────────────
 
 /// GET /api/search?q=...&case=1&regex=1[&path=...] —— 行级内容搜索，
@@ -131,6 +148,8 @@ struct RepoPath {
 fn git_readonly_at(root: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("git");
     cmd.env("GIT_OPTIONAL_LOCKS", "0").current_dir(root);
+    // 关闭 quotepath：中文等非 ASCII 路径原样输出，porcelain/diff 不再出现八进制转义。
+    cmd.args(["-c", "core.quotepath=false"]);
     cmd
 }
 
@@ -177,8 +196,15 @@ fn parse_porcelain_line(line: &str) -> Option<GitFile> {
     } else {
         index_status
     };
+    // porcelain v1（非 -z）对 rename/copy 条目输出 "XY orig -> dest"：
+    // 取箭头右侧的当前路径；路径自身含 " -> " 时无法消歧，是该格式的已知限制。
+    let raw_path = line[3..].trim();
+    let path = match raw_path.rsplit_once(" -> ") {
+        Some((_, dest)) => dest.trim(),
+        None => raw_path,
+    };
     Some(GitFile {
-        path: line[3..].trim().to_string(),
+        path: path.to_string(),
         status: status.to_string(),
         additions: 0,
         deletions: 0,
@@ -245,6 +271,12 @@ pub async fn git_status_handler(
     let stdout = String::from_utf8_lossy(&output.stdout);
     let files: Vec<GitFile> = stdout.lines().filter_map(parse_porcelain_line).collect();
     let diff = git_output(&root, &["diff"]).await.unwrap_or_default();
+    // status 面板高频轮询：diff 载荷设上限，避免大工作区每次轮询传 MB 级文本。
+    let diff = truncate_with_note(
+        &diff,
+        MAX_STATUS_DIFF_BYTES,
+        "…（diff 超过 256 KB，已截断；完整差异可按文件查看）",
+    );
     Ok(axum::Json(GitStatus {
         files,
         current_diff: diff,
@@ -723,6 +755,17 @@ async fn run_review(
             let _ = tx.send(Ok(review_event("done", ""))).await;
             return Ok(());
         }
+        // 单段各占一半预算，总量不超过 MAX_REVIEW_DIFF_BYTES。
+        let diff = truncate_with_note(
+            &diff,
+            MAX_REVIEW_DIFF_BYTES / 2,
+            "…（未暂存变更超过 48 KB，超出部分未纳入审查）",
+        );
+        let staged = truncate_with_note(
+            &staged,
+            MAX_REVIEW_DIFF_BYTES / 2,
+            "…（已暂存变更超过 48 KB，超出部分未纳入审查）",
+        );
         if !diff.is_empty() && !staged.is_empty() {
             format!(
                 "## 未暂存变更\n\n```diff\n{diff}\n```\n\n## 已暂存变更\n\n```diff\n{staged}\n```"
@@ -757,7 +800,12 @@ async fn run_review(
             let _ = tx.send(Ok(review_event("done", ""))).await;
             return Ok(());
         }
-        format!("```diff\n{}\n```", scoped.join("\n"))
+        let joined = truncate_with_note(
+            &scoped.join("\n"),
+            MAX_REVIEW_DIFF_BYTES,
+            "…（变更超过 96 KB，超出部分未纳入审查）",
+        );
+        format!("```diff\n{joined}\n```")
     };
 
     let _ = tx.send(Ok(review_event("status", "正在审查代码..."))).await;
@@ -874,5 +922,27 @@ mod tests {
         query.insert("regex".to_string(), "false".to_string());
         assert!(!flag_param(&query, "regex"));
         assert!(!flag_param(&query, "missing"));
+    }
+
+    #[test]
+    fn porcelain_rename_takes_destination_path() {
+        let renamed = parse_porcelain_line("R  old.rs -> new.rs").unwrap();
+        assert_eq!(renamed.path, "new.rs");
+        assert!(renamed.staged);
+        assert!(!renamed.has_unstaged);
+
+        let copied = parse_porcelain_line("C  src/a.rs -> src/b.rs").unwrap();
+        assert_eq!(copied.path, "src/b.rs");
+        assert!(copied.staged);
+    }
+
+    #[test]
+    fn truncate_with_note_respects_char_boundaries() {
+        let text = "中文".repeat(300);
+        let cut = truncate_with_note(&text, 10, "…截断");
+        assert!(cut.chars().count() < 310);
+        assert!(cut.ends_with("…截断"));
+
+        assert_eq!(truncate_with_note("short", 100, "x"), "short");
     }
 }

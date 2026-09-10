@@ -39,6 +39,11 @@ pub fn search_text(
 
     let mut results: Vec<TextHit> = Vec::new();
     let max_results = 200;
+    // 资源上限：目录遍历与单文件读取必须有界，防止大仓库/超大文件放大内存与耗时。
+    const MAX_SCANNED_FILES: usize = 20_000;
+    const MAX_FILE_SIZE: u64 = 512 * 1024;
+    const MAX_LINE_CHARS: usize = 500;
+    let mut scanned_files: usize = 0;
 
     let code_exts = [
         "py", "rs", "js", "ts", "tsx", "jsx", "vue", "html", "css", "scss", "json", "md", "xml",
@@ -86,6 +91,17 @@ pub fn search_text(
                 if !code_exts.contains(&ext) {
                     continue;
                 }
+                scanned_files += 1;
+                if scanned_files > MAX_SCANNED_FILES {
+                    return Ok(results);
+                }
+                if entry
+                    .metadata()
+                    .map(|meta| meta.len() > MAX_FILE_SIZE)
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
                 let rel = path.strip_prefix(root).unwrap_or(&path);
                 let file_path = rel.to_string_lossy().replace('\\', "/");
                 if let Ok(content) = std::fs::read_to_string(&path) {
@@ -106,11 +122,20 @@ pub fn search_text(
                         let before: String = chars[before_start..col_char].iter().collect();
                         let after_end = (col_char + 60).min(chars.len());
                         let after: String = chars[col_char..after_end].iter().collect();
+                        // 命中行可能是 minified 长行：text 截断，避免单条结果放大内存。
+                        let trimmed = line.trim();
+                        let text: String = if trimmed.chars().count() > MAX_LINE_CHARS {
+                            let mut head: String = trimmed.chars().take(MAX_LINE_CHARS).collect();
+                            head.push('…');
+                            head
+                        } else {
+                            trimmed.to_string()
+                        };
                         results.push(TextHit {
                             file: file_path.clone(),
                             line: (line_num + 1) as u32,
                             column: col_char as u32 + 1,
-                            text: line.trim().to_string(),
+                            text,
                             before,
                             after,
                         });
@@ -189,5 +214,27 @@ mod tests {
         let results = search_text(tmp.path(), "needle", true, false).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].file, "ok.txt");
+    }
+
+    #[test]
+    fn skips_files_over_the_size_limit() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let big = "needle\n".repeat(100_000);
+        std::fs::write(tmp.path().join("big.txt"), &big).unwrap();
+        std::fs::write(tmp.path().join("ok.txt"), "needle\n").unwrap();
+        let results = search_text(tmp.path(), "needle", true, false).unwrap();
+        assert_eq!(results.len(), 1, "超过大小上限的文件应被跳过");
+        assert_eq!(results[0].file, "ok.txt");
+    }
+
+    #[test]
+    fn truncates_overlong_hit_lines() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let long = format!("needle{}", "x".repeat(4_000));
+        std::fs::write(tmp.path().join("long.txt"), long).unwrap();
+        let results = search_text(tmp.path(), "needle", true, false).unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].text.chars().count() <= 501);
+        assert!(results[0].text.ends_with('…'));
     }
 }

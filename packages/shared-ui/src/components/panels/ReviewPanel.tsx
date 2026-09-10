@@ -25,11 +25,17 @@ export function ReviewPanel({ transport, paths = [] }: ReviewPanelProps) {
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const cleanupRef = useRef<(() => void) | null>(null);
+  // start() 是异步的：await 期间卸载时 cleanupRef 尚为 null，
+  // 卸载清理拿不到它——用 disposedRef 在 start resolve 后补做清理。
+  const disposedRef = useRef(false);
   const transportRef = useRef(transport);
   transportRef.current = transport;
 
   useEffect(() => {
-    return () => { cleanupRef.current?.(); };
+    return () => {
+      disposedRef.current = true;
+      cleanupRef.current?.();
+    };
   }, []);
 
   const handleReview = async () => {
@@ -60,6 +66,11 @@ export function ReviewPanel({ transport, paths = [] }: ReviewPanelProps) {
             break;
         }
       });
+      if (disposedRef.current) {
+        // await start 期间组件已卸载：立即清理，不写已死组件的 ref。
+        cleanup();
+        return;
+      }
       cleanupRef.current = cleanup;
     } catch (e) {
       // start 调用失败：监听器必须清理；错误必须可见（不能只弹回按钮）

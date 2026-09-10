@@ -10,7 +10,7 @@ import { TitleBar } from "./components/layout/TitleBar";
 import { ResizeHandle } from "./components/layout/ResizeHandle";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
-import { BottomPanelBar } from "./components/layout/BottomPanelBar";
+import { BOTTOM_PANEL_CONTENT_ID, BottomPanelBar } from "./components/layout/BottomPanelBar";
 import { useBottomPanelKeepAlive } from "./hooks/useBottomPanelKeepAlive";
 import { ChatPanel, type ChangeView } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
@@ -395,6 +395,7 @@ function AppContent() {
                 />
               )}
               <div
+                id={BOTTOM_PANEL_CONTENT_ID}
                 className={activeBottomPanel ? "h-[calc(100%-2.25rem)]" : "h-0"}
                 style={activeBottomPanel ? undefined : { display: "none" }}
               >

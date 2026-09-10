@@ -89,4 +89,23 @@ describe("ReviewPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("stream refused");
     expect(transport.start).toHaveBeenCalledTimes(2);
   });
+
+  it("releases the listener when unmounted while start is in flight", async () => {
+    let resolveStart: (value: () => void) => void = () => {};
+    const cleanup = vi.fn();
+    const transport: ReviewTransport = {
+      start: vi.fn().mockImplementation(
+        () =>
+          new Promise<() => void>((resolve) => {
+            resolveStart = resolve;
+          }),
+      ),
+    };
+    const { unmount } = render(<ReviewPanel transport={transport} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "开始审查" }));
+    unmount();
+    resolveStart(cleanup);
+    await waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+  });
 });

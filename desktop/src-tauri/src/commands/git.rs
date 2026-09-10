@@ -46,6 +46,8 @@ pub struct GitStatus {
 pub(crate) fn git_readonly() -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("git");
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    // 关闭 quotepath：中文等非 ASCII 路径原样输出，porcelain/diff 不再出现八进制转义。
+    cmd.args(["-c", "core.quotepath=false"]);
     cmd
 }
 
@@ -135,8 +137,15 @@ fn parse_porcelain_line(line: &str) -> Option<GitFile> {
     } else {
         index_status
     };
+    // porcelain v1（非 -z）对 rename/copy 条目输出 "XY orig -> dest"：
+    // 取箭头右侧的当前路径；路径自身含 " -> " 时无法消歧，是该格式的已知限制。
+    let raw_path = line[3..].trim();
+    let path = match raw_path.rsplit_once(" -> ") {
+        Some((_, dest)) => dest.trim(),
+        None => raw_path,
+    };
     Some(GitFile {
-        path: line[3..].trim().to_string(),
+        path: path.to_string(),
         status: status.to_string(),
         additions: 0,
         deletions: 0,
@@ -491,6 +500,18 @@ mod tests {
         assert!(!untracked.staged);
         assert!(untracked.untracked);
         assert_eq!(untracked.status, "?");
+    }
+
+    #[test]
+    fn porcelain_rename_takes_destination_path() {
+        let renamed = parse_porcelain_line("R  old.rs -> new.rs").unwrap();
+        assert_eq!(renamed.path, "new.rs");
+        assert!(renamed.staged);
+        assert!(!renamed.has_unstaged);
+
+        let copied = parse_porcelain_line("C  src/a.rs -> src/b.rs").unwrap();
+        assert_eq!(copied.path, "src/b.rs");
+        assert!(copied.staged);
     }
 
     #[tokio::test]
