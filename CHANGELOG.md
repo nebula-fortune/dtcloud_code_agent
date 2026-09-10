@@ -4,6 +4,45 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fix: checkpoint metadata append race + test isolation
+
+- Production: `create_checkpoint` now appends the whole line (newline
+  included) in a single `write_all` — `writeln!` may issue multiple
+  writes, and concurrent sessions interleaving appends can splice two
+  JSON lines into a corrupted one.
+- Test isolation: checkpoint tests inject a per-test temp metadata path
+  via a thread-local (same injection pattern as session_store's
+  `effective_db_path`); they no longer touch the real
+  `~/.dtcloud-code/checkpoints.jsonl`, which also removes the parallel
+  append race that intermittently failed `create_list_restore_roundtrip`
+  and `restore_rejects_unknown_and_foreign_ids` together.
+
+### Parallel tool execution (Batch 4, see docs/plans/parallel_tool_dispatch_batch4.md)
+
+Consecutive read-only tool calls in a single model response now execute
+concurrently (parity with Codex/Claude Code parallel tool calls) — the
+5-10 tool exploration bursts (read_file/grep/codegraph) no longer add up
+linearly. Write tools, bash and interactive tools (ask_user/use_skill/
+subagent/browser_tool/plan_exit) keep their fully sequential semantics.
+
+- New `parallel_safe()` on the Tool trait: opt-in (default false), decoupled
+  from the permission-axis `read_only` — ask_user & co. are read-only yet
+  must stay sequential. 21 read-only tools opted in this round: read_file,
+  ls, glob, grep, read_image, check_quota, recall, code_review,
+  dtcloud_modules + the 12 codegraph read tools (incl. web_fetch/web_search).
+- Dispatch reworked into three phases: pre_admit (sequential admission) →
+  join_all concurrent execution → finalize in original call order. Session
+  messages and stream events keep the exact serial order; the three front
+  ends update in place by call id, protocol unchanged.
+- Approval serialization: a new `approval_lock` on Agent keeps interactive
+  approvals from overlapping when an ask-mode batch runs in parallel
+  (TUI modal / serve approval requests).
+- Cancellation semantics unchanged: cancelling mid-batch returns
+  `Err(Cancelled)` and is never recorded as a tool error.
+- 6 regression tests: concurrency proof (overlap counting, not timing
+  asserts), non-parallel batch breaking, message ordering, cancellation,
+  approval serialization, read_only-without-opt-in protection.
+
 ## [0.8.0 — 2026-09-03]
 
 ### Fix: lsp diagnostic reported false "clean" while not ready (live-verified)

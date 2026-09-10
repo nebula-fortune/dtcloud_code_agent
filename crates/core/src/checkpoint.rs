@@ -34,8 +34,30 @@ impl CheckpointEntry {
     }
 }
 
+// 测试注入点（与 session_store 的 `effective_db_path` 同一套路径注入思路）。
+#[cfg(test)]
+thread_local! {
+    static TEST_META_PATH: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn set_test_meta_path(path: Option<PathBuf>) {
+    TEST_META_PATH.with(|p| *p.borrow_mut() = path);
+}
+
 /// 元数据文件路径：`~/.dtcloud-code/checkpoints.jsonl`（全局，条目含 cwd 归属）。
+///
+/// 测试经线程局部注入临时路径：既守住"测试不读写真实用户数据"的约定，
+/// 也消除并行测试对同一全局 JSONL 的追加竞态。
 fn meta_path() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        let injected = TEST_META_PATH.with(|p| p.borrow().clone());
+        if let Some(path) = injected {
+            return Some(path);
+        }
+    }
     crate::util::paths::dtcloud_data_dir().map(|d| d.join("checkpoints.jsonl"))
 }
 
@@ -89,18 +111,18 @@ pub fn create_checkpoint(cwd: &Path, summary: &str) -> Result<CheckpointEntry, S
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        // append：失败只告警，不影响 tag 已创建的事实。
+        // append：失败只告警，不影响 tag 已创建的事实。整行（含换行）拼好
+        // 后单次 write_all——O_APPEND 下小写入是原子操作，避免并发会话的
+        // writeln 分多次 write 把两行 JSON 交错成损坏行。
+        let mut line = serde_json::to_string(&entry).unwrap_or_default();
+        line.push('\n');
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&path)
         {
             use std::io::Write;
-            let _ = writeln!(
-                file,
-                "{}",
-                serde_json::to_string(&entry).unwrap_or_default()
-            );
+            let _ = file.write_all(line.as_bytes());
         }
     }
     Ok(entry)
@@ -176,9 +198,30 @@ mod tests {
             .success());
     }
 
+    /// 测试注入 guard：本线程的元数据路径指向 per-test 临时文件，Drop 时
+    /// 恢复。既守住"测试不碰真实用户数据"，也消除并行测试对同一全局
+    /// JSONL 的追加竞态（曾致 create_list_restore_roundtrip 与
+    /// restore_rejects_unknown_and_foreign_ids 间歇性双双失败）。
+    struct MetaPathGuard;
+
+    impl MetaPathGuard {
+        fn new(tmp: &tempfile::TempDir) -> Self {
+            let path = tmp.path().join("checkpoints.jsonl");
+            set_test_meta_path(Some(path));
+            Self
+        }
+    }
+
+    impl Drop for MetaPathGuard {
+        fn drop(&mut self) {
+            set_test_meta_path(None);
+        }
+    }
+
     #[test]
     fn create_list_restore_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
+        let _meta = MetaPathGuard::new(&tmp);
         init_repo(tmp.path());
 
         let cp = create_checkpoint(tmp.path(), "任务起点").unwrap();
@@ -216,6 +259,7 @@ mod tests {
     #[test]
     fn restore_rejects_unknown_and_foreign_ids() {
         let tmp = tempfile::tempdir().unwrap();
+        let _meta = MetaPathGuard::new(&tmp);
         init_repo(tmp.path());
         let cp = create_checkpoint(tmp.path(), "x").unwrap();
 

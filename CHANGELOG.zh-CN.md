@@ -4,6 +4,37 @@
 
 ## [未发布]
 
+### 修复：checkpoint 元数据并发追加竞态 + 测试隔离
+
+- 生产路径：`create_checkpoint` 的元数据追加改为整行（含换行）单次
+  `write_all`——`writeln!` 可能拆多次 write，并发会话交错追加会把两行
+  JSON 拼成损坏行。
+- 测试隔离：checkpoint 测试经线程局部注入 per-test 临时元数据路径
+  （与 session_store `effective_db_path` 同一注入范式），不再读写真实
+  `~/.dtcloud-code/checkpoints.jsonl`，也消除并行测试的追加竞态
+  （曾致 `create_list_restore_roundtrip` 与
+  `restore_rejects_unknown_and_foreign_ids` 间歇性双双失败）。
+
+### 并行工具执行（Batch 4，排期见 docs/plans/parallel_tool_dispatch_batch4.md）
+
+模型单次响应内的**连续只读工具调用现并发执行**（对标 Codex/Claude Code 的
+parallel tool calls）——探索期连发 5-10 个 read_file/grep/codegraph 不再线性
+叠加耗时。写工具、bash 与交互式工具（ask_user/use_skill/subagent/
+browser_tool/plan_exit）保持串行语义完全不变。
+
+- Tool trait 新增 `parallel_safe()`（默认 false 显式 opt-in，与权限轴的
+  `read_only` 解耦——ask_user 等虽只读但不可并行）；本轮 21 个只读工具
+  opt-in：read_file/ls/glob/grep/read_image/check_quota/recall/code_review/
+  dtcloud_modules + codegraph 只读 12 工具（含 web_fetch/web_search）。
+- dispatch 三阶段改造：pre_admit（顺序准入判定）→ join_all 并发执行 →
+  按原始顺序 finalize。session 消息与流事件顺序和串行执行逐条一致，
+  三端消费者按 call id 原位更新，协议不变。
+- 审批串行化：Agent 新增 `approval_lock`，ask 模式下并行批次的交互审批
+  逐个弹出不交错（TUI modal / serve 审批请求）。
+- 取消语义不变：批次中途取消返回 `Err(Cancelled)`，不落账为工具错误。
+- 回归测试 6 项：并发确证（重叠计数，非计时断言）、非并行断批、消息顺序、
+  取消传播、审批串行化、read_only 未 opt-in 保护。
+
 ## [0.8.0 — 2026-09-03]
 
 ### 修复：lsp diagnostic 未就绪误报 clean（真机验证第三轮）
