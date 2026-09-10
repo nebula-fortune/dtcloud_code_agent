@@ -12,11 +12,16 @@ const budgets = [
     // capped separately while accounting for the audited parser payload.
     // 2026-08 UI 架构重组（见 entry 注释）同时推高总量 380 → 381.1 KiB，
     // 当时只重定了 entry 基线、漏了总量。总量基线 390 KiB，余量刻意收紧。
-    maxTotal: 390 * KB,
+    // 2026-09 面板区回流（Git/Diff/Review 共享面板 + 行级搜索 + 底部面板）：
+    // 三个真实面板 chunk（GitPanel/DiffPanel/ReviewPanel）+ SearchPanel 升级
+    // 共 +33.7 KiB（均为 lazy chunk），总量基线 390 → 430 KiB。
+    maxTotal: 430 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
-      { label: "entry", match: /^index-.*\.js$/, max: 270 * KB },
+      // 2026-09 git/diff/review 面板文案迁入 canonical i18n（随入口静态加载）：
+      // 269 → 272.9 KiB（BottomPanel 已懒加载出 entry）。新基线 275 KiB。
+      { label: "entry", match: /^index-.*\.js$/, max: 275 * KB },
       { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
@@ -28,7 +33,9 @@ const budgets = [
     maxTotal: 3_800 * KB,
     chunks: [
       // 同上：架构重组后 desktop entry 195.0 → 215.7 KiB，新基线 225 KiB。
-      { label: "entry", match: /^index-.*\.js$/, max: 225 * KB },
+      // 2026-09 底部面板区改造（keep-alive 容器 + 共享 PanelTabBar 接入 App）：
+      // 220.2 → 227.5 KiB。新基线 230 KiB。
+      { label: "entry", match: /^index-.*\.js$/, max: 230 * KB },
       { label: "vendor", match: /^vendor-.*\.js$/, max: 150 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
       { label: "terminal", match: /^xterm-.*\.js$/, max: 300 * KB },

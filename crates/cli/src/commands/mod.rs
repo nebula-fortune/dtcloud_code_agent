@@ -19,6 +19,7 @@ mod provider_setup;
 pub mod run;
 pub mod self_update;
 pub mod serve;
+pub mod serve_panels;
 pub mod setup;
 pub(crate) mod slash_catalog;
 pub mod task_run;

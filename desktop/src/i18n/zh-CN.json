@@ -68,8 +68,6 @@
     "createDirFailed": "创建目录失败",
     "renameFailed": "重命名失败",
     "deleteFailed": "删除失败",
-    "operationFailed": "操作失败",
-    "loadFailed": "加载失败",
     "createFailed": "创建失败",
     "updateFailed": "保存失败",
     "deleteConfirm": "确定删除\"{{name}}\"？",
@@ -234,7 +232,9 @@
     "tabLabel": "终端 {{id}}",
     "close": "关闭终端",
     "newTerminal": "新建终端",
-    "welcome": "DTCloud 终端已就绪"
+    "welcome": "DTCloud 终端已就绪",
+    "createFailed": "终端创建失败",
+    "writeFailed": "终端写入失败，会话可能已断开"
   },
   "dtcloud": {
     "title": "DTCloud 模块",
@@ -300,22 +300,6 @@
     "copied": "已复制到剪贴板",
     "copyFailed": "复制失败"
   },
-  "diff": {
-    "title": "Git Diff",
-    "noChanges": "无变更",
-    "selectFile": "选择文件查看 diff",
-    "acceptTurn": "接受本轮",
-    "undoTurn": "撤销本轮",
-    "acceptFile": "接受 {{path}}",
-    "acceptedFile": "{{path}} 已接受",
-    "discardFile": "丢弃 {{path}}",
-    "accepted": "已接受 {{count}} 个文件",
-    "discarded": "已恢复 {{restored}} 个文件，删除 {{deleted}} 个未跟踪文件",
-    "confirmTurnTitle": "撤销本轮更改？",
-    "confirmFileTitle": "丢弃文件更改？",
-    "confirmDescription": "将丢弃 {{count}} 个文件的全部未提交更改，其中 {{untracked}} 个未跟踪文件会从磁盘删除。此操作无法在应用内恢复。",
-    "confirmDiscard": "确认丢弃"
-  },
   "search": {
     "title": "全局搜索",
     "placeholder": "搜索...",
@@ -323,53 +307,10 @@
     "matchCase": "区分大小写",
     "useRegex": "使用正则表达式",
     "failed": "搜索失败，请检查查询条件后重试",
+    "rootFailed": "无法获取项目根目录，请先打开一个项目",
     "noResults": "无结果",
     "results": "{{count}} 个结果",
     "truncated": "（显示前 500 条）"
-  },
-  "git": {
-    "title": "Git",
-    "commitPlaceholder": "提交信息（Ctrl/Cmd+Enter 提交）",
-    "commit": "提交",
-    "committing": "提交中...",
-    "committed": "已提交",
-    "loading": "正在加载 Git 信息...",
-    "refresh": "刷新",
-    "retry": "重试",
-    "branch": "分支",
-    "commitHistory": "提交历史",
-    "noCommits": "暂无提交记录",
-    "changes": "变更 ({{count}})",
-    "stage": "暂存",
-    "stageAll": "全部暂存",
-    "staged": "已暂存",
-    "stagedCount": "已暂存 {{count}} 个文件",
-    "discard": "丢弃",
-    "discardConfirm": "丢弃 {{name}} 的所有未提交改动？此操作不可恢复。",
-    "discarded": "已丢弃 {{name}}",
-    "stageFailed": "暂存失败",
-    "discardFailed": "丢弃失败",
-    "push": "推送",
-    "pull": "拉取",
-    "pushed": "已推送",
-    "pulled": "已拉取",
-    "pushFailed": "推送失败",
-    "pullFailed": "拉取失败",
-    "noChanges": "没有变更",
-    "statusModified": "已修改",
-    "statusAdded": "已新增",
-    "statusDeleted": "已删除",
-    "statusRenamed": "已重命名",
-    "statusUntracked": "未跟踪",
-    "statusOther": "变更",
-    "commitHint": "提交已暂存的改动（Ctrl+Enter）"
-  },
-  "review": {
-    "header": "AI 代码审查",
-    "start": "开始审查",
-    "running": "审查中...",
-    "empty": "点击\"开始审查\"对当前更改进行 AI 审查",
-    "scope": "仅审查本轮涉及的 {{count}} 个文件"
   },
   "solo": {
     "header": "SOLO 自动开发",
@@ -479,7 +420,8 @@
     "installFailed": "安装失败: {{error}}",
     "uninstalled": "已卸载 {{name}}",
     "uninstall": "卸载 {{name}}",
-    "installing": "安装中..."
+    "installing": "安装中...",
+    "commandLine": "启动命令"
   },
   "contextPicker": {
     "placeholder": "搜索文件...",

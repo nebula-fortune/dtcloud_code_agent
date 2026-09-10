@@ -151,6 +151,9 @@ export const tauriGitStatus = () =>
 export const tauriGitStage = (paths: string[]) =>
   invoke<void>("git_stage", { paths });
 
+export const tauriGitUnstage = (paths: string[]) =>
+  invoke<void>("git_unstage", { paths });
+
 export const tauriGitDiscard = (paths: string[]) =>
   invoke<import("../types").GitDiscardResult>("git_discard", { paths });
 
@@ -314,10 +317,9 @@ export const tauriDtcloudParseManifest = (modulePath: string) =>
 // 面板流式事件统一契约：后端 emit JSON 对象 {"event_type": "...", "data": "..."}。
 // Review/Figma：event_type 为 "chunk"（追加文本）/ "done" / "error"。
 // Tasks：扁平对象 {"event_type","id","status":"running|done|error",...}（无 data 包装）。
-export interface PanelStreamEvent {
-  event_type: string;
-  data: string;
-}
+// 契约类型本体在 shared-ui/types/review，经 ../types re-export 供各面板使用。
+export type { PanelStreamEvent } from "../types";
+import type { PanelStreamEvent } from "../types";
 
 export function onReviewEvent(handler: (event: PanelStreamEvent) => void): Promise<UnlistenFn> {
   return listen<PanelStreamEvent>("review-event", (e) => handler(e.payload));

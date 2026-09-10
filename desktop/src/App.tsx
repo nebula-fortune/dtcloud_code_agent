@@ -10,7 +10,8 @@ import { TitleBar } from "./components/layout/TitleBar";
 import { ResizeHandle } from "./components/layout/ResizeHandle";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
-import { BottomPanelBar } from "./components/layout/BottomPanelBar";
+import { BOTTOM_PANEL_CONTENT_ID, BottomPanelBar } from "./components/layout/BottomPanelBar";
+import { useBottomPanelKeepAlive } from "./hooks/useBottomPanelKeepAlive";
 import { ChatPanel, type ChangeView } from "./components/chat/ChatPanel";
 import { FileExplorer } from "./components/panels/FileExplorer";
 import { EditorEmptyState } from "./components/editor/EditorEmptyState";
@@ -42,7 +43,7 @@ const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m =>
 
 import { tauriGetProjectPath, tauriReadFile, tauriWriteFile } from "./lib/tauri";
 import { formatError, getLanguage } from "./lib/utils";
-import type { AppMode, EditorTab } from "./types";
+import type { AppMode, BottomPanelTab, EditorTab } from "./types";
 import { pathBasename } from "./lib/path";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
@@ -72,6 +73,8 @@ function AppContent() {
     toggleChat,
   } = useWorkspaceLayout();
   const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
+  // 终端/审查首次激活后常驻（keep-alive）：切 tab、关面板都不卸载
+  const keepAliveVisited = useBottomPanelKeepAlive(activeBottomPanel);
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState("");
@@ -251,7 +254,9 @@ function AppContent() {
           setActiveSidebar((prev) => (prev ? null : "explorer"));
         } else if (e.key === "j") {
           e.preventDefault();
-          setActiveBottomPanel((prev) => (prev ? null : "terminal"));
+          // Ctrl+J 固定语义：终端面板 toggle（打开终端 / 已在终端则收起），
+          // 与底栏 "Terminal (Ctrl+J)" 提示一致，不再顺带关闭其他面板
+          setActiveBottomPanel((prev) => (prev === "terminal" ? null : "terminal"));
         } else if (e.key.toLowerCase() === "w") {
           e.preventDefault();
           if (activeTabPathRef.current) handleTabClose(activeTabPathRef.current);
@@ -270,13 +275,21 @@ function AppContent() {
     chatSendRef.current = sendFn;
   }, []);
   const handleOpenChangeView = useCallback((view: ChangeView, files: string[]) => {
-    setChangeViewFiles(files);
+    // git 视图落在侧栏 GitPanel，不消费 files；设置它反而污染底部 diff 面板的 scope
     if (view === "git") {
       setActiveSidebar("git");
       return;
     }
+    setChangeViewFiles(files);
     setActiveBottomPanel(view);
   }, [setActiveBottomPanel, setActiveSidebar]);
+
+  // 底栏手动选 tab：手动打开 diff/review 视为全工作区视角，
+  // 清掉上一轮聊天遗留的 changeViewFiles（点击已激活 tab 的收起由 BottomPanelBar 处理）
+  const handleBottomPanelSelect = useCallback((tab: BottomPanelTab) => {
+    if (tab === "diff" || tab === "review") setChangeViewFiles([]);
+    setActiveBottomPanel(tab);
+  }, [setActiveBottomPanel]);
 
   return (
     <ErrorBoundary name="App">
@@ -366,38 +379,63 @@ function AppContent() {
               )}
             </ErrorBoundary>
 
-            {/* 底部面板 */}
-            {activeBottomPanel && (
-              <>
-                <ResizeHandle direction="vertical" onResize={resizeBottomPanel} />
-                <div className="shrink-0 border-t border-border bg-surface" style={{ height: bottomPanelHeight }}>
-                  <BottomPanelBar
-                    activeTab={activeBottomPanel}
-                    onSelect={setActiveBottomPanel}
-                    onClose={() => setActiveBottomPanel(null)}
-                  />
-                  <div className="h-[calc(100%-2.25rem)]">
-                    <ErrorBoundary key={activeBottomPanel} name={`BottomPanel:${activeBottomPanel}`}>
-                      <Suspense fallback={<LoadingSkeleton />}>
-                        {(() => {
-                          switch (activeBottomPanel) {
-                            case "terminal": return <TerminalPanel />;
-                            case "diff": return <DiffPanel preferredPaths={changeViewFiles} />;
-                            case "review": return <ReviewPanel paths={changeViewFiles} />;
-                            case "solo": return <SoloPanel />;
-                            case "tasks": return <TasksPanel />;
-                            case "agent": return <AgentPanel />;
-                            case "browser": return <BrowserPanel onSendToChat={handleSendToChat} />;
-                            case "figma": return <FigmaPanel />;
-                            default: return null;
-                          }
-                        })()}
-                      </Suspense>
+            {/* 底部面板。chrome（手柄/tab 栏）仅在打开时渲染；内容区常驻——
+                终端/审查是 keep-alive 面板，卸载会杀 PTY / 丢流式结果，
+                关闭面板只是高度归零 + display:none，不卸载组件 */}
+            {activeBottomPanel && <ResizeHandle direction="vertical" onResize={resizeBottomPanel} />}
+            <div
+              className={`shrink-0 bg-surface ${activeBottomPanel ? "border-t border-border" : ""}`}
+              style={{ height: activeBottomPanel ? bottomPanelHeight : 0 }}
+            >
+              {activeBottomPanel && (
+                <BottomPanelBar
+                  activeTab={activeBottomPanel}
+                  onSelect={handleBottomPanelSelect}
+                  onClose={() => setActiveBottomPanel(null)}
+                />
+              )}
+              <div
+                id={BOTTOM_PANEL_CONTENT_ID}
+                className={activeBottomPanel ? "h-[calc(100%-2.25rem)]" : "h-0"}
+                style={activeBottomPanel ? undefined : { display: "none" }}
+              >
+                {/* keep-alive 容器：terminal/review 首次激活后常驻，hidden 切换可见性 */}
+                {keepAliveVisited.has("terminal") && (
+                  <div className="h-full" hidden={activeBottomPanel !== "terminal"}>
+                    <ErrorBoundary key="terminal" name="BottomPanel:terminal">
+                      <Suspense fallback={null}><TerminalPanel /></Suspense>
                     </ErrorBoundary>
                   </div>
-                </div>
-              </>
-            )}
+                )}
+                {keepAliveVisited.has("review") && (
+                  <div className="h-full" hidden={activeBottomPanel !== "review"}>
+                    <ErrorBoundary key="review" name="BottomPanel:review">
+                      <Suspense fallback={null}><ReviewPanel paths={changeViewFiles} /></Suspense>
+                    </ErrorBoundary>
+                  </div>
+                )}
+                {/* 其余面板维持挂载/卸载（无跨 tab 状态） */}
+                {(() => {
+                  if (!activeBottomPanel || activeBottomPanel === "terminal" || activeBottomPanel === "review") {
+                    return null; // keep-alive 容器已在上文渲染
+                  }
+                  const panel = {
+                    diff: <DiffPanel preferredPaths={changeViewFiles} />,
+                    solo: <SoloPanel />,
+                    tasks: <TasksPanel />,
+                    agent: <AgentPanel />,
+                    browser: <BrowserPanel onSendToChat={handleSendToChat} />,
+                    figma: <FigmaPanel />,
+                  }[activeBottomPanel];
+                  if (!panel) return null;
+                  return (
+                    <ErrorBoundary key={activeBottomPanel} name={`BottomPanel:${activeBottomPanel}`}>
+                      <Suspense fallback={<LoadingSkeleton />}>{panel}</Suspense>
+                    </ErrorBoundary>
+                  );
+                })()}
+              </div>
+            </div>
           </main>
 
           {chatVisible && (

@@ -1,30 +1,28 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import type { ReactNode } from "react";
 import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
 import { joinPath } from "../../lib/path";
+import { groupSearchResults, matchSegments } from "@dtcloud/shared-ui/lib/searchGrouping";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { PanelHeader } from "./PanelPrimitives";
 import type { SearchResult } from "../../types";
 
-function highlightMatch(text: string, query: string, caseSensitive: boolean): ReactNode {
-  if (!query.trim()) return text;
-  const flags = caseSensitive ? "g" : "gi";
-  try {
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(${escaped})`, flags);
-    const parts = text.split(regex);
-    return parts.map((part, i) => {
-      const isMatch = caseSensitive ? part === query : part.toLowerCase() === query.toLowerCase();
-      return isMatch ? (
-        <mark key={i} style={{ background: "var(--color-primary-light)", color: "var(--color-primary)", borderRadius: "2px", padding: "0 1px" }}>{part}</mark>
-      ) : (
-        part
-      );
-    });
-  } catch {
-    return text;
-  }
+const MAX_RESULTS = 500;
+
+/** 命中片段 <mark> 高亮（纯展示层，切分逻辑在 shared-ui matchSegments） */
+function Highlighted({ text, query, caseSensitive, regexMode }: {
+  text: string; query: string; caseSensitive: boolean; regexMode: boolean;
+}) {
+  return (
+    <>
+      {matchSegments(text, query, { caseSensitive, regexMode }).map((segment, i) =>
+        segment.match ? (
+          <mark key={i} style={{ background: "var(--color-primary-light)", color: "var(--color-primary)", borderRadius: "2px", padding: "0 1px" }}>{segment.text}</mark>
+        ) : (
+          <span key={i}>{segment.text}</span>
+        ))}
+    </>
+  );
 }
 
 interface SearchPanelProps {
@@ -34,7 +32,6 @@ interface SearchPanelProps {
 export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const { t } = useTranslation();
   const searchFailedMessage = t("search.failed");
-  const MAX_RESULTS = 500;
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regexMode, setRegexMode] = useState(false);
@@ -46,16 +43,23 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const resultRefs = useRef<Array<HTMLDivElement | null>>([]);
   // rootPath 用 state：就绪后会触发搜索 effect 重跑，避免"用户在 rootPath 拿到前输入永远无结果"
   const [rootPath, setRootPath] = useState("");
+  // rootPath 拉取失败时面板功能整体不可用，必须显式提示而不是静默空结果
+  const [rootFailed, setRootFailed] = useState(false);
 
   const visibleResults = results.slice(0, MAX_RESULTS);
   const truncated = results.length > MAX_RESULTS;
+
+  // 渲染层按文件分组；ref/焦点仍用扁平全局索引，键盘导航与 Enter 打开逻辑不受影响
+  const groupedResults = useMemo(() => groupSearchResults(visibleResults), [visibleResults]);
 
   useEffect(() => {
     setFocusedResultIndex((index) => Math.min(index, Math.max(visibleResults.length - 1, 0)));
   }, [visibleResults.length]);
 
   useEffect(() => {
-    tauriGetProjectPath().then(setRootPath).catch(() => {});
+    tauriGetProjectPath()
+      .then(setRootPath)
+      .catch(() => setRootFailed(true));
   }, []);
 
   // debounce 用 ref 持有 timer（之前每次渲染新建 debounce 实例，旧 timer
@@ -145,7 +149,9 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
             </button>
           )}
         </div>
-        {error && <p className="text-xs text-danger" role="alert">{error}</p>}
+        {(error || rootFailed) && (
+          <p className="text-xs text-danger" role="alert">{rootFailed ? t("search.rootFailed") : error}</p>
+        )}
         <div className="flex items-center gap-2 text-xs">
           <button
             onClick={() => setCaseSensitive(!caseSensitive)}
@@ -174,37 +180,49 @@ export function SearchPanel({ onFileOpen }: SearchPanelProps) {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {visibleResults.map((result, index) => (
-          <div
-            key={`${result.file}:${result.line}:${result.column}`}
-            ref={(element) => { resultRefs.current[index] = element; }}
-            className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
-            role={onFileOpen ? "button" : undefined}
-            tabIndex={onFileOpen ? (index === focusedResultIndex ? 0 : -1) : undefined}
-            onFocus={() => setFocusedResultIndex(index)}
-            onClick={() => onFileOpen?.(joinPath(rootPath, result.file), result.line, result.column)}
-            onKeyDown={(event) => {
-              if (onFileOpen && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-                const nextIndex = event.key === "Home"
-                  ? 0
-                  : event.key === "End"
-                    ? visibleResults.length - 1
-                    : event.key === "ArrowDown"
-                      ? Math.min(index + 1, visibleResults.length - 1)
-                      : Math.max(index - 1, 0);
-                event.preventDefault();
-                setFocusedResultIndex(nextIndex);
-                resultRefs.current[nextIndex]?.focus();
-                return;
-              }
-              if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
-                event.preventDefault();
-                onFileOpen(joinPath(rootPath, result.file), result.line, result.column);
-              }
-            }}
-          >
-            <div className="text-xs text-muted truncate">{result.file}:{result.line}</div>
-            <div className="text-sm text-content-2 font-mono truncate mt-0.5">{highlightMatch(result.text.trim(), query, caseSensitive)}</div>
+        {groupedResults.map((group) => (
+          <div key={group.file}>
+            <div className="flex items-center gap-2 border-y border-border/60 bg-surface-2 px-3 py-1 sticky top-0 z-10">
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={group.file}>{group.file}</span>
+              <span className="shrink-0 rounded-full px-1.5 text-[10px] text-muted/80">{group.items.length}</span>
+            </div>
+            {group.items.map(({ result, index }) => (
+              <div
+                key={`${result.file}:${result.line}:${result.column}`}
+                ref={(element) => { resultRefs.current[index] = element; }}
+                className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
+                role={onFileOpen ? "button" : undefined}
+                // 分组后行内只展示行号，完整 file:line 放进 accessible name
+                aria-label={`${result.file}:${result.line}`}
+                tabIndex={onFileOpen ? (index === focusedResultIndex ? 0 : -1) : undefined}
+                onFocus={() => setFocusedResultIndex(index)}
+                onClick={() => onFileOpen?.(joinPath(rootPath, result.file), result.line, result.column)}
+                onKeyDown={(event) => {
+                  if (onFileOpen && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                    const nextIndex = event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? visibleResults.length - 1
+                        : event.key === "ArrowDown"
+                          ? Math.min(index + 1, visibleResults.length - 1)
+                          : Math.max(index - 1, 0);
+                    event.preventDefault();
+                    setFocusedResultIndex(nextIndex);
+                    resultRefs.current[nextIndex]?.focus();
+                    return;
+                  }
+                  if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    onFileOpen(joinPath(rootPath, result.file), result.line, result.column);
+                  }
+                }}
+              >
+                <div className="text-xs text-muted">:{result.line}</div>
+                <div className="mt-0.5 truncate font-mono text-sm text-content-2">
+                  <Highlighted text={result.text.trim()} query={query} caseSensitive={caseSensitive} regexMode={regexMode} />
+                </div>
+              </div>
+            ))}
           </div>
         ))}
         {!loading && !error && results.length === 0 && query.trim() && rootPath && (

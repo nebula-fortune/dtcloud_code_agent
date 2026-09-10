@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { BottomPanelTab } from "../../types";
-import { Icon, type IconName } from "@dtcloud/shared-ui/components/Icons";
+import { PanelTabBar } from "@dtcloud/shared-ui/components/panels/PanelTabBar";
+import type { IconName } from "@dtcloud/shared-ui/components/Icons";
 
 const TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string; icon: IconName }> = [
   { id: "terminal", labelKey: "panel.bottom.terminal", icon: "terminal" },
@@ -13,6 +14,9 @@ const TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string; icon: IconName
   { id: "figma", labelKey: "panel.bottom.figma", icon: "figma" },
 ];
 
+/** 底部面板 tab 栏内容容器的 DOM id（PanelTabBar 的 aria-controls 指向它） */
+export const BOTTOM_PANEL_CONTENT_ID = "bottom-panel-content";
+
 interface BottomPanelBarProps {
   activeTab: BottomPanelTab;
   onSelect: (tab: BottomPanelTab) => void;
@@ -21,44 +25,22 @@ interface BottomPanelBarProps {
 
 export function BottomPanelBar({ activeTab, onSelect, onClose }: BottomPanelBarProps) {
   const { t } = useTranslation();
-
   return (
-    <div className="flex h-9 shrink-0 items-center border-b border-border bg-surface-2">
-      <div
-        role="tablist"
-        aria-label={t("panel.bottom.tools")}
-        className="flex min-w-0 flex-1 items-center self-stretch overflow-x-auto px-1"
-      >
-        {TABS.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onSelect(tab.id)}
-              title={tab.id === "terminal" ? `${t(tab.labelKey)} (Ctrl+J)` : t(tab.labelKey)}
-              className={`relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium transition-colors ${
-                active ? "text-content" : "text-muted hover:bg-surface-3 hover:text-content"
-              }`}
-            >
-              <Icon name={tab.icon} size={13} className={active ? "text-primary" : ""} />
-              <span>{t(tab.labelKey)}</span>
-              {active && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-t bg-primary" />}
-            </button>
-          );
-        })}
-      </div>
-      <button
-        type="button"
-        onClick={onClose}
-        className="mx-1 grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
-        aria-label={t("panel.bottom.close")}
-        title={t("panel.bottom.close")}
-      >
-        <Icon name="close" size={14} />
-      </button>
-    </div>
+    <PanelTabBar
+      tabs={TABS.map(({ id, labelKey, icon }) => ({
+        id,
+        label: t(labelKey),
+        icon,
+        hint: id === "terminal" ? "Ctrl+J" : undefined,
+      }))}
+      activeTab={activeTab}
+      // VSCode 惯例：点击已激活的 tab 收起面板；键盘导航经过已激活 tab 不收起
+      onTabClick={(tab) => (tab === activeTab ? onClose() : onSelect(tab))}
+      onSelect={onSelect}
+      onClose={onClose}
+      ariaLabel={t("panel.bottom.tools")}
+      panelId={BOTTOM_PANEL_CONTENT_ID}
+      closeLabel={t("panel.bottom.close")}
+    />
   );
 }

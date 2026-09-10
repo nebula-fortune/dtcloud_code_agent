@@ -9,6 +9,8 @@ import {
   tauriTerminalKill,
   onTerminalOutput,
 } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/useToast";
 
 interface TerminalInstance {
   id: number;
@@ -19,6 +21,7 @@ interface TerminalInstance {
 
 export function TerminalPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [tabIds, setTabIds] = useState<number[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
 
@@ -27,6 +30,14 @@ export function TerminalPanel() {
   const activeIdRef = useRef<number | null>(null);
   const mountedRef = useRef(false);
   const tabRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  // createTerminal 刻意保持稳定引用（挂载 effect 依赖它，引用变化会杀掉全部终端重建），
+  // t/toast 经 ref 取最新值：欢迎语跟随语言切换、错误提示跟随 Provider
+  const tRef = useRef(t);
+  useEffect(() => { tRef.current = t; });
+  const toastRef = useRef(toast);
+  useEffect(() => { toastRef.current = toast; });
+  // 写入失败每个 PTY 只提示一次，避免每敲一个键都弹一条错误
+  const writeFailedRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -69,7 +80,7 @@ export function TerminalPanel() {
     term.loadAddon(fitAddon);
     term.open(element);
     fitAddon.fit();
-    term.writeln(`\x1b[36m${t("terminal.welcome")}\x1b[0m`);
+    term.writeln(`\x1b[36m${tRef.current("terminal.welcome")}\x1b[0m`);
 
     // Create PTY and wire up I/O once we have its id
     tauriTerminalCreate()
@@ -81,15 +92,22 @@ export function TerminalPanel() {
           return;
         }
         term.onData((data) => {
-          tauriTerminalWrite(ptyId, data).catch(() => {});
+          tauriTerminalWrite(ptyId, data).catch(() => {
+            // PTY 已死时每次按键都会失败，只提示一次
+            if (writeFailedRef.current.has(ptyId)) return;
+            writeFailedRef.current.add(ptyId);
+            toastRef.current(tRef.current("terminal.writeFailed"), "error");
+          });
         });
         instancesRef.current.set(ptyId, { id: ptyId, term, fitAddon, element });
         setTabIds((prev) => [...prev, ptyId]);
         setActiveId(ptyId);
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         term.dispose();
         element.remove();
+        // 创建失败此前静默（"+" 无响应），现在给出可见反馈
+        toastRef.current(formatError(e, tRef.current("terminal.createFailed")), "error");
       });
   }, []);
 
@@ -204,6 +222,12 @@ export function TerminalPanel() {
             }}
             onClick={() => setActiveId(id)}
             onKeyDown={(event) => {
+              // ARIA tabs：方向键移动焦点；Enter/Space 激活（div 无原生按钮语义）
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setActiveId(id);
+                return;
+              }
               if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
               event.preventDefault();
               const index = tabIds.indexOf(id);

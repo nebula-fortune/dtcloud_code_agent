@@ -20,10 +20,16 @@ import { SessionList } from "./components/chat/SessionList";
 import { CommandPalette } from "./components/layout/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { SidebarPanel } from "./components/panels/SidebarPanel";
+import { useBottomPanel } from "./hooks/useBottomPanel";
+import type { ChangeView } from "@dtcloud/shared-ui/components/chat/ChatPanel";
 import type { SidebarPanel as SidebarPanelType, AppMode } from "./types";
 
 const ChatPanel = lazy(() =>
   import("./components/chat/ChatPanel").then((m) => ({ default: m.ChatPanel }))
+);
+// BottomPanel 懒加载：tab 栏/共享面板原语/HTTP 适配层移出 entry chunk
+const BottomPanel = lazy(() =>
+  import("./components/layout/BottomPanel").then((m) => ({ default: m.BottomPanel }))
 );
 
 // ── 侧边栏三态模式 ──
@@ -68,6 +74,10 @@ function AppShell() {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [draftRequest, setDraftRequest] = useState<{ id: number; text: string } | null>(null);
+  // 聊天"查看变更/代码审查"入口传入的本轮文件；手动打开底部面板时清空
+  //（手动入口 = 全工作区视角）
+  const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
+  const bottomPanel = useBottomPanel();
   const { resolvedTheme, toggleTheme } = useTheme();
   const { sessionId, startNew, setSession, error: sessionError, connectionState, retryNow } = useSession();
 
@@ -140,6 +150,24 @@ function AppShell() {
     setDraftRequest({ id: Date.now(), text: t("app.fileContext", { path }) });
     if (window.matchMedia("(max-width: 768px)").matches) collapseSidebar();
   };
+
+  // 聊天 turn 摘要里的"查看变更/代码审查/提交记录"入口：
+  // git 落侧栏 Git 面板；diff/review 落底部面板并带本轮文件 scope。
+  const handleOpenChangeView = useCallback((view: ChangeView, files: string[]) => {
+    if (view === "git") {
+      setSidebar((prev) => ({ panel: "git", mode: "full" }));
+      return;
+    }
+    setChangeViewFiles(files);
+    bottomPanel.setActiveTab(view);
+  }, [bottomPanel, setSidebar]);
+
+  // 底栏手动选 tab：手动打开 diff/review 视为全工作区视角，清掉上一轮 scope；
+  // 再次点击已激活 tab 收起面板。
+  const handleBottomSelect = useCallback((tab: "diff" | "review") => {
+    setChangeViewFiles([]);
+    bottomPanel.setActiveTab((active) => (active === tab ? null : tab));
+  }, [bottomPanel]);
 
   const selectSession = (id: string) => {
     setSession(id);
@@ -280,9 +308,23 @@ function AppShell() {
                   onSessionBranched={handleSessionBranched}
                   draftRequest={draftRequest}
                   connected={connectionState === "connected" && !!sessionId}
+                  onOpenChangeView={handleOpenChangeView}
                 />
               </Suspense>
             </div>
+
+            {bottomPanel.activeTab && (
+              <Suspense fallback={null}>
+                <BottomPanel
+                  activeTab={bottomPanel.activeTab}
+                  changeViewFiles={changeViewFiles}
+                  onSelect={handleBottomSelect}
+                  onClose={bottomPanel.close}
+                  height={bottomPanel.height}
+                  onResize={bottomPanel.resize}
+                />
+              </Suspense>
+            )}
 
           </main>
         </div>

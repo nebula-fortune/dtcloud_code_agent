@@ -26,8 +26,8 @@ describe("SearchPanel file navigation", () => {
     render(<SearchPanel onFileOpen={onFileOpen} />);
 
     fireEvent.change(screen.getByPlaceholderText("search.placeholder"), { target: { value: "target" } });
-    await waitFor(() => expect(screen.getByText("src/main.ts:12")).toBeInTheDocument(), { timeout: 1000 });
-    fireEvent.click(screen.getByRole("button", { name: /src\/main\.ts:12/ }));
+    await screen.findByRole("button", { name: "src/main.ts:12" }, { timeout: 1000 });
+    fireEvent.click(screen.getByRole("button", { name: "src/main.ts:12" }));
 
     expect(onFileOpen).toHaveBeenCalledWith("/workspace/src/main.ts", 12, 4);
   });

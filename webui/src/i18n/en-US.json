@@ -13,7 +13,12 @@
     "modeFetchError": "Could not load the session mode; the displayed mode may be out of date",
     "branchCreated": "Session branch created; the original session is unchanged",
     "clearHint": "Start a new session to clear the workspace without deleting server history",
-    "fileContext": "Please review @{{path}} "
+    "fileContext": "Please review @{{path}} ",
+    "bottomPanel": "Panel tools",
+    "closeBottomPanel": "Close panel",
+    "bottomPanelResize": "Resize panel",
+    "openDiff": "View changes",
+    "openReview": "Code review"
   },
   "panel": {
     "explorer": "Files",
@@ -27,7 +32,9 @@
     "tools": "Tools",
     "settings": "Settings",
     "chat": "Chat",
-    "more": "More"
+    "more": "More",
+    "diff": "Changes",
+    "review": "Review"
   },
   "titleBar": {
     "toggleSidebar": "Toggle sidebar",
@@ -90,7 +97,6 @@
     "noPlugins": "No plugins are configured",
     "searchPlaceholder": "Search project files…",
     "searchLabel": "Search project file contents",
-    "searching": "Searching…",
     "searchFailed": "Search failed. Please try again.",
     "noResults": "No matching content",
     "addResult": "Add {{path}} to chat",
@@ -99,7 +105,13 @@
     "memoriesEmpty": "Memories management is under development. Use /remember in chat to save important context across sessions.",
     "gitEmpty": "The source control view is under development. Use /diff, /changes, or /undo in chat for now.",
     "comingSoon": "Coming soon",
-    "availableTools": "Available tools ({{count}})"
+    "availableTools": "Available tools ({{count}})",
+    "searchCase": "Match case",
+    "searchRegex": "Use regular expression",
+    "searchResultCount": "{{count}} results",
+    "searchTruncated": " (showing first 200)",
+    "searchCopied": "Copied {{location}}",
+    "searchHint": "Type to search file contents"
   },
   "sessions": {
     "justCreated": "Just created",
