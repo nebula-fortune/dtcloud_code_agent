@@ -320,6 +320,11 @@ pub struct Agent {
     pub(crate) session: Session,
     pub(crate) cancel: CancellationToken,
     pub(crate) permission_gate: Option<Arc<dyn PermissionGate>>,
+    /// 审批串行化锁：并行 dispatch 下同一 agent 的多个 gate.check（含
+    /// 交互式审批等待）必须逐个进行——TUI modal 与 serve 审批请求不允许
+    /// 交错。tokio::Mutex 允许 &self 持锁等待，与 execute_tool 的不可变
+    /// 借用兼容。
+    pub(crate) approval_lock: tokio::sync::Mutex<()>,
     /// Optional file sandbox: gates every file-touching tool (read and write)
     /// by path before dispatch. Injected via `with_sandbox`.
     pub(crate) sandbox: Option<Arc<dyn FileSandbox>>,

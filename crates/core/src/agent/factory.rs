@@ -41,6 +41,7 @@ pub(crate) fn empty_state(
         session,
         cancel: tokio_util::sync::CancellationToken::new(),
         permission_gate: None,
+        approval_lock: tokio::sync::Mutex::new(()),
         sandbox: None,
         network_sandbox: None,
         // counters
