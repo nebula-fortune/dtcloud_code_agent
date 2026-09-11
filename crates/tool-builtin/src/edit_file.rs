@@ -45,6 +45,10 @@ struct Args {
     new_string: String,
     #[serde(default)]
     replace_all: bool,
+    /// read_file 输出尾部的 [content-tag:XXXX]（hashline-lite 陈旧校验）。
+    /// 提供时与磁盘现状不符 → 拒绝编辑，防止基于过期读缓存的写入。
+    #[serde(default)]
+    expect_tag: Option<String>,
 }
 
 #[async_trait]
@@ -133,6 +137,22 @@ impl Tool for EditFile {
             ))
         })?;
 
+        // hashline-lite 陈旧校验：expect_tag 来自模型最近一次 read_file 的输出尾部，
+        // 与磁盘现状不符说明文件已变（并发编辑/后台格式化/lint），拒绝落地。
+        if let Some(expect) = &args.expect_tag {
+            let current = dtcloud_code_core::content_tag::file_tag(&args.path, &content);
+            let expected =
+                u32::from_str_radix(expect.trim_start_matches("0x").trim(), 16).unwrap_or(u32::MAX);
+            if current != expected {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "stale read detected: content-tag mismatch for {path} (expected {expect}, file now {current}). Recovery: re-read the file (read_file path={path}) and retry the edit with the new [content-tag:...] from its tail. The file changed since you last read it; editing on a stale view could corrupt concurrent changes.",
+                    path = args.path,
+                    expect = expect,
+                    current = current,
+                )));
+            }
+        }
+
         let count = content.matches(&args.old_string).count();
         if count == 0 {
             return Err(dtcloud_code_core::error::CoreError::ToolError(
@@ -162,6 +182,65 @@ impl Tool for EditFile {
             })?;
 
         Ok(format!("Replaced {} occurrence(s) in {}", count, args.path))
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    async fn write_tmp(name: &str, content: &str) -> std::path::PathBuf {
+        let mut path = std::env::temp_dir();
+        path.push(format!("dtcloud-edit-tag-{}-{}", std::process::id(), name));
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn stale_tag_rejects_edit() {
+        let p = write_tmp("stale.txt", "v1 content\n").await;
+        // 读 v1 后文件被并发改成 v2：旧标签失配 → 拒绝。
+        std::fs::write(&p, "v2 content\n").unwrap();
+        let err = EditFile::new()
+            .execute(serde_json::json!({
+                "path": p.to_str().unwrap(),
+                "old_string": "v2 content",
+                "new_string": "v3",
+                "expect_tag": "0001",
+            }))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("stale read detected"),
+            "got: {err}"
+        );
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[tokio::test]
+    async fn fresh_tag_allows_edit() {
+        let p = write_tmp("fresh.txt", "alpha\nbeta\n").await;
+        // 用 read_file 算真实标签，再带同标签编辑 → 成功。
+        let read_out = crate::read_file::ReadFile::new()
+            .execute(serde_json::json!({ "path": p.to_str().unwrap() }))
+            .await
+            .unwrap();
+        let tag_line = read_out.lines().last().unwrap();
+        let tag = tag_line
+            .strip_prefix("[content-tag:")
+            .and_then(|r| r.split(' ').next())
+            .unwrap();
+        let out = EditFile::new()
+            .execute(serde_json::json!({
+                "path": p.to_str().unwrap(),
+                "old_string": "beta",
+                "new_string": "gamma",
+                "expect_tag": tag,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("1 occurrence"));
+        let _ = std::fs::remove_file(&p);
     }
 }
 

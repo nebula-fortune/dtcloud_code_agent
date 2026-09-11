@@ -57,6 +57,20 @@ use crate::message::Role;
 /// sessions when the provider hasn't reported a window.
 #[must_use]
 pub fn truncate_output(output: &str, tool_name: &str, context_window: usize) -> String {
+    truncate_output_with_artifact(output, tool_name, context_window, None)
+}
+
+/// 带找回路径的截断（omp artifact 模式）：当输出被实际截短时，
+/// 原文全文写入 `artifact_dir` 下的 `<seq>_<tool>.log`，截断标记中带
+/// `artifact://<file>` 引用——模型/用户可按需找回，上下文只装头部。
+/// `artifact_dir` 为 None 时退化为纯截断（现有行为）。
+#[must_use]
+pub fn truncate_output_with_artifact(
+    output: &str,
+    tool_name: &str,
+    context_window: usize,
+    artifact_dir: Option<&std::path::Path>,
+) -> String {
     let mut s = output.to_string();
 
     // Per-tool truncation. `bash` and `read_file` get no per-tool pass —
@@ -118,7 +132,43 @@ pub fn truncate_output(output: &str, tool_name: &str, context_window: usize) -> 
         }
     }
 
+    // 截短确实发生且提供了 artifact 目录：原文落盘，引用嵌入标记。
+    if s.len() < output.len() {
+        if let Some(dir) = artifact_dir {
+            if let Some(file) = save_artifact(dir, tool_name, output) {
+                s.push_str(&format!("\n[full output saved: artifact://{file}]"));
+            }
+        }
+    }
     s
+}
+
+/// 原子写原文到 artifact 目录，返回文件名。
+fn save_artifact(dir: &std::path::Path, tool: &str, content: &str) -> Option<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    static LAST_MINUTE: std::sync::Mutex<(u64, u64)> = std::sync::Mutex::new((0, 0));
+    // 每分钟序列 + 进程内原子计数，文件名可读且基本不冲突。
+    let minute = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 60)
+        .unwrap_or(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let safe_tool: String = tool
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = format!("{minute:x}_{seq:03x}_{safe_tool}.log");
+    let _ = LAST_MINUTE.lock().map(|mut g| *g = (minute, seq));
+    let path = dir.join(&name);
+    std::fs::write(&path, content).ok()?;
+    Some(name)
 }
 
 /// Generic head+tail truncation by line count. If `output` has more than
