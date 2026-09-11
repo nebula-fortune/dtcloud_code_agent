@@ -113,6 +113,8 @@ impl Tool for ReadFile {
         })?;
         let mut reader = tokio::io::BufReader::new(file);
         let mut selected: Vec<String> = Vec::new();
+        // hashline-lite：流式扫描时同步喂标签（与 edit 侧整文件计算同源）。
+        let mut tag_builder = dtcloud_code_core::content_tag::TagBuilder::new(&args.path);
         let mut line_buf = String::new();
         let mut idx = 0usize; // 0-based current line index
         loop {
@@ -138,6 +140,7 @@ impl Tool for ReadFile {
                         line = stripped;
                     }
                 }
+                tag_builder.push_line(line);
                 selected.push(format!("{:>6}\t{}", idx + 1, line));
                 if let Some(limit) = args.limit {
                     if selected.len() >= limit {
@@ -148,13 +151,28 @@ impl Tool for ReadFile {
             idx += 1;
         }
 
-        Ok(selected.join("\n"))
+        // 内容标签（hashline-lite）：模型在 edit_file 里回传 expect_tag，
+        // 陈旧读缓存的编辑在落地前被拒绝。远程分支不产标签（不在本地标签域）。
+        let mut out = selected.join("\n");
+        let tag = tag_builder.finish();
+        out.push_str(&format!("\n[content-tag:{tag:04X} path:{}]", args.path));
+        Ok(out)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 剥掉输出尾部的 content-tag 行（并断言它存在）。
+    fn strip_tag(out: &str) -> &str {
+        let (body, tag_line) = out.rsplit_once('\n').unwrap_or((out, ""));
+        assert!(
+            tag_line.starts_with("[content-tag:"),
+            "missing tag line: {out:?}"
+        );
+        body
+    }
 
     /// Create a unique temp file with given content. Returns the path.
     async fn write_tmp(name: &str, content: &str) -> std::path::PathBuf {
@@ -251,7 +269,7 @@ mod tests {
             }))
             .await
             .unwrap();
-        let lines: Vec<&str> = out.lines().collect();
+        let lines: Vec<&str> = strip_tag(&out).lines().collect();
         assert_eq!(lines.len(), 3, "got: {out}");
         assert!(lines[0].contains("99998\tline-99998"), "got: {}", lines[0]);
         assert!(
@@ -269,7 +287,7 @@ mod tests {
             .execute(serde_json::json!({ "path": p.to_str().unwrap(), "offset": 50 }))
             .await
             .unwrap();
-        assert!(out.is_empty(), "got: {out}");
+        assert!(out.contains("[content-tag:"), "got: {out}");
         let _ = tokio::fs::remove_file(&p).await;
     }
 
@@ -297,7 +315,7 @@ mod tests {
             .execute(serde_json::json!({ "path": p.to_str().unwrap(), "offset": 2, "limit": 1 }))
             .await
             .unwrap();
-        assert_eq!(out.trim_end(), "     2\tb");
+        assert_eq!(strip_tag(&out).trim_end(), "     2\tb");
         let _ = tokio::fs::remove_file(&p).await;
     }
 

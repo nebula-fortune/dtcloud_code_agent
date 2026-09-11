@@ -20,6 +20,7 @@ pub mod capability_probe;
 pub mod capability_router;
 pub mod checkpoint;
 pub mod compaction;
+pub mod content_tag;
 pub mod coordinator;
 pub mod distill;
 pub mod dtcloud;
