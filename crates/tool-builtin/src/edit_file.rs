@@ -94,10 +94,9 @@ impl Tool for EditFile {
 
             let count = content.matches(&args.old_string).count();
             if count == 0 {
-                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "old_string not found in {}",
-                    args.path
-                )));
+                return Err(dtcloud_code_core::error::CoreError::ToolError(
+                    not_found_message(&args.path, &args.old_string),
+                ));
             }
             if count > 1 && !args.replace_all {
                 return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
@@ -136,10 +135,9 @@ impl Tool for EditFile {
 
         let count = content.matches(&args.old_string).count();
         if count == 0 {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                "old_string not found in {}",
-                args.path
-            )));
+            return Err(dtcloud_code_core::error::CoreError::ToolError(
+                not_found_message(&args.path, &args.old_string),
+            ));
         }
         if count > 1 && !args.replace_all {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
@@ -165,6 +163,15 @@ impl Tool for EditFile {
 
         Ok(format!("Replaced {} occurrence(s) in {}", count, args.path))
     }
+}
+
+/// 教学式 not-found 文案（omp 风格）：错在哪 + 常见原因 + 恢复路径。
+/// 模型靠错误消息自我修复——错误文案就是教学面。
+fn not_found_message(path: &str, old_string: &str) -> String {
+    let head: String = old_string.chars().take(80).collect();
+    format!(
+        "old_string not found in {path}. Recovery: re-read the file (read_file path={path}) and copy old_string EXACTLY from current content, including indentation and whitespace. Common causes: (1) the file changed since you last read it; (2) leading/trailing whitespace mismatch (match is byte-exact); (3) old_string recalled from memory instead of copied from the file. First 80 chars searched: {head:?}"
+    )
 }
 
 #[cfg(test)]

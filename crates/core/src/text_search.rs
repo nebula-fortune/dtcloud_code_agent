@@ -43,6 +43,18 @@ pub fn search_text(
     const MAX_SCANNED_FILES: usize = 20_000;
     const MAX_FILE_SIZE: u64 = 512 * 1024;
     const MAX_LINE_CHARS: usize = 500;
+    // 输出字节预算（omp 风格）：预算驱动遍历实时终止，而非扫完再截断。
+    // text/before/after 计入预算；常见查询提前返回，病态查询有界完成。
+    // 96KB：胖命中（500 字符 text + 前后文）约 150 条即触顶——搜索结果
+    // 进 LLM 上下文，96KB 已是合理上限，比 max_results 更早约束病态长行。
+    const MAX_OUTPUT_BYTES: usize = 96 * 1024;
+    let mut output_bytes: usize = 0;
+    // 超大文件（> MAX_FILE_SIZE）推迟到常规文件之后，只做头尾前缀窗口匹配，
+    // 避免 minified 大文件拖死整次搜索；推迟队列本身也有容量上界。
+    const MAX_DEFERRED_FILES: usize = 32;
+    const BIG_FILE_WINDOW_HEAD: usize = 64 * 1024;
+    const BIG_FILE_WINDOW_TAIL: usize = 16 * 1024;
+    let mut deferred: Vec<(std::path::PathBuf, String)> = Vec::new();
     let mut scanned_files: usize = 0;
 
     let code_exts = [
@@ -95,18 +107,22 @@ pub fn search_text(
                 if scanned_files > MAX_SCANNED_FILES {
                     return Ok(results);
                 }
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                let file_path = rel.to_string_lossy().replace('\\', "/");
                 if entry
                     .metadata()
                     .map(|meta| meta.len() > MAX_FILE_SIZE)
                     .unwrap_or(false)
                 {
+                    // 超大文件推迟：先扫常规文件，之后统一做头尾窗口匹配。
+                    if deferred.len() < MAX_DEFERRED_FILES {
+                        deferred.push((path.clone(), file_path.clone()));
+                    }
                     continue;
                 }
-                let rel = path.strip_prefix(root).unwrap_or(&path);
-                let file_path = rel.to_string_lossy().replace('\\', "/");
                 if let Ok(content) = std::fs::read_to_string(&path) {
                     for (line_num, line) in content.lines().enumerate() {
-                        if results.len() >= max_results {
+                        if results.len() >= max_results || output_bytes >= MAX_OUTPUT_BYTES {
                             break;
                         }
                         // find 返回字节偏移；命中位置同时用于匹配判定与列计算。
@@ -131,6 +147,8 @@ pub fn search_text(
                         } else {
                             trimmed.to_string()
                         };
+                        output_bytes +=
+                            text.len() + before.len() + after.len() + file_path.len() + 32;
                         results.push(TextHit {
                             file: file_path.clone(),
                             line: (line_num + 1) as u32,
@@ -141,6 +159,83 @@ pub fn search_text(
                         });
                     }
                 }
+            }
+        }
+    }
+
+    // 推迟的超大文件：只匹配头尾窗口，避免整读大文件。
+    for (abs, rel_path) in deferred {
+        if results.len() >= max_results || output_bytes >= MAX_OUTPUT_BYTES {
+            break;
+        }
+        let Ok(size) = std::fs::metadata(&abs).map(|m| m.len() as usize) else {
+            continue;
+        };
+        let Ok(mut f) = std::fs::File::open(&abs) else {
+            continue;
+        };
+        use std::io::Read as _;
+        let head_len = size.min(BIG_FILE_WINDOW_HEAD);
+        let mut head = vec![0u8; head_len];
+        if f.read_exact(&mut head).is_err() {
+            continue;
+        }
+        let tail_len = size
+            .saturating_sub(BIG_FILE_WINDOW_HEAD)
+            .min(BIG_FILE_WINDOW_TAIL);
+        let mut tail = Vec::new();
+        if tail_len > 0 {
+            let tail_start = size - tail_len;
+            if std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(tail_start as u64)).is_ok() {
+                let mut buf = vec![0u8; tail_len];
+                if f.read_exact(&mut buf).is_ok() {
+                    tail = buf;
+                }
+            }
+        }
+        // 丢半行：头窗口截到最后一个换行，尾窗口从第一个换行后开始，避免切半字符。
+        let head_str = String::from_utf8_lossy(&head);
+        let head_str: &str = match head_str.rfind('\n') {
+            Some(p) => &head_str[..p],
+            None => head_str.as_ref(),
+        };
+        let tail_str = String::from_utf8_lossy(&tail);
+        let tail_str: &str = match tail_str.find('\n') {
+            Some(p) => &tail_str[p + 1..],
+            None => tail_str.as_ref(),
+        };
+        let head_base = 1usize; // 头窗口从第 1 行开始
+        let tail_base = (size - tail_len).max(BIG_FILE_WINDOW_HEAD);
+        for (win_text, _) in [(head_str, head_base), (tail_str, tail_base)] {
+            for (line_num, line) in win_text.lines().enumerate() {
+                if results.len() >= max_results || output_bytes >= MAX_OUTPUT_BYTES {
+                    break;
+                }
+                let Some(m) = re.find(line) else { continue };
+                let col_byte = m.start();
+                let col_char = line[..col_byte].chars().count();
+                let chars: Vec<char> = line.chars().collect();
+                let before_start = col_char.saturating_sub(30);
+                let before: String = chars[before_start..col_char].iter().collect();
+                let after_end = (col_char + 60).min(chars.len());
+                let after: String = chars[col_char..after_end].iter().collect();
+                let trimmed = line.trim();
+                let text: String = if trimmed.chars().count() > MAX_LINE_CHARS {
+                    let mut h: String = trimmed.chars().take(MAX_LINE_CHARS).collect();
+                    h.push('…');
+                    h
+                } else {
+                    trimmed.to_string()
+                };
+                output_bytes += text.len() + before.len() + after.len() + rel_path.len() + 32;
+                results.push(TextHit {
+                    file: rel_path.clone(),
+                    line: (line_num + 1) as u32,
+                    column: col_char as u32 + 1,
+                    text,
+                    before,
+                    after,
+                });
             }
         }
     }
@@ -217,13 +312,20 @@ mod tests {
     }
 
     #[test]
-    fn skips_files_over_the_size_limit() {
+    fn oversized_files_outside_windows_yield_no_hits() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let big = "needle\n".repeat(100_000);
+        // 命中只在文件中部（头 64KB / 尾 16KB 窗口之外）：超大文件不再整读，
+        // 窗口外内容不产生结果；ok.txt 正常命中。
+        // 两侧各 40000 行 filler（~280KB×2）确保总量 >512KB 走推迟路径。
+        let mut big = String::from("start\n");
+        big.push_str(&"filler\n".repeat(40_000));
+        big.push_str("needle in the middle\n");
+        big.push_str(&"filler\n".repeat(40_000));
+        big.push_str("end\n");
         std::fs::write(tmp.path().join("big.txt"), &big).unwrap();
         std::fs::write(tmp.path().join("ok.txt"), "needle\n").unwrap();
         let results = search_text(tmp.path(), "needle", true, false).unwrap();
-        assert_eq!(results.len(), 1, "超过大小上限的文件应被跳过");
+        assert_eq!(results.len(), 1, "窗口外的中部命中不应出现: {results:?}");
         assert_eq!(results[0].file, "ok.txt");
     }
 
@@ -236,5 +338,37 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert!(results[0].text.chars().count() <= 501);
         assert!(results[0].text.ends_with('…'));
+    }
+
+    #[test]
+    fn oversized_files_deferred_but_still_searched_in_windows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        // 构造 >512KB 的大文件：头部有命中，中部灌水，尾部也有命中。
+        let mut big = String::from("needle at head\n");
+        for _ in 0..60_000 {
+            big.push_str("filler line with no match here\n");
+        }
+        big.push_str("needle at tail\n");
+        std::fs::write(tmp.path().join("big.txt"), &big).unwrap();
+        let results = search_text(tmp.path(), "needle", true, false).unwrap();
+        assert_eq!(results.len(), 2, "头尾窗口都应命中: {results:?}");
+        assert!(results[0].text.contains("head"));
+        assert!(results[1].text.contains("tail"));
+    }
+
+    #[test]
+    fn output_byte_budget_stops_early() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        // 300 行长命中（每行截断后 text ~500 字符 + before/after）远超 256KB 预算，
+        // 应在预算耗尽时提前停止，结果数 < max_results(200)。
+        let mut body = String::new();
+        for i in 0..300 {
+            let line = format!("needle-{} {}\n", i, "x".repeat(600));
+            body.push_str(&line);
+        }
+        std::fs::write(tmp.path().join("budget.txt"), &body).unwrap();
+        let results = search_text(tmp.path(), "needle", true, false).unwrap();
+        assert!(!results.is_empty());
+        assert!(results.len() < 200, "字节预算应触发早停: {}", results.len());
     }
 }

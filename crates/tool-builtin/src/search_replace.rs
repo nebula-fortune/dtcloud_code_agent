@@ -59,7 +59,10 @@ impl Tool for SearchReplace {
 
         let re = if args.regex {
             Regex::new(&args.search).map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {e}"))
+                dtcloud_code_core::error::CoreError::ToolError(format!(
+                    "invalid regex: {e} Recovery: fix the pattern (regex crate syntax, no lookbehind/lookahead) or set regex=false to match literally. First 80 chars: {:?}",
+                    args.search.chars().take(80).collect::<String>()
+                ))
             })?
         } else {
             Regex::new(&regex::escape(&args.search)).map_err(|e| {
