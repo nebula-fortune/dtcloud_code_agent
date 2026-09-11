@@ -177,7 +177,7 @@ impl Tool for ApplyPatch {
                 ))
             }
             Err(e) => Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                "Patch failed: {e}"
+                "Patch failed: {e} No files were modified. Recovery: fix the issue above and re-apply the full patch (patches are atomic, never partially applied)."
             ))),
         }
     }
@@ -360,8 +360,7 @@ fn find_hunk_position(
     }
 
     Err(format!(
-        "Cannot find matching context near line {}. Hunk context: {} lines. Try fuzzy=true.",
-        hint_line,
+        "Cannot find matching context near line {hint_line}. Hunk context: {} lines. Recovery: the file's current content diverges from your patch's context lines — re-read the file (read_file), regenerate the hunk with an @@ header matching current line numbers, and copy context lines byte-exact. fuzzy=true allows approximate matching; use it only for whitespace drift.",
         orig.len(),
     ))
 }
@@ -375,7 +374,9 @@ fn parse_hunk_header(header: &str) -> IResult<(usize, usize, usize, usize)> {
         .trim_end_matches(" @@");
     let parts: Vec<&str> = inner.split(' ').collect();
     if parts.len() < 2 {
-        return Err(format!("Invalid hunk header: {header}"));
+        return Err(format!(
+            "Invalid hunk header: {header:?}. Expected format: @@ -oldStart,oldCount +newStart,newCount @@. Recovery: fix the header line and re-apply."
+        ));
     }
 
     let parse_chunk = |s: &str| -> IResult<(usize, usize)> {

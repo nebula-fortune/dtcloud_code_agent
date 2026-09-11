@@ -192,6 +192,9 @@ struct PartialToolCall {
 
 #[derive(Debug, Deserialize)]
 struct SseChunk {
+    // omp 坑清单：部分兼容端点在 usage-only 尾包/错误包里省略 choices，
+    // serde default 让整包仍可解析，已有累积不丢。
+    #[serde(default)]
     choices: Vec<SseChoice>,
     usage: Option<SseUsage>,
 }
@@ -224,7 +227,25 @@ struct SseToolCallDelta {
 #[derive(Debug, Deserialize)]
 struct SseFunctionDelta {
     name: Option<String>,
+    /// 标准 OpenAI 发字符串增量；MiniMax 等兼容端点会把
+    /// `function.arguments` 当 JSON 对象增量下发——非字符串感知的
+    /// 中间表示两者都接住，归一成字符串后再拼接。
+    #[serde(default, deserialize_with = "deserialize_args_delta")]
     arguments: Option<String>,
+}
+
+/// arguments 增量归一：字符串原样；对象/数组/其他 JSON 值序列化为
+/// 紧凑 JSON 文本（对象增量按 key 覆盖的语义由上游端点保证，
+/// 这里只保证不因类型漂移丢整段流）。
+fn deserialize_args_delta<'de, D>(de: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v: Option<serde_json::Value> = Option::deserialize(de)?;
+    Ok(v.map(|val| match val {
+        serde_json::Value::String(s) => s,
+        other => other.to_string(),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -280,5 +301,31 @@ mod tests {
         assert_eq!(tc.index, 0);
         assert_eq!(tc.id.as_deref(), Some("call_1"));
         assert_eq!(tc.function.as_ref().unwrap().name.as_deref(), Some("ls"));
+    }
+
+    #[test]
+    fn minimax_style_object_arguments_parse_as_json_text() {
+        // omp 坑清单：MiniMax 把 function.arguments 当 JSON 对象增量下发。
+        // 反序列化归一为紧凑 JSON 文本，不因类型漂移丢整段流。
+        let chunk: SseChunk = serde_json::from_str(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ls","arguments":{"path":"."}}}]}}]}"#,
+        )
+        .unwrap();
+        let tc = &chunk.choices[0].delta.tool_calls.as_ref().unwrap()[0];
+        assert_eq!(tc.function.as_ref().unwrap().name.as_deref(), Some("ls"));
+        assert_eq!(
+            tc.function.as_ref().unwrap().arguments.as_deref(),
+            Some("{\"path\":\".\"}")
+        );
+    }
+
+    #[test]
+    fn usage_only_chunk_without_choices_still_parses() {
+        // omp 坑清单：兼容端点的 usage-only 尾包省略 choices，不能炸整包。
+        let chunk: SseChunk =
+            serde_json::from_str(r#"{"usage":{"prompt_tokens":10,"completion_tokens":5}}"#)
+                .unwrap();
+        assert!(chunk.choices.is_empty());
+        assert_eq!(chunk.usage.as_ref().unwrap().prompt_tokens, 10);
     }
 }
