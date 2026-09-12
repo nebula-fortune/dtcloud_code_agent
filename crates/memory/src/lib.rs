@@ -5,6 +5,8 @@
 //! Virtual table: `entries_fts` (FTS5 on key + value)
 
 use dtcloud_code_core::util::dtcloud_data_dir;
+
+pub mod consolidate;
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -566,5 +568,24 @@ mod tests {
             elapsed < std::time::Duration::from_millis(100),
             "100 cached remember calls took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn injection_summary_combines_summary_and_recent_entries() {
+        let m = test_memory();
+        // 空库：None。
+        assert!(consolidate::injection_summary(&m).is_none());
+        // 写入摘要 + 普通条目。
+        m.remember("__memory_summary__", "## 决策\n- 用 SQLite 存记忆");
+        m.remember("rust", "Rust 是系统语言");
+        m.remember("editor", "用户偏好 VSCode");
+        let inj = consolidate::injection_summary(&m).expect("有摘要必返回");
+        assert!(inj.contains("# Memory"));
+        assert!(inj.contains("用 SQLite 存记忆"));
+        assert!(inj.contains("# Recent entries"));
+        assert!(inj.contains("rust: Rust 是系统语言"));
+        // 摘要条目自身不进 Recent。
+        let recent_section = inj.split("# Recent entries").nth(1).unwrap_or("");
+        assert!(!recent_section.contains("__memory_summary__"));
     }
 }
