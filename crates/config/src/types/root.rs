@@ -33,6 +33,10 @@ pub struct Config {
     #[serde(default)]
     pub free_gateway_url: String,
 
+    /// 设备展示名（免费网关管理后台认设备用）：留空回退主机名。
+    #[serde(default)]
+    pub device_name: Option<String>,
+
     /// Tool settings.
     #[serde(default)]
     pub tools: ToolsConfig,

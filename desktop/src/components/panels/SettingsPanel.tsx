@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
+import { tauriGatewayTransport } from "../../lib/gatewayTransport";
 import { SettingsAboutSection } from "../settings/SettingsAboutSection";
 import { SettingsAppearanceSection, type EditorSettings } from "../settings/SettingsAppearanceSection";
 import { SettingsModelSection } from "../settings/SettingsModelSection";
@@ -82,7 +84,12 @@ export function SettingsPanel() {
         )}
 
         {/* ── 模型 Tab ── */}
-        {activeTab === "model" && <SettingsModelSection />}
+        {activeTab === "model" && (
+          <>
+            <SettingsModelSection />
+            <OfficialAccountSection transport={tauriGatewayTransport} />
+          </>
+        )}
 
         {activeTab === "performance" && <SettingsPerformanceSection />}
 

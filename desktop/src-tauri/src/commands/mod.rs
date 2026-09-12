@@ -3,6 +3,7 @@
 //! 按领域拆分为多个子模块，此处统一声明并 re-export，
 //! 供 `lib.rs` 的 `generate_handler!` 引用。
 
+mod activation;
 mod agent_components;
 mod agents;
 mod chat;
@@ -36,6 +37,7 @@ mod terminal;
 pub use fs::*;
 pub use state::*;
 // agent 模块仅含内部 helper（pub(crate)/私有），无可对外 pub 的命令，故不 glob 导出。
+pub use activation::*;
 pub use agents::*;
 pub use chat::*;
 pub use code_review::*;

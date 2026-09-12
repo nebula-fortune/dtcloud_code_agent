@@ -81,6 +81,9 @@ pub fn run() {
             commands::code_completion,
             // 智能代码审查
             commands::code_review,
+            // 公众号激活（免费通道配额绑定）
+            commands::fetch_gateway_qrcode,
+            commands::fetch_gateway_activation,
             // 需求规格生成
             commands::spec_generate,
             // 调试器

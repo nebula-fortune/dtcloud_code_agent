@@ -141,6 +141,22 @@ export const tauriSetModelConfig = (config: ModelConfig) =>
 export const tauriSwitchModel = (modelName: string) =>
   invoke<string>("switch_model", { modelName });
 
+// ── 公众号激活（免费通道配额绑定；见 src-tauri commands/activation.rs）──
+
+export const tauriFetchGatewayQrcode = () =>
+  invoke<{ qr_svg: string; url: string }>("fetch_gateway_qrcode");
+
+export const tauriFetchGatewayActivation = () =>
+  invoke<{
+    activated: boolean;
+    tier?: string | null;
+    daily_limit: number;
+    used_today: number;
+    remaining_today: number;
+    unlimited?: boolean;
+    trial_ends_at: string | null;
+  }>("fetch_gateway_activation");
+
 // ── Git Diff ──
 export const tauriGitDiff = (path: string) =>
   invoke<string>("git_diff", { path });

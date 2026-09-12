@@ -134,22 +134,8 @@ pub async fn setup_provider_and_registry(
         .or_else(|| config.providers.first())
         .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
 
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-        compat: provider_entry.compat.clone(),
-        // Bug C2: when the user wrote a short alias in `[[providers]]` (e.g.
-        // `model_alias = "claude-3-5-sonnet"` while the wire model is
-        // `claude-3-5-sonnet-20240620`), plumb it through so the provider
-        // can expose it via `Provider::short_alias()` and `check_quota`
-        // matches the user's `[quota.<name>]` lookup key.
-        model_alias: provider_entry.model_alias.clone(),
-    };
+    // 统一转换入口（免费通道附带设备身份 extra；见 core::provider 模块文档）。
+    let provider_cfg = dtcloud_code_core::provider::provider_config_from_entry(provider_entry);
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
@@ -183,17 +169,7 @@ pub async fn setup_provider_and_registry(
                 if entry.name == provider_entry.name {
                     continue;
                 }
-                let cfg = dtcloud_code_core::provider::ProviderConfig {
-                    name: entry.name.clone(),
-                    kind: entry.kind.clone(),
-                    base_url: entry.base_url.clone(),
-                    model: entry.model.clone(),
-                    api_key: entry.api_key.clone(),
-                    api_key_env: entry.api_key_env.clone(),
-                    extra: entry.extra.clone(),
-                    model_alias: entry.model_alias.clone(),
-                    compat: entry.compat.clone(),
-                };
+                let cfg = dtcloud_code_core::provider::provider_config_from_entry(entry);
                 match dtcloud_code_core::provider::new_provider(cfg) {
                     Ok(p) => {
                         let ctx =

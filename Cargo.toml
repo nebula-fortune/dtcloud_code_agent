@@ -93,6 +93,8 @@ uuid = { version = "1", features = ["v4"] }
 
 # Persistence & misc（成员 crate 经 workspace = true 引用，版本单一来源）
 rusqlite = { version = "0.31", features = ["bundled"] }
+# 公众号激活二维码渲染（SVG，前端 data URL 内联展示）
+qrcode = "0.14"
 # rust-embed 各使用方 features 不同（core: interpolate-folder-path，
 # cli: mime-guess），根只定版本，features 由成员叠加。
 rust-embed = "8"

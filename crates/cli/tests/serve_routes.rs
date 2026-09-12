@@ -216,6 +216,25 @@ mod tests {
         );
     }
 
+    /// 公众号激活端点必须过会话认证（与 /api/* 其余路由挂同一中间件
+    /// 覆盖的 router）；未带 cookie 一律 401，且不会触达网关。
+    #[tokio::test]
+    async fn gateway_endpoints_without_cookie_return_401() {
+        let app = build_app(make_state());
+        for uri in ["/api/gateway/qrcode", "/api/gateway/activation"] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED,
+                "{uri} must require session auth"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn tools_lists_all_built_in_tools() {
         let app = build_app(make_state());

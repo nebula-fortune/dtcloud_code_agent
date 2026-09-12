@@ -241,17 +241,7 @@ fn first_working_provider(
     dtcloud_code_provider_openai::register();
     dtcloud_code_provider_claude::register();
     for entry in &config.providers {
-        let cfg = dtcloud_code_core::provider::ProviderConfig {
-            name: entry.name.clone(),
-            kind: entry.kind.clone(),
-            base_url: entry.base_url.clone(),
-            model: entry.model.clone(),
-            api_key: entry.api_key.clone(),
-            api_key_env: entry.api_key_env.clone(),
-            extra: entry.extra.clone(),
-            model_alias: entry.model_alias.clone(),
-            compat: entry.compat.clone(),
-        };
+        let cfg = dtcloud_code_core::provider::provider_config_from_entry(entry);
         if let Ok(p) = dtcloud_code_core::provider::new_provider(cfg) {
             return Some(std::sync::Arc::from(p));
         }

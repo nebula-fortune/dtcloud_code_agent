@@ -37,6 +37,11 @@ pub struct OpenAiProvider {
     api_key: String,
     /// 方言 flag（数据化 compat 表）；None = 标准 OpenAI 行为。
     compat: Option<dtcloud_code_core::provider::ModelCompat>,
+    /// 免费网关配额用的本机设备 ID（`extra["device_id"]` 透传；仅内置
+    /// 免费通道由 `core::provider::provider_config_from_entry` 注入）。
+    device_id: Option<String>,
+    /// 设备标识（`extra["device_name"]` 透传；网关管理后台认设备用）。
+    device_name: Option<String>,
     client: Client,
 }
 
@@ -69,6 +74,22 @@ impl OpenAiProvider {
             ))
         });
 
+        // 免费网关设备身份（extra 透传；普通 provider 的 extra 不含这两键，
+        // 保持 None 不注入头）。
+        let device_id = cfg
+            .extra
+            .get("device_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let device_name = cfg
+            .extra
+            .get("device_name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
         Ok(Self {
             name: cfg.name,
             model: cfg.model,
@@ -76,6 +97,8 @@ impl OpenAiProvider {
             base_url,
             api_key,
             compat,
+            device_id,
+            device_name,
             client,
         })
     }
@@ -263,12 +286,20 @@ impl Provider for OpenAiProvider {
             // 重试/退避/错误分类逻辑共享自 core::provider_retry。
             let resp =
                 dtcloud_code_core::provider_retry::send_with_retries(&self.name, &cancel, || {
-                    self.client
+                    // 免费网关配额：带本机设备身份（仅内置免费通道的 extra
+                    // 会注入这两键，见 provider_config_from_entry）。
+                    let mut req = self
+                        .client
                         .post(&url)
                         .header("Authorization", format!("Bearer {}", self.api_key))
-                        .header("Content-Type", "application/json")
-                        .json(&body)
-                        .send()
+                        .header("Content-Type", "application/json");
+                    if let Some(id) = &self.device_id {
+                        req = req.header("x-device-id", id);
+                    }
+                    if let Some(name) = &self.device_name {
+                        req = req.header("x-device-name", name);
+                    }
+                    req.json(&body).send()
                 })
                 .await?;
 
@@ -331,6 +362,8 @@ mod tests {
             api_key: "sk-test".into(),
             client: Client::new(),
             compat: None,
+            device_id: None,
+            device_name: None,
         }
     }
 
