@@ -1074,6 +1074,7 @@ dependencies = [
  "ctrlc",
  "dtcloud-code-config",
  "dtcloud-code-core",
+ "dtcloud-code-memory",
  "dtcloud-code-permission",
  "dtcloud-code-plugin",
  "dtcloud-code-provider-claude",

@@ -378,6 +378,11 @@ enum Commands {
     CheckSelf,
     /// 检查 + 下载 + in-place 替换 dtcode CLI 自身。
     /// 跨 Linux / macOS / Windows；Windows 走 self_replace，macOS/Linux 走 rename。
+    /// 管理长期记忆：consolidate（从最近会话抽取并合并）/ show（预览注入摘要）/ clear。
+    Memory {
+        /// consolidate | show | clear。
+        action: String,
+    },
     UpdateSelf {
         /// 跳过交互确认（非交互式 / CI 模式）。
         #[arg(long, short = 'y')]
@@ -732,6 +737,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Commands::New { project_type, name }) => {
             commands::new_project(&project_type, name.as_deref()).await?;
         }
+        Some(Commands::Memory { action }) => commands::memory_cmd::run(&action)?,
         Some(Commands::Init { mode, force }) => commands::init::init(mode.as_deref(), force)?,
         Some(Commands::Update {
             component,

@@ -21,6 +21,7 @@ dtcloud-code-provider-claude = { workspace = true }
 dtcloud-code-tool-builtin = { workspace = true }
 dtcloud-code-tool-codegraph = { workspace = true }
 dtcloud-code-permission = { workspace = true }
+dtcloud-code-memory = { workspace = true }
 dtcloud-code-plugin = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }
