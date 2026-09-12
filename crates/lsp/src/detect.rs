@@ -264,20 +264,36 @@ const fn hex(b: u8) -> Option<u8> {
 /// Make sure the LSP server binary is on `$PATH`. Returns the friendly
 /// [`LanguageServer`] on success, or a [`CoreError`] carrying `install_hint`.
 pub async fn require_on_path(server: &LanguageServer) -> Result<()> {
-    let which = tokio::process::Command::new("which")
-        .arg(server.command)
-        .output()
-        .await
-        .map_err(|e| {
-            CoreError::ToolError(format!("failed to check for '{}': {e}", server.command))
-        })?;
-    if !which.status.success() {
+    // 跨平台探测：Unix `which` 在 Windows 不存在（此前导致 Windows 上所有
+    // LSP server 永远报 not found——LSP-in-write 反馈环从未真正生效）。
+    // 直接扫 $PATH：无子进程、无 shell 差异，还能认 .cmd/.bat 等 Windows 形态。
+    if find_on_path(server.command).is_none() {
         return Err(CoreError::ToolError(format!(
             "LSP server '{}' not found on $PATH. Install it, e.g.:\n    {}",
             server.command, server.install_hint
         )));
     }
     Ok(())
+}
+
+/// 在 $PATH 上定位可执行文件。Windows 依次尝试 .exe/.cmd/.bat 后缀。
+#[must_use]
+pub fn find_on_path(bin: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let exts: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    for dir in std::env::split_paths(&path) {
+        for ext in exts {
+            let candidate = dir.join(format!("{bin}{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 /// Convenience: the protocol-level workspace folder for a given path.
