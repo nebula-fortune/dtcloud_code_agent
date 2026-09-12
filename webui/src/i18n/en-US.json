@@ -16,9 +16,7 @@
     "fileContext": "Please review @{{path}} ",
     "bottomPanel": "Panel tools",
     "closeBottomPanel": "Close panel",
-    "bottomPanelResize": "Resize panel",
-    "openDiff": "View changes",
-    "openReview": "Code review"
+    "bottomPanelResize": "Resize panel"
   },
   "panel": {
     "explorer": "Files",

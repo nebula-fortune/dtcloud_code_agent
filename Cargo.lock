@@ -1168,6 +1168,8 @@ dependencies = [
  "rusqlite",
  "serde",
  "serial_test",
+ "tokio",
+ "tokio-util",
  "tracing",
 ]
 
@@ -1253,6 +1255,7 @@ dependencies = [
  "chrono",
  "dtcloud-code-config",
  "dtcloud-code-core",
+ "dtcloud-code-lsp",
  "dtcloud-code-memory",
  "dtcloud-code-permission",
  "futures",

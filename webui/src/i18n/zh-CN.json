@@ -16,9 +16,7 @@
     "fileContext": "请查看文件 @{{path}} ",
     "bottomPanel": "面板工具",
     "closeBottomPanel": "关闭面板",
-    "bottomPanelResize": "调整面板高度",
-    "openDiff": "查看变更",
-    "openReview": "代码审查"
+    "bottomPanelResize": "调整面板高度"
   },
   "panel": {
     "explorer": "文件",

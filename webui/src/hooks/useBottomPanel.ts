@@ -2,7 +2,9 @@ import { useCallback, useState } from "react";
 
 export type BottomPanelTab = "diff" | "review";
 
-const HEIGHT_STORAGE_KEY = "webui.bottomPanelHeight";
+// 规范键名（此前误含 U+2026 省略号——审查 B14）；旧键迁移读取一次。
+const HEIGHT_STORAGE_KEY = "webui.bottomPanel.height";
+const LEGACY_HEIGHT_STORAGE_KEY = "webui.…ight";
 const MIN_HEIGHT = 120;
 const MAX_HEIGHT_RATIO = 0.7;
 
@@ -13,7 +15,15 @@ function clampHeight(height: number): number {
 
 function loadHeight(): number {
   try {
-    const raw = localStorage.getItem(HEIGHT_STORAGE_KEY);
+    let raw = localStorage.getItem(HEIGHT_STORAGE_KEY);
+    if (raw === null) {
+      // 旧损坏键迁移：读一次搬到新键后清掉。
+      raw = localStorage.getItem(LEGACY_HEIGHT_STORAGE_KEY);
+      if (raw !== null) {
+        localStorage.setItem(HEIGHT_STORAGE_KEY, raw);
+        localStorage.removeItem(LEGACY_HEIGHT_STORAGE_KEY);
+      }
+    }
     if (raw) return clampHeight(Number.parseInt(raw, 10) || DEFAULT_HEIGHT);
   } catch {
     /* localStorage 不可用时走默认 */

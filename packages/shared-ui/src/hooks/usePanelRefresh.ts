@@ -17,8 +17,13 @@ import { useEffect, useRef } from "react";
  * 面板内的手动刷新按钮保留不变，与该钩子互补。
  */
 const DEDUPLICATE_MS = 200;
+// 空默认值模块级常量（字面量 [] 每渲染新引用，作为 effect deps 会无限重载）。
+const EMPTY_DEPS: readonly unknown[] = [];
 
-export function usePanelRefresh(load: () => void | Promise<void>, extraDeps: readonly unknown[] = []) {
+export function usePanelRefresh(
+  load: () => void | Promise<void>,
+  extraDeps: readonly unknown[] = EMPTY_DEPS,
+) {
   const loadRef = useRef(load);
   useEffect(() => {
     loadRef.current = load;

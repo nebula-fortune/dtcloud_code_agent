@@ -22,12 +22,20 @@ export interface DiffTransport {
 interface DiffPanelProps {
   transport: DiffTransport;
   /** 聊天"查看变更"入口传入的本轮文件；空 = 全工作区视角 */
-  preferredPaths?: string[];
+  preferredPaths?: readonly string[];
   /** 本轮变更范围操作（接受本轮/撤销本轮）；desktop 传入，webui 不渲染 */
   enableTurnActions?: boolean;
 }
 
-export function DiffPanel({ transport, preferredPaths = [], enableTurnActions = false }: DiffPanelProps) {
+// 空默认值必须是模块级常量：字面量 [] 每次渲染都是新引用，
+// 会作为 usePanelRefresh 的 extraDeps 触发无限重载循环（审查 B6）。
+const EMPTY_PREFERRED_PATHS: readonly string[] = [];
+
+export function DiffPanel({
+  transport,
+  preferredPaths = EMPTY_PREFERRED_PATHS,
+  enableTurnActions = false,
+}: DiffPanelProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [changes, setChanges] = useState<GitFile[]>([]);
