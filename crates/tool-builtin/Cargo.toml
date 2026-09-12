@@ -10,6 +10,7 @@ dtcloud-code-core = { workspace = true }
 dtcloud-code-permission = { workspace = true }
 dtcloud-code-memory = { workspace = true }
 dtcloud-code-config = { workspace = true }
+dtcloud-code-lsp = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

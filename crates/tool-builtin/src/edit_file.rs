@@ -182,7 +182,9 @@ impl Tool for EditFile {
                 ))
             })?;
 
-        Ok(format!("Replaced {} occurrence(s) in {}", count, args.path))
+        let out = format!("Replaced {} occurrence(s) in {}", count, args.path);
+        // LSP-in-write：编辑成功后拉诊断，模型同轮看到编译错误自修复。
+        Ok(crate::diag_feedback::attach_diagnostics(&args.path, out).await)
     }
 }
 

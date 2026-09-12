@@ -9,6 +9,7 @@ mod browser_tool;
 mod change_dir;
 mod check_quota;
 mod code_review;
+mod diag_feedback;
 mod dtcloud_modules;
 mod dtcloud_scaffold;
 mod dtcloud_server;

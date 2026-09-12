@@ -169,12 +169,14 @@ impl Tool for ApplyPatch {
                             ))
                         })?;
                 }
-                Ok(format!(
+                let out = format!(
                     "✅ Patch applied to {}. {} lines → {} lines.",
                     args.path,
                     lines.len(),
                     new_lines.len(),
-                ))
+                );
+                // LSP-in-write：patch 成功后拉诊断。
+                Ok(crate::diag_feedback::attach_diagnostics(&args.path, out).await)
             }
             Err(e) => Err(dtcloud_code_core::error::CoreError::ToolError(format!(
                 "Patch failed: {e} No files were modified. Recovery: fix the issue above and re-apply the full patch (patches are atomic, never partially applied)."
