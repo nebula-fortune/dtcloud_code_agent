@@ -597,52 +597,16 @@ async fn file_name_search_handler(
     Ok(axum::Json(serde_json::json!({ "results": results })))
 }
 
-/// 相对路径统一为正斜杠分隔（Windows/POSIX 行为一致）。
-/// fuzzy_path_score 的 basename 拆分依赖 '/'，且该路径会作为 JSON 结果直接返回给前端。
-fn to_portable_relative(path: &std::path::Path, cwd: &std::path::Path) -> String {
-    path.strip_prefix(cwd)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
 fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
-    const MAX_SCANNED_FILES: usize = 20_000;
     const MAX_RESULTS: usize = 50;
     let query = query.to_lowercase();
+    // fs-scan-cache（omp 吸收）：清单来自目录 mtime 缓存，打字高峰不再
+    // 每键全仓递归 read_dir；失效语义见 fs_cache.rs（mtime 指纹 + TTL 兜底）。
+    let all_files = super::fs_cache::cached_project_file_paths(cwd);
     let mut scored = Vec::new();
-    let mut scanned = 0usize;
-    let mut stack = vec![cwd.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.')
-                || matches!(
-                    name.as_str(),
-                    "target" | "node_modules" | "dist" | "build" | "__pycache__" | ".venv" | "venv"
-                )
-            {
-                continue;
-            }
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            scanned += 1;
-            if scanned > MAX_SCANNED_FILES {
-                break;
-            }
-            let relative = to_portable_relative(&path, cwd);
-            if let Some(score) = fuzzy_path_score(&relative.to_lowercase(), &query) {
-                scored.push((score, relative));
-            }
-        }
-        if scanned > MAX_SCANNED_FILES {
-            break;
+    for relative in all_files {
+        if let Some(score) = fuzzy_path_score(&relative.to_lowercase(), &query) {
+            scored.push((score, relative));
         }
     }
     scored.sort_by(|a, b| {
