@@ -9,6 +9,7 @@ pub mod config_cmd;
 pub mod doctor;
 pub mod editor;
 pub mod feishu;
+pub mod fs_cache;
 pub mod init;
 pub mod login;
 pub mod models_cmd;
