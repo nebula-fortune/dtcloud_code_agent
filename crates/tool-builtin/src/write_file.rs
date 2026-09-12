@@ -98,6 +98,7 @@ impl Tool for WriteFile {
                 )));
             }
             return Ok(format!("Wrote {} bytes to {}", bytes, args.path));
+            // NB: 远程文件不接 LSP 诊断（server 在本地）。
         }
 
         // Create parent directories.
@@ -119,7 +120,9 @@ impl Tool for WriteFile {
                 ))
             })?;
 
-        Ok(format!("Wrote {} bytes to {}", bytes, args.path))
+        let out = format!("Wrote {} bytes to {}", bytes, args.path);
+        // LSP-in-write：写成功后拉诊断（新文件通常是骨架，干净则轻量确认）。
+        Ok(crate::diag_feedback::attach_diagnostics(&args.path, out).await)
     }
 }
 
