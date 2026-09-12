@@ -272,8 +272,46 @@ impl Provider for OpenAiProvider {
                 })
                 .await?;
 
+            // compat: 部分端点偶发「finish=stop 且 0 内容」的空补全（omp 坑清单
+            // empty-completion-retry）。开启时重试一次——注意此时连接必须重建，
+            // 由外层 complete() 的请求循环承担；此处流层只检测并把空结果
+            // 上抛为可重试错误信号。
+            // 实际策略：收流时若 compat.empty_completion_retry 且全流零产出，
+            // 返回 Err（provider_retry 层按 Retryable 分类自动重试）。
             let compat = self.compat.clone().unwrap_or_default();
-            streaming::stream_sse(resp, cancel, self.name.clone(), compat)
+            let mut rx =
+                streaming::stream_sse(resp, cancel.clone(), self.name.clone(), compat.clone())?;
+            if !compat.empty_completion_retry {
+                return Ok(rx);
+            }
+            // 检测空流：拉完整个流若无任何 TextDelta/ToolCall/Reasoning 且无 Err，
+            // 以 Retryable 错误终止（外层 provider_retry 重发请求）。
+            // 为不 double-buffer 大流，采用「旁路窥探」：转发所有 chunk，仅计数。
+            let (tx2, rx2) = tokio::sync::mpsc::channel(64);
+            tokio::spawn(async move {
+                let mut produced = false;
+                let mut stream_err = false;
+                while let Some(item) = rx.recv().await {
+                    match &item {
+                        Ok(dtcloud_code_core::provider::Chunk::TextDelta(_))
+                        | Ok(dtcloud_code_core::provider::Chunk::ReasoningDelta(_))
+                        | Ok(dtcloud_code_core::provider::Chunk::ToolCall(_)) => produced = true,
+                        Err(_) => stream_err = true,
+                        _ => {}
+                    }
+                    if tx2.send(item).await.is_err() {
+                        return; // consumer dropped
+                    }
+                }
+                if !produced && !stream_err {
+                    let _ = tx2
+                        .send(Err(dtcloud_code_core::error::CoreError::ProviderError(
+                            "empty completion (finish=stop, zero content); retrying".into(),
+                        )))
+                        .await;
+                }
+            });
+            Ok(rx2)
         })
     }
 }

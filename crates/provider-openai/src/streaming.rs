@@ -145,7 +145,14 @@ async fn process_sse_stream(
                             let entry = tool_call_accum.entry(idx).or_default();
 
                             if let Some(id) = &tc_delta.id {
-                                entry.id = id.clone();
+                                // compat: Mistral 系要求 tool id 恰好 9 位字母数字
+                                //（omp 坑清单 normalizeMistralToolId）——入口统一规范，
+                                // 历史回放的 id 与 tool 消息自然同形态。
+                                entry.id = if compat.tool_call_id_pad9 {
+                                    pad9_tool_id(id)
+                                } else {
+                                    id.clone()
+                                };
                             }
                             if let Some(func) = &tc_delta.function {
                                 if let Some(name) = &func.name {
@@ -269,6 +276,20 @@ struct SseUsage {
     prompt_cache_hit_tokens: u32,
 }
 
+/// Mistral 工具 id 规范化：截/补到恰好 9 位字母数字。
+/// 超长取前 9；不足补 'A'（omp 坑清单的 pad 字符）；非字母数字替换为 'A'。
+fn pad9_tool_id(id: &str) -> String {
+    let mut out: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { 'A' })
+        .take(9)
+        .collect();
+    while out.chars().count() < 9 {
+        out.push('A');
+    }
+    out
+}
+
 /// 剥离已知 chat-template 特殊 token（omp 坑清单：DeepSeek 泄漏集合）。
 /// 非贪婪全量替换；未知 token 不动（宁可泄漏不可误删正文）。
 fn strip_known_template_tokens(s: &str) -> String {
@@ -360,6 +381,18 @@ mod tests {
                 .unwrap();
         assert!(chunk.choices.is_empty());
         assert_eq!(chunk.usage.as_ref().unwrap().prompt_tokens, 10);
+    }
+
+    #[test]
+    fn pad9_normalizes_tool_ids() {
+        // Mistral：恰好 9 位字母数字——超长截断、不足补 A、非法字符替换。
+        assert_eq!(pad9_tool_id("call_ABC123"), "callAABC1");
+        assert_eq!(pad9_tool_id("short"), "shortAAAA");
+        let mixed = pad9_tool_id("a-b_c/d");
+        assert_eq!(mixed.len(), 9);
+        assert!(mixed.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert!(mixed.starts_with('a'));
+        assert_eq!(pad9_tool_id("123456789"), "123456789");
     }
 
     #[test]
