@@ -310,6 +310,21 @@ impl LspClientPool {
         }
     }
 
+    /// 优雅关闭池中全部 client（进程退出钩子用）：逐个 shutdown,
+    /// 清空 map。一次性 CLI 进程必须在退出前调用,否则 LSP 子进程
+    /// 会因 stdin 管道由池持有而存活到父进程硬退（Windows 上即泄漏）。
+    pub async fn shutdown_all(&self) {
+        let cells: Vec<_> = {
+            let mut guard = self.inner.map.lock().await;
+            guard.drain().map(|(_, slot)| slot.cell).collect()
+        };
+        for cell in cells {
+            if let Some(client) = cell.get() {
+                client.shutdown().await;
+            }
+        }
+    }
+
     /// Convenience: boot a server keyed by source file (extension-based).
     pub async fn get_or_start_for_file(&self, file_path: &str) -> Result<LspClient> {
         let server = detect::server_for_file(file_path).ok_or_else(|| {
