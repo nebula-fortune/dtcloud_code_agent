@@ -221,8 +221,6 @@ pub struct ModelCompat {
     pub drop_reasoning_effort: bool,
     /// 工具调用 id 必须恰好 9 位字母数字（Mistral 系）：构造请求前补齐/截断。
     pub tool_call_id_pad9: bool,
-    /// `finish_reason: "stop"` 但携带 tool_calls：流层提升为 toolUse 语义。
-    pub promote_stop_with_toolcalls: bool,
     /// 流式整轮为空（finish=stop 且 0 内容）：consumer 重试一次。
     pub empty_completion_retry: bool,
     /// `delta.content` 混入 chat-template token（DeepSeek 泄漏）：流层剥离。
