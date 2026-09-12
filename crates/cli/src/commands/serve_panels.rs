@@ -283,6 +283,28 @@ pub async fn git_status_handler(
     }))
 }
 
+/// repo root 缓存（B2）：`rev-parse --show-toplevel` 是子进程调用，批量操作
+/// （stage/unstage/discard ×N 文件）经 resolve_repo_path 每文件重复跑一次。
+/// serve 生命周期内仓库根不变，进程内缓存；仓库移动属极端场景（重启恢复）。
+async fn cached_repo_root(root: &Path) -> Option<std::path::PathBuf> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = guard.get(root) {
+            return Some(hit.clone());
+        }
+    }
+    let out = git_output(root, &["rev-parse", "--show-toplevel"]).await?;
+    let canonical = std::fs::canonicalize(out.trim()).ok()?;
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root.to_path_buf(), canonical.clone());
+    Some(canonical)
+}
+
 /// 解析请求中的仓库相对/绝对路径为（仓库内相对路径, 绝对路径），
 /// 拒绝仓库外路径。与 desktop 版语义一致。
 async fn resolve_repo_path(root: &Path, path: &str) -> Result<RepoPath, ApiError> {
@@ -292,16 +314,12 @@ async fn resolve_repo_path(root: &Path, path: &str) -> Result<RepoPath, ApiError
             axum::Json(serde_json::json!({ "error": "Git 路径不能为空" })),
         ));
     }
-    let repo_root = git_output(root, &["rev-parse", "--show-toplevel"])
-        .await
-        .ok_or_else(|| {
-            (
-                axum::http::StatusCode::BAD_REQUEST,
-                axum::Json(serde_json::json!({ "error": "当前目录不在 Git 仓库中" })),
-            )
-        })?;
-    let repo_root = std::fs::canonicalize(repo_root.trim())
-        .map_err(|e| git_error("解析 Git 仓库根目录失败", e))?;
+    let repo_root = cached_repo_root(root).await.ok_or_else(|| {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": "当前目录不在 Git 仓库中" })),
+        )
+    })?;
     let requested = std::path::Path::new(path);
     let candidate = if requested.is_absolute() {
         requested.to_path_buf()

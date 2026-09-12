@@ -43,6 +43,9 @@ export function DiffPanel({
   const [diff, setDiff] = useState("");
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
+  // B5：stage/discard 后当前文件的 diff 语义已变（工作区→暂存区），但
+  // selectedFile 不变导致 diff effect 不重跑——版本号递增强制重拉。
+  const [diffVersion, setDiffVersion] = useState(0);
   const [operating, setOperating] = useState(false);
   // load 与单文件 diff 各自独立防竞态：快速切换文件/刷新时旧慢响应不得覆盖新状态
   const loadReq = useLatestRequest();
@@ -95,7 +98,7 @@ export function DiffPanel({
       .finally(() => {
         if (diffReq.isCurrent(seq)) setDiffLoading(false);
       });
-  }, [selectedFile, diffReq, transport]);
+  }, [selectedFile, diffVersion, diffReq, transport]);
 
   const scopeChanges = preferredPaths.length > 0
     ? changes.filter((file) => preferredPaths.includes(file.path))
@@ -107,6 +110,7 @@ export function DiffPanel({
     try {
       await transport.stage(paths);
       toast(t("diff.accepted", { count: paths.length }), "success");
+      setDiffVersion((v) => v + 1);
       await load();
     } catch (e) {
       toast(errorMessage(e, t("error.operationFailed")), "error");
@@ -135,6 +139,7 @@ export function DiffPanel({
         restored: result.restored.length,
         deleted: result.deleted_untracked.length,
       }), "success");
+      setDiffVersion((v) => v + 1);
       await load();
     } catch (e) {
       toast(errorMessage(e, t("error.operationFailed")), "error");

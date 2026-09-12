@@ -23,6 +23,7 @@ mod memory_tools;
 mod move_file;
 mod open_file;
 pub mod output_clean;
+pub use diag_feedback::shutdown_lsp_pool;
 mod plan_exit;
 mod read_file;
 pub mod read_image;

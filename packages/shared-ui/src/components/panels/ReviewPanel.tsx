@@ -25,6 +25,33 @@ export function ReviewPanel({ transport, paths = [] }: ReviewPanelProps) {
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const cleanupRef = useRef<(() => void) | null>(null);
+  // B3：SSE chunk 合帧缓冲——逐 chunk setState 全量复制+每 token 重渲染；
+  // 缓冲到 ref，rAF（无 rAF 环境退化 setTimeout 16ms）合帧 flush。
+  const pendingChunkRef = useRef("");
+  const flushHandleRef = useRef<number | null>(null);
+  const flushChunk = () => {
+    flushHandleRef.current = null;
+    const chunk = pendingChunkRef.current;
+    if (!chunk) return;
+    pendingChunkRef.current = "";
+    setResult((prev) => prev + chunk);
+  };
+  const scheduleFlush = () => {
+    if (flushHandleRef.current !== null) return;
+    flushHandleRef.current =
+      typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(flushChunk)
+        : (setTimeout(flushChunk, 16) as unknown as number);
+  };
+  const cancelFlush = () => {
+    if (flushHandleRef.current === null) return;
+    if (typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(flushHandleRef.current);
+    } else {
+      clearTimeout(flushHandleRef.current);
+    }
+    flushHandleRef.current = null;
+  };
   // start() 是异步的：await 期间卸载时 cleanupRef 尚为 null，
   // 卸载清理拿不到它——用 disposedRef 在 start resolve 后补做清理。
   const disposedRef = useRef(false);
@@ -34,6 +61,8 @@ export function ReviewPanel({ transport, paths = [] }: ReviewPanelProps) {
   useEffect(() => {
     return () => {
       disposedRef.current = true;
+      cancelFlush();
+      flushChunk(); // 残余缓冲落地（组件已卸载，setState 为 no-op 安全）
       cleanupRef.current?.();
     };
   }, []);
@@ -42,6 +71,8 @@ export function ReviewPanel({ transport, paths = [] }: ReviewPanelProps) {
     // 进入前先清掉上一次未结算的监听器，避免重试时旧 handler 残留导致结果重复拼接
     cleanupRef.current?.();
     cleanupRef.current = null;
+    cancelFlush();
+    flushChunk();
     setRunning(true);
     setResult("");
     setError("");
@@ -53,13 +84,18 @@ export function ReviewPanel({ transport, paths = [] }: ReviewPanelProps) {
       const cleanup = await transportRef.current.start(paths, (event) => {
         switch (event.event_type) {
           case "chunk":
-            setResult((prev) => prev + event.data);
+            pendingChunkRef.current += event.data;
+            scheduleFlush();
             break;
           case "done":
+            cancelFlush();
+            flushChunk();
             setRunning(false);
             settleCleanup();
             break;
           case "error":
+            cancelFlush();
+            flushChunk();
             setError(event.data);
             setRunning(false);
             settleCleanup();
