@@ -181,6 +181,11 @@ pub async fn chat(
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
+    // 长期记忆注入（G1）：MEMORY 摘要 + 最近条目拼进 system 上下文。
+    if let Some(mem_ctx) = super::memory_injection_block() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&mem_ctx);
+    }
     let vision_notice = super::build_vision_notice(&config, &provider_entry);
     if !vision_notice.is_empty() {
         system_prompt.push_str("\n\n");
@@ -262,6 +267,11 @@ pub async fn chat_tui(
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
+    // 长期记忆注入（G1）：MEMORY 摘要 + 最近条目拼进 system 上下文。
+    if let Some(mem_ctx) = super::memory_injection_block() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&mem_ctx);
+    }
     // Inject the vision-capability notice (mimo `system.ts` parity).
     let vision_notice = super::build_vision_notice(&config, &provider_entry);
     if !vision_notice.is_empty() {

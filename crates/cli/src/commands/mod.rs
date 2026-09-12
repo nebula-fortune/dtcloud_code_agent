@@ -12,7 +12,15 @@ pub mod feishu;
 pub mod fs_cache;
 pub mod init;
 pub mod login;
+pub mod memory_cmd;
 pub mod models_cmd;
+
+/// 长期记忆注入块（G1 接线）：MEMORY 摘要 + 最近条目。
+/// 无记忆返回 None；读失败静默 None（记忆是增强，不阻塞启动）。
+pub fn memory_injection_block() -> Option<String> {
+    let mem = dtcloud_code_memory::Memory::load();
+    dtcloud_code_memory::consolidate::injection_summary(&mem)
+}
 pub mod plugin;
 pub mod plugin_tools;
 mod prompts;
