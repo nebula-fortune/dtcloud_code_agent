@@ -22,15 +22,27 @@ function diffLineClass(line: string): string {
  * unified diff 按行着色渲染（+ 绿 / - 红 / @@ 主题色），Diff 面板与 Git 面板展开块共用。
  * 字号、内边距、最大高度由调用方通过 className 决定。
  */
+/** 渲染行数上限（B4）：lockfile 级 diff 全量渲染数千 DOM 节点；
+ * 2000 行后截断——视觉上限（max-h）只是裁剪，DOM 仍全量。 */
+const MAX_RENDER_LINES = 2000;
+
 export function DiffText({ text, empty, className = "", wrap = false }: DiffTextProps) {
   if (!text) return <>{empty ?? null}</>;
+  const allLines = text.split("\n");
+  const truncated = allLines.length > MAX_RENDER_LINES;
+  const lines = truncated ? allLines.slice(0, MAX_RENDER_LINES) : allLines;
   return (
     <pre
       className={`overflow-auto ${wrap ? "whitespace-pre-wrap" : "whitespace-pre"} font-mono leading-relaxed text-content-2 ${className}`}
     >
-      {text.split("\n").map((line, i) => (
+      {lines.map((line, i) => (
         <div key={`${i}:${line.slice(0, 16)}`} className={diffLineClass(line)}>{line || " "}</div>
       ))}
+      {truncated && (
+        <div className="text-muted italic">
+          … {allLines.length - MAX_RENDER_LINES} more lines (open the file for the full diff)
+        </div>
+      )}
     </pre>
   );
 }

@@ -128,18 +128,29 @@ pub struct GitFile {
 pub struct GitStatus {
     pub files: Vec<GitFile>,
     pub current_diff: String,
+    /// B12：git 失败原因（"不在 git 仓库"/权限等）——此前静默空态，
+    /// 前端无法区分"干净"与"坏了"。空串 = 正常。
+    #[serde(default)]
+    pub warning: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct GitDiscardResult {
     pub restored: Vec<String>,
     pub deleted_untracked: Vec<String>,
+    /// B10：逐文件失败清单（路径+原因）；部分成功不再被整单错误吞掉。
+    #[serde(default)]
+    pub failed: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
 struct RepoPath {
+    /// 相对仓库根的 pathspec（git 命令必须以仓库根为 cwd，B9）。
     relative: String,
     absolute: PathBuf,
+    /// 仓库根——B9：此前 git 子进程以 workspace root 为 cwd，而 relative
+    /// 按仓库根计算；root 是仓库子目录时 pathspec 全部错位。
+    repo_root: PathBuf,
 }
 
 /// 构造以 `root` 为 cwd 的只读 git 命令：设 GIT_OPTIONAL_LOCKS=0，让
@@ -220,8 +231,12 @@ pub async fn git_info_handler(
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<axum::Json<serde_json::Value>, ApiError> {
     let root = resolve_workspace_root(query.get("root").map(String::as_str))?;
-    let branch = git_output(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
+    // B12：branch 拉不到 = 不在 git 仓库 / git 坏了——给前端可见原因而非空态。
+    let branch_output = git_output(&root, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
+    let warning = branch_output
+        .is_none()
+        .then(|| "not a git repository".to_string());
+    let branch = branch_output
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     let log = git_output(
@@ -246,9 +261,11 @@ pub async fn git_info_handler(
             }
         })
         .collect();
-    Ok(axum::Json(
-        serde_json::json!({ "branch": branch, "commits": commits }),
-    ))
+    Ok(axum::Json(serde_json::json!({
+        "branch": branch,
+        "commits": commits,
+        "warning": warning.unwrap_or_default(),
+    })))
 }
 
 /// GET /api/git/status[?root=...]
@@ -266,6 +283,7 @@ pub async fn git_status_handler(
         return Ok(axum::Json(GitStatus {
             files: Vec::new(),
             current_diff: String::new(),
+            warning: git_failure(&output.stderr).1.to_string(),
         }));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -280,6 +298,7 @@ pub async fn git_status_handler(
     Ok(axum::Json(GitStatus {
         files,
         current_diff: diff,
+        warning: String::new(),
     }))
 }
 
@@ -364,6 +383,7 @@ async fn resolve_repo_path(root: &Path, path: &str) -> Result<RepoPath, ApiError
     Ok(RepoPath {
         relative,
         absolute: resolved,
+        repo_root,
     })
 }
 
@@ -381,8 +401,10 @@ fn join_file_diffs(unstaged: &str, staged: &str) -> String {
 async fn git_diff_data(root: &Path, path: &str) -> Result<String, ApiError> {
     let repo_path = resolve_repo_path(root, path).await?;
     let relative = repo_path.relative.clone();
+    // B9：pathspec 相对仓库根，git 子进程必须 cd 到仓库根。
+    let git_cwd = std::sync::Arc::new(repo_path.repo_root.clone());
 
-    let unstaged = git_readonly_at(root)
+    let unstaged = git_readonly_at(&git_cwd)
         .args(["diff", "--", &relative])
         .output()
         .await
@@ -390,7 +412,7 @@ async fn git_diff_data(root: &Path, path: &str) -> Result<String, ApiError> {
     if !unstaged.status.success() {
         return Err(git_failure(&unstaged.stderr));
     }
-    let staged = git_readonly_at(root)
+    let staged = git_readonly_at(&git_cwd)
         .args(["diff", "--cached", "--", &relative])
         .output()
         .await
@@ -407,13 +429,13 @@ async fn git_diff_data(root: &Path, path: &str) -> Result<String, ApiError> {
 
     // `git diff` 不展示未跟踪文件；用 no-index 生成与 /dev/null 的新增差异。
     // no-index 在“存在差异”时退出码为 1，这是成功结果而不是错误。
-    let tracked = git_readonly_at(root)
+    let tracked = git_readonly_at(&git_cwd)
         .args(["ls-files", "--error-unmatch", "--", &relative])
         .output()
         .await
         .map_err(|e| git_error("git ls-files 失败", e))?;
     if !tracked.status.success() && repo_path.absolute.is_file() {
-        let untracked = git_readonly_at(root)
+        let untracked = git_readonly_at(&git_cwd)
             .args(["diff", "--no-index", "--", "/dev/null"])
             .arg(&repo_path.absolute)
             .output()
@@ -485,7 +507,10 @@ pub async fn git_stage_handler(
     let root = resolve_workspace_root(root_of(&body.root, &query))?;
     let paths = resolve_git_paths(&root, &body.paths).await?;
     let mut command = tokio::process::Command::new("git");
-    command.current_dir(&root).args(["add", "-A", "--"]);
+    // B9：pathspec 相对仓库根；root 可能是仓库子目录，必须 cd 仓库根。
+    command
+        .current_dir(&paths[0].repo_root)
+        .args(["add", "-A", "--"]);
     command.args(paths.iter().map(|p| &p.relative));
     let output = command
         .output()
@@ -507,7 +532,7 @@ pub async fn git_unstage_handler(
     let paths = resolve_git_paths(&root, &body.paths).await?;
     let mut command = tokio::process::Command::new("git");
     command
-        .current_dir(&root)
+        .current_dir(&paths[0].repo_root)
         .args(["restore", "--staged", "--"]);
     command.args(paths.iter().map(|p| &p.relative));
     let output = command
@@ -556,9 +581,17 @@ pub async fn git_discard_handler(
     let mut result = GitDiscardResult {
         restored: Vec::new(),
         deleted_untracked: Vec::new(),
+        // B10：逐文件 continue-on-error——中途失败不再整单报错丢失已生效部分。
+        failed: Vec::new(),
     };
+    // B9：discard 的 git 子进程同 stage/unstage——cd 仓库根。
+    // （states 由 resolve_git_paths 的产物派生，仓库根一致，取首条。）
+    let repo_root = states
+        .first()
+        .map(|(p, _)| p.repo_root.clone())
+        .unwrap_or_else(|| root.to_path_buf());
     for (path, status) in states {
-        let relative = path.relative;
+        let relative = path.relative.clone();
         if status.starts_with("??") || status.starts_with('A') {
             if path.absolute.is_dir() {
                 return Err((
@@ -570,13 +603,25 @@ pub async fn git_discard_handler(
             }
             if status.starts_with('A') {
                 let output = tokio::process::Command::new("git")
-                    .current_dir(&root)
+                    .current_dir(&repo_root)
                     .args(["rm", "--cached", "-f", "--", &relative])
                     .output()
-                    .await
-                    .map_err(|e| git_error("git rm --cached 失败", format!("{relative}: {e}")))?;
-                if !output.status.success() {
-                    return Err(git_failure(&output.stderr));
+                    .await;
+                match output {
+                    Ok(o) if o.status.success() => {}
+                    Ok(o) => {
+                        // B10：记录失败继续下一个，不整单报错。
+                        result
+                            .failed
+                            .push((relative.clone(), git_failure(&o.stderr).1.to_string()));
+                        continue;
+                    }
+                    Err(e) => {
+                        result
+                            .failed
+                            .push((relative.clone(), format!("git rm --cached: {e}")));
+                        continue;
+                    }
                 }
             }
             if path.absolute.is_file() {
@@ -594,7 +639,7 @@ pub async fn git_discard_handler(
             continue;
         }
         let output = tokio::process::Command::new("git")
-            .current_dir(&root)
+            .current_dir(&repo_root)
             .args([
                 "restore",
                 "--source=HEAD",
@@ -604,12 +649,14 @@ pub async fn git_discard_handler(
                 &relative,
             ])
             .output()
-            .await
-            .map_err(|e| git_error("git restore 失败", format!("{relative}: {e}")))?;
-        if !output.status.success() {
-            return Err(git_failure(&output.stderr));
+            .await;
+        match output {
+            Ok(o) if o.status.success() => result.restored.push(relative),
+            Ok(o) => result
+                .failed
+                .push((relative, git_failure(&o.stderr).1.to_string())),
+            Err(e) => result.failed.push((relative, format!("git restore: {e}"))),
         }
-        result.restored.push(relative);
     }
     Ok(axum::Json(result))
 }
