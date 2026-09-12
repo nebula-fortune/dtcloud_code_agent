@@ -80,6 +80,13 @@ impl Tool for ReadFile {
 
         let offset = args.offset.unwrap_or(1).max(1) - 1; // convert 1-based to 0-based
 
+        // URL scheme（omp 吸收）：artifact://<file> 读回截断找回的全文。
+        // 文件由 truncate::save_artifact 受控生成（分钟序列_计数_工具.log），
+        // 这里白名单校验文件名形态，防路径穿越。
+        if let Some(name) = args.path.strip_prefix("artifact://") {
+            return read_artifact(name, offset, args.limit).await;
+        }
+
         // 档B remote workspace: route the read over SSH. `cat` streams the
         // file to stdout; we reuse the local line-number rendering afterward
         // so offset/limit keep working and the LLM-facing shape is unchanged.
@@ -160,6 +167,63 @@ impl Tool for ReadFile {
     }
 }
 
+/// 解析 artifact:// 引用：读回 truncate 落盘的全文。文件名白名单
+/// `[0-9a-f]+_[0-9a-f]{3}_[A-Za-z0-9_-]+\.log`（save_artifact 的生成形态），
+/// 目录固定为 managed-output 基底下的 truncated/，拒绝任何穿越。
+async fn read_artifact(
+    name: &str,
+    offset: usize,
+    limit: Option<usize>,
+) -> dtcloud_code_core::error::Result<String> {
+    let valid = {
+        let ok_hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
+        let mut parts = name.splitn(3, '_');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(a), Some(b), Some(rest)) => {
+                let (tool, ext): (&str, &str) = rest.split_once('.').unwrap_or_default();
+                ok_hex(a)
+                    && b.len() == 3
+                    && b.chars().all(|c| c.is_ascii_hexdigit())
+                    && !tool.is_empty()
+                    && tool
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    && ext == "log"
+            }
+            _ => false,
+        }
+    };
+    if !valid {
+        return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
+            "invalid artifact reference '{name}': expected <hex>_<hex3>_<tool>.log form (e.g. 18f_00a_bash.log)"
+        )));
+    }
+    let dir = artifact_base_dir();
+    let path = dir.join(name);
+    let content = tokio::fs::read_to_string(&path).await.map_err(|e| {
+        dtcloud_code_core::error::CoreError::ToolError(format!(
+            "artifact '{name}' not found under truncated outputs dir: {e}",
+        ))
+    })?;
+    let lines: Vec<&str> = content.lines().collect();
+    let selected: Vec<String> = lines
+        .iter()
+        .skip(offset)
+        .take(limit.unwrap_or(lines.len()))
+        .enumerate()
+        .map(|(i, line)| format!("{:>6}\t{}", offset + i + 1, line))
+        .collect();
+    Ok(selected.join("\n"))
+}
+
+/// artifact 基底目录：与 truncate 落盘一致（outputs/truncated，相对路径
+/// 解析到数据目录）。core 侧私有函数的镜像值——两端改动需同步。
+fn artifact_base_dir() -> std::path::PathBuf {
+    dtcloud_code_core::util::dtcloud_data_dir_or_temp()
+        .join("outputs")
+        .join("truncated")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +244,53 @@ mod tests {
         path.push(format!("dtcloud-read-{}-{}", std::process::id(), name));
         tokio::fs::write(&path, content).await.unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn artifact_scheme_round_trips_truncated_output() {
+        // 造一个合法命名的 artifact 文件（模拟 truncate::save_artifact 产物）。
+        let dir = artifact_base_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!(
+            "{:x}_00a_readfile_test.log",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                / 60
+        );
+        std::fs::write(dir.join(&name), "full line 1\nfull line 2\nfull line 3\n").unwrap();
+
+        let out = ReadFile::new()
+            .execute(serde_json::json!({ "path": format!("artifact://{name}") }))
+            .await
+            .unwrap();
+        assert!(out.contains("full line 1"), "got: {out}");
+        assert!(out.contains("full line 3"));
+        // 行号渲染与普通文件一致（不含 content-tag——artifact 是已定稿内容）。
+        assert!(!out.contains("[content-tag:"));
+        let _ = std::fs::remove_file(dir.join(&name));
+    }
+
+    #[tokio::test]
+    async fn artifact_scheme_rejects_traversal_and_bad_names() {
+        // 路径穿越与非法形态一律拒绝，不触盘。
+        for bad in [
+            "../../etc/passwd",
+            "18f_00a_..log",
+            "18f_00aB_bash.log",
+            "18f_0a_bash.log",
+            "no_ext_here",
+        ] {
+            let err = ReadFile::new()
+                .execute(serde_json::json!({ "path": format!("artifact://{bad}") }))
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("invalid artifact reference"),
+                "bad={bad} got={err}"
+            );
+        }
     }
 
     #[tokio::test]
