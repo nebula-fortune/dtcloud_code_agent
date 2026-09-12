@@ -286,10 +286,21 @@ pub async fn summarize_folded(
 /// Messages appended by concurrent writers after
 /// [`CompactionPlan::partition_len`] are preserved verbatim after the digest,
 /// so the lock-free summarize window never causes data loss.
-pub fn apply_plan(session: &mut Session, plan: &CompactionPlan, summary: String) -> u32 {
+pub fn apply_plan(
+    session: &mut Session,
+    plan: &CompactionPlan,
+    summary: String,
+    session_id: Option<&str>,
+) -> u32 {
+    // journal 化（omp 吸收）：digest 带轻量锚点（折叠数/分区边界），
+    // 事件全量记录到 SQLite——压缩从「破坏性改写」变为「可审计的投影」。
     let digest = Message {
         role: Role::Assistant,
-        content: format!("[Compacted] {summary}"),
+        content: format!(
+            "[Compacted folded={} boundary={}] {summary}",
+            plan.to_fold.len(),
+            plan.partition_len
+        ),
         tool_calls: Vec::new(),
         tool_call_id: None,
         is_error: None,
@@ -304,6 +315,19 @@ pub fn apply_plan(session: &mut Session, plan: &CompactionPlan, summary: String)
         final_msgs.extend(tail.iter().cloned());
     }
     *session = Session::from_messages(final_msgs);
+
+    // journal：压缩事件落 SQLite（best-effort——审计增强，不阻塞主路径）。
+    if let Some(sid) = session_id {
+        if let Err(e) = crate::session_store::record_compaction_event(
+            sid,
+            plan.to_fold.len(),
+            plan.partition_len,
+            plan.kept.len(),
+            &summary,
+        ) {
+            tracing::warn!(error = %e, "compaction event journal write failed (non-fatal)");
+        }
+    }
 
     let folded_count = plan.to_fold.len() as u32;
     tracing::info!(folded = folded_count, "compaction complete");
@@ -326,7 +350,7 @@ pub async fn compact_with_session_id(
         return Ok(0);
     };
     let summary = summarize_folded(&plan, provider, cancel).await?;
-    Ok(apply_plan(session, &plan, summary))
+    Ok(apply_plan(session, &plan, summary, session_id))
 }
 
 /// Check if an assistant message is a digest from prior compaction.
@@ -496,14 +520,14 @@ mod lock_split_tests {
         session.messages_mut().push(Message::user("concurrent-1"));
         session.messages_mut().push(Message::user("concurrent-2"));
 
-        let folded = apply_plan(&mut session, &plan, "SUM".to_string());
+        let folded = apply_plan(&mut session, &plan, "SUM".to_string(), None);
         assert_eq!(folded, 2);
 
         let msgs = session.messages();
         // The digest replaces the folded prefix…
         let digest_idx = msgs
             .iter()
-            .position(|m| m.content == "[Compacted] SUM")
+            .position(|m| m.content.starts_with("[Compacted") && m.content.ends_with("SUM"))
             .expect("digest present");
         // …and the two concurrently-appended messages survive, in order,
         // after it. This is the key invariant: dropping the lock during the

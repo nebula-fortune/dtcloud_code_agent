@@ -163,6 +163,60 @@ pub fn session_exists(id: &str) -> std::io::Result<bool> {
 /// Load all archived (compacted-out) messages for a session, oldest first.
 /// Mirrors `load_session` but reads from `archived_messages`. Useful for
 /// auditing what was dropped during compaction.
+/// 单条压缩事件（journal 化的审计/回放锚点）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CompactionEvent {
+    pub id: i64,
+    pub session_id: String,
+    pub folded_count: i64,
+    pub partition_len: i64,
+    pub kept_count: i64,
+    pub summary: String,
+    pub created_at: String,
+}
+
+/// 记录一次压缩事件（apply_plan 成功后调用；best-effort，失败只告警）。
+pub fn record_compaction_event(
+    session_id: &str,
+    folded_count: usize,
+    partition_len: usize,
+    kept_count: usize,
+    summary: &str,
+) -> std::io::Result<()> {
+    super::schema::with_db(|conn| {
+        conn.execute(
+            "INSERT INTO compaction_events (session_id, folded_count, partition_len, kept_count, summary)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![session_id, folded_count, partition_len, kept_count, summary],
+        )
+        .map(|_| ())
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+/// 查询某会话的全部压缩事件（时间正序）。
+pub fn list_compaction_events(session_id: &str) -> std::io::Result<Vec<CompactionEvent>> {
+    super::schema::with_db(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT id, session_id, folded_count, partition_len, kept_count, summary, created_at
+             FROM compaction_events WHERE session_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![session_id], |row| {
+            Ok(CompactionEvent {
+                id: row.get(0)?,
+                session_id: row.get(1)?,
+                folded_count: row.get(2)?,
+                partition_len: row.get(3)?,
+                kept_count: row.get(4)?,
+                summary: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        rows.collect()
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))
+}
+
 pub fn load_archived(session_id: &str) -> std::io::Result<Vec<Message>> {
     with_db(|conn| {
         let mut stmt = conn.prepare(

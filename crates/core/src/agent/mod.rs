@@ -907,7 +907,12 @@ impl Agent {
         plan: &crate::compaction::CompactionPlan,
         summary: String,
     ) -> u32 {
-        crate::compaction::apply_plan(&mut self.session, plan, summary)
+        let sid = if self.config.session_id.is_empty() {
+            None
+        } else {
+            Some(self.config.session_id.as_str())
+        };
+        crate::compaction::apply_plan(&mut self.session, plan, summary, sid)
     }
 
     /// Approximate context usage for the `/context` slash command.

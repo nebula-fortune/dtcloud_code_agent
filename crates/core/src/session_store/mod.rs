@@ -16,9 +16,9 @@ pub use persistence::{
     resume_note, set_session_title,
 };
 pub use query::{
-    earliest_session_epoch, last_session_epoch_for_prefix, list_sessions, load_archived,
-    load_last_session, load_session, load_session_with_seq, save_last_session, session_exists,
-    SessionInfo, StoredMessage,
+    earliest_session_epoch, last_session_epoch_for_prefix, list_compaction_events, list_sessions,
+    load_archived, load_last_session, load_session, load_session_with_seq, record_compaction_event,
+    save_last_session, session_exists, CompactionEvent, SessionInfo, StoredMessage,
 };
 
 #[cfg(test)]
