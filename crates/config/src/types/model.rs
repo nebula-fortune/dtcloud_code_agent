@@ -225,6 +225,9 @@ pub struct ModelCompat {
     pub empty_completion_retry: bool,
     /// `delta.content` 混入 chat-template token（DeepSeek 泄漏）：流层剥离。
     pub strip_template_tokens: bool,
+    /// 思考模型把 <think>…</think> 泄漏进正文通道（GLM/DeepSeek-R1/Qwen
+    /// 常见）：流层扫描改道 ReasoningDelta，正文不再混推理文本。
+    pub inband_thinking_heal: bool,
 }
 
 impl ModelCompat {

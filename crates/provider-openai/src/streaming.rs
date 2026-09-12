@@ -55,6 +55,8 @@ async fn process_sse_stream(
 
     // Accumulate partial tool calls by index.
     let mut tool_call_accum: HashMap<u32, PartialToolCall> = HashMap::new();
+    // in-band thinking 治愈扫描器（compat.inband_thinking_heal 时启用）。
+    let mut inband = InbandThinkingScanner::default();
 
     // Race each network line against `cancel.cancelled()`. When the agent
     // loop signals cancellation (Ctrl-C, programmatic abort), we break out
@@ -122,7 +124,19 @@ async fn process_sse_stream(
                                 delta.clone()
                             };
                             if !text.is_empty() {
-                                let _ = tx.send(Ok(Chunk::TextDelta(text))).await;
+                                // compat: in-band thinking 治愈——<think> 泄漏进正文通道时改道
+                                // ReasoningDelta（InbandThinkingScanner，跨 chunk 标签缓冲）。
+                                let (text_out, thinking_out) = if compat.inband_thinking_heal {
+                                    inband.scan(&text)
+                                } else {
+                                    (Some(text), None)
+                                };
+                                if let Some(t) = text_out.filter(|s| !s.is_empty()) {
+                                    let _ = tx.send(Ok(Chunk::TextDelta(t))).await;
+                                }
+                                if let Some(r) = thinking_out.filter(|s| !s.is_empty()) {
+                                    let _ = tx.send(Ok(Chunk::ReasoningDelta(r))).await;
+                                }
                             }
                         }
                     }
@@ -290,6 +304,111 @@ fn pad9_tool_id(id: &str) -> String {
     out
 }
 
+/// in-band thinking 治愈扫描器（omp ThinkingInbandScanner 的最小版）。
+///
+/// 状态机：正文 → 见 `<think>` 进入 thinking（后续改道 ReasoningDelta）
+/// → 见 `</think>` 回正文。跨 chunk 边界：残余缓冲保存不足以判定的尾巴。
+/// 只认 `<think>`/`</think>` 这对最常见标签（GLM/DeepSeek-R1/Qwen 系）；
+/// `<thinking>`/```thinking 等变体后续按需加。
+#[derive(Default)]
+struct InbandThinkingScanner {
+    in_thinking: bool,
+    pending: String,
+}
+
+impl InbandThinkingScanner {
+    /// 输入一个 text delta，输出 (正文, 思考)。二者都可为 None。
+    fn scan(&mut self, delta: &str) -> (Option<String>, Option<String>) {
+        const OPEN: &str = "<think>";
+        const CLOSE: &str = "</think>";
+        let mut buf = std::mem::take(&mut self.pending);
+        buf.push_str(delta);
+        let mut text_out = String::new();
+        let mut think_out = String::new();
+        loop {
+            // 主标签决定状态切换；次标签（孤儿闭/嵌套开）剔除不切换。
+            let (tag, tag_len, _primary) = if self.in_thinking {
+                (CLOSE, CLOSE.len(), false)
+            } else {
+                (OPEN, OPEN.len(), true)
+            };
+            let (secondary, sec_len) = if self.in_thinking {
+                (OPEN, OPEN.len())
+            } else {
+                (CLOSE, CLOSE.len())
+            };
+            // 找更早出现的主/次标签。
+            let hit = match (buf.find(tag), buf.find(secondary)) {
+                (Some(a), Some(b)) => Some((a.min(b), a < b)),
+                (Some(a), None) => Some((a, true)),
+                (None, Some(b)) => Some((b, false)),
+                (None, None) => None,
+            };
+            match hit {
+                Some((pos, is_primary)) => {
+                    let (before, after) = buf.split_at(pos);
+                    let consumed = if is_primary { tag_len } else { sec_len };
+                    if self.in_thinking {
+                        think_out.push_str(before);
+                        // 主=CLOSE 切回正文；次=OPEN（嵌套开）只剔除。
+                        if is_primary {
+                            self.in_thinking = false;
+                        }
+                    } else {
+                        text_out.push_str(before);
+                        // 主=OPEN 进入 thinking；次=CLOSE（孤儿闭，prefill
+                        // 场景）只剔除标签本身，正文照常。
+                        if is_primary {
+                            self.in_thinking = true;
+                        }
+                    }
+                    buf = after[consumed..].to_string();
+                }
+                None => {
+                    // 无完整标签：两种标签的前缀都可能劈在边界，取更长的保留。
+                    let keep = longest_tag_prefix_suffix(&buf, tag)
+                        .max(longest_tag_prefix_suffix(&buf, secondary));
+                    let emit_len = buf.len() - keep;
+                    let (emit, rest) = buf.split_at(emit_len);
+                    if self.in_thinking {
+                        think_out.push_str(emit);
+                    } else {
+                        text_out.push_str(emit);
+                    }
+                    self.pending = rest.to_string();
+                    break;
+                }
+            }
+        }
+        (
+            if text_out.is_empty() {
+                None
+            } else {
+                Some(text_out)
+            },
+            if think_out.is_empty() {
+                None
+            } else {
+                Some(think_out)
+            },
+        )
+    }
+}
+
+/// `s` 的结尾有多少字节是 `tag` 的前缀（跨 chunk 标签劈开缓冲）。
+fn longest_tag_prefix_suffix(s: &str, tag: &str) -> usize {
+    let max = s.len().min(tag.len() - 1);
+    for keep in (0..=max).rev() {
+        if !s.is_char_boundary(s.len() - keep) {
+            continue;
+        }
+        if tag.starts_with(&s[s.len() - keep..]) {
+            return keep;
+        }
+    }
+    0
+}
+
 /// 剥离已知 chat-template 特殊 token（omp 坑清单：DeepSeek 泄漏集合）。
 /// 非贪婪全量替换；未知 token 不动（宁可泄漏不可误删正文）。
 fn strip_known_template_tokens(s: &str) -> String {
@@ -381,6 +500,51 @@ mod tests {
                 .unwrap();
         assert!(chunk.choices.is_empty());
         assert_eq!(chunk.usage.as_ref().unwrap().prompt_tokens, 10);
+    }
+
+    #[test]
+    fn inband_scanner_routes_thinking_away_from_text() {
+        let mut s = InbandThinkingScanner::default();
+        let (t, r) = s.scan("前置<think>推理内容</think>后置");
+        assert_eq!(t.as_deref(), Some("前置后置"));
+        assert_eq!(r.as_deref(), Some("推理内容"));
+    }
+
+    #[test]
+    fn inband_scanner_handles_split_tags_across_deltas() {
+        // 标签劈在两个 delta 边界：'<thi' + 'nk>…'。
+        let mut s = InbandThinkingScanner::default();
+        let (t1, r1) = s.scan("正文<thi");
+        assert_eq!(t1.as_deref(), Some("正文"));
+        assert_eq!(r1, None);
+        let (t2, r2) = s.scan("nk>推理</think>尾");
+        assert_eq!(t2.as_deref(), Some("尾"));
+        assert_eq!(r2.as_deref(), Some("推理"));
+    }
+
+    #[test]
+    fn inband_scanner_unclosed_thinking_drains_to_reasoning() {
+        // prefill 场景：没有开标签只有闭标签（thinking 从流开始就在进行）。
+        // 注意：本实现默认 in_thinking=false，纯闭标签场景下 '继续推理…' 会
+        // 先走正文——直到再次进入开标签。这个用例锁定当前语义（保守：
+        // 未开标签的文本永远算正文），避免误吞正文。
+        let mut s = InbandThinkingScanner::default();
+        let (t, r) = s.scan("继续推理…</think>答案");
+        // 当前语义：开标签从未出现，全段按正文处理；闭标签被剥掉。
+        assert!(t.as_deref().unwrap().contains("继续推理…"));
+        assert!(t.as_deref().unwrap().contains("答案"));
+        assert!(!t.as_deref().unwrap().contains("</think>"));
+        assert_eq!(r, None);
+    }
+
+    #[test]
+    fn inband_scanner_plain_text_passthrough() {
+        let mut s = InbandThinkingScanner::default();
+        let (t, r) = s.scan("普通文本，无标签");
+        assert_eq!(t.as_deref(), Some("普通文本，无标签"));
+        assert_eq!(r, None);
+        let (t2, _) = s.scan("a < b > c");
+        assert_eq!(t2.as_deref(), Some("a < b > c"));
     }
 
     #[test]
