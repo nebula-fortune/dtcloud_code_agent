@@ -29,6 +29,10 @@ pub async fn run_tui(cfg: TuiConfig) -> anyhow::Result<()> {
     runtime.trigger_auto_distill().await;
     runtime.run().await?;
 
+    // LSP 池收口：退出前优雅关全部 server 子进程（防泄漏——池持有 stdin 管道，
+    // 不显式关会在进程硬退后留下孤儿 rust-analyzer/typescript-server）。
+    dtcloud_code_tool_builtin::shutdown_lsp_pool().await;
+
     // 终端还原由 _guard 的 Drop 保证。
     Ok(())
 }

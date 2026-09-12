@@ -18,6 +18,10 @@ function makeTransport() {
   return { transport, emitRef: () => emit, cleanups };
 }
 
+/** B3 合帧后 chunk 走 rAF 缓冲：emit 后驱动一帧让 flush 落地。 */
+async function flushFrame() {
+  await new Promise((r) => requestAnimationFrame(() => r(null)));
+}
 describe("ReviewPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -40,6 +44,7 @@ describe("ReviewPanel", () => {
     await waitFor(() => expect(emitRef()).toBeDefined());
     emitRef()!({ event_type: "chunk", data: "### 总体评分\n" });
     emitRef()!({ event_type: "chunk", data: "⭐ 4/5 — 良好" });
+    await flushFrame();
     expect(await screen.findByText(/总体评分/)).toBeInTheDocument();
     emitRef()!({ event_type: "done", data: "" });
 

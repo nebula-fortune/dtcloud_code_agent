@@ -991,6 +991,8 @@ pub(super) async fn run_repl(
         }
     }
 
+    // LSP 池收口：REPL 退出前优雅关全部 server 子进程（防孤儿泄漏）。
+    dtcloud_code_tool_builtin::shutdown_lsp_pool().await;
     Ok(())
 }
 

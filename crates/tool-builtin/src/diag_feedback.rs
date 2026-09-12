@@ -19,6 +19,12 @@ fn pool() -> &'static dtcloud_code_lsp::LspClientPool {
     POOL.get_or_init(dtcloud_code_lsp::LspClientPool::new)
 }
 
+/// 优雅关闭 LSP 池（进程退出前调用）：不关则池持有的 server 子进程
+/// 会存活到父进程硬退（Windows 上即泄漏——开发中实测漏过 3 个 rust-analyzer）。
+pub async fn shutdown_lsp_pool() {
+    pool().shutdown_all().await;
+}
+
 /// 编辑成功输出 → 追加诊断块。永不失败：任何 LSP 错误都静默降级。
 pub async fn attach_diagnostics(path: &str, tool_output: String) -> String {
     // 逃生门：显式禁用（测试环境/无 LSP 机器强制关闭，不尝试启动）。
