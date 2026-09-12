@@ -13,8 +13,10 @@ polling); profile form and redeem codes wait for feedback (see
 docs/plans/official_account_batch5.md).
 
 - **Device identity**: `~/.dtcloud-code/device-id` (UUID, generated once and
-  persisted) + device name (config `device_name` > hostname fallback).
-  Independent from work_buddy (each product gets its own device quota).
+  persisted) + device name (config `device_name` > hostname fallback,
+  uniformly prefixed with `dc_` so the gateway admin console identifies
+  DTCloud devices at a glance). Independent from work_buddy (each product
+  gets its own device quota).
 - **Provider header passthrough**: requests on the built-in free channel
   automatically carry `x-device-id` / `x-device-name` — via a new canonical
   conversion entry `core::provider::provider_config_from_entry` that

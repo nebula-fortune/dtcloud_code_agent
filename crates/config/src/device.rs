@@ -25,15 +25,25 @@ fn hostname_fallback() -> String {
         .unwrap_or_default()
 }
 
-/// 有效设备名：用户配置的 `device_name` 优先，空则回退主机名。
-/// 发给免费网关的 `x-device-name`（管理后台认设备用），空串时 provider
-/// 不注入头。配置读取失败（如 TOML 损坏）时同样回退主机名。
+/// 设备名产品前缀：网关管理后台一眼识别 DTCloud 设备（区别于姊妹产品
+/// work_buddy 等其他接入方）。所有来源（用户配置/主机名兜底）统一加前缀。
+const DEVICE_NAME_PREFIX: &str = "dc_";
+
+/// 有效设备名：用户配置的 `device_name` 优先，空则回退主机名，统一加
+/// `dc_` 产品前缀后发出。发给免费网关的 `x-device-name`（管理后台认设备
+/// 用），空串时 provider 不注入头。配置读取失败（如 TOML 损坏）时同样
+/// 回退主机名。
 #[must_use]
 pub fn effective_device_name() -> String {
     let configured = crate::loader::load(None, None)
         .ok()
         .and_then(|cfg| cfg.device_name);
-    resolve_device_name(configured.as_deref())
+    let resolved = resolve_device_name(configured.as_deref());
+    if resolved.is_empty() {
+        String::new()
+    } else {
+        format!("{DEVICE_NAME_PREFIX}{resolved}")
+    }
 }
 
 /// `effective_device_name` 的纯函数核心（测试用）：配置值 trim 后非空即用，
@@ -81,6 +91,28 @@ mod tests {
         assert_eq!(resolve_device_name(Some("  my-laptop ")), "my-laptop");
         assert_eq!(resolve_device_name(Some("   ")), hostname_fallback());
         assert_eq!(resolve_device_name(None), hostname_fallback());
+    }
+
+    /// 对外设备名统一携带 dc_ 产品前缀（网关后台识别 DTCloud 设备；
+    /// 用户配置与主机名兜底两条来源都覆盖）。HOME 指向空目录隔离用户配置。
+    #[test]
+    #[serial_test::serial]
+    fn effective_device_name_carries_dc_prefix() {
+        let tmp = std::env::temp_dir().join(format!("dtcode-devname-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let prev_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &tmp);
+        let restore = |prev: Option<String>| match prev {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        };
+
+        let name = effective_device_name();
+        assert!(name.starts_with("dc_"), "设备名必须带 dc_ 产品前缀：{name}");
+        assert!(name.len() > 3, "前缀之外须有实际名字（主机名兜底）：{name}");
+
+        restore(prev_home);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// 主机名兜底至少非空（本测试机必有 HOSTNAME/COMPUTERNAME 之一）。

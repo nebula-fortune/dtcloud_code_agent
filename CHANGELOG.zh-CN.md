@@ -11,7 +11,8 @@
 与 redeem 兑换码留待反馈（排期见 docs/plans/official_account_batch5.md）。
 
 - **设备身份**：`~/.dtcloud-code/device-id`（UUID 首次生成持久化）+ 设备名
-  （config `device_name` > 主机名兜底）。与 work_buddy 各自独立（各一份
+  （config `device_name` > 主机名兜底，统一加 `dc_` 产品前缀——网关管理
+  后台一眼识别 DTCloud 设备）。与 work_buddy 各自独立（各一份
   设备额度，互不共享）。
 - **provider 请求头透传**：内置免费通道的请求自动带 `x-device-id` /
   `x-device-name`——新增 `core::provider::provider_config_from_entry` 统一
