@@ -44,6 +44,7 @@ pub(crate) async fn build_agent_components(
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
         model_alias: None,
+        compat: None,
     };
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
@@ -148,6 +149,7 @@ pub(crate) async fn ensure_initialized(state: &State<'_, AppState>) -> Result<()
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
         model_alias: None,
+        compat: None,
     };
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)

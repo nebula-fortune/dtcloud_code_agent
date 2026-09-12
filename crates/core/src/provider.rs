@@ -113,6 +113,8 @@ pub struct ToolSchema {
     pub parameters: serde_json::Value,
 }
 
+/// compat flag 集（数据化方言表）——定义在 config crate（分层：core 依赖 config）。
+pub use dtcloud_code_config::ModelCompat;
 /// Provider configuration resolved from TOML.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
@@ -135,6 +137,9 @@ pub struct ProviderConfig {
     /// `[quota.X]` short names and the full wire model id.
     #[serde(default)]
     pub model_alias: Option<String>,
+    /// OpenAI 兼容端点方言 flag（数据化 compat 表）。None = 全默认（标准行为）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compat: Option<ModelCompat>,
 }
 
 pub fn strip_model_date_suffix(model: &str) -> Cow<'_, str> {
@@ -445,6 +450,7 @@ mod tests {
             api_key_env: "KEY".into(),
             extra: HashMap::new(),
             model_alias: None,
+            compat: None,
         };
         let provider = new_provider(cfg).unwrap();
         assert_eq!(provider.name(), "test");
@@ -462,6 +468,7 @@ mod tests {
             api_key_env: String::new(),
             extra: HashMap::new(),
             model_alias: None,
+            compat: None,
         });
         assert!(result.is_err());
         match result {

@@ -142,6 +142,7 @@ pub async fn setup_provider_and_registry(
         api_key: provider_entry.api_key.clone(),
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
+        compat: provider_entry.compat.clone(),
         // Bug C2: when the user wrote a short alias in `[[providers]]` (e.g.
         // `model_alias = "claude-3-5-sonnet"` while the wire model is
         // `claude-3-5-sonnet-20240620`), plumb it through so the provider
@@ -191,6 +192,7 @@ pub async fn setup_provider_and_registry(
                     api_key_env: entry.api_key_env.clone(),
                     extra: entry.extra.clone(),
                     model_alias: entry.model_alias.clone(),
+                    compat: entry.compat.clone(),
                 };
                 match dtcloud_code_core::provider::new_provider(cfg) {
                     Ok(p) => {

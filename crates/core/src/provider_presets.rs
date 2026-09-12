@@ -242,6 +242,7 @@ pub fn preset_to_config(name: &str, preset: &ProviderPreset) -> ProviderConfig {
         // Presets don't carry a short alias distinct from the wire model
         // id, so leave it `None` and let the provider fall back to `model`.
         model_alias: None,
+        compat: None,
     }
 }
 

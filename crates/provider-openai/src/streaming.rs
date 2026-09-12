@@ -23,11 +23,12 @@ pub fn stream_sse(
     resp: Response,
     cancel: CancellationToken,
     provider_name: String,
+    compat: dtcloud_code_core::provider::ModelCompat,
 ) -> Result<mpsc::Receiver<Result<Chunk>>> {
     let (tx, rx) = mpsc::channel(64);
 
     tokio::spawn(async move {
-        if let Err(e) = process_sse_stream(resp, &tx, cancel, &provider_name).await {
+        if let Err(e) = process_sse_stream(resp, &tx, cancel, &provider_name, &compat).await {
             let _ = tx.send(Err(e)).await;
         }
     });
@@ -40,6 +41,7 @@ async fn process_sse_stream(
     tx: &mpsc::Sender<Result<Chunk>>,
     cancel: CancellationToken,
     provider_name: &str,
+    compat: &dtcloud_code_core::provider::ModelCompat,
 ) -> Result<()> {
     use futures::StreamExt;
 
@@ -112,7 +114,16 @@ async fn process_sse_stream(
                     // Text delta.
                     if let Some(delta) = &choice.delta.content {
                         if !delta.is_empty() {
-                            let _ = tx.send(Ok(Chunk::TextDelta(delta.clone()))).await;
+                            // compat: DeepSeek 等端点在 delta.content 里泄漏
+                            // chat-template 特殊 token（omp 坑清单）——剥离已知集合。
+                            let text = if compat.strip_template_tokens {
+                                strip_known_template_tokens(delta)
+                            } else {
+                                delta.clone()
+                            };
+                            if !text.is_empty() {
+                                let _ = tx.send(Ok(Chunk::TextDelta(text))).await;
+                            }
                         }
                     }
 
@@ -258,6 +269,27 @@ struct SseUsage {
     prompt_cache_hit_tokens: u32,
 }
 
+/// 剥离已知 chat-template 特殊 token（omp 坑清单：DeepSeek 泄漏集合）。
+/// 非贪婪全量替换；未知 token 不动（宁可泄漏不可误删正文）。
+fn strip_known_template_tokens(s: &str) -> String {
+    const KNOWN: &[&str] = &[
+        "<|begin_of_text|>",
+        "<|end_of_text|>",
+        "<|begin_of_sentence|>",
+        "<|end_of_sentence|>",
+        "<｜begin▁of▁sentence｜>",
+        "<｜end▁of▁sentence｜>",
+        "<|▁begin▁of▁sentence▁|>",
+        "<think>",
+        "</think>",
+    ];
+    let mut out = s.to_string();
+    for tok in KNOWN {
+        out = out.replace(tok, "");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,11 +353,21 @@ mod tests {
 
     #[test]
     fn usage_only_chunk_without_choices_still_parses() {
+        // (占位保持锚点唯一——真实测试在下方追加)
         // omp 坑清单：兼容端点的 usage-only 尾包省略 choices，不能炸整包。
         let chunk: SseChunk =
             serde_json::from_str(r#"{"usage":{"prompt_tokens":10,"completion_tokens":5}}"#)
                 .unwrap();
         assert!(chunk.choices.is_empty());
         assert_eq!(chunk.usage.as_ref().unwrap().prompt_tokens, 10);
+    }
+
+    #[test]
+    fn template_tokens_stripped_when_compat_set() {
+        // DeepSeek 泄漏场景：delta.content 混入 <｜begin▁of▁sentence｜> 等 token。
+        let dirty = "<|begin_of_text|>real answer";
+        assert_eq!(strip_known_template_tokens(dirty), "real answer");
+        let clean = "普通文本";
+        assert_eq!(strip_known_template_tokens(clean), "普通文本");
     }
 }
