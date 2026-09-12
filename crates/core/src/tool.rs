@@ -327,6 +327,11 @@ pub fn manage_output(
     }
 }
 
+/// 公开包装：truncate artifact 落盘也用同一基底（outputs/ 下 truncated/ 子目录）。
+pub fn resolve_managed_output_base_pub(relative: &std::path::Path) -> std::path::PathBuf {
+    resolve_managed_output_base(relative)
+}
+
 fn resolve_managed_output_base(relative: &std::path::Path) -> std::path::PathBuf {
     if relative.is_absolute() {
         return relative.to_path_buf();

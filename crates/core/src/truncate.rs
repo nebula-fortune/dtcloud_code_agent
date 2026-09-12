@@ -236,6 +236,25 @@ pub fn post_process_tool_results(
     context_window: usize,
     call_id_to_tool: Option<Vec<(String, String)>>,
 ) {
+    post_process_tool_results_with_artifacts(
+        messages,
+        tool_count,
+        current_tool_name,
+        context_window,
+        call_id_to_tool,
+        None,
+    )
+}
+
+/// 带 artifact 目录的版本：截短发生时原文落盘，截断标记带 artifact:// 引用。
+pub fn post_process_tool_results_with_artifacts(
+    messages: &mut [Message],
+    tool_count: usize,
+    current_tool_name: &str,
+    context_window: usize,
+    call_id_to_tool: Option<Vec<(String, String)>>,
+    artifact_dir: Option<&std::path::Path>,
+) {
     let len = messages.len();
     let start = len.saturating_sub(tool_count);
     if start >= len {
@@ -275,7 +294,8 @@ pub fn post_process_tool_results(
         if msg.role != Role::Tool {
             continue;
         }
-        let truncated = truncate_output(&msg.content, tool_name, context_window);
+        let truncated =
+            truncate_output_with_artifact(&msg.content, tool_name, context_window, artifact_dir);
         if truncated != msg.content {
             msg.content = truncated;
         }
