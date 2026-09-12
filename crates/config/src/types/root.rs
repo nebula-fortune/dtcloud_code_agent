@@ -27,6 +27,12 @@ pub struct Config {
     #[serde(default)]
     pub providers: Vec<ProviderEntry>,
 
+    /// 内置免费通道（DT-AI-Free）的网关地址覆盖：留空用官方默认中转，
+    /// 自建/切换中转站时填 OpenAI 兼容基地址。环境变量
+    /// `DTCODE_FREE_GATEWAY_URL` 优先于此字段。
+    #[serde(default)]
+    pub free_gateway_url: String,
+
     /// Tool settings.
     #[serde(default)]
     pub tools: ToolsConfig,

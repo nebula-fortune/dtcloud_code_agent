@@ -62,6 +62,12 @@ pub fn load(project_config: Option<&Path>, model_override: Option<&str>) -> Resu
         config.mcp_servers = load_mcp_servers_from_json(project_dir);
     }
 
+    // Layer 6: 内置免费通道常驻注入（内存副本，不落盘）。用户已有同名
+    // provider（手动配过网关）时跳过；默认模型不动——注入只是多一个可用
+    // 通道，不劫持已有用户的选择。
+    let gateway_url = config.free_gateway_url.clone();
+    crate::free_gateway::apply_builtin_free_fallback(&mut config.providers, Some(&gateway_url));
+
     Ok(config)
 }
 
@@ -74,9 +80,16 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     // interactive prompt or `setup` is picked up. Real env vars always win.
     crate::credentials::apply_to_env();
 
-    // Try the standard load chain first.
+    // Try the standard load chain first. 注意：`load()` 现在会常驻注入
+    // DT-AI-Free 免费通道，所以"非空"必须排除该内置条目——否则配了
+    // DEEPSEEK_API_KEY 但没写 config.toml 的用户会被免费通道抢先返回，
+    // env 自动探测永远走不到（2026-09-12 移植时修掉的回归）。
     if let Ok(cfg) = load(None, model_override) {
-        if !cfg.providers.is_empty() {
+        let has_real_provider = cfg
+            .providers
+            .iter()
+            .any(|p| !crate::free_gateway::is_builtin_free(p));
+        if has_real_provider {
             return cfg;
         }
     }
@@ -135,6 +148,12 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
                     thinking: None,
                 };
                 config.providers.push(provider);
+                // 显式配了 key 的用户默认模型不变；免费通道仍作为备选注入。
+                let gateway_url = config.free_gateway_url.clone();
+                crate::free_gateway::apply_builtin_free_fallback(
+                    &mut config.providers,
+                    Some(&gateway_url),
+                );
                 return config;
             }
         }
@@ -146,6 +165,15 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     // 的"环境变量识别"提示，用户配了系统 env 就能直接用。
     for tpl in default_provider_templates() {
         config.providers.push(tpl);
+    }
+
+    // 免费通道注入 + 兜底默认模型：零配置（无 config、无 env key）的首启
+    // 用户直接落在 DT-AI-Free 上——不输任何 key 即可用。default_model 语义
+    // 是"provider 名或 provider/model"，填实例名即可选中该通道。
+    let gateway_url = config.free_gateway_url.clone();
+    crate::free_gateway::apply_builtin_free_fallback(&mut config.providers, Some(&gateway_url));
+    if config.default_model.is_empty() {
+        config.default_model = crate::free_gateway::BUILTIN_FREE_PROVIDER_NAME.to_string();
     }
 
     config
@@ -636,7 +664,10 @@ mod tests {
         // files and return defaults.
         let cfg = load(Some(&path), None).unwrap();
         assert_eq!(cfg.default_model, ""); // Config::default() has empty default_model
-        assert!(cfg.providers.is_empty());
+                                           // 免费通道常驻注入：无任何配置时 providers 恰好只有 DT-AI-Free 一条
+                                           //（占位 key，见 free_gateway 模块文档）；default_model 不被 load() 改写。
+        assert_eq!(cfg.providers.len(), 1);
+        assert!(crate::free_gateway::is_builtin_free(&cfg.providers[0]));
     }
 
     #[test]
@@ -659,9 +690,11 @@ api_key_env = "TEST_KEY"
         .unwrap();
         let cfg = load(Some(&path), None).unwrap();
         assert_eq!(cfg.default_model, "test-model");
-        assert_eq!(cfg.providers.len(), 1);
+        // 用户 provider 原样保留，免费通道追加在末尾（注入不劫持已有配置）。
+        assert_eq!(cfg.providers.len(), 2);
         assert_eq!(cfg.providers[0].name, "p1");
         assert_eq!(cfg.providers[0].base_url, "https://api.test");
+        assert!(crate::free_gateway::is_builtin_free(&cfg.providers[1]));
     }
 
     #[test]
@@ -819,15 +852,25 @@ model = "m1"
         // HOME at an empty dir, so `load_or_auto`'s `apply_to_env()` call
         // cannot re-populate them. No further setup needed.
         let result = load_or_auto(None);
-        // 无 env key 时返回预置 provider 模板（见 default_provider_templates），
-        // 但所有模板都必须是无 key 的——不存在"凭空可用"的 provider。
+        // 无 env key 时返回预置 provider 模板（见 default_provider_templates）
+        // + 常驻注入的免费通道。除 DT-AI-Free（占位 key，网关不校验）外，
+        // 其余模板都必须是无 key 的——不存在"凭空可用"的真实凭据。
         assert!(
             !result.providers.is_empty(),
             "expected preset provider templates when no env vars set"
         );
         assert!(
-            result.providers.iter().all(|p| p.api_key.is_empty()),
+            result
+                .providers
+                .iter()
+                .filter(|p| !crate::free_gateway::is_builtin_free(p))
+                .all(|p| p.api_key.is_empty()),
             "preset templates must not carry any api_key"
+        );
+        // 零配置首启默认模型落在免费通道上——不输任何 key 即可用。
+        assert_eq!(
+            result.default_model,
+            crate::free_gateway::BUILTIN_FREE_PROVIDER_NAME
         );
     }
 
@@ -840,9 +883,14 @@ model = "m1"
         // without the env-var scan picking up any other provider.
         std::env::set_var("DEEPSEEK_API_KEY", "***");
         let result = load_or_auto(None);
-        // 占位符 '***' 不得被当成真 key：最终只能是无 key 的预置模板。
+        // 占位符 '***' 不得被当成真 key：除免费通道（占位 key，网关不校验）
+        // 外，其余只能是无 key 的预置模板。
         assert!(
-            result.providers.iter().all(|p| p.api_key.is_empty()),
+            result
+                .providers
+                .iter()
+                .filter(|p| !crate::free_gateway::is_builtin_free(p))
+                .all(|p| p.api_key.is_empty()),
             "placeholder '***' must be skipped, no provider may carry it as key"
         );
         drop(env);

@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Built-in free channel DT-AI-Free (ported from dtcloud_work_buddy)
+
+Zero-config out of the box: the gateway `https://free-gateway.zyfdtsite.com/v1`
+(OpenAI-compatible, **no Authorization check, device-based quota**) is
+injected as an always-present provider — **no API key needed at all**.
+
+- New `crates/config/src/free_gateway.rs`: three-tier gateway URL resolution
+  (`DTCODE_FREE_GATEWAY_URL` env > `free_gateway_url` config > official
+  default); preset models `GLM-4.7-Flash` / `glm-5.3` (static whitelist
+  snapshot); a placeholder key passes the provider layer's non-empty check
+  (the gateway doesn't validate it).
+- Injection semantics match work_buddy: always appended, skipped when a
+  same-name entry exists, in-memory only in `load()`/`load_or_auto()` —
+  **never written back to disk**.
+- Fresh installs (no config, no env key) default to DT-AI-Free; users with
+  their own providers keep their default model, and the free channel joins
+  the FallbackProvider chain as a universal backup.
+- Fixed a regression introduced during the port: `load_or_auto`'s
+  "providers non-empty" check now excludes the built-in channel — otherwise
+  a user with `DEEPSEEK_API_KEY` but no config.toml would get the free
+  channel returned early and the env auto-detection would never run.
+- Differences from work_buddy: the override env is `DTCODE_FREE_GATEWAY_URL`;
+  no startup `/v1/models` refresh in v1 (later batch).
+
 ### Fix: checkpoint metadata append race + test isolation
 
 - Production: `create_checkpoint` now appends the whole line (newline

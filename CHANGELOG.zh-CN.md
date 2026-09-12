@@ -4,6 +4,27 @@
 
 ## [未发布]
 
+### 内置免费通道 DT-AI-Free（参考 dtcloud_work_buddy 移植）
+
+零配置开箱即用：网关 `https://free-gateway.zyfdtsite.com/v1`（OpenAI 兼容，
+**不校验 Authorization、按设备限额**）以常驻 provider 注入，**不需要输入任何
+api key** 就有可用通道。
+
+- 新增 `crates/config/src/free_gateway.rs`：网关地址三级解析
+  （`DTCODE_FREE_GATEWAY_URL` 环境变量 > config `free_gateway_url` >
+  官方默认）；预置模型 `GLM-4.7-Flash` / `glm-5.3`（静态白名单快照）；
+  占位 key 通过 provider 层非空校验（网关不校验）。
+- 注入语义与 work_buddy 一致：常驻追加、同名手配跳过、只在
+  `load()`/`load_or_auto()` 内存副本生效**绝不落盘**。
+- 零配置首启（无 config、无 env key）默认模型自动落在 DT-AI-Free；
+  已配 provider 的用户默认模型不变，免费通道自动成为 FallbackProvider
+  降级链的兜底备选。
+- 修正移植时引入的回归：`load_or_auto` 的"providers 非空"判据排除内置
+  通道，否则配了 `DEEPSEEK_API_KEY` 但无 config.toml 的用户会被抢先返回、
+  env 自动探测失效。
+- 与 work_buddy 的差异：覆盖 env 改名 `DTCODE_FREE_GATEWAY_URL`；v1 不做
+  启动拉取 `/v1/models` 自愈（后续批次）。
+
 ### 修复：checkpoint 元数据并发追加竞态 + 测试隔离
 
 - 生产路径：`create_checkpoint` 的元数据追加改为整行（含换行）单次
