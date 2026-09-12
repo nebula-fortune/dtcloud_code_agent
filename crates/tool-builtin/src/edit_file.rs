@@ -58,7 +58,7 @@ impl Tool for EditFile {
     }
 
     fn description(&self) -> &'static str {
-        "Replace an exact text fragment in a file. old_string must match exactly. Unless replace_all is true, old_string must be unique in the file."
+        "Replace an exact text fragment in a file. old_string must match exactly. Unless replace_all is true, old_string must be unique in the file. When your last read_file of this path ended with a content-tag trailer line, pass that 4-hex tag as expect_tag: the edit is rejected as stale if the file changed on disk since."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -68,7 +68,8 @@ impl Tool for EditFile {
                 "path": { "type": "string", "description": "Path to the file to edit" },
                 "old_string": { "type": "string", "description": "Exact text to find" },
                 "new_string": { "type": "string", "description": "Replacement text" },
-                "replace_all": { "type": "boolean", "description": "Replace all occurrences (default false)" }
+                "replace_all": { "type": "boolean", "description": "Replace all occurrences (default false)" },
+                "expect_tag": { "type": "string", "description": "The [content-tag:XXXX] value from the tail of your most recent read_file of this path. Optional but recommended: detects stale reads (file changed on disk since you read it)." }
             },
             "required": ["path", "old_string", "new_string"]
         })

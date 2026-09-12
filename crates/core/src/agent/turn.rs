@@ -475,12 +475,27 @@ completed? Consider all aspects of the request. Reply with EXACTLY one line:
                     .iter()
                     .map(|tc| (tc.id.clone(), tc.name.clone()))
                     .collect();
-                crate::truncate::post_process_tool_results(
+                // 截短时原文落盘（omp artifact 模式）：目录复用 managed-output
+                // 的基底（默认 ~/.dtcloud-code/outputs），truncated 子目录隔离。
+                let artifact_dir = self
+                    .output_config
+                    .output_dir
+                    .is_empty()
+                    .then(|| std::path::PathBuf::from("outputs"))
+                    .or_else(|| {
+                        let d = self.output_config.output_dir.clone();
+                        (!d.is_empty()).then(|| std::path::PathBuf::from(d))
+                    })
+                    .map(|base| {
+                        crate::tool::resolve_managed_output_base_pub(&base).join("truncated")
+                    });
+                crate::truncate::post_process_tool_results_with_artifacts(
                     self.session.messages_mut(),
                     tool_calls.len(),
                     current_tool_name,
                     ctx_window,
                     Some(id_tool_pairs),
+                    artifact_dir.as_deref(),
                 );
             }
             if render {
