@@ -147,7 +147,18 @@ fn init_db(conn: &rusqlite::Connection) -> Result<(), String> {
             session_id TEXT PRIMARY KEY,
             input      TEXT NOT NULL,
             started_at TEXT NOT NULL
-        );",
+        );
+        CREATE TABLE IF NOT EXISTS compaction_events (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id    TEXT NOT NULL,
+            folded_count  INTEGER NOT NULL,
+            partition_len INTEGER NOT NULL,
+            kept_count    INTEGER NOT NULL,
+            summary       TEXT NOT NULL,
+            created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_compaction_session
+            ON compaction_events(session_id);",
     )
     .map_err(|e| format!("init schema failed: {e}"))?;
     // Verify WAL actually took effect. `PRAGMA journal_mode` returns the

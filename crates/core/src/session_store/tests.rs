@@ -645,3 +645,79 @@ fn resume_note_contains_context() {
     assert!(note.contains("未完成"));
     assert!(note.ends_with("]"));
 }
+
+// ── compaction journal（omp 吸收）──
+
+#[test]
+fn compaction_event_record_and_list_roundtrip() {
+    let sid = format!("journal-test-{}", std::process::id());
+    crate::session_store::record_compaction_event(&sid, 12, 40, 28, "summarized 12 messages")
+        .unwrap();
+    crate::session_store::record_compaction_event(&sid, 8, 52, 44, "second fold").unwrap();
+    let events = crate::session_store::list_compaction_events(&sid).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].folded_count, 12);
+    assert_eq!(events[0].partition_len, 40);
+    assert_eq!(events[0].summary, "summarized 12 messages");
+    assert_eq!(events[1].folded_count, 8);
+    // 时间正序（自增 id）。
+    assert!(events[0].id < events[1].id);
+    // 其他会话查不到。
+    let other = crate::session_store::list_compaction_events("no-such-session").unwrap();
+    assert!(other.is_empty());
+}
+
+#[test]
+fn apply_plan_digest_carries_anchor_and_records_event() {
+    use crate::compaction::{apply_plan, CompactionPlan};
+    use crate::message::{Message, Role};
+    use crate::session::Session;
+    let sid = format!("apply-plan-test-{}", std::process::id());
+    let mk = |r: Role, c: &str| Message {
+        role: r,
+        content: c.to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        is_error: None,
+        attachments: Vec::new(),
+    };
+    let mut session = Session::from_messages(vec![
+        mk(Role::System, "sys"),
+        mk(Role::User, "q1"),
+        mk(Role::Assistant, "foldable a"),
+        mk(Role::Tool, "foldable t"),
+        mk(Role::User, "q2"),
+        mk(Role::Assistant, "recent"),
+    ]);
+    let plan = CompactionPlan {
+        kept: vec![
+            mk(Role::System, "sys"),
+            mk(Role::User, "q1"),
+            mk(Role::User, "q2"),
+            mk(Role::Assistant, "recent"),
+        ],
+        to_fold: vec![
+            mk(Role::Assistant, "foldable a"),
+            mk(Role::Tool, "foldable t"),
+        ],
+        partition_len: 6,
+        max_summary_tokens: 100,
+    };
+    let folded = apply_plan(&mut session, &plan, "test summary".into(), Some(&sid));
+    assert_eq!(folded, 2);
+    // digest 带锚点。
+    let digest_msg = session
+        .messages()
+        .iter()
+        .find(|m| m.content.starts_with("[Compacted"))
+        .expect("digest present");
+    assert!(digest_msg
+        .content
+        .contains("[Compacted folded=2 boundary=6]"));
+    // 事件已落库且可查。
+    let events = crate::session_store::list_compaction_events(&sid).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].folded_count, 2);
+    assert_eq!(events[0].partition_len, 6);
+    assert_eq!(events[0].kept_count, 4);
+}
