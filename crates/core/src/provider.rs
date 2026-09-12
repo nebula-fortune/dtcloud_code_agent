@@ -306,6 +306,40 @@ pub fn register_factory(kind: &str, factory: Factory) {
         .insert(kind.to_string(), factory);
 }
 
+/// `ProviderEntry`（config 层）→ `ProviderConfig` 的统一转换。
+///
+/// 内置免费通道（DT-AI-Free）附带设备身份 extra（`device_id` /
+/// `device_name`——网关按设备限额、管理后台认设备用），由 provider 层
+/// 透传为 `x-device-id` / `x-device-name` 请求头。**所有装配点**
+/// （provider_setup 主装配、`/model` 热切换、desktop 直连命令）统一走
+/// 这里，防止设备头在某条路径上漂移丢失导致配额身份失效。
+///
+/// 注意：`device_id()` 首次调用有落盘副作用（生成并持久化 UUID），故
+/// 本函数只在 provider 装配时调用，配置加载路径不得触碰。
+pub fn provider_config_from_entry(entry: &dtcloud_code_config::ProviderEntry) -> ProviderConfig {
+    let mut extra = entry.extra.clone();
+    if dtcloud_code_config::is_builtin_free(entry) {
+        if let Some(id) = dtcloud_code_config::device_id() {
+            extra.insert("device_id".to_string(), serde_json::json!(id));
+        }
+        let name = dtcloud_code_config::effective_device_name();
+        if !name.is_empty() {
+            extra.insert("device_name".to_string(), serde_json::json!(name));
+        }
+    }
+    ProviderConfig {
+        name: entry.name.clone(),
+        kind: entry.kind.clone(),
+        base_url: entry.base_url.clone(),
+        model: entry.model.clone(),
+        api_key: entry.api_key.clone(),
+        api_key_env: entry.api_key_env.clone(),
+        extra,
+        model_alias: entry.model_alias.clone(),
+        compat: entry.compat.clone(),
+    }
+}
+
 /// Instantiate a provider from a config entry.
 pub fn new_provider(cfg: ProviderConfig) -> Result<Box<dyn Provider>> {
     let factories = FACTORIES.read().unwrap_or_else(|e| e.into_inner());

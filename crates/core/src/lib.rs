@@ -8,6 +8,7 @@ tokio::task_local! {
     pub static SESSION_ID: String;
 }
 
+pub mod activation;
 pub mod agent;
 pub mod agent_utils;
 pub mod auth;

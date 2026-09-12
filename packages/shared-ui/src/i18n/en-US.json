@@ -256,6 +256,19 @@
     "empty": "Click \"Start review\" to AI-review current changes",
     "scope": "Reviewing only the {{count}} files touched this turn"
   },
+  "officialAccount": {
+    "title": "Official Account · Boost daily quota",
+    "tier": "Tier",
+    "trial": "Trial",
+    "validUntil": "Valid until",
+    "remaining": "Remaining today",
+    "used": "Used today",
+    "qrAlt": "Official Account QR code",
+    "qrLoading": "Loading QR code…",
+    "retry": "Retry",
+    "scanHint": "Scan with WeChat to follow the Official Account and bind this device for trial quota.",
+    "scanHintAuto": "This panel updates automatically after following — no manual refresh needed."
+  },
   "error": {
     "loadFailed": "Failed to load",
     "operationFailed": "Operation failed"

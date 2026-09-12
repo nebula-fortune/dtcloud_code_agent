@@ -389,6 +389,15 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
         .route("/api/modes", get(list_modes_handler))
         .route("/api/admin/stats", get(admin_stats_handler))
+        // 公众号激活（免费通道配额绑定）
+        .route(
+            "/api/gateway/qrcode",
+            get(super::serve_panels::gateway_qrcode_handler),
+        )
+        .route(
+            "/api/gateway/activation",
+            get(super::serve_panels::gateway_activation_handler),
+        )
         // WebUI sidebar panel endpoints
         .route("/api/files", get(files_handler))
         .route("/api/files/search", get(file_name_search_handler))

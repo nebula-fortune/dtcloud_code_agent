@@ -4,6 +4,29 @@
 
 ## [未发布]
 
+### 公众号关注激活（Batch 5，参考 dtcloud_work_buddy 移植）
+
+免费通道的配额激活闭环：扫码关注公众号把微信身份绑到本机设备，解锁/提升
+每日额度。v1 只做关注绑定主链路（二维码 + 激活状态轮询）；profile 资料
+与 redeem 兑换码留待反馈（排期见 docs/plans/official_account_batch5.md）。
+
+- **设备身份**：`~/.dtcloud-code/device-id`（UUID 首次生成持久化）+ 设备名
+  （config `device_name` > 主机名兜底）。与 work_buddy 各自独立（各一份
+  设备额度，互不共享）。
+- **provider 请求头透传**：内置免费通道的请求自动带 `x-device-id` /
+  `x-device-name`——新增 `core::provider::provider_config_from_entry` 统一
+  转换入口，收口原本散落 8 处的 ProviderEntry→ProviderConfig 装配（含
+  `/model` 热切换与 desktop 直连），杜绝设备头在某条路径漂移丢失；desktop
+  轻量直连（补全/审查）的公共请求器按通道名自行附头。
+- **core 激活客户端**（`core/src/activation.rs`）：网关 `GET /v1/qrcode`、
+  `GET /v1/activation` + 二维码 SVG 渲染（qrcode 0.14，前端 data URL 内联），
+  全字段默认值兼容旧网关；单测 5 项（DTO 三形态/URL 拼接/SVG 冒烟）。
+- **三端入口**：serve `GET /api/gateway/{qrcode,activation}`（过会话认证，
+  协议测试覆盖 401）；desktop Tauri 命令 `fetch_gateway_{qrcode,activation}`；
+  shared-ui `OfficialAccountSection`（transport 注入，WebUI 设置面板 +
+  Desktop 设置·模型 tab 接入，未关注→二维码 / 已关注→额度卡，3s 轮询静默
+  重试，zh/en 双语，5 项组件测试）。
+
 ### 内置免费通道 DT-AI-Free（参考 dtcloud_work_buddy 移植）
 
 零配置开箱即用：网关 `https://free-gateway.zyfdtsite.com/v1`（OpenAI 兼容，

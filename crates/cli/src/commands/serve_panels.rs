@@ -945,6 +945,73 @@ async fn run_review(
     Ok(())
 }
 
+// ────────────────────────────── 公众号激活（免费通道） ──────────────────────────────
+
+/// 网关基地址（config `free_gateway_url` 经三级解析：env > config > 默认）。
+fn gateway_base(state: &AppState) -> String {
+    dtcloud_code_config::free_gateway_base_url(Some(&state.config.free_gateway_url))
+}
+
+/// 设备 ID：device-id 文件首读会生成并落盘（同步 fs），放 spawn_blocking
+/// 遵循 async 路径不做阻塞 IO 的约定。
+async fn require_device_id() -> Result<String, ApiError> {
+    tokio::task::spawn_blocking(dtcloud_code_config::device_id)
+        .await
+        .map_err(|error| internal_api_error("设备 ID 任务异常", error))?
+        .ok_or_else(|| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({
+                    "error": "无法获取设备 ID（~/.dtcloud-code/device-id 读写失败）"
+                })),
+            )
+        })
+}
+
+/// GET /api/gateway/qrcode：公众号带参二维码（scene = 本机 device_id，
+/// 返回 SVG 供前端 data URL 内联 + 原始 URL）。
+pub async fn gateway_qrcode_handler(
+    state: State<AppState>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let device_id = require_device_id().await?;
+    let base = gateway_base(&state);
+    let qr = dtcloud_code_core::activation::fetch_qrcode(&base, &device_id)
+        .await
+        .map_err(|error| {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({ "error": error.to_string() })),
+            )
+        })?;
+    let svg = dtcloud_code_core::activation::render_qr_svg(&qr.url).map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": error.to_string() })),
+        )
+    })?;
+    Ok(axum::Json(
+        serde_json::json!({ "qr_svg": svg, "url": qr.url }),
+    ))
+}
+
+/// GET /api/gateway/activation：本机设备激活状态与今日额度（前端 3s 轮询，
+/// 网关不可达返回 502 由前端静默重试）。
+pub async fn gateway_activation_handler(
+    state: State<AppState>,
+) -> Result<axum::Json<dtcloud_code_core::activation::GatewayActivation>, ApiError> {
+    let device_id = require_device_id().await?;
+    let base = gateway_base(&state);
+    let dto = dtcloud_code_core::activation::fetch_activation(&base, &device_id)
+        .await
+        .map_err(|error| {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({ "error": error.to_string() })),
+            )
+        })?;
+    Ok(axum::Json(dto))
+}
+
 // ────────────────────────────── 纯函数单测 ──────────────────────────────
 
 #[cfg(test)]

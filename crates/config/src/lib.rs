@@ -1,13 +1,16 @@
 //! Configuration loading and types.
 
 pub mod credentials;
+pub mod device;
 pub mod free_gateway;
 pub mod loader;
 pub mod quota;
 mod types;
 
+pub use device::{device_id, effective_device_name};
 pub use free_gateway::{
-    apply_builtin_free_fallback, builtin_free_provider, is_builtin_free, BUILTIN_FREE_PROVIDER_NAME,
+    apply_builtin_free_fallback, builtin_free_provider, free_gateway_base_url, is_builtin_free,
+    BUILTIN_FREE_PROVIDER_NAME,
 };
 pub use loader::{append_permission_allow_rule, load};
 pub use quota::*;

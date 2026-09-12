@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Official Account follow-to-activate (Batch 5, ported from dtcloud_work_buddy)
+
+Quota activation loop for the free channel: scan the QR code, follow the
+Official Account, bind your WeChat identity to this device, and unlock a
+higher daily quota. v1 covers the follow-binding chain only (QR + activation
+polling); profile form and redeem codes wait for feedback (see
+docs/plans/official_account_batch5.md).
+
+- **Device identity**: `~/.dtcloud-code/device-id` (UUID, generated once and
+  persisted) + device name (config `device_name` > hostname fallback).
+  Independent from work_buddy (each product gets its own device quota).
+- **Provider header passthrough**: requests on the built-in free channel
+  automatically carry `x-device-id` / `x-device-name` — via a new canonical
+  conversion entry `core::provider::provider_config_from_entry` that
+  consolidates the 8 previously scattered ProviderEntry→ProviderConfig
+  assembly sites (incl. `/model` hot-switch and desktop direct calls), so the
+  device headers can never drift on one path; the desktop lightweight client
+  (completion/review) attaches headers by channel name itself.
+- **Core activation client** (`core/src/activation.rs`): gateway
+  `GET /v1/qrcode`, `GET /v1/activation` + QR SVG rendering (qrcode 0.14,
+  inlined as frontend data URLs), all fields defaulted for legacy gateways;
+  5 unit tests (three DTO shapes / URL joining / SVG smoke).
+- **Three front ends**: serve `GET /api/gateway/{qrcode,activation}` (session
+  auth, 401 covered by a protocol test); desktop Tauri commands
+  `fetch_gateway_{qrcode,activation}`; shared-ui `OfficialAccountSection`
+  (transport-injected, wired into the WebUI settings panel and the Desktop
+  settings·model tab; unactivated → QR code, activated → quota card; 3s
+  silent-retry polling; zh/en copy; 5 component tests).
+
 ### Built-in free channel DT-AI-Free (ported from dtcloud_work_buddy)
 
 Zero-config out of the box: the gateway `https://free-gateway.zyfdtsite.com/v1`

@@ -23,17 +23,7 @@ pub async fn code_completion(
         .or_else(|| config.providers.first())
         .ok_or("没有可用的 provider")?;
 
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-        model_alias: None,
-        compat: None,
-    };
+    let provider_cfg = dtcloud_code_core::provider::provider_config_from_entry(provider_entry);
 
     // 直接用 reqwest 调用 OpenAI 兼容 API（轻量，不走完整 agent）
     let api_key = if !provider_cfg.api_key.is_empty() {

@@ -4,6 +4,7 @@ import type { PanelStreamEvent } from "@dtcloud/shared-ui/types/review";
 import type { GitTransport } from "@dtcloud/shared-ui/components/panels/GitPanel";
 import type { DiffTransport } from "@dtcloud/shared-ui/components/panels/DiffPanel";
 import type { ReviewTransport } from "@dtcloud/shared-ui/components/panels/ReviewPanel";
+import type { GatewayTransport } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
 
 // 面板区 HTTP 适配层：与 desktop 的 Tauri 命令一一对应，
 // 共享面板组件（Git/Diff/Review）经 transport 注入复用。
@@ -117,4 +118,10 @@ export async function startReviewStream(
 
 export const httpReviewTransport: ReviewTransport = {
   start: startReviewStream,
+};
+
+// 公众号激活（免费通道配额绑定）：serve /api/gateway/* 适配层。
+export const httpGatewayTransport: GatewayTransport = {
+  fetchQrCode: () => jsonFetch("/api/gateway/qrcode"),
+  fetchActivation: () => jsonFetch("/api/gateway/activation"),
 };

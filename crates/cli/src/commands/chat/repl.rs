@@ -329,22 +329,11 @@ pub(super) async fn run_repl(
                     // config 的 provider entry 名才重建,未命中或为 None 跳过(用
                     // 当前 provider)。重建后 model_override 自动清(set_provider 已清)。
                     if let Some(prov_name) = identity.provider {
-                        let new_cfg =
-                            config
-                                .providers
-                                .iter()
-                                .find(|p| p.name == prov_name)
-                                .map(|p| dtcloud_code_core::provider::ProviderConfig {
-                                    name: p.name.clone(),
-                                    kind: p.kind.clone(),
-                                    base_url: p.base_url.clone(),
-                                    model: p.model.clone(),
-                                    api_key: p.api_key.clone(),
-                                    api_key_env: p.api_key_env.clone(),
-                                    extra: p.extra.clone(),
-                                    model_alias: p.model_alias.clone(),
-                                    compat: p.compat.clone(),
-                                });
+                        let new_cfg = config
+                            .providers
+                            .iter()
+                            .find(|p| p.name == prov_name)
+                            .map(dtcloud_code_core::provider::provider_config_from_entry);
                         match new_cfg {
                             Some(cfg) => {
                                 match dtcloud_code_core::provider::new_provider(cfg) {

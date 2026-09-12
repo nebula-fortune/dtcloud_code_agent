@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { changeLanguage, type AppLanguage } from "../../i18n";
+import { httpGatewayTransport } from "../../lib/panelApi";
 import { PerformanceDiagnostics } from "./PerformanceDiagnostics";
+import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
 
 export function SettingsPanel() {
   const { t, i18n } = useTranslation();
@@ -39,6 +41,7 @@ export function SettingsPanel() {
           <p className="mt-2 text-xs text-content-4">{t("settings.routingHint")}</p>
         </section>
         <PerformanceDiagnostics />
+        <OfficialAccountSection transport={httpGatewayTransport} />
       </div>
     </div>
   );
