@@ -17,16 +17,71 @@ use crate::message::Message;
 use crate::provider::Chunk;
 use crate::tool::RegistryVersion;
 
+/// 准入判定结果：放行执行（参数可能被 pre-hook 改写）或拒绝。
+enum ToolAdmission {
+    Admitted(crate::message::ToolCall),
+    Blocked(String),
+}
+
 impl Agent {
     pub(crate) async fn handle_tool_calls(
         &mut self,
         tool_calls: &[crate::message::ToolCall],
     ) -> Result<()> {
         let render = self.chunk_tx.is_none();
-        for tc in tool_calls {
+        let mut i = 0;
+        while i < tool_calls.len() {
             if self.cancel.is_cancelled() {
                 return Err(CoreError::Cancelled);
             }
+            // 并行分批：只收集连续且显式 opt-in（parallel_safe）的调用，≥2 才
+            // 有并发收益。非并行调用（写工具/交互工具/subagent）单发走原串行
+            // 路径，并终止当前批次——use_skill 的 ACL 变更、写后读的可见性
+            // 由此保持与串行执行一致。
+            let batch_end = if self.tool_is_parallel_safe(&tool_calls[i].name) {
+                let mut j = i + 1;
+                while j < tool_calls.len() && self.tool_is_parallel_safe(&tool_calls[j].name) {
+                    j += 1;
+                }
+                j
+            } else {
+                i + 1
+            };
+            let batch = &tool_calls[i..batch_end];
+            if batch.len() >= 2 {
+                self.dispatch_parallel_batch(batch, render).await?;
+            } else {
+                // 普通工具错误已由 finalize_tool_result 记录到 session；取消不是
+                // 工具失败，必须立即终止本轮，避免继续执行批次中的后续工具。
+                if let Err(CoreError::Cancelled) = self.dispatch_tool_call(&batch[0]).await {
+                    return Err(CoreError::Cancelled);
+                }
+            }
+            i = batch_end;
+        }
+        Ok(())
+    }
+
+    /// 并行批次三阶段执行：
+    /// A. pre_admit（顺序）：loop guard / skill ACL / pre-hook 判定，无 session
+    ///    副作用——拒绝与结果统一在 C 阶段按原始顺序落账。
+    /// B. 并发执行：`execute_tool` 为 `&self`（不可变借用），同批 admitted
+    ///    调用 join_all 并发；取消时 join future 被 drop，在飞调用随之中止。
+    /// C. finalize（严格原始顺序）：拒绝走 reject_tool，成功/失败走
+    ///    finalize_tool_result。session 消息与流事件顺序与串行执行逐条一致
+    ///    （三端消费者按 call id 原位更新，协议不变）。
+    ///
+    /// 已知可接受的语义差异：loop guard 的"重复失败拦截"窗口在批内不生效
+    /// （两个相同调用同时准入、各自真实失败），并行语义下属合理行为。
+    async fn dispatch_parallel_batch(
+        &mut self,
+        batch: &[crate::message::ToolCall],
+        render: bool,
+    ) -> Result<()> {
+        // Phase A：准入判定（副作用仅 render 头与 pre-hook 外部脚本）。
+        let mut slots: Vec<(ToolAdmission, Option<Result<String>>)> =
+            Vec::with_capacity(batch.len());
+        for tc in batch {
             self.total_tool_calls = self.total_tool_calls.saturating_add(1);
             if render {
                 eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
@@ -34,13 +89,118 @@ impl Agent {
                     eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
                 }
             }
-            // 普通工具错误已由 dispatch_tool_call 记录到 session；取消不是工具
-            // 失败，必须立即终止本轮，避免继续执行批次中的后续工具。
-            if let Err(CoreError::Cancelled) = self.dispatch_tool_call(tc).await {
-                return Err(CoreError::Cancelled);
+            let admission = self.pre_admit_tool_call(tc, render).await;
+            slots.push((admission, None));
+        }
+
+        // Phase B：并发执行。futures 同时不可变借用 self 与 slots，借用窗口
+        // 结束后才回写结果，无别名冲突。
+        let joined = tokio::select! {
+            r = futures::future::join_all(slots.iter().filter_map(|(a, _)| match a {
+                ToolAdmission::Admitted(tc) => Some(self.execute_tool(tc)),
+                ToolAdmission::Blocked(_) => None,
+            })) => r,
+            () = self.cancel.cancelled() => return Err(CoreError::Cancelled),
+        };
+        let mut results_in = joined.into_iter();
+        for slot in &mut slots {
+            if matches!(slot.0, ToolAdmission::Admitted(_)) {
+                slot.1 = results_in.next();
+            }
+        }
+
+        // Phase C：按原始顺序落账。
+        for (tc, (admission, result)) in batch.iter().zip(slots) {
+            match admission {
+                ToolAdmission::Blocked(reason) => {
+                    self.reject_tool(tc, &reason, render).await;
+                }
+                ToolAdmission::Admitted(exec) => {
+                    let res = match result {
+                        Some(r) => r,
+                        // 防御分支：Admitted 槽位必有配对结果。
+                        None => continue,
+                    };
+                    if let Err(CoreError::Cancelled) = self
+                        .finalize_tool_result(tc, &exec.arguments, res, render)
+                        .await
+                    {
+                        return Err(CoreError::Cancelled);
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    /// 单个工具调用的准入判定（loop guard → skill ACL → pre-hook）。
+    /// 无 session 副作用：拒绝的落账（reject_tool）由调用方决定时机，
+    /// 以保持串行/并行两条路径的消息顺序一致。
+    async fn pre_admit_tool_call(
+        &mut self,
+        tc: &crate::message::ToolCall,
+        render: bool,
+    ) -> ToolAdmission {
+        match self.loop_guard.check(&tc.name, &tc.arguments) {
+            crate::loop_guard::LoopGuardDecision::Block(reason) => {
+                return ToolAdmission::Blocked(reason);
+            }
+            crate::loop_guard::LoopGuardDecision::Allow => {}
+        }
+        if let Some(acl) = self.active_skill_acl.clone() {
+            let family = canonical_family(&tc.name);
+            if !acl.iter().any(|allowed| {
+                allowed.eq_ignore_ascii_case(&family) || allowed.eq_ignore_ascii_case(&tc.name)
+            }) {
+                return ToolAdmission::Blocked(format!(
+                    "tool '{}' is not in the active skill's allowed-tools whitelist (allowed: {})",
+                    tc.name,
+                    acl.join(", ")
+                ));
+            }
+        }
+        if let Some(exe) = self.hook_executor.clone() {
+            let args_value: serde_json::Value =
+                serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+            let ctx = crate::hook::HookContext::for_tool(
+                "pre_tool_use",
+                &tc.name,
+                &args_value,
+                &self.config.session_id,
+                &std::env::current_dir()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            );
+            match exe.run_pre_tool_use(&tc.name, &ctx).await {
+                crate::hook::PreHookResult::Block { reason } => {
+                    return ToolAdmission::Blocked(format!("hook blocked: {reason}"));
+                }
+                crate::hook::PreHookResult::Modify { args } => {
+                    let new_args =
+                        serde_json::to_string(&args).unwrap_or_else(|_| tc.arguments.clone());
+                    if render {
+                        eprintln!("  \x1b[36m✏ hook-modify\x1b[0m {} args", tc.name);
+                    }
+                    return ToolAdmission::Admitted(crate::message::ToolCall {
+                        id: tc.id.clone(),
+                        name: tc.name.clone(),
+                        arguments: new_args,
+                    });
+                }
+                crate::hook::PreHookResult::Allow => {}
+            }
+        }
+        ToolAdmission::Admitted(crate::message::ToolCall {
+            id: tc.id.clone(),
+            name: tc.name.clone(),
+            arguments: tc.arguments.clone(),
+        })
+    }
+
+    fn tool_is_parallel_safe(&self, name: &str) -> bool {
+        self.tool_registry
+            .get(name)
+            .is_some_and(|tool| tool.parallel_safe())
     }
 
     pub(crate) async fn dispatch_tool_call(
@@ -48,78 +208,47 @@ impl Agent {
         tc: &crate::message::ToolCall,
     ) -> Result<String> {
         let render = self.chunk_tx.is_none();
-        let mut executed_arguments = tc.arguments.clone();
-        let result = match self.loop_guard.check(&tc.name, &tc.arguments) {
-            crate::loop_guard::LoopGuardDecision::Block(reason) => {
+        self.total_tool_calls = self.total_tool_calls.saturating_add(1);
+        if render {
+            eprintln!("\n\x1b[1;36m▶ {}\x1b[0m", tc.name);
+            if !tc.arguments.is_empty() {
+                eprintln!("  \x1b[90m{}\x1b[0m", format_args_pretty(&tc.arguments));
+            }
+        }
+        match self.pre_admit_tool_call(tc, render).await {
+            ToolAdmission::Blocked(reason) => {
                 self.reject_tool(tc, &reason, render).await;
-                return Ok(reason);
+                Ok(reason)
             }
-            crate::loop_guard::LoopGuardDecision::Allow => {
-                if let Some(acl) = self.active_skill_acl.clone() {
-                    let family = canonical_family(&tc.name);
-                    if !acl.iter().any(|allowed| {
-                        allowed.eq_ignore_ascii_case(&family)
-                            || allowed.eq_ignore_ascii_case(&tc.name)
-                    }) {
-                        let reason = format!(
-                            "tool '{}' is not in the active skill's allowed-tools whitelist (allowed: {})",
-                            tc.name,
-                            acl.join(", ")
-                        );
-                        self.reject_tool(tc, &reason, render).await;
-                        return Ok(reason);
-                    }
-                }
-                if let Some(exe) = self.hook_executor.clone() {
-                    let args_value: serde_json::Value =
-                        serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
-                    let ctx = crate::hook::HookContext::for_tool(
-                        "pre_tool_use",
-                        &tc.name,
-                        &args_value,
-                        &self.config.session_id,
-                        &std::env::current_dir()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default(),
-                    );
-                    match exe.run_pre_tool_use(&tc.name, &ctx).await {
-                        crate::hook::PreHookResult::Block { reason } => {
-                            let reason = format!("hook blocked: {reason}");
-                            self.reject_tool(tc, &reason, render).await;
-                            return Ok(reason);
-                        }
-                        crate::hook::PreHookResult::Modify { args } => {
-                            let new_args = serde_json::to_string(&args)
-                                .unwrap_or_else(|_| tc.arguments.clone());
-                            executed_arguments.clone_from(&new_args);
-                            if render {
-                                eprintln!("  \x1b[36m✏ hook-modify\x1b[0m {} args", tc.name);
-                            }
-                            let tc_modified = crate::message::ToolCall {
-                                id: tc.id.clone(),
-                                name: tc.name.clone(),
-                                arguments: new_args,
-                            };
-                            self.execute_tool(&tc_modified).await
-                        }
-                        crate::hook::PreHookResult::Allow => self.execute_tool(tc).await,
-                    }
-                } else {
-                    self.execute_tool(tc).await
-                }
+            ToolAdmission::Admitted(exec) => {
+                let result = self.execute_tool(&exec).await;
+                self.finalize_tool_result(tc, &exec.arguments, result, render)
+                    .await
             }
-        };
+        }
+    }
 
+    /// 执行结果的统一落账（成功/失败分支与重构前的 dispatch_tool_call 逐行
+    /// 一致）：命令记录、post-hook、webhooks、skill ACL 提取、输出投影、
+    /// files_edited 追踪、ToolResult 事件、persist、session.push、
+    /// loop_guard.record。串行与并行两条路径共用，保证行为一致。
+    async fn finalize_tool_result(
+        &mut self,
+        tc: &crate::message::ToolCall,
+        executed_arguments: &str,
+        result: Result<String>,
+        render: bool,
+    ) -> Result<String> {
         match result {
             Ok(content) => {
                 if let Some(command) =
-                    super::TurnCommand::from_tool_call(&tc.name, &executed_arguments, true)
+                    super::TurnCommand::from_tool_call(&tc.name, executed_arguments, true)
                 {
                     self.commands_executed_this_turn.push(command);
                 }
                 if let Some(exe) = self.hook_executor.clone() {
-                    let args_value: serde_json::Value = serde_json::from_str(&executed_arguments)
-                        .unwrap_or(serde_json::Value::Null);
+                    let args_value: serde_json::Value =
+                        serde_json::from_str(executed_arguments).unwrap_or(serde_json::Value::Null);
                     let ctx = crate::hook::HookContext::for_tool(
                         "post_tool_use",
                         &tc.name,
@@ -177,7 +306,7 @@ impl Agent {
                 let args_value: serde_json::Value = if executed_arguments.is_empty() {
                     serde_json::Value::Object(serde_json::Map::new())
                 } else {
-                    serde_json::from_str(&executed_arguments).unwrap_or(serde_json::Value::Null)
+                    serde_json::from_str(executed_arguments).unwrap_or(serde_json::Value::Null)
                 };
                 // Apply managed-output storage and to_model_output projection.
                 let model_content = self
@@ -212,7 +341,7 @@ impl Agent {
                 self.persist_message(&msg);
                 self.session.push(msg);
                 self.loop_guard
-                    .record(&tc.name, &executed_arguments, &content, true);
+                    .record(&tc.name, executed_arguments, &content, true);
                 Ok(content)
             }
             Err(CoreError::Cancelled) => {
@@ -223,7 +352,7 @@ impl Agent {
             }
             Err(e) => {
                 if let Some(command) =
-                    super::TurnCommand::from_tool_call(&tc.name, &executed_arguments, false)
+                    super::TurnCommand::from_tool_call(&tc.name, executed_arguments, false)
                 {
                     self.commands_executed_this_turn.push(command);
                 }
@@ -248,7 +377,7 @@ impl Agent {
                 self.persist_message(&msg);
                 self.session.push(msg);
                 self.loop_guard
-                    .record(&tc.name, &executed_arguments, &error, false);
+                    .record(&tc.name, executed_arguments, &error, false);
                 Err(e)
             }
         }
@@ -413,8 +542,13 @@ impl Agent {
 
         // 审批等待必须可取消（AGENTS.md 取消传播约定）：serve 多会话下取消
         // 会话后，gate 内 approver 的无限期 prompt 等待会让本次工具调用悬挂。
+        // 审批同时必须串行（approval_lock）：并行批次在 ask 模式下会并发触发
+        // 多个交互审批，TUI modal / serve 审批请求不允许交错弹出。
         let permission = tokio::select! {
-            r = self.check_permission(tool.name(), tool.read_only(), &args) => r,
+            r = async {
+                let _serial = self.approval_lock.lock().await;
+                self.check_permission(tool.name(), tool.read_only(), &args).await
+            } => r,
             () = self.cancel.cancelled() => return Err(CoreError::Cancelled),
         };
         if let Err(reason) = permission {

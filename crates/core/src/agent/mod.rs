@@ -23,6 +23,8 @@ mod turn;
 mod types;
 
 #[cfg(test)]
+mod dispatch_parallel_tests;
+#[cfg(test)]
 mod tests;
 
 pub use types::*;

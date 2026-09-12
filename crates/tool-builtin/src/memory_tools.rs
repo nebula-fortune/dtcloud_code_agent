@@ -87,6 +87,9 @@ impl Tool for Recall {
     fn read_only(&self) -> bool {
         true
     }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: RecallArgs = serde_json::from_value(args).map_err(|e| {

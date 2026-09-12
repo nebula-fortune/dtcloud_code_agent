@@ -25,6 +25,15 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Whether this tool may execute concurrently with other parallel-safe
+    /// tools in the same batch. Opt-in (default `false`): independent of
+    /// `read_only`, which describes the *permission* axis — interactive
+    /// (`ask_user`), stateful (`browser_tool`, `use_skill`) and spawn-style
+    /// (`subagent`) tools can be `read_only` yet must stay sequential.
+    fn parallel_safe(&self) -> bool {
+        false
+    }
+
     /// Execute the tool with JSON-encoded arguments.
     async fn execute(&self, args: serde_json::Value) -> Result<String>;
 
