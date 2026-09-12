@@ -28,6 +28,7 @@ fn test_provider(base_url: String) -> OpenAiProvider {
         api_key_env: String::new(),
         extra: Default::default(),
         model_alias: None,
+        compat: None,
     })
     .expect("test provider construction")
 }
@@ -149,6 +150,7 @@ async fn stream_sends_bearer_auth_header() {
         api_key_env: String::new(),
         extra: Default::default(),
         model_alias: None,
+        compat: None,
     })
     .expect("test provider construction");
 

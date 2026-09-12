@@ -65,6 +65,7 @@ async fn run_figma_to_code(
         api_key_env: provider_entry.api_key_env.clone(),
         extra: provider_entry.extra.clone(),
         model_alias: None,
+        compat: None,
     };
 
     let api_key = if !provider_cfg.api_key.is_empty() {

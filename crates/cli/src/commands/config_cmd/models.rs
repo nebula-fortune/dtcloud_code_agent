@@ -250,6 +250,7 @@ fn first_working_provider(
             api_key_env: entry.api_key_env.clone(),
             extra: entry.extra.clone(),
             model_alias: entry.model_alias.clone(),
+            compat: entry.compat.clone(),
         };
         if let Ok(p) = dtcloud_code_core::provider::new_provider(cfg) {
             return Some(std::sync::Arc::from(p));
@@ -278,6 +279,7 @@ fn build_provider_for_probe(
         api_key_env: api_key_env.into(),
         extra: std::collections::HashMap::new(),
         model_alias: None,
+        compat: None,
     };
     let p = dtcloud_code_core::provider::new_provider(cfg)
         .map_err(|e| anyhow::anyhow!("provider 构造失败: {e}"))?;

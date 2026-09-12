@@ -35,6 +35,8 @@ pub struct OpenAiProvider {
     model_alias: String,
     base_url: String,
     api_key: String,
+    /// 方言 flag（数据化 compat 表）；None = 标准 OpenAI 行为。
+    compat: Option<dtcloud_code_core::provider::ModelCompat>,
     client: Client,
 }
 
@@ -60,12 +62,20 @@ impl OpenAiProvider {
             .model_alias
             .unwrap_or_else(|| strip_model_date_suffix(&cfg.model).into_owned());
 
+        // compat 表：extra.compat 或顶层 compat 字段（ProviderEntry 已透传）。
+        let compat = cfg.compat.or_else(|| {
+            Some(dtcloud_code_core::provider::ModelCompat::from_extra(
+                &cfg.extra,
+            ))
+        });
+
         Ok(Self {
             name: cfg.name,
             model: cfg.model,
             model_alias,
             base_url,
             api_key,
+            compat,
             client,
         })
     }
@@ -113,7 +123,14 @@ impl OpenAiProvider {
         // endpoints (DeepSeek-R1 / OpenAI o-series / Qwen / GLM) accept the
         // `reasoning_effort` field with lowercase low/medium/high values.
         if let Some(effort) = request.reasoning_effort {
-            body["reasoning_effort"] = serde_json::json!(effort.as_str());
+            // compat: 部分端点对 reasoning_effort 一律 4xx（omp 坑清单：Codex 系）。
+            let dropped = self
+                .compat
+                .as_ref()
+                .is_some_and(|c| c.drop_reasoning_effort);
+            if !dropped {
+                body["reasoning_effort"] = serde_json::json!(effort.as_str());
+            }
         }
 
         body
@@ -255,7 +272,8 @@ impl Provider for OpenAiProvider {
                 })
                 .await?;
 
-            streaming::stream_sse(resp, cancel, self.name.clone())
+            let compat = self.compat.clone().unwrap_or_default();
+            streaming::stream_sse(resp, cancel, self.name.clone(), compat)
         })
     }
 }
@@ -274,6 +292,7 @@ mod tests {
             base_url: "https://api.example.com".into(),
             api_key: "sk-test".into(),
             client: Client::new(),
+            compat: None,
         }
     }
 
@@ -287,6 +306,7 @@ mod tests {
             api_key_env: String::new(),
             extra: std::collections::HashMap::new(),
             model_alias: model_alias.map(str::to_string),
+            compat: None,
         }
     }
 

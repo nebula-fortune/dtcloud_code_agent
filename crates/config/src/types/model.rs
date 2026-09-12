@@ -204,4 +204,72 @@ pub struct ProviderEntry {
     /// 仅对推理模型生效（DeepSeek-R1 / o-series / Claude thinking）。
     #[serde(default)]
     pub thinking: Option<String>,
+    /// OpenAI 兼容端点 compat flag（数据化方言表），透传给 provider。
+    /// 例：compat = { drop_reasoning_effort = true }
+    #[serde(default)]
+    pub compat: Option<ModelCompat>,
+}
+
+/** compat flag 集（omp 风格数据化）：OpenAI 兼容端点的方言差异编码为
+ * 数据而非代码分支。全部字段 default——未配置时是「标准 OpenAI」行为。
+ * core 的 ProviderConfig 经 re-export 消费；provider-openai 请求期读取。
+ */
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelCompat {
+    /// 端点对 `reasoning_effort` 一律 4xx（Codex 系）：true 时请求体剥掉该字段。
+    pub drop_reasoning_effort: bool,
+    /// 工具调用 id 必须恰好 9 位字母数字（Mistral 系）：构造请求前补齐/截断。
+    pub tool_call_id_pad9: bool,
+    /// `finish_reason: "stop"` 但携带 tool_calls：流层提升为 toolUse 语义。
+    pub promote_stop_with_toolcalls: bool,
+    /// 流式整轮为空（finish=stop 且 0 内容）：consumer 重试一次。
+    pub empty_completion_retry: bool,
+    /// `delta.content` 混入 chat-template token（DeepSeek 泄漏）：流层剥离。
+    pub strip_template_tokens: bool,
+}
+
+impl ModelCompat {
+    /// 从 ProviderEntry.extra 的 `compat` 子对象解析（配置层入口）。
+    #[must_use]
+    pub fn from_extra(extra: &std::collections::HashMap<String, serde_json::Value>) -> Self {
+        extra
+            .get("compat")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    #[test]
+    fn compat_parses_from_toml_inline_table() {
+        let entry: ProviderEntry = toml::from_str(
+            r#"
+            name = "x"
+            kind = "openai"
+            base_url = "https://api.test"
+            compat = { drop_reasoning_effort = true }
+        "#,
+        )
+        .unwrap();
+        let c = entry.compat.unwrap();
+        assert!(c.drop_reasoning_effort);
+        assert!(!c.strip_template_tokens);
+    }
+
+    #[test]
+    fn compat_unknown_field_rejected() {
+        let r: std::result::Result<ProviderEntry, _> = toml::from_str(
+            r#"
+            name = "x"
+            kind = "openai"
+            base_url = "https://api.test"
+            compat = { nonsense = true }
+        "#,
+        );
+        assert!(r.is_err(), "未知 flag 必须报错而非静默忽略");
+    }
 }

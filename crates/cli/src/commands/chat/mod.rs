@@ -389,6 +389,7 @@ async fn apply_owned_identity(
                 api_key_env: p.api_key_env.clone(),
                 extra: p.extra.clone(),
                 model_alias: p.model_alias.clone(),
+                compat: p.compat.clone(),
             });
         match new_cfg {
             Some(cfg) => match dtcloud_code_core::provider::new_provider(cfg) {

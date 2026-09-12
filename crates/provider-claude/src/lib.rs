@@ -388,6 +388,7 @@ mod tests {
             api_key_env: String::new(),
             extra: std::collections::HashMap::new(),
             model_alias: model_alias.map(str::to_string),
+            compat: None,
         }
     }
 
@@ -586,6 +587,7 @@ mod tests {
             api_key_env: String::new(),
             extra: std::collections::HashMap::new(),
             model_alias: None,
+            compat: None,
         };
         cfg.extra
             .insert("max_tokens".into(), serde_json::json!(4096));

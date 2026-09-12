@@ -125,6 +125,7 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
                     model: default_model.to_string(),
                     api_key: api_key.clone(),
                     api_key_env: String::new(),
+                    compat: None,
                     models: vec![],
                     extra: std::collections::HashMap::new(),
                     // No `model_alias` for auto-detected providers: the user
@@ -173,6 +174,7 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
             model_alias: None,
             context_window: Some(context_window),
             thinking: None,
+            compat: None,
         }
     };
     vec![
@@ -595,6 +597,7 @@ mod tests {
             model_alias: None,
             context_window: None,
             thinking: None,
+            compat: None,
         });
         merge_into(&mut base, overlay);
         assert_eq!(base.providers.len(), 1);

@@ -29,6 +29,7 @@ fn test_provider(base_url: String) -> ClaudeProvider {
         api_key_env: String::new(),
         extra: Default::default(),
         model_alias: None,
+        compat: None,
     })
     .expect("test provider construction")
 }

@@ -343,6 +343,7 @@ pub(super) async fn run_repl(
                                     api_key_env: p.api_key_env.clone(),
                                     extra: p.extra.clone(),
                                     model_alias: p.model_alias.clone(),
+                                    compat: p.compat.clone(),
                                 });
                         match new_cfg {
                             Some(cfg) => {
