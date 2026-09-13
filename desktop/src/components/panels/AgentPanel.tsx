@@ -90,7 +90,7 @@ export function AgentPanel() {
               <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-xs text-muted">{t("agent.builtin")}</span>
             ) : (
               <button onClick={() => handleDelete(agent.name)}
-                aria-label={t("common.delete")}
+                aria-label={t("agent.delete", { name: agent.name })}
                 className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-muted hover:text-danger shrink-0">
                 <Icon name="trash" size={14} />
               </button>

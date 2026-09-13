@@ -55,14 +55,29 @@ function createRenderer(options: MarkdownRenderOptions): Renderer {
   return renderer;
 }
 
+// Marked 实例按 per-call options（codeCopy 文案随语言变化）缓存复用，
+// 同步 parse 不保留跨调用状态，重复渲染消息时不再每次重建。
+let cachedOptionsKey = "";
+let cachedMarked: Marked | null = null;
+
+function markedFor(options: MarkdownRenderOptions): Marked {
+  const key = options.codeCopy
+    ? `${options.codeCopy.label}${options.codeCopy.ariaLabel}`
+    : "";
+  if (!cachedMarked || cachedOptionsKey !== key) {
+    cachedMarked = new Marked({
+      async: false,
+      breaks: true,
+      gfm: true,
+      renderer: createRenderer(options),
+    });
+    cachedOptionsKey = key;
+  }
+  return cachedMarked;
+}
+
 export function renderMarkdown(raw: string, options: MarkdownRenderOptions = {}): string {
-  const marked = new Marked({
-    async: false,
-    breaks: true,
-    gfm: true,
-    renderer: createRenderer(options),
-  });
-  const parsed = marked.parse(raw) as string;
+  const parsed = markedFor(options).parse(raw) as string;
   return DOMPurify.sanitize(parsed, {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
