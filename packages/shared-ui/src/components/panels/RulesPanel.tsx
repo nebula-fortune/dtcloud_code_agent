@@ -1,20 +1,43 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { tauriListRules, tauriSaveRule, tauriCreateRule, tauriDeleteRule } from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
-import { formatError } from "../../lib/utils";
-import { useToast } from "../common/useToast";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { ConfirmDialog } from "../common/ConfirmDialog";
-import { useConfirm } from "../common/useConfirm";
+import { useConfirm } from "../../hooks/useConfirm";
+import { errorMessage } from "../../lib/errorMessage";
+import { Icon } from "../Icons";
+import { Tooltip } from "../overlay/Tooltip";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { useToast } from "../Toast";
 import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton } from "./PanelPrimitives";
+
+/** 规则文件（desktop 由 Tauri list_rules 返回，webui 由 GET /api/rules 返回）。 */
+export interface RuleFile {
+  name: string;
+  path: string;
+  source: "global" | "project";
+  content: string;
+}
+
+/**
+ * 规则面板传输层：desktop 走 Tauri list_rules/save_rule/create_rule/delete_rule，
+ * webui 走 serve /api/rules*（create 冲突 409 经 Error.message 透出）。
+ */
+export interface RulesTransport {
+  list(): Promise<RuleFile[]>;
+  create(name: string, content: string): Promise<void>;
+  save(path: string, content: string): Promise<void>;
+  delete(path: string): Promise<void>;
+}
+
+export interface RulesPanelProps {
+  transport: RulesTransport;
+}
 
 /** 侧栏面板最窄 280px，双栏（列表+编辑器）会把编辑器压到 90px 以下，
  *  因此采用单栏纵向布局：列表在上、选中规则的编辑卡在下。 */
-export function RulesPanel() {
+export function RulesPanel({ transport }: RulesPanelProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [rules, setRules] = useState<Array<{ path: string; name: string; content: string }>>([]);
+  const [rules, setRules] = useState<RuleFile[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   // 选中规则加载时的原始内容，用于 dirty 检测；切换前有未保存修改要先确认
   const [originalContent, setOriginalContent] = useState("");
@@ -34,14 +57,14 @@ export function RulesPanel() {
 
   const load = async () => {
     try {
-      const list = await tauriListRules();
+      const list = await transport.list();
       setRules(list);
       if (list.length > 0 && !selected) {
         const first = list[0];
         if (first) applySelection(first.path, first.content);
       }
     } catch (e) {
-      toast(formatError(e, t("error.loadFailed")), "error");
+      toast(errorMessage(e, t("error.loadFailed")), "error");
     }
   };
 
@@ -61,12 +84,12 @@ export function RulesPanel() {
     if (!selected || !isDirty || saving) return;
     setSaving(true);
     try {
-      await tauriSaveRule(selected, editContent);
+      await transport.save(selected, editContent);
       setOriginalContent(editContent);
       setRules((prev) => prev.map((r) => (r.path === selected ? { ...r, content: editContent } : r)));
       toast(t("rules.saved"), "success");
     } catch (e) {
-      toast(formatError(e, t("error.updateFailed")), "error");
+      toast(errorMessage(e, t("error.updateFailed")), "error");
     } finally {
       setSaving(false);
     }
@@ -75,12 +98,12 @@ export function RulesPanel() {
   const handleCreate = async () => {
     if (!newName.trim()) return;
     try {
-      await tauriCreateRule(newName, "");
+      await transport.create(newName, "");
       setNewName("");
       setShowCreate(false);
       load();
     } catch (e) {
-      toast(formatError(e, t("error.createFailed")), "error");
+      toast(errorMessage(e, t("error.createFailed")), "error");
     }
   };
 
@@ -92,7 +115,7 @@ export function RulesPanel() {
     const message = discardingEdits ? t("rules.discardDeleteConfirm", { name }) : t("error.deleteConfirm", { name });
     if (!await confirm({ message, confirmText: t("common.delete"), danger: true })) return;
     try {
-      await tauriDeleteRule(path);
+      await transport.delete(path);
       if (path === selected) {
         setSelected(null);
         setOriginalContent("");
@@ -100,7 +123,7 @@ export function RulesPanel() {
       }
       load();
     } catch (e) {
-      toast(formatError(e, t("error.deleteFailed")), "error");
+      toast(errorMessage(e, t("error.deleteFailed")), "error");
     }
   };
 
@@ -149,14 +172,15 @@ export function RulesPanel() {
               <Icon name="rules" size={14} className="shrink-0 text-muted" />
               <span className="flex-1 truncate text-sm text-content-2">{rule.name}</span>
             </button>
-            <button
-              onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
-              aria-label={t("common.delete")}
-              title={t("common.delete")}
-              className="mr-2 shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100"
-            >
-              <Icon name="trash" size={12} />
-            </button>
+            <Tooltip content={t("common.delete")}>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
+                aria-label={t("common.delete")}
+                className="mr-2 shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100"
+              >
+                <Icon name="trash" size={12} />
+              </button>
+            </Tooltip>
           </div>
         ))}
 

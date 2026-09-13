@@ -805,6 +805,7 @@ mod tests {
                 "noop",
                 "noop-model",
             )),
+            home_override: None,
         };
         let app = _test_exports::build_gated_api_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

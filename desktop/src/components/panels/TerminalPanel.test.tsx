@@ -71,7 +71,7 @@ describe("TerminalPanel", () => {
     renderPanel();
     await screen.findAllByText("terminal.tabLabel");
 
-    fireEvent.click(screen.getByTitle("terminal.newTerminal"));
+    fireEvent.click(screen.getByRole("button", { name: "terminal.newTerminal" }));
     await waitFor(() => expect(tauriTerminalCreate).toHaveBeenCalledTimes(2));
     expect(await screen.findAllByText("terminal.tabLabel")).toHaveLength(2);
   });
@@ -83,7 +83,7 @@ describe("TerminalPanel", () => {
 
     renderPanel();
     await waitFor(() => expect(tauriTerminalCreate).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByTitle("terminal.newTerminal"));
+    fireEvent.click(screen.getByRole("button", { name: "terminal.newTerminal" }));
     await waitFor(() => expect(screen.getAllByText("terminal.tabLabel")).toHaveLength(2));
 
     const firstTab = screen.getAllByText("terminal.tabLabel")[0]!;
@@ -99,7 +99,7 @@ describe("TerminalPanel", () => {
       .mockResolvedValueOnce(2);
 
     renderPanel();
-    fireEvent.click(screen.getByTitle("terminal.newTerminal"));
+    fireEvent.click(screen.getByRole("button", { name: "terminal.newTerminal" }));
     await waitFor(() => expect(tauriTerminalCreate).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getAllByText("terminal.tabLabel")).toHaveLength(2));
 
@@ -117,7 +117,7 @@ describe("TerminalPanel", () => {
       .mockResolvedValueOnce(2);
 
     const { unmount } = renderPanel();
-    fireEvent.click(screen.getByTitle("terminal.newTerminal"));
+    fireEvent.click(screen.getByRole("button", { name: "terminal.newTerminal" }));
     await waitFor(() => expect(tauriTerminalCreate).toHaveBeenCalledTimes(2));
 
     unmount();

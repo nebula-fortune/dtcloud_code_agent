@@ -300,3 +300,50 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   只展示可用命令"原则）；serve/WebUI 如需同能力需另行接线。
 - **turn 恢复目前仅覆盖 REPL `/resume`**：serve 多会话场景的"中断 turn
   提示"依赖各宿主自行读取 `pending_turn`，尚未统一接入 serve 恢复流程。
+
+## 9. 2026-09-13 前端壳层重构轮（UI/交互全面重构）
+
+界面与交互全面重构，重复与技术债集中在壳层（聊天核心、面板原语、design-tokens
+此前已是单一来源，未动）。本轮全部完成：
+
+- **shared-ui 新增 `shell/` 层**：`navRegistry`（声明式导航注册表，消灭
+  ActivityBar 桌面列/移动底栏/more-sheet 三份硬编码数组）、`shellState`
+  （侧栏三态 + 底栏 tab + 模态的统一 reducer，Esc 优先级栈内置）、
+  `shortcuts`（快捷键注册表，App 键盘监听与命令面板/快捷键对话框同源）、
+  `storage`（统一 localStorage 持久化，含 legacy key 迁移）、`ShellLayout`
+  插槽骨架；另有 `components/overlay/`（Modal/Sheet/Tooltip 原语，portal 化
+  Tooltip 解决 overflow 裁剪）与共享 `SearchPanel`（transport 注入）/
+  `SettingsLayout`（section 骨架）。
+- **webui**：`App.tsx` 352 → 146 行；`SidebarPanel.tsx` 326 → 80 行薄
+  dispatcher（6 个混杂面板拆为独立文件）；本地 SearchPanel 实现删除换共享版。
+- **desktop**：`App.tsx` 537 → 317 行；SearchPanel 234 → 88 行薄壳；
+  CommandPalette/UnsavedChangesDialog/TextInputDialog 迁 Modal 原语；
+  SettingsPanel 迁 SettingsLayout；42 处原生 `title` 换 Tooltip（键盘可达）。
+- **design-tokens**：阴影按表面层级重分级（tokens.json 与 globals.css 漂移已
+  对齐），亮主题补齐 lg/xl 阴影档；零使用 legacy 别名清理，存量别名标注
+  "新代码勿用"。
+
+**已知遗留（低优先级）**：Tooltip 无视口边缘 flip；`PanelTabBar` 内部 tab
+按钮无法从端侧注入 Tooltip（需 shared 支持）；desktop 未采用 ShellLayout
+（四列结构 + `data-layout` e2e 选择器不兼容插槽模型），如未来统一需
+ShellLayout 支持右栏。
+
+**2026-09-13 续（菜单与面板内容全面覆盖）**：
+- webui rules/memories 占位面板接入真实内容：serve 新增 `/api/rules*`、
+  `/api/memories*` 端点（rules 白名单逻辑从 src-tauri 下沉 `core::rules`，
+  src-tauri 命令变薄壳；memories 复用 crates/memory，spawn_blocking）；
+  RulesPanel/MemoriesPanel 上收 shared-ui（transport 注入），desktop 本地
+  实现删除。
+- shared-ui 新增 `Menu`（anchorPoint 右键/anchorRef 下拉、方向键导航、
+  trailing/separator 支持）与 `Popover`（自定义内容浮层）原语：desktop
+  FileExplorer 右键菜单与 SettingsModelSection 添加 provider 下拉、webui
+  桌面端 more-sheet 浮层全部收敛。
+- desktop 面板规范化：Solo/Tasks/Figma/DTCloud/Remote/Spec 等面板头部换
+  PanelHeader、主按钮换 PanelPrimaryButton、var() 状态色归并 token class；
+  两端原生 `title=` 清零（Tooltip `wrapperClassName` 覆盖绝对定位按钮）。
+- 修复回归：矮窗口下 ActivityBar"更多"按钮被溢出（移出滚动区钉底）。
+- AgentPanel 删除从未渲染的 subagents fetch（后端返回静态清单，无 UI 设计）。
+
+**新遗留**：TerminalPanel 自写 tab 条未迁 PanelTabBar（xterm 场景特殊，
+低优先）；webui 面板区存在"壳标题栏 + PanelHeader"双横条（去重需动
+SidebarSection chrome）。

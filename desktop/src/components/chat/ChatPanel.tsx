@@ -7,6 +7,7 @@ import {
 } from "@dtcloud/shared-ui/components/chat/ChatPanel";
 import { InputArea } from "@dtcloud/shared-ui/components/chat/InputArea";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useChat } from "../../hooks/useChat";
 import { tauriGetProjectPath, tauriSearchFiles } from "../../lib/tauri";
 import type { AppMode } from "../../types";
@@ -57,15 +58,16 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
         <div className="text-[10px] text-muted">{t("chat.ready")}</div>
       </div>
       {onClose && (
-        <button
-          type="button"
-          onClick={onClose}
-          className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-surface-3 hover:text-content"
-          title={t("chat.close")}
-          aria-label={t("chat.close")}
-        >
-          <Icon name="close" size={14} />
-        </button>
+        <Tooltip content={t("chat.close")}>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-surface-3 hover:text-content"
+            aria-label={t("chat.close")}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </Tooltip>
       )}
     </div>
   );

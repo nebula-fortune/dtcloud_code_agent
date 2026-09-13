@@ -4,6 +4,27 @@
 
 ## [未发布]
 
+### 修复：桌面端切换模型立即生效 + 配置写回卫生
+
+- **切换立即生效**（根因修复）：`switch_model` 此前只写 config.toml +
+  发事件，`AppState` 里缓存的 provider 实例永不重建——**显示切了、实际
+  对话仍走旧模型**。现落盘后重建 provider/registry（会话保留，下一条
+  消息即走新模型），且写回前先 fail-fast 验证目标 provider 可构造
+  （选到无 key 模板时直接报原因，不再落盘半切换状态）。
+- **写回走用户文件层**：新增 `config::load_user_layer`（只读
+  ~/.dtcloud-code/config.toml，不含 env 探测与免费通道注入），switch_model
+  以它为基底 load → modify → save——**env 探测条目的明文 key 与注入通道
+  不再被落盘**（此前切换会把明文 DeepSeek key 和 DT-AI-Free 一起写进
+  config.toml）。用户显式切换到免费通道时固化净化形态条目（extra 清空，
+  设备身份装配时动态注入）。
+- set_model_config 保存列表时剔除内置免费通道（运行时注入，绝不落盘）。
+- 桌面端 ensure_initialized/build_agent_components 收口到统一转换入口
+  `provider_config_from_entry`（第 9 处漏网装配点，顺带修复 model_alias/
+  compat 被静默丢弃）；两处重复的内联构建合并。
+- 限制说明：切换目标是 env 探测来源 provider（如 deepseek-chat）的具体
+  模型时，模型级选择不持久化（重启回落该 provider 默认模型）——env 条目
+  本就不落盘；provider 级切换不受影响。
+
 ### 公众号关注激活（Batch 5，参考 dtcloud_work_buddy 移植）
 
 免费通道的配额激活闭环：扫码关注公众号把微信身份绑到本机设备，解锁/提升

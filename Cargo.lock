@@ -1183,6 +1183,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serial_test",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tracing",

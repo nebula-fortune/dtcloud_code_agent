@@ -4,6 +4,8 @@ import type { PanelStreamEvent } from "@dtcloud/shared-ui/types/review";
 import type { GitTransport } from "@dtcloud/shared-ui/components/panels/GitPanel";
 import type { DiffTransport } from "@dtcloud/shared-ui/components/panels/DiffPanel";
 import type { ReviewTransport } from "@dtcloud/shared-ui/components/panels/ReviewPanel";
+import type { RulesTransport, RuleFile } from "@dtcloud/shared-ui/components/panels/RulesPanel";
+import type { MemoriesTransport, MemoryEntry } from "@dtcloud/shared-ui/components/panels/MemoriesPanel";
 import type { GatewayTransport } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
 
 // 面板区 HTTP 适配层：与 desktop 的 Tauri 命令一一对应，
@@ -118,6 +120,22 @@ export async function startReviewStream(
 
 export const httpReviewTransport: ReviewTransport = {
   start: startReviewStream,
+};
+
+// 规则文件管理：serve /api/rules*（root 缺省为进程 cwd，webui 不传；
+// create 重名 409 经 Error.message 透出给共享面板 toast）。
+export const httpRulesTransport: RulesTransport = {
+  list: () => jsonFetch<{ rules?: RuleFile[] }>("/api/rules").then((data) => data.rules ?? []),
+  create: (name, content) => postJson<void>("/api/rules", { name, content }),
+  save: (path, content) => postJson<void>("/api/rules/save", { path, content }),
+  delete: (path) => postJson<void>("/api/rules/delete", { path }),
+};
+
+// 记忆条目管理：serve /api/memories*（set 语义为新增或覆盖）。
+export const httpMemoriesTransport: MemoriesTransport = {
+  list: () => jsonFetch<{ memories?: MemoryEntry[] }>("/api/memories").then((data) => data.memories ?? []),
+  set: (key, value) => postJson<void>("/api/memories", { key, value }),
+  delete: (key) => postJson<void>("/api/memories/delete", { key }),
 };
 
 // 公众号激活（免费通道配额绑定）：serve /api/gateway/* 适配层。

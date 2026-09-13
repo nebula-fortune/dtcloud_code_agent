@@ -4,6 +4,7 @@ import { slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
 import { ChatPanel as SharedChatPanel } from "@dtcloud/shared-ui/components/chat/ChatPanel";
 import { InputArea } from "@dtcloud/shared-ui/components/chat/InputArea";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useChat } from "../../hooks/useChat";
 import { branchSession } from "../../lib/api";
 import type { ChangeView } from "@dtcloud/shared-ui/components/chat/ChatPanel";
@@ -71,14 +72,17 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
         <div className="text-xs font-semibold text-content-1">{t("chat.title")}</div>
         <div className="text-xs text-content-4">{t(connected ? "chat.ready" : "chat.unavailable")}</div>
       </div>
-      <button
-        onClick={onNewSession}
-        className="ml-auto flex h-8 items-center gap-1.5 rounded-md border border-border-1 px-2.5 text-xs font-medium text-content-2 transition-colors hover:bg-surface-2 hover:text-content-1"
-        title={t("chat.newSession")}
-      >
-        <Icon name="chat" size={13} />
-        {t("chat.new")}
-      </button>
+      <span className="ml-auto inline-flex">
+        <Tooltip content={t("chat.newSession")} side="bottom">
+          <button
+            onClick={onNewSession}
+            className="flex h-8 items-center gap-1.5 rounded-md border border-border-1 px-2.5 text-xs font-medium text-content-2 transition-colors hover:bg-surface-2 hover:text-content-1"
+          >
+            <Icon name="chat" size={13} />
+            {t("chat.new")}
+          </button>
+        </Tooltip>
+      </span>
     </div>
   );
 

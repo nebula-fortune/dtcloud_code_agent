@@ -65,7 +65,8 @@ describe("FileExplorer keyboard focus", () => {
 
     fireEvent.contextMenu(src);
     fireEvent.click(screen.getByRole("menuitem", { name: "explorer.newFile" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "explorer.nameLabel" }), { target: { value: "new.ts" } });
+    // TextInputDialog 是懒加载分块，首个渲染帧为 Suspense 兜底，用 findBy 等待
+    fireEvent.change(await screen.findByRole("textbox", { name: "explorer.nameLabel" }), { target: { value: "new.ts" } });
     fireEvent.click(screen.getByRole("button", { name: "common.create" }));
 
     expect(await screen.findByRole("treeitem", { name: /new\.ts/ })).toBeInTheDocument();
@@ -122,10 +123,11 @@ describe("FileExplorer keyboard focus", () => {
 
     fireEvent.contextMenu(src, { clientX: window.innerWidth - 1, clientY: window.innerHeight - 1 });
 
+    // 视口 clamp 在 shared Menu（边距 VIEWPORT_EDGE_PX=8）
     await waitFor(() => {
       expect(screen.getByRole("menu")).toHaveStyle({
-        left: `${window.innerWidth - 204}px`,
-        top: `${window.innerHeight - 164}px`,
+        left: `${window.innerWidth - 208}px`,
+        top: `${window.innerHeight - 168}px`,
       });
     });
     bounds.mockRestore();

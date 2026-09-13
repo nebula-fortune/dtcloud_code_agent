@@ -53,4 +53,21 @@ describe("UnsavedChangesDialog", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onResult).not.toHaveBeenCalled();
   });
+
+  // Modal 原语自带遮罩点击关闭，这里视为取消（与 Esc 同语义）
+  it("treats a backdrop click as cancel", () => {
+    const onResult = vi.fn();
+    render(<UnsavedChangesDialog fileName="App.tsx" onResult={onResult} />);
+    const backdrop = screen.getByRole("dialog").parentElement as HTMLElement;
+    fireEvent.click(backdrop);
+    expect(onResult).toHaveBeenCalledWith("cancel");
+  });
+
+  it("ignores backdrop clicks while saving", () => {
+    const onResult = vi.fn();
+    render(<UnsavedChangesDialog fileName="App.tsx" saving onResult={onResult} />);
+    const backdrop = screen.getByRole("dialog").parentElement as HTMLElement;
+    fireEvent.click(backdrop);
+    expect(onResult).not.toHaveBeenCalled();
+  });
 });

@@ -1,234 +1,76 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { tauriGlobalSearch, tauriGetProjectPath } from "../../lib/tauri";
+import { SearchPanel as SharedSearchPanel, type SearchTransport } from "@dtcloud/shared-ui/components/search/SearchPanel";
+import { tauriGetProjectPath, tauriGlobalSearch } from "../../lib/tauri";
 import { joinPath } from "../../lib/path";
-import { groupSearchResults, matchSegments } from "@dtcloud/shared-ui/lib/searchGrouping";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { PanelHeader } from "./PanelPrimitives";
+import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import type { SearchResult } from "../../types";
 
 const MAX_RESULTS = 500;
-
-/** 命中片段 <mark> 高亮（纯展示层，切分逻辑在 shared-ui matchSegments） */
-function Highlighted({ text, query, caseSensitive, regexMode }: {
-  text: string; query: string; caseSensitive: boolean; regexMode: boolean;
-}) {
-  return (
-    <>
-      {matchSegments(text, query, { caseSensitive, regexMode }).map((segment, i) =>
-        segment.match ? (
-          <mark key={i} style={{ background: "var(--color-primary-light)", color: "var(--color-primary)", borderRadius: "2px", padding: "0 1px" }}>{segment.text}</mark>
-        ) : (
-          <span key={i}>{segment.text}</span>
-        ))}
-    </>
-  );
-}
 
 interface SearchPanelProps {
   onFileOpen?: (path: string, line: number, column: number) => void;
 }
 
+/**
+ * 行级内容搜索薄壳：交互与渲染在 shared-ui SearchPanel，这里负责
+ * Tauri transport（global_search 命令）、项目根路径门禁与点击结果跳编辑器。
+ */
 export function SearchPanel({ onFileOpen }: SearchPanelProps) {
   const { t } = useTranslation();
-  const searchFailedMessage = t("search.failed");
-  const [query, setQuery] = useState("");
-  const [caseSensitive, setCaseSensitive] = useState(false);
-  const [regexMode, setRegexMode] = useState(false);
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [focusedResultIndex, setFocusedResultIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const resultRefs = useRef<Array<HTMLDivElement | null>>([]);
-  // rootPath 用 state：就绪后会触发搜索 effect 重跑，避免"用户在 rootPath 拿到前输入永远无结果"
-  const [rootPath, setRootPath] = useState("");
+  // rootPath 用 state：就绪后才挂共享面板，避免"rootPath 拿到前输入永远无结果"
+  const [rootPath, setRootPath] = useState<string | null>(null);
   // rootPath 拉取失败时面板功能整体不可用，必须显式提示而不是静默空结果
   const [rootFailed, setRootFailed] = useState(false);
 
-  const visibleResults = results.slice(0, MAX_RESULTS);
-  const truncated = results.length > MAX_RESULTS;
-
-  // 渲染层按文件分组；ref/焦点仍用扁平全局索引，键盘导航与 Enter 打开逻辑不受影响
-  const groupedResults = useMemo(() => groupSearchResults(visibleResults), [visibleResults]);
-
-  useEffect(() => {
-    setFocusedResultIndex((index) => Math.min(index, Math.max(visibleResults.length - 1, 0)));
-  }, [visibleResults.length]);
-
   useEffect(() => {
     tauriGetProjectPath()
-      .then(setRootPath)
+      .then((path) => (path ? setRootPath(path) : setRootFailed(true)))
       .catch(() => setRootFailed(true));
   }, []);
 
-  // debounce 用 ref 持有 timer（之前每次渲染新建 debounce 实例，旧 timer
-  // 永远清不掉，等于没防抖）；reqSeq 防止慢的旧响应覆盖新结果。
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reqSeq = useRef(0);
-
-  const clearSearch = () => {
-    reqSeq.current += 1;
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    setQuery("");
-    setResults([]);
-    setError(null);
-    setLoading(false);
-    setFocusedResultIndex(0);
-    inputRef.current?.focus();
-  };
-
-  useEffect(() => {
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    const seq = ++reqSeq.current;
-    setError(null);
-    if (!query.trim() || !rootPath) {
-      setResults([]);
-      setLoading(false);
-      return undefined;
-    }
-    setResults([]);
-    setLoading(true);
-    searchTimer.current = setTimeout(() => {
-      tauriGlobalSearch(rootPath, query, caseSensitive, regexMode)
-        .then((res) => {
-          if (seq === reqSeq.current) {
-            setResults(res);
-            setError(null);
+  const transport = useMemo<SearchTransport | null>(() => {
+    if (!rootPath) return null;
+    return {
+      // Tauri invoke 本身不可取消，用 signal 包一层：防抖abort时以 AbortError
+      // 拒绝，共享面板据此跳过错误展示且不回写过期结果（对齐旧 reqSeq 语义）。
+      search: (query, options, signal) =>
+        new Promise<SearchResult[]>((resolve, reject) => {
+          const abortError = () => new DOMException("Aborted", "AbortError");
+          if (signal?.aborted) {
+            reject(abortError());
+            return;
           }
-        })
-        .catch((reason: unknown) => {
-          if (seq === reqSeq.current) {
-            setResults([]);
-            setError(reason instanceof Error ? reason.message : searchFailedMessage);
-          }
-        })
-        .finally(() => {
-          if (seq === reqSeq.current) setLoading(false);
-        });
-    }, 300);
-    return () => {
-      if (searchTimer.current) clearTimeout(searchTimer.current);
+          const onAbort = () => reject(abortError());
+          signal?.addEventListener("abort", onAbort);
+          tauriGlobalSearch(rootPath, query, options.caseSensitive ?? false, options.regexMode ?? false)
+            .then(resolve, reject)
+            .finally(() => signal?.removeEventListener("abort", onAbort));
+        }),
     };
-  }, [query, caseSensitive, regexMode, rootPath, searchFailedMessage]);
+  }, [rootPath]);
+
+  if (rootFailed) {
+    return (
+      <div className="p-3">
+        <p className="text-xs text-danger" role="alert">{t("search.rootFailed")}</p>
+      </div>
+    );
+  }
+  if (!rootPath || !transport) {
+    return <LoadingSkeleton />;
+  }
 
   return (
-    <div className="flex flex-col h-full">
-      <PanelHeader icon="search" title={t("search.title")} />
-      <div className="p-2 border-b border-border shrink-0 space-y-2">
-        <div className="flex items-center gap-1">
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setFocusedResultIndex(0);
-            }}
-            onKeyDown={(e) => {
-              // Enter 跳进结果列表（第一项），之后靠方向键/结果行内 Enter 导航
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && visibleResults.length > 0) {
-                e.preventDefault();
-                setFocusedResultIndex(0);
-                resultRefs.current[0]?.focus();
-              }
-            }}
-            placeholder={t("search.placeholder")}
-            aria-label={t("search.placeholder")}
-            className="flex-1 px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary"
-          />
-          {loading && <Icon name="loading" size={16} className="animate-spin text-muted" />}
-          {query && (
-            <button
-              type="button"
-              onClick={clearSearch}
-              aria-label={t("search.clear")}
-              title={t("search.clear")}
-              className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-2 hover:text-content"
-            >
-              <Icon name="close" size={14} />
-            </button>
-          )}
-        </div>
-        {(error || rootFailed) && (
-          <p className="text-xs text-danger" role="alert">{rootFailed ? t("search.rootFailed") : error}</p>
-        )}
-        <div className="flex items-center gap-2 text-xs">
-          <button
-            onClick={() => setCaseSensitive(!caseSensitive)}
-            aria-label={t("search.matchCase")}
-            aria-pressed={caseSensitive}
-            title={t("search.matchCase")}
-            className={`px-2 py-0.5 rounded ${caseSensitive ? "bg-surface-3 text-content" : "text-muted"}`}
-          >
-            Aa
-          </button>
-          <button
-            onClick={() => setRegexMode(!regexMode)}
-            aria-label={t("search.useRegex")}
-            aria-pressed={regexMode}
-            title={t("search.useRegex")}
-            className={`px-2 py-0.5 rounded ${regexMode ? "bg-surface-3 text-content" : "text-muted"}`}
-          >
-            .*
-          </button>
-          {results.length > 0 && (
-            <span className="text-muted ml-auto">
-              {t("search.results", { count: results.length })}{truncated && t("search.truncated")}
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto">
-        {groupedResults.map((group) => (
-          <div key={group.file}>
-            <div className="flex items-center gap-2 border-y border-border/60 bg-surface-2 px-3 py-1 sticky top-0 z-10">
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={group.file}>{group.file}</span>
-              <span className="shrink-0 rounded-full px-1.5 text-[10px] text-muted/80">{group.items.length}</span>
-            </div>
-            {group.items.map(({ result, index }) => (
-              <div
-                key={`${result.file}:${result.line}:${result.column}`}
-                ref={(element) => { resultRefs.current[index] = element; }}
-                className={`px-3 py-2 hover:bg-surface-2 border-b border-border/50 ${onFileOpen ? "cursor-pointer" : ""}`}
-                role={onFileOpen ? "button" : undefined}
-                // 分组后行内只展示行号，完整 file:line 放进 accessible name
-                aria-label={`${result.file}:${result.line}`}
-                tabIndex={onFileOpen ? (index === focusedResultIndex ? 0 : -1) : undefined}
-                onFocus={() => setFocusedResultIndex(index)}
-                onClick={() => onFileOpen?.(joinPath(rootPath, result.file), result.line, result.column)}
-                onKeyDown={(event) => {
-                  if (onFileOpen && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-                    const nextIndex = event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? visibleResults.length - 1
-                        : event.key === "ArrowDown"
-                          ? Math.min(index + 1, visibleResults.length - 1)
-                          : Math.max(index - 1, 0);
-                    event.preventDefault();
-                    setFocusedResultIndex(nextIndex);
-                    resultRefs.current[nextIndex]?.focus();
-                    return;
-                  }
-                  if (onFileOpen && (event.key === "Enter" || event.key === " ")) {
-                    event.preventDefault();
-                    onFileOpen(joinPath(rootPath, result.file), result.line, result.column);
-                  }
-                }}
-              >
-                <div className="text-xs text-muted">:{result.line}</div>
-                <div className="mt-0.5 truncate font-mono text-sm text-content-2">
-                  <Highlighted text={result.text.trim()} query={query} caseSensitive={caseSensitive} regexMode={regexMode} />
-                </div>
-              </div>
-            ))}
-          </div>
-        ))}
-        {!loading && !error && results.length === 0 && query.trim() && rootPath && (
-          <p className="text-xs text-muted text-center mt-4">{t("search.noResults")}</p>
-        )}
-      </div>
+    <div className="h-full overflow-y-auto">
+      <SharedSearchPanel
+        transport={transport}
+        limit={MAX_RESULTS}
+        showClearButton
+        onOpenResult={onFileOpen
+          ? (result) => onFileOpen(joinPath(rootPath, result.file), result.line, result.column)
+          : undefined}
+      />
     </div>
   );
 }

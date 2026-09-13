@@ -51,6 +51,7 @@ pub mod provider_presets;
 pub mod provider_retry;
 pub mod quota_log;
 pub mod remote;
+pub mod rules;
 pub mod runaway;
 pub mod sandbox;
 pub mod session;

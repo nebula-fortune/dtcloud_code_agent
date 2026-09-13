@@ -229,7 +229,7 @@ export const tauriDeleteSkill = (name: string) =>
 
 // ── Rules ──
 export const tauriListRules = () =>
-  invoke<Array<{ path: string; name: string; content: string }>>("list_rules");
+  invoke<Array<{ path: string; name: string; source: "global" | "project"; content: string }>>("list_rules");
 
 export const tauriSaveRule = (path: string, content: string) =>
   invoke<void>("save_rule", { path, content });

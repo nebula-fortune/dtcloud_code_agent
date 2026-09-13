@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriGitInfo } from "../../lib/tauri";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import type { AppMode } from "../../types";
 
 interface StatusBarProps {
@@ -56,7 +57,11 @@ export function StatusBar({ mode, projectPath }: StatusBarProps) {
           <span>{branch}</span>
         </span>
       )}
-      {projectPath && <span className="ml-auto hidden max-w-[45%] truncate font-mono sm:inline" title={projectPath}>{projectPath}</span>}
+      {projectPath && (
+        <Tooltip content={projectPath}>
+          <span className="ml-auto hidden max-w-[45%] truncate font-mono sm:inline">{projectPath}</span>
+        </Tooltip>
+      )}
     </footer>
   );
 }

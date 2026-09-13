@@ -72,4 +72,15 @@ describe("CommandPalette", () => {
     expect(trigger).toHaveFocus();
     trigger.remove();
   });
+
+  it("closes when clicking the Modal backdrop, not the dialog itself", () => {
+    const onClose = vi.fn();
+    renderPalette({ onClose });
+
+    const dialog = screen.getByRole("dialog", { name: "命令面板" });
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(dialog.parentElement as HTMLElement);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

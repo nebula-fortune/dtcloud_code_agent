@@ -4,8 +4,9 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { tauriSpecGenerate, onSpecEvent } from "../../lib/tauri";
 import { formatError, parseCommandError } from "../../lib/utils";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useToast } from "../common/useToast";
-import { PanelHeader } from "./PanelPrimitives";
+import { PanelHeader, PanelPrimaryButton } from "./PanelPrimitives";
 
 /** Spec 规格生成器面板。
  *
@@ -90,32 +91,39 @@ export function SpecPanel() {
                 {t("spec.stop")}
               </button>
             )}
-            <button
-              onClick={handleSpec}
-              disabled={busy || !specReq.trim()}
-              title={busy && !listening ? t("spec.stopping") : undefined}
-              className="rounded px-3 py-1.5 text-xs text-white disabled:cursor-not-allowed disabled:opacity-50"
-              style={{ background: "var(--color-primary)" }}
-            >
-              {busy ? (listening ? t("spec.generating") : t("spec.stopping")) : t("spec.generate")}
-            </button>
+            {(() => {
+              const generateButton = (
+                <PanelPrimaryButton
+                  onClick={handleSpec}
+                  disabled={busy || !specReq.trim()}
+                  className="!h-8 !w-auto shrink-0 !text-xs !font-normal"
+                >
+                  {busy ? (listening ? t("spec.generating") : t("spec.stopping")) : t("spec.generate")}
+                </PanelPrimaryButton>
+              );
+              // 停止中（busy 但事件流已收尾）才提示"正在停止"；其余状态无 tooltip
+              return busy && !listening
+                ? <Tooltip content={t("spec.stopping")}>{generateButton}</Tooltip>
+                : generateButton;
+            })()}
           </div>
           {specError && (
-            <p className="text-xs" role="alert" style={{ color: "var(--color-danger)" }}>{specError}</p>
+            <p className="text-xs text-danger" role="alert">{specError}</p>
           )}
           {specResult && (
             <div className="mt-2">
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-xs text-muted">{t("spec.result")}</span>
-                <button
-                  onClick={handleCopy}
-                  aria-label={t("common.copy")}
-                  title={t("common.copy")}
-                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted hover:text-content"
-                >
-                  <Icon name="copy" size={12} />
-                  {t("common.copy")}
-                </button>
+                <Tooltip content={t("common.copy")}>
+                  <button
+                    onClick={handleCopy}
+                    aria-label={t("common.copy")}
+                    className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted hover:text-content"
+                  >
+                    <Icon name="copy" size={12} />
+                    {t("common.copy")}
+                  </button>
+                </Tooltip>
               </div>
               <pre className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap rounded bg-base p-2 font-mono text-xs text-content-2">{specResult}</pre>
             </div>

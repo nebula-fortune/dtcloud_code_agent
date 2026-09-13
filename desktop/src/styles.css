@@ -139,11 +139,6 @@ textarea::placeholder {
   color: var(--text-primary);
 }
 
-.md-content pre code {
-  background: none;
-  padding: 0;
-}
-
 .md-content ul,
 .md-content ol {
   margin: 8px 0 10px;
@@ -263,36 +258,17 @@ textarea::placeholder {
 }
 
 /* === Animations === */
+/* slideUp/fadeIn/spin 等 keyframes 由 shared-ui chat.css 自带，此处仅保留本端在用者。 */
 
 /* Panel slide transitions */
-@keyframes slideInRight {
-  from { transform: translateX(100%); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
-}
-
 @keyframes slideInLeft {
   from { transform: translateX(-100%); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
 
-@keyframes slideUp {
-  from { transform: translateY(8px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 @keyframes scaleIn {
   from { transform: scale(0.96); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
-}
-
-/* Message bubble entrance */
-.chat-message-enter {
-  animation: slideUp var(--duration-normal) var(--ease-enter);
 }
 
 /* Panel entrance（与 webui 的 .panel-enter 一致，使用 slideInLeft） */
@@ -303,31 +279,6 @@ textarea::placeholder {
 /* Floating overlays */
 .overlay-enter {
   animation: scaleIn var(--duration-fast) var(--ease-enter);
-}
-
-/* Shimmer loading */
-@keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
-}
-
-.shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--bg-secondary) 25%,
-    var(--bg-tertiary) 50%,
-    var(--bg-secondary) 75%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-}
-
-/* Drag handle hover effect */
-.resize-handle {
-  transition: background var(--duration-fast) var(--ease-default);
-}
-.resize-handle:hover {
-  background: var(--color-primary) !important;
 }
 
 /* Button transitions */
@@ -360,12 +311,6 @@ button {
 /* Smooth scrolling */
 html {
   scroll-behavior: smooth;
-}
-
-/* Prevent text selection on UI elements */
-.no-select {
-  user-select: none;
-  -webkit-user-select: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

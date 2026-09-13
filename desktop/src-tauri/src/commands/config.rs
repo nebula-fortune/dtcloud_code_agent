@@ -1,6 +1,6 @@
 //! 模型配置命令。
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// 返回用户主目录路径（String 形式），供各 commands 模块拼接
 /// `.dtcloud-code/...` 子路径。
@@ -65,6 +65,22 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
 /// 用 toml_edit 结构化读写：解析现有 TOML → 更新对应键 → 序列化写回。
 /// 保留用户文件里的注释和未知字段（[tools]/[permissions] 等其他段落），
 /// 替代旧的字符串拼接/行首前缀匹配（会误匹配注释、误吞其他段落的行）。
+/// 全量写回用户层配置（保留 tools/permissions 等全部字段）。
+/// 基底必须来自 `load_user_layer`——禁止直接落盘 `load_or_auto` 的内存态
+/// （env 探测条目带明文 key、注入条目违反"绝不落盘"约定）。
+fn write_full_user_config(config: &dtcloud_code_config::Config) -> Result<(), String> {
+    let home = home_str();
+    if home.is_empty() {
+        return Err("无法确定用户主目录（$HOME / %USERPROFILE% 均未设置）".into());
+    }
+    let config_dir = std::path::PathBuf::from(&home).join(".dtcloud-code");
+    std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建目录失败: {e}"))?;
+    let config_path = config_dir.join("config.toml");
+    let content = toml::to_string_pretty(config).map_err(|e| format!("序列化配置失败: {e}"))?;
+    std::fs::write(&config_path, content).map_err(|e| format!("写入配置失败: {e}"))?;
+    Ok(())
+}
+
 fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Result<(), String> {
     // 用 home_str()（$HOME 优先，Windows 回退 %USERPROFILE%），与
     // load_or_auto() 的读取路径保持一致。见 home_str() 文档。
@@ -215,6 +231,12 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
             }
         }
 
+        // 内置免费通道由运行时动态注入（绝不落盘），列表保存时剔除；
+        // 下次加载注入照常生效，设置面板仍能看到。
+        providers.retain(|p| {
+            p["name"].as_str() != Some(dtcloud_code_config::BUILTIN_FREE_PROVIDER_NAME)
+        });
+
         write_config_toml(&default_model, &providers)
     })
     .await
@@ -292,26 +314,45 @@ pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, 
             }
         }
 
-        config.default_model = provider_name.clone();
-
-        let providers_json: Vec<serde_json::Value> = config
+        // fail-fast：目标 provider 构造失败（如选了无 key 的预置模板）则
+        // 不落盘、不重建，直接把原因返回给前端。
+        let target_entry = config
             .providers
             .iter()
-            .map(|p| {
-                serde_json::json!({
-                    "name": p.name,
-                    "kind": p.kind,
-                    "baseUrl": p.base_url,
-                    "apiKey": p.api_key,
-                    "apiKeyEnv": p.api_key_env,
-                    "model": p.model,
-                    "models": p.models,
-                    "contextWindow": p.context_window,
-                    "thinking": p.thinking,
-                })
-            })
-            .collect();
-        write_config_toml(&config.default_model, &providers_json)?;
+            .find(|p| p.name == provider_name)
+            .ok_or_else(|| format!("未找到 provider '{provider_name}'"))?;
+        let probe_cfg = dtcloud_code_core::provider::provider_config_from_entry(target_entry);
+        if let Err(e) = dtcloud_code_core::provider::new_provider(probe_cfg) {
+            return Err(format!("目标 provider 不可用: {e}"));
+        }
+
+        // ── 写回走用户文件层（load → modify → save）──
+        // 以 load_user_layer 为基底：env 探测条目（携带明文 key）与内置
+        // 免费通道注入条目都不会被引入落盘。此前直接序列化内存完整列表，
+        // 把明文 key 和注入通道一起写进了 config.toml。
+        let mut persist = dtcloud_code_config::load_user_layer();
+        if let Some(model_id) = &model_id {
+            if let Some(provider) = persist
+                .providers
+                .iter_mut()
+                .find(|p| p.name == provider_name)
+            {
+                provider.model = model_id.clone();
+            }
+        }
+        persist.default_model = provider_name.clone();
+        // 目标是内置免费通道且用户层尚未固化：写入净化形态（extra 清空，
+        // 设备身份由装配时动态注入）。下次加载同名条目存在，注入自动跳过。
+        // 注：切换目标是 env 探测来源（不在用户层）时只写 default_model——
+        // 下次启动 env 探测会重建同名条目；模型级选择（model_id）不持久化。
+        if provider_name == dtcloud_code_config::BUILTIN_FREE_PROVIDER_NAME
+            && !persist.providers.iter().any(|p| p.name == provider_name)
+        {
+            persist
+                .providers
+                .push(dtcloud_code_config::free_channel_persisted_entry(None));
+        }
+        write_full_user_config(&persist)?;
 
         let display_model = model_id.unwrap_or_else(|| {
             config
@@ -325,6 +366,15 @@ pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, 
     })
     .await
     .map_err(|e| format!("切换模型失败: {e}"))??;
+    // 重建进程内 provider/registry：当前会话下一条消息即走新模型。此前
+    // 只写盘+发事件，AppState 里缓存的 provider 永不重建——显示切了、
+    // 实际对话仍走旧模型。重建失败（理论上已在 fail-fast 拦截）回滚提示。
+    let state = app.state::<crate::commands::AppState>();
+    if let Err(e) = super::agent_components::rebuild_agent_components(&state).await {
+        return Err(format!(
+            "配置已保存但 provider 重建失败，重启应用后生效: {e}"
+        ));
+    }
     let _ = app.emit("model-changed", ());
     Ok(message)
 }

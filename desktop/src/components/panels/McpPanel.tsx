@@ -5,6 +5,7 @@ import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { PanelEmptyState, PanelHeader, PanelInput } from "./PanelPrimitives";
@@ -84,14 +85,15 @@ export function McpPanel() {
                     </div>
                   </button>
                   <span className="shrink-0 text-xs text-muted">{s.source}</span>
-                  <button
-                    onClick={() => handleUninstall(s.name)}
-                    aria-label={t("mcp.uninstall", { name: s.name })}
-                    title={t("mcp.uninstall", { name: s.name })}
-                    className="shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                  >
-                    <Icon name="trash" size={12} />
-                  </button>
+                  <Tooltip content={t("mcp.uninstall", { name: s.name })}>
+                    <button
+                      onClick={() => handleUninstall(s.name)}
+                      aria-label={t("mcp.uninstall", { name: s.name })}
+                      className="shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <Icon name="trash" size={12} />
+                    </button>
+                  </Tooltip>
                 </div>
                 {isExpanded && (
                   <div className="border-t border-border/60 px-2 py-2 pl-7">

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriFigmaToCode, onFigmaEvent } from "../../lib/tauri";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { PanelHeader, PanelPrimaryButton } from "./PanelPrimitives";
 import { renderMarkdown } from "../../lib/markdown";
 
 export function FigmaPanel() {
@@ -54,10 +55,7 @@ export function FigmaPanel() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <Icon name="figma" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("figma.restore")}</span>
-      </div>
+      <PanelHeader icon="figma" title={t("figma.restore")} />
 
       <div className="p-3 border-b border-border space-y-2 shrink-0">
         <input value={figmaUrl} onChange={(e) => setFigmaUrl(e.target.value)} disabled={running}
@@ -74,18 +72,15 @@ export function FigmaPanel() {
             <input type="checkbox" checked={componentOnly} onChange={(e) => setComponentOnly(e.target.checked)} disabled={running} />
             {t("figma.componentOnly")}
           </label>
-          <button onClick={handleGenerate} disabled={running}
-            className="ml-auto px-3 py-1.5 text-white rounded text-sm disabled:opacity-50"
-            style={{ background: "var(--color-primary)" }}>
+          <PanelPrimaryButton onClick={handleGenerate} disabled={running} className="!h-9 !w-auto shrink-0 ml-auto">
             {running ? t("figma.generating") : t("figma.generateCode")}
-          </button>
+          </PanelPrimaryButton>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
         {error && (
-          <div className="mb-3 px-3 py-2 rounded text-sm"
-            style={{ background: "var(--color-danger-light)", color: "var(--color-danger)" }}>
+          <div className="mb-3 rounded bg-danger/10 px-3 py-2 text-sm text-danger">
             {error}
           </div>
         )}

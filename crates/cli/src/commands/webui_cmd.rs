@@ -97,6 +97,7 @@ pub async fn webui(
         modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         watch: Arc::new(tokio::sync::Mutex::new(None)),
         provider,
+        home_override: None,
     };
     let app = crate::commands::serve::build_app(state);
 

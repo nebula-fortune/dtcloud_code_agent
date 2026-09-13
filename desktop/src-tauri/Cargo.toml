@@ -25,6 +25,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 结构化读写 config.toml（保留注释与未知字段）；复用 lock 中已有的 0.20.2
 toml_edit = "0.20"
+# 全量序列化 Config 写回（write_full_user_config）；与 config crate 同源
+# 0.8.2 已在 lock 中（复用，不引入新版本）
+toml = "0.8"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 # DTCode 核心依赖

@@ -5,6 +5,7 @@ import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";
@@ -140,14 +141,15 @@ export function SkillsPanel() {
                 >
                   {t(skill.source === "global" ? "skills.sourceGlobal" : skill.source === "project" ? "skills.sourceProject" : "skills.sourceBuiltin")}
                 </span>
-                <button
-                  onClick={() => handleDelete(skill.name)}
-                  aria-label={t("common.delete")}
-                  title={t("common.delete")}
-                  className="shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                >
-                  <Icon name="trash" size={13} />
-                </button>
+                <Tooltip content={t("common.delete")}>
+                  <button
+                    onClick={() => handleDelete(skill.name)}
+                    aria-label={t("common.delete")}
+                    className="shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Icon name="trash" size={13} />
+                  </button>
+                </Tooltip>
               </div>
 
               {isExpanded && (
