@@ -418,6 +418,11 @@ pub async fn chat_send(
         // 失败原因必须落 stderr——只打 is_ok() 曾让一次真实故障无从排查。
         Err(e) => eprintln!("[chat_send] agent 运行失败: {e}"),
     }
+    // 先释放 agent（其持有的 chunk_tx 是 rx 对端的唯一 sender），再收
+    // forwarder——否则 forwarder 等 channel 关闭、channel 等 agent 析构、
+    // agent 析构等本函数返回，三者互相等待形成死锁：invoke 永不 resolve，
+    // 前端永远停在「思考中」（turn 事件早已送达但没人消费）。
+    drop(agent);
 
     // 等转发结束
     let _ = forwarder.await;
