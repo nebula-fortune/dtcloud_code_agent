@@ -165,6 +165,7 @@ export function OverlayFrame({
         aria-labelledby={labelledBy}
         aria-label={label}
         aria-describedby={describedBy}
+        tabIndex={-1}
         className={className}
         style={{
           opacity: entered ? 1 : 0,

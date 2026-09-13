@@ -24,7 +24,10 @@ describe("ChatPanel queue preview", () => {
       toolAnnotations: [],
       elapsed: 2,
       formatElapsed: () => "00:02",
-      pendingQueue: ["检查 API", "运行测试"],
+      pendingQueue: [
+        { id: "q-1", text: "检查 API" },
+        { id: "q-2", text: "运行测试" },
+      ],
       removeFromQueue,
       retryLastTurn,
       pendingTurn: null,

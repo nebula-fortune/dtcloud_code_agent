@@ -39,4 +39,10 @@ describe("SessionList", () => {
 
     expect(onSelect).toHaveBeenCalledWith("session-1");
   });
+
+  it("marks the active session row with aria-current", async () => {
+    render(<SessionList currentSessionId="session-1" onSelect={vi.fn()} onNewSession={vi.fn()} />);
+
+    expect(await screen.findByRole("button", { name: /统一会话恢复体验/ })).toHaveAttribute("aria-current", "true");
+  });
 });

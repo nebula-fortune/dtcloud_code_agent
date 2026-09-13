@@ -30,7 +30,7 @@ describe("ActivityBar", () => {
   it("provides direct mobile access to chat, files, sessions and more", () => {
     const onPanelClick = vi.fn();
     const onChatClick = vi.fn();
-    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={onChatClick} />);
+    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={onChatClick} onOpenCommandPalette={vi.fn()} />);
 
     const mobileNav = screen.getByRole("navigation", { name: "主要导航" });
     expect(mobileNav).toHaveTextContent("对话");
@@ -49,7 +49,7 @@ describe("ActivityBar", () => {
 
   it("opens infrequent destinations from the desktop more popover", async () => {
     const onPanelClick = vi.fn();
-    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} />);
+    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "更多功能" }));
     // 桌面浮层经 React.lazy + Popover 渲染，用 findBy 等 chunk 就位
@@ -63,7 +63,7 @@ describe("ActivityBar", () => {
   });
 
   it("closes the desktop more popover on Escape and restores focus to the trigger", async () => {
-    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
     const moreButton = screen.getByRole("button", { name: "更多功能" });
 
     fireEvent.click(moreButton);
@@ -75,7 +75,7 @@ describe("ActivityBar", () => {
   });
 
   it("closes the desktop more popover on outside pointerdown and toggles from the anchor", async () => {
-    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
     const moreButton = screen.getByRole("button", { name: "更多功能" });
 
     fireEvent.click(moreButton);
@@ -93,7 +93,7 @@ describe("ActivityBar", () => {
   it("renders the more sheet as a bottom Sheet on mobile and closes on select", () => {
     mockMatchMedia(true);
     const onPanelClick = vi.fn();
-    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} />);
+    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     const sheet = screen.getByRole("dialog", { name: "更多功能" });
@@ -104,9 +104,29 @@ describe("ActivityBar", () => {
     expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
   });
 
+  it("opens the command palette from the mobile more sheet", () => {
+    mockMatchMedia(true);
+    const onOpenCommandPalette = vi.fn();
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} onOpenCommandPalette={onOpenCommandPalette} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const sheet = screen.getByRole("dialog", { name: "更多功能" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "命令面板" }));
+    expect(onOpenCommandPalette).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+  });
+
+  it("does not offer the command palette entry in the desktop more popover", async () => {
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多功能" }));
+    const sheet = await screen.findByRole("dialog", { name: "更多功能" });
+    expect(sheet).not.toHaveTextContent("命令面板");
+  });
+
   it("closes the mobile sheet on Escape and on a downward drag past 80px", () => {
     mockMatchMedia(true);
-    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     expect(screen.getByRole("dialog", { name: "更多功能" })).toBeInTheDocument();
@@ -128,7 +148,7 @@ describe("ActivityBar", () => {
   });
 
   it("pins the desktop more button outside the scrollable region so short windows keep it visible", () => {
-    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
 
     // jsdom 无真实布局，用 DOM 结构断言：主列 items 在滚动区内，
     // "更多"在滚动区外、直接挂在 rail 底部（shrink-0 不被挤出视口）。
@@ -146,20 +166,20 @@ describe("ActivityBar", () => {
     const onPanelClick = vi.fn();
     const onChatClick = vi.fn();
     const { rerender } = render(
-      <ActivityBar activePanel="explorer" onPanelClick={onPanelClick} onChatClick={onChatClick} />
+      <ActivityBar activePanel="explorer" onPanelClick={onPanelClick} onChatClick={onChatClick} onOpenCommandPalette={vi.fn()} />
     );
 
     const explorerButton = screen.getAllByRole("button", { name: "文件" })[0];
     expect(explorerButton.querySelector("span")).not.toBeNull();
 
-    rerender(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={onChatClick} />);
+    rerender(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={onChatClick} onOpenCommandPalette={vi.fn()} />);
     expect(explorerButton.querySelector("span")).toBeNull();
   });
 
   it("shows a tooltip on desktop icon buttons and wires aria-describedby", () => {
     vi.useFakeTimers();
     try {
-      render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+      render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
       // 桌面主列按钮带 aria-pressed，移动底栏同名按钮没有。
       const explorerButton = screen
         .getAllByRole("button", { name: "文件" })

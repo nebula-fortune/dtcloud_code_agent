@@ -65,8 +65,8 @@ describe("MemoriesPanel", () => {
     const entry = await screen.findByText("project.style");
     const group = entry.closest(".group") as HTMLElement;
 
-    // 进入编辑态（aria-label="保存" 的齿轮按钮）；保存按钮也在同组内
-    fireEvent.click(within(group).getByRole("button", { name: "保存" }));
+    // 进入编辑态（aria-label="编辑" 的齿轮按钮）；保存按钮也在同组内
+    fireEvent.click(within(group).getByRole("button", { name: "编辑" }));
     const editor = within(group).getByRole("textbox");
     fireEvent.change(editor, { target: { value: "use spaces" } });
     fireEvent.click(within(group).getByRole("button", { name: "保存" }));

@@ -7,7 +7,7 @@ import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
-import { PanelCreateForm, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";
+import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";
 
 export function AgentPanel() {
   const { t } = useTranslation();
@@ -91,12 +91,13 @@ export function AgentPanel() {
             ) : (
               <button onClick={() => handleDelete(agent.name)}
                 aria-label={t("common.delete")}
-                className="opacity-0 group-hover:opacity-100 text-muted hover:text-danger shrink-0">
+                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-muted hover:text-danger shrink-0">
                 <Icon name="trash" size={14} />
               </button>
             )}
           </div>
         ))}
+        {agents.length === 0 && !showCreate && <PanelEmptyState>{t("agent.empty")}</PanelEmptyState>}
       </div>
       <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>

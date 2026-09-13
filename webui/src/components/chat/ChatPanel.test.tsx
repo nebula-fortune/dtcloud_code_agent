@@ -176,7 +176,10 @@ describe("ChatPanel", () => {
       reasoning: "",
       elapsed: 1,
       formatElapsed: () => "00:01",
-      pendingQueue: ["alpha", "beta"],
+      pendingQueue: [
+        { id: "q-1", text: "alpha" },
+        { id: "q-2", text: "beta" },
+      ],
       removeFromQueue,
       retryLastTurn: vi.fn(),
       pendingTurn: null,

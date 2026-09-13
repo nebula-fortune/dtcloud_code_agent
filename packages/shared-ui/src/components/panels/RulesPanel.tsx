@@ -44,6 +44,7 @@ export function RulesPanel({ transport }: RulesPanelProps) {
   const [editContent, setEditContent] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
+  const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
@@ -96,7 +97,8 @@ export function RulesPanel({ transport }: RulesPanelProps) {
   };
 
   const handleCreate = async () => {
-    if (!newName.trim()) return;
+    if (!newName.trim() || creating) return;
+    setCreating(true);
     try {
       await transport.create(newName, "");
       setNewName("");
@@ -104,6 +106,8 @@ export function RulesPanel({ transport }: RulesPanelProps) {
       load();
     } catch (e) {
       toast(errorMessage(e, t("error.createFailed")), "error");
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -153,7 +157,9 @@ export function RulesPanel({ transport }: RulesPanelProps) {
               placeholder={t("rules.namePlaceholder")}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
             />
-            <PanelPrimaryButton onClick={handleCreate} disabled={!newName.trim()}>{t("common.create")}</PanelPrimaryButton>
+            <PanelPrimaryButton onClick={handleCreate} disabled={!newName.trim() || creating}>
+              {creating ? t("common.saving") : t("common.create")}
+            </PanelPrimaryButton>
           </PanelCreateForm>
         )}
 
@@ -201,7 +207,7 @@ export function RulesPanel({ transport }: RulesPanelProps) {
                   className="flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-muted transition-colors hover:text-content disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Icon name="save" size={13} />
-                  {saving ? t("common.loading") : t("rules.save")}
+                  {saving ? t("common.saving") : t("rules.save")}
                 </button>
               </div>
             </div>

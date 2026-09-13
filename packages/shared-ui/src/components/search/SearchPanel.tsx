@@ -149,7 +149,12 @@ export function SearchPanel({ transport, limit = DEFAULT_LIMIT, onInsertContext,
           aria-label={t("sidebarPanel.searchLabel")}
           className="min-w-0 flex-1 px-2 py-1.5 bg-base border border-border-1 rounded text-sm text-content outline-none focus:border-brand transition-colors"
         />
-        {loading && <Icon name="loading" size={16} className="animate-spin text-content-4" />}
+        {loading && (
+          <>
+            <Icon name="loading" size={16} className="animate-spin text-content-4" />
+            <span className="sr-only" role="status">{t("common.loading")}</span>
+          </>
+        )}
         {showClearButton && query && (
           <button
             type="button"
@@ -229,7 +234,7 @@ export function SearchPanel({ transport, limit = DEFAULT_LIMIT, onInsertContext,
                 }}
               >
                 <div className="text-xs text-content-4">:{result.line}</div>
-                <div className="mt-0.5 truncate font-mono text-sm text-content-2">
+                <div className="mt-0.5 truncate font-mono text-sm text-content-2" title={result.text.trim()}>
                   <Highlighted text={result.text.trim()} query={query.trim()} caseSensitive={caseSensitive} regexMode={regexMode} />
                 </div>
               </div>

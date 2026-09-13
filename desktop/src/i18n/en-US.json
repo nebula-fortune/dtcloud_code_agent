@@ -14,6 +14,7 @@
     "updateFound": "New version {{version}} available",
     "updateNow": "Update now",
     "updateLater": "Remind me later",
+    "updateFailed": "Update failed: {{error}}",
     "fileSaved": "File saved",
     "saveFailed": "Save failed, please check file permissions",
     "openFileFailed": "Failed to open: {{error}}",
@@ -335,10 +336,12 @@
     "descPlaceholder": "Description",
     "promptPlaceholder": "System prompt",
     "modelPlaceholder": "Model (optional)",
-    "builtin": "Built-in"
+    "builtin": "Built-in",
+    "empty": "No agents"
   },
   "browser": {
     "urlPlaceholder": "Enter URL...",
+    "frameTitle": "Embedded browser page",
     "back": "Back",
     "forward": "Forward",
     "reload": "Reload",
@@ -361,6 +364,7 @@
   "figma": {
     "restore": "Figma restore",
     "urlPlaceholder": "Figma design URL...",
+    "framework": "Target framework",
     "componentOnly": "Component only",
     "generateCode": "Generate code",
     "generating": "Generating...",

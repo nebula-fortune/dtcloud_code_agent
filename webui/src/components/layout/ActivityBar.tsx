@@ -14,6 +14,8 @@ interface ActivityBarProps {
   activePanel: SidebarPanel | null;
   onPanelClick: (panel: SidebarPanel) => void;
   onChatClick: () => void;
+  /** 窄屏隐藏标题栏命令入口且 Ctrl+K/P 在触屏不可用，"更多"抽屉提供命令面板入口 */
+  onOpenCommandPalette: () => void;
 }
 
 // 导航项全部来自共享注册表（lib/navItems.ts）：桌面主列 / 移动底栏 / 更多抽屉同源。
@@ -22,7 +24,7 @@ const MOBILE_PRIMARY_ITEMS = navRegistry.mobilePrimary();
 const MORE_SHEET_ITEMS = navRegistry.mobileOverflow();
 const MOBILE_PRIMARY_PANELS = new Set(MOBILE_PRIMARY_ITEMS.map((item) => item.id));
 
-export function ActivityBar({ activePanel, onPanelClick, onChatClick }: ActivityBarProps) {
+export function ActivityBar({ activePanel, onPanelClick, onChatClick, onOpenCommandPalette }: ActivityBarProps) {
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
   // 更多抽屉两种形态：移动端走 shared Sheet（滑入/下滑关闭/焦点陷阱），
@@ -65,6 +67,18 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
             <span>{t(item.labelKey)}</span>
           </button>
         ))}
+        {isMobile && (
+          <button
+            type="button"
+            onClick={() => {
+              closeMore();
+              onOpenCommandPalette();
+            }}
+          >
+            <Icon name="search" size={21} />
+            <span>{t("commands.title")}</span>
+          </button>
+        )}
       </div>
     </>
   );

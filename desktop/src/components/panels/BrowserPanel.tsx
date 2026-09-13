@@ -21,7 +21,7 @@ const QUICK_LINKS = [
 ];
 
 export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const quickLinks = useMemo(
     () => QUICK_LINKS.map((l) => ({ ...l, name: t(l.labelKey) })),
     [t]
@@ -49,9 +49,9 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
   }, []);
 
   const addLog = useCallback((type: ConsoleMessage["type"], text: string) => {
-    const time = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    const time = new Date().toLocaleTimeString(i18n.language, { hour12: false });
     setLogs((prev) => [...prev.slice(-100), { type, text, time }]);
-  }, []);
+  }, [i18n.language]);
 
   const sendErrorToChat = useCallback((msg: ConsoleMessage) => {
     if (onSendToChat) {
@@ -118,6 +118,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
           onChange={(e) => setInputUrl(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) navigate(inputUrl); }}
           placeholder={t("browser.urlPlaceholder")}
+          aria-label={t("browser.urlPlaceholder")}
           className="flex-1 px-2 py-1 bg-base border border-border rounded text-xs text-content outline-none focus:border-primary"
         />
         <div className="flex items-center gap-1">
@@ -151,6 +152,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
         <iframe
           ref={iframeRef}
           src={url}
+          title={t("browser.frameTitle")}
           className="flex-1 w-full bg-white"
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
           onLoad={() => addLog("info", t("browser.pageLoaded", { url }))}
@@ -182,23 +184,28 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
                 <div className="text-muted p-2">{t("browser.noLogs")}</div>
               )}
               {logs.map((msg, i) => {
-                const row = (
-                  <div
-                    key={`${i}:${msg.type}:${msg.text.slice(0, 20)}`}
-                    className={`w-full cursor-pointer border-b border-border/30 px-1 py-0.5 hover:bg-surface-3 ${
-                      msg.type === "error" ? "text-danger" : msg.type === "warn" ? "text-warning" : "text-muted"
-                    }`}
-                    onClick={() => msg.type === "error" && sendErrorToChat(msg)}
-                  >
-                    <span className="text-muted/60">{msg.time}</span> {msg.text}
+                const rowKey = `${i}:${msg.type}:${msg.text.slice(0, 20)}`;
+                const colorClass = msg.type === "error" ? "text-danger" : msg.type === "warn" ? "text-warning" : "text-muted";
+                const content = <><span className="text-muted/60">{msg.time}</span> {msg.text}</>;
+                // error 行可点击发送到聊天，用 button 保证键盘可达；wrapper 撑满行宽保持 hover/边框整行
+                if (msg.type === "error") {
+                  return (
+                    <Tooltip key={rowKey} content={t("browser.clickToSend")} wrapperClassName="!flex w-full">
+                      <button
+                        type="button"
+                        onClick={() => sendErrorToChat(msg)}
+                        className={`w-full cursor-pointer border-b border-border/30 px-1 py-0.5 text-left hover:bg-surface-3 ${colorClass}`}
+                      >
+                        {content}
+                      </button>
+                    </Tooltip>
+                  );
+                }
+                return (
+                  <div key={rowKey} className={`w-full border-b border-border/30 px-1 py-0.5 ${colorClass}`}>
+                    {content}
                   </div>
                 );
-                // 仅 error 行提示「点击发送到聊天」；wrapper 撑满行宽保持 hover/边框整行
-                return msg.type === "error" ? (
-                  <Tooltip key={row.key} content={t("browser.clickToSend")} wrapperClassName="!flex w-full">
-                    {row}
-                  </Tooltip>
-                ) : row;
               })}
               <div ref={logsEndRef} />
             </div>

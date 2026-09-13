@@ -98,21 +98,24 @@ export function Tooltip({ content, children, side = "top", delayMs = 300, wrappe
     setEntered(true);
   }, [visible, reduced, side]);
 
-  // Esc / 滚动 / resize 隐藏（仅在显示时挂监听；scroll 用 capture 捕获容器内滚动）
   useEffect(() => {
     if (!visible) return undefined;
     const close = () => setVisible(false);
+    // capture 阶段消费 Esc：模态的 keydown 监听同样挂在 window（冒泡、注册更早），
+    // 仅 stopPropagation 不足以阻止同节点监听，capture + stopPropagation 才能
+    // 让 tooltip 拦截 Esc，避免连模态一起关闭
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         close();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };

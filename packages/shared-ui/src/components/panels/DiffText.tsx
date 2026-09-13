@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 interface DiffTextProps {
   /** unified diff 全文 */
@@ -27,6 +28,7 @@ function diffLineClass(line: string): string {
 const MAX_RENDER_LINES = 2000;
 
 export function DiffText({ text, empty, className = "", wrap = false }: DiffTextProps) {
+  const { t } = useTranslation();
   if (!text) return <>{empty ?? null}</>;
   const allLines = text.split("\n");
   const truncated = allLines.length > MAX_RENDER_LINES;
@@ -40,7 +42,7 @@ export function DiffText({ text, empty, className = "", wrap = false }: DiffText
       ))}
       {truncated && (
         <div className="text-muted italic">
-          … {allLines.length - MAX_RENDER_LINES} more lines (open the file for the full diff)
+          {t("diff.truncated", { count: allLines.length - MAX_RENDER_LINES })}
         </div>
       )}
     </pre>

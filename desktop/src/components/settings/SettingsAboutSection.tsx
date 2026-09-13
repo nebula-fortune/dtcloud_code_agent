@@ -73,7 +73,7 @@ export function SettingsAboutSection() {
             {updating ? t("settings.about.installing") : t("settings.about.install", { version: updateInfo.version })}
           </button>
         )}
-        {message && <p className="text-xs" style={{ color: messageStatus === "success" ? "var(--color-success)" : messageStatus === "error" ? "var(--color-danger)" : "var(--color-primary)" }}>{message}</p>}
+        {message && <p role={messageStatus === "error" ? "alert" : "status"} className="text-xs" style={{ color: messageStatus === "success" ? "var(--color-success)" : messageStatus === "error" ? "var(--color-danger)" : "var(--color-primary)" }}>{message}</p>}
         {updateInfo?.available && updateInfo.body && <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded bg-base p-2 font-mono text-xs text-content-2">{updateInfo.body}</pre>}
       </div>
     </section>

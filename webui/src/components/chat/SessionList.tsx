@@ -107,6 +107,7 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
               <Tooltip content={t("sessions.recoveryTitle", { point: session.recoveryPoint || t("sessions.noUserMessage") })}>
                 <button
                   onClick={() => onSelect(session.id)}
+                  aria-current={isActive ? "true" : undefined}
                   className={`session-row ${
                     isActive
                       ? "bg-primary/20 text-content"

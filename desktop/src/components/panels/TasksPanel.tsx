@@ -143,8 +143,10 @@ export function TasksPanel() {
         }}
       >
         <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={t("tasks.titlePlaceholder")}
+          aria-label={t("tasks.titlePlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <input value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("tasks.promptPlaceholder")}
+          aria-label={t("tasks.promptPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <PanelPrimaryButton type="submit" disabled={!newTitle.trim() || creating} className="!h-9">
           {creating ? t("tasks.creating") : t("tasks.createTask")}

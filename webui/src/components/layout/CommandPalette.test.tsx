@@ -43,6 +43,22 @@ describe("CommandPalette", () => {
     expect(input).toHaveAttribute("aria-activedescendant", "palette-item-0");
   });
 
+  it("ignores arrow keys when the filter has no matches", () => {
+    renderPalette();
+    const input = screen.getByRole("combobox");
+
+    fireEvent.change(input, { target: { value: "不存在的命令" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+
+    // % 0 得 NaN：早退后选中态保持无 activedescendant，不抛错
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    expect(screen.getByText("没有匹配的命令")).toBeInTheDocument();
+  });
+
   it("annotates commands with their keyboard shortcuts", () => {
     renderPalette();
     const newSession = screen.getByRole("option", { name: /新建会话/ });

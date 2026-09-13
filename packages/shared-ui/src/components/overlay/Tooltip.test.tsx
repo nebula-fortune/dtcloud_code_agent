@@ -74,6 +74,23 @@ describe("Tooltip", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
+  it("Esc 被 tooltip 消费时阻止传播，不连带关闭外层模态", () => {
+    vi.useFakeTimers();
+    // 模拟 OverlayFrame 的冒泡监听（注册更早，挂在 window 上）
+    const onModalEscape = vi.fn();
+    window.addEventListener("keydown", onModalEscape);
+    render(<Harness />);
+    const trigger = screen.getByRole("button", { name: "触发" });
+    fireEvent.mouseEnter(trigger);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+
+    fireEvent.keyDown(trigger, { key: "Escape", bubbles: true });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(onModalEscape).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", onModalEscape);
+  });
+
   it("portal 到 document.body（不被 overflow 容器裁剪）并按触发元素 rect 定位", () => {
     vi.useFakeTimers();
     const { container } = render(<Harness side="right" />);

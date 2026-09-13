@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useMessageWindow } from "../../hooks/useMessageWindow";
+import type { QueuedMessage } from "../../hooks/useChatCore";
 import type { Message, ToolAnnotation } from "../../types/chat";
 import type { TurnStatus, TurnSummary } from "../../types/turn";
 import { Icon } from "../Icons";
@@ -27,7 +28,7 @@ export interface ChatPanelChatState {
   reasoning: string;
   elapsed: number;
   formatElapsed: (seconds: number) => string;
-  pendingQueue: string[];
+  pendingQueue: QueuedMessage[];
   removeFromQueue: (index: number) => void;
   retryLastTurn: () => void;
   /** 未完成 turn 的恢复提示（有 pending 标记且传输层支持时非空）。 */
@@ -194,6 +195,21 @@ export function ChatPanel({
     showEarlier();
   };
 
+  // 工具时间线的开合由本地 state 承载：onToggle 回写用户手动折叠意图；
+  // 失败只在出现新失败 id 时自动展开一次，不随每次渲染强制覆盖。
+  const lastToolFailureId = toolAnnotations.reduce<string | null>(
+    (found, a) => (a.success === false ? a.id : found),
+    null,
+  );
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const autoExpandedFailureRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastToolFailureId && autoExpandedFailureRef.current !== lastToolFailureId) {
+      autoExpandedFailureRef.current = lastToolFailureId;
+      setTimelineOpen(true);
+    }
+  }, [lastToolFailureId]);
+
   /* Queued messages preview. Each pill is the user's submission
      captured while a turn was streaming; they drain FIFO into `send`
      once the current turn ends. The X button removes an individual
@@ -205,10 +221,10 @@ export function ChatPanel({
         <span className="queued-messages-hint">{t("chat.queue.afterCurrent")}</span>
       </div>
       <div className="queued-messages-list">
-        {pendingQueue.map((text, i) => (
-          <div key={`${i}-${text.slice(0, 8)}`} className="queued-message">
+        {pendingQueue.map((item, i) => (
+          <div key={item.id} className="queued-message">
             <Icon name="clock" size={13} className="text-content-4 shrink-0" />
-            <span className="queued-message-text">{text}</span>
+            <span className="queued-message-text">{item.text}</span>
             <button
               type="button"
               className="queued-message-remove"
@@ -237,7 +253,7 @@ export function ChatPanel({
         </Suspense>
       ) : null}
 
-      <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" aria-live="polite" role="log">
+      <div ref={chatRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto bg-base" role="log" tabIndex={0}>
         {hiddenBefore > 0 && (
           <button type="button" onClick={handleShowEarlier} className="mx-auto block px-4 py-2 text-xs text-brand hover:underline">
             {t("chat.history.showEarlier", { count: earlierCount })}
@@ -317,7 +333,11 @@ export function ChatPanel({
               </div>
             )}
             {toolAnnotations.length > 0 && (
-              <details className="tool-timeline" open={toolAnnotations.some((item) => item.success === false)}>
+              <details
+                className="tool-timeline"
+                open={timelineOpen}
+                onToggle={(e) => setTimelineOpen(e.currentTarget.open)}
+              >
                 <summary>
                   <Icon name="tools" size={14} />
                   {t("chat.toolsRun", { count: toolAnnotations.length })}
@@ -421,7 +441,7 @@ export function ChatPanel({
               </details>
             )}
             {streamingContent && (
-              <div className="border-l-2 border-brand pl-4">
+              <div className="border-l-2 border-brand pl-4" aria-live="off">
                 <div className="mb-2 text-xs font-semibold text-content-3">{t("chat.agent")}</div>
                 <div className="md-content max-w-none whitespace-pre-wrap break-words text-content-2">
                   {streamingContent}

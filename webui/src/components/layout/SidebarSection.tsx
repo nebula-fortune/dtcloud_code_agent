@@ -1,6 +1,9 @@
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
 import { SessionList } from "../chat/SessionList";
 import { SidebarPanel } from "../panels/SidebarPanel";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import type { SidebarPanel as SidebarPanelType } from "../../types";
 
 interface Props {
@@ -24,8 +27,15 @@ export function SidebarSection({
   onClose,
 }: Props) {
   const { t } = useTranslation();
+  const asideRef = useRef<HTMLElement | null>(null);
+  // 窄屏抽屉形态（fixed + backdrop）下启用焦点陷阱：打开聚焦首个可聚焦元素、
+  // Tab 循环、关闭归还焦点给触发按钮。Esc 关闭走 App 全局快捷键（模态优先级
+  // 由 shell reducer 保证），桌面常驻侧栏不截获焦点。
+  const isMobile = useMediaQuery("(max-width: 768px)");
+  useFocusTrap(asideRef, { active: isMobile });
   return (
     <aside
+      ref={asideRef}
       className="web-sidebar flex w-72 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface max-md:w-[min(88vw,340px)]"
       aria-label={t("app.sidebar")}
     >

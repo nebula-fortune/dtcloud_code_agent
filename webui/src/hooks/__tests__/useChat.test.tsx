@@ -446,7 +446,7 @@ describe("useChat message queue", () => {
 
     // Second send while streaming=true should enqueue, not dispatch.
     await act(async () => { await result.current.send("second"); });
-    expect(result.current.pendingQueue).toEqual(["second"]);
+    expect(result.current.pendingQueue.map((m) => m.text)).toEqual(["second"]);
 
     // The user can prune a queued message before it gets dispatched.
     act(() => result.current.removeFromQueue(0));
@@ -470,7 +470,7 @@ describe("useChat message queue", () => {
 
     await act(async () => { await result.current.send("second"); });
     await act(async () => { await result.current.send("third"); });
-    expect(result.current.pendingQueue).toEqual(["second", "third"]);
+    expect(result.current.pendingQueue.map((m) => m.text)).toEqual(["second", "third"]);
 
     // Release the first turn; the drain effect should pop `second` and
     // dispatch it, leaving `third` queued and the second stream open.
@@ -485,7 +485,7 @@ describe("useChat message queue", () => {
 
     expect(streamMock.mock.calls.length).toBe(2);
     expect(streamMock.mock.calls[1][1]).toBe("second");
-    expect(result.current.pendingQueue).toEqual(["third"]);
+    expect(result.current.pendingQueue.map((m) => m.text)).toEqual(["third"]);
     expect(result.current.streaming).toBe(true);
 
     // Drain the remaining turns inside act so no state update survives the test.

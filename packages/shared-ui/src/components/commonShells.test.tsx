@@ -83,4 +83,36 @@ describe("ToastViewport", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(dismiss).toHaveBeenCalledWith(7);
   });
+
+  it("container has no aria-live: each item is already a live region by role", () => {
+    const { container } = render(
+      <ToastViewport
+        items={[{ id: 1, type: "info", message: "hi", count: 1 }]}
+        dismiss={noop}
+        pause={noop}
+        resume={noop}
+        closeLabel="Close"
+      />,
+    );
+    expect(container.firstElementChild).not.toHaveAttribute("aria-live");
+  });
+
+  it("pauses the countdown while keyboard focus is inside an item", () => {
+    const pause = vi.fn();
+    const resume = vi.fn();
+    render(
+      <ToastViewport
+        items={[{ id: 7, type: "info", message: "hi", count: 1 }]}
+        dismiss={noop}
+        pause={pause}
+        resume={resume}
+        closeLabel="Close"
+      />,
+    );
+    const closeButton = screen.getByRole("button", { name: "Close" });
+    fireEvent.focus(closeButton);
+    expect(pause).toHaveBeenCalledWith(7);
+    fireEvent.blur(closeButton);
+    expect(resume).toHaveBeenCalledWith(7);
+  });
 });

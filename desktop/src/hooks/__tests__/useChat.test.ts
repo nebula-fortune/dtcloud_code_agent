@@ -369,7 +369,7 @@ describe("useChat - 连续消息队列", () => {
     });
 
     expect(chatSendMock).toHaveBeenCalledTimes(1);
-    expect(result.current.pendingQueue).toEqual(["第二条", "第三条"]);
+    expect(result.current.pendingQueue.map((m) => m.text)).toEqual(["第二条", "第三条"]);
 
     await act(async () => {
       capturedChatHandler!({ event_type: "done", data: "" });
@@ -377,7 +377,7 @@ describe("useChat - 连续消息队列", () => {
 
     await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
     expect(chatSendMock).toHaveBeenNthCalledWith(2, "第二条", "build", undefined);
-    expect(result.current.pendingQueue).toEqual(["第三条"]);
+    expect(result.current.pendingQueue.map((m) => m.text)).toEqual(["第三条"]);
   });
 
   it("可以移除尚未执行的消息", async () => {
@@ -390,7 +390,7 @@ describe("useChat - 连续消息队列", () => {
     });
     act(() => result.current.removeFromQueue(1));
 
-    expect(result.current.pendingQueue).toEqual(["保留"]);
+    expect(result.current.pendingQueue.map((m) => m.text)).toEqual(["保留"]);
   });
 
   it("本地命令完成后继续排空后续消息", async () => {

@@ -66,4 +66,72 @@ describe("useFocusTrap", () => {
     expect(trigger).toHaveFocus();
     trigger.remove();
   });
+
+  it("falls back to focusing the container when no focusable element exists", () => {
+    function Empty() {
+      const ref = useRef<HTMLDivElement>(null);
+      useFocusTrap(ref);
+      return <div ref={ref} tabIndex={-1} data-testid="trap" />;
+    }
+    render(<Empty />);
+    expect(screen.getByTestId("trap")).toHaveFocus();
+  });
+
+  it("nested traps: only the topmost trap responds to Escape", () => {
+    const outerEscape = vi.fn();
+    const innerEscape = vi.fn();
+    render(
+      <>
+        <Harness onEscape={outerEscape} />
+        <Harness onEscape={innerEscape} />
+      </>,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(outerEscape).not.toHaveBeenCalled();
+    expect(innerEscape).toHaveBeenCalledOnce();
+  });
+
+  it("nested traps: Tab wrapping is handled only by the topmost trap", () => {
+    render(
+      <>
+        <Harness />
+        <Harness />
+      </>,
+    );
+    const outerSecond = screen.getAllByRole("button", { name: "second" })[0]!;
+    outerSecond.focus();
+    // 外层 trap 不是栈顶，不应回绕；内层容器内 activeElement 不是末元素，也不回绕
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(outerSecond).toHaveFocus();
+  });
+
+  it("lower trap regains Escape handling after the top trap unmounts", () => {
+    const outerEscape = vi.fn();
+    const innerEscape = vi.fn();
+    const { rerender } = render(
+      <>
+        <Harness key="outer" onEscape={outerEscape} />
+        <Harness key="inner" onEscape={innerEscape} />
+      </>,
+    );
+    rerender(<Harness key="outer" onEscape={outerEscape} />);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(outerEscape).toHaveBeenCalledOnce();
+    expect(innerEscape).not.toHaveBeenCalled();
+  });
+
+  it("unmounting a lower trap first does not break the remaining top trap", () => {
+    const outerEscape = vi.fn();
+    const innerEscape = vi.fn();
+    const { rerender } = render(
+      <>
+        <Harness key="outer" onEscape={outerEscape} />
+        <Harness key="inner" onEscape={innerEscape} />
+      </>,
+    );
+    rerender(<Harness key="inner" onEscape={innerEscape} />);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(innerEscape).toHaveBeenCalledOnce();
+    expect(outerEscape).not.toHaveBeenCalled();
+  });
 });

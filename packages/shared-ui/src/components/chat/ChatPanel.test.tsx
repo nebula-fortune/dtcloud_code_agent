@@ -124,7 +124,13 @@ describe("ChatPanel", () => {
 
   it("previews queued submissions and supports per-item removal", () => {
     const removeFromQueue = vi.fn();
-    renderPanel(chatState({ pendingQueue: ["第一条", "第二条"], removeFromQueue }));
+    renderPanel(chatState({
+      pendingQueue: [
+        { id: "q-1", text: "第一条" },
+        { id: "q-2", text: "第二条" },
+      ],
+      removeFromQueue,
+    }));
     expect(screen.getByText("第一条")).toBeVisible();
     expect(screen.getByText("第二条")).toBeVisible();
     const removeButtons = screen.getAllByRole("button", { name: /移除排队消息/ });

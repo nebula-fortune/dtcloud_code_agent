@@ -546,6 +546,7 @@ export function SettingsModelSection() {
                         }
                       }}
                       placeholder={t("settings.customModelPlaceholder")}
+                      aria-label={t("settings.customModelPlaceholder")}
                       className={`${inputClass} flex-1`}
                     />
                     <button
