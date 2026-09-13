@@ -17,6 +17,26 @@ pub fn run() {
             // 实际写入只在 set_project_path 时发生）。
             commands::restore_last_project_path();
 
+            // 显式设置窗口图标：Linux dev 模式没有 .desktop 入口，
+            // 不设置则任务栏回退为 WebKit 默认图标，与应用内品牌图标不一致。
+            use tauri::Manager;
+            let main_window = app
+                .get_webview_window("main")
+                .or_else(|| app.webview_windows().into_values().next());
+            match main_window {
+                Some(window) => {
+                    match tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {
+                        Ok(icon) => {
+                            if let Err(e) = window.set_icon(icon) {
+                                eprintln!("⚠ [icon] 设置窗口图标失败: {e}");
+                            }
+                        }
+                        Err(e) => eprintln!("⚠ [icon] 解码窗口图标失败: {e}"),
+                    }
+                }
+                None => eprintln!("⚠ [icon] 未找到主窗口，跳过窗口图标设置"),
+            }
+
             #[cfg(desktop)]
             {
                 use tauri_plugin_updater::UpdaterExt;
