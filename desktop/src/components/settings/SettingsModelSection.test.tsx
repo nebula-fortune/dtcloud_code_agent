@@ -19,7 +19,7 @@ const baseConfig: ModelConfig = {
       name: "deepseek",
       kind: "openai",
       baseUrl: "https://api.deepseek.com",
-      apiKey: "****",
+      apiKey: "sk-a****7890",
       apiKeyEnv: "DEEPSEEK_API_KEY",
       apiKeyResolved: true,
       model: "deepseek-chat",
@@ -162,7 +162,7 @@ describe("SettingsModelSection", () => {
 
     const payload = vi.mocked(tauriSetModelConfig).mock.calls[0]?.[0];
     expect(payload?.providers[0]?.baseUrl).toBe("https://v2.api.deepseek.com");
-    // 后端掩码 **** 不回写，保存时清空让 env/已存 key 生效
+    // 后端掩码（含 **** 标记）不回写，保存时清空让 env/已存 key 生效
     expect(payload?.providers[0]?.apiKey).toBe("");
   });
 
@@ -175,14 +175,25 @@ describe("SettingsModelSection", () => {
     await waitFor(() => expect(tauriSwitchModel).toHaveBeenCalledWith("deepseek/deepseek-chat"));
   });
 
-  it("hides the reveal toggle for backend-masked keys and explains why", async () => {
-    renderSection();
-    await screen.findByText("deepseek-chat", { selector: "div.text-xs" });
+  it.each(["sk-a****7890", "****"])(
+    "hides the reveal toggle for backend-masked key %s and explains why",
+    async (maskedKey) => {
+      vi.mocked(tauriGetModelConfig).mockResolvedValue({
+        ...baseConfig,
+        providers: [{ ...baseConfig.providers[0]!, apiKey: maskedKey }],
+      });
+      renderSection();
+      await screen.findByText("deepseek-chat", { selector: "div.text-xs" });
 
-    // 掩码态（"****"）：没有可回显的明文，不渲染显示/隐藏按钮，改给提示
-    expect(screen.queryByRole("button", { name: "settings.showApiKey" })).not.toBeInTheDocument();
-    expect(screen.getByText("settings.apiKeySavedHint")).toBeInTheDocument();
-  });
+      // 掩码态（含 "****" 标记）：没有可回显的明文，不渲染显示/隐藏按钮，改给提示；
+      // 掩码串本身安全，以 text 形式直接展示首末位
+      expect(screen.queryByRole("button", { name: "settings.showApiKey" })).not.toBeInTheDocument();
+      expect(screen.getByText("settings.apiKeySavedHint")).toBeInTheDocument();
+      const input = screen.getByLabelText("settings.apiKey");
+      expect(input).toHaveAttribute("type", "text");
+      expect(input).toHaveValue(maskedKey);
+    },
+  );
 
   it("reveals only freshly typed keys, never the stored one", async () => {
     renderSection();

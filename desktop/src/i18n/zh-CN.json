@@ -188,7 +188,7 @@
     "removeModel": "移除 {{model}}",
     "showApiKey": "显示 API Key",
     "hideApiKey": "隐藏 API Key",
-    "apiKeySavedHint": "已保存的 Key 不回显（安全设计），输入新值即可更换",
+    "apiKeySavedHint": "已保存的 Key 仅显示首尾（安全设计），输入新值即可更换",
     "switchHint": "立即应用",
     "saveHint": "写入配置文件",
     "apiKeyEnvLabel": "Key 环境变量",
