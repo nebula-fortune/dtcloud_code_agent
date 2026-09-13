@@ -87,11 +87,9 @@ export function OfficialAccountSection({
     : `${activation?.remaining_today ?? 0} / ${activation?.daily_limit ?? 0}`;
 
   return (
-    <section className="border-t border-border pt-4" aria-label={t("officialAccount.title")}>
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">
-        {t("officialAccount.title")}
-      </h4>
-
+    // 标题由 SettingsLayout 的 section 头统一渲染（双端均为独立标签页），
+    // 这里不再重复 border-t + h4。
+    <section aria-label={t("officialAccount.title")}>
       {activation?.activated ? (
         <dl className="mt-2 space-y-1.5 text-xs text-content" role="status">
           <div className="flex justify-between gap-3">

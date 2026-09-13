@@ -77,13 +77,14 @@ export function TitleBar({ mode, onModeChange, compact = false, onOpenCommandPal
         )}
       </div>
 
-      {/* Mode toggle */}
+      {/* Mode toggle：激活态用 primary 高亮（bg-primary-light + text-primary +
+          semibold），与 ActivityBar 选中态同一视觉语言；纯灰底看不出当前模式。 */}
       <div className={`${compact ? "ml-0" : "ml-2"} flex items-center gap-0.5 rounded-md border border-border bg-base p-0.5`} role="group" aria-label={t("app.modeLabel")}>
         <button
           onClick={() => onModeChange("build")}
           aria-pressed={mode === "build"}
-          className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-            mode === "build" ? "bg-surface-3 text-content" : "text-muted hover:text-content"
+          className={`rounded px-2.5 py-1 text-xs transition-colors ${
+            mode === "build" ? "bg-primary-light font-semibold text-primary" : "font-medium text-muted hover:text-content"
           }`}
         >
           {t("app.mode.build")}
@@ -91,8 +92,8 @@ export function TitleBar({ mode, onModeChange, compact = false, onOpenCommandPal
         <button
           onClick={() => onModeChange("plan")}
           aria-pressed={mode === "plan"}
-          className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-            mode === "plan" ? "bg-surface-3 text-content" : "text-muted hover:text-content"
+          className={`rounded px-2.5 py-1 text-xs transition-colors ${
+            mode === "plan" ? "bg-primary-light font-semibold text-primary" : "font-medium text-muted hover:text-content"
           }`}
         >
           {t("app.mode.plan")}

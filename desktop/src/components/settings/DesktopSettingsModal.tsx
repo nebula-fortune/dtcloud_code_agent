@@ -52,12 +52,13 @@ export function DesktopSettingsModal({ open, onClose }: DesktopSettingsModalProp
       labelKey: "settings.tabs.model",
       icon: "agent",
       descriptionKey: "settings.descModel",
-      render: () => (
-        <>
-          <SettingsModelSection />
-          <OfficialAccountSection transport={tauriGatewayTransport} />
-        </>
-      ),
+      render: () => <SettingsModelSection />,
+    },
+    {
+      id: "officialAccount",
+      labelKey: "officialAccount.title",
+      icon: "dtcode",
+      render: () => <OfficialAccountSection transport={tauriGatewayTransport} />,
     },
     {
       id: "performance",
