@@ -243,6 +243,7 @@
     "moduleNamePlaceholder": "Module name (e.g. library_book)",
     "created": "✓ Module created: {{path}}",
     "createFailed": "✗ {{error}}",
+    "delete": "Delete {{name}}",
     "deleteFailed": "✗ Delete failed: {{error}}",
     "deleteConfirm": "Delete module \"{{name}}\"?",
     "existing": "Existing modules ({{count}})",
@@ -276,7 +277,7 @@
     "failed": "✗ {{error}}",
     "saveFailed": "✗ Save failed: {{error}}",
     "savedNoPassword": "Saved (without password: password is only used for testing this session; re-enter when reconnecting)",
-    "delete": "Delete",
+    "delete": "Delete {{name}}",
     "port": "Port",
     "showPassword": "Show password",
     "hidePassword": "Hide password"
@@ -337,6 +338,7 @@
     "promptPlaceholder": "System prompt",
     "modelPlaceholder": "Model (optional)",
     "builtin": "Built-in",
+    "delete": "Delete {{name}}",
     "empty": "No agents"
   },
   "browser": {
@@ -380,6 +382,7 @@
     "sourceGlobal": "Global",
     "sourceProject": "Project",
     "edit": "Edit",
+    "delete": "Delete {{name}}",
     "saved": "Saved",
     "readonlyHint": "Built-in and global skills are read-only; only project skills can be edited",
     "sourceBuiltin": "Built-in"

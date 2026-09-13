@@ -7,7 +7,6 @@ import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
 import { getLanguage } from "../../lib/utils";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
-import { EditorEmptyState } from "./EditorEmptyState";
 import { loadMonacoLanguage } from "./monacoLanguages";
 import type { EditorTab } from "../../types";
 
@@ -303,10 +302,6 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     });
     return () => disposable.dispose();
   }, [activeTabPath]);
-
-  if (tabs.length === 0) {
-    return <EditorEmptyState />;
-  }
 
   return (
     <div className="flex flex-col flex-1 min-h-0">

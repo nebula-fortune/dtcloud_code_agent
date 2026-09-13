@@ -178,7 +178,7 @@ export function RemotePanel() {
                     <Tooltip content={t("common.delete")}>
                       <button
                         onClick={() => handleSshDelete(s.name)}
-                        aria-label={t("error.deleteConfirm", { name: s.name })}
+                        aria-label={t("remote.delete", { name: s.name })}
                         className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
                       >
                         <Icon name="trash" size={12} />

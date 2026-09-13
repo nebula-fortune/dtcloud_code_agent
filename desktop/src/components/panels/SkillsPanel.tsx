@@ -144,7 +144,7 @@ export function SkillsPanel() {
                 <Tooltip content={t("common.delete")}>
                   <button
                     onClick={() => handleDelete(skill.name)}
-                    aria-label={t("common.delete")}
+                    aria-label={t("skills.delete", { name: skill.name })}
                     className="shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
                   >
                     <Icon name="trash" size={13} />

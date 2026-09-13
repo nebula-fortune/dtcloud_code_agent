@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { slashCommandsFor } from "@dtcloud/shared-ui/lib/slashCommands";
 import { ChatPanel as SharedChatPanel } from "@dtcloud/shared-ui/components/chat/ChatPanel";
@@ -49,10 +49,14 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
   const chat = useChat(sessionId);
   const { send } = chat;
   const [branchingSeq, setBranchingSeq] = useState<number | null>(null);
+  const branchingSeqRef = useRef<number | null>(null);
   const [branchError, setBranchError] = useState<string | null>(null);
 
+  // guard 读 ref，state 只驱动渲染：分支开始/结束不重建 handleBranch，
+  // 避免回调身份变化击穿所有可见 MessageBubble 的 memo。
   const handleBranch = useCallback(async (seq: number) => {
-    if (!sessionId || branchingSeq !== null) return;
+    if (!sessionId || branchingSeqRef.current !== null) return;
+    branchingSeqRef.current = seq;
     setBranchingSeq(seq);
     setBranchError(null);
     try {
@@ -61,9 +65,10 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
     } catch (error) {
       setBranchError(error instanceof Error ? error.message : t("chat.branchError"));
     } finally {
+      branchingSeqRef.current = null;
       setBranchingSeq(null);
     }
-  }, [branchingSeq, onSessionBranched, sessionId, t]);
+  }, [onSessionBranched, sessionId, t]);
 
   const toolbar = (
     <div className="chat-toolbar flex h-11 shrink-0 items-center gap-2 border-b border-border-1 bg-surface px-4">

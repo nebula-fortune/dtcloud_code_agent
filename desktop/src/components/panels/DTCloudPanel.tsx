@@ -214,7 +214,7 @@ export function DTCloudPanel() {
                   <Tooltip content={t("common.delete")}>
                     <button
                       onClick={(e) => { e.stopPropagation(); handleDelete(mod.name); }}
-                      aria-label={t("common.delete")}
+                      aria-label={t("dtcloud.delete", { name: mod.name })}
                       className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       <Icon name="trash" size={12} />

@@ -243,6 +243,7 @@
     "moduleNamePlaceholder": "模块名 (如 library_book)",
     "created": "✓ 模块已创建: {{path}}",
     "createFailed": "✗ {{error}}",
+    "delete": "删除 {{name}}",
     "deleteFailed": "✗ 删除失败: {{error}}",
     "deleteConfirm": "确定删除模块 \"{{name}}\"？",
     "existing": "已有模块 ({{count}})",
@@ -276,7 +277,7 @@
     "failed": "✗ {{error}}",
     "saveFailed": "✗ 保存失败: {{error}}",
     "savedNoPassword": "已保存（不含密码：密码仅本次会话用于测试，重连需重新输入）",
-    "delete": "删除",
+    "delete": "删除 {{name}}",
     "port": "端口",
     "showPassword": "显示密码",
     "hidePassword": "隐藏密码"
@@ -337,6 +338,7 @@
     "promptPlaceholder": "System Prompt",
     "modelPlaceholder": "模型 (可选)",
     "builtin": "内置",
+    "delete": "删除 {{name}}",
     "empty": "暂无智能体"
   },
   "browser": {
@@ -380,6 +382,7 @@
     "sourceGlobal": "全局",
     "sourceProject": "项目",
     "edit": "编辑",
+    "delete": "删除 {{name}}",
     "saved": "已保存",
     "readonlyHint": "内置/全局技能只读，仅项目技能支持编辑",
     "sourceBuiltin": "内置"
