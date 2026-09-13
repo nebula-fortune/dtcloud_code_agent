@@ -11,8 +11,8 @@ export interface ModalProps {
   /** aria-describedby（补充说明元素 id）。 */
   describedBy?: string;
   children: ReactNode;
-  /** 宽度档位：sm=max-w-sm / md=max-w-md / lg=max-w-lg；默认 sm。 */
-  size?: "sm" | "md" | "lg";
+  /** 宽度档位：sm=max-w-sm / md=max-w-md / lg=max-w-lg / xl=max-w-4xl；默认 sm。 */
+  size?: "sm" | "md" | "lg" | "xl";
   /** 垂直定位：center 居中（默认）；top 顶部 12vh（命令面板等需要接近顶部的场景）。 */
   position?: "center" | "top";
   /**
@@ -28,6 +28,7 @@ const SIZE_CLASSES: Record<NonNullable<ModalProps["size"]>, string> = {
   sm: "max-w-sm",
   md: "max-w-md",
   lg: "max-w-lg",
+  xl: "max-w-4xl",
 };
 
 const DEFAULT_SKIN = "rounded-lg border border-border-1 bg-surface shadow-lg";

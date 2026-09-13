@@ -34,6 +34,8 @@ const CodeEditor = lazy(loadCodeEditor);
 const CommandPalette = lazy(() => import("./components/panels/CommandPalette").then(m => ({ default: m.CommandPalette })));
 const ShortcutsDialog = lazy(() => import("./components/common/ShortcutsDialog").then(m => ({ default: m.ShortcutsDialog })));
 const UnsavedChangesDialog = lazy(() => import("./components/common/UnsavedChangesDialog").then(m => ({ default: m.UnsavedChangesDialog })));
+// 设置中心：居中模态大窗（窄侧栏放不下设置表单），首次打开时懒加载
+const DesktopSettingsModal = lazy(() => import("./components/settings/DesktopSettingsModal").then(m => ({ default: m.DesktopSettingsModal })));
 
 import { tauriGetProjectPath } from "./lib/tauri";
 import type { AppMode, BottomPanelTab } from "./types";
@@ -102,6 +104,8 @@ function AppContent() {
   useEffect(() => {
     if (paletteOpen) setPaletteMounted(true);
   }, [paletteOpen]);
+  // 设置中心走模态大窗，不进侧栏（侧栏 280px 放不下设置表单）
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // 终端/审查首次激活后常驻（keep-alive）：切 tab、关面板都不卸载
   const keepAliveVisited = useBottomPanelKeepAlive(activeBottomPanel);
   const { updateInfo, downloadProgress, dismissed: updateDismissed, dismiss: dismissUpdate, applyUpdate } = useAppUpdate();
@@ -178,7 +182,16 @@ function AppContent() {
         />
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <ActivityBar activePanel={activeSidebar} onPanelClick={handlePanelClick} />
+          <ActivityBar
+            activePanel={activeSidebar}
+            onPanelClick={(panel) => {
+              if (panel === "settings") {
+                setSettingsOpen(true);
+                return;
+              }
+              handlePanelClick(panel);
+            }}
+          />
 
           {activeSidebar && (
             <>
@@ -321,6 +334,11 @@ function AppContent() {
         {shortcutsOpen && (
           <Suspense fallback={null}>
             <ShortcutsDialog onClose={closeModal} />
+          </Suspense>
+        )}
+        {settingsOpen && (
+          <Suspense fallback={null}>
+            <DesktopSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
           </Suspense>
         )}
       </div>

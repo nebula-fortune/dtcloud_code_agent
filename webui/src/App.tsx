@@ -82,7 +82,14 @@ function AppShell() {
             // aria-pressed/条件 class 驱动，键盘焦点得以保留。
             <ActivityBar
               activePanel={sidebarFull ? shell.activePanel : null}
-              onPanelClick={actions.selectPanel}
+              onPanelClick={(panel) => {
+                // 设置走居中模态大窗，不进侧栏（窄侧栏放不下设置表单）
+                if (panel === "settings") {
+                  actions.openModal("settings");
+                  return;
+                }
+                actions.selectPanel(panel);
+              }}
               onChatClick={actions.collapseSidebar}
             />
           ) : null

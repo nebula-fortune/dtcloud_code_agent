@@ -11,7 +11,7 @@ import { EditorEmptyState } from "./EditorEmptyState";
 import { loadMonacoLanguage } from "./monacoLanguages";
 import type { EditorTab } from "../../types";
 
-/** 从 localStorage 读编辑器设置（与 SettingsPanel 写入的 key 一致） */
+/** 从 localStorage 读编辑器设置（与设置中心 DesktopSettingsModal 写入的 key 一致） */
 function readEditorSettings() {
   const DEFAULT = { fontSize: 14, tabSize: 4, wordWrap: false, minimap: true };
   try {
@@ -210,7 +210,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       }
     });
 
-    // 监听 localStorage 变化（SettingsPanel 改字号/Tab/换行/小地图时实时跟随）
+    // 监听 localStorage 变化（设置中心改字号/Tab/换行/小地图时实时跟随）
     const onStorage = (e: StorageEvent) => {
       if (e.key === "dtcloud-settings" && editorRef.current) {
         const es = readEditorSettings();

@@ -1,9 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { SettingsLayout, type SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
+import { SettingsModal } from "@dtcloud/shared-ui/components/settings/SettingsModal";
+import type { SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
 import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
 import { changeLanguage, type AppLanguage } from "../../i18n";
 import { httpGatewayTransport } from "../../lib/panelApi";
-import { PerformanceDiagnostics } from "./PerformanceDiagnostics";
+import { PerformanceDiagnostics } from "../panels/PerformanceDiagnostics";
 
 function LanguageSection() {
   const { t, i18n } = useTranslation();
@@ -13,7 +14,7 @@ function LanguageSection() {
     <section>
       <div className="text-sm font-medium text-content-2">{t("settings.language")}</div>
       <p className="mt-0.5 text-xs text-content-4">{t("settings.languageHint")}</p>
-      <div className="mt-2 grid grid-cols-2 gap-1 rounded border border-border-1 bg-base p-1" role="group" aria-label={t("settings.language")}>
+      <div className="mt-3 grid max-w-sm grid-cols-2 gap-1 rounded-md border border-border-1 bg-base p-1" role="group" aria-label={t("settings.language")}>
         {(["zh-CN", "en-US"] as const).map((option) => (
           <button
             key={option}
@@ -48,12 +49,18 @@ function RoutingSection() {
 }
 
 const SECTIONS: readonly SettingsSection[] = [
-  { id: "language", labelKey: "settings.language", render: () => <LanguageSection /> },
-  { id: "routing", labelKey: "settings.routing", render: () => <RoutingSection /> },
-  { id: "performance", labelKey: "settings.performance", render: () => <PerformanceDiagnostics /> },
-  { id: "officialAccount", labelKey: "officialAccount.title", render: () => <OfficialAccountSection transport={httpGatewayTransport} /> },
+  { id: "language", labelKey: "settings.language", icon: "dtcloud", render: () => <LanguageSection /> },
+  { id: "routing", labelKey: "settings.routing", icon: "tools", render: () => <RoutingSection /> },
+  { id: "performance", labelKey: "settings.performance", icon: "clock", render: () => <PerformanceDiagnostics /> },
+  { id: "officialAccount", labelKey: "officialAccount.title", icon: "agent", render: () => <OfficialAccountSection transport={httpGatewayTransport} /> },
 ];
 
-export function SettingsPanel() {
-  return <SettingsLayout sections={SECTIONS} mode="flat" titleKey="settings.title" />;
+export interface SettingsModalHostProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+/** WebUI 设置中心：居中模态大窗（与桌面端同一交互），替代原侧栏窄面板。 */
+export function SettingsModalHost({ open, onClose }: SettingsModalHostProps) {
+  return <SettingsModal open={open} onClose={onClose} sections={SECTIONS} />;
 }

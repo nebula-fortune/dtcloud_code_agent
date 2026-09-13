@@ -10,7 +10,6 @@ const SkillsPanel = lazy(() => import("./SkillsPanel").then((module) => ({ defau
 const McpPanel = lazy(() => import("./McpPanel").then((module) => ({ default: module.McpPanel })));
 const ToolsPanel = lazy(() => import("./ToolsPanel").then((module) => ({ default: module.ToolsPanel })));
 const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ default: module.SearchPanel })));
-const SettingsPanel = lazy(() => import("./SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
 const GitPanel = lazy(() => import("./GitPanel").then((module) => ({ default: module.GitPanel })));
 const RulesPanel = lazy(() => import("./RulesPanel").then((module) => ({ default: module.RulesPanel })));
 const MemoriesPanel = lazy(() => import("./MemoriesPanel").then((module) => ({ default: module.MemoriesPanel })));
@@ -48,8 +47,7 @@ export function SidebarPanel({ panel, onInsertContext }: Props) {
       return <LazyPanel><McpPanel /></LazyPanel>;
     case "tools":
       return <LazyPanel><ToolsPanel /></LazyPanel>;
-    case "settings":
-      return <LazyPanel><SettingsPanel /></LazyPanel>;
+    // settings 由 App 层拦截走设置中心模态，不再进侧栏
     default:
       return <UnknownPanel panel={panel} />;
   }
