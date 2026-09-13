@@ -3,6 +3,13 @@ import { useEffect, useRef, type RefObject } from "react";
 const FOCUSABLE_SELECTOR =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
 
+/**
+ * 全局 trap 栈：嵌套模态各自持有 active trap 时，Esc / Tab 只由栈顶
+ * （最后激活）的 trap 响应，避免按一次 Esc 两层同时关闭。清理按标识
+ * splice，栈中某项先卸载（非 FIFO）也不影响栈顶判定。
+ */
+const trapStack: object[] = [];
+
 export interface UseFocusTrapOptions {
   /** 是否激活（如对话框 open 态）。从激活变为非激活时归还焦点。默认 true。 */
   active?: boolean;
@@ -16,6 +23,7 @@ export interface UseFocusTrapOptions {
  *   effect 里再读 activeElement 拿到的已是对话框内元素）；
  * - 激活后若焦点不在容器内，聚焦容器内第一个可聚焦元素；
  * - Tab / Shift+Tab 在容器内循环；
+ * - 嵌套模态时 Esc / Tab 只由栈顶（最后激活）的 trap 响应；
  * - 失活或卸载时把焦点归还触发元素。
  */
 export function useFocusTrap(
@@ -39,14 +47,18 @@ export function useFocusTrap(
     if (!active) return undefined;
     const container = containerRef.current;
     const previousFocus = previousFocusRef.current;
+    const stackEntry: object = {};
+    trapStack.push(stackEntry);
 
-    // 初始焦点：autoFocus 已落进容器则不动，否则聚焦第一个可聚焦元素
+    // 初始焦点：autoFocus 已落进容器则不动，否则聚焦第一个可聚焦元素；
+    // 无可聚焦元素时兜底聚焦容器本身（OverlayFrame 内容容器带 tabIndex=-1）
     const activeEl = document.activeElement;
     if (container && !(activeEl instanceof HTMLElement && container.contains(activeEl))) {
-      container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)?.focus();
+      (container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? container).focus();
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (trapStack[trapStack.length - 1] !== stackEntry) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onEscapeRef.current?.();
@@ -68,6 +80,8 @@ export function useFocusTrap(
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      const stackIndex = trapStack.indexOf(stackEntry);
+      if (stackIndex !== -1) trapStack.splice(stackIndex, 1);
       if (previousFocus?.isConnected) previousFocus.focus();
     };
   }, [active, containerRef]);

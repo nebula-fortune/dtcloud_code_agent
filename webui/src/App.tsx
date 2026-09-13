@@ -1,4 +1,4 @@
-import { useEffect, Suspense, lazy } from "react";
+import { useEffect, useRef, Suspense, lazy } from "react";
 import { useTranslation } from "react-i18next";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
@@ -17,6 +17,7 @@ import { useAppShell } from "./hooks/useAppShell";
 import { useAppShellActions } from "./hooks/useAppShellActions";
 import { useAppMode } from "./hooks/useAppMode";
 import { useBottomPanelHeight } from "./hooks/useBottomPanel";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { APP_SHORTCUTS } from "./lib/shortcuts";
 
 // BottomPanel 懒加载：tab 栏/共享面板原语/HTTP 适配层移出 entry chunk
@@ -48,6 +49,23 @@ function AppShell() {
   }, []);
 
   const sidebarFull = shell.sidebarMode === "full";
+
+  // 窄屏侧栏是 fixed 抽屉：打开期间背景主区 inert（不可聚焦/读屏跳过），
+  // 焦点陷阱与焦点归还由 SidebarSection 的 useFocusTrap 负责。
+  const isMobile = useMediaQuery("(max-width: 768px)");
+  const mobileDrawerOpen = sidebarFull && isMobile;
+  const mainRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    if (mobileDrawerOpen) {
+      el.setAttribute("inert", "");
+      el.setAttribute("aria-hidden", "true");
+    } else {
+      el.removeAttribute("inert");
+      el.removeAttribute("aria-hidden");
+    }
+  }, [mobileDrawerOpen]);
 
   // Esc 优先级由 shell reducer 保证：模态打开 → 只关模态（绝不动侧栏）；否则 full → compact。
   // 快捷键对话框打开时其 focus trap 也会收到 Esc 并调 closeModal（幂等 no-op）。
@@ -91,6 +109,7 @@ function AppShell() {
                 actions.selectPanel(panel);
               }}
               onChatClick={actions.collapseSidebar}
+              onOpenCommandPalette={() => actions.openModal("palette")}
             />
           ) : null
         }
@@ -111,16 +130,18 @@ function AppShell() {
           ) : null
         }
         main={
-          <MainSection
-            sessionId={sessionId}
-            connectionState={connectionState}
-            sessionError={sessionError}
-            onRetry={retryNow}
-            draftRequest={shellActions.draftRequest}
-            onNewSession={startNew}
-            onSessionBranched={shellActions.handleSessionBranched}
-            onOpenChangeView={shellActions.handleOpenChangeView}
-          />
+          <div ref={mainRef} className="flex min-h-0 min-w-0 flex-1">
+            <MainSection
+              sessionId={sessionId}
+              connectionState={connectionState}
+              sessionError={sessionError}
+              onRetry={retryNow}
+              draftRequest={shellActions.draftRequest}
+              onNewSession={startNew}
+              onSessionBranched={shellActions.handleSessionBranched}
+              onOpenChangeView={shellActions.handleOpenChangeView}
+            />
+          </div>
         }
         bottomPanel={
           shell.bottomTab ? (

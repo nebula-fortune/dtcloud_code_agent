@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelEmptyState, PanelHeader } from "@dtcloud/shared-ui/components/panels/PanelPrimitives";
 import { fetchSkills, type SkillEntry } from "../../lib/sidebarApi";
@@ -9,13 +9,28 @@ export function SkillsPanel() {
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   const load = () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     fetchSkills()
-      .then((entries) => { setSkills(entries); setError(false); })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
+      .then((entries) => {
+        if (!mountedRef.current) return;
+        setSkills(entries);
+        setError(false);
+      })
+      .catch(() => {
+        if (mountedRef.current) setError(true);
+      })
+      .finally(() => {
+        inFlightRef.current = false;
+        if (mountedRef.current) setLoading(false);
+      });
   };
   useEffect(load, []);
 

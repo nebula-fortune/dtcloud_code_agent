@@ -14,6 +14,7 @@
     "updateFound": "发现新版本 {{version}}",
     "updateNow": "立即更新",
     "updateLater": "稍后提醒",
+    "updateFailed": "更新失败：{{error}}",
     "fileSaved": "文件已保存",
     "saveFailed": "保存失败，请检查文件权限",
     "openFileFailed": "打开失败：{{error}}",
@@ -335,10 +336,12 @@
     "descPlaceholder": "描述",
     "promptPlaceholder": "System Prompt",
     "modelPlaceholder": "模型 (可选)",
-    "builtin": "内置"
+    "builtin": "内置",
+    "empty": "暂无智能体"
   },
   "browser": {
     "urlPlaceholder": "输入 URL...",
+    "frameTitle": "内嵌浏览器页面",
     "back": "后退",
     "forward": "前进",
     "reload": "刷新",
@@ -361,6 +364,7 @@
   "figma": {
     "restore": "Figma 还原",
     "urlPlaceholder": "Figma 设计稿 URL...",
+    "framework": "目标框架",
     "componentOnly": "仅组件",
     "generateCode": "生成代码",
     "generating": "生成中...",

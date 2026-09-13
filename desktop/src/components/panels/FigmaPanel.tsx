@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriFigmaToCode, onFigmaEvent } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { PanelHeader, PanelPrimaryButton } from "./PanelPrimitives";
 import { renderMarkdown } from "../../lib/markdown";
@@ -46,10 +47,11 @@ export function FigmaPanel() {
       });
       unlistenRef.current = unlisten;
       await tauriFigmaToCode(figmaUrl, framework, componentOnly);
-    } catch {
+    } catch (e) {
       // start 失败：已注册监听必须清理，避免重试叠加
       if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
       setRunning(false);
+      setError(formatError(e, t("error.operationFailed")));
     }
   };
 
@@ -60,9 +62,11 @@ export function FigmaPanel() {
       <div className="p-3 border-b border-border space-y-2 shrink-0">
         <input value={figmaUrl} onChange={(e) => setFigmaUrl(e.target.value)} disabled={running}
           placeholder={t("figma.urlPlaceholder")}
+          aria-label={t("figma.urlPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary disabled:opacity-50" />
         <div className="flex items-center gap-2">
           <select value={framework} onChange={(e) => setFramework(e.target.value)} disabled={running}
+            aria-label={t("figma.framework")}
             className="px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none">
             <option value="vue3">Vue 3</option>
             <option value="react">React</option>
@@ -72,7 +76,7 @@ export function FigmaPanel() {
             <input type="checkbox" checked={componentOnly} onChange={(e) => setComponentOnly(e.target.checked)} disabled={running} />
             {t("figma.componentOnly")}
           </label>
-          <PanelPrimaryButton onClick={handleGenerate} disabled={running} className="!h-9 !w-auto shrink-0 ml-auto">
+          <PanelPrimaryButton onClick={handleGenerate} disabled={running || !figmaUrl.trim()} className="!h-9 !w-auto shrink-0 ml-auto">
             {running ? t("figma.generating") : t("figma.generateCode")}
           </PanelPrimaryButton>
         </div>

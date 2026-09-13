@@ -322,6 +322,7 @@ export function InputArea({
               id={`chat-command-option-${index}`}
               type="button"
               role="option"
+              tabIndex={-1}
               aria-selected={index === selectedCommand}
               onClick={() => selectCommand(command)}
               className={index === selectedCommand ? "is-selected" : ""}
@@ -340,6 +341,7 @@ export function InputArea({
               id={`chat-file-option-${index}`}
               type="button"
               role="option"
+              tabIndex={-1}
               aria-selected={index === selectedFile}
               className={index === selectedFile ? "is-selected" : ""}
               onClick={() => chooseFile(path)}
@@ -425,6 +427,7 @@ export function InputArea({
           onKeyUp={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
           onKeyDown={handleKeyDown}
           role="combobox"
+          aria-label={t("chat.input.aria")}
           aria-autocomplete="list"
           aria-expanded={showCommands || fileSuggestionsVisible}
           aria-controls={

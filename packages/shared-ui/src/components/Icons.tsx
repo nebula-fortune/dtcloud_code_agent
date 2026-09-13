@@ -14,6 +14,8 @@ function Svg({ children, size = 24, className }: IconProps & { children: React.R
       strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
       className={className}
       // SVG 元素 CSS transform-origin 默认是 0 0(左上角),不是 center。
       // 旋转动画(animate-spin / tool-timeline running)会因此把内容甩到

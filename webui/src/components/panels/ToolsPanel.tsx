@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelHeader } from "@dtcloud/shared-ui/components/panels/PanelPrimitives";
 import { fetchTools } from "../../lib/sidebarApi";
@@ -9,12 +9,28 @@ export function ToolsPanel() {
   const [tools, setTools] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
+
   const load = () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     fetchTools()
-      .then((entries) => { setTools(entries); setError(false); })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
+      .then((entries) => {
+        if (!mountedRef.current) return;
+        setTools(entries);
+        setError(false);
+      })
+      .catch(() => {
+        if (mountedRef.current) setError(true);
+      })
+      .finally(() => {
+        inFlightRef.current = false;
+        if (mountedRef.current) setLoading(false);
+      });
   };
   useEffect(load, []);
   return (

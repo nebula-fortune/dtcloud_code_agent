@@ -12,7 +12,9 @@
     "close": "关闭",
     "copy": "复制",
     "yes": "是",
-    "no": "否"
+    "no": "否",
+    "edit": "编辑",
+    "saving": "保存中..."
   },
   "chat": {
     "title": "AI 对话",
@@ -96,7 +98,8 @@
       "imageRead": "图片读取失败，请重新选择。",
       "closeAttachmentNotice": "关闭附件提示",
       "removeAttachment": "移除附件",
-      "addImage": "添加图片"
+      "addImage": "添加图片",
+      "aria": "输入消息"
     },
     "message": {
       "branching": "正在创建分支",
@@ -247,7 +250,8 @@
     "confirmTurnTitle": "撤销本轮更改？",
     "confirmFileTitle": "丢弃文件更改？",
     "confirmDescription": "将丢弃 {{count}} 个文件的全部未提交更改，其中 {{untracked}} 个未跟踪文件会从磁盘删除。此操作无法在应用内恢复。",
-    "confirmDiscard": "确认丢弃"
+    "confirmDiscard": "确认丢弃",
+    "truncated": "… 还有 {{count}} 行（打开文件查看完整差异）"
   },
   "review": {
     "header": "AI 代码审查",

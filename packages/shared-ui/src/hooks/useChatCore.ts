@@ -127,6 +127,12 @@ interface ActiveTool {
   startedAt: number;
 }
 
+/** 排队消息：id 入队时生成，供 ChatPanel 作稳定 key（替代易碰撞的 index+文本前缀）。 */
+export interface QueuedMessage {
+  id: string;
+  text: string;
+}
+
 function scheduleFrameCallback(idRef: { current: number | null }, flush: () => void) {
   if (idRef.current !== null) return;
   if (typeof requestAnimationFrame === "function") {
@@ -193,8 +199,9 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
 
   // streaming 期间提交的消息进 FIFO 队列，turn 结束（done/error/stop）后自动派发。
   // pendingQueueRef 同步镜像 state，供 drain effect 在同一 commit 内读到最新队列。
-  const [pendingQueue, setPendingQueue] = useState<string[]>([]);
-  const pendingQueueRef = useRef<string[]>([]);
+  const [pendingQueue, setPendingQueue] = useState<QueuedMessage[]>([]);
+  const pendingQueueRef = useRef<QueuedMessage[]>([]);
+  const queuedId = useRef(0);
   const [idleVersion, setIdleVersion] = useState(0);
   // sendRef 让 drain effect 调用最新的 send 绑定，避免 send→setState→effect 回环。
   const sendRef = useRef<(text: string, meta?: TMeta) => Promise<void>>(async () => {});
@@ -415,7 +422,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       // 当前 turn 结束后自动派发。
       if (streaming || turnActiveRef.current) {
         setPendingQueue((prev) => {
-          const next = [...prev, trimmed];
+          const next = [...prev, { id: `q-${++queuedId.current}`, text: trimmed }];
           pendingQueueRef.current = next;
           return next;
         });
@@ -654,7 +661,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     const rest = queue.slice(1);
     pendingQueueRef.current = rest;
     setPendingQueue(rest);
-    void sendRef.current(next);
+    void sendRef.current(next.text);
   }, [streaming, idleVersion]);
 
   const stop = useCallback(async () => {

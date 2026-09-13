@@ -12,7 +12,9 @@
     "close": "Close",
     "copy": "Copy",
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "edit": "Edit",
+    "saving": "Saving..."
   },
   "chat": {
     "title": "AI Chat",
@@ -96,7 +98,8 @@
       "imageRead": "Could not read the image. Please select it again.",
       "closeAttachmentNotice": "Close attachment notification",
       "removeAttachment": "Remove attachment",
-      "addImage": "Add image"
+      "addImage": "Add image",
+      "aria": "Message input"
     },
     "message": {
       "branching": "Creating branch",
@@ -247,7 +250,8 @@
     "confirmTurnTitle": "Undo this turn?",
     "confirmFileTitle": "Discard file changes?",
     "confirmDescription": "This discards all uncommitted changes in {{count}} files. {{untracked}} untracked files will be deleted from disk. This cannot be recovered in the app.",
-    "confirmDiscard": "Discard changes"
+    "confirmDiscard": "Discard changes",
+    "truncated": "… {{count}} more lines (open the file for the full diff)"
   },
   "review": {
     "header": "AI Code Review",

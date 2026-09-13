@@ -65,7 +65,7 @@ export function DTCloudPanel() {
     try {
       setModules(await tauriDtcloudListModules());
     } catch (e) {
-      console.warn("[DTCloudPanel] load modules failed", e);
+      toast(formatError(e, t("error.loadFailed")), "error");
     }
     setLoading(false);
   };

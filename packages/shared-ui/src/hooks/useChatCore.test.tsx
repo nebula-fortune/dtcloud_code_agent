@@ -252,7 +252,9 @@ describe("useChatCore queue", () => {
 
     await act(async () => { await result.current.send("second"); });
     await act(async () => { await result.current.send("third"); });
-    expect(result.current.pendingQueue).toEqual(["second", "third"]);
+    expect(result.current.pendingQueue.map((item) => item.text)).toEqual(["second", "third"]);
+    // 队列元素带稳定 id（渲染 key），同前缀文本不再碰撞。
+    expect(new Set(result.current.pendingQueue.map((item) => item.id)).size).toBe(2);
 
     await act(async () => {
       controllers[0]?.release();
@@ -264,7 +266,7 @@ describe("useChatCore queue", () => {
 
     expect(transport.send).toHaveBeenCalledTimes(2);
     expect(transport.send.mock.calls[1]?.[0]).toBe("second");
-    expect(result.current.pendingQueue).toEqual(["third"]);
+    expect(result.current.pendingQueue.map((item) => item.text)).toEqual(["third"]);
 
     await act(async () => { controllers[1]?.release(); });
     await waitFor(() => expect(controllers.length).toBe(3));
@@ -299,7 +301,7 @@ describe("useChatCore queue", () => {
       await result.current.send("after");
     });
     expect(transport.send).toHaveBeenCalledTimes(1);
-    expect(result.current.pendingQueue).toEqual(["/help", "after"]);
+    expect(result.current.pendingQueue.map((item) => item.text)).toEqual(["/help", "after"]);
 
     await act(async () => {
       controllers[0]?.release();

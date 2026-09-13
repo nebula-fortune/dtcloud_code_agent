@@ -210,24 +210,29 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       }
     });
 
-    // 监听 localStorage 变化（设置中心改字号/Tab/换行/小地图时实时跟随）
+    // 监听设置变化（设置中心改字号/Tab/换行/小地图时实时跟随）：
+    // storage 事件只跨窗口触发，同窗口写入靠设置中心派发的 dtcloud:settings 自定义事件。
+    const applyEditorSettings = () => {
+      if (!editorRef.current) return;
+      const es = readEditorSettings();
+      editorRef.current.updateOptions({
+        fontSize: es.fontSize,
+        tabSize: es.tabSize,
+        wordWrap: es.wordWrap ? "on" : "off",
+        minimap: { enabled: es.minimap },
+      });
+    };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "dtcloud-settings" && editorRef.current) {
-        const es = readEditorSettings();
-        editorRef.current.updateOptions({
-          fontSize: es.fontSize,
-          tabSize: es.tabSize,
-          wordWrap: es.wordWrap ? "on" : "off",
-          minimap: { enabled: es.minimap },
-        });
-      }
+      if (e.key === "dtcloud-settings") applyEditorSettings();
     };
     window.addEventListener("storage", onStorage);
+    window.addEventListener("dtcloud:settings", applyEditorSettings);
 
     // 拷贝到局部变量供 cleanup 使用（ref.current 在 cleanup 时已可能变化）。
     const models = monacoModels.current;
     return () => {
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("dtcloud:settings", applyEditorSettings);
       themeObserver.disconnect();
       // 卸载时清掉未决的补全防抖定时器
       if (completionTimer !== null) window.clearTimeout(completionTimer);

@@ -6,13 +6,16 @@ export type BottomPanelTab = "diff" | "review";
 // 规范键名（此前误含 U+2026 省略号——审查 B14）；旧键迁移读取一次。
 const HEIGHT_STORAGE_KEY = "webui.bottomPanel.height";
 const LEGACY_HEIGHT_STORAGE_KEY = "webui.…ight";
-const MIN_HEIGHT = 120;
-const MAX_HEIGHT_RATIO = 0.7;
+export const BOTTOM_PANEL_MIN_HEIGHT = 120;
+export const BOTTOM_PANEL_MAX_HEIGHT_RATIO = 0.7;
 const DEFAULT_HEIGHT = 280;
 
+export function bottomPanelMaxHeight(): number {
+  return Math.max(BOTTOM_PANEL_MIN_HEIGHT, Math.floor(window.innerHeight * BOTTOM_PANEL_MAX_HEIGHT_RATIO));
+}
+
 function clampHeight(height: number): number {
-  const max = Math.max(MIN_HEIGHT, Math.floor(window.innerHeight * MAX_HEIGHT_RATIO));
-  return Math.min(Math.max(height, MIN_HEIGHT), max);
+  return Math.min(Math.max(height, BOTTOM_PANEL_MIN_HEIGHT), bottomPanelMaxHeight());
 }
 
 /**

@@ -140,7 +140,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
   if (isTool) {
     return (
       <article className="msg-bubble border-b border-border-1/70 py-3">
-        <div className="relative mx-auto w-full max-w-[880px] border-l-2 border-success px-4 py-1 font-mono text-xs text-success">
+        <div className="relative mx-auto w-full max-w-[880px] border-l-2 border-success px-4 py-1 font-mono text-xs text-success whitespace-pre-wrap break-words">
           {actions}
           {message.content}
         </div>

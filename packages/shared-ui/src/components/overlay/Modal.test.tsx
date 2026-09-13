@@ -71,6 +71,13 @@ describe("Modal", () => {
     expect(screen.getByRole("button", { name: "内部按钮" })).toHaveFocus();
   });
 
+  it("内容无可聚焦元素时焦点落在对话框容器上", () => {
+    render(
+      <Modal open onClose={() => {}} label="空面板"><div>仅文本</div></Modal>,
+    );
+    expect(screen.getByRole("dialog", { name: "空面板" })).toHaveFocus();
+  });
+
   it("关闭时焦点归还打开前的触发元素", () => {
     function Controlled() {
       const [open, setOpen] = useState(false);

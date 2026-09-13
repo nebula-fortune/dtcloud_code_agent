@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { checkForUpdate, downloadAndInstallUpdate, type UpdateInfo, type UpdateProgress } from "../lib/tauri";
+import { formatError } from "../lib/utils";
+import { useToast } from "../components/common/useToast";
 
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const UPDATE_CHECK_STORAGE_KEY = "dtcloud-last-update-check";
@@ -7,6 +10,8 @@ const UPDATE_CHECK_DELAY_MS = 3000;
 const UPDATE_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
 
 export function useAppUpdate() {
+  const { t } = useTranslation();
+  const { toast } = useToast();
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<UpdateProgress | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -60,10 +65,12 @@ export function useAppUpdate() {
         setUpdateInfo(null);
         setDismissed(true);
       }
+    } catch (e) {
+      toast(t("app.updateFailed", { error: formatError(e, t("error.operationFailed")) }), "error");
     } finally {
       setDownloadProgress(null);
     }
-  }, []);
+  }, [t, toast]);
 
   return {
     updateInfo,

@@ -96,7 +96,7 @@ export interface ToastViewportProps {
 }
 
 /**
- * Toast 视觉栈（右上角浮层、左缘类型色条、悬停暂停、重复计数）。
+ * Toast 视觉栈（右上角浮层、左缘类型色条、悬停/聚焦暂停、重复计数）。
  * 队列逻辑在 `useToastQueue`；两端 ToastProvider 只需包 Context 并渲染
  * 本组件，视觉与类名（canonical token + `z-toast`）单一来源——此前两端
  * 各自维护一份近似实现，desktop 侧已漂移（z-[100]、非规范类名）。
@@ -105,7 +105,6 @@ export function ToastViewport({ items, dismiss, pause, resume, closeLabel }: Toa
   return (
     <div
       className="fixed right-3 top-14 z-toast flex w-[min(420px,calc(100vw-24px))] flex-col gap-2"
-      aria-live="polite"
     >
       {items.map((item) => (
         <div
@@ -113,6 +112,8 @@ export function ToastViewport({ items, dismiss, pause, resume, closeLabel }: Toa
           role={item.type === "error" ? "alert" : "status"}
           onMouseEnter={() => pause(item.id)}
           onMouseLeave={() => resume(item.id)}
+          onFocus={() => pause(item.id)}
+          onBlur={() => resume(item.id)}
           className="overlay-enter flex min-h-11 items-start gap-3 rounded-md border border-border-1 bg-surface px-3 py-2.5 text-sm text-content-1"
           style={{ borderLeftWidth: "3px", borderLeftColor: COLORS[item.type], boxShadow: "var(--shadow-md)" }}
         >

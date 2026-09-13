@@ -40,6 +40,7 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
   // 正在编辑的条目 key；value 草稿单独存，保存前不影响列表展示
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
+  const [saving, setSaving] = useState(false);
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
@@ -51,7 +52,8 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
   usePanelRefresh(load);
 
   const handleAdd = async () => {
-    if (!newKey.trim()) return;
+    if (!newKey.trim() || saving) return;
+    setSaving(true);
     try {
       await transport.set(newKey, newValue);
       setNewKey(""); setNewValue("");
@@ -59,6 +61,8 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
       load();
     } catch (e) {
       toast(errorMessage(e, t("error.updateFailed")), "error");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -68,7 +72,8 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
   };
 
   const handleSaveEdit = async () => {
-    if (!editingKey) return;
+    if (!editingKey || saving) return;
+    setSaving(true);
     try {
       await transport.set(editingKey, editValue);
       setEditingKey(null);
@@ -76,6 +81,8 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
       load();
     } catch (e) {
       toast(errorMessage(e, t("error.updateFailed")), "error");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -124,7 +131,7 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
           <PanelCreateForm>
             <PanelInput value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder={t("memories.keyPlaceholder")} />
             <PanelTextarea value={newValue} onChange={(e) => setNewValue(e.target.value)} placeholder={t("memories.valuePlaceholder")} rows={3} />
-            <PanelPrimaryButton onClick={handleAdd} disabled={!newKey.trim()}>{t("common.add")}</PanelPrimaryButton>
+            <PanelPrimaryButton onClick={handleAdd} disabled={!newKey.trim() || saving}>{t("common.add")}</PanelPrimaryButton>
           </PanelCreateForm>
         )}
 
@@ -150,10 +157,11 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
                     </button>
                     <button
                       onClick={handleSaveEdit}
-                      className="rounded px-3 py-1 text-xs text-white"
+                      disabled={saving}
+                      className="rounded px-3 py-1 text-xs text-white disabled:cursor-not-allowed disabled:opacity-50"
                       style={{ background: "var(--color-primary)" }}
                     >
-                      {t("common.save")}
+                      {saving ? t("common.saving") : t("common.save")}
                     </button>
                   </div>
                 </div>
@@ -164,10 +172,10 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
                     {/* 长值显示两行，全文靠编辑态查看/修改 */}
                     <div className="mt-0.5 line-clamp-2 text-xs text-muted">{mem.value}</div>
                   </div>
-                  <Tooltip content={t("common.save")}>
+                  <Tooltip content={t("common.edit")}>
                     <button
                       onClick={() => handleStartEdit(mem)}
-                      aria-label={t("common.save")}
+                      aria-label={t("common.edit")}
                       className="shrink-0 p-1 text-muted hover:text-content"
                     >
                       <Icon name="settings" size={13} />

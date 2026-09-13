@@ -36,7 +36,11 @@ export function DesktopSettingsModal({ open, onClose }: DesktopSettingsModalProp
   const updateSettings = (key: keyof EditorSettings, value: unknown) => {
     const next = { ...settings, [key]: value };
     setSettings(next);
-    try { localStorage.setItem("dtcloud-settings", JSON.stringify(next)); } catch { /* 隐私模式忽略 */ }
+    try {
+      localStorage.setItem("dtcloud-settings", JSON.stringify(next));
+      // 同窗口写 localStorage 不触发 storage 事件，派发自定义事件同步打开中的编辑器
+      window.dispatchEvent(new Event("dtcloud:settings"));
+    } catch { /* 隐私模式忽略 */ }
   };
 
   const sections: SettingsSection[] = [

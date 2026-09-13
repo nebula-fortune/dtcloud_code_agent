@@ -4,7 +4,7 @@ import { PanelTabBar } from "@dtcloud/shared-ui/components/panels/PanelTabBar";
 import type { IconName } from "@dtcloud/shared-ui/components/Icons";
 import { LoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
 import { httpDiffTransport, httpReviewTransport } from "../../lib/panelApi";
-import type { BottomPanelTab } from "../../hooks/useBottomPanel";
+import { BOTTOM_PANEL_MIN_HEIGHT, bottomPanelMaxHeight, type BottomPanelTab } from "../../hooks/useBottomPanel";
 
 const DiffPanel = lazy(() =>
   import("@dtcloud/shared-ui/components/panels/DiffPanel").then((m) => ({ default: m.DiffPanel })),
@@ -28,16 +28,30 @@ const TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string; icon: IconName
   { id: "review", labelKey: "panel.review", icon: "review" },
 ];
 
-/** 垂直拖拽手柄：向上拖增高（delta = 上一次 Y - 当前 Y）。 */
-function VerticalResizeHandle({ onResize }: { onResize: (delta: number) => void }) {
+/** 垂直拖拽手柄：向上拖增高（delta = 上一次 Y - 当前 Y）。
+ *  水平分隔条按 ARIA window splitter 惯例用 Up/Down 键盘调整（步进 16px）。 */
+function VerticalResizeHandle({ height, onResize }: { height: number; onResize: (delta: number) => void }) {
   const { t } = useTranslation();
   const lastYRef = useRef<number | null>(null);
   return (
     <div
       role="separator"
+      tabIndex={0}
       aria-orientation="horizontal"
       aria-label={t("app.bottomPanelResize")}
+      aria-valuenow={height}
+      aria-valuemin={BOTTOM_PANEL_MIN_HEIGHT}
+      aria-valuemax={bottomPanelMaxHeight()}
       className="h-1 shrink-0 cursor-row-resize bg-border transition-colors hover:bg-brand"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          onResize(16);
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          onResize(-16);
+        }
+      }}
       onPointerDown={(e) => {
         lastYRef.current = e.clientY;
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -68,7 +82,7 @@ export function BottomPanel({
   const { t } = useTranslation();
   return (
     <>
-      <VerticalResizeHandle onResize={onResize} />
+      <VerticalResizeHandle height={height} onResize={onResize} />
       <div
         style={{ "--bp-height": `${height}px` } as CSSProperties}
         className="flex shrink-0 flex-col border-t border-border bg-surface md:h-[var(--bp-height)] max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-11 max-md:z-30 max-md:h-auto max-md:border-0"

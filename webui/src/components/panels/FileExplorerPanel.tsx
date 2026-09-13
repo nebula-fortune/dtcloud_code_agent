@@ -11,14 +11,16 @@ interface FileRowsProps {
   depth?: number;
   expanded: Set<string>;
   children: Record<string, FileEntry[]>;
+  childrenError: ReadonlySet<string>;
   loadingPath: string | null;
   onToggle: (path: string) => void;
+  onRetry: (path: string) => void;
   onInsertContext?: (path: string) => void;
   selectedPath: string | null;
   onSelectFile: (path: string) => void;
 }
 
-function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggle, onInsertContext, selectedPath, onSelectFile }: FileRowsProps) {
+function FileRows({ entries, depth = 0, expanded, children, childrenError, loadingPath, onToggle, onRetry, onInsertContext, selectedPath, onSelectFile }: FileRowsProps) {
   const { t } = useTranslation();
   return entries.map((entry) => {
     const isExpanded = entry.is_dir && expanded.has(entry.path);
@@ -48,14 +50,21 @@ function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggl
         {isExpanded && (
           loadingPath === entry.path ? (
             <div className="text-xs text-content-4 py-1" style={{ paddingLeft: (depth + 1) * 12 }}>{t("sidebarPanel.loading")}</div>
+          ) : childrenError.has(entry.path) ? (
+            <div className="text-xs text-danger py-1" style={{ paddingLeft: (depth + 1) * 12 }}>
+              {t("sidebarPanel.loadFailed")}
+              <button type="button" className="underline ml-1" onClick={() => onRetry(entry.path)}>{t("sidebarPanel.retry")}</button>
+            </div>
           ) : (
             <FileRows
               entries={children[entry.path] ?? []}
               depth={depth + 1}
               expanded={expanded}
               children={children}
+              childrenError={childrenError}
               loadingPath={loadingPath}
               onToggle={onToggle}
+              onRetry={onRetry}
               onInsertContext={onInsertContext}
               selectedPath={selectedPath}
               onSelectFile={onSelectFile}
@@ -75,21 +84,34 @@ export function FileExplorerPanel({ onInsertContext }: { onInsertContext?: (path
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [children, setChildren] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState(false);
+  const [childrenError, setChildrenError] = useState<Set<string>>(new Set());
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
+  // 子目录加载失败只记入 childrenError 内联展示，不动整棵树；根目录失败才置全局 error。
   const load = (path = "") => {
-    if (path) setLoadingPath(path);
-    else setLoading(true);
+    if (path) {
+      setLoadingPath(path);
+      setChildrenError((prev) => {
+        if (!prev.has(path)) return prev;
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+    } else setLoading(true);
     fetchProjectFiles(path)
       .then((entries) => {
         if (path) setChildren((prev) => ({ ...prev, [path]: entries }));
-        else setFiles(entries);
-        setError(false);
+        else { setFiles(entries); setError(false); }
         setLoading(false);
         setLoadingPath(null);
       })
-      .catch(() => { setLoading(false); setLoadingPath(null); setError(true); });
+      .catch(() => {
+        setLoading(false);
+        setLoadingPath(null);
+        if (path) setChildrenError((prev) => new Set(prev).add(path));
+        else setError(true);
+      });
   };
   useEffect(() => { load(); }, []);
 
@@ -127,8 +149,10 @@ export function FileExplorerPanel({ onInsertContext }: { onInsertContext?: (path
               entries={files}
               expanded={expanded}
               children={children}
+              childrenError={childrenError}
               loadingPath={loadingPath}
               onToggle={toggleDir}
+              onRetry={load}
               onInsertContext={onInsertContext}
               selectedPath={selectedPath}
               onSelectFile={setSelectedPath}

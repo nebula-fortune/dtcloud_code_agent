@@ -30,7 +30,13 @@ export function UpdateBanner({ updateInfo, downloadProgress, dismissed, onApply,
       </span>
       {downloadProgress ? (
         <div className="flex items-center gap-2 min-w-[140px]">
-          <div className="flex-1 h-1.5 bg-surface-3 rounded overflow-hidden">
+          <div
+            className="flex-1 h-1.5 bg-surface-3 rounded overflow-hidden"
+            role="progressbar"
+            aria-valuenow={Math.round(downloadProgress.ratio * 100)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div
               className="h-full bg-primary transition-all"
               style={{ width: `${Math.round(downloadProgress.ratio * 100)}%` }}

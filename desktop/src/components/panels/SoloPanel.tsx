@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriSoloStart, tauriSoloConfirm, tauriSoloCancel, onSoloEvent } from "../../lib/tauri";
+import { formatError } from "../../lib/utils";
+import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { PanelHeader, PanelPrimaryButton } from "./PanelPrimitives";
 import { renderMarkdown } from "../../lib/markdown";
@@ -12,6 +14,7 @@ interface SoloStep {
 
 export function SoloPanel() {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [prompt, setPrompt] = useState("");
   const [plan, setPlan] = useState("");
   const [steps, setSteps] = useState<SoloStep[]>([]);
@@ -69,19 +72,24 @@ export function SoloPanel() {
       });
       unlistenRef.current = unlisten;
       await tauriSoloStart(prompt);
-    } catch {
+    } catch (e) {
       // start 失败：已注册监听必须清理，避免重试叠加
       if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
       setRunning(false);
+      toast(formatError(e, t("error.operationFailed")), "error");
     }
   };
 
   const handleConfirm = async () => {
-    try { await tauriSoloConfirm(); } catch {}
+    try { await tauriSoloConfirm(); } catch (e) {
+      toast(formatError(e, t("error.operationFailed")), "error");
+    }
   };
 
   const handleCancel = async () => {
-    try { await tauriSoloCancel(); } catch {}
+    try { await tauriSoloCancel(); } catch (e) {
+      toast(formatError(e, t("error.operationFailed")), "error");
+    }
     setRunning(false);
     if (unlistenRef.current) { unlistenRef.current(); unlistenRef.current = null; }
   };
@@ -95,9 +103,10 @@ export function SoloPanel() {
         <div className="flex gap-2">
           <input value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={running}
             placeholder={t("solo.placeholder")}
+            aria-label={t("solo.placeholder")}
             className="flex-1 px-3 py-2 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary disabled:opacity-50" />
           {!running ? (
-            <PanelPrimaryButton onClick={handleStart} className="!h-9 !w-auto shrink-0">
+            <PanelPrimaryButton onClick={handleStart} disabled={!prompt.trim()} className="!h-9 !w-auto shrink-0">
               <Icon name="play" size={16} /> {t("solo.start")}
             </PanelPrimaryButton>
           ) : (

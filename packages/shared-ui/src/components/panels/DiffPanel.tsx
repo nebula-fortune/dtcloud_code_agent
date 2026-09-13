@@ -194,7 +194,7 @@ export function DiffPanel({
                 className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left outline-none focus-visible:bg-surface-3"
               >
                 <span className="font-mono text-xs w-4 shrink-0" style={{ color: gitStatusMeta(file.status).color }}>{gitStatusMeta(file.status).label}</span>
-                <span className="truncate text-content-2">{file.path}</span>
+                <span className="truncate text-content-2" title={file.path}>{file.path}</span>
               </button>
               <button
                 type="button"

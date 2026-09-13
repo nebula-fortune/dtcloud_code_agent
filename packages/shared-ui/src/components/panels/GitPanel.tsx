@@ -398,6 +398,7 @@ export function GitPanel({ transport }: GitPanelProps) {
           }}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           placeholder={t("git.commitPlaceholder")}
+          aria-label={t("git.commitPlaceholder")}
           rows={2}
           className="w-full resize-none rounded border border-border bg-base px-2 py-1.5 text-sm text-content outline-none focus:border-primary"
         />
