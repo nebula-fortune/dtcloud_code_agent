@@ -1,9 +1,8 @@
 import { useState, useEffect } from "react";
-import { useTranslation } from "react-i18next";
-import i18n from "../../i18n";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { SettingsLayout, type SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
+import { SettingsModal } from "@dtcloud/shared-ui/components/settings/SettingsModal";
+import type { SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
 import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
+import i18n from "../../i18n";
 import { tauriGatewayTransport } from "../../lib/gatewayTransport";
 import { SettingsAboutSection } from "../settings/SettingsAboutSection";
 import { SettingsAppearanceSection, type EditorSettings } from "../settings/SettingsAppearanceSection";
@@ -18,8 +17,13 @@ const DEFAULT_SETTINGS: EditorSettings = {
   language: "zh-CN",
 };
 
-export function SettingsPanel() {
-  const { t } = useTranslation();
+export interface DesktopSettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+/** 桌面端设置中心：居中模态大窗（VSCode 风格），替代原侧栏窄面板。 */
+export function DesktopSettingsModal({ open, onClose }: DesktopSettingsModalProps) {
   const [settings, setSettings] = useState<EditorSettings>({ ...DEFAULT_SETTINGS, language: i18n.language });
 
   useEffect(() => {
@@ -35,18 +39,19 @@ export function SettingsPanel() {
     try { localStorage.setItem("dtcloud-settings", JSON.stringify(next)); } catch { /* 隐私模式忽略 */ }
   };
 
-  // sections 模式：左侧导航 + 单 section 内容区，与原顶部 tab 的"一次一节"交互一致
   const sections: SettingsSection[] = [
     {
       id: "appearance",
       labelKey: "settings.tabs.appearance",
       icon: "sun",
+      descriptionKey: "settings.descAppearance",
       render: () => <SettingsAppearanceSection settings={settings} onChange={updateSettings} />,
     },
     {
       id: "model",
       labelKey: "settings.tabs.model",
       icon: "agent",
+      descriptionKey: "settings.descModel",
       render: () => (
         <>
           <SettingsModelSection />
@@ -58,6 +63,7 @@ export function SettingsPanel() {
       id: "performance",
       labelKey: "settings.tabs.performance",
       icon: "clock",
+      descriptionKey: "settings.descPerformance",
       render: () => <SettingsPerformanceSection />,
     },
     {
@@ -68,15 +74,5 @@ export function SettingsPanel() {
     },
   ];
 
-  return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <Icon name="settings" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.title")}</span>
-      </div>
-      <div className="flex-1 min-h-0">
-        <SettingsLayout sections={sections} mode="sections" titleKey="settings.title" />
-      </div>
-    </div>
-  );
+  return <SettingsModal open={open} onClose={onClose} sections={sections} />;
 }

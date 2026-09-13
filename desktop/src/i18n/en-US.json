@@ -198,6 +198,9 @@
       "performance": "Performance",
       "about": "About"
     },
+    "descAppearance": "Editor and interface display options",
+    "descModel": "Manage AI providers, API keys, and the default model",
+    "descPerformance": "Local performance sampling and diagnostics",
     "performance": {
       "title": "Performance diagnostics",
       "localHint": "Samples stay in the current app process and are never uploaded.",

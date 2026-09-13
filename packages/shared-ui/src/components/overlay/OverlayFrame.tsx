@@ -6,10 +6,43 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 
 /** 退场窗口与 design-tokens motion.durationNormal（200ms）保持一致。 */
 const EXIT_MS = 200;
+
+/** 应用根节点 id（webui/desktop 的 index.html 均为 #app）。 */
+const APP_ROOT_ID = "app";
+
+/**
+ * 嵌套模态计数：设置中心里再弹 ConfirmDialog 时，内层关闭不能提前解除
+ * 根节点的 inert。归零才真正恢复。
+ */
+let openOverlayCount = 0;
+
+/**
+ * 模态打开期间将应用根节点设为 inert + aria-hidden：
+ * 1. 可及性——aria-modal 只是约定，inert 才真正把背景移出 Tab 序与读屏树；
+ * 2.  axe 等扫描跳过 aria-hidden 子树，遮罩压暗的背景文本不会误报对比度。
+ */
+function useInertAppRoot(active: boolean) {
+  useLayoutEffect(() => {
+    if (!active || typeof document === "undefined") return undefined;
+    const root = document.getElementById(APP_ROOT_ID);
+    if (!root) return undefined;
+    openOverlayCount += 1;
+    root.setAttribute("inert", "");
+    root.setAttribute("aria-hidden", "true");
+    return () => {
+      openOverlayCount = Math.max(0, openOverlayCount - 1);
+      if (openOverlayCount === 0) {
+        root.removeAttribute("inert");
+        root.removeAttribute("aria-hidden");
+      }
+    };
+  }, [active]);
+}
 
 /**
  * 读取 prefers-reduced-motion 并跟随系统切换。
@@ -81,6 +114,7 @@ export function OverlayFrame({
   const exitTimerRef = useRef<number | undefined>(undefined);
 
   useFocusTrap(contentRef, { active: open && render, onEscape: onClose });
+  useInertAppRoot(render);
 
   useLayoutEffect(() => {
     if (open) {
@@ -113,7 +147,8 @@ export function OverlayFrame({
     ? "none"
     : `opacity var(--duration-normal) ${easing}, transform var(--duration-normal) ${easing}`;
 
-  return (
+  // portal 到 body：inert 应用在 #app 根上，模态本身必须在根节点之外才可交互
+  return createPortal(
     <div
       className={`fixed inset-0 z-modal flex bg-black/60 backdrop-blur-[1px] ${backdropClassName}`}
       style={{ opacity: entered ? 1 : 0, transition: reduced ? "none" : `opacity var(--duration-normal) ${easing}` }}
@@ -140,6 +175,7 @@ export function OverlayFrame({
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

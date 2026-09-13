@@ -26,7 +26,7 @@ describe("ShortcutsDialogShell", () => {
 
   it("closes via the close button, Escape and overlay click", () => {
     const onClose = vi.fn();
-    const { container, unmount } = render(
+    const { unmount } = render(
       <ShortcutsDialogShell onClose={onClose} title="t" closeLabel="Close" rows={rows} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -35,8 +35,9 @@ describe("ShortcutsDialogShell", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(2);
 
-    // 遮罩自身点击关闭；点击对话框内部不关闭。
-    const overlay = container.firstElementChild as HTMLElement;
+    // 遮罩自身点击关闭；点击对话框内部不关闭。OverlayFrame 已 portal 到 body，
+    // 遮罩 = dialog 的父元素。
+    const overlay = screen.getByRole("dialog").parentElement as HTMLElement;
     fireEvent.click(overlay);
     expect(onClose).toHaveBeenCalledTimes(3);
     fireEvent.click(screen.getByRole("dialog"));

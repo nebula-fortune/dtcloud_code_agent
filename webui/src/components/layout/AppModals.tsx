@@ -11,6 +11,10 @@ const CommandPalette = lazy(() =>
 const ShortcutsDialog = lazy(() =>
   import("../common/ShortcutsDialog").then((m) => ({ default: m.ShortcutsDialog }))
 );
+// 设置中心模态（xl 大窗），按需加载
+const SettingsModalHost = lazy(() =>
+  import("../settings/SettingsModalHost").then((m) => ({ default: m.SettingsModalHost }))
+);
 
 interface Props {
   modal: AppModal | null;
@@ -38,6 +42,7 @@ export function AppModals({ modal, onClose, onNewSession, onToggleTheme, onToggl
         />
       )}
       {modal === "shortcuts" && <ShortcutsDialog onClose={onClose} />}
+      {modal === "settings" && <SettingsModalHost open onClose={onClose} />}
     </Suspense>
   );
 }

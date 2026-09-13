@@ -198,6 +198,9 @@
       "performance": "性能",
       "about": "关于"
     },
+    "descAppearance": "编辑器与界面显示选项",
+    "descModel": "管理 AI 模型服务商、密钥与默认模型",
+    "descPerformance": "本地性能采样与诊断",
     "performance": {
       "title": "性能诊断",
       "localHint": "样本仅保存在当前应用进程，不会上传。",

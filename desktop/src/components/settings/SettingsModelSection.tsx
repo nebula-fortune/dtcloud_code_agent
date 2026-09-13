@@ -21,19 +21,20 @@ import {
   updateProvider,
 } from "./modelSettings";
 
-/** 字段行：label 在上、控件全宽。侧栏面板最窄 280px，横排 label+input 会把
- *  输入框压到 150px 以下，长 baseUrl 根本没法编辑。 */
-function Field({ label, htmlFor, hint, children }: {
+/** 字段行：label 在上、控件全宽。设置中心内容区限宽 max-w-2xl，
+ *  基础信息组用两列网格排布，长字段（baseUrl/apiKey）独占一行。 */
+function Field({ label, htmlFor, hint, children, className }: {
   label: string;
   htmlFor: string;
   hint?: string;
   children: React.ReactNode;
+  className?: string;
 }) {
   const labelEl = (
     <label htmlFor={htmlFor} className="block text-xs font-medium text-content-2">{label}</label>
   );
   return (
-    <div className="space-y-1">
+    <div className={`space-y-1 ${className ?? ""}`}>
       {hint ? <Tooltip content={hint}>{labelEl}</Tooltip> : labelEl}
       {children}
     </div>
@@ -204,9 +205,10 @@ export function SettingsModelSection() {
   const isDefaultProvider = (p: ProviderConfig) => modelConfig.defaultModel === p.name;
 
   return (
-    <div className="space-y-4">
-      {/* ── Provider 列表：标题 + 收敛的添加入口 ── */}
-      <section>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-5 md:flex-row">
+      {/* ── Provider 列表：窄列（master），标题 + 收敛的添加入口 ── */}
+      <section className="shrink-0 md:w-56">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.aiModel")}</h3>
           <div>
@@ -314,9 +316,9 @@ export function SettingsModelSection() {
         )}
       </section>
 
-      {/* ── 选中 Provider 详情：头部带高频的「切换」，表单纵向排布 ── */}
+      {/* ── 选中 Provider 详情：右侧主区，表单两列网格 ── */}
       {currentProvider && (
-        <section className="space-y-4 rounded border border-border bg-surface-2 p-3">
+        <section className="min-w-0 flex-1 space-y-4 rounded-lg border border-border bg-surface-2 p-4">
           <div className="flex items-center justify-between gap-2">
             <h4 className="truncate text-sm font-semibold text-content">{currentProvider.name}</h4>
             <Tooltip content={t("settings.switchHint")}>
@@ -332,9 +334,10 @@ export function SettingsModelSection() {
             </Tooltip>
           </div>
 
-          {/* 基本信息 */}
+          {/* 基本信息：两列网格，baseUrl 独占一行 */}
           <div className="space-y-3">
             <h5 className="text-[10px] font-semibold uppercase tracking-wide text-muted/70">{t("settings.groupBasic")}</h5>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
             <Field label={t("settings.name")} htmlFor="provider-name">
               <input
                 id="provider-name"
@@ -360,7 +363,7 @@ export function SettingsModelSection() {
                 <option value="claude">{t("settings.kindClaude")}</option>
               </select>
             </Field>
-            <Field label={t("settings.baseUrl")} htmlFor="provider-base-url">
+            <Field label={t("settings.baseUrl")} htmlFor="provider-base-url" className="sm:col-span-2">
               <input
                 id="provider-base-url"
                 value={currentProvider.baseUrl}
@@ -369,22 +372,21 @@ export function SettingsModelSection() {
               />
             </Field>
             <Field label={t("settings.contextWindow")} htmlFor="provider-context-window" hint={t("settings.contextWindowHint")}>
-              <Tooltip content={t("settings.contextWindowHint")}>
-                <select
-                  id="provider-context-window"
-                  value={currentProvider.contextWindow ?? 0}
-                  onChange={(e) => handleProviderChange("contextWindow", parseInt(e.target.value))}
-                  className={inputClass}
-                >
-                  {CONTEXT_WINDOW_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
-                  ))}
-                </select>
-              </Tooltip>
+              <select
+                id="provider-context-window"
+                value={currentProvider.contextWindow ?? 0}
+                onChange={(e) => handleProviderChange("contextWindow", parseInt(e.target.value))}
+                className={inputClass}
+              >
+                {CONTEXT_WINDOW_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                ))}
+              </select>
             </Field>
+            </div>
           </div>
 
-          {/* 鉴权 */}
+          {/* 鉴权：apiKey 独占一行，env 引用独占一行 */}
           <div className="space-y-3 border-t border-border pt-3">
             <h5 className="text-[10px] font-semibold uppercase tracking-wide text-muted/70">{t("settings.groupAuth")}</h5>
             <Field label={t("settings.apiKey")} htmlFor="provider-api-key">
@@ -440,19 +442,18 @@ export function SettingsModelSection() {
           {/* 模型 */}
           <div className="space-y-3 border-t border-border pt-3">
             <h5 className="text-[10px] font-semibold uppercase tracking-wide text-muted/70">{t("settings.groupModels")}</h5>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
             <Field label={t("settings.thinking")} htmlFor="provider-thinking" hint={t("settings.thinkingHint")}>
-              <Tooltip content={t("settings.thinkingHint")}>
-                <select
-                  id="provider-thinking"
-                  value={currentProvider.thinking ?? ""}
-                  onChange={(e) => handleProviderChange("thinking", e.target.value)}
-                  className={inputClass}
-                >
-                  {THINKING_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
-                  ))}
-                </select>
-              </Tooltip>
+              <select
+                id="provider-thinking"
+                value={currentProvider.thinking ?? ""}
+                onChange={(e) => handleProviderChange("thinking", e.target.value)}
+                className={inputClass}
+              >
+                {THINKING_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                ))}
+              </select>
             </Field>
             <Field label={t("settings.groupModels")} htmlFor="provider-model">
               <select
@@ -469,6 +470,7 @@ export function SettingsModelSection() {
                 ))}
               </select>
             </Field>
+            </div>
 
             {/* 模型管理：增删模型名，收进折叠区避免平铺 chips 挤占表单 */}
             <div>
@@ -537,10 +539,11 @@ export function SettingsModelSection() {
           </div>
         </section>
       )}
+      </div>
 
       {/* ── 底部操作条：sticky 贴住滚动区底，dirty 状态就地可见 ── */}
       {currentProvider && (
-        <div className="sticky bottom-0 -mx-4 -mb-4 mt-4 border-t border-border bg-surface px-4 py-3">
+        <div className="sticky bottom-0 -mx-8 -mb-6 mt-4 border-t border-border bg-surface px-8 py-3">
           <div className="flex items-center gap-2">
             <button
               type="button"

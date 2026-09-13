@@ -5,7 +5,7 @@ import { sidebarPersistence } from "../lib/sidebarState";
 import type { SidebarPanel } from "../types";
 
 export type BottomTab = "diff" | "review";
-export type AppModal = "palette" | "shortcuts";
+export type AppModal = "palette" | "shortcuts" | "settings";
 
 /**
  * App 壳状态：sidebarMode/activePanel/bottomTab/modal 由 shared shellReducer 驱动；
