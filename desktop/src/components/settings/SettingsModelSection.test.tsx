@@ -174,4 +174,28 @@ describe("SettingsModelSection", () => {
 
     await waitFor(() => expect(tauriSwitchModel).toHaveBeenCalledWith("deepseek/deepseek-chat"));
   });
+
+  it("hides the reveal toggle for backend-masked keys and explains why", async () => {
+    renderSection();
+    await screen.findByText("deepseek-chat", { selector: "div.text-xs" });
+
+    // 掩码态（"****"）：没有可回显的明文，不渲染显示/隐藏按钮，改给提示
+    expect(screen.queryByRole("button", { name: "settings.showApiKey" })).not.toBeInTheDocument();
+    expect(screen.getByText("settings.apiKeySavedHint")).toBeInTheDocument();
+  });
+
+  it("reveals only freshly typed keys, never the stored one", async () => {
+    renderSection();
+    await screen.findByText("deepseek-chat", { selector: "div.text-xs" });
+
+    const input = screen.getByLabelText("settings.apiKey");
+    fireEvent.change(input, { target: { value: "sk-new-secret" } });
+
+    // 用户输入新值后出现切换按钮；点击后 input 变 text 可见明文
+    const toggle = await screen.findByRole("button", { name: "settings.showApiKey" });
+    expect(screen.queryByText("settings.apiKeySavedHint")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(input).toHaveAttribute("type", "text");
+    expect(input).toHaveValue("sk-new-secret");
+  });
 });
