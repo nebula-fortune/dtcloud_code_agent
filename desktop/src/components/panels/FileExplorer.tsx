@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriListDirectory,
@@ -11,16 +11,20 @@ import {
 } from "../../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { joinPath, pathBasename, pathDirname } from "../../lib/path";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { useToast } from "../common/useToast";
-import { ConfirmDialog } from "../common/ConfirmDialog";
-import { TextInputDialog } from "../common/TextInputDialog";
 import { useConfirm } from "../common/useConfirm";
 import { getFileIcon, formatError } from "../../lib/utils";
 import { PanelHeader } from "./PanelPrimitives";
 import type { FileNode } from "../../types";
+
+// 对话框（Modal/OverlayFrame 代码）按需加载：FileExplorer 是默认侧栏面板、
+// 在 entry chunk 里，静态引入会把 shared Modal 一并拖进入口。
+const TextInputDialog = lazy(() => import("../common/TextInputDialog").then(m => ({ default: m.TextInputDialog })));
+const ConfirmDialog = lazy(() => import("../common/ConfirmDialog").then(m => ({ default: m.ConfirmDialog })));
 
 interface FileExplorerProps {
   onFileOpen: (path: string, name: string, content: string) => void;
@@ -397,31 +401,34 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
         title={t("explorer.title")}
         action={
           <div className="flex items-center gap-1">
-            <button
-              onClick={() => { if (rootPath) openNameDialogFor("file", rootPath, true); }}
-              disabled={!rootPath}
-              title={t("explorer.newFile")}
-              aria-label={t("explorer.newFile")}
-              className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content disabled:opacity-50"
-            >
-              <Icon name="file" size={15} />
-            </button>
-            <button
-              onClick={() => void loadRoot()}
-              className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
-              title={t("explorer.refresh")}
-              aria-label={t("explorer.refresh")}
-            >
-              <Icon name="refresh" size={15} />
-            </button>
-            <button
-              onClick={openProject}
-              className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
-              title={t("explorer.openProject")}
-              aria-label={t("explorer.openProject")}
-            >
-              <Icon name="folder" size={15} />
-            </button>
+            <Tooltip content={t("explorer.newFile")}>
+              <button
+                onClick={() => { if (rootPath) openNameDialogFor("file", rootPath, true); }}
+                disabled={!rootPath}
+                aria-label={t("explorer.newFile")}
+                className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content disabled:opacity-50"
+              >
+                <Icon name="file" size={15} />
+              </button>
+            </Tooltip>
+            <Tooltip content={t("explorer.refresh")}>
+              <button
+                onClick={() => void loadRoot()}
+                className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
+                aria-label={t("explorer.refresh")}
+              >
+                <Icon name="refresh" size={15} />
+              </button>
+            </Tooltip>
+            <Tooltip content={t("explorer.openProject")}>
+              <button
+                onClick={openProject}
+                className="grid h-7 w-7 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
+                aria-label={t("explorer.openProject")}
+              >
+                <Icon name="folder" size={15} />
+              </button>
+            </Tooltip>
           </div>
         }
       />
@@ -512,17 +519,23 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
         </div>
       )}
       {nameDialog && (
-        <TextInputDialog
-          title={t(nameDialog.kind === "file" ? "explorer.newFile" : nameDialog.kind === "directory" ? "explorer.newDir" : "common.rename")}
-          label={t("explorer.nameLabel")}
-          initialValue={nameDialog.kind === "rename" ? pathBasename(nameDialog.path) : ""}
-          submitLabel={t(nameDialog.kind === "rename" ? "common.rename" : "common.create")}
-          validate={(value) => sanitizeFileName(value) ? null : t("explorer.invalidName")}
-          onSubmit={submitNameDialog}
-          onCancel={() => setNameDialog(null)}
-        />
+        <Suspense fallback={null}>
+          <TextInputDialog
+            title={t(nameDialog.kind === "file" ? "explorer.newFile" : nameDialog.kind === "directory" ? "explorer.newDir" : "common.rename")}
+            label={t("explorer.nameLabel")}
+            initialValue={nameDialog.kind === "rename" ? pathBasename(nameDialog.path) : ""}
+            submitLabel={t(nameDialog.kind === "rename" ? "common.rename" : "common.create")}
+            validate={(value) => sanitizeFileName(value) ? null : t("explorer.invalidName")}
+            onSubmit={submitNameDialog}
+            onCancel={() => setNameDialog(null)}
+          />
+        </Suspense>
       )}
-      <ConfirmDialog state={confirmState} onResult={handleResult} />
+      {confirmState.open && (
+        <Suspense fallback={null}>
+          <ConfirmDialog state={confirmState} onResult={handleResult} />
+        </Suspense>
+      )}
     </div>
   );
 }

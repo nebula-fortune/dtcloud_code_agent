@@ -269,6 +269,22 @@
     "scanHint": "打开微信「扫一扫」关注公众号并绑定本设备，可获得试用额度。",
     "scanHintAuto": "关注后此面板会自动更新，无需手动刷新。"
   },
+  "panel": {
+    "search": "搜索"
+  },
+  "sidebarPanel": {
+    "searchPlaceholder": "搜索项目文件…",
+    "searchLabel": "搜索项目文件内容",
+    "searchFailed": "搜索失败，请稍后重试",
+    "noResults": "未找到匹配内容",
+    "searchCase": "区分大小写",
+    "searchRegex": "使用正则表达式",
+    "searchResultCount": "{{count}} 个结果",
+    "searchTruncated": "（显示前 {{limit}} 条）",
+    "searchCopied": "已复制 {{location}}",
+    "searchHint": "输入关键词搜索文件内容",
+    "searchClear": "清空搜索"
+  },
   "error": {
     "loadFailed": "加载失败",
     "operationFailed": "操作失败"

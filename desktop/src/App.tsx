@@ -1,89 +1,110 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
+import { useKeyboardShortcuts } from "@dtcloud/shared-ui/shell/shortcuts";
+import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
-import { useToast } from "./components/common/useToast";
 import { LoadingSkeleton } from "./components/common/LoadingSkeleton";
-import { UnsavedChangesDialog, type UnsavedChangesResult } from "./components/common/UnsavedChangesDialog";
-import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { TitleBar } from "./components/layout/TitleBar";
 import { ResizeHandle } from "./components/layout/ResizeHandle";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
 import { BOTTOM_PANEL_CONTENT_ID, BottomPanelBar } from "./components/layout/BottomPanelBar";
+import { SidebarHost } from "./components/layout/SidebarHost";
+import { BottomPanelHost } from "./components/layout/BottomPanelHost";
+import { UpdateBanner } from "./components/layout/UpdateBanner";
+import { useAppShell } from "./hooks/useAppShell";
+import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
+import { useEditorTabs } from "./hooks/useEditorTabs";
 import { useBottomPanelKeepAlive } from "./hooks/useBottomPanelKeepAlive";
+import { useAppUpdate } from "./hooks/useAppUpdate";
 import { ChatPanel, type ChangeView } from "./components/chat/ChatPanel";
-import { FileExplorer } from "./components/panels/FileExplorer";
 import { EditorEmptyState } from "./components/editor/EditorEmptyState";
-import { CommandPalette, type AppCommand } from "./components/panels/CommandPalette";
+import type { AppCommand } from "./components/panels/CommandPalette";
 import type { CodeEditorHandle } from "./components/editor/CodeEditor";
 
-// 非默认面板：懒加载，减少首屏包体积（FileExplorer / ChatPanel 为默认视图，保持同步加载）
 // Monaco 核心、Worker 与语言包均延迟加载；无打开文件时只渲染 EditorEmptyState。
+// 其余侧栏/底部面板的懒加载在 SidebarHost / BottomPanelHost。
 const loadCodeEditor = () => import("./components/editor/CodeEditor").then(m => ({ default: m.CodeEditor }));
 const CodeEditor = lazy(loadCodeEditor);
-const SearchPanel = lazy(() => import("./components/panels/SearchPanel").then(m => ({ default: m.SearchPanel })));
-const GitPanel = lazy(() => import("./components/panels/GitPanel").then(m => ({ default: m.GitPanel })));
-const SkillsPanel = lazy(() => import("./components/panels/SkillsPanel").then(m => ({ default: m.SkillsPanel })));
-const RulesPanel = lazy(() => import("./components/panels/RulesPanel").then(m => ({ default: m.RulesPanel })));
-const MemoriesPanel = lazy(() => import("./components/panels/MemoriesPanel").then(m => ({ default: m.MemoriesPanel })));
-const McpPanel = lazy(() => import("./components/panels/McpPanel").then(m => ({ default: m.McpPanel })));
-const SpecPanel = lazy(() => import("./components/panels/SpecPanel").then(m => ({ default: m.SpecPanel })));
-const RemotePanel = lazy(() => import("./components/panels/RemotePanel").then(m => ({ default: m.RemotePanel })));
-const DTCloudPanel = lazy(() => import("./components/panels/DTCloudPanel").then(m => ({ default: m.DTCloudPanel })));
-const SettingsPanel = lazy(() => import("./components/panels/SettingsPanel").then(m => ({ default: m.SettingsPanel })));
-const TerminalPanel = lazy(() => import("./components/panels/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
-const DiffPanel = lazy(() => import("./components/panels/DiffPanel").then(m => ({ default: m.DiffPanel })));
-const ReviewPanel = lazy(() => import("./components/panels/ReviewPanel").then(m => ({ default: m.ReviewPanel })));
-const SoloPanel = lazy(() => import("./components/panels/SoloPanel").then(m => ({ default: m.SoloPanel })));
-const TasksPanel = lazy(() => import("./components/panels/TasksPanel").then(m => ({ default: m.TasksPanel })));
-const AgentPanel = lazy(() => import("./components/panels/AgentPanel").then(m => ({ default: m.AgentPanel })));
-const BrowserPanel = lazy(() => import("./components/panels/BrowserPanel").then(m => ({ default: m.BrowserPanel })));
-const FigmaPanel = lazy(() => import("./components/panels/FigmaPanel").then(m => ({ default: m.FigmaPanel })));
 
-import { tauriGetProjectPath, tauriReadFile, tauriWriteFile } from "./lib/tauri";
-import { formatError, getLanguage } from "./lib/utils";
-import type { AppMode, BottomPanelTab, EditorTab } from "./types";
-import { pathBasename } from "./lib/path";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
-import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
-import { useAppUpdate } from "./hooks/useAppUpdate";
+// 按需模态（命令面板/快捷键说明/未保存确认）懒加载：它们连同 shared overlay
+// Modal 只在使用时下载，不占用 entry chunk。CommandPalette 首次打开后常驻
+// 挂载（paletteMounted），保证 Modal 的关闭退场动画不被卸载打断。
+const CommandPalette = lazy(() => import("./components/panels/CommandPalette").then(m => ({ default: m.CommandPalette })));
+const ShortcutsDialog = lazy(() => import("./components/common/ShortcutsDialog").then(m => ({ default: m.ShortcutsDialog })));
+const UnsavedChangesDialog = lazy(() => import("./components/common/UnsavedChangesDialog").then(m => ({ default: m.UnsavedChangesDialog })));
 
-const SAVE_ERR_MSG_KEY = "app.saveFailed";
+import { tauriGetProjectPath } from "./lib/tauri";
+import type { AppMode, BottomPanelTab } from "./types";
+import { APP_SHORTCUTS } from "./lib/shortcuts";
 
 function AppContent() {
   const { t } = useTranslation();
-  const { toast } = useToast();
   const [mode, setMode] = useState<AppMode>("build");
   const {
     compactLayout,
     activeSidebar,
     setActiveSidebar,
+    handlePanelClick,
+    toggleSidebar,
     activeBottomPanel,
     setActiveBottomPanel,
+    toggleTerminal,
+    paletteOpen,
+    paletteMode,
+    openPalette,
+    shortcutsOpen,
+    openShortcuts,
+    closeModal,
+  } = useAppShell();
+  const {
     sidebarWidth,
     chatWidth,
     chatVisible,
     bottomPanelHeight,
-    handlePanelClick,
     resizeSidebar,
     resizeChat,
     resizeBottomPanel,
     toggleChat,
   } = useWorkspaceLayout();
+
+  // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
+  const chatSendRef = useRef<((msg: string) => void) | null>(null);
+  // CodeEditor 实例句柄：保存命令从这里取 Monaco model 的实时内容。
+  const codeEditorRef = useRef<CodeEditorHandle | null>(null);
+
+  const {
+    tabs,
+    activeTabPath,
+    setActiveTabPath,
+    revealPosition,
+    handleRevealHandled,
+    pendingClosePath,
+    savingBeforeClose,
+    pendingCloseFileName,
+    handleFileOpen,
+    handleFileSelect,
+    handleSearchFileOpen,
+    handleTabClose,
+    closeActiveTab,
+    handleUnsavedResult,
+    handleDirty,
+    handleSave,
+    handleSaveError,
+    saveActiveTab,
+  } = useEditorTabs({ compactLayout, setActiveSidebar, codeEditorRef });
+
+  const [projectPath, setProjectPath] = useState("");
   const [changeViewFiles, setChangeViewFiles] = useState<string[]>([]);
+  // 命令面板懒加载：首次打开后才挂载，之后保留实例（Modal 关闭退场动画依赖挂载存活）
+  const [paletteMounted, setPaletteMounted] = useState(false);
+  useEffect(() => {
+    if (paletteOpen) setPaletteMounted(true);
+  }, [paletteOpen]);
   // 终端/审查首次激活后常驻（keep-alive）：切 tab、关面板都不卸载
   const keepAliveVisited = useBottomPanelKeepAlive(activeBottomPanel);
-  const [tabs, setTabs] = useState<EditorTab[]>([]);
-  const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
-  const [projectPath, setProjectPath] = useState("");
-  const [revealPosition, setRevealPosition] = useState<{ path: string; line: number; column: number } | null>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteMode, setPaletteMode] = useState<"file" | "command">("file");
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [pendingClosePath, setPendingClosePath] = useState<string | null>(null);
-  const [savingBeforeClose, setSavingBeforeClose] = useState(false);
+  const { updateInfo, downloadProgress, dismissed: updateDismissed, dismiss: dismissUpdate, applyUpdate } = useAppUpdate();
 
   useEffect(() => {
     recordPerformanceMetric("app.ready_ms", performance.now(), { surface: "desktop" });
@@ -94,178 +115,31 @@ function AppContent() {
     tauriGetProjectPath().then(setProjectPath).catch(() => {});
   }, []);
 
-  // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
-  const chatSendRef = useRef<((msg: string) => void) | null>(null);
-  // CodeEditor 实例句柄：保存命令从这里取 Monaco model 的实时内容。
-  const codeEditorRef = useRef<CodeEditorHandle | null>(null);
-
-  const { updateInfo, downloadProgress, dismissed: updateDismissed, dismiss: dismissUpdate, applyUpdate } = useAppUpdate();
-
-  // tabs 镜像：让依赖 tabs 的回调保持稳定引用（不在依赖里写 tabs）
-  const tabsRef = useRef<EditorTab[]>([]);
-  useEffect(() => { tabsRef.current = tabs; }, [tabs]);
-  // activeTabPath 镜像：键盘快捷键、close 时读取最新值
-  const activeTabPathRef = useRef<string | null>(null);
-  useEffect(() => { activeTabPathRef.current = activeTabPath; }, [activeTabPath]);
-
-  const handleFileOpen = useCallback(async (path: string, name: string, content: string) => {
-    setTabs((prev) => {
-      if (prev.find((t) => t.path === path)) return prev;
-      return [...prev, { path, name, content, dirty: false, language: getLanguage(path) }];
-    });
-    setActiveTabPath(path);
-    if (compactLayout) setActiveSidebar(null);
-  }, [compactLayout, setActiveSidebar]);
-
-  // 注意：依赖里不写 tabs —— 通过 tabsRef 读取最新值，避免每次按键让此回调重建。
-  const handleFileSelect = useCallback(async (path: string) => {
-    const existing = tabsRef.current.find((t) => t.path === path);
-    if (existing) {
-      setActiveTabPath(path);
-      return;
-    }
-    try {
-      const content = await tauriReadFile(path);
-      const name = pathBasename(path);
-      await handleFileOpen(path, name, content);
-    } catch (e) {
-      // 文件读失败给用户反馈，避免"点了没反应"
-      toast(t("app.openFileFailed", { error: formatError(e, t("error.operationFailed")) }), "error");
-    }
-  }, [handleFileOpen, toast, t]);
-
-  const handleSearchFileOpen = useCallback(async (path: string, line: number, column: number) => {
-    await handleFileSelect(path);
-    setRevealPosition({ path, line, column });
-    if (compactLayout) setActiveSidebar(null);
-  }, [compactLayout, handleFileSelect, setActiveSidebar]);
-
-  const closeTabImmediately = useCallback((path: string) => {
-    // 关闭的是当前活动 tab：先基于 tabsRef 算出下一个 active，再 setTabs。
-    // 不在 setTabs 回调里调 setActiveTabPath（setState 回调里调别的 setState 是反模式）。
-    if (activeTabPathRef.current === path) {
-      const remaining = tabsRef.current.filter((t) => t.path !== path);
-      const last = remaining[remaining.length - 1];
-      setActiveTabPath(last ? last.path : null);
-    }
-    setTabs((prev) => prev.filter((t) => t.path !== path));
-  }, []);
-
-  const handleTabClose = useCallback((path: string) => {
-    const tab = tabsRef.current.find((item) => item.path === path);
-    if (tab?.dirty) {
-      setPendingClosePath(path);
-      return;
-    }
-    closeTabImmediately(path);
-  }, [closeTabImmediately]);
-
-  const handleUnsavedResult = useCallback(async (result: UnsavedChangesResult) => {
-    const path = pendingClosePath;
-    if (!path || savingBeforeClose) return;
-    if (result === "cancel") {
-      setPendingClosePath(null);
-      return;
-    }
-    if (result === "discard") {
-      setPendingClosePath(null);
-      closeTabImmediately(path);
-      return;
-    }
-
-    const tab = tabsRef.current.find((item) => item.path === path);
-    if (!tab) {
-      setPendingClosePath(null);
-      return;
-    }
-    setSavingBeforeClose(true);
-    try {
-      const content = codeEditorRef.current?.getContent(path) ?? tab.content;
-      await tauriWriteFile(path, content);
-      setPendingClosePath(null);
-      closeTabImmediately(path);
-      toast(t("app.fileSaved"), "success");
-    } catch (error) {
-      toast(formatError(error, t(SAVE_ERR_MSG_KEY)), "error");
-    } finally {
-      setSavingBeforeClose(false);
-    }
-  }, [closeTabImmediately, pendingClosePath, savingBeforeClose, t, toast]);
-
-  // 内容变化只标 dirty：编辑中的内容以 Monaco model 为准（见 CodeEditor），
-  // 不再每次按键把整个文件字符串拷进 React state 触发全 App 重渲染。
-  const handleDirty = useCallback((path: string) => {
-    setTabs((prev) =>
-      prev.map((t) => (t.path === path && !t.dirty ? { ...t, dirty: true } : t))
-    );
-  }, []);
-
-  const handleSave = useCallback((path: string) => {
-    setTabs((prev) => prev.map((tab) => (tab.path === path ? { ...tab, dirty: false } : tab)));
-  }, []);
-
-  const handleSaveError = useCallback(() => {
-    toast(t(SAVE_ERR_MSG_KEY), "error");
-  }, [toast, t]);
-
   const handleCommand = useCallback(async (command: AppCommand) => {
-    if (command === "save") {
-      const tab = tabsRef.current.find((item) => item.path === activeTabPathRef.current);
-      if (!tab) return;
-      try {
-        // 实时内容在 Monaco model 里；编辑器未挂载（不应发生）时回退 tab 快照。
-        const content = codeEditorRef.current?.getContent(tab.path) ?? tab.content;
-        await tauriWriteFile(tab.path, content);
-        setTabs((prev) => prev.map((item) => (item.path === tab.path ? { ...item, dirty: false } : item)));
-        toast(t("app.fileSaved"), "success");
-      } catch (e) {
-        // 编辑器自身会继续保留 dirty 状态，避免保存失败后误报已保存。
-        toast(formatError(e, t(SAVE_ERR_MSG_KEY)), "error");
-      }
-      return;
-    }
+    if (command === "save") return saveActiveTab();
     if (command === "search" || command === "git") {
       setActiveSidebar(command);
       return;
     }
     if (command === "shortcuts") {
-      setShortcutsOpen(true);
+      openShortcuts();
       return;
     }
     if (command === "terminal") {
       setActiveBottomPanel("terminal");
     }
-  }, [setActiveBottomPanel, setActiveSidebar, toast, t]);
+  }, [openShortcuts, saveActiveTab, setActiveBottomPanel, setActiveSidebar]);
 
-  // 键盘快捷键
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        if (e.key === "p" && !e.shiftKey) {
-          e.preventDefault();
-          setPaletteMode("file");
-          setPaletteOpen(true);
-        } else if (e.key === "P" && e.shiftKey) {
-          e.preventDefault();
-          setPaletteMode("command");
-          setPaletteOpen(true);
-        } else if (e.key === "b") {
-          e.preventDefault();
-          setActiveSidebar((prev) => (prev ? null : "explorer"));
-        } else if (e.key === "j") {
-          e.preventDefault();
-          // Ctrl+J 固定语义：终端面板 toggle（打开终端 / 已在终端则收起），
-          // 与底栏 "Terminal (Ctrl+J)" 提示一致，不再顺带关闭其他面板
-          setActiveBottomPanel((prev) => (prev === "terminal" ? null : "terminal"));
-        } else if (e.key.toLowerCase() === "w") {
-          e.preventDefault();
-          if (activeTabPathRef.current) handleTabClose(activeTabPathRef.current);
-        }
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [handleTabClose, setActiveBottomPanel, setActiveSidebar]);
+  // 全局快捷键：定义与命令面板/说明对话框同源（lib/shortcuts.ts）。
+  // Ctrl+S 由 CodeEditor 内 Monaco 绑定处理，不在全局监听里。
+  useKeyboardShortcuts(APP_SHORTCUTS, {
+    quickOpenFile: () => openPalette("file"),
+    openCommandPalette: () => openPalette("command"),
+    toggleSidebar,
+    toggleTerminal,
+    closeTab: closeActiveTab,
+    closeTabShift: closeActiveTab,
+  });
 
   // BrowserPanel → ChatPanel 消息发送（走 ref，去掉 setTimeout/pendingMessage 双套方案）
   const handleSendToChat = useCallback((msg: string) => {
@@ -298,10 +172,7 @@ function AppContent() {
           mode={mode}
           onModeChange={setMode}
           compact={compactLayout}
-          onOpenCommandPalette={() => {
-            setPaletteMode("command");
-            setPaletteOpen(true);
-          }}
+          onOpenCommandPalette={() => openPalette("command")}
           onToggleChat={toggleChat}
           chatVisible={chatVisible}
         />
@@ -325,26 +196,13 @@ function AppContent() {
                 aria-label={t(`sidebar.${activeSidebar}`)}
                 data-testid="sidebar-panel"
               >
-                <ErrorBoundary key={activeSidebar} name={`Sidebar:${activeSidebar}`}>
-                  <Suspense fallback={<LoadingSkeleton />}>
-                    {(() => {
-                      switch (activeSidebar) {
-                        case "explorer": return <FileExplorer onFileOpen={handleFileOpen} onFileIntent={loadCodeEditor} onProjectChange={setProjectPath} />;
-                        case "search": return <SearchPanel onFileOpen={handleSearchFileOpen} />;
-                        case "git": return <GitPanel />;
-                        case "skills": return <SkillsPanel />;
-                        case "rules": return <RulesPanel />;
-                        case "memories": return <MemoriesPanel />;
-                        case "mcp": return <McpPanel />;
-                        case "spec": return <SpecPanel />;
-                        case "remote": return <RemotePanel />;
-                        case "dtcloud": return <DTCloudPanel />;
-                        case "settings": return <SettingsPanel />;
-                        default: return null;
-                      }
-                    })()}
-                  </Suspense>
-                </ErrorBoundary>
+                <SidebarHost
+                  panel={activeSidebar}
+                  onFileOpen={handleFileOpen}
+                  onFileIntent={loadCodeEditor}
+                  onProjectChange={setProjectPath}
+                  onSearchFileOpen={handleSearchFileOpen}
+                />
               </aside>
               {!compactLayout && <ResizeHandle direction="horizontal" onResize={resizeSidebar} />}
             </>
@@ -355,10 +213,7 @@ function AppContent() {
               {tabs.length === 0 ? (
                 <EditorEmptyState
                   onBrowseFiles={() => setActiveSidebar("explorer")}
-                  onQuickOpen={() => {
-                    setPaletteMode("file");
-                    setPaletteOpen(true);
-                  }}
+                  onQuickOpen={() => openPalette("file")}
                   onOpenTerminal={() => setActiveBottomPanel("terminal")}
                 />
               ) : (
@@ -373,14 +228,13 @@ function AppContent() {
                     onSave={handleSave}
                     onSaveError={handleSaveError}
                     revealPosition={revealPosition}
-                    onRevealHandled={() => setRevealPosition(null)}
+                    onRevealHandled={handleRevealHandled}
                   />
                 </Suspense>
               )}
             </ErrorBoundary>
 
-            {/* 底部面板。chrome（手柄/tab 栏）仅在打开时渲染；内容区常驻——
-                终端/审查是 keep-alive 面板，卸载会杀 PTY / 丢流式结果，
+            {/* 底部面板。chrome（手柄/tab 栏）仅在打开时渲染；内容区常驻（keep-alive），
                 关闭面板只是高度归零 + display:none，不卸载组件 */}
             {activeBottomPanel && <ResizeHandle direction="vertical" onResize={resizeBottomPanel} />}
             <div
@@ -399,41 +253,12 @@ function AppContent() {
                 className={activeBottomPanel ? "h-[calc(100%-2.25rem)]" : "h-0"}
                 style={activeBottomPanel ? undefined : { display: "none" }}
               >
-                {/* keep-alive 容器：terminal/review 首次激活后常驻，hidden 切换可见性 */}
-                {keepAliveVisited.has("terminal") && (
-                  <div className="h-full" hidden={activeBottomPanel !== "terminal"}>
-                    <ErrorBoundary key="terminal" name="BottomPanel:terminal">
-                      <Suspense fallback={null}><TerminalPanel /></Suspense>
-                    </ErrorBoundary>
-                  </div>
-                )}
-                {keepAliveVisited.has("review") && (
-                  <div className="h-full" hidden={activeBottomPanel !== "review"}>
-                    <ErrorBoundary key="review" name="BottomPanel:review">
-                      <Suspense fallback={null}><ReviewPanel paths={changeViewFiles} /></Suspense>
-                    </ErrorBoundary>
-                  </div>
-                )}
-                {/* 其余面板维持挂载/卸载（无跨 tab 状态） */}
-                {(() => {
-                  if (!activeBottomPanel || activeBottomPanel === "terminal" || activeBottomPanel === "review") {
-                    return null; // keep-alive 容器已在上文渲染
-                  }
-                  const panel = {
-                    diff: <DiffPanel preferredPaths={changeViewFiles} />,
-                    solo: <SoloPanel />,
-                    tasks: <TasksPanel />,
-                    agent: <AgentPanel />,
-                    browser: <BrowserPanel onSendToChat={handleSendToChat} />,
-                    figma: <FigmaPanel />,
-                  }[activeBottomPanel];
-                  if (!panel) return null;
-                  return (
-                    <ErrorBoundary key={activeBottomPanel} name={`BottomPanel:${activeBottomPanel}`}>
-                      <Suspense fallback={<LoadingSkeleton />}>{panel}</Suspense>
-                    </ErrorBoundary>
-                  );
-                })()}
+                <BottomPanelHost
+                  activeTab={activeBottomPanel}
+                  keepAliveVisited={keepAliveVisited}
+                  changeViewFiles={changeViewFiles}
+                  onSendToChat={handleSendToChat}
+                />
               </div>
             </div>
           </main>
@@ -465,64 +290,39 @@ function AppContent() {
 
         <StatusBar mode={mode} projectPath={projectPath} />
 
-        {/* 自更新提示横幅：发现新版本时显示在底部状态栏上方 */}
-        {updateInfo?.available && !updateDismissed && (
-          <div
-            className="fixed bottom-8 left-1/2 z-50 flex min-w-[360px] -translate-x-1/2 items-center gap-3 rounded-md border px-4 py-2.5"
-            style={{
-              background: "var(--color-surface-2)",
-              borderColor: "var(--color-primary)",
-              boxShadow: "var(--shadow-md)",
-            }}
-          >
-            <span className="text-sm">
-              {t("app.updateFound", { version: updateInfo.version })}
-            </span>
-            {downloadProgress ? (
-              <div className="flex items-center gap-2 min-w-[140px]">
-                <div className="flex-1 h-1.5 bg-surface-3 rounded overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all"
-                    style={{ width: `${Math.round(downloadProgress.ratio * 100)}%` }}
-                  />
-                </div>
-                <span className="text-xs text-muted">
-                  {Math.round(downloadProgress.ratio * 100)}%
-                </span>
-              </div>
-            ) : (
-              <button
-                onClick={applyUpdate}
-                className="px-3 py-1 text-xs rounded bg-primary text-white hover:opacity-90"
-              >
-                {t("app.updateNow")}
-              </button>
-            )}
-            <button
-              onClick={dismissUpdate}
-              className="text-muted hover:text-content text-xs"
-              title={t("app.updateLater")}
-            >
-              <Icon name="close" size={14} />
-            </button>
-          </div>
-        )}
-
-        <CommandPalette
-          open={paletteOpen}
-          mode={paletteMode}
-          onClose={() => setPaletteOpen(false)}
-          onFileSelect={handleFileSelect}
-          onCommand={handleCommand}
+        <UpdateBanner
+          updateInfo={updateInfo}
+          downloadProgress={downloadProgress}
+          dismissed={updateDismissed}
+          onApply={applyUpdate}
+          onDismiss={dismissUpdate}
         />
-        {pendingClosePath && (
-          <UnsavedChangesDialog
-            fileName={tabsRef.current.find((tab) => tab.path === pendingClosePath)?.name ?? pendingClosePath}
-            saving={savingBeforeClose}
-            onResult={handleUnsavedResult}
-          />
+
+        {paletteMounted && (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={paletteOpen}
+              mode={paletteMode}
+              onClose={closeModal}
+              onFileSelect={handleFileSelect}
+              onCommand={handleCommand}
+            />
+          </Suspense>
         )}
-        {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+        {pendingClosePath && (
+          <Suspense fallback={null}>
+            <UnsavedChangesDialog
+              fileName={pendingCloseFileName ?? pendingClosePath}
+              saving={savingBeforeClose}
+              onResult={handleUnsavedResult}
+            />
+          </Suspense>
+        )}
+        {shortcutsOpen && (
+          <Suspense fallback={null}>
+            <ShortcutsDialog onClose={closeModal} />
+          </Suspense>
+        )}
       </div>
     </ErrorBoundary>
   );

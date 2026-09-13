@@ -6,6 +6,7 @@ import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { tauriWriteFile, tauriCodeCompletion } from "../../lib/tauri";
 import { getLanguage } from "../../lib/utils";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { loadMonacoLanguage } from "./monacoLanguages";
 import type { EditorTab } from "../../types";
@@ -357,18 +358,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           >
             <span>{tab.name}</span>
             {tab.dirty && <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--color-warning)" }} />}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onTabClose(tab.path);
-              }}
-              className="w-5 h-5 inline-flex items-center justify-center rounded hover:text-content hover:bg-surface-3"
-              title={t("codeEditor.closeTab", { name: tab.name })}
-              aria-label={t("codeEditor.closeTab", { name: tab.name })}
-            >
-              <Icon name="close" size={14} />
-            </button>
+            <Tooltip content={t("codeEditor.closeTab", { name: tab.name })}>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTabClose(tab.path);
+                }}
+                className="w-5 h-5 inline-flex items-center justify-center rounded hover:text-content hover:bg-surface-3"
+                aria-label={t("codeEditor.closeTab", { name: tab.name })}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </Tooltip>
           </div>
         ))}
         {completionLoading && (

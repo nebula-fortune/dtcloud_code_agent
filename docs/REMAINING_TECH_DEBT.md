@@ -300,3 +300,31 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   只展示可用命令"原则）；serve/WebUI 如需同能力需另行接线。
 - **turn 恢复目前仅覆盖 REPL `/resume`**：serve 多会话场景的"中断 turn
   提示"依赖各宿主自行读取 `pending_turn`，尚未统一接入 serve 恢复流程。
+
+## 9. 2026-09-13 前端壳层重构轮（UI/交互全面重构）
+
+界面与交互全面重构，重复与技术债集中在壳层（聊天核心、面板原语、design-tokens
+此前已是单一来源，未动）。本轮全部完成：
+
+- **shared-ui 新增 `shell/` 层**：`navRegistry`（声明式导航注册表，消灭
+  ActivityBar 桌面列/移动底栏/more-sheet 三份硬编码数组）、`shellState`
+  （侧栏三态 + 底栏 tab + 模态的统一 reducer，Esc 优先级栈内置）、
+  `shortcuts`（快捷键注册表，App 键盘监听与命令面板/快捷键对话框同源）、
+  `storage`（统一 localStorage 持久化，含 legacy key 迁移）、`ShellLayout`
+  插槽骨架；另有 `components/overlay/`（Modal/Sheet/Tooltip 原语，portal 化
+  Tooltip 解决 overflow 裁剪）与共享 `SearchPanel`（transport 注入）/
+  `SettingsLayout`（section 骨架）。
+- **webui**：`App.tsx` 352 → 146 行；`SidebarPanel.tsx` 326 → 80 行薄
+  dispatcher（6 个混杂面板拆为独立文件）；本地 SearchPanel 实现删除换共享版。
+- **desktop**：`App.tsx` 537 → 317 行；SearchPanel 234 → 88 行薄壳；
+  CommandPalette/UnsavedChangesDialog/TextInputDialog 迁 Modal 原语；
+  SettingsPanel 迁 SettingsLayout；42 处原生 `title` 换 Tooltip（键盘可达）。
+- **design-tokens**：阴影按表面层级重分级（tokens.json 与 globals.css 漂移已
+  对齐），亮主题补齐 lg/xl 阴影档；零使用 legacy 别名清理，存量别名标注
+  "新代码勿用"。
+
+**已知遗留（低优先级）**：Tooltip 无视口边缘 flip；`PanelTabBar` 内部 tab
+按钮无法从端侧注入 Tooltip（需 shared 支持）；desktop 少量绝对定位/条件
+title 按钮（SettingsModelSection 密码切换、RemotePanel 等 ~5 处）需 Tooltip
+支持 wrapper className 后才能迁移；desktop 未采用 ShellLayout（四列结构 +
+`data-layout` e2e 选择器不兼容插槽模型），如未来统一需 ShellLayout 支持右栏。

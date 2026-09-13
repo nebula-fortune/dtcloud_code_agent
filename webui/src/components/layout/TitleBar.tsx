@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import type { AppMode } from "../../types";
 
 interface TitleBarProps {
@@ -19,19 +20,20 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
   return (
     <header className="workspace-titlebar flex h-12 shrink-0 select-none items-center gap-3 border-b border-border-1 bg-surface px-3">
       {/* Sidebar toggle (mirrors Ctrl+B) — gives mouse users a visible entry point. */}
-      <button
-        onClick={onToggleSidebar}
-        title={`${t("titleBar.toggleSidebar")} (Ctrl+B)`}
-        aria-label={t("titleBar.toggleSidebarState")}
-        aria-pressed={sidebarVisible}
-        className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
-          sidebarVisible
-            ? "bg-surface-3 text-content-1"
-            : "text-content-3 hover:bg-surface-3 hover:text-content-1"
-        }`}
-      >
-        <Icon name="panelLeft" size={18} />
-      </button>
+      <Tooltip content={`${t("titleBar.toggleSidebar")} (Ctrl+B)`} side="bottom">
+        <button
+          onClick={onToggleSidebar}
+          aria-label={t("titleBar.toggleSidebarState")}
+          aria-pressed={sidebarVisible}
+          className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
+            sidebarVisible
+              ? "bg-surface-3 text-content-1"
+              : "text-content-3 hover:bg-surface-3 hover:text-content-1"
+          }`}
+        >
+          <Icon name="panelLeft" size={18} />
+        </button>
+      </Tooltip>
 
       {/* Logo */}
       <div className="workspace-brand flex items-center gap-2 shrink-0">
@@ -91,14 +93,17 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       </button>
 
       {/* Theme toggle */}
-      <button
-        onClick={onThemeToggle}
-        className="ml-auto grid h-8 w-8 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
-        title={`${t("titleBar.toggleTheme")} (Ctrl+T)`}
-        aria-label={t("titleBar.toggleTheme")}
-      >
-        <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
-      </button>
+      <span className="ml-auto inline-flex">
+        <Tooltip content={`${t("titleBar.toggleTheme")} (Ctrl+T)`} side="bottom">
+          <button
+            onClick={onThemeToggle}
+            className="grid h-8 w-8 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
+            aria-label={t("titleBar.toggleTheme")}
+          >
+            <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
+          </button>
+        </Tooltip>
+      </span>
     </header>
   );
 }

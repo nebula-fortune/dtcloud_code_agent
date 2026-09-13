@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
 import { useConfirm } from "../common/useConfirm";
@@ -312,16 +313,17 @@ export function SettingsModelSection() {
                         ★ {t("settings.defaultBadge")}
                       </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); handleDeleteProvider(idx); }}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      className="shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
-                      aria-label={t("settings.deleteProvider", { name: p.name })}
-                      title={t("settings.deleteProvider", { name: p.name })}
-                    >
-                      <Icon name="trash" size={12} />
-                    </button>
+                    <Tooltip content={t("settings.deleteProvider", { name: p.name })}>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleDeleteProvider(idx); }}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        className="shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
+                        aria-label={t("settings.deleteProvider", { name: p.name })}
+                      >
+                        <Icon name="trash" size={12} />
+                      </button>
+                    </Tooltip>
                   </div>
                 </li>
               );
@@ -335,16 +337,17 @@ export function SettingsModelSection() {
         <section className="space-y-4 rounded border border-border bg-surface-2 p-3">
           <div className="flex items-center justify-between gap-2">
             <h4 className="truncate text-sm font-semibold text-content">{currentProvider.name}</h4>
-            <button
-              type="button"
-              onClick={handleSwitchModel}
-              disabled={testing || !currentProvider.model}
-              title={t("settings.switchHint")}
-              className="flex shrink-0 items-center gap-1 rounded border border-primary/40 px-2 py-1 text-xs text-primary transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Icon name="refresh" size={12} />
-              {testing ? t("settings.switching") : t("settings.switchModel")}
-            </button>
+            <Tooltip content={t("settings.switchHint")}>
+              <button
+                type="button"
+                onClick={handleSwitchModel}
+                disabled={testing || !currentProvider.model}
+                className="flex shrink-0 items-center gap-1 rounded border border-primary/40 px-2 py-1 text-xs text-primary transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Icon name="refresh" size={12} />
+                {testing ? t("settings.switching") : t("settings.switchModel")}
+              </button>
+            </Tooltip>
           </div>
 
           {/* 基本信息 */}
@@ -571,16 +574,17 @@ export function SettingsModelSection() {
                 {t("settings.unsavedChanges")}
               </span>
             )}
-            <button
-              type="button"
-              onClick={saveConfig}
-              disabled={saving || nameExists}
-              title={t("settings.saveHint")}
-              className="shrink-0 rounded px-4 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-              style={{ background: "var(--color-primary)" }}
-            >
-              {saving ? t("settings.saving") : t("settings.saveConfig")}
-            </button>
+            <Tooltip content={t("settings.saveHint")}>
+              <button
+                type="button"
+                onClick={saveConfig}
+                disabled={saving || nameExists}
+                className="shrink-0 rounded px-4 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ background: "var(--color-primary)" }}
+              >
+                {saving ? t("settings.saving") : t("settings.saveConfig")}
+              </button>
+            </Tooltip>
           </div>
         </div>
       )}

@@ -7,6 +7,7 @@ import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { PanelHeader, PanelInput } from "./PanelPrimitives";
@@ -168,14 +169,15 @@ export function RemotePanel() {
                       <span className="text-content">{s.name}</span>
                       <span className="text-muted"> · {s.user}@{s.host}:{s.port}</span>
                     </button>
-                    <button
-                      onClick={() => handleSshDelete(s.name)}
-                      aria-label={t("error.deleteConfirm", { name: s.name })}
-                      title={t("common.delete")}
-                      className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      <Icon name="trash" size={12} />
-                    </button>
+                    <Tooltip content={t("common.delete")}>
+                      <button
+                        onClick={() => handleSshDelete(s.name)}
+                        aria-label={t("error.deleteConfirm", { name: s.name })}
+                        className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        <Icon name="trash" size={12} />
+                      </button>
+                    </Tooltip>
                   </li>
                 ))}
               </ul>

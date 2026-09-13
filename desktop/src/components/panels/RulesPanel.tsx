@@ -5,6 +5,7 @@ import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton } from "./PanelPrimitives";
@@ -149,14 +150,15 @@ export function RulesPanel() {
               <Icon name="rules" size={14} className="shrink-0 text-muted" />
               <span className="flex-1 truncate text-sm text-content-2">{rule.name}</span>
             </button>
-            <button
-              onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
-              aria-label={t("common.delete")}
-              title={t("common.delete")}
-              className="mr-2 shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100"
-            >
-              <Icon name="trash" size={12} />
-            </button>
+            <Tooltip content={t("common.delete")}>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleDelete(rule.path); }}
+                aria-label={t("common.delete")}
+                className="mr-2 shrink-0 p-1 text-muted opacity-0 hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100"
+              >
+                <Icon name="trash" size={12} />
+              </button>
+            </Tooltip>
           </div>
         ))}
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
 import {
   windowMinimize,
@@ -116,60 +117,65 @@ export function TitleBar({ mode, onModeChange, compact = false, onOpenCommandPal
         </button>
       )}
 
-      {/* Right side: chat toggle + theme + window controls */}
+      {/* Right side: chat toggle + theme + window controls（图标按钮的提示统一走 shared Tooltip，不再用原生 title） */}
       <div className="ml-auto flex items-center gap-1">
         {onToggleChat && !compact && (
-          <button
-            onClick={onToggleChat}
-            className={`grid h-8 w-8 place-items-center rounded-md ${chatVisible ? "bg-primary-light text-primary" : "text-muted hover:bg-surface-3 hover:text-content"}`}
-            title={chatVisible ? t("titleBar.hideChat") : t("titleBar.showChat")}
-            aria-label={chatVisible ? t("titleBar.hideChat") : t("titleBar.showChat")}
-            aria-pressed={chatVisible}
-          >
-            <Icon name="chat" size={18} />
-          </button>
+          <Tooltip content={chatVisible ? t("titleBar.hideChat") : t("titleBar.showChat")} side="bottom">
+            <button
+              onClick={onToggleChat}
+              className={`grid h-8 w-8 place-items-center rounded-md ${chatVisible ? "bg-primary-light text-primary" : "text-muted hover:bg-surface-3 hover:text-content"}`}
+              aria-label={chatVisible ? t("titleBar.hideChat") : t("titleBar.showChat")}
+              aria-pressed={chatVisible}
+            >
+              <Icon name="chat" size={18} />
+            </button>
+          </Tooltip>
         )}
-        <button
-          onClick={toggleTheme}
-          className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-surface-3 hover:text-content"
-          title={t("titleBar.toggleTheme")}
-          aria-label={t("titleBar.toggleTheme")}
-        >
-          <Icon name={resolvedTheme === "dark" ? "sun" : "moon"} size={18} />
-        </button>
+        <Tooltip content={t("titleBar.toggleTheme")} side="bottom">
+          <button
+            onClick={toggleTheme}
+            className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-surface-3 hover:text-content"
+            aria-label={t("titleBar.toggleTheme")}
+          >
+            <Icon name={resolvedTheme === "dark" ? "sun" : "moon"} size={18} />
+          </button>
+        </Tooltip>
 
         <div className="ml-1 flex items-center border-l border-border pl-1">
-          <button
-            onClick={windowMinimize}
-            className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-content"
-            title={t("titleBar.minimize")}
-            aria-label={t("titleBar.minimize")}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12">
-              <rect y="5" width="12" height="2" fill="currentColor" />
-            </svg>
-          </button>
-          <button
-            onClick={windowToggleMaximize}
-            className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-content"
-            title={t("titleBar.maximize")}
-            aria-label={t("titleBar.maximize")}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <rect x="1" y="1" width="10" height="10" />
-            </svg>
-          </button>
-          <button
-            onClick={windowClose}
-            className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-danger hover:text-white"
-            title={t("titleBar.close")}
-            aria-label={t("titleBar.close")}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12">
-              <line x1="1" y1="1" x2="11" y2="11" stroke="currentColor" strokeWidth="1.5" />
-              <line x1="11" y1="1" x2="1" y2="11" stroke="currentColor" strokeWidth="1.5" />
-            </svg>
-          </button>
+          <Tooltip content={t("titleBar.minimize")} side="bottom">
+            <button
+              onClick={windowMinimize}
+              className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-content"
+              aria-label={t("titleBar.minimize")}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12">
+                <rect y="5" width="12" height="2" fill="currentColor" />
+              </svg>
+            </button>
+          </Tooltip>
+          <Tooltip content={t("titleBar.maximize")} side="bottom">
+            <button
+              onClick={windowToggleMaximize}
+              className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-content"
+              aria-label={t("titleBar.maximize")}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <rect x="1" y="1" width="10" height="10" />
+              </svg>
+            </button>
+          </Tooltip>
+          <Tooltip content={t("titleBar.close")} side="bottom">
+            <button
+              onClick={windowClose}
+              className="flex h-8 w-9 items-center justify-center rounded text-muted hover:bg-danger hover:text-white"
+              aria-label={t("titleBar.close")}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12">
+                <line x1="1" y1="1" x2="11" y2="11" stroke="currentColor" strokeWidth="1.5" />
+                <line x1="11" y1="1" x2="1" y2="11" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+            </button>
+          </Tooltip>
         </div>
       </div>
     </header>

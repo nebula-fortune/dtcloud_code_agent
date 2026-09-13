@@ -11,6 +11,7 @@ import {
 } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 
 interface TerminalInstance {
   id: number;
@@ -251,26 +252,29 @@ export function TerminalPanel() {
             tabIndex={activeId === id ? 0 : -1}
           >
             <span>{t("terminal.tabLabel", { id })}</span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                closeTerminal(id);
-              }}
-              className="text-muted hover:text-danger leading-none"
-              title={t("terminal.close")}
-              aria-label={t("terminal.close")}
-            >
-              ×
-            </button>
+            <Tooltip content={t("terminal.close")}>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTerminal(id);
+                }}
+                className="text-muted hover:text-danger leading-none"
+                aria-label={t("terminal.close")}
+              >
+                ×
+              </button>
+            </Tooltip>
           </div>
         ))}
-        <button
-          onClick={() => createTerminal()}
-          className="flex items-center justify-center w-7 h-7 rounded text-muted hover:bg-surface-3 hover:text-content text-base"
-          title={t("terminal.newTerminal")}
-        >
-          +
-        </button>
+        <Tooltip content={t("terminal.newTerminal")}>
+          <button
+            onClick={() => createTerminal()}
+            className="flex items-center justify-center w-7 h-7 rounded text-muted hover:bg-surface-3 hover:text-content text-base"
+            aria-label={t("terminal.newTerminal")}
+          >
+            +
+          </button>
+        </Tooltip>
       </div>
 
       <div ref={parentRef} className="relative flex-1 min-h-0 bg-base overflow-hidden" />

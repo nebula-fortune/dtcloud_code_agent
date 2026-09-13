@@ -15,6 +15,7 @@ import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { PanelHeader } from "./PanelPrimitives";
 
 interface ModuleInfo {
@@ -213,14 +214,15 @@ export function DTCloudPanel() {
                     <span className="text-content">{mod.name}</span>
                     {mod.version && <span className="ml-2 text-muted">v{mod.version}</span>}
                   </div>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); handleDelete(mod.name); }}
-                    aria-label={t("common.delete")}
-                    title={t("common.delete")}
-                    className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                  >
-                    <Icon name="trash" size={12} />
-                  </button>
+                  <Tooltip content={t("common.delete")}>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleDelete(mod.name); }}
+                      aria-label={t("common.delete")}
+                      className="ml-2 shrink-0 p-1 text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <Icon name="trash" size={12} />
+                    </button>
+                  </Tooltip>
                 </div>
               ))}
             </div>

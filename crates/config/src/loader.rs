@@ -303,7 +303,38 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
 /// `%USERPROFILE%\.dtcloud-code\config.toml` on Windows).
 #[must_use]
 pub fn user_config_path() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = USER_CONFIG_PATH_OVERRIDE.with(|c| c.borrow().clone()) {
+        return Some(path);
+    }
     Some(home_dir()?.join(".dtcloud-code").join("config.toml"))
+}
+
+// 测试隔离：load() 会读真实用户配置层，测试须用线程本地覆盖指向临时路径，
+// 不碰进程全局 env（并行测试串扰），也不读真实 ~/.dtcloud-code/config.toml。
+#[cfg(test)]
+thread_local! {
+    static USER_CONFIG_PATH_OVERRIDE: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// RAII guard：scope 内把用户配置层重定向到指定路径，drop 时还原。
+#[cfg(test)]
+pub(crate) struct UserConfigPathGuard;
+
+#[cfg(test)]
+impl UserConfigPathGuard {
+    pub(crate) fn redirect_to(path: std::path::PathBuf) -> Self {
+        USER_CONFIG_PATH_OVERRIDE.with(|c| *c.borrow_mut() = Some(path));
+        UserConfigPathGuard
+    }
+}
+
+#[cfg(test)]
+impl Drop for UserConfigPathGuard {
+    fn drop(&mut self) {
+        USER_CONFIG_PATH_OVERRIDE.with(|c| *c.borrow_mut() = None);
+    }
 }
 
 /// 只读用户文件层（`~/.dtcloud-code/config.toml`）：不含 env 自动探测
@@ -691,13 +722,17 @@ mod tests {
 
     #[test]
     fn load_returns_defaults_when_no_files_exist() {
+        // 隔离真实用户配置层（~/.dtcloud-code/config.toml 在本机存在且含 provider）。
+        let _guard =
+            UserConfigPathGuard::redirect_to(unique_tmp_dir("empty-user").join("config.toml"));
         let path = unique_tmp_dir("empty").join("dtcloud-code.toml");
         // Pass an explicit path that doesn't exist — load should ignore missing
         // files and return defaults.
         let cfg = load(Some(&path), None).unwrap();
-        assert_eq!(cfg.default_model, ""); // Config::default() has empty default_model
-                                           // 免费通道常驻注入：无任何配置时 providers 恰好只有 DT-AI-Free 一条
-                                           //（占位 key，见 free_gateway 模块文档）；default_model 不被 load() 改写。
+        // 免费通道常驻注入：无任何配置时 providers 恰好只有 DT-AI-Free 一条
+        //（占位 key，见 free_gateway 模块文档）；load() 不改写 default_model
+        //（空 default_model 兜底到免费通道发生在 load_or_auto 的零配置路径）。
+        assert_eq!(cfg.default_model, "");
         assert_eq!(cfg.providers.len(), 1);
         assert!(crate::free_gateway::is_builtin_free(&cfg.providers[0]));
     }

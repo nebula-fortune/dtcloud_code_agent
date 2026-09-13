@@ -5,6 +5,7 @@ import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
 import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";
@@ -146,22 +147,24 @@ export function MemoriesPanel() {
                     {/* 长值显示两行，全文靠编辑态查看/修改 */}
                     <div className="mt-0.5 line-clamp-2 text-xs text-muted">{mem.value}</div>
                   </div>
-                  <button
-                    onClick={() => handleStartEdit(mem)}
-                    aria-label={t("common.save")}
-                    title={t("common.save")}
-                    className="shrink-0 p-1 text-muted hover:text-content"
-                  >
-                    <Icon name="settings" size={13} />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(mem.key)}
-                    aria-label={t("common.delete")}
-                    title={t("common.delete")}
-                    className="shrink-0 p-1 text-muted hover:text-danger"
-                  >
-                    <Icon name="trash" size={13} />
-                  </button>
+                  <Tooltip content={t("common.save")}>
+                    <button
+                      onClick={() => handleStartEdit(mem)}
+                      aria-label={t("common.save")}
+                      className="shrink-0 p-1 text-muted hover:text-content"
+                    >
+                      <Icon name="settings" size={13} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip content={t("common.delete")}>
+                    <button
+                      onClick={() => handleDelete(mem.key)}
+                      aria-label={t("common.delete")}
+                      className="shrink-0 p-1 text-muted hover:text-danger"
+                    >
+                      <Icon name="trash" size={13} />
+                    </button>
+                  </Tooltip>
                 </div>
               )}
             </div>

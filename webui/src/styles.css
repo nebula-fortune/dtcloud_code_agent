@@ -21,7 +21,8 @@ body {
 button, input, textarea, select { font: inherit; }
 .mobile-sidebar-backdrop { display: none; }
 .mobile-activity-bar { display: none; }
-.mobile-more-backdrop, .mobile-more-sheet { display: none; }
+/* 移动端更多抽屉已由 shared Sheet 渲染（自带遮罩/定位），原 .mobile-more-backdrop /
+   .mobile-more-sheet 规则删除；桌面浮层仍用下方 .more-backdrop/.more-sheet。 */
 
 @media (min-width: 769px) {
   .more-backdrop {
@@ -77,8 +78,6 @@ button, input, textarea, select { font: inherit; }
 .connection-indicator { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--color-danger); }
 .connection-indicator.connecting { background: var(--color-warning); animation: pulse 1.2s ease-in-out infinite; }
 
-.input-hint { min-height: 14px; color: var(--content-4); font-size: 10px; text-align: right; }
-
 .session-row { display: flex; width: 100%; align-items: flex-start; gap: 8px; padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--border-1) 65%, transparent); text-align: left; transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default); }
 .session-row-dot { width: 6px; height: 6px; flex: none; margin-top: 5px; border-radius: 50%; background: var(--content-4); }
 .session-row-dot.is-running { background: var(--color-warning); box-shadow: 0 0 5px color-mix(in srgb, var(--color-warning) 70%, transparent); }
@@ -88,7 +87,6 @@ button, input, textarea, select { font: inherit; }
 .session-status.is-running { border-color: color-mix(in srgb, var(--color-warning) 50%, var(--border-1)); color: var(--color-warning); }
 .session-status.is-idle { border-color: color-mix(in srgb, var(--color-success) 45%, var(--border-1)); color: var(--color-success); }
 
-@keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 /* ── 分支错误横幅（webui ChatPanel 薄壳的 banner slot） ── */
@@ -113,13 +111,9 @@ button, input, textarea, select { font: inherit; }
 ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }
 
 /* ── Animations ── */
-@keyframes slideInRight { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
-@keyframes slideInLeft  { from { transform: translateX(-100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
-@keyframes slideUp      { from { transform: translateY(8px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-@keyframes fadeIn       { from { opacity: 0; } to { opacity: 1; } }
-@keyframes scaleIn      { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+/* slideUp/spin 等 keyframes 由 shared-ui chat.css 自带；fadeIn 被本端 .overlay-enter 使用，保留。 */
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
-.panel-enter   { animation: slideInLeft var(--duration-fast) var(--ease-enter); }
 .overlay-enter { animation: fadeIn var(--duration-fast) var(--ease-default); }
 
 /* ── Transitions ── */
@@ -141,9 +135,6 @@ button {
   animation: shimmer 1.5s infinite;
 }
 
-/* ── Status bar mode dot glow ── */
-.status-dot { transition: box-shadow var(--duration-fast) var(--ease-default); }
-
 /* ── Responsive ── */
 @media (max-width: 768px) {
   .desktop-activity-bar { display: none; }
@@ -161,26 +152,6 @@ button {
   }
   .mobile-activity-bar button { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--content-4); font-size: 10px; }
   .mobile-activity-bar button.active { color: var(--color-brand); background: var(--color-brand-subtle); }
-  .mobile-more-backdrop {
-    position: fixed;
-    z-index: calc(var(--z-overlay) + 1);
-    inset: 0 0 56px;
-    display: block;
-    border: 0;
-    background: rgba(0, 0, 0, 0.48);
-  }
-  .mobile-more-sheet {
-    position: fixed;
-    z-index: calc(var(--z-overlay) + 2);
-    right: 0;
-    bottom: 56px;
-    left: 0;
-    display: block;
-    padding: 12px 12px calc(14px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border-1);
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-lg);
-  }
   .mobile-more-header { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin-bottom: 8px; }
   .mobile-more-header h2 { color: var(--content-1); font-size: 14px; font-weight: 600; }
   .mobile-more-header button { display: grid; width: 36px; height: 36px; place-items: center; color: var(--content-3); }
@@ -216,7 +187,6 @@ button {
   .md-content pre { padding: 8px; }
   .connection-banner { padding: 8px 12px; }
   .scroll-to-bottom { bottom: 104px; white-space: nowrap; }
-  .input-hint { display: none; }
   /* padding 与 InputArea 的 p-2（--space-2 = 8px）一致，无需覆盖；textarea 的
      padding 用后代选择器（0,1,1）已高于 px-1（0,1,0），不需要 !important。 */
   .chat-composer { width: calc(100% - 16px); margin-bottom: 8px; }

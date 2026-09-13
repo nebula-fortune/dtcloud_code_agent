@@ -1,0 +1,139 @@
+import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { LoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
+import { fetchProjectFiles, type FileEntry } from "../../lib/sidebarApi";
+
+interface FileRowsProps {
+  entries: FileEntry[];
+  depth?: number;
+  expanded: Set<string>;
+  children: Record<string, FileEntry[]>;
+  loadingPath: string | null;
+  onToggle: (path: string) => void;
+  onInsertContext?: (path: string) => void;
+  selectedPath: string | null;
+  onSelectFile: (path: string) => void;
+}
+
+function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggle, onInsertContext, selectedPath, onSelectFile }: FileRowsProps) {
+  const { t } = useTranslation();
+  return entries.map((entry) => {
+    const isExpanded = entry.is_dir && expanded.has(entry.path);
+    return (
+      <div key={entry.path}>
+        <button
+          type="button"
+          aria-expanded={entry.is_dir ? isExpanded : undefined}
+          className={`w-full text-left text-sm transition-colors flex items-center gap-1 rounded py-0.5 ${entry.is_dir ? "text-content-2 hover:bg-surface-2" : "text-content-3 hover:bg-surface-2 cursor-pointer"} ${selectedPath === entry.path ? "bg-surface-3 text-content" : ""}`}
+          style={{ paddingLeft: depth * 12 }}
+          onClick={() => {
+            if (entry.is_dir) onToggle(entry.path);
+            else {
+              onSelectFile(entry.path);
+              onInsertContext?.(entry.path);
+            }
+          }}
+          title={t(entry.is_dir ? "sidebarPanel.expandPath" : "sidebarPanel.addPath", { path: entry.path })}
+          aria-label={t(entry.is_dir ? "sidebarPanel.expandName" : "sidebarPanel.addFile", { name: entry.name, path: entry.path })}
+        >
+          <Icon name={entry.is_dir ? (isExpanded ? "chevronDown" : "chevronRight") : "file"} size={14} className={entry.is_dir ? "text-warning" : "text-content-4"} />
+          <span className="truncate">{entry.name}</span>
+        </button>
+        {isExpanded && (
+          loadingPath === entry.path ? (
+            <div className="text-xs text-content-4 py-1" style={{ paddingLeft: (depth + 1) * 12 }}>{t("sidebarPanel.loading")}</div>
+          ) : (
+            <FileRows
+              entries={children[entry.path] ?? []}
+              depth={depth + 1}
+              expanded={expanded}
+              children={children}
+              loadingPath={loadingPath}
+              onToggle={onToggle}
+              onInsertContext={onInsertContext}
+              selectedPath={selectedPath}
+              onSelectFile={onSelectFile}
+            />
+          )
+        )}
+      </div>
+    );
+  });
+}
+
+/** 文件树（数据来自 /api/files），点击文件注入聊天上下文。 */
+export function FileExplorerPanel({ onInsertContext }: { onInsertContext?: (path: string) => void }) {
+  const { t } = useTranslation();
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [children, setChildren] = useState<Record<string, FileEntry[]>>({});
+  const [error, setError] = useState(false);
+  const [loadingPath, setLoadingPath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+
+  const load = (path = "") => {
+    if (path) setLoadingPath(path);
+    else setLoading(true);
+    fetchProjectFiles(path)
+      .then((entries) => {
+        if (path) setChildren((prev) => ({ ...prev, [path]: entries }));
+        else setFiles(entries);
+        setError(false);
+        setLoading(false);
+        setLoadingPath(null);
+      })
+      .catch(() => { setLoading(false); setLoadingPath(null); setError(true); });
+  };
+  useEffect(() => { load(); }, []);
+
+  const toggleDir = (path: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else { next.add(path); if (!children[path]) load(path); }
+      return next;
+    });
+  };
+
+  return (
+    <div className="p-3">
+      <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">
+        <Icon name="files" size={14} />
+        <span>{t("sidebarPanel.projectFiles")}</span>
+        <span className="font-normal normal-case text-content-4">{t("sidebarPanel.fileHint")}</span>
+        {loading && (
+          <LoadingSkeleton
+            className="ml-auto inline-flex"
+            message={t("sidebarPanel.loading")}
+          />
+        )}
+      </div>
+      {loading && files.length === 0 ? (
+        <div className="space-y-1">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="h-4 shimmer rounded" />
+          ))}
+        </div>
+      ) : error ? (
+        <p className="text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="underline ml-1" onClick={() => load()}>{t("sidebarPanel.retry")}</button></p>
+      ) : files.length === 0 ? (
+        <p className="text-xs text-content-4">{t("sidebarPanel.emptyProject")}</p>
+      ) : (
+        <div className="space-y-0.5">
+          <FileRows
+            entries={files}
+            expanded={expanded}
+            children={children}
+            loadingPath={loadingPath}
+            onToggle={toggleDir}
+            onInsertContext={onInsertContext}
+            selectedPath={selectedPath}
+            onSelectFile={setSelectedPath}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

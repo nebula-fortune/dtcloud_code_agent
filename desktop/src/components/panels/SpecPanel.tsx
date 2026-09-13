@@ -4,6 +4,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { tauriSpecGenerate, onSpecEvent } from "../../lib/tauri";
 import { formatError, parseCommandError } from "../../lib/utils";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useToast } from "../common/useToast";
 import { PanelHeader } from "./PanelPrimitives";
 
@@ -107,15 +108,16 @@ export function SpecPanel() {
             <div className="mt-2">
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-xs text-muted">{t("spec.result")}</span>
-                <button
-                  onClick={handleCopy}
-                  aria-label={t("common.copy")}
-                  title={t("common.copy")}
-                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted hover:text-content"
-                >
-                  <Icon name="copy" size={12} />
-                  {t("common.copy")}
-                </button>
+                <Tooltip content={t("common.copy")}>
+                  <button
+                    onClick={handleCopy}
+                    aria-label={t("common.copy")}
+                    className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted hover:text-content"
+                  >
+                    <Icon name="copy" size={12} />
+                    {t("common.copy")}
+                  </button>
+                </Tooltip>
               </div>
               <pre className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap rounded bg-base p-2 font-mono text-xs text-content-2">{specResult}</pre>
             </div>

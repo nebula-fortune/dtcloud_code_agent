@@ -1,6 +1,30 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActivityBar } from "./ActivityBar";
+
+/** jsdom 没有 matchMedia；需要移动端分支时显式 mock。reduced-motion 恒 true，
+ *  让 Sheet/Tooltip 跳过过渡动画立即到达终态（测试无需推进退场计时器）。 */
+function mockMatchMedia(mobile: boolean) {
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+    const matches = query.includes("max-width: 768px")
+      ? mobile
+      : query.includes("prefers-reduced-motion");
+    return {
+      matches,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      onchange: null,
+      dispatchEvent: vi.fn(),
+    } as unknown as MediaQueryList;
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("ActivityBar", () => {
   it("provides direct mobile access to chat, files, sessions and more", () => {
@@ -23,17 +47,54 @@ describe("ActivityBar", () => {
     expect(onPanelClick).toHaveBeenCalledWith("explorer");
   });
 
-  it("opens infrequent mobile destinations from the more sheet", () => {
+  it("opens infrequent destinations from the desktop more sheet", () => {
     const onPanelClick = vi.fn();
     render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多功能" }));
     const sheet = screen.getByRole("dialog", { name: "更多功能" });
     expect(sheet).toHaveTextContent("源代码管理");
     expect(sheet).toHaveTextContent("设置");
 
     fireEvent.click(within(sheet).getByRole("button", { name: "源代码管理" }));
     expect(onPanelClick).toHaveBeenCalledWith("git");
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+  });
+
+  it("renders the more sheet as a bottom Sheet on mobile and closes on select", () => {
+    mockMatchMedia(true);
+    const onPanelClick = vi.fn();
+    render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const sheet = screen.getByRole("dialog", { name: "更多功能" });
+    expect(sheet).toHaveTextContent("源代码管理");
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "源代码管理" }));
+    expect(onPanelClick).toHaveBeenCalledWith("git");
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+  });
+
+  it("closes the mobile sheet on Escape and on a downward drag past 80px", () => {
+    mockMatchMedia(true);
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    expect(screen.getByRole("dialog", { name: "更多功能" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+
+    // 小幅下拉（<80px）回弹不关；超过阈值松手才关。
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const sheet = screen.getByRole("dialog", { name: "更多功能" });
+    fireEvent.touchStart(sheet, { touches: [{ clientY: 100 }] });
+    fireEvent.touchMove(sheet, { touches: [{ clientY: 150 }] });
+    fireEvent.touchEnd(sheet);
+    expect(screen.getByRole("dialog", { name: "更多功能" })).toBeInTheDocument();
+
+    fireEvent.touchStart(sheet, { touches: [{ clientY: 100 }] });
+    fireEvent.touchMove(sheet, { touches: [{ clientY: 250 }] });
+    fireEvent.touchEnd(sheet);
     expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
   });
 
@@ -49,5 +110,33 @@ describe("ActivityBar", () => {
 
     rerender(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={onChatClick} />);
     expect(explorerButton.querySelector("span")).toBeNull();
+  });
+
+  it("shows a tooltip on desktop icon buttons and wires aria-describedby", () => {
+    vi.useFakeTimers();
+    try {
+      render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+      // 桌面主列按钮带 aria-pressed，移动底栏同名按钮没有。
+      const explorerButton = screen
+        .getAllByRole("button", { name: "文件" })
+        .find((button) => button.hasAttribute("aria-pressed"))!;
+
+      fireEvent.mouseOver(explorerButton);
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      const tooltip = screen.getByRole("tooltip");
+      expect(tooltip).toHaveTextContent("文件");
+      expect(explorerButton.getAttribute("aria-describedby")).toContain(tooltip.id);
+
+      fireEvent.mouseOut(explorerButton);
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      expect(explorerButton).not.toHaveAttribute("aria-describedby");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

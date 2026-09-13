@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
+import { Modal } from "@dtcloud/shared-ui/components/overlay/Modal";
 
 interface TextInputDialogProps {
   title: string;
@@ -13,6 +13,7 @@ interface TextInputDialogProps {
   onCancel: () => void;
 }
 
+/** 通用文本输入对话框；遮罩/Esc/焦点陷阱走 shared Modal 原语，提交中（busy）忽略关闭。 */
 export function TextInputDialog({
   title,
   label,
@@ -26,7 +27,6 @@ export function TextInputDialog({
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(busy);
   const onCancelRef = useRef(onCancel);
@@ -35,12 +35,6 @@ export function TextInputDialog({
   const errorId = useId();
   busyRef.current = busy;
   onCancelRef.current = onCancel;
-
-  useFocusTrap(dialogRef, {
-    onEscape: () => {
-      if (!busyRef.current) onCancelRef.current();
-    },
-  });
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -62,51 +56,50 @@ export function TextInputDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-sticky flex items-center justify-center bg-black/60 px-4 backdrop-blur-[1px]">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="w-full max-w-sm overflow-hidden rounded-md border border-border-light bg-surface"
-        style={{ boxShadow: "var(--shadow-md)" }}
-      >
-        <form onSubmit={handleSubmit}>
-          <div className="p-5">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary-light text-primary">
-                <Icon name="file" size={16} />
-              </div>
-              <h2 id={titleId} className="text-sm font-semibold text-content">{title}</h2>
+    <Modal
+      open
+      onClose={() => {
+        if (!busyRef.current) onCancelRef.current();
+      }}
+      labelledBy={titleId}
+      size="sm"
+      className="rounded-md border border-border-light bg-surface shadow-md"
+    >
+      <form onSubmit={handleSubmit}>
+        <div className="p-5">
+          <div className="mb-4 flex items-center gap-3">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary-light text-primary">
+              <Icon name="file" size={16} />
             </div>
-            <label htmlFor={inputId} className="mb-1.5 block text-xs font-medium text-content-2">{label}</label>
-            <input
-              ref={inputRef}
-              id={inputId}
-              value={value}
-              disabled={busy}
-              aria-invalid={!!error}
-              aria-describedby={error ? errorId : undefined}
-              onChange={(event) => {
-                const next = event.target.value;
-                setValue(next);
-                if (error) setError(validate?.(next) ?? null);
-              }}
-              className="h-9 w-full rounded border border-border bg-base px-3 text-sm text-content outline-none focus:border-primary disabled:opacity-60"
-            />
-            {error && <p id={errorId} role="alert" className="mt-2 text-xs text-danger">{error}</p>}
+            <h2 id={titleId} className="text-sm font-semibold text-content">{title}</h2>
           </div>
-          <div className="flex justify-end gap-2 border-t border-border bg-base/40 px-4 py-3">
-            <button type="button" disabled={busy} onClick={onCancel} className="h-8 rounded border border-border px-3 text-xs font-medium text-content-2 hover:bg-surface-2 hover:text-content disabled:opacity-50">
-              {t("common.cancel")}
-            </button>
-            <button type="submit" disabled={busy || !value.trim()} className="flex h-8 min-w-16 items-center justify-center gap-2 rounded bg-primary px-3 text-xs font-semibold text-white disabled:opacity-50">
-              {busy && <Icon name="loading" size={13} className="animate-spin" />}
-              {submitLabel}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <label htmlFor={inputId} className="mb-1.5 block text-xs font-medium text-content-2">{label}</label>
+          <input
+            ref={inputRef}
+            id={inputId}
+            value={value}
+            disabled={busy}
+            aria-invalid={!!error}
+            aria-describedby={error ? errorId : undefined}
+            onChange={(event) => {
+              const next = event.target.value;
+              setValue(next);
+              if (error) setError(validate?.(next) ?? null);
+            }}
+            className="h-9 w-full rounded border border-border bg-base px-3 text-sm text-content outline-none focus:border-primary disabled:opacity-60"
+          />
+          {error && <p id={errorId} role="alert" className="mt-2 text-xs text-danger">{error}</p>}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-border bg-base/40 px-4 py-3">
+          <button type="button" disabled={busy} onClick={onCancel} className="h-8 rounded border border-border px-3 text-xs font-medium text-content-2 hover:bg-surface-2 hover:text-content disabled:opacity-50">
+            {t("common.cancel")}
+          </button>
+          <button type="submit" disabled={busy || !value.trim()} className="flex h-8 min-w-16 items-center justify-center gap-2 rounded bg-primary px-3 text-xs font-semibold text-white disabled:opacity-50">
+            {busy && <Icon name="loading" size={13} className="animate-spin" />}
+            {submitLabel}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

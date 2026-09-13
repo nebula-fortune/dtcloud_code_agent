@@ -15,7 +15,11 @@ const budgets = [
     // 2026-09 面板区回流（Git/Diff/Review 共享面板 + 行级搜索 + 底部面板）：
     // 三个真实面板 chunk（GitPanel/DiffPanel/ReviewPanel）+ SearchPanel 升级
     // 共 +33.7 KiB（均为 lazy chunk），总量基线 390 → 430 KiB。
-    maxTotal: 430 * KB,
+    // 2026-09-13 UI 壳层重构：shared-ui 新增 shell 层（navRegistry/shellState/
+    // shortcuts/storage）与 overlay 原语（Modal/Sheet/portal Tooltip），两端
+    // 模态与面板已懒加载拆出 entry（entry 274.5/275 达标）；新增代码全部落
+    // lazy chunk，总量 430 → 443.3 KiB。新基线 450 KiB。
+    maxTotal: 450 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。

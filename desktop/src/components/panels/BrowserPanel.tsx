@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 
 interface ConsoleMessage {
   type: "error" | "warn" | "info";
@@ -96,15 +97,21 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
     <div className="flex flex-col h-full">
       {/* Toolbar */}
       <div className="flex items-center gap-1 px-2 h-9 bg-surface-2 border-b border-border shrink-0">
-        <button onClick={goBack} aria-label={t("browser.back")} className="p-1 text-muted hover:text-content" title={t("browser.back")}>
-          <Icon name="chevronRight" size={16} className="rotate-180" />
-        </button>
-        <button onClick={goForward} aria-label={t("browser.forward")} className="p-1 text-muted hover:text-content" title={t("browser.forward")}>
-          <Icon name="chevronRight" size={16} />
-        </button>
-        <button onClick={refresh} aria-label={t("browser.reload")} className="p-1 text-muted hover:text-content" title={t("browser.reload")}>
-          <Icon name="refresh" size={14} />
-        </button>
+        <Tooltip content={t("browser.back")}>
+          <button onClick={goBack} aria-label={t("browser.back")} className="p-1 text-muted hover:text-content">
+            <Icon name="chevronRight" size={16} className="rotate-180" />
+          </button>
+        </Tooltip>
+        <Tooltip content={t("browser.forward")}>
+          <button onClick={goForward} aria-label={t("browser.forward")} className="p-1 text-muted hover:text-content">
+            <Icon name="chevronRight" size={16} />
+          </button>
+        </Tooltip>
+        <Tooltip content={t("browser.reload")}>
+          <button onClick={refresh} aria-label={t("browser.reload")} className="p-1 text-muted hover:text-content">
+            <Icon name="refresh" size={14} />
+          </button>
+        </Tooltip>
         <input
           value={inputUrl}
           onChange={(e) => setInputUrl(e.target.value)}
@@ -114,21 +121,25 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
         />
         <div className="flex items-center gap-1">
           {quickLinks.map((link) => (
-            <button key={link.url} onClick={() => navigate(link.url)} title={link.name}
-              className="px-1.5 py-0.5 text-xs text-muted hover:text-content rounded hover:bg-surface-3">
-              {link.name}
-            </button>
+            <Tooltip key={link.url} content={link.name}>
+              <button onClick={() => navigate(link.url)}
+                className="px-1.5 py-0.5 text-xs text-muted hover:text-content rounded hover:bg-surface-3">
+                {link.name}
+              </button>
+            </Tooltip>
           ))}
         </div>
-        <button
-          onClick={() => setShowLogs(!showLogs)}
-          className={`px-1.5 py-0.5 text-xs rounded flex items-center gap-1 ${errorCount > 0 ? "" : "text-muted hover:text-content"}`}
-          style={errorCount > 0 ? { color: "var(--color-danger)", background: "var(--color-danger-light)" } : undefined}
-          title={t("browser.consoleLogs")}
-        >
-          <Icon name="terminal" size={12} />
-          {errorCount > 0 && <span>{errorCount}</span>}
-        </button>
+        <Tooltip content={t("browser.consoleLogs")}>
+          <button
+            onClick={() => setShowLogs(!showLogs)}
+            aria-label={t("browser.consoleLogs")}
+            className={`px-1.5 py-0.5 text-xs rounded flex items-center gap-1 ${errorCount > 0 ? "" : "text-muted hover:text-content"}`}
+            style={errorCount > 0 ? { color: "var(--color-danger)", background: "var(--color-danger-light)" } : undefined}
+          >
+            <Icon name="terminal" size={12} />
+            {errorCount > 0 && <span>{errorCount}</span>}
+          </button>
+        </Tooltip>
       </div>
 
       {/* Content area: iframe + console */}

@@ -2,9 +2,15 @@ import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { tauriSearchFiles, tauriGetProjectPath } from "../../lib/tauri";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
+import { Modal } from "@dtcloud/shared-ui/components/overlay/Modal";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import type { FileNode } from "../../types";
 import { pathBasename, pathDirname } from "../../lib/path";
+import { PALETTE_COMMANDS, type AppCommand } from "../../lib/shortcuts";
+
+// AppCommand 与命令列表数据源已迁移到 lib/shortcuts.ts（与全局快捷键同源），
+// 这里保留 re-export 兼容既有调用方。
+export type { AppCommand };
 
 interface CommandPaletteProps {
   open: boolean;
@@ -14,16 +20,6 @@ interface CommandPaletteProps {
   onCommand?: (cmd: AppCommand) => void;
 }
 
-export type AppCommand = "save" | "search" | "terminal" | "git" | "shortcuts";
-
-const COMMANDS = [
-  { id: "save", labelKey: "commandPalette.save", icon: "save" as const, shortcut: "Ctrl+S" },
-  { id: "search", labelKey: "commandPalette.globalSearch", icon: "search" as const, shortcut: "" },
-  { id: "terminal", labelKey: "commandPalette.openTerminal", icon: "terminal" as const, shortcut: "Ctrl+J" },
-  { id: "git", labelKey: "commandPalette.gitPanel", icon: "git" as const, shortcut: "" },
-  { id: "shortcuts", labelKey: "commandPalette.keyboardShortcuts", icon: "helpCircle" as const, shortcut: "" },
-] as const;
-
 export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }: CommandPaletteProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -32,16 +28,14 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const [fileSearchError, setFileSearchError] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   // 项目根路径缓存：每次打开面板时重置（「打开项目」可能已切换根），一次打开周期内只取一次
   const projectPathRef = useRef<string | null>(null);
   // 搜索序号：丢弃过期的响应（旧 query 的结果晚到时不能覆盖新结果）
   const searchSeq = useRef(0);
 
-  // 焦点陷阱/归还/Esc 统一走共享 useFocusTrap——此前内联实现遗漏了
-  // 「焦点落在结果按钮上时 Esc 关不掉面板」的场景（Esc 只挂在输入框上）。
-  useFocusTrap(dialogRef, { active: open, onEscape: onClose });
+  // 遮罩/焦点陷阱/Esc/进出场动画统一走 shared Modal（position="top" 对齐
+  // 命令面板的顶部 12vh 定位；max-w-xl 经 className 恢复旧宽度）。
 
   useEffect(() => {
     if (open) {
@@ -104,8 +98,8 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
   const filteredFiles = files.slice(0, 30);
 
   const filteredCommands = query
-    ? COMMANDS.filter((c) => t(c.labelKey).toLowerCase().includes(query.toLowerCase()))
-    : COMMANDS;
+    ? PALETTE_COMMANDS.filter((c) => t(c.labelKey).toLowerCase().includes(query.toLowerCase()))
+    : PALETTE_COMMANDS;
 
   const items = mode === "file" ? filteredFiles : filteredCommands;
   const maxIdx = items.length - 1;
@@ -121,8 +115,7 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
       ?.scrollIntoView?.({ block: "nearest" });
   }, [items.length, mode, open, query, selectedIdx]);
 
-  if (!open) return null;
-
+  // 可见性（含关闭退场动画）由 Modal 控制，这里不再按 open 提前 return。
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -140,24 +133,17 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
         onClose();
       }
     }
-    // Escape 由 useFocusTrap 的 onEscape 统一处理（任意焦点位置可关）。
+    // Escape 由 Modal 的焦点陷阱统一处理（任意焦点位置可关）。
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-[1px]"
-      onClick={onClose}
-      role="presentation"
+    <Modal
+      open={open}
+      onClose={onClose}
+      label={mode === "file" ? t("commandPalette.jumpToFile") : t("commandPalette.commandPalette")}
+      position="top"
+      className="max-w-xl rounded-md border border-border-light bg-surface shadow-md"
     >
-      <div
-        ref={dialogRef}
-        className="w-full max-w-xl overflow-hidden rounded-md border border-border-light bg-surface"
-        style={{ boxShadow: "var(--shadow-md)" }}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={mode === "file" ? t("commandPalette.jumpToFile") : t("commandPalette.commandPalette")}
-      >
         <div className="flex h-12 items-center gap-3 border-b border-border px-3">
           <Icon name={mode === "file" ? "search" : "settings"} size={17} className="shrink-0 text-primary" />
           <input
@@ -177,29 +163,31 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             className="min-w-0 flex-1 bg-transparent text-sm text-content outline-none placeholder:text-muted"
           />
           {query && (
+            <Tooltip content={t("commandPalette.clearSearch")}>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setSelectedIdx(0);
+                  inputRef.current?.focus();
+                }}
+                className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
+                aria-label={t("commandPalette.clearSearch")}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip content={t("common.close")}>
             <button
               type="button"
-              onClick={() => {
-                setQuery("");
-                setSelectedIdx(0);
-                inputRef.current?.focus();
-              }}
+              onClick={onClose}
               className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
-              aria-label={t("commandPalette.clearSearch")}
-              title={t("commandPalette.clearSearch")}
+              aria-label={t("common.close")}
             >
-              <Icon name="close" size={14} />
+              <Icon name="close" size={15} />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
-            aria-label={t("common.close")}
-            title={t("common.close")}
-          >
-            <Icon name="close" size={15} />
-          </button>
+          </Tooltip>
         </div>
         <div className="flex h-8 items-center border-b border-border bg-base px-3 text-xs font-medium uppercase text-muted">
           {t(mode === "file" ? "commandPalette.filesSection" : "commandPalette.commandsSection")}
@@ -263,7 +251,6 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
             <p className="px-4 py-4 text-center text-xs text-muted">{t("commandPalette.noMatch")}</p>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
