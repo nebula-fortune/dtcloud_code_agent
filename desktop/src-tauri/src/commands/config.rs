@@ -19,10 +19,24 @@ pub(crate) fn home_str() -> String {
 /// 获取模型配置（完整版：包含每个 provider 的 models 列表）。
 ///
 /// 返回字段说明：
-/// - `apiKey`：已保存的明文 key 会掩码为 "****"；空则空串
+/// - `apiKey`：已保存的明文 key 掩码为「首4位 + **** + 尾4位」（如 `sk-ab****wxyz`），
+///   ≤8 字符的短 key 整体掩码为 "****"；空则空串。明文永不出后端
 /// - `apiKeyEnv`：provider 配置的环境变量名（如 `DEEPSEEK_API_KEY`），供前端提示
 /// - `apiKeyResolved`：当 provider 既没存明文 key、但配了 env 时，实际能否从环境读到 key
 ///   —— 让前端能显示"已从环境变量自动识别"而不必让用户手动粘贴
+///
+/// 掩码值含 "****" 标记（API key 字符集不含 `*`），前端/保存链路以此识别"未改动"。
+fn mask_api_key(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() > 8 {
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}****{tail}")
+    } else {
+        "****".to_string()
+    }
+}
+
 #[tauri::command]
 pub async fn get_model_config() -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(|| {
@@ -39,7 +53,7 @@ pub async fn get_model_config() -> Result<serde_json::Value, String> {
                 serde_json::json!({
                     "name": p.name,
                     "kind": p.kind,
-                    "apiKey": if has_plain { "****".to_string() } else { String::new() },
+                    "apiKey": if has_plain { mask_api_key(&p.api_key) } else { String::new() },
                     "apiKeyEnv": p.api_key_env,
                     "apiKeyResolved": has_plain || env_resolved,
                     "baseUrl": p.base_url,
@@ -123,7 +137,7 @@ fn render_config_toml(
 }
 
 /// 由前端传来的 provider JSON 列表构建 TOML `[[providers]]` 数组。
-/// 跳过空 / 掩码（"****"）的 api_key，避免把掩码当真 key 落盘。
+/// 跳过空 / 掩码（含 "****" 标记）的 api_key，避免把掩码当真 key 落盘。
 fn build_providers_item(providers: &[serde_json::Value]) -> toml_edit::Item {
     let mut aot = toml_edit::ArrayOfTables::new();
     for p in providers {
@@ -137,7 +151,7 @@ fn build_providers_item(providers: &[serde_json::Value]) -> toml_edit::Item {
             t["model"] = toml_edit::value(model);
         }
         let api_key = p["apiKey"].as_str().unwrap_or("");
-        if !api_key.is_empty() && api_key != "****" {
+        if !api_key.is_empty() && !api_key.contains("****") {
             t["api_key"] = toml_edit::value(api_key);
         }
         // 环境变量名（如 DEEPSEEK_API_KEY）：保留写入，避免下次启动丢配置
@@ -205,7 +219,7 @@ pub async fn set_model_config(app: AppHandle, config: serde_json::Value) -> Resu
         for p in providers.iter_mut() {
             let masked = p["apiKey"]
                 .as_str()
-                .map(|s| s.is_empty() || s == "****")
+                .map(|s| s.is_empty() || s.contains("****"))
                 .unwrap_or(true);
             if masked {
                 if let Some(name) = p["name"].as_str() {
@@ -409,17 +423,28 @@ mod tests {
     }
 
     #[test]
+    fn mask_api_key_shows_head_and_tail() {
+        assert_eq!(mask_api_key("sk-abcdef1234567890"), "sk-a****7890");
+        // ≤8 字符的短 key 泄露首末即暴露过半，整体掩码
+        assert_eq!(mask_api_key("12345678"), "****");
+        assert_eq!(mask_api_key("short"), "****");
+    }
+
+    #[test]
     fn build_providers_item_skips_masked_key() {
-        // 前端回传 "****" 时不应写 api_key（避免把掩码当真 key 落盘）。
-        let providers = vec![serde_json::json!({
-            "name": "deepseek",
-            "kind": "openai",
-            "baseUrl": "https://api.deepseek.com",
-            "model": "deepseek-chat",
-            "apiKey": "****",
-        })];
-        let out = render_config_toml("", "deepseek", &providers).unwrap();
-        assert!(!out.contains("api_key"), "掩码 key 不应写入: {out}");
+        // 前端回传掩码值（"****" 或 "sk-a****7890" 首末形式）时不应写 api_key
+        // （避免把掩码当真 key 落盘）。
+        for masked in ["****", "sk-a****7890"] {
+            let providers = vec![serde_json::json!({
+                "name": "deepseek",
+                "kind": "openai",
+                "baseUrl": "https://api.deepseek.com",
+                "model": "deepseek-chat",
+                "apiKey": masked,
+            })];
+            let out = render_config_toml("", "deepseek", &providers).unwrap();
+            assert!(!out.contains("api_key"), "掩码 key 不应写入: {out}");
+        }
     }
 
     #[test]

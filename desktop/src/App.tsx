@@ -34,8 +34,11 @@ const CodeEditor = lazy(loadCodeEditor);
 const CommandPalette = lazy(() => import("./components/panels/CommandPalette").then(m => ({ default: m.CommandPalette })));
 const ShortcutsDialog = lazy(() => import("./components/common/ShortcutsDialog").then(m => ({ default: m.ShortcutsDialog })));
 const UnsavedChangesDialog = lazy(() => import("./components/common/UnsavedChangesDialog").then(m => ({ default: m.UnsavedChangesDialog })));
-// 设置中心：居中模态大窗（窄侧栏放不下设置表单），首次打开时懒加载
-const DesktopSettingsModal = lazy(() => import("./components/settings/DesktopSettingsModal").then(m => ({ default: m.DesktopSettingsModal })));
+// 设置中心：居中模态大窗（窄侧栏放不下设置表单）。
+// 静态引入——lazy chunk 在 dev HMR 下会反复出现模块图陈旧
+// （"Importing binding name 'SettingsModelSection' is not found"），
+// 该组件体积小，静态打包代价可忽略。
+import { DesktopSettingsModal } from "./components/settings/DesktopSettingsModal";
 
 import { tauriGetProjectPath } from "./lib/tauri";
 import type { AppMode, BottomPanelTab } from "./types";
@@ -337,9 +340,7 @@ function AppContent() {
           </Suspense>
         )}
         {settingsOpen && (
-          <Suspense fallback={null}>
-            <DesktopSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-          </Suspense>
+          <DesktopSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
         )}
       </div>
     </ErrorBoundary>

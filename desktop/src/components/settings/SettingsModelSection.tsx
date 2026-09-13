@@ -99,10 +99,10 @@ export function SettingsModelSection() {
 
   const currentProvider = modelConfig.providers[selectedProviderIdx];
 
-  // 后端按安全设计把已保存的 key 掩码成 "****" 返回（明文永不出后端），
-  // 所以"显示"只对用户本次新输入的值有意义；掩码态下隐藏眼睛按钮并给提示。
-  const MASKED_KEY = "****";
-  const keyMasked = currentProvider?.apiKey === MASKED_KEY;
+  // 后端按安全设计把已保存的 key 掩码成 "sk-a****7890"（首末4位，短 key 为 "****"）
+  // 返回，明文永不出后端，所以"显示"只对用户本次新输入的值有意义；
+  // 掩码态（含 "****" 标记）下隐藏眼睛按钮并给提示。
+  const keyMasked = (currentProvider?.apiKey ?? "").includes("****");
   const effectiveShowKey = showKey && !keyMasked;
 
   // ── 添加菜单：外点 / Esc / 滚动关闭与焦点还原统一走 shared Menu ──
@@ -174,10 +174,9 @@ export function SettingsModelSection() {
     if (nameExists) return; // 名称重复时不允许保存
     setSaving(true);
     try {
-      const MASKED = "****";
       const providers = modelConfig.providers.map((p) => ({
         ...p,
-        apiKey: p.apiKey === MASKED ? "" : p.apiKey,
+        apiKey: p.apiKey.includes("****") ? "" : p.apiKey, // 掩码不传回
       }));
       await tauriSetModelConfig({
         defaultModel: modelConfig.defaultModel || (providers[0]?.name ?? ""),
@@ -404,14 +403,22 @@ export function SettingsModelSection() {
               <div className="relative">
                 <input
                   id="provider-api-key"
-                  type={effectiveShowKey ? "text" : "password"}
+                  type={keyMasked || effectiveShowKey ? "text" : "password"}
                   value={currentProvider.apiKey}
                   onChange={(e) => handleProviderChange("apiKey", e.target.value)}
+                  onFocus={(e) => {
+                    // 掩码态聚焦时全选，用户直接输入即整体替换，而不是 append 到掩码串后面。
+                    // 鼠标点击会在 focus 之后才落光标，延迟一帧再选才能保住全选。
+                    if (keyMasked) {
+                      const el = e.currentTarget;
+                      setTimeout(() => el.select(), 0);
+                    }
+                  }}
                   placeholder="sk-..."
                   className={`${inputClass} pr-8 font-mono text-xs`}
                 />
-                {/* 掩码态（"****"）下没有可回显的明文，不渲染切换按钮——
-                    点了也只能看到四个星号，等于误导。 */}
+                {/* 掩码态（含 "****" 标记）下没有可回显的明文，不渲染切换按钮——
+                    点了也只能看到首末几位之间的星号，等于误导。 */}
                 {!keyMasked && currentProvider.apiKey && (
                   <Tooltip
                     content={effectiveShowKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
