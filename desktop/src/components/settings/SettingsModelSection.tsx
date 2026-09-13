@@ -63,6 +63,11 @@ export function SettingsModelSection() {
     loadModelConfig();
   }, []);
 
+  // 切换 provider 时收回明文显示状态，避免把上一家正在看的明文状态带过去
+  useEffect(() => {
+    setShowKey(false);
+  }, [selectedProviderIdx]);
+
   const loadModelConfig = async () => {
     try {
       const config = normalizeModelConfig(await tauriGetModelConfig());
@@ -93,6 +98,12 @@ export function SettingsModelSection() {
   const nameExists = useMemo(() => hasDuplicateProviderNames(modelConfig.providers), [modelConfig.providers]);
 
   const currentProvider = modelConfig.providers[selectedProviderIdx];
+
+  // 后端按安全设计把已保存的 key 掩码成 "****" 返回（明文永不出后端），
+  // 所以"显示"只对用户本次新输入的值有意义；掩码态下隐藏眼睛按钮并给提示。
+  const MASKED_KEY = "****";
+  const keyMasked = currentProvider?.apiKey === MASKED_KEY;
+  const effectiveShowKey = showKey && !keyMasked;
 
   // ── 添加菜单：外点 / Esc / 滚动关闭与焦点还原统一走 shared Menu ──
   const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -393,27 +404,34 @@ export function SettingsModelSection() {
               <div className="relative">
                 <input
                   id="provider-api-key"
-                  type={showKey ? "text" : "password"}
+                  type={effectiveShowKey ? "text" : "password"}
                   value={currentProvider.apiKey}
                   onChange={(e) => handleProviderChange("apiKey", e.target.value)}
                   placeholder="sk-..."
                   className={`${inputClass} pr-8 font-mono text-xs`}
                 />
-                <Tooltip
-                  content={showKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
-                  wrapperClassName="absolute right-1.5 top-1/2 -translate-y-1/2"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    aria-label={showKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
-                    aria-pressed={showKey}
-                    className="rounded p-1 font-mono text-[10px] text-muted hover:text-content"
+                {/* 掩码态（"****"）下没有可回显的明文，不渲染切换按钮——
+                    点了也只能看到四个星号，等于误导。 */}
+                {!keyMasked && currentProvider.apiKey && (
+                  <Tooltip
+                    content={effectiveShowKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
+                    wrapperClassName="absolute right-1.5 top-1/2 -translate-y-1/2"
                   >
-                    {showKey ? "abc" : "***"}
-                  </button>
-                </Tooltip>
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((v) => !v)}
+                      aria-label={effectiveShowKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
+                      aria-pressed={effectiveShowKey}
+                      className="rounded p-1 font-mono text-[10px] text-muted hover:text-content"
+                    >
+                      {effectiveShowKey ? "abc" : "***"}
+                    </button>
+                  </Tooltip>
+                )}
               </div>
+              {keyMasked && (
+                <div className="text-xs text-muted">{t("settings.apiKeySavedHint")}</div>
+              )}
             </Field>
             <Field label={t("settings.apiKeyEnvLabel")} htmlFor="provider-api-key-env">
               <input

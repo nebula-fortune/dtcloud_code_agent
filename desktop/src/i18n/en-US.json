@@ -188,6 +188,7 @@
     "removeModel": "Remove {{model}}",
     "showApiKey": "Show API Key",
     "hideApiKey": "Hide API Key",
+    "apiKeySavedHint": "Saved keys are never displayed (by design). Type a new key to replace.",
     "switchHint": "Apply now",
     "saveHint": "Write to config file",
     "apiKeyEnvLabel": "Key env var",
