@@ -28,20 +28,12 @@ pub(crate) async fn build_agent_components(
     dtcloud_code_provider_openai::register();
     dtcloud_code_provider_claude::register();
 
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or("没有可用的 provider")?;
-
-    // 统一转换入口（免费通道附带设备身份 extra；此前手写字段表会静默丢
-    // model_alias/compat，且是设备头漂移的装配隐患点）。
-    let provider_cfg = dtcloud_code_core::provider::provider_config_from_entry(provider_entry);
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| format!("provider 初始化失败: {e}"))?;
-    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
+    // 与 CLI 共用同一装配点：首选失败时降级链自动切备选（瞬态错误/限流/
+    // 网关故障不再直接把整轮对话打死）。此前 desktop 裸用单个 provider，
+    // 网关一次抖动就是一轮"半天不回复"。
+    let (provider, _entry) =
+        dtcloud_code_core::provider_fallback::build_provider_with_fallback(&config)?;
+    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = provider;
 
     let mut registry = dtcloud_code_core::tool::Registry::new();
     for tool in dtcloud_code_tool_builtin::all_builtins(None, config.permissions.bash_safe_env) {

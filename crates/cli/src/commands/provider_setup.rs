@@ -126,96 +126,19 @@ pub async fn setup_provider_and_registry(
     dtcloud_code_provider_openai::register();
     dtcloud_code_provider_claude::register();
 
-    // Instantiate the default provider.
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or_else(|| anyhow::anyhow!("no provider found"))?;
-
-    // 统一转换入口（免费通道附带设备身份 extra；见 core::provider 模块文档）。
-    let provider_cfg = dtcloud_code_core::provider::provider_config_from_entry(provider_entry);
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
-    let primary: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
-        std::sync::Arc::from(provider);
-
     // ── FallbackProvider 注入（阶段 9：全链路单点覆盖）──
     //
-    // 当配置了多个 provider 时，把首选 + 备选包成 FallbackProvider，让降级链
-    // 对 chat/serve/feishu/wecom/task_run 所有命令透明生效。Agent 持有的仍是
-    // `Arc<dyn Provider>`——降级链作为 Provider trait 实现者透明注入，agent
-    // loop 一行都不用改。
+    // 装配收敛在 core 的 build_provider_with_fallback（CLI/Desktop 共用）：
+    // 首选 + 备选包成 FallbackProvider，降级链对 chat/serve/feishu/wecom/
+    // task_run 所有命令透明生效。Agent 持有的仍是 `Arc<dyn Provider>`——
+    // 降级链作为 Provider trait 实现者透明注入，agent loop 一行都不用改。
     //
     // 防误杀：FallbackProvider 内部按 ProviderErrorKind 决策——能力问题换模型 +
     // 写能力卡，瞬态错误（限流/网络/商汤窗口耗尽）换模型但不写能力卡，配置
     // 错误告警用户。详见 `provider_fallback.rs`。
-    //
-    // context_windows：从 preset 能力卡取（拿不到则 0=未知，保守允许）。
-    let provider: std::sync::Arc<dyn dtcloud_code_core::provider::Provider> =
-        if config.providers.len() > 1 {
-            // 构造降级链：首选（已实例化）+ 其余备选（按配置顺序实例化）
-            let mut chain = vec![std::sync::Arc::clone(&primary)];
-            let mut ctx_windows =
-                vec![
-                    dtcloud_code_core::capabilities::preset_capabilities(&provider_entry.model)
-                        .map(|c| c.context_window)
-                        .unwrap_or(0),
-                ];
-            for entry in &config.providers {
-                // 跳过首选（已加入）
-                if entry.name == provider_entry.name {
-                    continue;
-                }
-                let cfg = dtcloud_code_core::provider::provider_config_from_entry(entry);
-                match dtcloud_code_core::provider::new_provider(cfg) {
-                    Ok(p) => {
-                        let ctx =
-                            dtcloud_code_core::capabilities::preset_capabilities(&entry.model)
-                                .map(|c| c.context_window)
-                                .unwrap_or(0);
-                        chain.push(std::sync::Arc::from(p));
-                        ctx_windows.push(ctx);
-                    }
-                    Err(e) => {
-                        // 备选 provider 构造失败不致命——跳过它，只用能构造成功的
-                        tracing::warn!(
-                            provider = %entry.name,
-                            error = %e,
-                            "备选 provider 构造失败，已从降级链移除"
-                        );
-                    }
-                }
-            }
-            if chain.len() > 1 {
-                tracing::info!(
-                    chain_len = chain.len(),
-                    "降级链已启用：{} 个 provider",
-                    chain.len()
-                );
-                let fp = dtcloud_code_core::provider_fallback::FallbackProvider::new(
-                    chain,
-                    ctx_windows,
-                    dtcloud_code_core::provider_fallback::FallbackConfig {
-                        // 从 config 侧的 [fallback] 段读取（阶段 10 新增）。
-                        // config 侧 FallbackConfig 和 core 侧同名但不同类型——
-                        // 这里逐字段转换，避免类型混淆。
-                        enabled: config.fallback.enabled,
-                        circuit_threshold: config.fallback.circuit_threshold,
-                        circuit_cooldown_secs: config.fallback.circuit_cooldown_secs,
-                    },
-                );
-                std::sync::Arc::new(fp)
-            } else {
-                // 只有一个 provider 能构造成功——退化为透传
-                primary
-            }
-        } else {
-            // 单 provider 配置——不需要降级链
-            primary
-        };
+    let (provider, provider_entry): (std::sync::Arc<dyn dtcloud_code_core::provider::Provider>, _) =
+        dtcloud_code_core::provider_fallback::build_provider_with_fallback(config)
+            .map_err(|e| anyhow::anyhow!("provider init failed: {e}"))?;
 
     // Build tool registry with all built-ins + codegraph tools.
     // 档A remote workspace: when --remote is active, the global target attaches
@@ -339,7 +262,7 @@ pub async fn setup_provider_and_registry(
     Ok(ProviderSetup {
         provider,
         registry,
-        provider_entry: provider_entry.clone(),
+        provider_entry,
         quota_log,
         capability_candidates,
         capability_log,

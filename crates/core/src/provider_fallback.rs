@@ -59,6 +59,93 @@ fn lock_unpoisoned<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T
     }
 }
 
+/// 装配首选 provider + 备选降级链（CLI / Desktop 共用的单一装配点）。
+///
+/// 首选 = `default_model` 命中项（否则列表首个）；其余按配置顺序作备选，
+/// 构造失败的备选只 warn 跳过、不致命。链长 >1 时包 [`FallbackProvider`]
+/// （熔断参数取 `config.fallback`），否则透传首选。
+///
+/// 前置：调用方需已注册 provider 工厂（`dtcloud_code_provider_openai::register()`
+/// 等）——工厂注册表的所有权在各 provider crate，core 只做装配。
+///
+/// 返回 (provider, 首选条目克隆)：条目随结果外露（CLI 的 vision notice /
+/// 模型菜单还要用），避免调用方重复一遍"default_model 命中否则首个"的选取。
+pub fn build_provider_with_fallback(
+    config: &dtcloud_code_config::Config,
+) -> Result<
+    (
+        std::sync::Arc<dyn Provider>,
+        dtcloud_code_config::ProviderEntry,
+    ),
+    String,
+> {
+    let provider_entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())
+        .ok_or_else(|| "没有可用的 provider".to_string())?;
+
+    // 统一转换入口（免费通道附带设备身份 extra；见 provider 模块文档）。
+    let primary_cfg = crate::provider::provider_config_from_entry(provider_entry);
+    let primary: std::sync::Arc<dyn Provider> = std::sync::Arc::from(
+        crate::provider::new_provider(primary_cfg)
+            .map_err(|e| format!("provider 初始化失败: {e}"))?,
+    );
+
+    if config.providers.len() <= 1 {
+        return Ok((primary, provider_entry.clone()));
+    }
+
+    // 构造降级链：首选（已实例化）+ 其余备选（按配置顺序实例化）。
+    let mut chain = vec![std::sync::Arc::clone(&primary)];
+    let mut ctx_windows = vec![
+        crate::capabilities::preset_capabilities(&provider_entry.model)
+            .map(|c| c.context_window)
+            .unwrap_or(0),
+    ];
+    for entry in &config.providers {
+        if entry.name == provider_entry.name {
+            continue;
+        }
+        let cfg = crate::provider::provider_config_from_entry(entry);
+        match crate::provider::new_provider(cfg) {
+            Ok(p) => {
+                let ctx = crate::capabilities::preset_capabilities(&entry.model)
+                    .map(|c| c.context_window)
+                    .unwrap_or(0);
+                chain.push(std::sync::Arc::from(p));
+                ctx_windows.push(ctx);
+            }
+            Err(e) => {
+                warn!(provider = %entry.name, error = %e, "备选 provider 构造失败，已从降级链移除");
+            }
+        }
+    }
+    if chain.len() <= 1 {
+        // 只有一个 provider 能构造成功——退化为透传
+        return Ok((primary, provider_entry.clone()));
+    }
+    info!(
+        chain_len = chain.len(),
+        "降级链已启用：{} 个 provider",
+        chain.len()
+    );
+    // config 侧 FallbackConfig 和本模块同名但不同类型——逐字段转换，避免类型混淆。
+    Ok((
+        std::sync::Arc::new(FallbackProvider::new(
+            chain,
+            ctx_windows,
+            FallbackConfig {
+                enabled: config.fallback.enabled,
+                circuit_threshold: config.fallback.circuit_threshold,
+                circuit_cooldown_secs: config.fallback.circuit_cooldown_secs,
+            },
+        )),
+        provider_entry.clone(),
+    ))
+}
+
 pub struct FallbackProvider {
     /// 降级链，首选在前。
     chain: Vec<ProviderEntry>,

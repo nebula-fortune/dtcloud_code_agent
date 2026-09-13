@@ -413,7 +413,11 @@ pub async fn chat_send(
     let expanded_message =
         dtcloud_code_core::file_context::expand_file_references(&message, &workspace);
     let result = agent.run(&expanded_message).await;
-    eprintln!("[chat_send] agent 运行结束: {:?}", result.is_ok());
+    match &result {
+        Ok(()) => eprintln!("[chat_send] agent 运行结束: ok"),
+        // 失败原因必须落 stderr——只打 is_ok() 曾让一次真实故障无从排查。
+        Err(e) => eprintln!("[chat_send] agent 运行失败: {e}"),
+    }
 
     // 等转发结束
     let _ = forwarder.await;
